@@ -1,6 +1,7 @@
 const { getUpdaterHtml } = require('../../napture/updater-ui');
 const vm = require('vm');
 const fs = require('fs');
+const { JSDOM } = require('jsdom');
 
 describe('Updater UI (getUpdaterHtml)', () => {
   afterEach(() => {
@@ -41,6 +42,69 @@ describe('Updater UI (getUpdaterHtml)', () => {
     expect(() => {
       new vm.Script(scriptCode);
     }).not.toThrow();
+  });
+
+  it('inlines design tokens instead of linking a stylesheet it cannot resolve', () => {
+    const html = getUpdaterHtml();
+
+    // The document is loaded from userData, so a relative stylesheet would be
+    // a 404 and every var(--nb-*) would collapse the layout.
+    expect(html).not.toContain('href="styles/design-system.css"');
+    expect(html).not.toContain('fonts.googleapis.com');
+    expect(html).toContain('--nb-accent:');
+    expect(html).toContain('--nb-text-primary:');
+    expect(html).not.toContain('{{TOKENS}}');
+  });
+
+  it('shows how much of the update was already downloaded when it resumes', () => {
+    let progressCb = null;
+    const dom = new JSDOM(getUpdaterHtml(), {
+      runScripts: 'dangerously',
+      beforeParse(window) {
+        window.naptureAPI = {
+          onUpdateDownloadProgress: (cb) => { progressCb = cb; },
+          onUpdateDownloadError: () => {},
+          onUpdateDownloadCancelled: () => {},
+          cancelUpdate: async () => ({ cancelled: true })
+        };
+      }
+    });
+
+    progressCb({
+      percent: 42,
+      receivedBytes: 42 * 1024 * 1024,
+      totalBytes: 100 * 1024 * 1024,
+      speedBps: 1024 * 1024,
+      remainingSeconds: 60,
+      resumedFromBytes: 42 * 1024 * 1024,
+      isExtracting: false
+    });
+
+    expect(dom.window.document.getElementById('status-title').textContent).toBe('Resuming update');
+    expect(dom.window.document.getElementById('status-subtitle').textContent).toBe('Resuming from 42.0 MB already downloaded.');
+    dom.window.close();
+  });
+
+  it('offers a cancel control wired to the preload bridge', () => {
+    const html = getUpdaterHtml();
+
+    expect(html).toContain('id="cancel-btn"');
+    expect(html).toContain('cancelUpdate()');
+    expect(html).toContain('onUpdateDownloadCancelled');
+  });
+
+  it('shows the version chip when a version is supplied', () => {
+    const html = getUpdaterHtml(undefined, 'v0.22.10-beta');
+
+    expect(html).toContain('<span class="version-chip">v0.22.10-beta</span>');
+    expect(html).not.toContain('{{VERSION_PLACEHOLDER}}');
+  });
+
+  it('omits the version chip when no version is supplied', () => {
+    const html = getUpdaterHtml();
+
+    expect(html).not.toContain('class="version-chip"');
+    expect(html).not.toContain('{{VERSION_PLACEHOLDER}}');
   });
 
   it('reads updater-ui.html from disk if it exists', () => {

@@ -4052,7 +4052,12 @@ if (updateRestartBtn) {
     if (window.naptureAPI && window.naptureAPI.installUpdate) {
       updateRestartBtn.disabled = true;
       updateRestartBtn.textContent = 'Installing...';
-      window.naptureAPI.installUpdate().catch(err => {
+      window.naptureAPI.installUpdate().then((result) => {
+        if (result && result.cancelled) {
+          updateRestartBtn.disabled = false;
+          updateRestartBtn.textContent = 'Install and Update';
+        }
+      }).catch(err => {
         console.error(err);
         updateRestartBtn.disabled = false;
         updateRestartBtn.textContent = 'Retry Install';

@@ -271,9 +271,13 @@ describe('Design system - adoption', () => {
     });
   });
 
-  it('links the system from the updater window and the renderer shell', () => {
-    const updater = fs.readFileSync(path.join(root, 'napture/updater-ui.html'), 'utf8');
-    expect(updater).toContain('href="styles/design-system.css"');
+  it('inlines the system in the updater window and links it from the renderer shell', () => {
+    // The updater document is written to userData, so it cannot link
+    // styles/design-system.css relatively; getUpdaterHtml() inlines the tokens.
+    const { getUpdaterHtml } = require('../../napture/updater-ui');
+    const updater = getUpdaterHtml();
+    expect(updater).toContain('--nb-accent:');
+    expect(updater).not.toContain('href="styles/design-system.css"');
     expect(updater).not.toMatch(/--text-primary\s*:/);
 
     const shell = fs.readFileSync(path.join(root, 'napture/renderer/index.html'), 'utf8');

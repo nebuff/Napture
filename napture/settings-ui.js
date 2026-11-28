@@ -3125,6 +3125,10 @@ ${getReleaseNotesSource()}
                 const percent = data && Number.isFinite(data.percent) ? data.percent : 0;
                 if (progressBar) progressBar.style.width = percent + '%';
                 if (progressPercent) progressPercent.textContent = percent + '%';
+                const resumedFrom = data && Number(data.resumedFromBytes) > 0 ? Number(data.resumedFromBytes) : 0;
+                if (progressStatus && resumedFrom > 0) {
+                  progressStatus.textContent = 'Resuming from ' + formatUpdateSize(resumedFrom) + ' already downloaded...';
+                }
               });
             }
             const stopProgress = () => {
@@ -3187,12 +3191,26 @@ ${getReleaseNotesSource()}
               const percent = Number.isFinite(data.percent) ? data.percent : 0;
               if (progressBar) progressBar.style.width = percent + '%';
               if (progressPercent) progressPercent.textContent = percent + '%';
-              if (progressStatus && data.status) progressStatus.textContent = data.status;
+              const resumedFrom = Number(data.resumedFromBytes) > 0 ? Number(data.resumedFromBytes) : 0;
+              if (resumedFrom > 0) {
+                if (progressStatus) progressStatus.textContent = 'Resuming from ' + formatUpdateSize(resumedFrom) + ' already downloaded...';
+              } else if (progressStatus && data.status) {
+                progressStatus.textContent = data.status;
+              }
             });
           }
 
           if (window.naptureAPI && window.naptureAPI.installUpdate) {
-            window.naptureAPI.installUpdate().catch(err => {
+            window.naptureAPI.installUpdate().then((result) => {
+              if (!result || !result.cancelled) return;
+              stopProgress();
+              if (progressWrap) progressWrap.style.display = 'none';
+              if (updateCardStatus) {
+                updateCardStatus.innerHTML = '<span class="update-status-badge info">Update cancelled. Nothing was changed. The download will resume next time.</span>';
+              }
+              btnCheckUpdate.disabled = false;
+              if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Install and Update';
+            }).catch(err => {
               stopProgress();
               if (progressWrap) progressWrap.style.display = 'none';
               if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge error">Update failed: ' + err.message + '</span>';

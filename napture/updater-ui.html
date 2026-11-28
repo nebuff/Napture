@@ -4,225 +4,427 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Napture updating</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles/design-system.css">
   <style>
-    /* The updater is a small solid window, not a translucent chrome layer. */
-    :root {
-      --nb-bg-app: #0F0F14;
-      --nb-bg-card: rgba(18, 19, 26, 0.85);
-    }
+    /* Inlined by getUpdaterHtml(): this file is written to userData, so a
+       relative stylesheet link would silently resolve to nothing. */
+    {{TOKENS}}
+
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+
     body {
-      background-color: var(--nb-bg-app);
+      padding: 10px;
+      background: transparent;
       color: var(--nb-text-primary);
-      font-family: var(--nb-font-display);
-      height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
+      font-family: var(--nb-font-sans);
       user-select: none;
       overflow: hidden;
       -webkit-font-smoothing: antialiased;
-      border: 1px solid var(--nb-border);
-      border-radius: var(--nb-radius-xl);
       -webkit-app-region: drag;
     }
-    .updater-card {
-      width: 86%;
-      max-width: 400px;
+
+    .updater-shell {
+      position: relative;
+      height: 100%;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      text-align: center;
-      background: var(--nb-bg-card);
+      overflow: hidden;
+      background:
+        radial-gradient(130% 110% at 0% -30%, var(--nb-accent-soft) 0%, rgba(127, 140, 255, 0) 60%),
+        linear-gradient(180deg, var(--nb-bg-panel-solid) 0%, var(--nb-bg-app) 100%);
       border: 1px solid var(--nb-border);
       border-radius: var(--nb-radius-3xl);
-      padding: 28px 24px;
-      box-shadow: var(--nb-shadow-lg);
-      backdrop-filter: var(--nb-blur-sm);
-      -webkit-app-region: no-drag;
+      box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.06);
     }
-    .brand-group {
+
+    .updater-header {
       display: flex;
       align-items: center;
       gap: var(--nb-space-5);
-      margin-bottom: var(--nb-space-8);
+      padding: 18px var(--nb-space-8) 16px;
+      border-bottom: 1px solid var(--nb-border-subtle);
     }
+
     .brand-logo {
-      width: 44px;
-      height: 44px;
+      width: 30px;
+      height: 30px;
+      flex: none;
       object-fit: contain;
-      filter: drop-shadow(0 4px 12px var(--nb-accent-glow));
-      animation: pulse 2.4s infinite ease-in-out;
+      filter: drop-shadow(0 3px 8px var(--nb-accent-glow));
     }
+
     .brand-text {
       display: flex;
       flex-direction: column;
-      align-items: flex-start;
+      gap: 1px;
+      min-width: 0;
     }
+
     .brand-title {
-      font-size: var(--nb-text-xl);
-      font-weight: var(--nb-weight-bold);
-      color: var(--nb-text-primary);
-      letter-spacing: var(--nb-tracking-tight);
-      line-height: var(--nb-leading-tight);
-    }
-    .brand-author {
-      font-size: var(--nb-text-xs);
-      font-weight: var(--nb-weight-medium);
-      color: var(--nb-text-muted);
-    }
-    .status-title {
+      font-family: var(--nb-font-display);
       font-size: var(--nb-text-md);
-      font-weight: var(--nb-weight-semibold);
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
       color: var(--nb-text-primary);
-      margin-bottom: var(--nb-space-3);
     }
-    .status-subtitle {
-      font-size: var(--nb-text-sm);
-      color: var(--nb-text-secondary);
-      margin-bottom: var(--nb-space-8);
-      min-height: 18px;
+
+    .brand-author {
+      font-size: var(--nb-text-2xs);
+      font-weight: 500;
+      color: var(--nb-text-muted);
+      letter-spacing: 0.02em;
     }
-    .progress-track {
-      width: 100%;
-      height: 8px;
-      background: var(--nb-bg-input);
+
+    .version-chip {
+      margin-left: auto;
+      padding: 3px 8px;
       border: 1px solid var(--nb-border);
-      border-radius: var(--nb-radius-xs);
-      overflow: hidden;
-      margin-bottom: var(--nb-space-6);
-      position: relative;
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-bg-input-soft);
+      color: var(--nb-text-secondary);
+      font-size: var(--nb-text-2xs);
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
     }
+
+    .updater-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 16px var(--nb-space-8);
+    }
+
+    .status-title {
+      font-family: var(--nb-font-display);
+      font-size: var(--nb-text-lg);
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+      color: var(--nb-text-primary);
+    }
+
+    .status-subtitle {
+      margin-top: var(--nb-space-2);
+      min-height: 30px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--nb-text-secondary);
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .progress-track {
+      position: relative;
+      height: 6px;
+      margin-top: 14px;
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-bg-input);
+      box-shadow: inset 0 0 0 1px var(--nb-border-subtle);
+      overflow: hidden;
+    }
+
     .progress-fill {
       height: 100%;
-      width: 0%;
+      width: 0;
+      border-radius: inherit;
       background: linear-gradient(
         90deg,
         var(--nb-accent-hover) 0%,
-        var(--nb-accent) 50%,
+        var(--nb-accent) 55%,
         var(--nb-indigo-300) 100%
       );
-      box-shadow: 0 0 12px var(--nb-accent-glow);
-      border-radius: var(--nb-radius-xs);
-      transition: width var(--nb-duration-moderate) var(--nb-ease-standard);
+      box-shadow: 0 0 10px var(--nb-accent-glow);
+      transition: width 200ms cubic-bezier(0.2, 0, 0, 1);
     }
+
     .progress-fill.indeterminate {
-      width: 40% !important;
       position: absolute;
-      animation: indeterminate 1.5s infinite ease-in-out;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 38% !important;
+      animation: sweep 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
     }
+
     .metrics-row {
       display: flex;
       justify-content: space-between;
-      width: 100%;
-      font-size: var(--nb-text-xs);
+      gap: var(--nb-space-7);
+      margin-top: var(--nb-space-5);
+      min-height: 13px;
+      font-size: var(--nb-text-2xs);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+      color: var(--nb-text-muted);
+    }
+
+    .metrics-row span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .updater-footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px var(--nb-space-8) 12px;
+      border-top: 1px solid var(--nb-border-subtle);
+      font-size: var(--nb-text-2xs);
+      line-height: 1.4;
+      color: var(--nb-text-muted);
+    }
+
+    .footer-text {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .cancel-btn {
+      flex: none;
+      margin-left: auto;
+      appearance: none;
+      -webkit-appearance: none;
+      padding: 4px 10px;
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-bg-input-soft);
       color: var(--nb-text-secondary);
-      font-weight: var(--nb-weight-medium);
+      font-family: inherit;
+      font-size: var(--nb-text-2xs);
+      font-weight: 600;
+      line-height: 1.4;
+      cursor: pointer;
+      -webkit-app-region: no-drag;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
     }
-    @keyframes pulse {
-      0%, 100% {
-        transform: scale(1);
-        filter: drop-shadow(0 4px 12px var(--nb-accent-glow));
-      }
-      50% {
-        transform: scale(1.05);
-        filter: drop-shadow(0 6px 20px rgba(127, 140, 255, 0.55));
-      }
+
+    .cancel-btn:hover:not(:disabled) {
+      background: var(--nb-bg-hover);
+      border-color: var(--nb-border-strong);
+      color: var(--nb-text-primary);
     }
-    @keyframes indeterminate {
-      0% { left: -40%; }
-      100% { left: 100%; }
+
+    .cancel-btn:active:not(:disabled) { background: var(--nb-bg-active); }
+    .cancel-btn:focus-visible { outline: 2px solid var(--nb-accent); outline-offset: 2px; }
+    .cancel-btn:disabled { opacity: 0.55; cursor: default; }
+    .cancel-btn[hidden] { display: none; }
+
+    .status-dot {
+      width: 5px;
+      height: 5px;
+      flex: none;
+      border-radius: 50%;
+      background: var(--nb-success);
+      box-shadow: 0 0 6px rgba(40, 167, 69, 0.55);
+    }
+
+    .updater-shell.is-error .progress-fill {
+      background: var(--nb-danger);
+      box-shadow: none;
+    }
+
+    .updater-shell.is-error .status-dot {
+      background: var(--nb-danger);
+      box-shadow: none;
+    }
+
+    @keyframes sweep {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(330%); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .progress-fill { transition: none; }
+      .progress-fill.indeterminate {
+        animation: none;
+        left: 0;
+        width: 60% !important;
+        opacity: 0.7;
+      }
     }
   </style>
 </head>
 <body>
-  <div class="updater-card">
-    <div class="brand-group">
+  <div class="updater-shell" id="updater-shell">
+    <header class="updater-header">
       {{LOGO_PLACEHOLDER}}
       <div class="brand-text">
         <span class="brand-title">Napture</span>
-        <span class="brand-author">| By nebuff</span>
+        <span class="brand-author">By nebuff</span>
       </div>
-    </div>
+      {{VERSION_PLACEHOLDER}}
+    </header>
 
-    <div class="status-title" id="status-title">Napture updating</div>
-    <div class="status-subtitle" id="status-subtitle">Downloading update package...</div>
+    <main class="updater-body">
+      <div class="status-title" id="status-title">Preparing update</div>
+      <div class="status-subtitle" id="status-subtitle">Getting the update package ready...</div>
 
-    <div class="progress-track">
-      <div class="progress-fill" id="progress-bar"></div>
-    </div>
+      <div class="progress-track">
+        <div class="progress-fill indeterminate" id="progress-bar"></div>
+      </div>
 
-    <div class="metrics-row">
-      <span id="speed-val">0 KB/s</span>
-      <span id="time-val">Calculating...</span>
-    </div>
+      <div class="metrics-row">
+        <span id="speed-val">Starting...</span>
+        <span id="time-val"></span>
+      </div>
+    </main>
+
+    <footer class="updater-footer">
+      <span class="status-dot" id="status-dot"></span>
+      <span class="footer-text" id="footnote">Bookmarks, history and settings stay untouched.</span>
+      <button type="button" class="cancel-btn" id="cancel-btn">Cancel</button>
+    </footer>
   </div>
 
   <script>
+    const shell = document.getElementById('updater-shell');
     const progressBar = document.getElementById('progress-bar');
     const statusTitle = document.getElementById('status-title');
     const statusSubtitle = document.getElementById('status-subtitle');
     const speedVal = document.getElementById('speed-val');
     const timeVal = document.getElementById('time-val');
+    const footnote = document.getElementById('footnote');
+    const cancelBtn = document.getElementById('cancel-btn');
+
+    function formatSpeed(speedBps) {
+      const value = Number(speedBps) || 0;
+      if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + ' MB/s';
+      if (value >= 1024) return Math.round(value / 1024) + ' KB/s';
+      return Math.max(0, Math.round(value)) + ' B/s';
+    }
+
+    function formatBytes(bytes) {
+      const value = Number(bytes) || 0;
+      if (value >= 1024 * 1024 * 1024) return (value / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
+      if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + ' MB';
+      if (value >= 1024) return Math.round(value / 1024) + ' KB';
+      return Math.round(value) + ' B';
+    }
+
+    function formatTime(seconds) {
+      if (seconds === undefined || seconds === null || !Number.isFinite(Number(seconds)) || seconds < 0) {
+        return 'Estimating time...';
+      }
+      const total = Math.round(Number(seconds));
+      if (total === 0) return 'Almost done';
+      if (total < 60) return '~' + total + 's left';
+      const mins = Math.floor(total / 60);
+      const secs = total % 60;
+      return '~' + mins + 'm ' + secs + 's left';
+    }
+
+    function showDownload(data) {
+      const percent = Math.min(100, Math.max(0, Number(data.percent) || 0));
+      const resumedFrom = Math.max(0, Number(data.resumedFromBytes) || 0);
+      shell.classList.remove('is-error');
+      if (cancelBtn) cancelBtn.hidden = false;
+      progressBar.classList.remove('indeterminate');
+      progressBar.style.width = percent + '%';
+      statusTitle.textContent = percent >= 100
+        ? 'Download complete'
+        : (resumedFrom > 0 ? 'Resuming update' : 'Downloading update');
+      statusSubtitle.textContent = percent >= 100
+        ? 'Applying the new version of Napture...'
+        : (resumedFrom > 0
+          ? 'Resuming from ' + formatBytes(resumedFrom) + ' already downloaded.'
+          : 'Downloading the Napture update package...');
+
+      if (percent >= 100) {
+        speedVal.textContent = 'Download complete';
+        timeVal.textContent = 'Finishing up...';
+      } else {
+        speedVal.textContent = formatSpeed(data.speedBps) + ' \u00b7 ' + Math.round(percent) + '%';
+        timeVal.textContent = formatTime(data.remainingSeconds);
+      }
+      footnote.textContent = 'Bookmarks, history and settings stay untouched.';
+    }
+
+    function showInstalling(status) {
+      const text = status || 'Applying the update...';
+      shell.classList.remove('is-error');
+      if (cancelBtn) cancelBtn.hidden = true;
+      statusTitle.textContent = /^restarting\b/i.test(text) ? 'Restarting Napture' : 'Installing update';
+      statusSubtitle.textContent = text;
+      progressBar.classList.add('indeterminate');
+      progressBar.style.width = '';
+      speedVal.textContent = 'Finishing up';
+      timeVal.textContent = 'Please wait...';
+      footnote.textContent = 'Napture reopens with the tabs you had open.';
+    }
+
+    function showError(message) {
+      shell.classList.add('is-error');
+      if (cancelBtn) cancelBtn.hidden = true;
+      statusTitle.textContent = 'Update failed';
+      statusSubtitle.textContent = message || 'An error occurred during the update.';
+      progressBar.classList.remove('indeterminate');
+      progressBar.style.width = '100%';
+      speedVal.textContent = 'Update stopped';
+      timeVal.textContent = 'Closing shortly...';
+      footnote.textContent = 'You can close this window and try again.';
+    }
+
+    function showCancelled() {
+      shell.classList.remove('is-error');
+      if (cancelBtn) {
+        cancelBtn.hidden = true;
+        cancelBtn.disabled = true;
+      }
+      statusTitle.textContent = 'Update cancelled';
+      statusSubtitle.textContent = 'Nothing was changed. Your download will resume when you try again.';
+      progressBar.classList.remove('indeterminate');
+      progressBar.style.width = '0%';
+      speedVal.textContent = '';
+      timeVal.textContent = 'Closing...';
+      footnote.textContent = 'Bookmarks, history and settings stay untouched.';
+    }
+
+    if (cancelBtn) {
+      if (!window.naptureAPI || !window.naptureAPI.cancelUpdate) {
+        cancelBtn.hidden = true;
+      } else {
+        cancelBtn.addEventListener('click', () => {
+          if (cancelBtn.disabled) return;
+          cancelBtn.disabled = true;
+          cancelBtn.textContent = 'Cancelling...';
+          window.naptureAPI.cancelUpdate().then((result) => {
+            // The install already started; there is nothing safe to abort.
+            if (!result || !result.cancelled) cancelBtn.hidden = true;
+          }).catch(() => {
+            cancelBtn.disabled = false;
+            cancelBtn.textContent = 'Cancel';
+          });
+        });
+      }
+    }
+
+    if (window.naptureAPI && window.naptureAPI.onUpdateDownloadCancelled) {
+      window.naptureAPI.onUpdateDownloadCancelled(showCancelled);
+    }
 
     if (window.naptureAPI && window.naptureAPI.onUpdateDownloadProgress) {
       window.naptureAPI.onUpdateDownloadProgress((data) => {
-        const { percent, speedBps, remainingSeconds, isExtracting, status } = data;
-
-        if (isExtracting) {
-          statusTitle.textContent = 'Installing update';
-          statusSubtitle.textContent = status || 'Extracting and applying files...';
-          progressBar.classList.add('indeterminate');
-          speedVal.textContent = 'Finishing up';
-          timeVal.textContent = 'Please wait...';
-          return;
-        }
-
-        progressBar.classList.remove('indeterminate');
-        progressBar.style.width = Math.min(100, Math.max(0, percent)) + '%';
-        statusTitle.textContent = 'Napture updating';
-        statusSubtitle.textContent = 'Downloading update package... ' + percent + '%';
-
-        // Speed string
-        let speedStr = '0 KB/s';
-        if (speedBps > 1024 * 1024) {
-          speedStr = (speedBps / (1024 * 1024)).toFixed(1) + ' MB/s';
-        } else if (speedBps > 1024) {
-          speedStr = (speedBps / 1024).toFixed(0) + ' KB/s';
+        if (!data) return;
+        if (data.isExtracting) {
+          showInstalling(data.status);
         } else {
-          speedStr = Math.round(speedBps) + ' B/s';
-        }
-        speedVal.textContent = speedStr;
-
-        // Time string
-        if (remainingSeconds === undefined || remainingSeconds < 0) {
-          timeVal.textContent = 'Calculating...';
-        } else if (remainingSeconds === 0) {
-          timeVal.textContent = 'Download complete';
-        } else if (remainingSeconds < 60) {
-          timeVal.textContent = remainingSeconds + 's remaining';
-        } else {
-          const mins = Math.floor(remainingSeconds / 60);
-          const secs = remainingSeconds % 60;
-          timeVal.textContent = mins + 'm ' + secs + 's remaining';
+          showDownload(data);
         }
       });
     }
 
     if (window.naptureAPI && window.naptureAPI.onUpdateDownloadError) {
       window.naptureAPI.onUpdateDownloadError((data) => {
-        statusTitle.textContent = 'Update failed';
-        statusSubtitle.textContent = data.error || 'An error occurred during update.';
-        progressBar.classList.remove('indeterminate');
-        progressBar.style.background = 'var(--nb-danger)';
-        progressBar.style.boxShadow = '0 0 12px var(--nb-danger-soft)';
-        progressBar.style.width = '100%';
-        speedVal.textContent = 'Error';
-        timeVal.textContent = 'Closing shortly...';
+        showError(data && data.error);
       });
     }
   </script>
