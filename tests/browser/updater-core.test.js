@@ -265,9 +265,11 @@ describe('updater-core check result', () => {
       installKind: 'rpm'
     });
 
-    expect(result.manual).toBe(true);
+    expect(result.manual).toBe(false);
+    expect(result.install_action).toBe('rpm');
     expect(result.installer_name).toBe('napture-0.23.0-x86_64-linux.rpm');
     expect(result.installer_url).toContain('napture-0.23.0-x86_64-linux.rpm');
+    expect(result.download_url).toContain('napture-0.23.0-x86_64-linux.rpm');
   });
 
   test('reports no installer when the release has nothing for the platform', () => {
@@ -309,13 +311,13 @@ describe('updater-core check result', () => {
     ['win32', 'x64', 'nsis', 'installer', 'napture-0.24.0-x64-windows.exe'],
     ['win32', 'arm64', 'nsis', 'installer', 'napture-0.24.0-arm64-windows.exe'],
     ['win32', 'x64', 'portable', 'portable', 'napture-0.24.0-x64-windows-portable.exe'],
-    ['darwin', 'x64', 'mac', 'manual', 'napture-0.24.0-x64-macos.dmg'],
-    ['darwin', 'arm64', 'mac', 'manual', 'napture-0.24.0-arm64-macos.dmg'],
+    ['darwin', 'x64', 'mac', 'dmg', 'napture-0.24.0-x64-macos.dmg'],
+    ['darwin', 'arm64', 'mac', 'dmg', 'napture-0.24.0-arm64-macos.dmg'],
     ['linux', 'x64', 'appimage', 'appimage', 'napture-0.24.0-x86_64-linux.AppImage'],
     ['linux', 'arm64', 'appimage', 'appimage', 'napture-0.24.0-arm64-linux.AppImage'],
-    ['linux', 'x64', 'deb', 'manual', 'napture-0.24.0-amd64-linux.deb'],
-    ['linux', 'x64', 'rpm', 'manual', 'napture-0.24.0-x86_64-linux.rpm'],
-    ['linux', 'arm64', 'rpm', 'manual', 'napture-0.24.0-arm64-linux.rpm'],
+    ['linux', 'x64', 'deb', 'deb', 'napture-0.24.0-amd64-linux.deb'],
+    ['linux', 'x64', 'rpm', 'rpm', 'napture-0.24.0-x86_64-linux.rpm'],
+    ['linux', 'arm64', 'rpm', 'rpm', 'napture-0.24.0-arm64-linux.rpm'],
     ['linux', 'x64', 'tar', 'manual', 'napture-0.24.0-x64-linux.tar.gz']
   ])('%s/%s install (%s) uses %s with %s', (platform, arch, installKind, action, name) => {
     const result = buildUpdateCheckResult({
@@ -335,6 +337,46 @@ describe('updater-core check result', () => {
     } else {
       expect(result.download_url).toContain(name);
     }
+  });
+
+  test('reports the size the About card uses for its download estimate', () => {
+    const installer = asset('napture-0.24.0-x86_64-linux.rpm');
+    installer.size = 104857600;
+
+    const result = buildUpdateCheckResult({
+      releases: [makeRelease('0.24.0', { assets: [installer] })],
+      channel: 'stable',
+      currentVersion: '0.23.0',
+      platform: 'linux',
+      arch: 'x64',
+      installKind: 'rpm',
+      lastDownloadSpeedBps: 10485760
+    });
+
+    expect(result.install_action).toBe('rpm');
+    expect(result.download_size).toBe(104857600);
+    expect(result.installer_size).toBe(104857600);
+    expect(result.last_download_speed_bps).toBe(10485760);
+  });
+
+  test('reports a manual package size without an automatic download url', () => {
+    const installer = asset('napture-0.24.0-x64-linux.tar.gz');
+    installer.size = 5242880;
+
+    const result = buildUpdateCheckResult({
+      releases: [makeRelease('0.24.0', { assets: [installer] })],
+      channel: 'stable',
+      currentVersion: '0.23.0',
+      platform: 'linux',
+      arch: 'x64',
+      installKind: 'tar'
+    });
+
+    expect(result.manual).toBe(true);
+    expect(result.download_url).toBeNull();
+    expect(result.installer_size).toBe(5242880);
+    expect(result.download_size).toBeNull();
+    expect(result.last_download_speed_bps).toBeNull();
   });
 
   test('a portable install falls back to the installer when no portable build ships', () => {

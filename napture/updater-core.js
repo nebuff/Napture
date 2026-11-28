@@ -182,6 +182,7 @@ const INSTALL_KIND_PREFERENCES = {
   tar: [/\.tar\.gz$/],
   deb: [/\.deb$/],
   rpm: [/\.rpm$/],
+  mac: [/\.dmg$/],
   sandbox: [],
   nsis: [/^(?!.*portable).*\.exe$/],
   portable: [/portable\.exe$/, /\.exe$/]
@@ -221,7 +222,9 @@ function selectDownloadAsset(assets, options = {}) {
  *   extract   - unzip a dedicated update bundle over the app directory
  *   appimage  - replace the running AppImage and relaunch (no root needed)
  *   portable  - replace the portable .exe and relaunch
- *   installer - download and launch the platform installer/upgrader
+ *   installer - download and run the Windows NSIS installer silently
+ *   deb/rpm   - install the package with the system package manager, then relaunch
+ *   dmg       - mount, replace the .app bundle, then relaunch
  *   manual    - hand the package to the user / release page
  */
 function resolveInstallAction(options, asset, installer) {
@@ -230,6 +233,15 @@ function resolveInstallAction(options, asset, installer) {
   const name = String(installer.name || '').toLowerCase();
   if (options.platform === 'linux' && options.installKind === 'appimage' && name.endsWith('.appimage')) {
     return 'appimage';
+  }
+  if (options.platform === 'linux' && options.installKind === 'deb' && name.endsWith('.deb')) {
+    return 'deb';
+  }
+  if (options.platform === 'linux' && options.installKind === 'rpm' && name.endsWith('.rpm')) {
+    return 'rpm';
+  }
+  if (options.platform === 'darwin' && options.installKind === 'mac' && name.endsWith('.dmg')) {
+    return 'dmg';
   }
   if (options.platform === 'win32' && name.endsWith('.exe')) {
     // Only replace the file when the release really ships a portable build;
@@ -279,11 +291,18 @@ function buildUpdateCheckResult(options = {}) {
     download_url: asset
       ? asset.browser_download_url
       : (autoInstall && installer ? installer.browser_download_url : null),
-    download_size: asset && asset.size ? asset.size : null,
+    download_size: asset && asset.size
+      ? asset.size
+      : (autoInstall && installer && installer.size ? installer.size : null),
     // Set when only a manual install is possible: the package the user should
     // actually download for this OS/arch, not just a link to the release list.
     installer_url: installer ? installer.browser_download_url : null,
     installer_name: installer ? installer.name : null,
+    installer_size: installer && installer.size ? installer.size : null,
+    // The last download's average speed, used for the About card estimate.
+    last_download_speed_bps: Number(options.lastDownloadSpeedBps) > 0
+      ? Math.round(Number(options.lastDownloadSpeedBps))
+      : null,
     install_action: installAction,
     manual: !autoInstall
   };

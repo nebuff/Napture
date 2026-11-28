@@ -3406,9 +3406,21 @@ loadPinnedSites();
     loadBookmarks();
   }
 
+  // The first launch after an update restores the tabs that were open when
+  // Napture restarted. The marker is consumed once, so later launches follow
+  // the startup preference and tabs are never restored twice.
+  let restoreAfterUpdate = false;
+  if (window.naptureAPI && window.naptureAPI.consumeUpdateRestart) {
+    try {
+      restoreAfterUpdate = await window.naptureAPI.consumeUpdateRestart();
+    } catch (e) {
+      restoreAfterUpdate = false;
+    }
+  }
+
   const mode = currentSettings.startupMode || 'restore_all';
   const shouldRestorePinned = (mode === 'restore_all' || mode === 'restore_pinned' || mode === 'restore_pinned_bookmarks');
-  const shouldRestoreSession = (mode !== 'restore_none');
+  const shouldRestoreSession = (mode !== 'restore_none') || restoreAfterUpdate;
 
   if (shouldRestorePinned) {
   }
@@ -4038,7 +4050,13 @@ if (updateRestartBtn) {
       return;
     }
     if (window.naptureAPI && window.naptureAPI.installUpdate) {
-      window.naptureAPI.installUpdate().catch(err => console.error(err));
+      updateRestartBtn.disabled = true;
+      updateRestartBtn.textContent = 'Installing...';
+      window.naptureAPI.installUpdate().catch(err => {
+        console.error(err);
+        updateRestartBtn.disabled = false;
+        updateRestartBtn.textContent = 'Retry Install';
+      });
     }
   });
 }
@@ -4049,7 +4067,7 @@ function checkUpdates() {
       latestUpdateCheck = res || null;
       if (res && res.updateAvailable) {
         isUpdateAvailable = true;
-        if (updateRestartBtn) updateRestartBtn.textContent = res.manual ? 'Download Update' : 'Restart and Update';
+        if (updateRestartBtn) updateRestartBtn.textContent = res.manual ? 'Download Update' : 'Install and Update';
         if (updateCard) updateCard.classList.remove('hidden');
       } else {
         isUpdateAvailable = false;

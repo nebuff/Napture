@@ -171,11 +171,11 @@
 
     if (window.naptureAPI && window.naptureAPI.onUpdateDownloadProgress) {
       window.naptureAPI.onUpdateDownloadProgress((data) => {
-        const { percent, speedBps, remainingSeconds, isExtracting } = data;
+        const { percent, speedBps, remainingSeconds, isExtracting, status } = data;
 
         if (isExtracting) {
           statusTitle.textContent = 'Installing update';
-          statusSubtitle.textContent = 'Extracting and applying files...';
+          statusSubtitle.textContent = status || 'Extracting and applying files...';
           progressBar.classList.add('indeterminate');
           speedVal.textContent = 'Finishing up';
           timeVal.textContent = 'Please wait...';

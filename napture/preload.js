@@ -217,6 +217,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   savePinnedSites: (sites) => ipcRenderer.invoke('save-pinned-sites', sites),
   saveSession: (tabs) => ipcRenderer.invoke('save-session', tabs),
   loadSession: () => ipcRenderer.invoke('load-session'),
+  consumeUpdateRestart: () => ipcRenderer.invoke('consume-update-restart'),
   selectDownloadDirectory: () => ipcRenderer.invoke('select-download-directory'),
   importBrowserData: (browser, types) => ipcRenderer.invoke('import-browser-data', browser, types),
   importBookmarksFile: (filePath) => ipcRenderer.invoke('import-bookmarks-file', filePath),

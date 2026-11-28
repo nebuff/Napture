@@ -27,6 +27,19 @@ function getDesignSystemCss() {
   return _designSystemCss;
 }
 
+// The release-notes renderer is injected into the settings page script so it
+// can format GitHub markdown without adding a runtime dependency.
+let _releaseNotesSource = null;
+function getReleaseNotesSource() {
+  if (_releaseNotesSource !== null) return _releaseNotesSource;
+  try {
+    _releaseNotesSource = fs.readFileSync(path.join(__dirname, 'release-notes.js'), 'utf8');
+  } catch (e) {
+    _releaseNotesSource = '';
+  }
+  return _releaseNotesSource;
+}
+
 const DEFAULT_TOOLBAR_LAYOUT = [
   { id: 'home-btn', type: 'system', name: 'Home Button', enabled: true },
   { id: 'sep-1', type: 'separator', name: 'Fixed Separator', enabled: true },
@@ -1347,7 +1360,62 @@ function buildSettingsPage() {
       color: var(--text-secondary);
       line-height: 1.6;
       background: rgba(255, 255, 255, 0.02);
+      max-height: 260px;
+      overflow-y: auto;
     }
+    .update-release-notes h3,
+    .update-release-notes h4,
+    .update-release-notes h5,
+    .update-release-notes h6 {
+      margin: 10px 0 6px;
+      color: var(--text-primary);
+      font-weight: 600;
+      line-height: 1.35;
+    }
+    .update-release-notes h3 { font-size: 14px; }
+    .update-release-notes h4 { font-size: 13px; }
+    .update-release-notes h5,
+    .update-release-notes h6 { font-size: 12px; }
+    .update-release-notes p { margin: 6px 0; }
+    .update-release-notes ul,
+    .update-release-notes ol { margin: 6px 0; padding-left: 20px; }
+    .update-release-notes li { margin: 3px 0; }
+    .update-release-notes a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .update-release-notes a:hover { text-decoration: underline; }
+    .update-release-notes code {
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.07);
+      font-family: monospace;
+      font-size: 0.92em;
+    }
+    .update-release-notes pre {
+      margin: 8px 0;
+      padding: 10px 12px;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.2);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .update-release-notes pre code {
+      padding: 0;
+      background: transparent;
+    }
+    .update-release-notes blockquote {
+      margin: 8px 0;
+      padding-left: 10px;
+      border-left: 2px solid var(--border-color);
+    }
+    .update-release-notes hr {
+      margin: 10px 0;
+      border: 0;
+      border-top: 1px solid var(--border-color);
+    }
+    .update-release-notes strong { color: var(--text-primary); }
 
     .update-status-badge {
       display: inline-flex;
@@ -2270,6 +2338,7 @@ function buildSettingsPage() {
   <div id="toast-bar" style="display: none;"></div>
 
   <script>
+${getReleaseNotesSource()}
     const navItems = document.querySelectorAll('.nav-item');
     const sections = document.querySelectorAll('.section');
     const searchInput = document.getElementById('search-filter');
@@ -2966,6 +3035,65 @@ function buildSettingsPage() {
     const updateCardStatus = document.getElementById('update-card-status');
     const updateCardNotes = document.getElementById('update-card-notes');
 
+    function renderUpdateNotes(notes) {
+      if (typeof renderReleaseNotesMarkdown === 'function') {
+        return renderReleaseNotesMarkdown(notes);
+      }
+      return '<p>' + escapeHtml(notes || 'Performance improvements and bug fixes.') + '</p>';
+    }
+
+    if (updateCardNotes && typeof updateCardNotes.addEventListener === 'function') {
+      updateCardNotes.addEventListener('click', (event) => {
+        const target = event.target;
+        const link = target && target.closest ? target.closest('a[data-external-url]') : null;
+        if (!link) return;
+        event.preventDefault();
+        const url = link.getAttribute('data-external-url') || '';
+        const isHttp = url.indexOf('http://') === 0 || url.indexOf('https://') === 0;
+        if (isHttp && window.naptureAPI && window.naptureAPI.openExternal) {
+          window.naptureAPI.openExternal(url);
+        }
+      });
+    }
+
+    // Before downloading, show the package size and a rough time based on the
+    // last transfer Napture measured. A first run falls back to 5 MB/s; the
+    // updater window still shows the live ETA during the download.
+    const DEFAULT_UPDATE_SPEED_BPS = 5 * 1024 * 1024;
+    function formatUpdateSize(bytes) {
+      const value = Number(bytes);
+      if (!Number.isFinite(value) || value <= 0) return '';
+      if (value >= 1024 * 1024 * 1024) return (value / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
+      if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + ' MB';
+      if (value >= 1024) return Math.round(value / 1024) + ' KB';
+      return Math.round(value) + ' B';
+    }
+    function formatUpdateSpeed(bytesPerSecond) {
+      const value = Number(bytesPerSecond);
+      if (!Number.isFinite(value) || value <= 0) return '';
+      if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + ' MB/s';
+      if (value >= 1024) return Math.round(value / 1024) + ' KB/s';
+      return Math.round(value) + ' B/s';
+    }
+    function formatUpdateEta(bytes, bytesPerSecond) {
+      const value = Number(bytes);
+      const speed = Number(bytesPerSecond);
+      if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(speed) || speed <= 0) return '';
+      const seconds = Math.max(1, Math.round(value / speed));
+      if (seconds < 60) return 'about ' + seconds + 's';
+      const minutes = Math.floor(seconds / 60);
+      const rest = seconds % 60;
+      return 'about ' + minutes + 'm' + (rest ? ' ' + rest + 's' : '');
+    }
+    function formatUpdateDownloadMeta(bytes, lastSpeedBps) {
+      const size = formatUpdateSize(bytes);
+      if (!size) return '';
+      const speed = Number(lastSpeedBps) > 0 ? Number(lastSpeedBps) : DEFAULT_UPDATE_SPEED_BPS;
+      const eta = formatUpdateEta(bytes, speed);
+      const speedText = formatUpdateSpeed(speed);
+      return size + (eta && speedText ? ' · ' + eta + ' at ' + speedText : '');
+    }
+
     if (btnCheckUpdate) {
       btnCheckUpdate.addEventListener('click', () => {
         // A manual update opens the published installer; nothing can be installed
@@ -3033,17 +3161,46 @@ function buildSettingsPage() {
           return;
         }
 
-        // If an update is already ready, initiate install immediately
+        // If an update is already ready, download, install and restart in one go.
         if (btnCheckUpdate.dataset.action === 'install') {
+          const progressWrap = document.getElementById('update-card-progress');
+          const progressBar = document.getElementById('update-progress-bar-inner');
+          const progressPercent = document.getElementById('update-progress-percent');
+          const progressStatus = document.getElementById('update-progress-status');
+
           btnCheckUpdate.disabled = true;
-          if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Downloading & Installing...';
-          if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge info">Downloading update package...</span>';
+          if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Installing...';
+          if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge info">Downloading the update package...</span>';
+          if (progressWrap) progressWrap.style.display = 'block';
+          if (progressBar) progressBar.style.width = '0%';
+          if (progressPercent) progressPercent.textContent = '0%';
+          if (progressStatus) progressStatus.textContent = 'Downloading update package...';
+
+          let unsubscribe = null;
+          const stopProgress = () => {
+            if (typeof unsubscribe === 'function') unsubscribe();
+            unsubscribe = null;
+          };
+          if (window.naptureAPI.onUpdateDownloadProgress) {
+            unsubscribe = window.naptureAPI.onUpdateDownloadProgress((data) => {
+              if (!data) return;
+              const percent = Number.isFinite(data.percent) ? data.percent : 0;
+              if (progressBar) progressBar.style.width = percent + '%';
+              if (progressPercent) progressPercent.textContent = percent + '%';
+              if (progressStatus && data.status) progressStatus.textContent = data.status;
+            });
+          }
+
           if (window.naptureAPI && window.naptureAPI.installUpdate) {
             window.naptureAPI.installUpdate().catch(err => {
+              stopProgress();
+              if (progressWrap) progressWrap.style.display = 'none';
               if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge error">Update failed: ' + err.message + '</span>';
               btnCheckUpdate.disabled = false;
               if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Retry Install';
             });
+          } else {
+            stopProgress();
           }
           return;
         }
@@ -3080,21 +3237,23 @@ function buildSettingsPage() {
                 btnCheckUpdateText.textContent = res.installer_url ? 'Download' : 'Open Releases';
               }
               if (updateCardStatus) {
+                const meta = formatUpdateDownloadMeta(res.installer_size || res.download_size, res.last_download_speed_bps);
                 updateCardStatus.innerHTML = res.installer_url
-                  ? '<span class="update-status-badge info">Version ' + res.version + ' is available. Download the ' + res.installer_name + ' installer and run it to upgrade.</span>'
+                  ? '<span class="update-status-badge info">Version ' + res.version + ' is available' + (meta ? ' (' + meta + ')' : '') + '. Download the ' + res.installer_name + ' installer and run it to upgrade.</span>'
                   : '<span class="update-status-badge info">Version ' + res.version + ' is available, but this release has no package for your system. Check the release page for other platforms.</span>';
               }
             } else if (res.updateAvailable) {
               btnCheckUpdate.dataset.action = 'install';
-              if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Install & Restart';
+              if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Install and Update';
               btnCheckUpdate.classList.remove('btn-primary');
               btnCheckUpdate.classList.add('btn-success');
               if (updateCardStatus) {
-                updateCardStatus.innerHTML = '<span class="update-status-badge success">Version ' + res.version + ' is ready to install</span>';
+                const meta = formatUpdateDownloadMeta(res.download_size || res.installer_size, res.last_download_speed_bps);
+                updateCardStatus.innerHTML = '<span class="update-status-badge success">Version ' + res.version + ' is ready' + (meta ? ' (' + meta + ')' : '') + '. Napture will restart and reopen your tabs.</span>';
               }
               if (updateCardNotes) {
                 updateCardNotes.style.display = 'block';
-                updateCardNotes.innerHTML = '<strong>Release Notes:</strong><br>' + (res.release_notes ? res.release_notes.replace(/\\n/g, '<br>') : 'Performance improvements and bug fixes.');
+                updateCardNotes.innerHTML = '<strong>Release Notes:</strong>' + renderUpdateNotes(res.release_notes);
               }
             } else if (res.error) {
               if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Check Again';

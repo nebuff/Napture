@@ -39,4 +39,4 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
-      - run: npx jest tests/browser/updater-core.test.js tests/browser/updater.test.js tests/browser/updater-ui.test.js tests/browser/updater-data-safety.test.js tests/browser/updater-manual-download.test.js tests/browser/update-download.test.js
+      - run: npx jest tests/browser/updater-core.test.js tests/browser/updater.test.js tests/browser/updater-ui.test.js tests/browser/updater-data-safety.test.js tests/browser/updater-manual-download.test.js tests/browser/update-download.test.js tests/browser/update-install.test.js tests/browser/update-session.test.js

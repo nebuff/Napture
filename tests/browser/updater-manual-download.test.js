@@ -29,6 +29,8 @@ const MANUAL_RESULT = {
   install_action: 'manual',
   installer_url: INSTALLER_URL,
   installer_name: INSTALLER,
+  installer_size: 104857600,
+  last_download_speed_bps: 10485760,
   release_url: 'https://github.com/nebuff/Napture/releases'
 };
 
@@ -155,6 +157,9 @@ describe('settings Download button', () => {
     await flush();
     expect(api.checkForUpdates).toHaveBeenCalledTimes(1);
     expect(buttonText()).toBe('Download');
+    expect(statusText()).toContain('100.0 MB');
+    // 100 MB at the 10 MB/s measured during the last download.
+    expect(statusText()).toContain('about 10s at 10.0 MB/s');
 
     button.click();
     expect(api.downloadUpdatePackage).toHaveBeenCalledTimes(1);

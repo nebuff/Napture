@@ -51,13 +51,13 @@ const FALLBACK_HTML = `<!DOCTYPE html>
   <script>
     if (window.naptureAPI && window.naptureAPI.onUpdateDownloadProgress) {
       window.naptureAPI.onUpdateDownloadProgress((data) => {
-        const { percent, speedBps, remainingSeconds, isExtracting } = data;
+        const { percent, speedBps, remainingSeconds, isExtracting, status } = data;
         const pb = document.getElementById('progress-bar');
         const st = document.getElementById('status-title');
         const ss = document.getElementById('status-subtitle');
         if (isExtracting) {
           if (st) st.textContent = 'Installing update';
-          if (ss) ss.textContent = 'Extracting and applying files...';
+          if (ss) ss.textContent = status || 'Extracting and applying files...';
           if (pb) pb.style.width = '100%';
           return;
         }

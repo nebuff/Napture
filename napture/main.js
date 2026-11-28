@@ -5823,6 +5823,13 @@ ipcMain.handle('load-session', (event) => {
   }
   return require('./db/history').loadSession();
 });
+ipcMain.handle('consume-update-restart', () => {
+  try {
+    return consumeUpdateRestart(app.getPath('userData'));
+  } catch (e) {
+    return false;
+  }
+});
 
 ipcMain.handle('clear-browsing-data', async (event, options = {}) => {
   if (options.history) {
@@ -7145,6 +7152,8 @@ const { spawn } = require('child_process');
 let latestUpdateInfo = null;
 let updaterWindow = null;
 let isUpdating = false;
+let lastMeasuredDownloadSpeedBps = 0;
+let lastDownloadSpeedSavedAt = 0;
 const {
   GITHUB_RELEASES_URL,
   normalizeChannel,
@@ -7152,6 +7161,13 @@ const {
   sanitizeInstallerName
 } = require('./updater-core');
 const { downloadUpdateToFile: downloadFile } = require('./update-download');
+const {
+  buildLinuxPackagePlan,
+  getMacBundlePath,
+  buildMacInstallScript,
+  buildWindowsInstallerScript
+} = require('./update-install');
+const { markUpdateRestart, consumeUpdateRestart } = require('./update-session');
 
 let getUpdaterHtml;
 try {
@@ -7258,7 +7274,8 @@ ipcMain.handle('check-for-updates', async () => {
       currentVersion,
       platform: process.platform,
       arch: process.arch,
-      installKind: detectInstallKind()
+      installKind: detectInstallKind(),
+      lastDownloadSpeedBps: getLastDownloadSpeedBps()
     });
 
     latestUpdateInfo = result.updateAvailable ? { ...result, currentVersion } : null;
@@ -7306,7 +7323,43 @@ function openUpdaterWindow() {
   return win;
 }
 
+// Remembers the average speed the downloader reports so the next update check
+// can estimate its download time from a real transfer instead of a guess.
+function rememberDownloadSpeed(speedBps) {
+  const value = Number(speedBps);
+  if (!Number.isFinite(value) || value <= 0) return;
+  lastMeasuredDownloadSpeedBps = value;
+  const now = Date.now();
+  if (now - lastDownloadSpeedSavedAt < 1500) return;
+  lastDownloadSpeedSavedAt = now;
+  try {
+    setSetting('lastDownloadSpeedBps', Math.round(value));
+  } catch (e) {
+    // A failed speed preference must never affect the update itself.
+  }
+}
+
+function flushDownloadSpeed() {
+  if (!(lastMeasuredDownloadSpeedBps > 0)) return;
+  try {
+    setSetting('lastDownloadSpeedBps', Math.round(lastMeasuredDownloadSpeedBps));
+  } catch (e) {}
+}
+
+function getLastDownloadSpeedBps() {
+  if (lastMeasuredDownloadSpeedBps > 0) return lastMeasuredDownloadSpeedBps;
+  try {
+    const stored = Number(getSetting('lastDownloadSpeedBps', 0));
+    if (Number.isFinite(stored) && stored > 0) {
+      lastMeasuredDownloadSpeedBps = stored;
+      return stored;
+    }
+  } catch (e) {}
+  return 0;
+}
+
 function sendUpdaterProgress(payload) {
+  if (payload) rememberDownloadSpeed(payload.speedBps);
   if (updaterWindow && !updaterWindow.isDestroyed()) {
     updaterWindow.webContents.send('update-download-progress', payload);
   }
@@ -7315,6 +7368,35 @@ function sendUpdaterProgress(payload) {
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     settingsWindow.webContents.send('update-download-progress', payload);
   }
+}
+
+// The installer helpers need Napture to exit, so the updater card is left as the
+// only visible window with a clear "reopening" message instead of the whole app
+// appearing to vanish at once.
+function hideWindowsForUpdate() {
+  if (!updaterWindow || updaterWindow.isDestroyed()) return;
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win || win === updaterWindow || win.isDestroyed()) continue;
+    try { win.hide(); } catch (e) {}
+  }
+}
+
+function prepareUpdaterInstallScreen(status) {
+  hideWindowsForUpdate();
+  sendUpdaterProgress({
+    percent: 100,
+    receivedBytes: 0,
+    totalBytes: 0,
+    speedBps: 0,
+    remainingSeconds: 0,
+    isExtracting: true,
+    status
+  });
+}
+
+function installingUpdateStatus() {
+  const version = latestUpdateInfo && latestUpdateInfo.version ? ` ${latestUpdateInfo.version}` : '';
+  return `Installing Napture${version}. It will reopen with your tabs.`;
 }
 
 function shellQuote(value) {
@@ -7332,6 +7414,17 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
   });
 }
 
+// Saves the open tabs and leaves a one-shot marker so the relaunched app
+// restores them even when the startup preference is "new tab page".
+function prepareUpdateRestart() {
+  saveCurrentSessionFromMain();
+  try {
+    markUpdateRestart(app.getPath('userData'));
+  } catch (e) {
+    console.error('Failed to mark the update restart:', e);
+  }
+}
+
 // AppImages are plain single files the user owns, so the swap needs no root:
 // wait for this process to exit, overwrite the file, relaunch it.
 function replaceAppImage(newFilePath) {
@@ -7345,6 +7438,8 @@ function replaceAppImage(newFilePath) {
     throw new Error(`No permission to replace ${target}. The new AppImage was downloaded to ${newFilePath}.`);
   }
 
+  // app.exit() below skips before-quit, so snapshot the tabs here.
+  prepareUpdateRestart();
   const scriptPath = path.join(app.getPath('temp'), 'napture-appimage-update.sh');
   const script = `#!/bin/bash
 TARGET=${shellQuote(target)}
@@ -7359,13 +7454,15 @@ rm -f "$0"
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
   child.unref();
-  setTimeout(() => app.exit(0), 600);
+  prepareUpdaterInstallScreen(installingUpdateStatus());
+  setTimeout(() => app.exit(0), 1800);
 }
 
 // The portable build runs from a temp copy; the file the user launches lives in
 // PORTABLE_EXECUTABLE_FILE, so it can be swapped for the new one and relaunched.
 function replacePortableExecutable(newFilePath) {
   const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  prepareUpdateRestart();
   const scriptPath = path.join(app.getPath('temp'), 'napture-portable-update.cmd');
   const script = `@echo off
 setlocal
@@ -7379,15 +7476,92 @@ del /f /q "%~f0"
   fs.writeFileSync(scriptPath, script, 'utf8');
   const child = spawn('cmd.exe', ['/c', scriptPath], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
-  setTimeout(() => app.exit(0), 600);
+  prepareUpdaterInstallScreen(installingUpdateStatus());
+  setTimeout(() => app.exit(0), 1800);
 }
 
-// The NSIS installer upgrades the existing install itself; quit so it can
-// replace files in Program Files (it raises its own elevation prompt).
-function launchInstaller(filePath) {
-  const child = spawn(filePath, [], { detached: true, stdio: 'ignore' });
+function runCommand(command, args) {
+  return new Promise((resolve) => {
+    let output = '';
+    let child;
+    try {
+      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      resolve({ code: -1, output: e.message });
+      return;
+    }
+    child.stdout.on('data', (chunk) => { output += chunk.toString(); });
+    child.stderr.on('data', (chunk) => { output += chunk.toString(); });
+    child.on('error', (err) => resolve({ code: -1, output: `${output}${err.message}` }));
+    child.on('close', (code) => resolve({ code, output }));
+  });
+}
+
+// deb/rpm upgrades replace files in place; only the relaunch has to wait. The
+// desktop's polkit dialog asks for permission once, then Napture restarts on the
+// installed version with the session saved just before quitting.
+async function installLinuxPackage(installKind, filePath) {
+  const plan = buildLinuxPackagePlan(installKind, filePath);
+  if (plan.error) throw new Error(plan.error);
+
+  sendUpdaterProgress({
+    percent: 100, receivedBytes: 0, totalBytes: 0, speedBps: 0, remainingSeconds: 0,
+    isExtracting: true,
+    status: 'Approve the system prompt to install Napture.'
+  });
+
+  const result = await runCommand(plan.command, plan.args);
+  if (result.code !== 0) {
+    const lines = String(result.output || '').split('\n').map((line) => line.trim()).filter(Boolean);
+    const detail = lines[lines.length - 1] || '';
+    throw new Error(`Installation was not completed${detail ? `: ${detail}` : '.'}`);
+  }
+
+  prepareUpdateRestart();
+  const version = latestUpdateInfo && latestUpdateInfo.version ? ` ${latestUpdateInfo.version}` : '';
+  prepareUpdaterInstallScreen(`Restarting Napture${version}. Your tabs will reopen.`);
+  await new Promise((resolve) => setTimeout(resolve, 1600));
+  app.relaunch();
+  app.quit();
+}
+
+// macOS cannot replace its own running bundle. The detached helper waits for
+// the app to exit, mounts the dmg, swaps the .app, and opens it once.
+function installMacDmg(filePath) {
+  const bundlePath = getMacBundlePath(process.execPath);
+  if (!bundlePath) {
+    throw new Error('This copy of Napture is not running from an app bundle, so it cannot replace itself.');
+  }
+  const script = buildMacInstallScript({ dmgPath: filePath, bundlePath, pid: process.pid });
+  prepareUpdateRestart();
+  const scriptPath = path.join(app.getPath('temp'), 'napture-mac-update.sh');
+  fs.writeFileSync(scriptPath, script, { mode: 0o755 });
+  const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
   child.unref();
-  setTimeout(() => app.exit(0), 1200);
+  prepareUpdaterInstallScreen(installingUpdateStatus());
+  setTimeout(() => app.exit(0), 1800);
+}
+
+// A detached cmd helper waits for Napture to exit, runs the NSIS installer with
+// /S --force-run (silent install plus one relaunch) and disappears.
+function installWindowsNsis(filePath) {
+  prepareUpdateRestart();
+  const scriptPath = path.join(app.getPath('temp'), 'napture-nsis-update.cmd');
+  fs.writeFileSync(scriptPath, buildWindowsInstallerScript(), 'utf8');
+  const child = spawn('cmd.exe', ['/c', scriptPath], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    env: {
+      ...process.env,
+      NAPTURE_UPDATE_PID: String(process.pid),
+      NAPTURE_UPDATE_INSTALLER: filePath,
+      NAPTURE_UPDATE_TARGET: process.execPath
+    }
+  });
+  child.unref();
+  prepareUpdaterInstallScreen(installingUpdateStatus());
+  setTimeout(() => app.exit(0), 1800);
 }
 
 ipcMain.handle('install-update', async () => {
@@ -7442,11 +7616,20 @@ ipcMain.handle('install-update', async () => {
       const filePath = path.join(tempDir, fileName);
 
       downloadUpdateToFile(latestUpdateInfo.download_url, filePath, () => {
-        sendUpdaterProgress({ percent: 100, receivedBytes: 0, totalBytes: 0, speedBps: 0, remainingSeconds: 0, isExtracting: true });
+        flushDownloadSpeed();
+        sendUpdaterProgress({ percent: 100, receivedBytes: 0, totalBytes: 0, speedBps: 0, remainingSeconds: 0, isExtracting: true, status: 'Installing update...' });
         try {
           if (action === 'appimage') replaceAppImage(filePath);
           else if (action === 'portable') replacePortableExecutable(filePath);
-          else launchInstaller(filePath);
+          else if (action === 'deb' || action === 'rpm') {
+            installLinuxPackage(action, filePath).then(resolve).catch((err) => {
+              cleanupAndCloseUpdater(err.message || 'Could not install the update');
+              reject(err);
+            });
+            return;
+          }
+          else if (action === 'dmg') installMacDmg(filePath);
+          else installWindowsNsis(filePath);
           resolve();
         } catch (err) {
           cleanupAndCloseUpdater(err.message || 'Could not apply the update');
@@ -7513,6 +7696,7 @@ ipcMain.handle('install-update', async () => {
           const percent = totalBytes ? Math.round((receivedBytes / totalBytes) * 100) : 0;
           const elapsedMs = Date.now() - startTime;
           const speedBps = elapsedMs > 0 ? (receivedBytes / (elapsedMs / 1000)) : 0;
+          rememberDownloadSpeed(speedBps);
 
           let remainingSeconds = 0;
           if (totalBytes && speedBps > 0) {
@@ -7555,8 +7739,9 @@ ipcMain.handle('install-update', async () => {
             const zip = new AdmZip(zipPath);
             zip.extractAllTo(extractDir, true);
 
+            flushDownloadSpeed();
             // Save active tab session before closing windows for update
-            saveCurrentSessionFromMain();
+            prepareUpdateRestart();
 
             // Close/destroy all other active browser and settings windows now that extraction is complete and verified
             const allWindows = BrowserWindow.getAllWindows();
@@ -7767,6 +7952,7 @@ ipcMain.handle('download-update-package', async () => {
     downloadUpdateToFile(url, partPath, resolve, reject, { resume: true });
   });
   fs.renameSync(partPath, destPath);
+  flushDownloadSpeed();
 
   try { shell.showItemInFolder(destPath); } catch (e) {}
   return { downloaded: true, file_path: destPath, file_name: fileName };

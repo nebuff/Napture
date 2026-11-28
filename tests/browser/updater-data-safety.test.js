@@ -152,14 +152,73 @@ describe('the updater never touches the browser profile', () => {
   });
 
   test('the Windows installer hand-off deletes nothing', () => {
-    expect(functionSource('launchInstaller')).not.toMatch(/rmSync|unlink|rmdir|\.rm\(/);
+    expect(functionSource('installWindowsNsis')).not.toMatch(/rmSync|unlink|rmdir|\.rm\(/);
   });
 
   test('every automatic update action is wired to its implementation', () => {
     const install = installUpdateSource();
     expect(install).toContain("if (action === 'appimage') replaceAppImage(filePath);");
     expect(install).toContain("else if (action === 'portable') replacePortableExecutable(filePath);");
-    expect(install).toContain('else launchInstaller(filePath);');
+    expect(install).toContain("else if (action === 'deb' || action === 'rpm')");
+    expect(install).toContain('installLinuxPackage(action, filePath)');
+    expect(install).toContain("else if (action === 'dmg') installMacDmg(filePath);");
+    expect(install).toContain('else installWindowsNsis(filePath);');
+  });
+
+  test.each([
+    'replaceAppImage',
+    'replacePortableExecutable',
+    'installLinuxPackage',
+    'installMacDmg',
+    'installWindowsNsis'
+  ])('%s snapshots the open tabs before restarting', (name) => {
+    const body = functionSource(name);
+    const savedAt = body.indexOf('prepareUpdateRestart()');
+    const restartAt = Math.max(
+      body.lastIndexOf('app.exit'),
+      body.lastIndexOf('app.relaunch'),
+      body.lastIndexOf('app.quit')
+    );
+
+    expect(savedAt).toBeGreaterThan(-1);
+    expect(restartAt).toBeGreaterThan(-1);
+    // The snapshot has to be written before the process goes away.
+    expect(savedAt).toBeLessThan(restartAt);
+  });
+
+  test('the update snapshot saves the session and marks a one-time restore', () => {
+    const body = functionSource('prepareUpdateRestart');
+    expect(body).toContain('saveCurrentSessionFromMain()');
+    expect(body).toContain('markUpdateRestart(');
+  });
+
+  test('installer hand-offs leave the updater card visible until restart', () => {
+    for (const name of [
+      'replaceAppImage',
+      'replacePortableExecutable',
+      'installLinuxPackage',
+      'installMacDmg',
+      'installWindowsNsis'
+    ]) {
+      expect(functionSource(name)).toContain('prepareUpdaterInstallScreen(');
+    }
+
+    const screen = functionSource('prepareUpdaterInstallScreen');
+    expect(screen).toContain('hideWindowsForUpdate()');
+    expect(screen).toContain('sendUpdaterProgress(');
+
+    const hide = functionSource('hideWindowsForUpdate');
+    expect(hide).toContain('win === updaterWindow');
+    expect(hide).toContain('win.hide()');
+    expect(functionSource('installingUpdateStatus')).toContain('reopen');
+  });
+
+  test('the updater remembers the last measured speed for the next estimate', () => {
+    const section = updaterSource();
+    expect(section).toContain("setSetting('lastDownloadSpeedBps'");
+    expect(section).toContain('lastDownloadSpeedBps: getLastDownloadSpeedBps()');
+    expect(section).toContain('flushDownloadSpeed()');
+    expect(section).not.toMatch(/lastDownloadSpeedBps[^\n]*userData/i);
   });
 });
 

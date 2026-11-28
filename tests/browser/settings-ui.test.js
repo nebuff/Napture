@@ -466,7 +466,12 @@ describe('Settings Software Updater UI & Invariants', () => {
           getAllSettings: jest.fn().mockResolvedValue({}),
           checkForUpdates: jest.fn().mockImplementation(async () => {
             checkUpdatesCalled = true;
-            return { updateAvailable: true, version: '1.2.0', release_notes: 'Bug fixes' };
+            return {
+              updateAvailable: true,
+              version: '1.2.0',
+              release_notes: '## What changed\n\n- **Faster** *tabs* with `code`\n- [Docs](https://example.com)',
+              download_size: 104857600
+            };
           }),
           installUpdate: jest.fn().mockImplementation(async () => {
             installUpdateCalled = true;
@@ -493,11 +498,16 @@ describe('Settings Software Updater UI & Invariants', () => {
 
     expect(checkUpdatesCalled).toBe(true);
     expect(btnCheckUpdate.dataset.action).toBe('install');
-    expect(btnCheckUpdateText.textContent).toBe('Install & Restart');
+    expect(btnCheckUpdateText.textContent).toBe('Install and Update');
     expect(btnCheckUpdate.classList.contains('btn-success')).toBe(true);
-    expect(updateCardStatus.innerHTML).toContain('Version 1.2.0 is ready to install');
+    expect(updateCardStatus.innerHTML).toContain('Version 1.2.0 is ready (100.0 MB · about 20s at 5.0 MB/s). Napture will restart and reopen your tabs.');
     expect(updateCardNotes.style.display).toBe('block');
-    expect(updateCardNotes.innerHTML).toContain('Bug fixes');
+    expect(updateCardNotes.innerHTML).toContain('<h4>What changed</h4>');
+    expect(updateCardNotes.innerHTML).toContain('<strong>Faster</strong>');
+    expect(updateCardNotes.innerHTML).toContain('<em>tabs</em>');
+    expect(updateCardNotes.innerHTML).toContain('<code>code</code>');
+    expect(updateCardNotes.innerHTML).toContain('data-external-url="https://example.com"');
+    expect(updateCardNotes.innerHTML).not.toContain('**Faster**');
 
     // 2. Second click: install and restart
     clickHandler();
@@ -505,8 +515,8 @@ describe('Settings Software Updater UI & Invariants', () => {
 
     expect(installUpdateCalled).toBe(true);
     expect(btnCheckUpdate.disabled).toBe(true);
-    expect(btnCheckUpdateText.textContent).toBe('Downloading & Installing...');
-    expect(updateCardStatus.innerHTML).toContain('Downloading update package...');
+    expect(btnCheckUpdateText.textContent).toBe('Installing...');
+    expect(updateCardStatus.innerHTML).toContain('Downloading the update package...');
   });
 
   it('handles update checking when Napture is already up to date', async () => {
