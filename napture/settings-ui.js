@@ -2353,6 +2353,18 @@ ${getReleaseNotesSource()}
         .replace(/'/g, '&#039;');
     }
 
+    // ipcRenderer.invoke wraps a handler's message in transport text; showing
+    // that prefix makes a clear install error look like a crash. The install
+    // failures also carry a sudo command on its own line, which should read as
+    // copyable code rather than run-on prose.
+    function formatUpdateError(err) {
+      const message = String((err && err.message) || err || 'Unknown error')
+        .replace(/^Error invoking remote method '[^']*':\\s*(?:Error:\\s*)?/, '');
+      return escapeHtml(message)
+        .replace(/^(sudo .*)$/gm, '<code>$1</code>')
+        .replace(/\\n/g, '<br>');
+    }
+
     const toast = document.getElementById('toast-bar');
     function showToast(msg) {
       if (!toast) return;
@@ -3213,7 +3225,7 @@ ${getReleaseNotesSource()}
             }).catch(err => {
               stopProgress();
               if (progressWrap) progressWrap.style.display = 'none';
-              if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge error">Update failed: ' + err.message + '</span>';
+              if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge error">Update failed: ' + formatUpdateError(err) + '</span>';
               btnCheckUpdate.disabled = false;
               if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Retry Install';
             });

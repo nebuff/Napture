@@ -7178,6 +7178,9 @@ const {
 const { downloadUpdateToFile: downloadFile } = require('./update-download');
 const {
   buildLinuxPackagePlan,
+  buildLinuxFallbackPlan,
+  formatLinuxInstallFailure,
+  pkexecFailedBecauseBlocked,
   getMacBundlePath,
   buildMacInstallScript,
   buildWindowsInstallerScript
@@ -7525,24 +7528,86 @@ function runCommand(command, args) {
   });
 }
 
+// When automatic installation still fails (elevation refused, a dependency
+// error, ...), the updater popup closes within seconds: far too short to copy a
+// long command. Keep the exact sudo command in a modal that can copy it.
+async function showManualInstallDialog(err) {
+  const manualCommand = err && err.manualCommand;
+  if (!manualCommand) return false;
+
+  const options = {
+    type: 'error',
+    title: 'Napture update',
+    message: 'Napture could not install the update automatically.',
+    detail: `Run this command in a terminal, then open Napture again:\n\n${manualCommand}`,
+    buttons: ['Copy command', 'Close'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
+  };
+  const parent = updaterWindow && !updaterWindow.isDestroyed() ? updaterWindow : null;
+  const result = parent
+    ? await dialog.showMessageBox(parent, options)
+    : await dialog.showMessageBox(options);
+
+  if (result.response === 0) {
+    clipboard.writeText(manualCommand);
+    return true;
+  }
+  return false;
+}
+
 // deb/rpm upgrades replace files in place; only the relaunch has to wait. The
 // desktop's polkit dialog asks for permission once, then Napture restarts on the
 // installed version with the session saved just before quitting.
 async function installLinuxPackage(installKind, filePath) {
-  const plan = buildLinuxPackagePlan(installKind, filePath);
-  if (plan.error) throw new Error(plan.error);
+  const planOptions = {
+    // Running as root (a container, or Napture started with sudo) needs no
+    // elevation and must not open a password dialog.
+    isRoot: typeof process.geteuid === 'function' && process.geteuid() === 0,
+    pid: process.pid
+  };
+  let plan = buildLinuxPackagePlan(installKind, filePath, planOptions);
+  if (plan.error) {
+    const error = new Error(plan.error);
+    if (plan.manualCommand) error.manualCommand = plan.manualCommand;
+    throw error;
+  }
 
   sendUpdaterProgress({
     percent: 100, receivedBytes: 0, totalBytes: 0, speedBps: 0, remainingSeconds: 0,
     isExtracting: true,
-    status: 'Approve the system prompt to install Napture.'
+    status: plan.elevation === 'none'
+      ? 'Installing update...'
+      : 'Approve the system prompt to install Napture.'
   });
 
-  const result = await runCommand(plan.command, plan.args);
+  let result = await runCommand(plan.command, plan.args);
+
+  // Chromium marks this process no_new_privs (app.relaunch() does it on Linux
+  // too), and the kernel then ignores pkexec's setuid bit: pkexec exits with
+  // "pkexec must be setuid root" before any password dialog appears. Ask the
+  // system manager instead; it shows the same polkit dialog but runs the
+  // installer as root, outside this process tree.
+  if (result.code !== 0 && pkexecFailedBecauseBlocked(result.output)) {
+    const fallback = buildLinuxFallbackPlan(installKind, filePath, planOptions);
+    if (fallback.error) {
+      const error = new Error(fallback.error);
+      if (fallback.manualCommand) error.manualCommand = fallback.manualCommand;
+      throw error;
+    }
+    plan = fallback;
+    result = await runCommand(plan.command, plan.args);
+  }
+
   if (result.code !== 0) {
     const lines = String(result.output || '').split('\n').map((line) => line.trim()).filter(Boolean);
     const detail = lines[lines.length - 1] || '';
-    throw new Error(`Installation was not completed${detail ? `: ${detail}` : '.'}`);
+    const error = new Error(formatLinuxInstallFailure(detail, plan.manualCommand));
+    // The install-update handler turns this into a copyable in-app dialog; the
+    // command also stays on the error so a retry surface can show it again.
+    error.manualCommand = plan.manualCommand || null;
+    throw error;
   }
 
   prepareUpdateRestart();
@@ -7696,9 +7761,15 @@ ipcMain.handle('install-update', async () => {
           if (action === 'appimage') replaceAppImage(filePath);
           else if (action === 'portable') replacePortableExecutable(filePath);
           else if (action === 'deb' || action === 'rpm') {
-            installLinuxPackage(action, filePath).then(resolve).catch((err) => {
-              cleanupAndCloseUpdater(err.message || 'Could not install the update');
-              reject(err);
+            installLinuxPackage(action, filePath).then(resolve).catch(async (err) => {
+              // Show the manual sudo command before the popup disappears; a
+              // dialog problem must still close the updater instead of hanging it.
+              try {
+                await showManualInstallDialog(err);
+              } finally {
+                cleanupAndCloseUpdater(err.message || 'Could not install the update');
+                reject(err);
+              }
             });
             return;
           }
