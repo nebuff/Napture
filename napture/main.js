@@ -5825,7 +5825,19 @@ ipcMain.handle('load-session', (event) => {
 });
 ipcMain.handle('consume-update-restart', () => {
   try {
-    return consumeUpdateRestart(app.getPath('userData'));
+    const marker = readUpdateRestart(app.getPath('userData'));
+    const restored = consumeUpdateRestart(app.getPath('userData'));
+    try {
+      // Only a confirmed update (the relaunched version is the version that
+      // was being installed) makes the leftover package files safe to delete.
+      const runningVersion = String(app.getVersion() || '').replace(/^v/i, '').trim();
+      if (restored && marker && marker.targetVersion === runningVersion) {
+        cleanupStaleUpdatePartials(app.getPath('temp'));
+      }
+    } catch (e) {
+      // Cleanup must never prevent the post-update tab restore.
+    }
+    return restored;
   } catch (e) {
     return false;
   }
@@ -7152,6 +7164,9 @@ const { spawn } = require('child_process');
 let latestUpdateInfo = null;
 let updaterWindow = null;
 let isUpdating = false;
+let updateCancelRequested = false;
+let updateApplyStarted = false;
+let cancelActiveUpdateDownload = null;
 let lastMeasuredDownloadSpeedBps = 0;
 let lastDownloadSpeedSavedAt = 0;
 const {
@@ -7167,7 +7182,12 @@ const {
   buildMacInstallScript,
   buildWindowsInstallerScript
 } = require('./update-install');
-const { markUpdateRestart, consumeUpdateRestart } = require('./update-session');
+const {
+  markUpdateRestart,
+  readUpdateRestart,
+  consumeUpdateRestart,
+  cleanupStaleUpdatePartials
+} = require('./update-session');
 
 let getUpdaterHtml;
 try {
@@ -7298,12 +7318,15 @@ function openUpdaterWindow() {
 
   const win = new BrowserWindow({
     width: 460,
-    height: 300,
+    height: 296,
     frame: false,
-    transparent: false,
+    // The card paints its own rounded surface; an opaque window would show a
+    // square slab around it on Linux and Windows.
+    transparent: true,
     resizable: false,
+    center: true,
     alwaysOnTop: true,
-    backgroundColor: '#0F0F14',
+    backgroundColor: '#00000000',
     icon: path.join(__dirname, 'logo.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -7315,7 +7338,8 @@ function openUpdaterWindow() {
 
   const updaterHtmlPath = path.join(app.getPath('userData'), 'updater.html');
   try {
-    fs.writeFileSync(updaterHtmlPath, getUpdaterHtml(logoBase64), 'utf8');
+    const version = latestUpdateInfo && latestUpdateInfo.version;
+    fs.writeFileSync(updaterHtmlPath, getUpdaterHtml(logoBase64, version), 'utf8');
     win.loadFile(updaterHtmlPath);
   } catch (e) {
     console.error('Failed to write/load updater HTML:', e);
@@ -7419,7 +7443,11 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
 function prepareUpdateRestart() {
   saveCurrentSessionFromMain();
   try {
-    markUpdateRestart(app.getPath('userData'));
+    markUpdateRestart(
+      app.getPath('userData'),
+      Date.now(),
+      latestUpdateInfo && latestUpdateInfo.version
+    );
   } catch (e) {
     console.error('Failed to mark the update restart:', e);
   }
@@ -7572,35 +7600,71 @@ ipcMain.handle('install-update', async () => {
 
   const action = latestUpdateInfo.install_action || 'extract';
   isUpdating = true;
+  updateCancelRequested = false;
+  updateApplyStarted = false;
+  cancelActiveUpdateDownload = null;
   updaterWindow = openUpdaterWindow();
+  const thisUpdaterWindow = updaterWindow;
 
   function cleanupAndCloseUpdater(errMsg = null) {
-    isUpdating = false;
-    if (updaterWindow && !updaterWindow.isDestroyed()) {
+    if (updaterWindow === thisUpdaterWindow) {
+      isUpdating = false;
+      updateApplyStarted = false;
+      cancelActiveUpdateDownload = null;
+    }
+    if (thisUpdaterWindow && !thisUpdaterWindow.isDestroyed()) {
       if (errMsg) {
         try {
-          updaterWindow.webContents.send('update-download-error', { error: errMsg });
+          thisUpdaterWindow.webContents.send('update-download-error', { error: errMsg });
         } catch (e) {}
         setTimeout(() => {
-          if (updaterWindow && !updaterWindow.isDestroyed()) {
-            updaterWindow.close();
+          if (thisUpdaterWindow && !thisUpdaterWindow.isDestroyed()) {
+            thisUpdaterWindow.close();
           }
         }, 3000);
       } else {
-        updaterWindow.close();
+        thisUpdaterWindow.close();
       }
     }
-    if (browserWindows.size === 0 && !isImporting) {
+    if (browserWindows.size === 0 && !isImporting && !isUpdating) {
       if (process.platform !== 'darwin') {
         app.quit();
       }
     }
   }
 
-  updaterWindow.on('closed', () => {
-    updaterWindow = null;
-    isUpdating = false;
-    if (browserWindows.size === 0 && !isImporting) {
+  // Cancellation is a clean no-op update: keep the popup up just long enough
+  // to confirm, then close it without showing an error. Both the cancel path
+  // and the downloader's abort callback can call this, so it stays one-shot.
+  let updateCancelAnnounced = false;
+  function markUpdateCancelled() {
+    if (updateCancelAnnounced) return;
+    updateCancelAnnounced = true;
+    if (updaterWindow === thisUpdaterWindow) {
+      updateCancelRequested = true;
+      updateApplyStarted = false;
+      isUpdating = false;
+      cancelActiveUpdateDownload = null;
+    }
+    if (!thisUpdaterWindow || thisUpdaterWindow.isDestroyed()) return;
+    try {
+      thisUpdaterWindow.webContents.send('update-download-cancelled');
+    } catch (e) {}
+    setTimeout(() => {
+      if (thisUpdaterWindow && !thisUpdaterWindow.isDestroyed()) thisUpdaterWindow.close();
+    }, 900);
+  }
+
+  thisUpdaterWindow.on('closed', () => {
+    // A fast retry can open a new popup before this one finishes closing; only
+    // the current window may clear shared update state.
+    if (updaterWindow === thisUpdaterWindow) {
+      updaterWindow = null;
+      isUpdating = false;
+      updateApplyStarted = false;
+      cancelActiveUpdateDownload = null;
+    }
+    if (browserWindows.size === 0 && !isImporting && !isUpdating) {
       if (process.platform !== 'darwin') {
         app.quit();
       }
@@ -7613,9 +7677,19 @@ ipcMain.handle('install-update', async () => {
     return new Promise((resolve, reject) => {
       const tempDir = app.getPath('temp');
       const fileName = path.basename(latestUpdateInfo.installer_name || `napture-${latestUpdateInfo.version}-update`);
-      const filePath = path.join(tempDir, fileName);
+      // Version-scoped file: a partial from one release must never be appended
+      // to a different release's package.
+      const versionKey = String(latestUpdateInfo.version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
+      const filePath = path.join(tempDir, `napture-update-${versionKey}-${fileName}`);
+      const controller = new AbortController();
+
+      // Cancel is only offered while bytes are arriving; once the installer is
+      // handed off, interrupting it would be unsafe.
+      cancelActiveUpdateDownload = () => controller.abort();
 
       downloadUpdateToFile(latestUpdateInfo.download_url, filePath, () => {
+        cancelActiveUpdateDownload = null;
+        updateApplyStarted = true;
         flushDownloadSpeed();
         sendUpdaterProgress({ percent: 100, receivedBytes: 0, totalBytes: 0, speedBps: 0, remainingSeconds: 0, isExtracting: true, status: 'Installing update...' });
         try {
@@ -7636,9 +7710,16 @@ ipcMain.handle('install-update', async () => {
           reject(err);
         }
       }, (err) => {
+        cancelActiveUpdateDownload = null;
+        if (updateCancelRequested || (err && err.name === 'AbortError')) {
+          // Keep the partial installer; the next click resumes it.
+          markUpdateCancelled();
+          resolve({ cancelled: true });
+          return;
+        }
         cleanupAndCloseUpdater(err.message || 'Network download error');
         reject(err);
-      });
+      }, { resume: true, signal: controller.signal });
     });
   }
 
@@ -7646,86 +7727,31 @@ ipcMain.handle('install-update', async () => {
     const url = latestUpdateInfo.download_url;
     
     const tempDir = app.getPath('temp');
-    const zipPath = path.join(tempDir, 'napture-update.zip');
+    const versionKey = String(latestUpdateInfo.version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const zipPath = path.join(tempDir, `napture-update-${versionKey}.zip`);
     const extractDir = path.join(tempDir, 'napture-update-files');
 
-    function downloadWithRedirects(targetUrl, redirectCount = 0) {
-      if (redirectCount > 5) {
-        cleanupAndCloseUpdater('Too many redirects while downloading update.');
-        return reject(new Error('Too many redirects while downloading update.'));
-      }
+    let extractCancelled = false;
+    const controller = new AbortController();
 
-      const file = fs.createWriteStream(zipPath);
-      const reqProto = targetUrl.startsWith('https') ? https : http;
+    cancelActiveUpdateDownload = () => {
+      if (extractCancelled) return;
+      extractCancelled = true;
+      try { controller.abort(); } catch (e) {}
+      markUpdateCancelled();
+    };
 
-      file.on('error', (err) => {
-        file.destroy();
-        fs.unlink(zipPath, () => {});
-        cleanupAndCloseUpdater(err.message || 'File write error');
-        reject(err);
-      });
-
-      const req = reqProto.get(targetUrl, (res) => {
-        if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-          file.destroy();
-          fs.unlink(zipPath, () => {});
-          let nextUrl = res.headers.location;
-          if (nextUrl.startsWith('/')) {
-            const parsed = new URL(targetUrl);
-            nextUrl = `${parsed.protocol}//${parsed.host}${nextUrl}`;
-          }
-          return downloadWithRedirects(nextUrl, redirectCount + 1);
-        }
-
-        if (res.statusCode !== 200) {
-          file.destroy();
-          fs.unlink(zipPath, () => {});
-          const errorMsg = 'Failed to download update (HTTP ' + res.statusCode + ')';
-          cleanupAndCloseUpdater(errorMsg);
-          return reject(new Error(errorMsg));
-        }
-
-        const totalBytes = parseInt(res.headers['content-length'] || '0', 10);
-        let receivedBytes = 0;
-        const startTime = Date.now();
-
-        res.on('data', (chunk) => {
-          receivedBytes += chunk.length;
-          file.write(chunk);
-
-          const percent = totalBytes ? Math.round((receivedBytes / totalBytes) * 100) : 0;
-          const elapsedMs = Date.now() - startTime;
-          const speedBps = elapsedMs > 0 ? (receivedBytes / (elapsedMs / 1000)) : 0;
-          rememberDownloadSpeed(speedBps);
-
-          let remainingSeconds = 0;
-          if (totalBytes && speedBps > 0) {
-            remainingSeconds = Math.round((totalBytes - receivedBytes) / speedBps);
-          }
-
-          if (updaterWindow && !updaterWindow.isDestroyed()) {
-            updaterWindow.webContents.send('update-download-progress', {
-              percent,
-              receivedBytes,
-              totalBytes,
-              speedBps,
-              remainingSeconds,
-              isExtracting: false
-            });
-          }
-        });
-
-        res.on('end', () => {
-          file.end();
-        });
-
-        file.on('close', () => {
+    // Fetch through the resumable downloader so a cancelled update can keep
+    // its partial zip and pick up with a Range request on the next try.
+    downloadUpdateToFile(url, zipPath, () => {
+      cancelActiveUpdateDownload = null;
+      updateApplyStarted = true;
           try {
             if (updaterWindow && !updaterWindow.isDestroyed()) {
               updaterWindow.webContents.send('update-download-progress', {
                 percent: 100,
-                receivedBytes: totalBytes,
-                totalBytes: totalBytes,
+                receivedBytes: 0,
+                totalBytes: 0,
                 speedBps: 0,
                 remainingSeconds: 0,
                 isExtracting: true
@@ -7911,20 +7937,36 @@ rm -rf "${extractDir}" "${zipPath}" "\$0"
             cleanupAndCloseUpdater("Extraction or script creation failed: " + e.message);
             reject(new Error("Extraction or script creation failed: " + e.message));
           }
-        });
-      });
-
-      req.on('error', (err) => {
-        file.destroy();
-        fs.unlink(zipPath, () => {});
-        cleanupAndCloseUpdater(err.message || 'Network download error');
-        reject(err);
-      });
-    }
-
-    downloadWithRedirects(url);
+    }, (err) => {
+      cancelActiveUpdateDownload = null;
+      if (updateCancelRequested || (err && err.name === 'AbortError')) {
+        // The partial zip stays in temp so the next click resumes it.
+        markUpdateCancelled();
+        resolve({ cancelled: true });
+        return;
+      }
+      cleanupAndCloseUpdater(err.message || 'Network download error');
+      reject(err);
+    }, { resume: true, signal: controller.signal });
   });
 });
+
+// Only a download can be cancelled. Once the package is extracted or handed to
+// the platform installer, stopping halfway would leave the app in a partial
+// state, so the request is refused and the popup hides its cancel control.
+ipcMain.handle('cancel-update', () => {
+  if (updateApplyStarted) return { cancelled: false, reason: 'install-started' };
+  if (!cancelActiveUpdateDownload) return { cancelled: false, reason: 'not-downloading' };
+  updateCancelRequested = true;
+  try {
+    cancelActiveUpdateDownload();
+  } catch (e) {
+    updateCancelRequested = false;
+    return { cancelled: false, reason: 'abort-failed' };
+  }
+  return { cancelled: true };
+});
+
 // Manual updates (deb/rpm/dmg/tar) cannot be applied in place. Instead of
 // handing the asset URL to the system browser (which silently does nothing on
 // machines with no default browser configured), fetch the package itself.

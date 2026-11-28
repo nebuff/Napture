@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   syncBookmarkTabs: (ids) => ipcRenderer.send('sync-bookmark-tabs', ids),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
+  cancelUpdate: () => ipcRenderer.invoke('cancel-update'),
   downloadUpdatePackage: () => ipcRenderer.invoke('download-update-package'),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   onUpdateDownloadProgress: (callback) => {
@@ -45,6 +46,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('update-download-error', subscription);
     return () => ipcRenderer.removeListener('update-download-error', subscription);
+  },
+  onUpdateDownloadCancelled: (callback) => {
+    const subscription = () => callback();
+    ipcRenderer.on('update-download-cancelled', subscription);
+    return () => ipcRenderer.removeListener('update-download-cancelled', subscription);
   },
   controlMedia: (action, value) => ipcRenderer.send('control-media', { action, value }),
   getActiveMediaInfo: () => ipcRenderer.invoke('get-active-media-info'),

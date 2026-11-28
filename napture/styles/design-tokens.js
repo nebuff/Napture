@@ -51,6 +51,7 @@ const colors = {
   accentHover: '#6c7af7',
   accentActive: '#4b5be5',
   accentSoft: 'rgba(127, 140, 255, 0.18)',
+  accentGlow: 'rgba(127, 140, 255, 0.35)',
 
   // Status
   success: '#28a745',
