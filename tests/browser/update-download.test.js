@@ -57,6 +57,7 @@ describe('update downloads', () => {
 
     expect(fs.readFileSync(dest)).toEqual(BODY);
     expect(progress.length).toBeGreaterThan(0);
+    expect(progress[0].resumedFromBytes).toBe(0);
     expect(progress[progress.length - 1].percent).toBe(100);
     expect(progress[progress.length - 1].receivedBytes).toBe(BODY.length);
   });
@@ -74,9 +75,15 @@ describe('update downloads', () => {
       res.end(BODY.subarray(start));
     };
 
-    await run(`${baseUrl}/pkg`, { resume: true });
+    const progress = [];
+    await run(`${baseUrl}/pkg`, {
+      resume: true,
+      onProgress: (event) => progress.push(event)
+    });
 
     expect(rangeHeader).toBe(`bytes=${start}-`);
+    expect(progress[0].resumedFromBytes).toBe(start);
+    expect(progress[0].receivedBytes).toBe(start);
     expect(fs.readFileSync(dest)).toEqual(BODY);
   });
 
@@ -162,6 +169,84 @@ describe('update downloads', () => {
 
   test('reports an HTTP error without creating a package', async () => {
     await expect(run(`${baseUrl}/missing`)).rejects.toThrow('HTTP 404');
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+
+  test('aborts an in-progress download when the signal fires', async () => {
+    const controller = new AbortController();
+    let progressSeen = 0;
+
+    handler = (req, res) => {
+      res.writeHead(200, { 'Content-Length': BODY.length, Connection: 'close' });
+      res.write(BODY.subarray(0, 512));
+      // Keep the response open so the download is genuinely in progress.
+    };
+
+    await expect(run(`${baseUrl}/pkg`, {
+      signal: controller.signal,
+      onProgress: () => {
+        progressSeen += 1;
+        controller.abort();
+      }
+    })).rejects.toMatchObject({ name: 'AbortError' });
+
+    expect(progressSeen).toBeGreaterThan(0);
+    // Partial bytes stay on disk; the caller decides whether to delete them.
+    expect(fs.statSync(dest).size).toBeGreaterThan(0);
+    expect(fs.statSync(dest).size).toBeLessThan(BODY.length);
+  });
+
+  test('resumes a cancelled download from its partial file', async () => {
+    const controller = new AbortController();
+    handler = (req, res) => {
+      res.writeHead(200, { 'Content-Length': BODY.length, Connection: 'close' });
+      res.write(BODY.subarray(0, 1000));
+    };
+
+    await expect(run(`${baseUrl}/pkg`, {
+      signal: controller.signal,
+      onProgress: () => controller.abort()
+    })).rejects.toMatchObject({ name: 'AbortError' });
+
+    const partialSize = fs.statSync(dest).size;
+    expect(partialSize).toBeGreaterThan(0);
+    expect(partialSize).toBeLessThan(BODY.length);
+
+    let rangeHeader;
+    handler = (req, res) => {
+      rangeHeader = req.headers.range;
+      const start = parseInt(String(rangeHeader).match(/bytes=(\d+)-/)[1], 10);
+      res.writeHead(206, {
+        'Content-Length': BODY.length - start,
+        Connection: 'close'
+      });
+      res.end(BODY.subarray(start));
+    };
+
+    const resumedProgress = [];
+    await run(`${baseUrl}/pkg`, {
+      resume: true,
+      onProgress: (event) => resumedProgress.push(event)
+    });
+
+    expect(rangeHeader).toBe(`bytes=${partialSize}-`);
+    expect(resumedProgress[0].resumedFromBytes).toBe(partialSize);
+    expect(fs.readFileSync(dest)).toEqual(BODY);
+  });
+
+  test('does not start a download when the signal is already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let hit = false;
+    handler = (req, res) => {
+      hit = true;
+      serveFullBody(req, res);
+    };
+
+    await expect(run(`${baseUrl}/pkg`, { signal: controller.signal }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+
+    expect(hit).toBe(false);
     expect(fs.existsSync(dest)).toBe(false);
   });
 });

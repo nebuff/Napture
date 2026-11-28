@@ -33,14 +33,33 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
   if (startAt > 0) headers.Range = `bytes=${startAt}-`;
 
   const reqProto = url.startsWith('https') ? https : http;
+  const signal = options.signal;
   let finished = false;
   let abortResponse = null;
+
+  const abortError = () => {
+    const err = new Error('Update download cancelled');
+    err.name = 'AbortError';
+    return err;
+  };
+
+  let abortListener = null;
+  const cleanupAbortListener = () => {
+    if (signal && abortListener) signal.removeEventListener('abort', abortListener);
+    abortListener = null;
+  };
 
   const failOnce = (err) => {
     if (finished) return;
     finished = true;
+    cleanupAbortListener();
     fail(err);
   };
+
+  if (signal && signal.aborted) {
+    fail(abortError());
+    return;
+  }
 
   const req = reqProto.get(url, { headers }, (res) => {
     if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
@@ -52,6 +71,7 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
       }
       // This attempt is over; a late socket error must not fail the redirect.
       finished = true;
+      cleanupAbortListener();
       downloadUpdateToFile(nextUrl, destPath, done, fail, {
         ...options,
         redirectCount: redirectCount + 1
@@ -64,6 +84,7 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
       res.resume();
       try { fs.unlinkSync(destPath); } catch (e) {}
       finished = true;
+      cleanupAbortListener();
       downloadUpdateToFile(url, destPath, done, fail, {
         ...options,
         redirectCount: redirectCount + 1
@@ -85,6 +106,7 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
     const finish = (err) => {
       if (settled) return;
       settled = true;
+      cleanupAbortListener();
       if (err) fail(err);
       else done();
     };
@@ -123,18 +145,30 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
       const remainingSeconds = totalBytes && speedBps > 0
         ? Math.round((totalBytes - receivedBytes) / speedBps)
         : 0;
-      options.onProgress({ percent, receivedBytes, totalBytes, speedBps, remainingSeconds, isExtracting: false });
+      // resumedFromBytes is the offset this attempt continued from, so the UI
+      // can tell a resumed download apart from a fresh one that just started.
+      options.onProgress({
+        percent,
+        receivedBytes,
+        totalBytes,
+        speedBps,
+        remainingSeconds,
+        resumedFromBytes: appending ? startAt : 0,
+        isExtracting: false
+      });
     };
 
     if (appending) reportProgress();
 
     res.on('data', (chunk) => {
+      if (settled) return;
       receivedBytes += chunk.length;
       file.write(chunk);
       reportProgress();
     });
 
     res.on('end', () => {
+      if (settled) return;
       try { file.end(); } catch (e) { finish(e); }
     });
     res.on('aborted', () => abortWith(new Error('Download interrupted')));
@@ -147,6 +181,24 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
     else failOnce(err);
   });
   req.setTimeout(60000, () => req.destroy(new Error('Timed out downloading update')));
+
+  // Cancel works both before headers (destroy the request) and while bytes are
+  // flowing (close the file stream, which reports the partial download).
+  if (signal) {
+    abortListener = () => {
+      if (finished) return;
+      if (abortResponse) {
+        abortResponse(abortError());
+        return;
+      }
+      finished = true;
+      cleanupAbortListener();
+      try { req.destroy(); } catch (e) {}
+      fail(abortError());
+    };
+    signal.addEventListener('abort', abortListener, { once: true });
+    if (signal.aborted) abortListener();
+  }
 }
 
 module.exports = { downloadUpdateToFile, MAX_REDIRECTS };
