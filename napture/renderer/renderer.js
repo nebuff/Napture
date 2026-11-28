@@ -4022,7 +4022,17 @@ if (updateRestartBtn) {
     // upgraded by downloading the published package, so don't fail silently.
     if (latestUpdateCheck && latestUpdateCheck.manual) {
       const url = latestUpdateCheck.installer_url || latestUpdateCheck.release_url;
-      if (url && window.naptureAPI && window.naptureAPI.openExternal) {
+      if (latestUpdateCheck.installer_url && window.naptureAPI && window.naptureAPI.downloadUpdatePackage) {
+        updateRestartBtn.disabled = true;
+        updateRestartBtn.textContent = 'Downloading...';
+        window.naptureAPI.downloadUpdatePackage().then(() => {
+          updateRestartBtn.disabled = false;
+          updateRestartBtn.textContent = 'Downloaded';
+        }).catch(() => {
+          updateRestartBtn.disabled = false;
+          updateRestartBtn.textContent = 'Retry Download';
+        });
+      } else if (url && window.naptureAPI && window.naptureAPI.openExternal) {
         window.naptureAPI.openExternal(url);
       }
       return;

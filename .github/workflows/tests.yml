@@ -23,3 +23,20 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
       - run: npm test
+
+  # The updater picks assets, install actions and profile paths per platform, so
+  # its suite runs on the platforms it updates, not only on Linux. Keep the
+  # command on one line: Windows runners use PowerShell, not bash.
+  updater:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npx jest tests/browser/updater-core.test.js tests/browser/updater.test.js tests/browser/updater-ui.test.js tests/browser/updater-data-safety.test.js tests/browser/updater-manual-download.test.js tests/browser/update-download.test.js

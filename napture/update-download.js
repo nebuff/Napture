@@ -1,0 +1,152 @@
+// Resumable downloader for update packages. Kept free of Electron so the
+// Range/retry behaviour can be tested against a real HTTP server.
+
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+
+const MAX_REDIRECTS = 5;
+
+// Streams url into destPath. With { resume: true } an existing destPath is
+// treated as a partial download and continued with a Range request. A failed
+// or interrupted attempt leaves the received bytes on disk so the next call
+// can pick up where it stopped.
+function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
+  const redirectCount = options.redirectCount || 0;
+  if (redirectCount > MAX_REDIRECTS) {
+    fail(new Error('Too many redirects while downloading update.'));
+    return;
+  }
+
+  let startAt = 0;
+  if (options.resume) {
+    try {
+      const stat = fs.statSync(destPath);
+      if (stat.isFile() && stat.size > 0) startAt = stat.size;
+    } catch (e) {
+      // No partial file yet.
+    }
+  }
+
+  // A package is fetched once, so do not keep the socket alive afterwards.
+  const headers = { 'User-Agent': options.userAgent || 'Napture', Connection: 'close' };
+  if (startAt > 0) headers.Range = `bytes=${startAt}-`;
+
+  const reqProto = url.startsWith('https') ? https : http;
+  let finished = false;
+  let abortResponse = null;
+
+  const failOnce = (err) => {
+    if (finished) return;
+    finished = true;
+    fail(err);
+  };
+
+  const req = reqProto.get(url, { headers }, (res) => {
+    if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+      res.resume();
+      let nextUrl = res.headers.location;
+      if (nextUrl.startsWith('/')) {
+        const parsed = new URL(url);
+        nextUrl = `${parsed.protocol}//${parsed.host}${nextUrl}`;
+      }
+      // This attempt is over; a late socket error must not fail the redirect.
+      finished = true;
+      downloadUpdateToFile(nextUrl, destPath, done, fail, {
+        ...options,
+        redirectCount: redirectCount + 1
+      });
+      return;
+    }
+
+    // The partial file no longer lines up with the remote one: start over.
+    if (res.statusCode === 416 && startAt > 0) {
+      res.resume();
+      try { fs.unlinkSync(destPath); } catch (e) {}
+      finished = true;
+      downloadUpdateToFile(url, destPath, done, fail, {
+        ...options,
+        redirectCount: redirectCount + 1
+      });
+      return;
+    }
+
+    const appending = res.statusCode === 206 && startAt > 0;
+    if (res.statusCode !== 200 && !appending) {
+      res.resume();
+      failOnce(new Error('Failed to download update (HTTP ' + res.statusCode + ')'));
+      return;
+    }
+
+    const file = fs.createWriteStream(destPath, { flags: appending ? 'a' : 'w' });
+    let settled = false;
+    let failure = null;
+
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      if (err) fail(err);
+      else done();
+    };
+
+    // Flush whatever arrived before reporting the failure, so a retry can
+    // resume instead of starting from zero.
+    const abortWith = (err) => {
+      if (settled || failure) return;
+      failure = err || new Error('Download interrupted');
+      try {
+        file.end();
+      } catch (e) {
+        try { file.destroy(); } catch (e2) {}
+        finish(failure);
+      }
+    };
+
+    abortResponse = abortWith;
+    file.on('close', () => finish(failure));
+    file.on('error', (err) => {
+      failure = failure || err;
+      finish(failure);
+    });
+
+    const contentLength = parseInt(res.headers['content-length'] || '0', 10);
+    const totalBytes = appending ? startAt + contentLength : contentLength;
+    let receivedBytes = appending ? startAt : 0;
+    const startTime = Date.now();
+
+    const reportProgress = () => {
+      if (typeof options.onProgress !== 'function') return;
+      const percent = totalBytes ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : 0;
+      const elapsedMs = Date.now() - startTime;
+      const downloaded = receivedBytes - (appending ? startAt : 0);
+      const speedBps = elapsedMs > 0 ? downloaded / (elapsedMs / 1000) : 0;
+      const remainingSeconds = totalBytes && speedBps > 0
+        ? Math.round((totalBytes - receivedBytes) / speedBps)
+        : 0;
+      options.onProgress({ percent, receivedBytes, totalBytes, speedBps, remainingSeconds, isExtracting: false });
+    };
+
+    if (appending) reportProgress();
+
+    res.on('data', (chunk) => {
+      receivedBytes += chunk.length;
+      file.write(chunk);
+      reportProgress();
+    });
+
+    res.on('end', () => {
+      try { file.end(); } catch (e) { finish(e); }
+    });
+    res.on('aborted', () => abortWith(new Error('Download interrupted')));
+    res.on('error', (err) => abortWith(err));
+  });
+
+  req.on('error', (err) => {
+    if (finished) return;
+    if (abortResponse) abortResponse(err);
+    else failOnce(err);
+  });
+  req.setTimeout(60000, () => req.destroy(new Error('Timed out downloading update')));
+}
+
+module.exports = { downloadUpdateToFile, MAX_REDIRECTS };

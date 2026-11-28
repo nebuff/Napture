@@ -95,16 +95,20 @@ describe('shared-utils', () => {
 
       expect(versions).toEqual({
         naptureVersion: '1.1.3',
-        newebChromiumVersion: 'v1.3b12'
+        newebChromiumVersion: 'v1.3b12',
+        electronVersion: process.versions.electron || 'Unknown',
+        chromiumVersion: process.versions.chrome || 'Unknown'
       });
     });
 
-    it('reads napture and newebxEngine from versions.json', () => {
+    it('reads napture, newebxEngine, and runtime versions from versions.json', () => {
       const mockFs = require('fs');
       mockFs.existsSync.mockImplementation((p) => p.endsWith('versions.json'));
       jest.doMock(versionsPath, () => ({
         napture: '2.0.0',
-        newebxEngine: 'v2.0b1'
+        newebxEngine: 'v2.0b1',
+        electronVersion: '46.0.0-alpha.13',
+        chromiumVersion: '158.0.8127.88'
       }));
 
       sharedUtils = require('../../napture/shared-utils');
@@ -112,7 +116,9 @@ describe('shared-utils', () => {
 
       expect(versions).toEqual({
         naptureVersion: '2.0.0',
-        newebChromiumVersion: 'v2.0b1'
+        newebChromiumVersion: 'v2.0b1',
+        electronVersion: '46.0.0-alpha.13',
+        chromiumVersion: '158.0.8127.88'
       });
     });
 
@@ -179,7 +185,9 @@ describe('shared-utils', () => {
 
       expect(versions).toEqual({
         naptureVersion: '1.1.3',
-        newebChromiumVersion: 'v1.3b12'
+        newebChromiumVersion: 'v1.3b12',
+        electronVersion: process.versions.electron || 'Unknown',
+        chromiumVersion: process.versions.chrome || 'Unknown'
       });
     });
   });

@@ -121,10 +121,11 @@ describe('the updater never touches the browser profile', () => {
       .split('\n')
       .filter((line) => /\b(rmSync|unlinkSync|fs\.unlink)\s*\(/.test(line));
 
-    // The zip flow cleans up after itself, so there is at least one removal.
+    // The zip flow and the manual downloader clean up after themselves, so
+    // there is at least one removal.
     expect(removals.length).toBeGreaterThan(0);
     for (const line of removals) {
-      expect(line).toMatch(/extractDir|zipPath|filePath|scriptPath|tempDir/i);
+      expect(line).toMatch(/extractDir|zipPath|destPath|filePath|scriptPath|tempDir/i);
       expect(line).not.toMatch(/userData|history\.db|Application Support|Library/i);
     }
   });

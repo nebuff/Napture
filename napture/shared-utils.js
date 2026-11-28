@@ -23,6 +23,8 @@ function getLogoDataUrl() {
 function getAppVersions() {
   let naptureVersion = '1.1.3';
   let newebChromiumVersion = 'v1.3b12';
+  let electronVersion = process.versions.electron || 'Unknown';
+  let chromiumVersion = process.versions.chrome || 'Unknown';
 
   try {
     const localVersions = path.join(__dirname, 'versions.json');
@@ -35,6 +37,8 @@ function getAppVersions() {
       if (data.newebxEngine) newebChromiumVersion = data.newebxEngine;
       else if (data.newebChromium) newebChromiumVersion = data.newebChromium;
       else if (data.newebEngine) newebChromiumVersion = data.newebEngine;
+      if (data.electronVersion) electronVersion = data.electronVersion;
+      if (data.chromiumVersion) chromiumVersion = data.chromiumVersion;
     }
   } catch (e) {}
 
@@ -51,7 +55,7 @@ function getAppVersions() {
     }
   } catch (err) {}
 
-  return { naptureVersion, newebChromiumVersion };
+  return { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion };
 }
 
 function isNeProtocolSupported() {

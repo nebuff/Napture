@@ -210,12 +210,12 @@ function buildSettingsPage() {
   const settings = { ...defaults, ...stored };
   const lang = settings.language || 'en-US';
   const t = (k) => (i18n ? i18n.t(k, lang) : k);
-  const { naptureVersion, newebChromiumVersion } = getAppVersions();
+  const { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion } = getAppVersions();
   const neSupported = typeof isNeProtocolSupported === 'function' ? isNeProtocolSupported() : true;
 
   const versions = {
-    electron: process.versions.electron || '43.2.0',
-    chrome: process.versions.chrome || '150.0.7871.129',
+    electron: electronVersion,
+    chrome: chromiumVersion,
     node: process.versions.node || '22.x',
     v8: process.versions.v8 || '13.x'
   };
@@ -2972,6 +2972,61 @@ function buildSettingsPage() {
         // in place on these platforms.
         if (btnCheckUpdate.dataset.action === 'download') {
           const downloadUrl = btnCheckUpdate.dataset.downloadUrl;
+          const downloadName = btnCheckUpdate.dataset.downloadName || 'installer';
+          const progressWrap = document.getElementById('update-card-progress');
+          const progressBar = document.getElementById('update-progress-bar-inner');
+          const progressPercent = document.getElementById('update-progress-percent');
+          const progressStatus = document.getElementById('update-progress-status');
+
+          // Download inside Napture. Handing the URL to the system browser
+          // fails silently when the machine has no default browser configured.
+          if (btnCheckUpdate.dataset.downloadPackage === '1' && window.naptureAPI && window.naptureAPI.downloadUpdatePackage) {
+            btnCheckUpdate.disabled = true;
+            if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Downloading...';
+            if (progressWrap) progressWrap.style.display = 'block';
+            if (progressBar) progressBar.style.width = '0%';
+            if (progressPercent) progressPercent.textContent = '0%';
+            if (progressStatus) progressStatus.textContent = 'Downloading ' + downloadName + '...';
+            if (updateCardStatus) {
+              updateCardStatus.innerHTML = '<span class="update-status-badge info">Downloading ' + downloadName + '...</span>';
+            }
+
+            let unsubscribe = null;
+            if (window.naptureAPI.onUpdateDownloadProgress) {
+              unsubscribe = window.naptureAPI.onUpdateDownloadProgress((data) => {
+                const percent = data && Number.isFinite(data.percent) ? data.percent : 0;
+                if (progressBar) progressBar.style.width = percent + '%';
+                if (progressPercent) progressPercent.textContent = percent + '%';
+              });
+            }
+            const stopProgress = () => {
+              if (typeof unsubscribe === 'function') unsubscribe();
+              unsubscribe = null;
+            };
+
+            window.naptureAPI.downloadUpdatePackage().then((res) => {
+              stopProgress();
+              btnCheckUpdate.disabled = false;
+              if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Download Again';
+              if (progressBar) progressBar.style.width = '100%';
+              if (progressPercent) progressPercent.textContent = '100%';
+              if (progressStatus) progressStatus.textContent = 'Download complete';
+              if (updateCardStatus) {
+                updateCardStatus.innerHTML = '<span class="update-status-badge success">Downloaded ' + ((res && res.file_name) || downloadName) + '. Open it from your Downloads folder to upgrade.</span>';
+              }
+            }).catch((err) => {
+              stopProgress();
+              if (progressWrap) progressWrap.style.display = 'none';
+              btnCheckUpdate.disabled = false;
+              if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Retry Download';
+              if (updateCardStatus) {
+                updateCardStatus.innerHTML = '<span class="update-status-badge error">Download failed: ' + ((err && err.message) || 'unknown error') + '</span>';
+              }
+            });
+            return;
+          }
+
+          // Fallback for builds whose preload predates downloadUpdatePackage.
           if (downloadUrl && window.naptureAPI && window.naptureAPI.openExternal) {
             window.naptureAPI.openExternal(downloadUrl);
           }
@@ -2998,6 +3053,8 @@ function buildSettingsPage() {
         if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Checking...';
         if (updateCardStatus) updateCardStatus.textContent = 'Contacting update server...';
         if (updateCardNotes) updateCardNotes.style.display = 'none';
+        const checkProgress = document.getElementById('update-card-progress');
+        if (checkProgress) checkProgress.style.display = 'none';
 
         if (window.naptureAPI && window.naptureAPI.checkForUpdates) {
           window.naptureAPI.checkForUpdates().then((res) => {
@@ -3009,9 +3066,13 @@ function buildSettingsPage() {
               if (manualUrl) {
                 btnCheckUpdate.dataset.action = 'download';
                 btnCheckUpdate.dataset.downloadUrl = manualUrl;
+                btnCheckUpdate.dataset.downloadName = res.installer_name || '';
+                btnCheckUpdate.dataset.downloadPackage = res.installer_url ? '1' : '0';
               } else {
                 delete btnCheckUpdate.dataset.action;
                 delete btnCheckUpdate.dataset.downloadUrl;
+                delete btnCheckUpdate.dataset.downloadName;
+                delete btnCheckUpdate.dataset.downloadPackage;
               }
               btnCheckUpdate.classList.remove('btn-success');
               btnCheckUpdate.classList.add('btn-primary');

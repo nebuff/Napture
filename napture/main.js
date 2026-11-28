@@ -1238,19 +1238,20 @@ const getPlatformUA = () => {
   if (process.platform === 'linux') return 'X11; Linux x86_64';
   return 'Windows NT 10.0; Win64; x64';
 };
-const getActiveChromiumVersion = () => {
+const getDeclaredVersion = (field) => {
   try {
     const vPath = fs.existsSync(path.join(__dirname, 'versions.json'))
       ? path.join(__dirname, 'versions.json')
       : path.join(__dirname, '..', 'versions.json');
     if (fs.existsSync(vPath)) {
       const vData = JSON.parse(fs.readFileSync(vPath, 'utf8'));
-      if (vData.chromiumVersion) return vData.chromiumVersion;
+      if (vData[field]) return vData[field];
     }
   } catch (e) {}
-  return process.versions.chrome || '134.0.6998.35';
+  return null;
 };
-const activeChromiumVersion = getActiveChromiumVersion();
+const activeChromiumVersion = getDeclaredVersion('chromiumVersion') || process.versions.chrome || '134.0.6998.35';
+const activeElectronVersion = getDeclaredVersion('electronVersion') || process.versions.electron || 'Unknown';
 const cleanUserAgent = `Mozilla/5.0 (${getPlatformUA()}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${activeChromiumVersion} Safari/537.36`;
 app.userAgentFallback = cleanUserAgent;
 
@@ -4002,6 +4003,8 @@ ipcMain.on('open-shortcuts-window', () => {
 let aboutWindow = null;
 
 function getAboutHtml() {
+  const platformName = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform;
+  const archName = process.arch === 'ia32' ? 'x86' : process.arch;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -4116,7 +4119,7 @@ function getAboutHtml() {
   <div class="tech-grid">
     <div class="tech-item">
       <div class="tech-label">Runtime Engine</div>
-      <div class="tech-val">Electron 43 / Chromium 150</div>
+      <div class="tech-val">Electron ${activeElectronVersion} / Chromium ${activeChromiumVersion}</div>
     </div>
     <div class="tech-item">
       <div class="tech-label">Architecture</div>
@@ -4124,7 +4127,7 @@ function getAboutHtml() {
     </div>
     <div class="tech-item">
       <div class="tech-label">Platform</div>
-      <div class="tech-val">Windows x64</div>
+      <div class="tech-val">${platformName} ${archName}</div>
     </div>
     <div class="tech-item">
       <div class="tech-label">Custom Protocols</div>
@@ -7145,8 +7148,10 @@ let isUpdating = false;
 const {
   GITHUB_RELEASES_URL,
   normalizeChannel,
-  buildUpdateCheckResult
+  buildUpdateCheckResult,
+  sanitizeInstallerName
 } = require('./updater-core');
+const { downloadUpdateToFile: downloadFile } = require('./update-download');
 
 let getUpdaterHtml;
 try {
@@ -7305,6 +7310,11 @@ function sendUpdaterProgress(payload) {
   if (updaterWindow && !updaterWindow.isDestroyed()) {
     updaterWindow.webContents.send('update-download-progress', payload);
   }
+  // The settings About card downloads manual installers in place, so it needs
+  // the same progress events as the updater window.
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send('update-download-progress', payload);
+  }
 }
 
 function shellQuote(value) {
@@ -7312,70 +7322,14 @@ function shellQuote(value) {
 }
 
 // Streams an update package into destPath, emitting the same progress events the
-// updater window renders for the zip flow.
-function downloadUpdateToFile(url, destPath, done, fail, redirectCount = 0) {
-  if (redirectCount > 5) {
-    fail(new Error('Too many redirects while downloading update.'));
-    return;
-  }
-
-  const file = fs.createWriteStream(destPath);
-  const reqProto = url.startsWith('https') ? https : http;
-  let settled = false;
-  const finish = (err) => {
-    if (settled) return;
-    settled = true;
-    if (err) {
-      file.destroy();
-      fail(err);
-    } else {
-      done();
-    }
-  };
-
-  file.on('error', (err) => finish(err));
-
-  const req = reqProto.get(url, { headers: { 'User-Agent': `Napture/${app.getVersion()}` } }, (res) => {
-    if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-      res.resume();
-      file.destroy();
-      let nextUrl = res.headers.location;
-      if (nextUrl.startsWith('/')) {
-        const parsed = new URL(url);
-        nextUrl = `${parsed.protocol}//${parsed.host}${nextUrl}`;
-      }
-      downloadUpdateToFile(nextUrl, destPath, done, fail, redirectCount + 1);
-      return;
-    }
-
-    if (res.statusCode !== 200) {
-      res.resume();
-      finish(new Error('Failed to download update (HTTP ' + res.statusCode + ')'));
-      return;
-    }
-
-    const totalBytes = parseInt(res.headers['content-length'] || '0', 10);
-    let receivedBytes = 0;
-    const startTime = Date.now();
-
-    res.on('data', (chunk) => {
-      receivedBytes += chunk.length;
-      file.write(chunk);
-      const percent = totalBytes ? Math.round((receivedBytes / totalBytes) * 100) : 0;
-      const elapsedMs = Date.now() - startTime;
-      const speedBps = elapsedMs > 0 ? (receivedBytes / (elapsedMs / 1000)) : 0;
-      const remainingSeconds = totalBytes && speedBps > 0
-        ? Math.round((totalBytes - receivedBytes) / speedBps)
-        : 0;
-      sendUpdaterProgress({ percent, receivedBytes, totalBytes, speedBps, remainingSeconds, isExtracting: false });
-    });
-
-    res.on('end', () => file.end());
-    file.on('close', () => finish(null));
+// updater window renders for the zip flow. The retry/resume logic lives in
+// update-download.js so it can be tested without Electron.
+function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
+  downloadFile(url, destPath, done, fail, {
+    ...options,
+    userAgent: `Napture/${app.getVersion()}`,
+    onProgress: sendUpdaterProgress
   });
-
-  req.on('error', (err) => finish(err));
-  req.setTimeout(60000, () => req.destroy(new Error('Timed out downloading update')));
 }
 
 // AppImages are plain single files the user owns, so the swap needs no root:
@@ -7786,7 +7740,39 @@ rm -rf "${extractDir}" "${zipPath}" "\$0"
     downloadWithRedirects(url);
   });
 });
-// --- End Auto Updater Logic ---
+// Manual updates (deb/rpm/dmg/tar) cannot be applied in place. Instead of
+// handing the asset URL to the system browser (which silently does nothing on
+// machines with no default browser configured), fetch the package itself.
+ipcMain.handle('download-update-package', async () => {
+  if (!latestUpdateInfo) throw new Error('Check for updates first.');
+  // Only a real package is downloaded. When this system has none (snap/flatpak)
+  // the UI falls back to opening the release page instead.
+  const url = latestUpdateInfo.installer_url;
+  if (!url || !/^https?:\/\//i.test(url)) {
+    throw new Error('This release has no downloadable package for your system.');
+  }
+  if (latestUpdateInfo.install_action && latestUpdateInfo.install_action !== 'manual') {
+    throw new Error('This update can be installed automatically.');
+  }
+
+  const downloadDir = app.getPath('downloads');
+  const fileName = sanitizeInstallerName(latestUpdateInfo.installer_name, url);
+  const destPath = path.join(downloadDir, fileName);
+  // Write to .part and rename only when complete, so a half-written file is
+  // never mistaken for an installer. The .part file survives a failure and the
+  // next click resumes from it with a Range request.
+  const partPath = `${destPath}.part`;
+
+  await new Promise((resolve, reject) => {
+    downloadUpdateToFile(url, partPath, resolve, reject, { resume: true });
+  });
+  fs.renameSync(partPath, destPath);
+
+  try { shell.showItemInFolder(destPath); } catch (e) {}
+  return { downloaded: true, file_path: destPath, file_name: fileName };
+});
+
+    // --- End Auto Updater Logic ---
 
 app.on('child-process-gone', (event, details) => {
   if (details && (details.reason === 'oom' || details.reason === 'memory-eviction')) {

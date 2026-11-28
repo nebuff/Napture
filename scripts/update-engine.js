@@ -150,6 +150,7 @@ async function main() {
     if (fs.existsSync(versionsPath)) {
       currentVersions = JSON.parse(fs.readFileSync(versionsPath, 'utf8'));
     }
+    currentVersions.electronVersion = electronVer;
     if (upstreamChromeVer) {
       currentVersions.chromiumVersion = upstreamChromeVer;
     }

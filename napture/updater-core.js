@@ -289,6 +289,22 @@ function buildUpdateCheckResult(options = {}) {
   };
 }
 
+// Turns a release asset name (or its URL) into a safe file name for the user's
+// Downloads folder. The name comes from the network, so never let it carry a path.
+function sanitizeInstallerName(installerName, installerUrl) {
+  let raw = installerName ? String(installerName) : '';
+  if (!raw && installerUrl) {
+    try {
+      raw = decodeURIComponent(new URL(installerUrl).pathname.split('/').pop() || '');
+    } catch (e) {
+      raw = '';
+    }
+  }
+  const base = raw.split(/[\\/]/).pop() || '';
+  const safe = base.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._-]+/, '');
+  return safe || 'napture-update';
+}
+
 module.exports = {
   GITHUB_REPO,
   GITHUB_RELEASES_URL,
@@ -305,5 +321,6 @@ module.exports = {
   selectDownloadAsset,
   resolveInstallAction,
   INSTALL_KIND_PREFERENCES,
-  buildUpdateCheckResult
+  buildUpdateCheckResult,
+  sanitizeInstallerName
 };

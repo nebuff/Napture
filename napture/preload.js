@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   syncBookmarkTabs: (ids) => ipcRenderer.send('sync-bookmark-tabs', ids),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
+  downloadUpdatePackage: () => ipcRenderer.invoke('download-update-package'),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   onUpdateDownloadProgress: (callback) => {
     const subscription = (event, data) => callback(data);
