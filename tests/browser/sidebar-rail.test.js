@@ -1,0 +1,305 @@
+/**
+ * @jest-environment jsdom
+ *
+ * Regression coverage for the resizable sidebar and its collapsed favicon rail.
+ * Uses the real renderer controller and the app's actual index.html markup.
+ */
+const fs = require('fs');
+const path = require('path');
+const { loadRendererFixture, setRendererSetting } = require('./helpers/renderer-fixture');
+
+const REPO_ROOT = path.join(__dirname, '..', '..');
+const CSS_PATH = path.join(REPO_ROOT, 'napture', 'newebx', 'chrome', 'userChrome.css');
+const INDEX_PATH = path.join(REPO_ROOT, 'napture', 'renderer', 'index.html');
+
+let resizer;
+let brandBtn;
+let mainMenu;
+let sidebar;
+let cssContent;
+let htmlContent;
+let saveSetting;
+
+function pressResizerKey(key) {
+  resizer.dispatchEvent(new window.KeyboardEvent('keydown', {
+    key,
+    bubbles: true,
+    cancelable: true
+  }));
+}
+
+// jsdom has no PointerEvent. The renderer only reads fields that MouseEvent
+// carries (button, clientX, buttons), so this is enough to exercise its paths.
+function pointerEvent(type, init = {}) {
+  return new window.MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    ...init
+  });
+}
+
+function doubleClickResizer() {
+  resizer.dispatchEvent(new window.MouseEvent('dblclick', {
+    bubbles: true,
+    cancelable: true
+  }));
+}
+
+function isCollapsed() {
+  return document.body.classList.contains('sidebar-collapsed');
+}
+
+function isResizing() {
+  return document.body.classList.contains('is-resizing-sidebar');
+}
+
+function isHoverSuppressed() {
+  return document.body.classList.contains('sidebar-resize-settled');
+}
+
+function sidebarWidthVariable() {
+  return document.documentElement.style.getPropertyValue('--sidebar-width');
+}
+
+beforeAll(async () => {
+  jest.useFakeTimers();
+  loadRendererFixture();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  resizer = document.getElementById('sidebar-resizer');
+  brandBtn = document.getElementById('brand-menu-btn');
+  mainMenu = document.getElementById('napture-main-menu');
+  sidebar = document.getElementById('sidebar');
+  cssContent = fs.readFileSync(CSS_PATH, 'utf8');
+  htmlContent = fs.readFileSync(INDEX_PATH, 'utf8');
+});
+
+afterAll(() => {
+  jest.useRealTimers();
+});
+
+beforeEach(() => {
+  resizer.blur();
+  document.body.classList.remove('is-resizing-sidebar', 'sidebar-resize-settled');
+  resizer.classList.remove('is-keyboard-resizing');
+  mainMenu.classList.add('hidden');
+  saveSetting = jest.fn();
+  window.naptureAPI.saveSetting = saveSetting;
+  setRendererSetting('sidebarWidth', 240);
+  setRendererSetting('sidebarCollapsed', false);
+  saveSetting.mockClear();
+});
+
+describe('Sidebar collapse', () => {
+  it('collapses from the resize handle and restores the last expanded width', () => {
+    resizer.focus();
+    for (let i = 0; i < 5; i += 1) pressResizerKey('ArrowLeft');
+
+    expect(isCollapsed()).toBe(true);
+    expect(sidebar.classList.contains('is-collapsed')).toBe(true);
+    expect(sidebarWidthVariable()).toBe('52px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('52');
+    expect(resizer.getAttribute('aria-valuemin')).toBe('52');
+    expect(resizer.title).toBe('Click to expand the sidebar');
+    expect(resizer.classList.contains('is-keyboard-resizing')).toBe(true);
+
+    pressResizerKey('ArrowRight');
+
+    expect(isCollapsed()).toBe(false);
+    expect(sidebar.classList.contains('is-collapsed')).toBe(false);
+    expect(sidebarWidthVariable()).toBe('200px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('200');
+
+    resizer.blur();
+    expect(resizer.classList.contains('is-keyboard-resizing')).toBe(false);
+  });
+
+  it('snaps to the rail when the handle is dragged below the minimum', () => {
+    resizer.focus();
+    resizer.dispatchEvent(pointerEvent('pointerdown', { button: 0, clientX: 300 }));
+    expect(isResizing()).toBe(true);
+
+    window.dispatchEvent(pointerEvent('pointermove', { clientX: 100, buttons: 1 }));
+
+    expect(isCollapsed()).toBe(true);
+    expect(sidebarWidthVariable()).toBe('52px');
+    expect(isResizing()).toBe(false);
+    expect(isHoverSuppressed()).toBe(true);
+  });
+
+  it('keeps the mark visible and stacks the rail actions vertically', () => {
+    expect(htmlContent).toContain('id="brand-menu-btn"');
+    expect(htmlContent).toContain('class="brand-logo"');
+    expect(htmlContent).not.toContain('sidebar-expand-btn');
+    expect(cssContent).not.toContain('.sidebar-expand-btn');
+    expect(cssContent).toContain('body.sidebar-collapsed .brand-logo');
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom\s*\{[^}]*flex-direction:\s*column/s);
+    expect(cssContent).toContain('body.sidebar-collapsed .sidebar-bottom .sidebar-action-btn');
+    expect(cssContent).not.toContain('.sidebar-rail-menu-open');
+  });
+});
+
+describe('Sidebar double-click reset', () => {
+  it('resets an expanded sidebar to the default width', () => {
+    setRendererSetting('sidebarWidth', 400);
+    saveSetting.mockClear();
+    expect(sidebarWidthVariable()).toBe('400px');
+
+    doubleClickResizer();
+
+    expect(sidebarWidthVariable()).toBe('240px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('240');
+    expect(window.currentSettings.sidebarWidth).toBe(240);
+    expect(saveSetting).toHaveBeenCalledWith('sidebarWidth', 240);
+  });
+
+  it('expands a collapsed rail without replacing the stored width', () => {
+    setRendererSetting('sidebarWidth', 360);
+    setRendererSetting('sidebarCollapsed', true);
+    saveSetting.mockClear();
+
+    doubleClickResizer();
+
+    expect(isCollapsed()).toBe(false);
+    expect(sidebarWidthVariable()).toBe('360px');
+    expect(window.currentSettings.sidebarWidth).toBe(360);
+    const widthSaves = saveSetting.mock.calls.filter(([key]) => key === 'sidebarWidth');
+    expect(widthSaves).toHaveLength(0);
+  });
+});
+
+describe('Sidebar width persistence', () => {
+  it('persists the width chosen with the keyboard', () => {
+    resizer.focus();
+    pressResizerKey('ArrowRight');
+
+    expect(sidebarWidthVariable()).toBe('250px');
+    expect(window.currentSettings.sidebarWidth).toBe(250);
+    expect(saveSetting).toHaveBeenCalledWith('sidebarWidth', 250);
+  });
+
+  it('persists the width chosen by dragging the handle', () => {
+    resizer.focus();
+    resizer.dispatchEvent(pointerEvent('pointerdown', { button: 0, clientX: 300 }));
+    window.dispatchEvent(pointerEvent('pointermove', { clientX: 360, buttons: 1 }));
+    expect(sidebarWidthVariable()).toBe('300px');
+
+    window.dispatchEvent(pointerEvent('pointerup', { button: 0 }));
+
+    expect(sidebarWidthVariable()).toBe('300px');
+    expect(window.currentSettings.sidebarWidth).toBe(300);
+    expect(saveSetting).toHaveBeenCalledWith('sidebarWidth', 300);
+  });
+
+  it('applies a restored width and keeps it when the rail is expanded', () => {
+    setRendererSetting('sidebarWidth', 360);
+    expect(sidebarWidthVariable()).toBe('360px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('360');
+
+    setRendererSetting('sidebarCollapsed', true);
+    expect(sidebarWidthVariable()).toBe('52px');
+
+    brandBtn.click();
+
+    expect(isCollapsed()).toBe(false);
+    expect(sidebarWidthVariable()).toBe('360px');
+  });
+
+  it('clamps an oversized restored width and saves the correction', () => {
+    setRendererSetting('sidebarWidth', 9999);
+
+    expect(sidebarWidthVariable()).toBe('520px');
+    expect(window.currentSettings.sidebarWidth).toBe(520);
+    expect(saveSetting).toHaveBeenCalledWith('sidebarWidth', 520);
+  });
+});
+
+describe('Rail logo click', () => {
+  it('expands the rail and opens the Napture menu, then toggles it closed', () => {
+    setRendererSetting('sidebarCollapsed', true);
+    expect(isCollapsed()).toBe(true);
+    expect(mainMenu.classList.contains('hidden')).toBe(true);
+
+    brandBtn.click();
+
+    expect(isCollapsed()).toBe(false);
+    expect(sidebar.classList.contains('is-collapsed')).toBe(false);
+    expect(sidebarWidthVariable()).toBe('240px');
+    expect(mainMenu.classList.contains('hidden')).toBe(false);
+
+    brandBtn.click();
+    expect(mainMenu.classList.contains('hidden')).toBe(true);
+  });
+
+  it('closes the menu when the rail is collapsed again', () => {
+    setRendererSetting('sidebarCollapsed', true);
+    brandBtn.click();
+    expect(mainMenu.classList.contains('hidden')).toBe(false);
+
+    setRendererSetting('sidebarCollapsed', true);
+
+    expect(isCollapsed()).toBe(true);
+    expect(mainMenu.classList.contains('hidden')).toBe(true);
+  });
+
+  it('does not reveal the brand text on hover', () => {
+    expect(cssContent).not.toContain('.brand-badge.collapsed:hover .brand-text-group');
+    expect(cssContent).toContain('body.sidebar-collapsed .brand-badge .brand-text-group');
+    expect(cssContent).toContain('body.sidebar-collapsed .brand-menu-btn');
+  });
+});
+
+describe('Sidebar resize line', () => {
+  it('tracks the drag and suppresses the hover line after release', () => {
+    resizer.focus();
+    resizer.dispatchEvent(pointerEvent('pointerdown', { button: 0, clientX: 300 }));
+
+    expect(isResizing()).toBe(true);
+    expect(resizer.classList.contains('is-keyboard-resizing')).toBe(false);
+
+    window.dispatchEvent(pointerEvent('pointerup', { button: 0 }));
+
+    expect(isResizing()).toBe(false);
+    expect(isHoverSuppressed()).toBe(true);
+    expect(document.activeElement).not.toBe(resizer);
+
+    // A move that stays on the handle must not undo the post-drag suppression.
+    resizer.dispatchEvent(pointerEvent('pointermove'));
+    expect(isHoverSuppressed()).toBe(true);
+
+    // Moving to another element clears it so the next hover can show the line.
+    document.body.dispatchEvent(pointerEvent('pointermove'));
+    expect(isHoverSuppressed()).toBe(false);
+  });
+
+  it('ignores a release-time pointer entry but allows a later hover entry', () => {
+    resizer.focus();
+    resizer.dispatchEvent(pointerEvent('pointerdown', { button: 0, clientX: 300 }));
+    window.dispatchEvent(pointerEvent('pointerup', { button: 0 }));
+
+    resizer.dispatchEvent(pointerEvent('pointerenter'));
+    expect(isHoverSuppressed()).toBe(true);
+
+    jest.advanceTimersByTime(301);
+    resizer.dispatchEvent(pointerEvent('pointerenter'));
+    expect(isHoverSuppressed()).toBe(false);
+  });
+
+  it('shows the line for keyboard resizing and removes it on blur', () => {
+    resizer.focus();
+    pressResizerKey('ArrowRight');
+
+    expect(resizer.classList.contains('is-keyboard-resizing')).toBe(true);
+
+    resizer.blur();
+    expect(resizer.classList.contains('is-keyboard-resizing')).toBe(false);
+  });
+
+  it('keeps the line scoped to hover, drag, keyboard, and post-drag states', () => {
+    expect(cssContent).toContain('.sidebar-resizer:hover::after');
+    expect(cssContent).toContain('.sidebar-resizer.is-keyboard-resizing::after');
+    expect(cssContent).toContain('body.is-resizing-sidebar .sidebar-resizer::after');
+    expect(cssContent).toContain('body.sidebar-resize-settled .sidebar-resizer:hover::after');
+  });
+});
