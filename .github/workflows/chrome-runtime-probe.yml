@@ -1,0 +1,98 @@
+name: Chrome Runtime Extension Probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: CEF Chrome style + extension
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake zip build-essential xvfb python3 \
+            libgtk-3-dev libnss3-dev libx11-xcb-dev libxkbcommon-dev \
+            libxdamage-dev libxcomposite-dev libxrandr-dev libxtst-dev \
+            libxss-dev libatspi2.0-dev libasound2-dev libcups2-dev \
+            libdrm-dev libgbm-dev libpango1.0-dev libcairo2-dev
+
+      - name: Install project dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build CEF target
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
+        run: |
+          node scripts/build-native-engine.js
+          cmake -S napture/src/native -B napture/build/native -DCMAKE_BUILD_TYPE=Release
+          cmake --build napture/build/native --target napture-native --parallel 2
+          cmake --build napture/build/native --target napture-chrome-probe --parallel 2
+
+      - name: Run extension probe
+        run: |
+          set -eu
+          python3 -m http.server 8123 --directory tests/fixtures/chrome-probe/site &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          sleep 1
+
+          cd napture/build/native
+          export LD_LIBRARY_PATH="$PWD"
+
+          set +e
+          NAPTURE_PROBE_URL=http://127.0.0.1:8123/index.html \
+          NAPTURE_PROBE_EXTENSION="$GITHUB_WORKSPACE/tests/fixtures/chrome-probe/extension" \
+          NAPTURE_PROBE_PROFILE="$RUNNER_TEMP/napture-probe-profile" \
+            timeout 35s xvfb-run -a -s "-screen 0 1440x1000x24" \
+            ./napture-chrome-probe > "$GITHUB_WORKSPACE/probe.log" 2>&1
+          EXTENSION_STATUS=$?
+          set -e
+
+          cat "$GITHUB_WORKSPACE/probe.log"
+          grep -F "PROBE_TITLE:EXTENSION_RAN" "$GITHUB_WORKSPACE/probe.log"
+          grep -F "PROBE_CONSOLE:NAPTURE_PROBE_EXTENSION_RAN" "$GITHUB_WORKSPACE/probe.log"
+          echo "extension_probe_exit=$EXTENSION_STATUS"
+
+      - name: Verify chrome://extensions loads
+        run: |
+          set -eu
+          cd napture/build/native
+          export LD_LIBRARY_PATH="$PWD"
+
+          set +e
+          NAPTURE_PROBE_URL=chrome://extensions \
+          NAPTURE_PROBE_PROFILE="$RUNNER_TEMP/napture-probe-profile-extensions" \
+            timeout 30s xvfb-run -a -s "-screen 0 1440x1000x24" \
+            ./napture-chrome-probe > "$GITHUB_WORKSPACE/extensions.log" 2>&1
+          EXTENSIONS_STATUS=$?
+          set -e
+
+          cat "$GITHUB_WORKSPACE/extensions.log"
+          grep -F "PROBE_LOAD:chrome://extensions" "$GITHUB_WORKSPACE/extensions.log"
+          echo "extensions_probe_exit=$EXTENSIONS_STATUS"
+
+      - name: Upload probe logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chrome-runtime-probe-logs
+          path: |
+            probe.log
+            extensions.log
+          if-no-files-found: ignore

@@ -75,6 +75,13 @@ endif()
 SET_EXECUTABLE_TARGET_PROPERTIES(napture-native)
 target_link_libraries(napture-native PRIVATE libcef_dll_wrapper libcef \${CEF_STANDARD_LIBS})
 
+if(UNIX AND NOT APPLE)
+    # Linux-only diagnostic used by the Chrome-runtime extension probe workflow.
+    add_executable(napture-chrome-probe chrome_runtime_probe.cpp)
+    SET_EXECUTABLE_TARGET_PROPERTIES(napture-chrome-probe)
+    target_link_libraries(napture-chrome-probe PRIVATE libcef_dll_wrapper libcef \${CEF_STANDARD_LIBS})
+endif()
+
 if(APPLE)
     SET_EXECUTABLE_TARGET_PROPERTIES(napture_helper)
     target_link_libraries(napture_helper PRIVATE libcef_dll_wrapper libcef \${CEF_STANDARD_LIBS})

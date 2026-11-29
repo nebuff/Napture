@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Napture CEF Chrome Runtime Probe",
+  "version": "1.0.0",
+  "description": "Verifies that a content script runs in a Chrome-style CEF browser.",
+  "content_scripts": [
+    {
+      "matches": ["http://127.0.0.1/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
