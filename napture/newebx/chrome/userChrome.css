@@ -306,15 +306,6 @@ body.has-light-theme #header-bar.is-welcome-tab .napture-dropdown-menu {
   transform: scale(1) rotate(0deg);
 }
 
-/* Expand brand logo to show "By nebuff" text when hovered */
-.brand-badge.collapsed:hover .brand-text-group,
-.brand-menu-btn:hover .brand-badge.collapsed .brand-text-group {
-  max-width: 260px;
-  opacity: 1;
-  transform: translateX(0);
-  margin-left: 0;
-}
-
 .header-center {
   display: flex;
   align-items: center;
@@ -676,6 +667,8 @@ body.has-light-theme #address-container.is-loading {
 /* Vertical Sidebar Panel */
 #sidebar {
   width: var(--sidebar-width);
+  /* Expanded floor for the resize clamp. The collapsed rail overrides it. */
+  min-width: 200px;
   height: 100%;
   background-color: transparent;
   display: flex;
@@ -693,6 +686,65 @@ body.has-light-theme #address-container.is-loading {
 
 #sidebar {
   -webkit-app-region: no-drag;
+}
+
+/* Sidebar resize handle */
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--nb-space-4);
+  z-index: var(--nb-z-sticky);
+  background: transparent;
+  cursor: col-resize;
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+/* The handle is focused on pointer-down; suppress the default focus ring
+   (which drew a second line) and use the accent line while resizing. */
+.sidebar-resizer:focus {
+  outline: none;
+}
+
+.sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: var(--nb-space-1);
+  transform: translateX(-50%);
+  border-radius: var(--nb-radius-full);
+  background: var(--nb-accent);
+  opacity: 0;
+  transition: opacity var(--nb-duration-fast) var(--nb-ease-standard);
+  pointer-events: none;
+}
+
+/* Hover and drag both show the resize line. */
+.sidebar-resizer:hover::after,
+.sidebar-resizer.is-keyboard-resizing::after,
+body.is-resizing-sidebar .sidebar-resizer::after {
+  opacity: 1;
+}
+
+/* The pointer rests on the handle where a drag ended. Suppress the hover
+   line until it moves off the handle and hovers it again. */
+body.sidebar-resize-settled .sidebar-resizer:hover::after {
+  opacity: 0;
+}
+
+body.is-resizing-sidebar,
+body.is-resizing-sidebar * {
+  cursor: col-resize !important;
+}
+
+body.is-resizing-sidebar #sidebar,
+body.is-resizing-sidebar .header-left {
+  transition: none;
 }
 
 .sidebar-top {
@@ -2017,6 +2069,8 @@ body.dragging-bookmark .bookmarks-section {
   margin-top: 16px; /* Extra padding under top divider so it doesn't touch activities */
   margin-bottom: 6px;
   transition: opacity 0.2s ease;
+  container-type: inline-size;
+  container-name: sidebar-activity-cards;
 }
 
 .activity-cards-container.hidden {
@@ -2159,20 +2213,18 @@ body.dragging-bookmark .bookmarks-section {
   0% {
     opacity: 0;
     transform: translateY(12px) scale(0.96);
-    max-height: 0;
-    margin-bottom: 0;
   }
   100% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    max-height: 140px;
-    margin-bottom: 6px;
   }
 }
 
 .media-video-container {
   width: 100%;
-  height: 116px;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: 50vh;
   border-radius: 9px;
   overflow: hidden;
   background: #000;
@@ -2184,6 +2236,22 @@ body.dragging-bookmark .bookmarks-section {
   animation: videoSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   cursor: pointer;
+}
+
+/* At the narrowest sidebar widths the back-to-tab control starts competing
+   with the minimize control, so keep only the minimize affordance. */
+@container sidebar-activity-cards (max-width: 210px) {
+  .media-video-return-btn {
+    display: none !important;
+  }
+
+  .media-card.has-video {
+    padding: 6px;
+  }
+
+  .media-card.has-video .media-controls {
+    gap: 10px;
+  }
 }
 
 .media-video-container.hidden {
@@ -3651,4 +3719,126 @@ body.dragging-bookmark .bookmarks-section {
 }
 body.switching-tabs, body.switching-tabs * {
   transition: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   Collapsed sidebar rail
+   Dragging the resize handle below the minimum width snaps the sidebar into
+   a favicon-only rail. The Napture mark stays pinned at the top and the
+   bottom actions stack vertically in the rail; clicking/double-clicking the
+   rail edge restores the last expanded width.
+   -------------------------------------------------------------------------- */
+body.sidebar-collapsed #sidebar {
+  min-width: 0;
+  padding: 12px 6px;
+}
+
+body.sidebar-collapsed .header-left {
+  width: var(--sidebar-width) !important;
+  min-width: 0 !important;
+  justify-content: flex-start;
+  transition: none;
+}
+
+/* Keep the Napture mark visible in the rail; its label appears as a floating
+   pill so revealing it never shifts the toolbar. The negative margin cancels
+   the header's 16px inset so the mark centers over the 52px rail. */
+body.sidebar-collapsed .brand-menu-btn {
+  margin-left: -5px;
+  padding: 2px 4px;
+}
+
+body.sidebar-collapsed .brand-logo {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
+/* The rail mark never expands on hover; only the intro text is hidden. */
+body.sidebar-collapsed .brand-badge .brand-text-group {
+  max-width: 0;
+  opacity: 0;
+  transform: translateX(-14px);
+  margin-left: -8px;
+}
+
+body.sidebar-collapsed .bookmarks-section,
+body.sidebar-collapsed .bookmarks-divider {
+  display: none !important;
+}
+
+body.sidebar-collapsed .shortcuts-grid {
+  grid-template-columns: 1fr;
+  padding: 4px 0;
+}
+
+body.sidebar-collapsed #tabs-container {
+  padding: 4px 0;
+  padding-bottom: 12px;
+}
+
+body.sidebar-collapsed .tab {
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+}
+
+body.sidebar-collapsed .tab-title,
+body.sidebar-collapsed .tab-close {
+  display: none !important;
+}
+
+body.sidebar-collapsed .tabs-empty {
+  justify-content: center;
+  margin: 4px 0;
+  padding: 6px 0;
+}
+
+body.sidebar-collapsed .tabs-empty span {
+  display: none;
+}
+
+/* The expanded sidebar's cards and panels do not fit in the rail. */
+body.sidebar-collapsed .activity-cards-container,
+body.sidebar-collapsed #downloads-panel,
+body.sidebar-collapsed #history-panel {
+  display: none !important;
+}
+
+/* The bottom action bar stacks vertically inside the rail. */
+body.sidebar-collapsed .sidebar-bottom {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 0 0;
+  box-sizing: border-box;
+}
+
+body.sidebar-collapsed .sidebar-bottom .sidebar-bottom-item-wrapper {
+  flex: 0 0 auto;
+  width: 36px;
+}
+
+body.sidebar-collapsed .sidebar-bottom .sidebar-action-btn {
+  width: 36px;
+  height: 36px;
+}
+
+body.sidebar-collapsed .sidebar-bottom .sidebar-separator {
+  width: 24px !important;
+  height: 1px !important;
+  margin: 2px 0 !important;
+}
+
+body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
+  flex: 0 0 8px !important;
+  min-width: 0 !important;
+}
+
+body.sidebar-collapsed .sidebar-bottom-container::before {
+  display: none;
 }

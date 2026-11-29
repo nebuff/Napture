@@ -1692,6 +1692,7 @@ function createBrowserWindow(options = {}) {
       browserWindows.delete(win);
       const state = getWindowState(win);
       if (state) {
+        stopSidebarResizeTracking(state);
         for (const tabId of state.tabs) {
           const view = tabViews.get(tabId);
           if (view) {
@@ -1750,7 +1751,9 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     try { activeView.setBorderRadius(12); } catch (e) {}
   }
 
-  // Compute exact bounds matching #viewport-placeholder (240px sidebar + 12px uniform border spacing)
+  // Compute bounds matching #viewport-placeholder. Callers that pass
+  // useLiveBounds (window resize, tab switch) rebuild the layout from the
+  // cached sidebar offset; otherwise the renderer's last measured bounds win.
   let x, y, w, h;
 
   if (!useLiveBounds && state.lastViewportBounds && state.lastViewportBounds.width > 0 && state.lastViewportBounds.height > 0) {
@@ -1759,10 +1762,11 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     w = Math.max(0, Math.min(Math.round(state.lastViewportBounds.width), winW - x));
     h = Math.max(0, Math.min(Math.round(state.lastViewportBounds.height), winH - y));
   } else {
-    // Exact layout constants: Sidebar width 240px, right/bottom padding 12px, header height 48px, top padding 4px
-    x = 240;
+    // Layout constants: cached sidebar width, right/bottom padding 12px,
+    // header height 48px, top padding 4px.
+    x = Number.isFinite(state.sidebarWidth) ? state.sidebarWidth : 240;
     y = 52;
-    w = Math.max(0, winW - 240 - 12);
+    w = Math.max(0, winW - x - 12);
     h = Math.max(0, winH - 48 - 4 - 12);
   }
 
@@ -1974,14 +1978,15 @@ function setupTabView(view, tabId, win) {
   if (win && !win.isDestroyed()) {
     try {
       const { width: winW, height: winH } = win.getContentBounds();
-      const initialW = Math.max(100, winW - 240 - 12);
+      const initialX = state && Number.isFinite(state.sidebarWidth) ? state.sidebarWidth : 240;
+      const initialW = Math.max(100, winW - initialX - 12);
       const initialH = Math.max(100, winH - 48 - 4 - 12);
       if (typeof view.setBorderRadius === 'function') {
         try { view.setBorderRadius(12); } catch (e) {}
       }
       const isTabActive = state ? (state.activeTabId === tabId) : false;
       if (isTabActive) {
-        view.setBounds({ x: 240, y: 52, width: initialW, height: initialH });
+        view.setBounds({ x: initialX, y: 52, width: initialW, height: initialH });
       } else {
         view.setBounds({ x: -10000, y: -10000, width: initialW, height: initialH });
       }
@@ -3050,8 +3055,11 @@ function startMediaVideoStream(win, tabId) {
           const ctx = window.__naptureCtx;
           const vw = v.videoWidth || v.clientWidth || 320;
           const vh = v.videoHeight || v.clientHeight || 180;
-          const targetW = 320;
-          const targetH = Math.max(100, Math.min(240, Math.round(targetW * (vh / vw)))) || 180;
+          // Keep the source aspect ratio so the sidebar can fit the video
+          // without introducing letterbox bars of its own.
+          const scale = Math.min(320 / vw, 240 / vh);
+          const targetW = Math.max(1, Math.round(vw * scale));
+          const targetH = Math.max(1, Math.round(vh * scale));
 
           if (canvas.width !== targetW || canvas.height !== targetH) {
             canvas.width = targetW;
@@ -3060,11 +3068,13 @@ function startMediaVideoStream(win, tabId) {
 
           try {
             ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-            return { frame: canvas.toDataURL('image/jpeg', 0.65) };
+            return { frame: canvas.toDataURL('image/jpeg', 0.65), width: vw, height: vh };
           } catch(err) {
             const rect = v.getBoundingClientRect();
             return {
               useCapturePage: true,
+              width: vw,
+              height: vh,
               rect: {
                 x: Math.max(0, Math.round(rect.left)),
                 y: Math.max(0, Math.round(rect.top)),
@@ -3078,12 +3088,24 @@ function startMediaVideoStream(win, tabId) {
 
       if (res && activeStreamingTabId === tabId && !win.isDestroyed()) {
         if (res.frame) {
-          win.webContents.send('media-video-frame', { tabId, frame: res.frame });
+          win.webContents.send('media-video-frame', { tabId, frame: res.frame, width: res.width, height: res.height });
         } else if (res.useCapturePage && res.rect) {
           const image = await wc.capturePage(res.rect);
           if (image && !image.isEmpty() && activeStreamingTabId === tabId && !win.isDestroyed()) {
-            const resized = image.resize({ width: 320, height: 180, quality: 'good' });
-            win.webContents.send('media-video-frame', { tabId, frame: resized.toDataURL() });
+            const sourceW = res.width || res.rect.width || 320;
+            const sourceH = res.height || res.rect.height || 180;
+            const scale = Math.min(320 / sourceW, 240 / sourceH);
+            const resized = image.resize({
+              width: Math.max(1, Math.round(sourceW * scale)),
+              height: Math.max(1, Math.round(sourceH * scale)),
+              quality: 'good'
+            });
+            win.webContents.send('media-video-frame', {
+              tabId,
+              frame: resized.toDataURL(),
+              width: sourceW,
+              height: sourceH
+            });
           }
         }
       }
@@ -3236,13 +3258,14 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
       const currentBounds = typeof newActiveView.getBounds === 'function' ? newActiveView.getBounds() : null;
       if (currentBounds && (currentBounds.width <= 0 || currentBounds.height <= 0)) {
         const { width: winW, height: winH } = win.getContentBounds();
-        const fallbackW = Math.max(100, winW - 240 - 12);
+        const fallbackX = Number.isFinite(state.sidebarWidth) ? state.sidebarWidth : 240;
+        const fallbackW = Math.max(100, winW - fallbackX - 12);
         const fallbackH = Math.max(100, winH - 48 - 4 - 12);
         if (typeof newActiveView.setBorderRadius === 'function') {
           try { newActiveView.setBorderRadius(state.isHtmlFullscreen ? 0 : 12); } catch (e) {}
         }
-        newActiveView.setBounds({ x: 240, y: 52, width: fallbackW - 1, height: fallbackH });
-        newActiveView.setBounds({ x: 240, y: 52, width: fallbackW, height: fallbackH });
+        newActiveView.setBounds({ x: fallbackX, y: 52, width: fallbackW - 1, height: fallbackH });
+        newActiveView.setBounds({ x: fallbackX, y: 52, width: fallbackW, height: fallbackH });
       }
     } catch (e) {}
     newActiveView.webContents.focus();
@@ -3335,6 +3358,9 @@ ipcMain.on('resize-view-contents', (event, bounds) => {
   if (!bounds || typeof bounds !== 'object') return;
   if (bounds.width <= 0 || bounds.height <= 0) return;
   state.lastViewportBounds = bounds;
+  // Keep the sidebar offset around: it is the fallback used after tab switches
+  // (which deliberately drop the cached viewport bounds).
+  if (Number.isFinite(bounds.x)) state.sidebarWidth = Math.round(bounds.x);
   resizeActiveView(win);
 });
 
@@ -3352,7 +3378,135 @@ ipcMain.on('address-bar-focused', (event) => {
 ipcMain.on('set-suggestions-height', () => {});
 
 ipcMain.on('set-dragging-state', (event, isDragging) => {
-  // No-op: Views are positioned securely at x=240 and no longer collapsed during drag
+  // No-op: views are positioned from the renderer's measured viewport bounds.
+});
+
+// The page is a native view layered above the chrome, so it swallows pointer
+// events once the cursor crosses the sidebar edge. Mirror them back to the
+// chrome renderer through `before-mouse-event`, using screen-relative deltas
+// so the width can never jump because a view was repositioned mid-frame.
+const SIDEBAR_WIDTH_MIN = 200;
+const SIDEBAR_WIDTH_MAX = 520;
+const SIDEBAR_WIDTH_DEFAULT = 240;
+
+function getSidebarWidthLimits(win) {
+  const { width: winWidth } = win.getContentBounds();
+  return {
+    min: SIDEBAR_WIDTH_MIN,
+    max: Math.max(SIDEBAR_WIDTH_MIN, Math.min(SIDEBAR_WIDTH_MAX, winWidth - 360))
+  };
+}
+
+function clampSidebarWidth(value, win) {
+  const width = Number(value);
+  if (!Number.isFinite(width)) return SIDEBAR_WIDTH_DEFAULT;
+  const { min, max } = getSidebarWidthLimits(win);
+  return Math.round(Math.min(max, Math.max(min, width)));
+}
+
+function stopSidebarResizeTracking(state) {
+  if (!state) return;
+  if (state.sidebarResizeTimeout) {
+    clearTimeout(state.sidebarResizeTimeout);
+    state.sidebarResizeTimeout = null;
+  }
+  if (state.sidebarResizeMouseHandler && state.sidebarResizeWebContents && !state.sidebarResizeWebContents.isDestroyed()) {
+    state.sidebarResizeWebContents.removeListener('before-mouse-event', state.sidebarResizeMouseHandler);
+  }
+  state.sidebarResizeWebContents = null;
+  state.sidebarResizeMouseHandler = null;
+  state.sidebarResizeLastWidth = null;
+}
+
+ipcMain.on('set-sidebar-resizing', (event, payload) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return;
+  const state = getWindowState(win);
+  if (!state) return;
+
+  stopSidebarResizeTracking(state);
+
+  const isResizing = payload && typeof payload === 'object' ? payload.isResizing : payload;
+  if (!isResizing) return;
+
+  const activeView = getActiveView(win);
+  if (!activeView || !activeView.webContents || activeView.webContents.isDestroyed()) return;
+
+  const startWidth = clampSidebarWidth(payload && payload.width, win);
+  const rawStartClientX = payload && payload.clientX;
+  const startClientX = rawStartClientX !== null && rawStartClientX !== undefined && Number.isFinite(Number(rawStartClientX))
+    ? Number(rawStartClientX)
+    : NaN;
+
+  const sendWidth = (clientX) => {
+    if (!Number.isFinite(clientX)) return;
+    const width = Number.isFinite(startClientX)
+      ? startWidth + (clientX - startClientX)
+      : clientX;
+    // Send the raw width: the renderer clamps the maximum and treats values
+    // below the minimum as a request to collapse into the icon rail.
+    const rounded = Math.round(width);
+    if (rounded === state.sidebarResizeLastWidth) return;
+    state.sidebarResizeLastWidth = rounded;
+    win.webContents.send('sidebar-resize-move', rounded);
+  };
+
+  const finish = () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('sidebar-resize-end');
+    }
+    stopSidebarResizeTracking(state);
+  };
+
+  const mouseHandler = (mouseEvent, mouse) => {
+    if (!mouse) return;
+    // A mouse-down over the page means any previous drag already ended without
+    // us seeing its mouse-up; let this fresh click through and stop tracking.
+    if (mouse.type === 'mouseDown') {
+      finish();
+      return;
+    }
+    // While the user is dragging the resizer, the page must not react to the
+    // pointer (text selection, link clicks, hover/scroll).
+    if (mouseEvent && typeof mouseEvent.preventDefault === 'function') {
+      mouseEvent.preventDefault();
+    }
+    if (mouse.type === 'mouseUp') {
+      finish();
+      return;
+    }
+    if (mouse.type !== 'mouseMove') return;
+
+    // `globalX` is in screen DIP coordinates, so subtracting the content
+    // origin yields the same window-relative X the chrome sees as `clientX`.
+    // Reject out-of-window values: some platforms leave it unset (0), and a
+    // bogus value must not snap the sidebar to its minimum.
+    let clientX = NaN;
+    try {
+      const contentBounds = win.getContentBounds();
+      if (Number.isFinite(mouse.globalX)) {
+        const candidate = mouse.globalX - contentBounds.x;
+        if (candidate >= -1 && candidate <= contentBounds.width + 1) {
+          clientX = candidate;
+        }
+      }
+    } catch (e) {}
+    if (!Number.isFinite(clientX) && typeof mouse.x === 'number' && typeof activeView.getBounds === 'function') {
+      const bounds = activeView.getBounds();
+      if (bounds) clientX = bounds.x + mouse.x;
+    }
+    sendWidth(clientX);
+  };
+
+  state.sidebarResizeWebContents = activeView.webContents;
+  state.sidebarResizeMouseHandler = mouseHandler;
+  state.sidebarResizeLastWidth = null;
+  activeView.webContents.on('before-mouse-event', mouseHandler);
+
+  // Safety net in case the matching mouse-up never reaches us (for example the
+  // drag was released outside the window).
+  state.sidebarResizeTimeout = setTimeout(finish, 60000);
+  if (state.sidebarResizeTimeout.unref) state.sidebarResizeTimeout.unref();
 });
 
 ipcMain.on('close-tab', (event, tabId) => {
@@ -5885,6 +6039,8 @@ function getDefaultSettings() {
     roundedCorners: true,
     enableAnimations: true,
     showHomeBtn: true,
+    sidebarWidth: 240,
+    sidebarCollapsed: false,
     homeUrl: 'napture://welcome',
     toolbarLayout: JSON.stringify([
       { id: 'home-btn', type: 'system', name: 'Home Button', enabled: true },
