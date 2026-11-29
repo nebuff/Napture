@@ -61,12 +61,13 @@ public:
         std::cout << "PROBE_TITLE:" << title.ToString() << std::endl;
     }
 
-    void OnConsoleMessage(CefRefPtr<CefBrowser> browser,
+    bool OnConsoleMessage(CefRefPtr<CefBrowser> browser,
                           cef_log_severity_t level,
                           const CefString& message,
                           const CefString& source,
                           int line) override {
         std::cout << "PROBE_CONSOLE:" << message.ToString() << std::endl;
+        return false;
     }
 
 private:
