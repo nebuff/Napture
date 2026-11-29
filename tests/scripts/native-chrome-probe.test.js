@@ -16,7 +16,7 @@ const workflow = fs.readFileSync(
 );
 
 describe('CEF Chrome-runtime extension probe', () => {
-  test('forces Chrome style and a visible Chrome toolbar', () => {
+  test('uses Chrome runtime and tests with and without the Chrome toolbar', () => {
     expect(probe).toContain('CEF_RUNTIME_STYLE_CHROME');
     expect(probe).toContain('CEF_CTT_NORMAL');
     expect(probe).toContain('CEF_CTT_NONE');

@@ -1,8 +1,9 @@
 // Minimal CEF Chrome-runtime probe.
 //
 // This is deliberately separate from the Napture shell. It exists to answer one
-// question: can a Chrome-style CEF window load a Chromium extension and run its
-// content script? Launch it under a display (or Xvfb) with:
+// question: can CEF's Chrome runtime load a Chromium extension and run its
+// content script while using Napture's own toolbar? Launch it under a display
+// (or Xvfb) with:
 //
 //   NAPTURE_PROBE_URL=http://127.0.0.1:8123/index.html \
 //   NAPTURE_PROBE_EXTENSION=/absolute/path/to/unpacked-extension \

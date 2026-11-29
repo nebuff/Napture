@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   probe:
-    name: CEF Chrome style + extension
+    name: CEF Chrome runtime + extension
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
