@@ -148,6 +148,27 @@ describe('shared-utils', () => {
       expect(versions.newebChromiumVersion).toBe('v2.0b3');
     });
 
+    it('prefers the running engine version over a stale versions.json entry', () => {
+      const mockFs = require('fs');
+      mockFs.existsSync.mockImplementation((p) => p.endsWith('versions.json'));
+      jest.doMock(versionsPath, () => ({
+        napture: '2.0.0',
+        electronVersion: '46.0.0-alpha.13',
+        chromiumVersion: '158.0.8127.88'
+      }));
+
+      const originalChrome = process.versions.chrome;
+      process.versions.chrome = '160.0.8168.0';
+
+      try {
+        sharedUtils = require('../../napture/shared-utils');
+        expect(sharedUtils.getAppVersions().chromiumVersion).toBe('160.0.8168.0');
+      } finally {
+        if (originalChrome === undefined) delete process.versions.chrome;
+        else process.versions.chrome = originalChrome;
+      }
+    });
+
     it('reads naptureVersion from package.json if versions.json is missing or lacks it', () => {
       const mockFs = require('fs');
       mockFs.existsSync.mockImplementation((p) => p.endsWith('package.json'));

@@ -49,6 +49,9 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      # Refuse to package if the pinned Electron, lockfile, installed binary and
+      # both versions.json files disagree.
+      - run: npm run verify:engine
       - run: npm test
 
   # Creates the draft once, so the three platform jobs only ever upload.
@@ -72,7 +75,21 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      # Key the cache by the exact CEF build, so a new CEF release gets a fresh
+      # cache instead of restoring an older distribution.
+      - name: Resolve CEF version
+        id: cef
+        shell: bash
+        run: echo "version=$(node scripts/build-native-engine.js --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ steps.cef.outputs.version }}
       - run: npm run dist:win
+      # The native CEF engine is built for the runner's architecture and shipped
+      # as its own zip, so the Electron installers stay lean.
+      - run: npm run dist:native
       - run: bash scripts/publish/ci-publish.sh windows
 
   build-linux:
@@ -85,9 +102,22 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
-      # rpmbuild is what electron-builder's fpm uses for the .rpm target.
-      - run: sudo apt-get update && sudo apt-get install -y rpm
+      # rpmbuild is what electron-builder's fpm uses for the .rpm target. cmake,
+      # zip and the dev headers are what the native CEF engine needs to build.
+      - run: sudo apt-get update && sudo apt-get install -y rpm cmake zip build-essential libgtk-3-dev libnss3-dev libx11-xcb-dev libxkbcommon-dev libxdamage-dev libxcomposite-dev libxrandr-dev libxtst-dev libxss-dev libatspi2.0-dev libasound2-dev libcups2-dev libdrm-dev libgbm-dev libpango1.0-dev libcairo2-dev
+      # Key the cache by the exact CEF build, so a new CEF release gets a fresh
+      # cache instead of restoring an older distribution.
+      - name: Resolve CEF version
+        id: cef
+        shell: bash
+        run: echo "version=$(node scripts/build-native-engine.js --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ steps.cef.outputs.version }}
       - run: npm run dist:linux
+      - run: npm run dist:native
       - run: bash scripts/publish/ci-publish.sh linux
 
   build-macos:
@@ -101,4 +131,99 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
       - run: npm run dist:mac
+      # The native engines are built by native-macos-arm64/native-macos-x64.
       - run: bash scripts/publish/ci-publish.sh macos
+
+  # Windows and Linux installers cover both architectures from one x64 runner,
+  # but the CEF engine has to be compiled natively per architecture. These jobs
+  # build the engines the main jobs cannot: arm64 Windows/Linux and both Mac
+  # architectures (macOS builds run on Apple Silicon). They skip npm ci on
+  # purpose: the native tooling only uses Node built-ins, so no Electron or
+  # native-module install is needed.
+  native-windows-arm64:
+    needs: prepare
+    if: inputs.platforms == 'all' || inputs.platforms == 'windows'
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve CEF version
+        id: cef
+        shell: bash
+        run: echo "version=$(node scripts/build-native-engine.js --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ steps.cef.outputs.version }}
+      - run: npm run dist:native
+      - run: bash scripts/publish/ci-publish.sh windows-arm64
+
+  native-linux-arm64:
+    needs: prepare
+    if: inputs.platforms == 'all' || inputs.platforms == 'linux'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Same CEF build dependencies as the x64 Linux job. rpm is not needed
+      # here because this job only builds the native engine.
+      - run: sudo apt-get update && sudo apt-get install -y cmake zip build-essential libgtk-3-dev libnss3-dev libx11-xcb-dev libxkbcommon-dev libxdamage-dev libxcomposite-dev libxrandr-dev libxtst-dev libxss-dev libatspi2.0-dev libasound2-dev libcups2-dev libdrm-dev libgbm-dev libpango1.0-dev libcairo2-dev
+      - name: Resolve CEF version
+        id: cef
+        shell: bash
+        run: echo "version=$(node scripts/build-native-engine.js --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ steps.cef.outputs.version }}
+      - run: npm run dist:native
+      - run: bash scripts/publish/ci-publish.sh linux-arm64
+
+  native-macos-arm64:
+    needs: prepare
+    if: inputs.platforms == 'all' || inputs.platforms == 'macos'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve CEF version
+        id: cef
+        shell: bash
+        run: echo "version=$(node scripts/build-native-engine.js --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ steps.cef.outputs.version }}
+      - run: npm run dist:native
+      - run: bash scripts/publish/ci-publish.sh macos-arm64
+
+  # macos-latest is Apple Silicon, so Intel Macs need their own compile.
+  native-macos-x64:
+    needs: prepare
+    if: inputs.platforms == 'all' || inputs.platforms == 'macos'
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve CEF version
+        id: cef
+        shell: bash
+        run: echo "version=$(node scripts/build-native-engine.js --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ steps.cef.outputs.version }}
+      - run: npm run dist:native
+      - run: bash scripts/publish/ci-publish.sh macos-x64
