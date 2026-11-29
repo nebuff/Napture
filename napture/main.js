@@ -1250,8 +1250,12 @@ const getDeclaredVersion = (field) => {
   } catch (e) {}
   return null;
 };
-const activeChromiumVersion = getDeclaredVersion('chromiumVersion') || process.versions.chrome || '134.0.6998.35';
-const activeElectronVersion = getDeclaredVersion('electronVersion') || process.versions.electron || 'Unknown';
+// The running engine is the source of truth for the User-Agent. versions.json is
+// only a fallback: it is a single file shared by every platform, so a value
+// written from one platform's Chrome release made macOS/Windows claim a stale
+// Chromium version that also disagreed with the real sec-ch-ua client hints.
+const activeChromiumVersion = process.versions.chrome || getDeclaredVersion('chromiumVersion') || '134.0.6998.35';
+const activeElectronVersion = process.versions.electron || getDeclaredVersion('electronVersion') || 'Unknown';
 const cleanUserAgent = `Mozilla/5.0 (${getPlatformUA()}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${activeChromiumVersion} Safari/537.36`;
 app.userAgentFallback = cleanUserAgent;
 

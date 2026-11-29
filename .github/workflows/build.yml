@@ -26,6 +26,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      - run: npm run verify:engine
       - run: npm test
 
   build-windows:

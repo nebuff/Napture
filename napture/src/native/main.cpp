@@ -16,6 +16,11 @@
 #define GetCurrentDir getcwd
 #endif
 
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <cstdint>
+#endif
+
 namespace {
 
 std::string GetCurrentWorkingDirectory() {
@@ -24,6 +29,24 @@ std::string GetCurrentWorkingDirectory() {
         return std::string(buff);
     }
     return "";
+}
+
+// Inside Napture.app the UI lives in Contents/Resources, and the working
+// directory of a double-clicked app is not the bundle. Resolve it from the
+// executable path so napture:// and ne:// find renderer/ and newebx/.
+std::string GetAppRoot() {
+#if defined(__APPLE__)
+    char exe_path[4096];
+    uint32_t size = sizeof(exe_path);
+    if (_NSGetExecutablePath(exe_path, &size) == 0) {
+        std::string exe(exe_path);
+        size_t slash = exe.find_last_of('/');
+        if (slash != std::string::npos) {
+            return exe.substr(0, slash) + "/../Resources";
+        }
+    }
+#endif
+    return GetCurrentWorkingDirectory();
 }
 
 // V8 JavaScript Bridge Handler for naptureAPI in the UI
@@ -67,7 +90,7 @@ class NaptureApp : public CefApp,
                    public CefBrowserProcessHandler,
                    public CefRenderProcessHandler {
 public:
-    NaptureApp() : app_root_(GetCurrentWorkingDirectory()) {}
+    NaptureApp() : app_root_(GetAppRoot()) {}
 
     // CefApp methods
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }

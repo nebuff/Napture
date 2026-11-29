@@ -20,8 +20,10 @@ if (!binaryPath) {
   console.error(`[Napture Native Runner] Executable '${binName}' not found in build directories.`);
   console.log('Please build the native engine first:');
   console.log('  1. npm run build:native');
-  console.log('  2. cmake -B build/native -S src/native');
-  console.log('  3. cmake --build build/native --config Release');
+  console.log('  2. cmake -S napture/src/native -B napture/build/native -DCMAKE_BUILD_TYPE=Release');
+  console.log('  3. cmake --build napture/build/native --config Release');
+  console.log('');
+  console.log('macOS also needs the CEF helper bundles; use "npm run dist:native" and open the packaged Napture.app.');
   process.exit(1);
 }
 

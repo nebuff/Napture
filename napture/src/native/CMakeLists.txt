@@ -41,6 +41,11 @@ set(NAPTURE_SOURCES
 # Add executable
 if(WIN32)
     add_executable(napture-native WIN32 ${NAPTURE_SOURCES})
+elseif(APPLE)
+    add_executable(napture-native ${NAPTURE_SOURCES})
+    # One helper binary is copied into the GPU, plugin and renderer bundles that
+    # CEF expects inside Napture.app.
+    add_executable(napture_helper helper_main.cpp)
 else()
     add_executable(napture-native ${NAPTURE_SOURCES})
 endif()
@@ -54,10 +59,28 @@ set_target_properties(napture-native PROPERTIES
     INCLUDE_DIRECTORIES "${CEF_INCLUDE_PATH}"
 )
 
+if(APPLE)
+    target_link_libraries(napture_helper PRIVATE libcef_dll_wrapper libcef ${CEF_STANDARD_LIBS})
+    set_target_properties(napture_helper PROPERTIES
+        COMPILE_DEFINITIONS "${CEF_COMPILER_DEFINES}"
+        INCLUDE_DIRECTORIES "${CEF_INCLUDE_PATH}"
+        BUILD_WITH_INSTALL_RPATH TRUE
+        # Contents/Frameworks/Helper.app/Contents/MacOS -> Contents/Frameworks
+        INSTALL_RPATH "@executable_path/../../../../Frameworks"
+    )
+    set_target_properties(napture-native PROPERTIES
+        BUILD_WITH_INSTALL_RPATH TRUE
+        INSTALL_RPATH "@executable_path/../Frameworks"
+    )
+endif()
+
 # Apply CEF compiler flags
 if(NOT MSVC)
     separate_arguments(CEF_COMPILER_FLAGS_LIST UNIX_COMMAND "${CEF_COMPILER_FLAGS_SPACE}")
     target_compile_options(napture-native PRIVATE ${CEF_COMPILER_FLAGS_LIST})
+    if(APPLE)
+        target_compile_options(napture_helper PRIVATE ${CEF_COMPILER_FLAGS_LIST})
+    endif()
 endif()
 
 # Copy CEF Release binaries and Resources to the build output directory
