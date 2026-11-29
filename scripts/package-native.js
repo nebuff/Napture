@@ -337,7 +337,12 @@ function main() {
 
   console.log('\n[3/4] Building napture-native...');
   const targets = platform === 'darwin' ? ['napture-native', 'napture_helper'] : ['napture-native'];
-  run('cmake', ['--build', buildDir, '--config', 'Release', '--target', ...targets, '--parallel']);
+  // The CEF wrapper translation units are memory-heavy. Building all four in
+  // parallel can exhaust a 16 GB Linux runner (the runner is killed mid-build)
+  // and the 7 GB macOS arm64 runner. Two jobs is stable and still parallel;
+  // CMAKE_BUILD_PARALLEL_LEVEL can override it for larger machines.
+  const parallel = process.env.CMAKE_BUILD_PARALLEL_LEVEL || '2';
+  run('cmake', ['--build', buildDir, '--config', 'Release', '--target', ...targets, '--parallel', parallel]);
 
   const binaryPath = findBinary(buildDir);
   if (!binaryPath) {
