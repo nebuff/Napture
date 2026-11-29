@@ -4,18 +4,9 @@ const { execSync } = require('child_process');
 const os = require('os');
 const https = require('https');
 
-console.log('--- Napture Native Engine Builder ---');
-
 const nativeDir = path.resolve(__dirname, '..', 'napture', 'src', 'native');
 const buildDir = path.resolve(__dirname, '..', 'napture', 'build', 'native');
 const depsDir = path.resolve(__dirname, '..', '.deps');
-
-if (!fs.existsSync(depsDir)) {
-  fs.mkdirSync(depsDir, { recursive: true });
-}
-if (!fs.existsSync(buildDir)) {
-  fs.mkdirSync(buildDir, { recursive: true });
-}
 
 function getPlatformKey() {
   const platform = process.platform;
@@ -51,7 +42,17 @@ async function fetchCefIndex() {
   });
 }
 
-async function resolvePlatformCef() {
+// GitHub Actions cache keys are plain strings; keep the archive name readable
+// but strip characters that make keys awkward (+, commas, whitespace).
+function cacheSlug(archiveName) {
+  return String(archiveName)
+    .replace(/\.tar\.bz2$/, '')
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+async function resolvePlatformCef(options = {}) {
+  const log = options.quiet ? () => {} : console.log;
   const platformKey = getPlatformKey();
   
   try {
@@ -77,7 +78,7 @@ async function resolvePlatformCef() {
         const minimalFile = targetVersionObj.files.find(f => f.type === 'minimal' || (f.name && f.name.includes('minimal.tar.bz2')));
         if (minimalFile && minimalFile.name) {
           const cefVersion = minimalFile.name.replace(/\.tar\.bz2$/, '');
-          console.log(`[Auto-Detect] Discovered latest upstream CEF release: ${targetVersionObj.cef_version} (Chromium ${targetVersionObj.chromium_version}) for ${platformKey}`);
+          log(`[Auto-Detect] Discovered latest upstream CEF release: ${targetVersionObj.cef_version} (Chromium ${targetVersionObj.chromium_version}) for ${platformKey}`);
           return {
             cefVersion,
             chromiumVersion: targetVersionObj.chromium_version,
@@ -102,7 +103,7 @@ async function resolvePlatformCef() {
   else if (platformKey === 'linux32') fallbackName = `${baseFallback}_linux32_minimal`;
   else if (platformKey === 'linux64') fallbackName = `${baseFallback}_linux64_minimal`;
 
-  console.log(`[Fallback] Using latest stable CEF release: ${fallbackName}`);
+  log(`[Fallback] Using latest stable CEF release: ${fallbackName}`);
   return {
     cefVersion: fallbackName,
     chromiumVersion: '151.0.7922.138',
@@ -177,6 +178,27 @@ function extractArchive(archiveFile, targetDirectory) {
 }
 
 async function main() {
+  // Used by the release workflow to key the CEF download cache. Keep stdout to
+  // the slug only; the resolver's own logs are suppressed.
+  if (process.argv.includes('--print-version')) {
+    const info = await resolvePlatformCef({ quiet: true });
+    if (!info) {
+      console.error('[X] Could not resolve a CEF build for this platform.');
+      process.exit(1);
+    }
+    console.log(cacheSlug(info.archiveName));
+    return;
+  }
+
+  console.log('--- Napture Native Engine Builder ---');
+
+  if (!fs.existsSync(depsDir)) {
+    fs.mkdirSync(depsDir, { recursive: true });
+  }
+  if (!fs.existsSync(buildDir)) {
+    fs.mkdirSync(buildDir, { recursive: true });
+  }
+
   const cefInfo = await resolvePlatformCef();
   const cefVersion = cefInfo.cefVersion;
   const cefUrl = cefInfo.url;
@@ -238,6 +260,11 @@ set(NAPTURE_SOURCES
 # Add executable
 if(WIN32)
     add_executable(napture-native WIN32 \${NAPTURE_SOURCES})
+elseif(APPLE)
+    add_executable(napture-native \${NAPTURE_SOURCES})
+    # One helper binary is copied into the GPU, plugin and renderer bundles that
+    # CEF expects inside Napture.app.
+    add_executable(napture_helper helper_main.cpp)
 else()
     add_executable(napture-native \${NAPTURE_SOURCES})
 endif()
@@ -251,10 +278,28 @@ set_target_properties(napture-native PROPERTIES
     INCLUDE_DIRECTORIES "\${CEF_INCLUDE_PATH}"
 )
 
+if(APPLE)
+    target_link_libraries(napture_helper PRIVATE libcef_dll_wrapper libcef \${CEF_STANDARD_LIBS})
+    set_target_properties(napture_helper PROPERTIES
+        COMPILE_DEFINITIONS "\${CEF_COMPILER_DEFINES}"
+        INCLUDE_DIRECTORIES "\${CEF_INCLUDE_PATH}"
+        BUILD_WITH_INSTALL_RPATH TRUE
+        # Contents/Frameworks/Helper.app/Contents/MacOS -> Contents/Frameworks
+        INSTALL_RPATH "@executable_path/../../../../Frameworks"
+    )
+    set_target_properties(napture-native PROPERTIES
+        BUILD_WITH_INSTALL_RPATH TRUE
+        INSTALL_RPATH "@executable_path/../Frameworks"
+    )
+endif()
+
 # Apply CEF compiler flags
 if(NOT MSVC)
     separate_arguments(CEF_COMPILER_FLAGS_LIST UNIX_COMMAND "\${CEF_COMPILER_FLAGS_SPACE}")
     target_compile_options(napture-native PRIVATE \${CEF_COMPILER_FLAGS_LIST})
+    if(APPLE)
+        target_compile_options(napture_helper PRIVATE \${CEF_COMPILER_FLAGS_LIST})
+    endif()
 endif()
 
 # Copy CEF Release binaries and Resources to the build output directory
@@ -281,7 +326,11 @@ endif()
   console.log('Done configuring Native Engine build setup.');
 }
 
-main().catch(err => {
-  console.error(err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(err => {
+    console.error(err);
+    process.exit(1);
+  });
+}
+
+module.exports = { cacheSlug };

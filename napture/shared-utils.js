@@ -37,8 +37,10 @@ function getAppVersions() {
       if (data.newebxEngine) newebChromiumVersion = data.newebxEngine;
       else if (data.newebChromium) newebChromiumVersion = data.newebChromium;
       else if (data.newebEngine) newebChromiumVersion = data.newebEngine;
-      if (data.electronVersion) electronVersion = data.electronVersion;
-      if (data.chromiumVersion) chromiumVersion = data.chromiumVersion;
+      // Runtime versions win: versions.json is shared across platforms and can
+      // lag behind the engine that is actually running (the UA reports runtime).
+      if (!process.versions.electron && data.electronVersion) electronVersion = data.electronVersion;
+      if (!process.versions.chrome && data.chromiumVersion) chromiumVersion = data.chromiumVersion;
     }
   } catch (e) {}
 

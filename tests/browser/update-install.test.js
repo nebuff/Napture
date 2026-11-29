@@ -1,5 +1,12 @@
+const fs = require('fs');
+const path = require('path');
+
 const {
   buildLinuxPackagePlan,
+  buildLinuxPackageCommand,
+  buildLinuxFallbackPlan,
+  formatLinuxInstallFailure,
+  pkexecFailedBecauseBlocked,
   getMacBundlePath,
   buildMacInstallScript,
   buildWindowsInstallerScript,
@@ -72,11 +79,139 @@ describe('Linux package installs', () => {
 
   test('explains how to install by hand when pkexec is missing', () => {
     const plan = buildLinuxPackagePlan('deb', '/tmp/napture.deb', {
-      resolve: () => null
+      resolve: resolver({ 'apt-get': '/usr/bin/apt-get', env: '/usr/bin/env' })
     });
 
     expect(plan.error).toContain('polkit');
     expect(plan.error).toContain('/tmp/napture.deb');
+    expect(plan.error).toContain('sudo');
+  });
+
+  test('running as root installs directly without pkexec', () => {
+    const plan = buildLinuxPackagePlan('deb', '/tmp/napture.deb', {
+      isRoot: true,
+      resolve: resolver({
+        pkexec: '/usr/bin/pkexec',
+        'apt-get': '/usr/bin/apt-get',
+        env: '/usr/bin/env'
+      })
+    });
+
+    expect(plan.elevation).toBe('none');
+    expect(plan.command).toBe('/usr/bin/env');
+    expect(plan.args).toEqual([
+      'DEBIAN_FRONTEND=noninteractive',
+      '/usr/bin/apt-get',
+      'install', '-y', '-o', 'Dpkg::Options::=--force-confold', '/tmp/napture.deb'
+    ]);
+  });
+
+  test('only setuid-blocked pkexec errors trigger the fallback', () => {
+    expect(pkexecFailedBecauseBlocked('pkexec must be setuid root')).toBe(true);
+    expect(pkexecFailedBecauseBlocked('sudo: The "no new privileges" flag is set')).toBe(true);
+    // A dismissed or cancelled password dialog must not prompt a second time.
+    expect(pkexecFailedBecauseBlocked('Not authorized, no password was given')).toBe(false);
+    expect(pkexecFailedBecauseBlocked('dpkg: error: cannot access archive')).toBe(false);
+  });
+});
+
+describe('Linux elevation that survives no_new_privs', () => {
+  const deb = '/tmp/napture-0.22.8-amd64-linux.deb';
+  const aptGet = '/usr/bin/apt-get';
+  const env = '/usr/bin/env';
+
+  test('asks systemd to run the install when pkexec cannot elevate', () => {
+    const plan = buildLinuxFallbackPlan('deb', deb, {
+      pid: 4242,
+      resolve: resolver({ 'apt-get': aptGet, env, 'systemd-run': '/usr/bin/systemd-run' })
+    });
+
+    expect(plan.command).toBe('/usr/bin/systemd-run');
+    expect(plan.elevation).toBe('systemd-run');
+    expect(plan.manager).toBe('apt-get');
+    expect(plan.args).toEqual([
+      '--system', '--pipe', '--wait', '--collect', '--quiet',
+      '--unit=napture-update-4242',
+      env, 'DEBIAN_FRONTEND=noninteractive', aptGet,
+      'install', '-y', '-o', 'Dpkg::Options::=--force-confold', deb
+    ]);
+  });
+
+  test('no shell is involved, so a path with spaces stays one argument', () => {
+    const plan = buildLinuxFallbackPlan('rpm', "/tmp/it's here.rpm", {
+      pid: 7,
+      resolve: resolver({ dnf: '/usr/bin/dnf', 'systemd-run': '/usr/bin/systemd-run' })
+    });
+
+    expect(plan.args.slice(-3)).toEqual(['install', '-y', "/tmp/it's here.rpm"]);
+    expect(plan.args).not.toContain('-c');
+  });
+
+  test('gives the exact manual command when systemd-run is unavailable too', () => {
+    const plan = buildLinuxFallbackPlan('deb', deb, {
+      resolve: resolver({ 'apt-get': aptGet, env })
+    });
+
+    expect(plan.error).toContain('sudo');
+    expect(plan.error).toContain(deb);
+    expect(plan.manualCommand).toMatch(/^sudo '\/usr\/bin\/env' 'DEBIAN_FRONTEND=noninteractive' '\/usr\/bin\/apt-get' 'install'/);
+  });
+
+  test('the package manager command is built once and reused for elevation', () => {
+    const base = buildLinuxPackageCommand('deb', deb, {
+      resolve: resolver({ 'apt-get': aptGet, env })
+    });
+
+    expect(base.command).toBe(env);
+    expect(base.args).toEqual([
+      'DEBIAN_FRONTEND=noninteractive', aptGet,
+      'install', '-y', '-o', 'Dpkg::Options::=--force-confold', deb
+    ]);
+    expect(base.manager).toBe('apt-get');
+    expect(buildLinuxPackageCommand('deb', deb, { resolve: () => null }).error).toContain('No package manager');
+  });
+
+  test('the main process retries without pkexec when the kernel blocked it', () => {
+    const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const start = mainSource.indexOf('async function installLinuxPackage(');
+    const end = mainSource.indexOf('\n// macOS cannot replace', start);
+    expect(start).toBeGreaterThan(-1);
+    const body = mainSource.slice(start, end);
+
+    expect(body).toContain('pkexecFailedBecauseBlocked(result.output)');
+    expect(body).toContain('buildLinuxFallbackPlan(installKind, filePath, planOptions)');
+    expect(body).toContain("process.geteuid() === 0");
+    // Even when the fallback cannot run, the dialog still gets the command.
+    expect(body).toContain('error.manualCommand = fallback.manualCommand');
+    // The retry has to happen before the install is reported as failed.
+    expect(body.indexOf('buildLinuxFallbackPlan(')).toBeLessThan(body.indexOf('formatLinuxInstallFailure('));
+  });
+
+  test('the failure message puts the exact sudo command on its own line', () => {
+    const command = "sudo '/usr/bin/env' 'DEBIAN_FRONTEND=noninteractive' '/usr/bin/apt-get' 'install' '-y' '/tmp/napture.deb'";
+    const message = formatLinuxInstallFailure('pkexec must be setuid root', command);
+
+    expect(message).toContain('Napture could not install the update automatically');
+    expect(message).toContain('pkexec must be setuid root');
+    expect(message).toContain('Run this command in a terminal');
+    expect(message.split('\n').map((line) => line.trim())).toContain(command);
+  });
+
+  test('the failure message stays useful without a command or detail', () => {
+    expect(formatLinuxInstallFailure('', '')).toBe('Napture could not install the update automatically.');
+  });
+
+  test('the main process offers the manual command in a copyable dialog', () => {
+    const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const start = mainSource.indexOf('async function showManualInstallDialog(');
+    const end = mainSource.indexOf('\n// deb/rpm upgrades', start);
+    expect(start).toBeGreaterThan(-1);
+    const body = mainSource.slice(start, end);
+
+    expect(body).toContain('err.manualCommand');
+    expect(body).toContain("buttons: ['Copy command', 'Close']");
+    expect(body).toContain('clipboard.writeText(manualCommand)');
+    expect(mainSource).toContain('await showManualInstallDialog(err)');
   });
 });
 
