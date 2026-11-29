@@ -1,7 +1,15 @@
 cmake_minimum_required(VERSION 3.15)
 project(NaptureNative)
 
-set(CMAKE_CXX_STANDARD 17)
+# CEF 158 headers use C++20 (std::derived_from, std::same_as, ...).
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# CEF's arch detection only checks for "arm64". Linux reports "aarch64" and
+# falls through to the pointer-size check, which selects x86_64 and adds -m64.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    set(PROJECT_ARCH "arm64")
+endif()
 
 # Set CEF Root
 set(CEF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.deps/cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_linux64_minimal")
@@ -11,9 +19,15 @@ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CEF_ROOT}/cmake")
 find_package(CEF REQUIRED)
 
 if(NOT WIN32)
-    string(REPLACE ";" " " CEF_COMPILER_FLAGS_SPACE "${CEF_COMPILER_FLAGS}")
     set(CMAKE_C_FLAGS "")
     set(CMAKE_CXX_FLAGS "")
+endif()
+
+# Some CEF distributions still add x86-64 flags based on pointer size even
+# when PROJECT_ARCH is arm64. Strip them before the wrapper is configured.
+if(PROJECT_ARCH STREQUAL "arm64")
+    list(REMOVE_ITEM CEF_COMPILER_FLAGS -m64 -march=x86-64)
+    list(REMOVE_ITEM CEF_LINKER_FLAGS -m64)
 endif()
 
 add_subdirectory(${CEF_ROOT}/libcef_dll libcef_dll_wrapper)
@@ -50,20 +64,16 @@ else()
     add_executable(napture-native ${NAPTURE_SOURCES})
 endif()
 
-# Link CEF
+# Apply CEF's own compiler flags (including /std:c++20 or -std=c++20), defines,
+# include paths and linker flags. Without this our targets keep CMake's default
+# C++ standard and CEF 158's headers fail to compile.
+SET_EXECUTABLE_TARGET_PROPERTIES(napture-native)
 target_link_libraries(napture-native PRIVATE libcef_dll_wrapper libcef ${CEF_STANDARD_LIBS})
 
-# Add CEF target properties
-set_target_properties(napture-native PROPERTIES
-    COMPILE_DEFINITIONS "${CEF_COMPILER_DEFINES}"
-    INCLUDE_DIRECTORIES "${CEF_INCLUDE_PATH}"
-)
-
 if(APPLE)
+    SET_EXECUTABLE_TARGET_PROPERTIES(napture_helper)
     target_link_libraries(napture_helper PRIVATE libcef_dll_wrapper libcef ${CEF_STANDARD_LIBS})
     set_target_properties(napture_helper PROPERTIES
-        COMPILE_DEFINITIONS "${CEF_COMPILER_DEFINES}"
-        INCLUDE_DIRECTORIES "${CEF_INCLUDE_PATH}"
         BUILD_WITH_INSTALL_RPATH TRUE
         # Contents/Frameworks/Helper.app/Contents/MacOS -> Contents/Frameworks
         INSTALL_RPATH "@executable_path/../../../../Frameworks"
@@ -72,15 +82,6 @@ if(APPLE)
         BUILD_WITH_INSTALL_RPATH TRUE
         INSTALL_RPATH "@executable_path/../Frameworks"
     )
-endif()
-
-# Apply CEF compiler flags
-if(NOT MSVC)
-    separate_arguments(CEF_COMPILER_FLAGS_LIST UNIX_COMMAND "${CEF_COMPILER_FLAGS_SPACE}")
-    target_compile_options(napture-native PRIVATE ${CEF_COMPILER_FLAGS_LIST})
-    if(APPLE)
-        target_compile_options(napture_helper PRIVATE ${CEF_COMPILER_FLAGS_LIST})
-    endif()
 endif()
 
 # Copy CEF Release binaries and Resources to the build output directory

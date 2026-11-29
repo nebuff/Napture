@@ -322,6 +322,11 @@ function main() {
 
   console.log('\n[2/4] Configuring CMake...');
   const configureArgs = ['-S', nativeSourceDir, '-B', buildDir, '-DCMAKE_BUILD_TYPE=Release'];
+  // CEF's CMake detection does not recognize aarch64 on Linux and would add
+  // x86-64 flags such as -m64. Pin arm64 on every OS before find_package(CEF).
+  if (arch === 'arm64') {
+    configureArgs.push('-DPROJECT_ARCH=arm64');
+  }
   // Pin the Visual Studio platform so an arm64 runner does not fall back to
   // the x64 toolchain. Ninja and other single-config generators reject -A.
   const generator = process.env.CMAKE_GENERATOR || '';
