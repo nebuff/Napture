@@ -107,7 +107,8 @@ void NaptureBrowserClient::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, b
     auto it = browser_id_to_tab_id_.find(browser_id);
     if (it != browser_id_to_tab_id_.end()) {
         std::stringstream ss;
-        ss << "{\"tabId\":\"" << it->second << "\",\"loading\":" << (isLoading ? "true" : "false")
+        ss << "{\"tabId\":\"" << it->second << "\",\"isLoading\":" << (isLoading ? "true" : "false")
+           << ",\"loading\":" << (isLoading ? "true" : "false")
            << ",\"canGoBack\":" << (canGoBack ? "true" : "false")
            << ",\"canGoForward\":" << (canGoForward ? "true" : "false") << "}";
         SendToUI("tab-loading-state", ss.str());

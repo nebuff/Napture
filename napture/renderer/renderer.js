@@ -30,6 +30,45 @@ if (typeof window !== 'undefined' && !window.naptureAPI) {
   };
 }
 
+// The CEF bridge exposes commands but not Electron's ipcRenderer event
+// subscriptions. Route native tab events through DOM CustomEvents and add the
+// subscription methods the rest of this controller expects.
+if (typeof window !== 'undefined' && window.naptureAPI && !window.naptureAPI.onTabNavigated) {
+  window.__naptureNativeEmit = function (name, data) {
+    window.dispatchEvent(new CustomEvent('napture-native-' + name, { detail: data }));
+  };
+
+  const subscribeNative = (eventName, callback) => {
+    const handler = (event) => callback(event.detail);
+    window.addEventListener(eventName, handler);
+    return () => window.removeEventListener(eventName, handler);
+  };
+
+  const nativeEvents = {
+    onTabLoadingState: 'napture-native-tab-loading-state',
+    onTabNavigated: 'napture-native-tab-navigated',
+    onTabTitleUpdated: 'napture-native-tab-title-updated',
+    onTabFaviconUpdated: 'napture-native-tab-favicon-updated',
+    onDownloadUpdated: 'napture-native-download-updated',
+    onDownloadStarted: 'napture-native-download-started',
+    onClosePopups: 'napture-native-close-popups',
+    onCloseAllPopups: 'napture-native-close-all-popups',
+    onBrowserDataImported: 'napture-native-browser-data-imported',
+    onResetAllCompleted: 'napture-native-reset-all-completed',
+    onSettingChanged: 'napture-native-setting-changed',
+    onExtensionsChanged: 'napture-native-extensions-changed',
+    onUpdateDownloadProgress: 'napture-native-update-download-progress',
+    onUpdateDownloadError: 'napture-native-update-download-error',
+    onUpdateDownloadCancelled: 'napture-native-update-download-cancelled'
+  };
+
+  for (const [method, eventName] of Object.entries(nativeEvents)) {
+    if (!window.naptureAPI[method]) {
+      window.naptureAPI[method] = (callback) => subscribeNative(eventName, callback);
+    }
+  }
+}
+
 // Browser State
 let tabs = [];
 let activeTabId = null;
