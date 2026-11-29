@@ -52,7 +52,28 @@ public:
                    CefRefPtr<CefFrame> frame,
                    int http_status_code) override {
         if (frame && frame->IsMain()) {
-            std::cout << "PROBE_LOAD:" << frame->GetURL().ToString() << std::endl;
+            const std::string loaded_url = frame->GetURL().ToString();
+            std::cout << "PROBE_LOAD:" << loaded_url << std::endl;
+
+            // Ask Chrome's extension management API what it sees. This runs
+            // in the chrome://extensions page, after its own scripts load.
+            if (loaded_url.rfind("chrome://extensions", 0) == 0) {
+                frame->ExecuteJavaScript(
+                    "setTimeout(function() {"
+                    "  try {"
+                    "    if (window.chrome && chrome.management && chrome.management.getAll) {"
+                    "      chrome.management.getAll(function(list) {"
+                    "        console.log('PROBE_EXTENSIONS:' + list.map(function(e) { return e.name; }).join('|'));"
+                    "      });"
+                    "    } else {"
+                    "      console.log('PROBE_EXTENSIONS_API_MISSING');"
+                    "    }"
+                    "  } catch (e) {"
+                    "    console.log('PROBE_EXTENSIONS_ERROR:' + e.message);"
+                    "  }"
+                    "}, 2000);",
+                    loaded_url, 0);
+            }
         }
     }
 

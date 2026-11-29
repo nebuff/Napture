@@ -77,6 +77,7 @@ jobs:
 
           set +e
           NAPTURE_PROBE_URL=chrome://extensions \
+          NAPTURE_PROBE_EXTENSION="$GITHUB_WORKSPACE/tests/fixtures/chrome-probe/extension" \
           NAPTURE_PROBE_PROFILE="$RUNNER_TEMP/napture-probe-profile-extensions" \
             timeout 30s xvfb-run -a -s "-screen 0 1440x1000x24" \
             ./napture-chrome-probe > "$GITHUB_WORKSPACE/extensions.log" 2>&1
@@ -85,6 +86,7 @@ jobs:
 
           cat "$GITHUB_WORKSPACE/extensions.log"
           grep -F "PROBE_LOAD:chrome://extensions" "$GITHUB_WORKSPACE/extensions.log"
+          grep -F "PROBE_EXTENSIONS:Napture CEF Chrome Runtime Probe" "$GITHUB_WORKSPACE/extensions.log"
           echo "extensions_probe_exit=$EXTENSIONS_STATUS"
 
       - name: Upload probe logs

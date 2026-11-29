@@ -26,6 +26,7 @@ describe('CEF Chrome-runtime extension probe', () => {
   test('loads the fixture through Chromium command-line switches', () => {
     expect(probe).toContain('load-extension');
     expect(probe).toContain('NAPTURE_PROBE_EXTENSION');
+    expect(probe).toContain('PROBE_EXTENSIONS:');
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.content_scripts[0].js).toContain('content.js');
   });
@@ -35,6 +36,7 @@ describe('CEF Chrome-runtime extension probe', () => {
     expect(workflow).toContain('napture-chrome-probe');
     expect(workflow).toContain('xvfb-run');
     expect(workflow).toContain('PROBE_TITLE:EXTENSION_RAN');
+    expect(workflow).toContain('PROBE_EXTENSIONS:Napture CEF Chrome Runtime Probe');
     expect(workflow).toContain('chrome://extensions');
   });
 });
