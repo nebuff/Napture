@@ -112,8 +112,8 @@ public:
 
 #if defined(OS_WIN) || defined(_WIN32)
         window_info.SetAsPopup(NULL, "Napture");
-        window_info.width = 1280;
-        window_info.height = 800;
+        window_info.bounds.width = 1280;
+        window_info.bounds.height = 800;
 #endif
 
         browser_client_ = new NaptureBrowserClient();

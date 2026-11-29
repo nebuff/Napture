@@ -1,4 +1,5 @@
 #include "scheme_handler.h"
+#include "include/cef_response.h"
 #include "include/wrapper/cef_stream_resource_handler.h"
 #include <fstream>
 #include <sstream>
@@ -85,7 +86,7 @@ CefRefPtr<CefResourceHandler> NaptureSchemeHandlerFactory::Create(
         content.size()
     );
 
-    CefResponseHeaders headers;
+    CefResponse::HeaderMap headers;
     headers.insert(std::make_pair("Access-Control-Allow-Origin", "*"));
 
     return new CefStreamResourceHandler(200, "OK", mime_type, headers, stream);
