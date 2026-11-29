@@ -259,7 +259,6 @@ bool NaptureBrowserClient::OnBeforeDownload(
     const std::filesystem::path path =
         std::filesystem::path(directory) / suggested_name.ToString();
 
-    download_callbacks_[DownloadId(download_item)] = callback;
     UpdateDownloadRecord(download_item, false);
     callback->Continue(path.string(), false);
     return true;
