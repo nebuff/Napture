@@ -42,6 +42,11 @@ CefRefPtr<CefResourceHandler> NaptureSchemeHandlerFactory::Create(
     std::string url = request->GetURL().ToString();
     std::string scheme = scheme_name.ToString();
 
+    // CEF may ask the factory about unrelated schemes; only serve ours.
+    if (scheme != "napture" && scheme != "ne") {
+        return nullptr;
+    }
+
     // Map napture://chrome/... and ne://... to disk resources
     std::string sub_path;
     if (url.find("napture://chrome/") == 0) {
@@ -87,7 +92,9 @@ CefRefPtr<CefResourceHandler> NaptureSchemeHandlerFactory::Create(
     );
 
     CefResponse::HeaderMap headers;
-    headers.insert(std::make_pair("Access-Control-Allow-Origin", "*"));
+    headers.insert(std::make_pair(
+        CefString("Access-Control-Allow-Origin"),
+        CefString("*")));
 
     return new CefStreamResourceHandler(200, "OK", mime_type, headers, stream);
 }
