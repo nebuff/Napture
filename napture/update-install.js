@@ -34,59 +34,173 @@ function findExecutable(name, options = {}) {
 }
 
 /**
- * Builds the command that upgrades a deb/rpm install in place. This runs while
- * Napture is still open: Linux package managers replace files atomically, so
- * only the relaunch needs to wait. pkexec shows the desktop's normal polkit
- * password dialog; without it the update cannot be applied automatically.
+ * Picks the package manager command that upgrades a deb/rpm install in place.
+ * The result is the plain, unelevated command; callers add the elevation.
  */
-function buildLinuxPackagePlan(installKind, filePath, options = {}) {
+function buildLinuxPackageCommand(installKind, filePath, options = {}) {
   const resolve = (name) => findExecutable(name, options);
-  const pkexec = resolve('pkexec');
-  if (!pkexec) {
-    return {
-      error: `Automatic installation needs polkit (pkexec). Install ${filePath} with your package manager instead.`
-    };
-  }
 
   if (installKind === 'deb') {
     const aptGet = resolve('apt-get');
     if (aptGet) {
       const env = resolve('env');
       const args = ['install', '-y', '-o', 'Dpkg::Options::=--force-confold', filePath];
-      return {
-        command: pkexec,
-        args: env
-          ? [env, 'DEBIAN_FRONTEND=noninteractive', aptGet, ...args]
-          : [aptGet, ...args],
-        manager: 'apt-get'
-      };
+      return env
+        ? {
+            command: env,
+            args: ['DEBIAN_FRONTEND=noninteractive', aptGet, ...args],
+            manager: 'apt-get'
+          }
+        : { command: aptGet, args, manager: 'apt-get' };
     }
     const dpkg = resolve('dpkg');
     if (dpkg) {
-      return { command: pkexec, args: [dpkg, '-i', filePath], manager: 'dpkg' };
+      return { command: dpkg, args: ['-i', filePath], manager: 'dpkg' };
     }
   }
 
   if (installKind === 'rpm') {
     const dnf = resolve('dnf');
     if (dnf) {
-      return { command: pkexec, args: [dnf, 'install', '-y', filePath], manager: 'dnf' };
+      return { command: dnf, args: ['install', '-y', filePath], manager: 'dnf' };
     }
     const zypper = resolve('zypper');
     if (zypper) {
       return {
-        command: pkexec,
-        args: [zypper, '--non-interactive', 'install', '--allow-unsigned-rpm', filePath],
+        command: zypper,
+        args: ['--non-interactive', 'install', '--allow-unsigned-rpm', filePath],
         manager: 'zypper'
       };
     }
     const rpm = resolve('rpm');
     if (rpm) {
-      return { command: pkexec, args: [rpm, '-U', '--replacepkgs', filePath], manager: 'rpm' };
+      return { command: rpm, args: ['-U', '--replacepkgs', filePath], manager: 'rpm' };
     }
   }
 
   return { error: `No package manager was found to install ${filePath}.` };
+}
+
+function manualInstallCommand(base) {
+  return ['sudo', base.command, ...base.args]
+    .map((part, index) => (index === 0 ? part : shellQuote(part)))
+    .join(' ');
+}
+
+/**
+ * The message the app shows when automatic installation still fails. The exact
+ * sudo command sits on its own line so it can be selected or copied into a
+ * terminal without any surrounding prose.
+ */
+function formatLinuxInstallFailure(detail, manualCommand) {
+  const reason = String(detail || '').replace(/\s+/g, ' ').trim();
+  const firstLine = reason
+    ? `Napture could not install the update automatically: ${reason}`
+    : 'Napture could not install the update automatically.';
+  if (!manualCommand) return firstLine;
+  return `${firstLine}\n\nRun this command in a terminal, then open Napture again:\n${manualCommand}`;
+}
+
+/**
+ * Asks the running system manager to start the package manager as root.
+ * systemd-run is not setuid: it hands the request to PID 1 over D-Bus, so it
+ * still works from a process that may not gain privileges. PID 1 shows the
+ * desktop's polkit password dialog and runs the install outside Napture's
+ * process tree, where no_new_privs cannot block it.
+ */
+function buildLinuxSystemdRunPlan(base, options = {}) {
+  const systemdRun = findExecutable('systemd-run', options);
+  if (!systemdRun) return null;
+
+  const pid = Number(options.pid) || process.pid || 0;
+  const unit = `napture-update-${pid}`.replace(/[^A-Za-z0-9_.-]/g, '-');
+  return {
+    command: systemdRun,
+    // --pipe gives us the installer's output for error messages, --wait makes
+    // systemd-run return the installer's exit code, --collect removes the
+    // transient unit afterwards and --quiet hides systemd's own chatter.
+    args: [
+      '--system',
+      '--pipe',
+      '--wait',
+      '--collect',
+      '--quiet',
+      `--unit=${unit}`,
+      base.command,
+      ...base.args
+    ],
+    elevation: 'systemd-run'
+  };
+}
+
+/**
+ * Builds the command that upgrades a deb/rpm install in place. This runs while
+ * Napture is still open: Linux package managers replace files atomically, so
+ * only the relaunch needs to wait. pkexec shows the desktop's normal polkit
+ * password dialog; anything else is only used when it cannot work.
+ */
+function buildLinuxPackagePlan(installKind, filePath, options = {}) {
+  const base = buildLinuxPackageCommand(installKind, filePath, options);
+  if (base.error) return base;
+
+  const manualCommand = manualInstallCommand(base);
+
+  // Already root (a container, or Napture started with sudo): no elevation.
+  if (options.isRoot) {
+    return { ...base, elevation: 'none', manualCommand };
+  }
+
+  const pkexec = findExecutable('pkexec', options);
+  if (pkexec) {
+    return {
+      command: pkexec,
+      args: [base.command, ...base.args],
+      manager: base.manager,
+      elevation: 'pkexec',
+      manualCommand
+    };
+  }
+
+  const systemd = buildLinuxSystemdRunPlan(base, options);
+  if (systemd) {
+    return { ...systemd, manager: base.manager, manualCommand };
+  }
+
+  return {
+    error: `Automatic installation needs polkit (pkexec) or systemd-run. Install ${filePath} with your package manager instead: ${manualCommand}`,
+    manualCommand
+  };
+}
+
+/**
+ * Elevation that does not rely on a setuid binary, for when pkexec is present
+ * but cannot run: Chromium sets no_new_privs on the app (app.relaunch() does
+ * too on Linux) and the kernel then ignores pkexec's setuid bit, so it exits
+ * with "pkexec must be setuid root" before any password dialog appears.
+ */
+function buildLinuxFallbackPlan(installKind, filePath, options = {}) {
+  const base = buildLinuxPackageCommand(installKind, filePath, options);
+  if (base.error) return base;
+
+  const manualCommand = manualInstallCommand(base);
+  const systemd = buildLinuxSystemdRunPlan(base, options);
+  if (systemd) {
+    return { ...systemd, manager: base.manager, manualCommand };
+  }
+
+  return {
+    error: `Napture could not gain administrator rights to install ${filePath}. Run this command in a terminal instead: ${manualCommand}`,
+    manualCommand
+  };
+}
+
+// The messages pkexec prints when the kernel refused to make it root. Retrying
+// pkexec cannot help here; a canceled password dialog prints a different
+// message and must not pop up a second prompt.
+const ELEVATION_BLOCKED = /must be setuid root|no new privileges|no_new_privs|not setuid/i;
+
+function pkexecFailedBecauseBlocked(output) {
+  return ELEVATION_BLOCKED.test(String(output || ''));
 }
 
 // The .app bundle that contains process.execPath. Always POSIX: this runs on
@@ -206,7 +320,11 @@ function buildWindowsInstallerScript() {
 
 module.exports = {
   findExecutable,
+  buildLinuxPackageCommand,
   buildLinuxPackagePlan,
+  buildLinuxFallbackPlan,
+  formatLinuxInstallFailure,
+  pkexecFailedBecauseBlocked,
   getMacBundlePath,
   buildMacInstallScript,
   buildWindowsInstallerScript,
