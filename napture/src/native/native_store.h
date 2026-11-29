@@ -16,4 +16,8 @@ bool SaveStoredHistory(CefRefPtr<CefListValue> history);
 void RecordHistoryVisit(const std::string& url, const std::string& title);
 void UpdateHistoryTitle(const std::string& url, const std::string& title);
 
+CefRefPtr<CefListValue> LoadStoredDownloads();
+bool SaveStoredDownloads(CefRefPtr<CefListValue> downloads);
+std::string GetDefaultDownloadsDirectory();
+
 #endif // NAPTURE_NATIVE_STORE_H_

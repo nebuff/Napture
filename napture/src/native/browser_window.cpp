@@ -1,8 +1,12 @@
 #include "browser_window.h"
 #include "native_store.h"
 #include "include/cef_app.h"
+#include "include/cef_cookie.h"
 #include "include/cef_parser.h"
+#include "include/cef_request_context.h"
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <sstream>
 
@@ -115,6 +119,169 @@ void NaptureBrowserClient::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, b
     }
 }
 
+void NaptureBrowserClient::OnBeforeContextMenu(
+    CefRefPtr<CefBrowser> browser,
+    CefRefPtr<CefFrame> frame,
+    CefRefPtr<CefContextMenuParams> params,
+    CefRefPtr<CefMenuModel> model) {
+    if (ui_browser_ && browser->IsSame(ui_browser_)) return;
+
+    constexpr int kBack = 1;
+    constexpr int kForward = 2;
+    constexpr int kReload = 3;
+
+    model->Clear();
+    model->AddItem(kBack, "Back");
+    model->SetEnabled(kBack, browser->CanGoBack());
+    model->AddItem(kForward, "Forward");
+    model->SetEnabled(kForward, browser->CanGoForward());
+    model->AddSeparator();
+    model->AddItem(kReload, "Reload");
+}
+
+bool NaptureBrowserClient::OnContextMenuCommand(
+    CefRefPtr<CefBrowser> browser,
+    CefRefPtr<CefFrame> frame,
+    CefRefPtr<CefContextMenuParams> params,
+    int command_id,
+    EventFlags event_flags) {
+    switch (command_id) {
+        case 1:
+            if (browser->CanGoBack()) browser->GoBack();
+            return true;
+        case 2:
+            if (browser->CanGoForward()) browser->GoForward();
+            return true;
+        case 3:
+            browser->Reload();
+            return true;
+        default:
+            return false;
+    }
+}
+
+std::string NaptureBrowserClient::DownloadId(CefRefPtr<CefDownloadItem> item) {
+    return std::to_string(item ? item->GetId() : 0);
+}
+
+namespace {
+
+std::string FormatDownloadSize(int64_t bytes) {
+    if (bytes <= 0) return "";
+    const char* units[] = {"B", "KB", "MB", "GB"};
+    double value = static_cast<double>(bytes);
+    int unit = 0;
+    while (value >= 1024.0 && unit < 3) {
+        value /= 1024.0;
+        ++unit;
+    }
+    std::stringstream stream;
+    stream.setf(std::ios::fixed);
+    stream.precision(value >= 10.0 ? 0 : 1);
+    stream << value << ' ' << units[unit];
+    return stream.str();
+}
+
+} // namespace
+
+void NaptureBrowserClient::UpdateDownloadRecord(
+    CefRefPtr<CefDownloadItem> item, bool force_complete) {
+    if (!item || !item->IsValid()) return;
+
+    const std::string id = DownloadId(item);
+    CefRefPtr<CefListValue> downloads = LoadStoredDownloads();
+    CefRefPtr<CefDictionaryValue> record;
+
+    for (size_t i = 0; i < downloads->GetSize(); ++i) {
+        CefRefPtr<CefDictionaryValue> entry = downloads->GetDictionary(i);
+        if (entry && entry->GetString("id").ToString() == id) {
+            record = entry;
+            break;
+        }
+    }
+
+    if (!record) {
+        record = CefDictionaryValue::Create();
+        record->SetString("id", id);
+        record->SetString("name", item->GetSuggestedFileName());
+        record->SetString("url", item->GetURL());
+        record->SetString("path", item->GetFullPath());
+        record->SetDouble("timestamp", static_cast<double>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count()));
+        CefRefPtr<CefListValue> prepended = CefListValue::Create();
+        prepended->SetDictionary(0, record);
+        for (size_t i = 0; i < downloads->GetSize(); ++i) {
+            prepended->SetDictionary(prepended->GetSize(), downloads->GetDictionary(i));
+        }
+        downloads = prepended;
+    }
+
+    const bool complete = force_complete || item->IsComplete();
+    const bool cancelled = item->IsCanceled();
+    const int received = static_cast<int>(item->GetReceivedBytes());
+    const int total = static_cast<int>(item->GetTotalBytes());
+    const int progress = total > 0 ? (received * 100) / total : 0;
+
+    record->SetString("name", item->GetSuggestedFileName());
+    record->SetString("path", item->GetFullPath());
+    record->SetString("url", item->GetURL());
+    record->SetInt("progress", progress);
+    record->SetBool("completed", complete && !cancelled);
+    record->SetBool("cancelled", cancelled);
+    record->SetBool("paused", item->IsPaused());
+    record->SetString("sizeStr", FormatDownloadSize(item->GetTotalBytes()));
+    record->SetString("timeStr", cancelled ? "Cancelled" : (complete ? "Just now" : "Downloading..."));
+
+    SaveStoredDownloads(downloads);
+    SendDownloadList();
+}
+
+void NaptureBrowserClient::SendDownloadList() {
+    CefRefPtr<CefValue> value = CefValue::Create();
+    value->SetList(LoadStoredDownloads());
+    SendToUI("download-updated", CefWriteJSON(value, JSON_WRITER_DEFAULT).ToString());
+}
+
+bool NaptureBrowserClient::OnBeforeDownload(
+    CefRefPtr<CefBrowser> browser,
+    CefRefPtr<CefDownloadItem> download_item,
+    const CefString& suggested_name,
+    CefRefPtr<CefBeforeDownloadCallback> callback) {
+    std::string directory = GetDefaultDownloadsDirectory();
+    CefRefPtr<CefDictionaryValue> settings = LoadStoredSettings();
+    if (settings && !settings->GetString("downloadPath").empty()) {
+        directory = settings->GetString("downloadPath").ToString();
+    }
+
+    std::error_code error;
+    std::filesystem::create_directories(directory, error);
+    const std::filesystem::path path =
+        std::filesystem::path(directory) / suggested_name.ToString();
+
+    download_callbacks_[DownloadId(download_item)] = callback;
+    UpdateDownloadRecord(download_item, false);
+    callback->Continue(path.string(), false);
+    return true;
+}
+
+void NaptureBrowserClient::OnDownloadUpdated(
+    CefRefPtr<CefBrowser> browser,
+    CefRefPtr<CefDownloadItem> download_item,
+    CefRefPtr<CefDownloadItemCallback> callback) {
+    if (!download_item) return;
+
+    const std::string id = DownloadId(download_item);
+    if (download_item->IsComplete() || download_item->IsCanceled() ||
+        download_item->IsInterrupted()) {
+        download_callbacks_.erase(id);
+        UpdateDownloadRecord(download_item, download_item->IsComplete());
+    } else {
+        download_callbacks_[id] = callback;
+        UpdateDownloadRecord(download_item, false);
+    }
+}
+
 bool NaptureBrowserClient::OnProcessMessageReceived(
     CefRefPtr<CefBrowser> browser,
     CefRefPtr<CefFrame> frame,
@@ -156,6 +323,28 @@ bool NaptureBrowserClient::OnProcessMessageReceived(
         int w = args->GetInt(2);
         int h = args->GetInt(3);
         ResizeView(x, y, w, h);
+        return true;
+    } else if (name == "cancelDownload" || name == "pauseDownload" || name == "resumeDownload") {
+        const std::string id = args->GetString(0).ToString();
+        auto it = download_callbacks_.find(id);
+        if (it != download_callbacks_.end() && it->second) {
+            if (name == "cancelDownload") it->second->Cancel();
+            else if (name == "pauseDownload") it->second->Pause();
+            else it->second->Resume();
+            if (name == "cancelDownload") download_callbacks_.erase(it);
+            return true;
+        }
+        return false;
+    } else if (name == "clearBrowsingData") {
+        if (args->GetBool(0)) {
+            CefRefPtr<CefCookieManager> cookies =
+                CefCookieManager::GetGlobalManager(nullptr);
+            if (cookies) cookies->DeleteCookies("", "", nullptr);
+        }
+        if (args->GetBool(1)) {
+            CefRefPtr<CefRequestContext> context = CefRequestContext::GetGlobalContext();
+            if (context) context->ClearHttpCache(nullptr);
+        }
         return true;
     }
 

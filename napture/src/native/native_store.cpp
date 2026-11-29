@@ -115,6 +115,27 @@ bool SaveStoredHistory(CefRefPtr<CefListValue> history) {
     return WriteJson("history.json", value);
 }
 
+CefRefPtr<CefListValue> LoadStoredDownloads() {
+    CefRefPtr<CefValue> value = ReadJson("downloads.json", VTYPE_LIST);
+    return value ? value->GetList() : CefListValue::Create();
+}
+
+bool SaveStoredDownloads(CefRefPtr<CefListValue> downloads) {
+    CefRefPtr<CefValue> value = CefValue::Create();
+    value->SetList(downloads ? downloads : CefListValue::Create());
+    return WriteJson("downloads.json", value);
+}
+
+std::string GetDefaultDownloadsDirectory() {
+#if defined(_WIN32)
+    std::string home = GetEnv("USERPROFILE");
+#else
+    std::string home = GetEnv("HOME");
+#endif
+    if (home.empty()) return GetNativeDataDirectory();
+    return (std::filesystem::path(home) / "Downloads").string();
+}
+
 void RecordHistoryVisit(const std::string& url, const std::string& title) {
     if (IsInternalUrl(url)) return;
 

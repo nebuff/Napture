@@ -6,6 +6,8 @@
 #include "include/cef_display_handler.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_context_menu_handler.h"
+#include "include/cef_download_handler.h"
+#include "include/cef_menu_model.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_overlay_controller.h"
 #include "include/views/cef_window.h"
@@ -18,7 +20,8 @@ class NaptureBrowserClient : public CefClient,
                              public CefLifeSpanHandler,
                              public CefDisplayHandler,
                              public CefLoadHandler,
-                             public CefContextMenuHandler {
+                             public CefContextMenuHandler,
+                             public CefDownloadHandler {
 public:
     NaptureBrowserClient();
 
@@ -27,6 +30,7 @@ public:
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
     CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
     CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
+    CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
     bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
                                  CefRefPtr<CefFrame> frame,
                                  CefProcessId source_process,
@@ -44,6 +48,26 @@ public:
 
     // CefLoadHandler methods
     void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack, bool canGoForward) override;
+
+    // CefContextMenuHandler methods
+    void OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
+                             CefRefPtr<CefFrame> frame,
+                             CefRefPtr<CefContextMenuParams> params,
+                             CefRefPtr<CefMenuModel> model) override;
+    bool OnContextMenuCommand(CefRefPtr<CefBrowser> browser,
+                              CefRefPtr<CefFrame> frame,
+                              CefRefPtr<CefContextMenuParams> params,
+                              int command_id,
+                              EventFlags event_flags) override;
+
+    // CefDownloadHandler methods
+    bool OnBeforeDownload(CefRefPtr<CefBrowser> browser,
+                          CefRefPtr<CefDownloadItem> download_item,
+                          const CefString& suggested_name,
+                          CefRefPtr<CefBeforeDownloadCallback> callback) override;
+    void OnDownloadUpdated(CefRefPtr<CefBrowser> browser,
+                           CefRefPtr<CefDownloadItem> download_item,
+                           CefRefPtr<CefDownloadItemCallback> callback) override;
 
     // Window and tab management
     void SetWindow(CefRefPtr<CefWindow> window) { window_ = window; }
@@ -67,6 +91,10 @@ private:
     void SendToUI(const std::string& event_name, const std::string& json_payload);
     void UpdateTabBounds();
     void DestroyTabOverlay(const std::string& tab_id);
+    void SendDownloadList();
+    std::string DownloadId(CefRefPtr<CefDownloadItem> item);
+    void UpdateDownloadRecord(CefRefPtr<CefDownloadItem> item, bool force_complete);
+    std::map<std::string, CefRefPtr<CefDownloadItemCallback>> download_callbacks_;
 
     CefRefPtr<CefWindow> window_;
     CefRefPtr<CefBrowser> ui_browser_;

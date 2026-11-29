@@ -292,12 +292,70 @@ public:
         }
         if (name == "clearBrowsingData") {
             bool clear_history = false;
+            bool clear_cookies = false;
+            bool clear_cache = false;
             if (!arguments.empty() && arguments[0]->IsObject()) {
                 CefRefPtr<CefV8Value> history = arguments[0]->GetValue("history");
+                CefRefPtr<CefV8Value> cookies = arguments[0]->GetValue("cookies");
+                CefRefPtr<CefV8Value> cache = arguments[0]->GetValue("cache");
                 clear_history = history && history->IsBool() && history->GetBoolValue();
+                clear_cookies = cookies && cookies->IsBool() && cookies->GetBoolValue();
+                clear_cache = cache && cache->IsBool() && cache->GetBoolValue();
+            }
+            if (clear_cookies || clear_cache) {
+                CefRefPtr<CefProcessMessage> message =
+                    CefProcessMessage::Create("clearBrowsingData");
+                CefRefPtr<CefListValue> args = message->GetArgumentList();
+                args->SetBool(0, clear_cookies);
+                args->SetBool(1, clear_cache);
+                browser->GetMainFrame()->SendProcessMessage(PID_BROWSER, message);
             }
             retval = ResolvedPromise(CefV8Value::CreateBool(
                 !clear_history || SaveStoredHistory(CefListValue::Create())));
+            return true;
+        }
+        if (name == "getRecentDownloads" || name == "getDownloadsHistory") {
+            CefRefPtr<CefValue> downloads = CefValue::Create();
+            downloads->SetList(LoadStoredDownloads());
+            retval = ResolvedPromise(CefValueToV8(downloads));
+            return true;
+        }
+        if (name == "clearDownloadsHistory") {
+            CefRefPtr<CefListValue> downloads = LoadStoredDownloads();
+            CefRefPtr<CefListValue> active = CefListValue::Create();
+            for (size_t i = 0; i < downloads->GetSize(); ++i) {
+                CefRefPtr<CefDictionaryValue> entry = downloads->GetDictionary(i);
+                if (entry && !entry->GetBool("completed") && !entry->GetBool("cancelled")) {
+                    active->SetDictionary(active->GetSize(), entry);
+                }
+            }
+            retval = ResolvedPromise(CefV8Value::CreateBool(
+                SaveStoredDownloads(active)));
+            return true;
+        }
+        if (name == "deleteDownloadItem") {
+            if (arguments.empty()) return false;
+            const std::string id = arguments[0]->IsString()
+                ? arguments[0]->GetStringValue().ToString()
+                : std::to_string(HistoryIdFromV8(arguments[0]));
+            CefRefPtr<CefListValue> downloads = LoadStoredDownloads();
+            CefRefPtr<CefListValue> filtered = CefListValue::Create();
+            for (size_t i = 0; i < downloads->GetSize(); ++i) {
+                CefRefPtr<CefDictionaryValue> entry = downloads->GetDictionary(i);
+                if (entry && entry->GetString("id").ToString() != id) {
+                    filtered->SetDictionary(filtered->GetSize(), entry);
+                }
+            }
+            retval = ResolvedPromise(CefV8Value::CreateBool(
+                SaveStoredDownloads(filtered)));
+            return true;
+        }
+        if (name == "cancelDownload" || name == "pauseDownload" || name == "resumeDownload") {
+            if (arguments.empty()) return false;
+            CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create(name);
+            message->GetArgumentList()->SetString(0, arguments[0]->GetStringValue());
+            browser->GetMainFrame()->SendProcessMessage(PID_BROWSER, message);
+            retval = ResolvedPromise(CefV8Value::CreateBool(true));
             return true;
         }
 
@@ -405,7 +463,9 @@ public:
                 "goBack", "goForward", "reload", "resizeViewContents",
                 "getSettings", "saveSetting", "saveAllSettings", "resetAllSettings",
                 "getHistory", "deleteHistoryItem", "deleteHistoryItems",
-                "clearAllHistory", "clearBrowsingData"
+                "clearAllHistory", "clearBrowsingData", "getRecentDownloads",
+                "getDownloadsHistory", "clearDownloadsHistory", "deleteDownloadItem",
+                "cancelDownload", "pauseDownload", "resumeDownload"
             };
 
             for (const auto& method : methods) {
