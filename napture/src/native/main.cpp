@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <iostream>
 #include <set>
 #include <string>
@@ -193,10 +194,11 @@ int HistoryIdFromV8(CefRefPtr<CefV8Value> value) {
     if (!value) return 0;
     if (value->IsInt()) return value->GetIntValue();
     if (value->IsString()) {
-        try {
-            return std::stoi(value->GetStringValue().ToString());
-        } catch (...) {
-            return 0;
+        const std::string text = value->GetStringValue().ToString();
+        char* end = nullptr;
+        const long parsed = std::strtol(text.c_str(), &end, 10);
+        if (end && *end == '\0') {
+            return static_cast<int>(parsed);
         }
     }
     return 0;
