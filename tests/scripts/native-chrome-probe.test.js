@@ -19,6 +19,7 @@ describe('CEF Chrome-runtime extension probe', () => {
   test('forces Chrome style and a visible Chrome toolbar', () => {
     expect(probe).toContain('CEF_RUNTIME_STYLE_CHROME');
     expect(probe).toContain('CEF_CTT_NORMAL');
+    expect(probe).toContain('CEF_CTT_NONE');
     expect(probe).toContain('GetWindowRuntimeStyle');
     expect(probe).toContain('GetBrowserRuntimeStyle');
   });
@@ -36,6 +37,7 @@ describe('CEF Chrome-runtime extension probe', () => {
     expect(workflow).toContain('napture-chrome-probe');
     expect(workflow).toContain('xvfb-run');
     expect(workflow).toContain('PROBE_TITLE:EXTENSION_RAN');
+    expect(workflow).toContain('PROBE_TOOLBAR:none');
     expect(workflow).toContain('PROBE_EXTENSIONS:Napture CEF Chrome Runtime Probe');
     expect(workflow).toContain('chrome://extensions');
   });

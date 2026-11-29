@@ -103,9 +103,10 @@ public:
 
     ChromeToolbarType GetChromeToolbarType(
         CefRefPtr<CefBrowserView> browser_view) override {
-        // Extensions require Chrome style with some Chrome UI visible. The
-        // normal toolbar is the smallest amount that satisfies that.
-        return CEF_CTT_NORMAL;
+        // Chrome style is required for extensions. CEF_CTT_NONE lets us check
+        // whether Napture can keep its own toolbar instead of Chrome's.
+        const std::string toolbar = Env("NAPTURE_PROBE_TOOLBAR", "normal");
+        return toolbar == "none" ? CEF_CTT_NONE : CEF_CTT_NORMAL;
     }
 
 private:
@@ -176,6 +177,8 @@ public:
     }
 
     void OnContextInitialized() override {
+        std::cout << "PROBE_TOOLBAR:"
+                  << Env("NAPTURE_PROBE_TOOLBAR", "normal") << std::endl;
         client_ = new ProbeClient();
         CefWindow::CreateTopLevelWindow(
             new ProbeWindowDelegate(client_, url_));

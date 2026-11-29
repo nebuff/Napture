@@ -69,6 +69,33 @@ jobs:
           grep -F "PROBE_CONSOLE:NAPTURE_PROBE_EXTENSION_RAN" "$GITHUB_WORKSPACE/probe.log"
           echo "extension_probe_exit=$EXTENSION_STATUS"
 
+      - name: Run extension probe with no Chrome toolbar
+        run: |
+          set -eu
+          python3 -m http.server 8124 --directory tests/fixtures/chrome-probe/site &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          sleep 1
+
+          cd napture/build/native
+          export LD_LIBRARY_PATH="$PWD"
+
+          set +e
+          NAPTURE_PROBE_TOOLBAR=none \
+          NAPTURE_PROBE_URL=http://127.0.0.1:8124/index.html \
+          NAPTURE_PROBE_EXTENSION="$GITHUB_WORKSPACE/tests/fixtures/chrome-probe/extension" \
+          NAPTURE_PROBE_PROFILE="$RUNNER_TEMP/napture-probe-profile-no-toolbar" \
+            timeout 35s xvfb-run -a -s "-screen 0 1440x1000x24" \
+            ./napture-chrome-probe > "$GITHUB_WORKSPACE/probe-none.log" 2>&1
+          NO_TOOLBAR_STATUS=$?
+          set -e
+
+          cat "$GITHUB_WORKSPACE/probe-none.log"
+          grep -F "PROBE_TOOLBAR:none" "$GITHUB_WORKSPACE/probe-none.log"
+          grep -F "PROBE_TITLE:EXTENSION_RAN" "$GITHUB_WORKSPACE/probe-none.log"
+          grep -F "PROBE_CONSOLE:NAPTURE_PROBE_EXTENSION_RAN" "$GITHUB_WORKSPACE/probe-none.log"
+          echo "no_toolbar_probe_exit=$NO_TOOLBAR_STATUS"
+
       - name: Verify chrome://extensions loads
         run: |
           set -eu
@@ -96,5 +123,6 @@ jobs:
           name: chrome-runtime-probe-logs
           path: |
             probe.log
+            probe-none.log
             extensions.log
           if-no-files-found: ignore
