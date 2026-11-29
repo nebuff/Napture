@@ -6,6 +6,9 @@
 #include "include/cef_display_handler.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_context_menu_handler.h"
+#include "include/views/cef_browser_view.h"
+#include "include/views/cef_overlay_controller.h"
+#include "include/views/cef_window.h"
 #include <deque>
 #include <map>
 #include <string>
@@ -42,7 +45,9 @@ public:
     // CefLoadHandler methods
     void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack, bool canGoForward) override;
 
-    // Tab Management & Viewport
+    // Window and tab management
+    void SetWindow(CefRefPtr<CefWindow> window) { window_ = window; }
+    void OnWindowBoundsChanged(const CefRect& bounds);
     void CreateTab(const std::string& tab_id, const std::string& url);
     void SwitchTab(const std::string& tab_id);
     void CloseTab(const std::string& tab_id);
@@ -60,9 +65,14 @@ public:
 
 private:
     void SendToUI(const std::string& event_name, const std::string& json_payload);
+    void UpdateTabBounds();
+    void DestroyTabOverlay(const std::string& tab_id);
 
+    CefRefPtr<CefWindow> window_;
     CefRefPtr<CefBrowser> ui_browser_;
     std::map<std::string, CefRefPtr<CefBrowser>> tab_browsers_;
+    std::map<std::string, CefRefPtr<CefBrowserView>> tab_views_;
+    std::map<std::string, CefRefPtr<CefOverlayController>> tab_overlays_;
     std::map<int, std::string> browser_id_to_tab_id_;
     // CreateTab starts an asynchronous browser creation, so remember the tab
     // ids in creation order until OnAfterCreated gives us the CefBrowser.

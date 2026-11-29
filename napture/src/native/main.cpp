@@ -4,6 +4,9 @@
 #include "include/cef_client.h"
 #include "include/cef_scheme.h"
 #include "include/cef_v8.h"
+#include "include/views/cef_browser_view.h"
+#include "include/views/cef_window.h"
+#include "include/views/cef_window_delegate.h"
 #include "browser_window.h"
 #include "scheme_handler.h"
 
@@ -86,6 +89,44 @@ private:
 
 } // namespace
 
+class NaptureWindowDelegate : public CefWindowDelegate {
+public:
+    explicit NaptureWindowDelegate(CefRefPtr<NaptureBrowserClient> client)
+        : client_(client) {}
+
+    void OnWindowCreated(CefRefPtr<CefWindow> window) override {
+        client_->SetWindow(window);
+        window->SetTitle("Napture");
+        window->SetBounds(CefRect(100, 100, 1280, 800));
+
+        CefBrowserSettings settings;
+        CefRefPtr<CefBrowserView> view = CefBrowserView::CreateBrowserView(
+            client_, "napture://chrome/index.html", settings, nullptr, nullptr, nullptr);
+        if (view) {
+            window->AddChildView(view);
+            window->SetToFillLayout();
+        } else {
+            std::cerr << "[Napture Engine] Failed to create the UI browser view." << std::endl;
+        }
+
+        window->Show();
+    }
+
+    void OnWindowBoundsChanged(CefRefPtr<CefWindow> window,
+                               const CefRect& new_bounds) override {
+        client_->OnWindowBoundsChanged(new_bounds);
+    }
+
+    void OnWindowDestroyed(CefRefPtr<CefWindow> window) override {
+        client_->SetWindow(nullptr);
+    }
+
+private:
+    CefRefPtr<NaptureBrowserClient> client_;
+
+    IMPLEMENT_REFCOUNTING(NaptureWindowDelegate);
+};
+
 class NaptureApp : public CefApp,
                    public CefBrowserProcessHandler,
                    public CefRenderProcessHandler {
@@ -107,19 +148,8 @@ public:
         CefRegisterSchemeHandlerFactory("ne", "", new NaptureSchemeHandlerFactory(app_root_));
 
         std::cout << "[Napture Engine] Creating primary browser window..." << std::endl;
-        CefBrowserSettings browser_settings;
-        CefWindowInfo window_info;
-
-#if defined(OS_WIN) || defined(_WIN32)
-        window_info.SetAsPopup(NULL, "Napture");
-        window_info.bounds.width = 1280;
-        window_info.bounds.height = 800;
-#endif
-
         browser_client_ = new NaptureBrowserClient();
-        CefString url = "napture://chrome/index.html";
-
-        CefBrowserHost::CreateBrowser(window_info, browser_client_, url, browser_settings, nullptr, nullptr);
+        CefWindow::CreateTopLevelWindow(new NaptureWindowDelegate(browser_client_));
     }
 
     // CefRenderProcessHandler methods

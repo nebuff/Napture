@@ -34,4 +34,11 @@ describe('native JS bridge', () => {
     expect(browserCpp).toContain('tab_browsers_[tab_id] = browser');
     expect(browserCpp).toContain('browser_id_to_tab_id_[browser->GetIdentifier()] = tab_id');
   });
+
+  test('hosts tab content in Views rather than platform child windows', () => {
+    expect(browserCpp).toContain('AddOverlayView');
+    expect(browserCpp).toContain('CEF_DOCKING_MODE_CUSTOM');
+    expect(browserCpp).not.toContain('SetAsChild');
+    expect(browserCpp).not.toContain('SetWindowPos');
+  });
 });

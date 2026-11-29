@@ -1,12 +1,9 @@
 #include "browser_window.h"
 #include "include/cef_app.h"
 #include "include/cef_parser.h"
+#include <algorithm>
 #include <iostream>
 #include <sstream>
-
-#if defined(OS_WIN) || defined(_WIN32)
-#include <windows.h>
-#endif
 
 NaptureBrowserClient::NaptureBrowserClient() {}
 
@@ -40,6 +37,8 @@ void NaptureBrowserClient::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
     if (it != browser_id_to_tab_id_.end()) {
         std::string tab_id = it->second;
         tab_browsers_.erase(tab_id);
+        tab_views_.erase(tab_id);
+        DestroyTabOverlay(tab_id);
         browser_id_to_tab_id_.erase(it);
         if (active_tab_id_ == tab_id) {
             active_tab_id_.clear();
@@ -101,8 +100,8 @@ void NaptureBrowserClient::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, b
     auto it = browser_id_to_tab_id_.find(browser_id);
     if (it != browser_id_to_tab_id_.end()) {
         std::stringstream ss;
-        ss << "{\"tabId\":\"" << it->second << "\",\"loading\":" << (isLoading ? "true" : "false") 
-           << ",\"canGoBack\":" << (canGoBack ? "true" : "false") 
+        ss << "{\"tabId\":\"" << it->second << "\",\"loading\":" << (isLoading ? "true" : "false")
+           << ",\"canGoBack\":" << (canGoBack ? "true" : "false")
            << ",\"canGoForward\":" << (canGoForward ? "true" : "false") << "}";
         SendToUI("tab-loading-state", ss.str());
     }
@@ -113,7 +112,7 @@ bool NaptureBrowserClient::OnProcessMessageReceived(
     CefRefPtr<CefFrame> frame,
     CefProcessId source_process,
     CefRefPtr<CefProcessMessage> message) {
-    
+
     std::string name = message->GetName().ToString();
     CefRefPtr<CefListValue> args = message->GetArgumentList();
 
@@ -156,36 +155,60 @@ bool NaptureBrowserClient::OnProcessMessageReceived(
 }
 
 void NaptureBrowserClient::CreateTab(const std::string& tab_id, const std::string& url) {
-    CefWindowInfo window_info;
-    CefBrowserSettings settings;
-
-#if defined(OS_WIN) || defined(_WIN32)
-    if (ui_browser_) {
-        HWND parent_hwnd = ui_browser_->GetHost()->GetWindowHandle();
-        window_info.SetAsChild(parent_hwnd, CefRect(
-            view_bounds_.x, view_bounds_.y, view_bounds_.width, view_bounds_.height));
-    }
-#endif
-
-    std::string target_url = url.empty() ? "https://www.google.com" : url;
-    pending_tab_ids_.push_back(tab_id);
-    if (!CefBrowserHost::CreateBrowser(window_info, this, target_url, settings, nullptr, nullptr)) {
-        pending_tab_ids_.pop_back();
-        std::cerr << "[Napture Engine] Failed to create tab browser: " << tab_id << std::endl;
+    if (!window_) {
+        std::cerr << "[Napture Engine] Cannot create tab before the window exists: " << tab_id << std::endl;
         return;
     }
+
+    std::string target_url = url.empty() ? "https://www.google.com" : url;
+    CefBrowserSettings settings;
+
+    // The browser is created when the view is added to the window, so queue the
+    // id first; OnAfterCreated will associate the new browser with this tab.
+    pending_tab_ids_.push_back(tab_id);
+    CefRefPtr<CefBrowserView> view = CefBrowserView::CreateBrowserView(
+        this, target_url, settings, nullptr, nullptr, nullptr);
+    if (!view) {
+        pending_tab_ids_.erase(
+            std::remove(pending_tab_ids_.begin(), pending_tab_ids_.end(), tab_id),
+            pending_tab_ids_.end());
+        std::cerr << "[Napture Engine] Failed to create tab view: " << tab_id << std::endl;
+        return;
+    }
+
+    CefRefPtr<CefOverlayController> overlay = window_->AddOverlayView(
+        view, CEF_DOCKING_MODE_CUSTOM, true);
+    if (!overlay) {
+        pending_tab_ids_.erase(
+            std::remove(pending_tab_ids_.begin(), pending_tab_ids_.end(), tab_id),
+            pending_tab_ids_.end());
+        std::cerr << "[Napture Engine] Failed to attach tab view: " << tab_id << std::endl;
+        return;
+    }
+
+    overlay->SetBounds(CefRect(
+        view_bounds_.x, view_bounds_.y, view_bounds_.width, view_bounds_.height));
+    overlay->SetVisible(true);
+
+    tab_views_[tab_id] = view;
+    tab_overlays_[tab_id] = overlay;
     active_tab_id_ = tab_id;
 }
 
 void NaptureBrowserClient::SwitchTab(const std::string& tab_id) {
+    if (active_tab_id_ == tab_id) return;
+
+    auto previous = tab_overlays_.find(active_tab_id_);
+    if (previous != tab_overlays_.end()) {
+        previous->second->SetVisible(false);
+    }
+
     active_tab_id_ = tab_id;
-    auto it = tab_browsers_.find(tab_id);
-    if (it != tab_browsers_.end() && it->second) {
-#if defined(OS_WIN) || defined(_WIN32)
-        HWND hwnd = it->second->GetHost()->GetWindowHandle();
-        ShowWindow(hwnd, SW_SHOW);
-        SetWindowPos(hwnd, HWND_TOP, view_bounds_.x, view_bounds_.y, view_bounds_.width, view_bounds_.height, SWP_SHOWWINDOW);
-#endif
+    auto next = tab_overlays_.find(tab_id);
+    if (next != tab_overlays_.end()) {
+        next->second->SetBounds(CefRect(
+            view_bounds_.x, view_bounds_.y, view_bounds_.width, view_bounds_.height));
+        next->second->SetVisible(true);
     }
 }
 
@@ -193,7 +216,13 @@ void NaptureBrowserClient::CloseTab(const std::string& tab_id) {
     auto it = tab_browsers_.find(tab_id);
     if (it != tab_browsers_.end() && it->second) {
         it->second->GetHost()->CloseBrowser(true);
-        tab_browsers_.erase(it);
+    }
+
+    tab_views_.erase(tab_id);
+    DestroyTabOverlay(tab_id);
+    tab_browsers_.erase(tab_id);
+    if (active_tab_id_ == tab_id) {
+        active_tab_id_.clear();
     }
 }
 
@@ -230,13 +259,30 @@ void NaptureBrowserClient::ResizeView(int x, int y, int width, int height) {
     view_bounds_.y = y;
     view_bounds_.width = width;
     view_bounds_.height = height;
+    UpdateTabBounds();
+}
 
-    CefRefPtr<CefBrowser> active = GetActiveTabBrowser();
-    if (active) {
-#if defined(OS_WIN) || defined(_WIN32)
-        HWND hwnd = active->GetHost()->GetWindowHandle();
-        SetWindowPos(hwnd, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-#endif
+void NaptureBrowserClient::OnWindowBoundsChanged(const CefRect& bounds) {
+    // The UI owns the top chrome height and sends it with resizeViewContents.
+    // Keep the content width/height in sync when the native window is resized.
+    view_bounds_.width = std::max(0, bounds.width - view_bounds_.x);
+    view_bounds_.height = std::max(0, bounds.height - view_bounds_.y);
+    UpdateTabBounds();
+}
+
+void NaptureBrowserClient::UpdateTabBounds() {
+    const CefRect bounds(
+        view_bounds_.x, view_bounds_.y, view_bounds_.width, view_bounds_.height);
+    for (auto& entry : tab_overlays_) {
+        entry.second->SetBounds(bounds);
+    }
+}
+
+void NaptureBrowserClient::DestroyTabOverlay(const std::string& tab_id) {
+    auto it = tab_overlays_.find(tab_id);
+    if (it != tab_overlays_.end()) {
+        it->second->Destroy();
+        tab_overlays_.erase(it);
     }
 }
 
