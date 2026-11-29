@@ -194,7 +194,6 @@ function installElectron(root, version) {
 async function main() {
   const args = new Set(process.argv.slice(2));
   const stable = args.has('--stable');
-  const skipNative = args.has('--skip-native');
 
   console.log('\n========================================');
   console.log('   Napture (NEWEBX) Engine Updater      ');
@@ -237,22 +236,6 @@ async function main() {
     chromiumVersion: chromiumVer
   });
   console.log(`[OK] Declared Electron ${electronVer} / Chromium ${updated.chromiumVersion} in both versions.json files.`);
-
-  if (!skipNative) {
-    console.log('\nSynchronizing Native Chromium CEF Framework distribution...');
-    const buildNativeScript = path.join(__dirname, 'build-native-engine.js');
-    if (fs.existsSync(buildNativeScript)) {
-      const nativeRes = spawnSync(process.execPath, [buildNativeScript], {
-        stdio: 'inherit',
-        cwd: rootDir
-      });
-      if (nativeRes.status === 0) {
-        console.log('[OK] Native Chromium CEF distribution is synchronized.');
-      } else {
-        console.warn('[!] Native CEF sync exited with status:', nativeRes.status);
-      }
-    }
-  }
 
   console.log('\n======================================================');
   console.log(' [OK] NEWEBX & Chromium Framework update complete!   ');

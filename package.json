@@ -6,8 +6,6 @@
   "main": "napture/main.js",
   "scripts": {
     "start": "electron .",
-    "start:native": "node scripts/run-native.js",
-    "build:native": "node scripts/build-native-engine.js",
     "test": "jest",
     "verify:engine": "node scripts/verify-engine.js",
     "update-engine": "node scripts/update-engine.js",
@@ -26,7 +24,6 @@
     "dist:mac": "electron-builder --mac --x64 --arm64 --publish never",
     "predist:linux": "npm run verify:engine",
     "dist:linux": "node scripts/package-linux.js",
-    "dist:native": "node scripts/package-native.js",
     "predist:all": "npm run verify:engine",
     "dist:all": "electron-builder --win --linux --mac --x64 --arm64 --publish never"
   },
@@ -77,7 +74,6 @@
     },
     "files": [
       "napture/**/*",
-      "!napture/build/native/**",
       "versions.json",
       "package.json"
     ],

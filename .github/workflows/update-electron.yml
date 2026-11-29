@@ -30,10 +30,8 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
 
-      # --skip-native keeps the weekly run to the Electron/Chromium metadata;
-      # the CEF engine is versioned separately and is built by the release jobs.
       - name: Update Electron and Chromium
-        run: node scripts/update-engine.js --stable --skip-native
+        run: node scripts/update-engine.js --stable
 
       - run: npm run verify:engine
       - run: npm test

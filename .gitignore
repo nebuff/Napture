@@ -6,7 +6,6 @@ node_modules/
 # Build outputs & installers
 dist/
 /build/
-napture/build/native/
 *.app/
 *.exe
 *.dmg
@@ -16,11 +15,9 @@ napture/build/native/
 *.tar.gz
 *.zip
 
-# Native build artifacts
+# Node native modules
 *.node
 build/Release/
-.deps/
-compile_commands.json
 
 # Cache & temporary directories
 .cache/
