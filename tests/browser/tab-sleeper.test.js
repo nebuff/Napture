@@ -222,6 +222,23 @@ describe('tab-sleeper integration', () => {
     expect(harness.state.sleptTabs.has('recent')).toBe(false);
   });
 
+  test('skips process metrics entirely when every background tab was just used', async () => {
+    const now = Date.now();
+    const harness = track(setupHarness({
+      activeTabId: 'active',
+      tabs: {
+        active: { pid: 1, lastActiveAt: now },
+        justUsed: { pid: 2, lastActiveAt: now - 10 * 1000 }
+      },
+      settings: { memorySaver: true, memoryTarget: 1000 },
+      metricsByPid: { 1: 900, 2: 900 }
+    }));
+
+    expect(await runMemorySaver(harness.context)).toEqual([]);
+    expect(harness.context.app.getAppMetrics).not.toHaveBeenCalled();
+    expect(harness.tabViews.has('justUsed')).toBe(true);
+  });
+
   test('honors the memory-saver toggle but still reclaims memory on forced OS pressure', async () => {
     const now = Date.now();
     const harness = track(setupHarness({
@@ -274,6 +291,56 @@ describe('tab-sleeper integration', () => {
     expect(harness.state.sleptTabs.has('background')).toBe(false);
     expect(view._isArchiving).toBe(false);
     expect(harness.context.notifyTabSlept).not.toHaveBeenCalled();
+  });
+
+  test('does not sleep a tab that received input while its scroll state was serializing', async () => {
+    const now = Date.now();
+    const harness = track(setupHarness({
+      activeTabId: 'active',
+      tabs: {
+        active: { pid: 1, lastActiveAt: now },
+        background: { pid: 2, lastActiveAt: now - 90 * MINUTE }
+      },
+      settings: { memorySaver: true, memoryTarget: 1500 },
+      metricsByPid: { 1: 100, 2: 100 }
+    }));
+
+    const view = harness.tabViews.get('background');
+    let resolveScroll;
+    view.webContents.executeJavaScript.mockReturnValue(new Promise((resolve) => {
+      resolveScroll = resolve;
+    }));
+
+    const sleeping = sleepTabToDisk(harness.context, harness.win, harness.state, 'background', view);
+    // Simulate the tab preload reporting real input while the archive is captured.
+    view._lastActiveAt = Date.now() + 1000;
+    resolveScroll({ scrollX: 4, scrollY: 8 });
+    await sleeping;
+
+    expect(view.webContents.destroy).not.toHaveBeenCalled();
+    expect(view._isArchiving).toBe(false);
+    expect(harness.state.sleptTabs.has('background')).toBe(false);
+    expect(fs.existsSync(path.join(harness.archiveDir, 'background.json'))).toBe(false);
+  });
+
+  test('refuses to archive a tab that was used less than a minute ago', async () => {
+    const now = Date.now();
+    const harness = track(setupHarness({
+      activeTabId: 'active',
+      tabs: {
+        active: { pid: 1, lastActiveAt: now },
+        background: { pid: 2, lastActiveAt: now }
+      },
+      settings: { memorySaver: true, memoryTarget: 1500 },
+      metricsByPid: { 1: 100, 2: 100 }
+    }));
+
+    const view = harness.tabViews.get('background');
+    await sleepTabToDisk(harness.context, harness.win, harness.state, 'background', view);
+
+    expect(view.webContents.executeJavaScript).not.toHaveBeenCalled();
+    expect(view.webContents.destroy).not.toHaveBeenCalled();
+    expect(harness.state.sleptTabs.has('background')).toBe(false);
   });
 
   test('restores back/forward history, scroll position, and removes the archive on wake', async () => {

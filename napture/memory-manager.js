@@ -13,6 +13,10 @@ const DEFAULT_IDLE_SLEEP_MS = 15 * 60 * 1000;
 // Even when the app is below its memory target, tabs idle this long are slept
 // one per pass so long-lived windows slowly give memory back.
 const HARD_IDLE_SLEEP_MS = 60 * 60 * 1000;
+// Once the app is above its configured target, a tab still has to sit unused
+// for this long before it is slept. The old five-minute window (plus a
+// one-minute fallback) discarded tabs people had only just left.
+const HIGH_PRESSURE_IDLE_MS = 15 * 60 * 1000;
 // Never sleep a tab that was active less than a minute ago.
 const MIN_TAB_AGE_MS = 60 * 1000;
 const MAX_DISCARDS_PER_PASS = 3;
@@ -59,7 +63,7 @@ function getIdleThresholdMs(pressure, {
     case 'critical':
       return Math.max(0, minAgeMs);
     case 'high':
-      return Math.max(minAgeMs, Math.min(idleMs, 5 * 60 * 1000));
+      return Math.max(minAgeMs, Math.min(idleMs, HIGH_PRESSURE_IDLE_MS));
     case 'moderate':
       return Math.max(minAgeMs, idleMs);
     default:
@@ -120,14 +124,11 @@ function rankTabsForDiscard(tabs, options = {}) {
       return Math.max(0, toFiniteNumber(b.memoryBytes, 0)) - Math.max(0, toFiniteNumber(a.memoryBytes, 0));
     });
 
-  let candidates = collect(pressure);
+  const candidates = collect(pressure);
 
-  // Under real pressure, do not leave the app stuck just because every tab was
-  // touched in the last few minutes. Fall back to the one-minute floor.
-  if (candidates.length === 0 && (pressure === 'high' || pressure === 'critical')) {
-    candidates = collect('critical');
-  }
-
+  // Never fall back to the one-minute floor for high pressure: those are
+  // precisely the tabs the user just left. Only critical pressure may use the
+  // short minimum age, and it already does through getIdleThresholdMs().
   if (candidates.length === 0) return [];
 
   const cap = Math.max(1, Math.floor(toFiniteNumber(maxDiscards, MAX_DISCARDS_PER_PASS)));
@@ -157,6 +158,7 @@ module.exports = {
   MIN_MEMORY_TARGET_MB,
   DEFAULT_IDLE_SLEEP_MS,
   HARD_IDLE_SLEEP_MS,
+  HIGH_PRESSURE_IDLE_MS,
   MIN_TAB_AGE_MS,
   MAX_DISCARDS_PER_PASS,
   getMemoryTargetBytes,

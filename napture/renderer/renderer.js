@@ -3401,9 +3401,19 @@ loadPinnedSites();
     }
   }
 
-  // Load bookmarks immediately so window.customBookmarks & window.getBookmarkTabIds are available
+  // Wait until the first frame has been painted before loading bookmarks.
+  // The normal path reads the tree from SQLite asynchronously; only a legacy
+  // localStorage migration can still block, so keep that off first paint while
+  // making bookmark tab IDs available before session restore.
+  await new Promise((resolve) => {
+    if (typeof requestAnimationFrame !== 'function') {
+      resolve();
+      return;
+    }
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  });
   if (typeof loadBookmarks === 'function') {
-    loadBookmarks();
+    await loadBookmarks();
   }
 
   // The first launch after an update restores the tabs that were open when
@@ -3729,16 +3739,13 @@ function updateScrollMask(el) {
   const isScrolledTop = el.scrollTop > 0;
   const isScrolledBottom = Math.ceil(el.scrollTop + el.clientHeight) < el.scrollHeight;
 
-  if (isScrollable && isScrolledTop) {
-    el.classList.add('can-scroll-up');
-  } else {
-    el.classList.remove('can-scroll-up');
+  const canScrollUp = isScrollable && isScrolledTop;
+  const canScrollDown = isScrollable && isScrolledBottom;
+  if (canScrollUp !== el.classList.contains('can-scroll-up')) {
+    el.classList.toggle('can-scroll-up', canScrollUp);
   }
-
-  if (isScrollable && isScrolledBottom) {
-    el.classList.add('can-scroll-down');
-  } else {
-    el.classList.remove('can-scroll-down');
+  if (canScrollDown !== el.classList.contains('can-scroll-down')) {
+    el.classList.toggle('can-scroll-down', canScrollDown);
   }
 }
 window.updateScrollMask = updateScrollMask;
@@ -3746,7 +3753,9 @@ window.updateScrollMask = updateScrollMask;
 document.querySelectorAll('.downloads-list, .history-list, .quick-menu-list').forEach(list => {
   const debouncedUpdate = debounceScroll(() => updateScrollMask(list));
   list.addEventListener('scroll', debouncedUpdate, { passive: true });
-  // Observe mutations to content to update mask dynamically
+  // Observe content and attribute changes, but updateScrollMask() only writes
+  // a class when its state changes; unconditional classList writes would
+  // retrigger this observer and keep the chrome UI at display refresh rate.
   new MutationObserver(debouncedUpdate).observe(list, { childList: true, subtree: true, attributes: true });
   // Initial check
   updateScrollMask(list);

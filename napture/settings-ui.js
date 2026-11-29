@@ -2065,7 +2065,7 @@ function buildSettingsPage() {
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">Memory Saver <span class="alpha-badge">Alpha</span></div>
-                <div class="row-desc">Sleep unused background tabs and free their memory. Tabs restore with their back/forward history and scroll position.</div>
+                <div class="row-desc">Sleep unused background tabs and free their memory. Tabs stay awake while you are using them, when pinned, or while playing audio, and restore with their back/forward history and scroll position.</div>
               </div>
               <label class="switch"><input type="checkbox" id="setting-memorySaver" ${settings.memorySaver ? 'checked' : ''}><span class="slider"></span></label>
             </div>
@@ -2952,6 +2952,9 @@ ${getReleaseNotesSource()}
                 if (fresh.length > 0) {
                   currentList.push(...fresh);
                   localStorage.setItem('napture-bookmarks', JSON.stringify(currentList));
+                  if (window.naptureAPI && window.naptureAPI.saveBookmarksTree) {
+                    window.naptureAPI.saveBookmarksTree(currentList);
+                  }
                   if (typeof loadBookmarks === 'function') {
                     loadBookmarks();
                   } else if (window.parent && typeof window.parent.loadBookmarks === 'function') {

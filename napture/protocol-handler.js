@@ -56,6 +56,8 @@ function getRouteFromUrl(requestUrl) {
     const host = (url.hostname || url.host || '').toLowerCase();
     const pathParts = (url.pathname || '').split('/').filter(Boolean).map(p => p.toLowerCase());
 
+    if (pathParts[0] === 'fonts') return 'fonts';
+
     const candidates = [];
     if (host && host !== 'napture' && host !== 'ne') candidates.push(host);
     candidates.push(...pathParts);
@@ -102,6 +104,25 @@ function handleCustomProtocolRequest(request) {
           headers: { 'Content-Type': 'image/png' }
         });
       }
+    }
+
+    if (route === 'fonts') {
+      const fontBase = path.resolve(__dirname, 'renderer', 'fonts');
+      const fontName = path.basename(decodeURIComponent(url.pathname || ''));
+      const fontPath = path.join(fontBase, fontName);
+      if (!/\.woff2$/i.test(fontName) || !fontPath.startsWith(fontBase + path.sep)) {
+        return new Response('Font Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+      }
+      if (fs.existsSync(fontPath) && fs.statSync(fontPath).isFile()) {
+        return new Response(fs.readFileSync(fontPath), {
+          headers: {
+            'Content-Type': 'font/woff2',
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            'X-Content-Type-Options': 'nosniff'
+          }
+        });
+      }
+      return new Response('Font Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
     }
 
     if (route === 'assets' || request.url.includes('sw.js')) {
@@ -730,12 +751,11 @@ function buildWelcomePage() {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' ne: file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com; font-src \'self\' https://fonts.gstatic.com data:; img-src \'self\' data: blob: http: https: ne: file:; connect-src \'self\' http: https: ws: wss:;">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' ne: file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: blob: http: https: ne: file:; connect-src \'self\' http: https: ws: wss:;">',
     '<title>New Tab</title>',
-    '<link rel="preconnect" href="https://fonts.googleapis.com">',
-    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
-    '<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">',
     '<style>',
+    '@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }',
+    '@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }',
     '* { box-sizing: border-box; margin: 0; padding: 0; }',
     'body {',
     '  font-family: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;',

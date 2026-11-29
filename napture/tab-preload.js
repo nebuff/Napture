@@ -204,6 +204,8 @@ if (isInternalPage()) {
       addBookmark: (title, url, parentId, isFolder) => ipcRenderer.invoke('add-bookmark', { title, url, parentId, isFolder }),
       removeBookmark: (id) => ipcRenderer.invoke('remove-bookmark', id),
       getBookmarks: () => ipcRenderer.invoke('get-bookmarks'),
+      getBookmarksTree: () => ipcRenderer.invoke('get-bookmarks-tree'),
+      initEmptyBookmarksTree: () => ipcRenderer.invoke('init-empty-bookmarks-tree'),
       saveBookmarksTree: (tree) => ipcRenderer.invoke('save-bookmarks-tree', tree),
       savePinnedSites: (sites) => ipcRenderer.invoke('save-pinned-sites', sites),
       saveSession: (tabs) => ipcRenderer.invoke('save-session', tabs),
@@ -266,6 +268,29 @@ window.addEventListener('pointerdown', (e) => {
     try { ipcRenderer.send('page-clicked'); } catch (e) {}
   }
 }, { capture: true, passive: true });
+
+// Report genuine user activity (clicks, typing, scrolling) so the main-process
+// memory saver can tell an idle background tab from one the user just used.
+// Passive capture listeners keep this off the input hot path, and the throttle
+// keeps IPC down to at most one message per tab every few seconds.
+let lastActivityReportAt = 0;
+const ACTIVITY_REPORT_INTERVAL_MS = 5000;
+function reportUserActivity(event) {
+  // Ignore script-generated events (scrollTo, dispatched KeyboardEvent, ...).
+  if (event && event.isTrusted === false) return;
+  const now = Date.now();
+  if (now - lastActivityReportAt < ACTIVITY_REPORT_INTERVAL_MS) return;
+  lastActivityReportAt = now;
+  try { ipcRenderer.send('tab-user-activity'); } catch (e) {}
+}
+
+for (const activityEvent of ['pointerdown', 'keydown', 'wheel', 'scroll', 'touchstart', 'input']) {
+  window.addEventListener(activityEvent, reportUserActivity, { capture: true, passive: true });
+}
+window.addEventListener('focus', reportUserActivity, { passive: true });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) reportUserActivity();
+});
 
 const initScript = `
 (function() {
