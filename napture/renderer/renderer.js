@@ -82,6 +82,8 @@ let currentSettings = {
   dynamicBackground: true,
   folderHoverOpen: false,
   switchToExistingTab: true,
+  sidebarWidth: 240,
+  sidebarCollapsed: false,
   toolbarLayout: JSON.stringify(DEFAULT_TOOLBAR_LAYOUT_ITEMS)
 };
 
@@ -126,6 +128,99 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.getS
   }
 }
 
+// ----------------------------------------------------
+// Sidebar width (drag handle + collapsed rail)
+// ----------------------------------------------------
+const SIDEBAR_WIDTH_MIN = 200;
+const SIDEBAR_WIDTH_MAX = 520;
+const SIDEBAR_WIDTH_DEFAULT = 240;
+const SIDEBAR_WIDTH_STEP = 10;
+const SIDEBAR_COLLAPSED_WIDTH = 52;
+let currentSidebarWidth = SIDEBAR_WIDTH_DEFAULT;
+let sidebarCollapsed = false;
+
+function getSidebarWidthMax() {
+  // Leave room for the address bar and window controls on narrow windows.
+  return Math.max(SIDEBAR_WIDTH_MIN, Math.min(SIDEBAR_WIDTH_MAX, window.innerWidth - 360));
+}
+
+function normalizeSidebarWidth(value) {
+  const width = Number(value);
+  if (!Number.isFinite(width)) return SIDEBAR_WIDTH_DEFAULT;
+  return Math.round(Math.min(getSidebarWidthMax(), Math.max(SIDEBAR_WIDTH_MIN, width)));
+}
+
+function updateSidebarResizerState() {
+  const resizer = document.getElementById('sidebar-resizer');
+  if (!resizer) return;
+  const visibleWidth = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : currentSidebarWidth;
+  resizer.setAttribute('aria-valuenow', String(visibleWidth));
+  resizer.setAttribute('aria-valuemin', String(sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_WIDTH_MIN));
+  resizer.setAttribute('aria-valuemax', String(getSidebarWidthMax()));
+  resizer.title = sidebarCollapsed
+    ? 'Click to expand the sidebar'
+    : 'Drag to resize sidebar (double-click to reset)';
+}
+
+// Override the legacy alias used by the chrome layout and the canonical design
+// token so every sidebar surface stays in sync.
+function applySidebarWidthVariables() {
+  const width = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : currentSidebarWidth;
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty('--sidebar-width', width + 'px');
+  rootStyle.setProperty('--nb-sidebar-width', width + 'px');
+  updateSidebarResizerState();
+  if (typeof scheduleMediaVideoFit === 'function') scheduleMediaVideoFit();
+}
+
+// Updates the in-memory expanded width. The collapsed rail is a separate state
+// so expanding always restores the width the user last chose.
+function applySidebarWidth(value) {
+  const width = normalizeSidebarWidth(value);
+  currentSidebarWidth = width;
+  if (!sidebarCollapsed) applySidebarWidthVariables();
+  else updateSidebarResizerState();
+  return width;
+}
+
+function setSidebarCollapsed(collapsed, options = {}) {
+  const next = Boolean(collapsed);
+  const changed = next !== sidebarCollapsed;
+  sidebarCollapsed = next;
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.toggle('sidebar-collapsed', next);
+  }
+  const sidebar = document.getElementById('sidebar');
+  if (sidebar) sidebar.classList.toggle('is-collapsed', next);
+  if (next) {
+    const mainMenu = document.getElementById('napture-main-menu');
+    if (mainMenu) hidePanel(mainMenu);
+  }
+  applySidebarWidthVariables();
+  if (options.persist !== false) persistSidebarCollapsed(next);
+  if (changed) {
+    sendViewResize();
+    setTimeout(sendViewResize, 20);
+  }
+  return next;
+}
+
+function persistSidebarWidth(width) {
+  currentSettings.sidebarWidth = width;
+  if (window.naptureAPI && window.naptureAPI.saveSetting) {
+    window.naptureAPI.saveSetting('sidebarWidth', width);
+  }
+}
+
+function persistSidebarCollapsed(collapsed) {
+  const next = Boolean(collapsed);
+  if (currentSettings.sidebarCollapsed === next) return;
+  currentSettings.sidebarCollapsed = next;
+  if (window.naptureAPI && window.naptureAPI.saveSetting) {
+    window.naptureAPI.saveSetting('sidebarCollapsed', next);
+  }
+}
+
 function applySettingsToUI() {
   if (typeof document === 'undefined' || !document.documentElement) return;
   
@@ -148,6 +243,17 @@ function applySettingsToUI() {
       }
     } catch (e) {}
   }
+
+  const requestedSidebarWidth = currentSettings.sidebarWidth !== undefined
+    ? currentSettings.sidebarWidth
+    : currentSidebarWidth;
+  const appliedSidebarWidth = applySidebarWidth(requestedSidebarWidth);
+  // Keep the stored preference in sync if the window is too narrow for it.
+  if (currentSettings.sidebarWidth !== undefined && Number(currentSettings.sidebarWidth) !== appliedSidebarWidth) {
+    currentSettings.sidebarWidth = appliedSidebarWidth;
+    persistSidebarWidth(appliedSidebarWidth);
+  }
+  setSidebarCollapsed(Boolean(currentSettings.sidebarCollapsed), { persist: false });
 
   if (typeof tabs !== 'undefined' && typeof activeTabId !== 'undefined') {
     const activeTab = tabs.find(t => t.id === activeTabId);
@@ -2824,6 +2930,9 @@ if (brandMenuBtn && naptureMainMenu) {
     if (isToolbarCustomizing) return;
     e.preventDefault();
     e.stopPropagation();
+    // The menu is part of the chrome, so it is only visible inside the
+    // expanded sidebar. Restore the rail before opening it.
+    if (sidebarCollapsed) setSidebarCollapsed(false);
     const willOpen = naptureMainMenu.classList.contains('hidden') || naptureMainMenu.classList.contains('closing');
     closeAllPopups(naptureMainMenu);
     if (willOpen) {
@@ -3677,10 +3786,185 @@ if (sidebarEl) {
   });
   overlayPanels.forEach(p => panelObserver.observe(p));
 
+  // Keep the sidebar from crowding the header when the window shrinks.
+  window.addEventListener('resize', () => {
+    const previousWidth = currentSidebarWidth;
+    const width = applySidebarWidth(currentSidebarWidth);
+    if (width !== previousWidth) {
+      currentSettings.sidebarWidth = width;
+      persistSidebarWidth(width);
+    }
+  });
+
+  // Sidebar resize handle (expanded) and rail edge (collapsed)
+  const sidebarResizerEl = document.getElementById('sidebar-resizer');
+
+  if (sidebarResizerEl) {
+    let sidebarResizePointerId = null;
+    let sidebarResizeStartClientX = 0;
+    let sidebarResizeStartWidth = SIDEBAR_WIDTH_DEFAULT;
+    let sidebarResizeEndedAt = 0;
+
+    // The page is a native view above the renderer; the main process mirrors
+    // its mouse stream while the pointer is over the page. Send the drag origin
+    // so both streams compute the same width from the same start point.
+    const setSidebarResizeActive = (isResizing) => {
+      if (window.naptureAPI && window.naptureAPI.setSidebarResizing) {
+        window.naptureAPI.setSidebarResizing(isResizing, isResizing ? {
+          width: sidebarResizeStartWidth,
+          clientX: sidebarResizeStartClientX
+        } : null);
+      }
+    };
+
+    const endSidebarResize = (e) => {
+      if (sidebarResizePointerId === null) return;
+      if (e && typeof e.pointerId === 'number' && e.pointerId !== sidebarResizePointerId) return;
+      const width = normalizeSidebarWidth(currentSidebarWidth);
+      try { sidebarResizerEl.releasePointerCapture(sidebarResizePointerId); } catch (err) {}
+      sidebarResizePointerId = null;
+      document.body.classList.remove('is-resizing-sidebar');
+      // Do not leave a keyboard focus line behind after a pointer drag.
+      sidebarResizerEl.blur();
+      // The pointer is still on the handle where the drag ended; suppress the
+      // hover line until it moves off the handle again.
+      sidebarResizeEndedAt = Date.now();
+      document.body.classList.add('sidebar-resize-settled');
+      window.removeEventListener('pointermove', handleSidebarResizeMove);
+      window.removeEventListener('pointerup', endSidebarResize);
+      window.removeEventListener('mouseup', endSidebarResize);
+      window.removeEventListener('pointercancel', endSidebarResize);
+      window.removeEventListener('pointerdown', endSidebarResize, true);
+      window.removeEventListener('blur', endSidebarResize);
+      setSidebarResizeActive(false);
+      if (!sidebarCollapsed) applySidebarWidth(width);
+      persistSidebarWidth(width);
+      persistSidebarCollapsed(sidebarCollapsed);
+      sendViewResize();
+      setTimeout(sendViewResize, 20);
+    };
+
+    // Values can arrive from pointer events (over the chrome) or from the main
+    // process mirror (over a page view). Both are the raw, unclamped width.
+    const applySidebarResizeValue = (value) => {
+      if (sidebarResizePointerId === null) return;
+      const desired = Number(value);
+      if (!Number.isFinite(desired)) return;
+      if (desired < SIDEBAR_WIDTH_MIN) {
+        // Past the minimum: snap to the icon rail instead of squeezing text.
+        setSidebarCollapsed(true);
+        endSidebarResize();
+        return;
+      }
+      applySidebarWidth(desired);
+    };
+
+    const handleSidebarResizeMove = (e) => {
+      if (sidebarResizePointerId === null || e.pointerId !== sidebarResizePointerId) return;
+      // The release can happen outside the window; the next move without the
+      // primary button ends the drag instead of resizing on hover.
+      if (typeof e.buttons === 'number' && (e.buttons & 1) === 0) {
+        endSidebarResize(e);
+        return;
+      }
+      applySidebarResizeValue(sidebarResizeStartWidth + (e.clientX - sidebarResizeStartClientX));
+    };
+
+    const clearSettledResize = () => {
+      document.body.classList.remove('sidebar-resize-settled');
+    };
+    document.addEventListener('pointermove', (e) => {
+      if (!document.body.classList.contains('sidebar-resize-settled')) return;
+      if (e.target === sidebarResizerEl || sidebarResizerEl.contains(e.target)) return;
+      clearSettledResize();
+    }, true);
+    sidebarResizerEl.addEventListener('pointerenter', () => {
+      if (!document.body.classList.contains('sidebar-resize-settled')) return;
+      // Ignore the pointer entry caused by releasing over the handle itself.
+      if (Date.now() - sidebarResizeEndedAt < 300) return;
+      clearSettledResize();
+    });
+
+    if (window.naptureAPI && window.naptureAPI.onSidebarResizeMove) {
+      window.naptureAPI.onSidebarResizeMove((width) => {
+        applySidebarResizeValue(width);
+      });
+    }
+    if (window.naptureAPI && window.naptureAPI.onSidebarResizeEnd) {
+      window.naptureAPI.onSidebarResizeEnd(() => {
+        if (sidebarResizePointerId === null) return;
+        endSidebarResize();
+      });
+    }
+
+    sidebarResizerEl.addEventListener('blur', () => {
+      sidebarResizerEl.classList.remove('is-keyboard-resizing');
+    });
+
+    sidebarResizerEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      sidebarResizerEl.classList.remove('is-keyboard-resizing');
+      clearSettledResize();
+      if (sidebarCollapsed) {
+        // Grabbing the collapsed edge expands it; a drag then starts from the
+        // restored width on the next grab.
+        setSidebarCollapsed(false);
+        sidebarResizerEl.focus();
+        return;
+      }
+      const sidebarRect = sidebarEl.getBoundingClientRect();
+      sidebarResizePointerId = e.pointerId;
+      sidebarResizeStartClientX = e.clientX;
+      sidebarResizeStartWidth = Math.round(sidebarRect.width) || currentSidebarWidth;
+      document.body.classList.add('is-resizing-sidebar');
+      setSidebarResizeActive(true);
+      try { sidebarResizerEl.setPointerCapture(e.pointerId); } catch (err) {}
+      window.addEventListener('pointermove', handleSidebarResizeMove);
+      window.addEventListener('pointerup', endSidebarResize);
+      window.addEventListener('mouseup', endSidebarResize);
+      window.addEventListener('pointercancel', endSidebarResize);
+      window.addEventListener('pointerdown', endSidebarResize, true);
+      window.addEventListener('blur', endSidebarResize);
+      sidebarResizerEl.focus();
+    });
+
+    sidebarResizerEl.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (sidebarCollapsed) {
+        setSidebarCollapsed(false);
+        return;
+      }
+      applySidebarWidth(SIDEBAR_WIDTH_DEFAULT);
+      persistSidebarWidth(SIDEBAR_WIDTH_DEFAULT);
+      sendViewResize();
+    });
+
+    sidebarResizerEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      sidebarResizerEl.classList.add('is-keyboard-resizing');
+      e.preventDefault();
+      const growing = e.key === 'ArrowRight';
+      if (sidebarCollapsed) {
+        if (growing) setSidebarCollapsed(false);
+        return;
+      }
+      const desired = currentSidebarWidth + (growing ? SIDEBAR_WIDTH_STEP : -SIDEBAR_WIDTH_STEP);
+      if (!growing && desired < SIDEBAR_WIDTH_MIN) {
+        setSidebarCollapsed(true);
+        return;
+      }
+      const next = applySidebarWidth(desired);
+      persistSidebarWidth(next);
+      sendViewResize();
+    });
+  }
+
   // Double click sidebar shortcut
   sidebarEl.addEventListener('dblclick', (e) => {
     // Ignore double clicks that occur on tabs, bookmarks, shortcuts, buttons, inputs, panels, etc.
-    if (e.target.closest('.tab, .bookmark-item, .shortcut-btn, button, input, textarea, select, .history-panel, .downloads-panel')) {
+    if (e.target.closest('.tab, .bookmark-item, .shortcut-btn, .sidebar-resizer, button, input, textarea, select, .history-panel, .downloads-panel')) {
       return;
     }
 
@@ -3794,6 +4078,80 @@ let isMediaVideoMinimized = false;
 let currentMediaHasVideo = false;
 let mediaPeerConnection = null;
 let activeVideoStreamTabId = null;
+let currentMediaVideoAspect = 0;
+let mediaVideoFitFrame = null;
+
+// Cap the whole media card at half the sidebar so the controls and tabs still
+// fit. The video gets whatever remains after the fixed controls and padding;
+// below that cap it keeps its own aspect ratio (no letterbox bars).
+function getMediaVideoHeightLimit() {
+  const sidebar = document.getElementById('sidebar');
+  const sidebarHeight = sidebar ? sidebar.clientHeight : 0;
+  const widgetLimit = Math.max(1, Math.round((sidebarHeight || window.innerHeight) / 2));
+  if (!mediaCard || !mediaVideoContainer) return widgetLimit;
+
+  const cardStyle = getComputedStyle(mediaCard);
+  const cardPadding = (parseFloat(cardStyle.paddingTop) || 0) + (parseFloat(cardStyle.paddingBottom) || 0);
+  const bottomRow = document.getElementById('media-bottom-row');
+  const bottomRowHeight = bottomRow ? bottomRow.offsetHeight : 0;
+  const videoStyle = getComputedStyle(mediaVideoContainer);
+  const videoMargin = parseFloat(videoStyle.marginBottom) || 0;
+  return Math.max(1, Math.round(widgetLimit - cardPadding - bottomRowHeight - videoMargin));
+}
+
+function applyMediaVideoFit() {
+  if (!mediaVideoContainer) return;
+  if (mediaVideoContainer.classList.contains('hidden')) return;
+  const width = mediaVideoContainer.clientWidth;
+  if (!width) return;
+
+  let aspect = currentMediaVideoAspect;
+  if (!(aspect > 0) && mediaVideoPlayer && mediaVideoPlayer.naturalWidth && mediaVideoPlayer.naturalHeight) {
+    aspect = mediaVideoPlayer.naturalWidth / mediaVideoPlayer.naturalHeight;
+    currentMediaVideoAspect = aspect;
+  }
+  if (!(aspect > 0)) aspect = 16 / 9;
+
+  const maxHeight = getMediaVideoHeightLimit();
+  mediaVideoContainer.style.aspectRatio = `${aspect}`;
+  mediaVideoContainer.style.maxHeight = `${maxHeight}px`;
+  // At the cap the media can no longer grow, so object-fit: contain is
+  // allowed to letterbox the remainder instead.
+  mediaVideoContainer.classList.toggle('is-height-capped', width / aspect > maxHeight + 0.5);
+}
+
+function scheduleMediaVideoFit() {
+  if (mediaVideoFitFrame) cancelAnimationFrame(mediaVideoFitFrame);
+  mediaVideoFitFrame = requestAnimationFrame(() => {
+    mediaVideoFitFrame = null;
+    applyMediaVideoFit();
+  });
+}
+
+function setMediaVideoSize(width, height) {
+  const w = Number(width);
+  const h = Number(height);
+  if (w > 0 && h > 0) {
+    currentMediaVideoAspect = w / h;
+  }
+  scheduleMediaVideoFit();
+}
+
+if (mediaVideoPlayer) {
+  mediaVideoPlayer.addEventListener('load', scheduleMediaVideoFit);
+}
+
+if (typeof ResizeObserver !== 'undefined' && mediaCard) {
+  let lastMediaCardWidth = 0;
+  const mediaCardObserver = new ResizeObserver((entries) => {
+    const entry = entries && entries[0];
+    const width = entry && entry.contentRect ? entry.contentRect.width : mediaCard.clientWidth;
+    if (Math.abs(width - lastMediaCardWidth) < 1) return;
+    lastMediaCardWidth = width;
+    scheduleMediaVideoFit();
+  });
+  mediaCardObserver.observe(mediaCard);
+}
 
 function showVolumePopup() {
   if (!mediaVolumePopup) return;
@@ -3955,6 +4313,7 @@ if (window.naptureAPI && window.naptureAPI.onMediaVideoFrame) {
       if (mediaVideoPlayer) {
         mediaVideoPlayer.src = data.frame;
       }
+      setMediaVideoSize(data.width, data.height);
     }
   });
 }
@@ -4127,6 +4486,7 @@ function refreshMediaInfo(infoOverride) {
         if (mediaCard) mediaCard.classList.add('has-video');
         if (mediaVideoContainer) mediaVideoContainer.classList.remove('hidden');
         if (mediaExpandVideoBtn) mediaExpandVideoBtn.classList.add('hidden');
+        scheduleMediaVideoFit();
         startVideoStream(info.tabId);
       } else {
         if (mediaCard) mediaCard.classList.remove('has-video');

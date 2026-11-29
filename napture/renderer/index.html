@@ -210,6 +210,21 @@
     <div id="main-container">
       <!-- Vertical Sidebar -->
       <aside id="sidebar">
+        <!-- Drag handle for resizing the sidebar -->
+        <div
+          id="sidebar-resizer"
+          class="sidebar-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-controls="sidebar"
+          aria-label="Resize sidebar"
+          aria-valuemin="200"
+          aria-valuemax="520"
+          aria-valuenow="240"
+          tabindex="0"
+          title="Drag to resize sidebar (double-click to reset)"
+        ></div>
+
         <div class="sidebar-top">
           <!-- Pinned Site Shortcuts Area -->
           <div class="pinned-shortcuts" id="pinned-shortcuts">

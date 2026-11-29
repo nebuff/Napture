@@ -23,6 +23,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   windowClose: () => ipcRenderer.send('window-close'),
   resizeViewContents: (bounds) => ipcRenderer.send('resize-view-contents', bounds),
   setDraggingState: (isDragging) => ipcRenderer.send('set-dragging-state', isDragging),
+  setSidebarResizing: (isResizing, info) => ipcRenderer.send('set-sidebar-resizing', {
+    isResizing,
+    width: info && info.width,
+    clientX: info && info.clientX
+  }),
   setSuggestionsHeight: (height) => ipcRenderer.send('set-suggestions-height', height),
   getSuggestions: (query) => ipcRenderer.invoke('get-suggestions', query),
   updateSuggestionsOverlay: (payload) => ipcRenderer.send('update-suggestions-overlay', payload),
@@ -215,6 +220,16 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     const subscription = (event, isFullscreen) => callback(isFullscreen);
     ipcRenderer.on('html-fullscreen-state', subscription);
     return () => ipcRenderer.removeListener('html-fullscreen-state', subscription);
+  },
+  onSidebarResizeMove: (callback) => {
+    const subscription = (event, width) => callback(width);
+    ipcRenderer.on('sidebar-resize-move', subscription);
+    return () => ipcRenderer.removeListener('sidebar-resize-move', subscription);
+  },
+  onSidebarResizeEnd: (callback) => {
+    const subscription = () => callback();
+    ipcRenderer.on('sidebar-resize-end', subscription);
+    return () => ipcRenderer.removeListener('sidebar-resize-end', subscription);
   },
   addBookmark: (title, url, parentId, isFolder) => ipcRenderer.invoke('add-bookmark', { title, url, parentId, isFolder }),
   removeBookmark: (id) => ipcRenderer.invoke('remove-bookmark', id),
