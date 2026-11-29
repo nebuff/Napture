@@ -153,8 +153,8 @@ void NaptureBrowserClient::CreateTab(const std::string& tab_id, const std::strin
 #if defined(OS_WIN) || defined(_WIN32)
     if (ui_browser_) {
         HWND parent_hwnd = ui_browser_->GetHost()->GetWindowHandle();
-        RECT rect = { view_bounds_.x, view_bounds_.y, view_bounds_.x + view_bounds_.width, view_bounds_.y + view_bounds_.height };
-        window_info.SetAsChild(parent_hwnd, rect);
+        window_info.SetAsChild(parent_hwnd, CefRect(
+            view_bounds_.x, view_bounds_.y, view_bounds_.width, view_bounds_.height));
     }
 #endif
 
