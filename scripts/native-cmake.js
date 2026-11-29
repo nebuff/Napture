@@ -53,6 +53,7 @@ endif()
 set(NAPTURE_SOURCES
     main.cpp
     browser_window.cpp
+    native_store.cpp
     scheme_handler.cpp
 )
 

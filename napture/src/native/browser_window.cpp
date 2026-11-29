@@ -1,4 +1,5 @@
 #include "browser_window.h"
+#include "native_store.h"
 #include "include/cef_app.h"
 #include "include/cef_parser.h"
 #include <algorithm>
@@ -62,6 +63,11 @@ void NaptureBrowserClient::OnTitleChange(CefRefPtr<CefBrowser> browser, const Ce
         std::stringstream ss;
         ss << "{\"tabId\":\"" << it->second << "\",\"title\":\"" << title.ToString() << "\"}";
         SendToUI("tab-title-updated", ss.str());
+
+        if (browser->GetMainFrame()) {
+            UpdateHistoryTitle(
+                browser->GetMainFrame()->GetURL().ToString(), title.ToString());
+        }
     }
 }
 
@@ -75,6 +81,7 @@ void NaptureBrowserClient::OnAddressChange(CefRefPtr<CefBrowser> browser, CefRef
             std::stringstream ss;
             ss << "{\"tabId\":\"" << it->second << "\",\"url\":\"" << url.ToString() << "\"}";
             SendToUI("tab-navigated", ss.str());
+            RecordHistoryVisit(url.ToString(), "");
         }
     }
 }
