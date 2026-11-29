@@ -16,6 +16,15 @@ void NaptureBrowserClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
     if (!ui_browser_) {
         ui_browser_ = browser;
         std::cout << "[Napture Engine] UI Browser created with ID: " << browser->GetIdentifier() << std::endl;
+        return;
+    }
+
+    if (!pending_tab_ids_.empty()) {
+        const std::string tab_id = pending_tab_ids_.front();
+        pending_tab_ids_.pop_front();
+        tab_browsers_[tab_id] = browser;
+        browser_id_to_tab_id_[browser->GetIdentifier()] = tab_id;
+        std::cout << "[Napture Engine] Tab browser created: " << tab_id << std::endl;
     }
 }
 
@@ -108,16 +117,16 @@ bool NaptureBrowserClient::OnProcessMessageReceived(
     std::string name = message->GetName().ToString();
     CefRefPtr<CefListValue> args = message->GetArgumentList();
 
-    if (name == "create-tab") {
+    if (name == "createTab") {
         std::string tab_id = args->GetString(0).ToString();
         std::string url = args->GetString(1).ToString();
         CreateTab(tab_id, url);
         return true;
-    } else if (name == "switch-tab") {
+    } else if (name == "switchTab") {
         std::string tab_id = args->GetString(0).ToString();
         SwitchTab(tab_id);
         return true;
-    } else if (name == "close-tab") {
+    } else if (name == "closeTab") {
         std::string tab_id = args->GetString(0).ToString();
         CloseTab(tab_id);
         return true;
@@ -125,16 +134,16 @@ bool NaptureBrowserClient::OnProcessMessageReceived(
         std::string url = args->GetString(0).ToString();
         Navigate(url);
         return true;
-    } else if (name == "go-back") {
+    } else if (name == "goBack") {
         GoBack();
         return true;
-    } else if (name == "go-forward") {
+    } else if (name == "goForward") {
         GoForward();
         return true;
     } else if (name == "reload") {
         Reload();
         return true;
-    } else if (name == "resize-view-contents") {
+    } else if (name == "resizeViewContents") {
         int x = args->GetInt(0);
         int y = args->GetInt(1);
         int w = args->GetInt(2);
@@ -159,7 +168,12 @@ void NaptureBrowserClient::CreateTab(const std::string& tab_id, const std::strin
 #endif
 
     std::string target_url = url.empty() ? "https://www.google.com" : url;
-    CefBrowserHost::CreateBrowser(window_info, this, target_url, settings, nullptr, nullptr);
+    pending_tab_ids_.push_back(tab_id);
+    if (!CefBrowserHost::CreateBrowser(window_info, this, target_url, settings, nullptr, nullptr)) {
+        pending_tab_ids_.pop_back();
+        std::cerr << "[Napture Engine] Failed to create tab browser: " << tab_id << std::endl;
+        return;
+    }
     active_tab_id_ = tab_id;
 }
 

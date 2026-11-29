@@ -6,6 +6,7 @@
 #include "include/cef_display_handler.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_context_menu_handler.h"
+#include <deque>
 #include <map>
 #include <string>
 #include <vector>
@@ -63,6 +64,9 @@ private:
     CefRefPtr<CefBrowser> ui_browser_;
     std::map<std::string, CefRefPtr<CefBrowser>> tab_browsers_;
     std::map<int, std::string> browser_id_to_tab_id_;
+    // CreateTab starts an asynchronous browser creation, so remember the tab
+    // ids in creation order until OnAfterCreated gives us the CefBrowser.
+    std::deque<std::string> pending_tab_ids_;
     std::string active_tab_id_;
     int browser_count_ = 0;
 
