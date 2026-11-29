@@ -5,6 +5,7 @@
 #include "include/cef_scheme.h"
 #include "include/cef_v8.h"
 #include "include/views/cef_browser_view.h"
+#include "include/views/cef_fill_layout.h"
 #include "include/views/cef_window.h"
 #include "include/views/cef_window_delegate.h"
 #include "browser_window.h"
