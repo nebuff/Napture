@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 describe('Video Multimedia Activity Widget', () => {
   describe('HTML Markup & DOM Elements', () => {
@@ -516,6 +517,212 @@ describe('Video Multimedia Activity Widget', () => {
     it('should guard startMediaVideoStream against streaming the currently active tab', () => {
       expect(mainJs).toMatch(/startMediaVideoStream[\s\S]*?state\.activeTabId === tabId[\s\S]*?stopMediaVideoStream\(tabId\)/);
       expect(rendererJs).toMatch(/function startVideoStream\(tabId\)[\s\S]*?activeTabId && activeTabId === tabId[\s\S]*?return;/);
+    });
+  });
+});
+
+// Regression tests for issue #25: clicking into another application blurred
+// the Napture window, and the renderer treated every OS blur as "another
+// Napture window took the shared media preview", hiding the video and
+// stopping the frame stream.
+describe('Multimedia widget keeps playing while another application is focused (issue #25)', () => {
+  const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8');
+  const rendererSource = fs.readFileSync(path.resolve(__dirname, '../../napture/renderer/renderer.js'), 'utf8');
+
+  // Same brace-matching extractor used by main-process-logic.test.js, minus the
+  // regex handling these functions do not need.
+  function extractFunction(source, name) {
+    const marker = `function ${name}(`;
+    const start = source.indexOf(marker);
+    if (start === -1) throw new Error(`function ${name} not found`);
+
+    let depth = 0;
+    for (let i = source.indexOf('{', start); i < source.length; i++) {
+      const ch = source[i];
+      if (ch === '"' || ch === "'" || ch === '`') {
+        let j = i + 1;
+        while (j < source.length && source[j] !== ch) {
+          if (source[j] === '\\') j++;
+          j++;
+        }
+        i = j;
+        continue;
+      }
+      if (ch === '/' && source[i + 1] === '/') {
+        i = source.indexOf('\n', i);
+        if (i === -1) break;
+        continue;
+      }
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) return source.slice(start, i + 1);
+      }
+    }
+
+    throw new Error(`unbalanced braces while extracting ${name}`);
+  }
+
+  function makeBrowserWindow({ focused = false, destroyed = false } = {}) {
+    const win = {
+      focused,
+      destroyed,
+      isFocused: () => win.focused,
+      isDestroyed: () => win.destroyed
+    };
+    win.webContents = { send: jest.fn() };
+    return win;
+  }
+
+  function loadMainFocusHelpers(windows) {
+    const code = ['isAnyBrowserWindowFocused', 'notifyWindowFocusChange']
+      .map((name) => extractFunction(mainSource, name))
+      .join('\n\n');
+    const context = vm.createContext({ browserWindows: new Set(windows) });
+    return vm.runInContext(`${code}\n;({ isAnyBrowserWindowFocused, notifyWindowFocusChange });`, context);
+  }
+
+  function makeClassList(classes) {
+    const set = new Set(classes);
+    return {
+      add: (name) => set.add(name),
+      remove: (name) => set.delete(name),
+      contains: (name) => set.has(name)
+    };
+  }
+
+  function loadRendererFocusHandling() {
+    const code = ['canShowMediaPreview', 'handleOsWindowFocusChanged']
+      .map((name) => extractFunction(rendererSource, name))
+      .join('\n\n');
+    const widget = {
+      mediaCard: { classList: makeClassList(['has-video']) },
+      mediaVideoContainer: { classList: makeClassList([]) },
+      mediaExpandVideoBtn: { classList: makeClassList(['hidden']) },
+      stopVideoStream: jest.fn(),
+      refreshMediaInfo: jest.fn()
+    };
+
+    const build = new Function(
+      'isWindowFocused', 'isAppFocused',
+      'mediaCard', 'mediaVideoContainer', 'mediaExpandVideoBtn',
+      'stopVideoStream', 'refreshMediaInfo',
+      `${code}
+       return {
+         canShowMediaPreview,
+         handleOsWindowFocusChanged,
+         getFocusState: () => ({ isWindowFocused, isAppFocused })
+       };`
+    );
+
+    return Object.assign(widget, build(
+      true, true,
+      widget.mediaCard, widget.mediaVideoContainer, widget.mediaExpandVideoBtn,
+      widget.stopVideoStream, widget.refreshMediaInfo
+    ));
+  }
+
+  describe('main process focus notifications', () => {
+    it('reports a blur to another application as app-unfocused, not as a Napture handoff', () => {
+      const win = makeBrowserWindow();
+      const other = makeBrowserWindow();
+      const { notifyWindowFocusChange } = loadMainFocusHelpers([win, other]);
+
+      notifyWindowFocusChange(win, false);
+
+      expect(win.webContents.send).toHaveBeenCalledWith('os-window-focus-changed', {
+        focused: false,
+        appFocused: false
+      });
+      expect(other.webContents.send).not.toHaveBeenCalled();
+    });
+
+    it('reports a blur to another Napture window as an app-level handoff', () => {
+      const win = makeBrowserWindow();
+      const other = makeBrowserWindow({ focused: true });
+      const { notifyWindowFocusChange } = loadMainFocusHelpers([win, other]);
+
+      notifyWindowFocusChange(win, false);
+
+      expect(win.webContents.send).toHaveBeenCalledWith('os-window-focus-changed', {
+        focused: false,
+        appFocused: true
+      });
+    });
+
+    it('tells every other live Napture window to drop the preview when one gains focus', () => {
+      const win = makeBrowserWindow({ focused: true });
+      const other = makeBrowserWindow();
+      const destroyed = makeBrowserWindow({ destroyed: true });
+      const { notifyWindowFocusChange } = loadMainFocusHelpers([win, other, destroyed]);
+
+      notifyWindowFocusChange(win, true);
+
+      expect(win.webContents.send).toHaveBeenCalledWith('os-window-focus-changed', {
+        focused: true,
+        appFocused: true
+      });
+      expect(other.webContents.send).toHaveBeenCalledWith('os-window-focus-changed', {
+        focused: false,
+        appFocused: true
+      });
+      expect(destroyed.webContents.send).not.toHaveBeenCalled();
+    });
+
+    it('reports app focus on the startup query and wires both window creation paths', () => {
+      expect(mainSource).toMatch(/ipcMain\.handle\('get-os-window-focused'[\s\S]*?appFocused/);
+      expect((mainSource.match(/notifyWindowFocusChange\(win, true\)/g) || []).length).toBe(2);
+      expect((mainSource.match(/notifyWindowFocusChange\(win, false\)/g) || []).length).toBe(2);
+    });
+  });
+
+  describe('renderer preview visibility', () => {
+    it('shows the preview while focused and keeps it while the app is in the background', () => {
+      const widget = loadRendererFocusHandling();
+      expect(widget.canShowMediaPreview()).toBe(true);
+
+      widget.handleOsWindowFocusChanged(false, false);
+
+      expect(widget.getFocusState()).toEqual({ isWindowFocused: false, isAppFocused: false });
+      expect(widget.canShowMediaPreview()).toBe(true);
+    });
+
+    it('keeps the video mounted and streaming when another application gets focus', () => {
+      const widget = loadRendererFocusHandling();
+
+      widget.handleOsWindowFocusChanged(false, false);
+
+      expect(widget.mediaCard.classList.contains('has-video')).toBe(true);
+      expect(widget.mediaVideoContainer.classList.contains('hidden')).toBe(false);
+      expect(widget.stopVideoStream).not.toHaveBeenCalled();
+      expect(widget.refreshMediaInfo).toHaveBeenCalledTimes(1);
+    });
+
+    it('hands the preview over only when another Napture window takes focus', () => {
+      const widget = loadRendererFocusHandling();
+
+      widget.handleOsWindowFocusChanged(false, true);
+
+      expect(widget.canShowMediaPreview()).toBe(false);
+      expect(widget.mediaCard.classList.contains('has-video')).toBe(false);
+      expect(widget.mediaVideoContainer.classList.contains('hidden')).toBe(true);
+      expect(widget.mediaExpandVideoBtn.classList.contains('hidden')).toBe(true);
+      expect(widget.stopVideoStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('resumes normally when the same window regains focus from another application', () => {
+      const widget = loadRendererFocusHandling();
+
+      widget.handleOsWindowFocusChanged(false, false);
+      widget.handleOsWindowFocusChanged(true, true);
+
+      expect(widget.canShowMediaPreview()).toBe(true);
+      expect(widget.stopVideoStream).not.toHaveBeenCalled();
+    });
+
+    it('gates both the video and its expand button on the shared preview policy', () => {
+      expect(rendererSource).toMatch(/preliminaryShow = [^;]*canShowMediaPreview\(\)/);
+      expect(rendererSource).toMatch(/canExpandVideo = [^;]*canShowMediaPreview\(\)/);
     });
   });
 });

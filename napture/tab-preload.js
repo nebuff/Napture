@@ -366,7 +366,10 @@ if (isInternalPage()) {
         ipcRenderer.on('os-window-focus-changed', subscription);
         return () => ipcRenderer.removeListener('os-window-focus-changed', subscription);
       },
-      getOsWindowFocused: () => ipcRenderer.invoke('get-os-window-focused'),
+      // Pages only care whether their window has focus; the main process now
+      // also reports whether any Napture window does (issue #25).
+      getOsWindowFocused: () => ipcRenderer.invoke('get-os-window-focused')
+        .then((state) => (state && typeof state === 'object' ? !!state.focused : !!state)),
       isMediaTabVisible: (tabId) => ipcRenderer.invoke('is-media-tab-visible', { tabId }),
       onThemeColorUpdated: (callback) => {
         const subscription = (event, data) => callback(data);

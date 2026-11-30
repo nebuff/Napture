@@ -1785,6 +1785,41 @@ function applyLinuxWindowBlur(win) {
   } catch (e) {}
 }
 
+// True while a Napture window owns OS focus. When the whole app is in the
+// background every window returns false, even though its window may still be
+// visible on screen.
+function isAnyBrowserWindowFocused(except) {
+  for (const w of browserWindows) {
+    if (!w || w === except || w.isDestroyed()) continue;
+    try {
+      if (w.isFocused()) return true;
+    } catch (e) {}
+  }
+  return false;
+}
+
+// Focus-follow for the shared multimedia preview. `focused` says whether this
+// window owns the OS focus and `appFocused` whether any Napture window does.
+// Renderers keep the video preview when the whole app loses focus to another
+// application (issue #25); only a switch to another Napture window hands the
+// shared preview over.
+function notifyWindowFocusChange(win, focused) {
+  if (!win || win.isDestroyed()) return;
+  const appFocused = focused || isAnyBrowserWindowFocused(win);
+  try {
+    win.webContents.send('os-window-focus-changed', { focused, appFocused });
+  } catch (e) {}
+
+  if (!focused) return;
+  // The window that just gained focus owns the shared preview. Tell the others
+  // to drop it, including a window that kept showing it while the app was in
+  // the background.
+  for (const other of browserWindows) {
+    if (!other || other === win || other.isDestroyed()) continue;
+    try { other.webContents.send('os-window-focus-changed', { focused: false, appFocused: true }); } catch (e) {}
+  }
+}
+
 function createWarmWindow() {
   if (warmWindow && !warmWindow.isDestroyed()) return; // already have one
   warmWindowReady = false;
@@ -1892,12 +1927,12 @@ function claimWarmWindow(x, y, width, height) {
   });
   win.on('focus', () => {
     applyPerformanceModeToWindow(win, true);
-    try { win.webContents.send('os-window-focus-changed', { focused: true }); } catch (e) {}
+    notifyWindowFocusChange(win, true);
     try { if (cachedMediaInfo) win.webContents.send('media-state-changed', { tabId: cachedMediaInfo.tabId, state: cachedMediaInfo.playing ? 'playing' : 'paused', mediaInfo: cachedMediaInfo }); } catch (e) {}
   });
   win.on('blur', () => {
     applyPerformanceModeToWindow(win, false);
-    try { win.webContents.send('os-window-focus-changed', { focused: false }); } catch (e) {}
+    notifyWindowFocusChange(win, false);
   });
   win.on('close', () => {
     saveCurrentSessionFromMain();
@@ -2058,13 +2093,13 @@ function createBrowserWindow(options = {}) {
 
   win.on('focus', () => {
     applyPerformanceModeToWindow(win, true);
-    try { win.webContents.send('os-window-focus-changed', { focused: true }); } catch (e) {}
+    notifyWindowFocusChange(win, true);
     try { if (cachedMediaInfo) win.webContents.send('media-state-changed', { tabId: cachedMediaInfo.tabId, state: cachedMediaInfo.playing ? 'playing' : 'paused', mediaInfo: cachedMediaInfo }); } catch (e) {}
   });
 
   win.on('blur', () => {
     applyPerformanceModeToWindow(win, false);
-    try { win.webContents.send('os-window-focus-changed', { focused: false }); } catch (e) {}
+    notifyWindowFocusChange(win, false);
   });
 
   win.on('close', () => {
@@ -3407,7 +3442,12 @@ ipcMain.handle('get-active-media-info', async (event) => {
 
 ipcMain.handle('get-os-window-focused', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  try { return win ? win.isFocused() : true; } catch (e) { return true; }
+  try {
+    const focused = win ? win.isFocused() : true;
+    return { focused, appFocused: focused || isAnyBrowserWindowFocused() };
+  } catch (e) {
+    return { focused: true, appFocused: true };
+  }
 });
 
 async function updateCachedMediaInfo(wc, tabId, isPlaying, winHint) {

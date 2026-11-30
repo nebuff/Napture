@@ -5028,9 +5028,12 @@ let isMediaMuted = false;
 let volumePopupHideTimeout = null;
 
 let isMediaVideoMinimized = false;
-// Focus-follow: only the currently focused window shows the video popup.
-// Unfocused windows keep shared audio controls but hide the preview.
+// Focus-follow: only the focused Napture window shows the video popup.
+// Unfocused windows keep shared audio controls but hide the preview, unless
+// the whole app is in the background in which case playback must continue
+// (issue #25).
 let isWindowFocused = (typeof document !== 'undefined' && typeof document.hasFocus === 'function') ? document.hasFocus() : true;
+let isAppFocused = true;
 let currentMediaHasVideo = false;
 let mediaPeerConnection = null;
 let activeVideoStreamTabId = null;
@@ -5450,7 +5453,7 @@ function refreshMediaInfo(infoOverride) {
       // If any window has the playing tab open (e.g. Window A is watching it
       // while you click over to Window B), the popup stays hidden everywhere
       // because the video is already visible.
-      const preliminaryShow = currentMediaHasVideo && !isCurrentlyOnPlayingTab && !isMediaVideoMinimized && isMediaActive && isWindowFocused;
+      const preliminaryShow = currentMediaHasVideo && !isCurrentlyOnPlayingTab && !isMediaVideoMinimized && isMediaActive && canShowMediaPreview();
       let playingTabVisibleAnywhere = false;
       if (preliminaryShow && info.tabId) {
         try {
@@ -5476,7 +5479,7 @@ function refreshMediaInfo(infoOverride) {
 
         // On a different tab with video available but user-minimized: show up arrow on thumbnail hover
         // (focused window only, and only when no window is displaying the playing tab).
-        const canExpandVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && isMediaVideoMinimized && isMediaActive && isWindowFocused && !playingTabVisibleAnywhere;
+        const canExpandVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && isMediaVideoMinimized && isMediaActive && canShowMediaPreview() && !playingTabVisibleAnywhere;
         if (mediaExpandVideoBtn) {
           if (canExpandVideo) {
             mediaExpandVideoBtn.classList.remove('hidden');
@@ -5550,18 +5553,31 @@ function refreshMediaInfo(infoOverride) {
   });
 }
 
-// Focus-follow for the video popup: only the OS-focused window shows the preview.
-// NOTE: DOM window focus/blur flickers when clicking between the sidebar and
-// the page view inside the SAME BrowserWindow, so we use OS-level focus from
-// main (os-window-focus-changed) instead. Blurred windows keep shared audio
-// controls but hide video + stop their stream.
-function handleOsWindowFocusChanged(focused) {
-  const next = !!focused;
-  if (next === isWindowFocused) return;
-  isWindowFocused = next;
-  if (!isWindowFocused) {
-    // Hide immediately so the popup appears to "follow" focus, then re-sync
-    // controls (which stay shared across windows).
+// The video preview belongs to the focused Napture window, but a background
+// window keeps it while the whole app is out of focus: clicking another
+// application does not hide the window from the screen, so playback has to
+// continue there (issue #25).
+function canShowMediaPreview() {
+  return isWindowFocused || !isAppFocused;
+}
+
+// Focus-follow for the video popup: only the focused Napture window shows the
+// preview. NOTE: DOM window focus/blur flickers when clicking between the
+// sidebar and the page view inside the SAME BrowserWindow, so we use OS-level
+// focus from main (os-window-focus-changed) instead. Blurred windows keep
+// shared audio controls; only a focus switch to another Napture window hides
+// the video, while losing focus to another application leaves it playing.
+function handleOsWindowFocusChanged(focused, appFocused) {
+  const nextFocused = !!focused;
+  const nextAppFocused = typeof appFocused === 'boolean' ? appFocused : nextFocused;
+  if (nextFocused === isWindowFocused && nextAppFocused === isAppFocused) return;
+
+  const couldShowPreview = canShowMediaPreview();
+  isWindowFocused = nextFocused;
+  isAppFocused = nextAppFocused;
+
+  if (couldShowPreview && !canShowMediaPreview()) {
+    // Another Napture window took focus and now owns the shared preview.
     if (mediaCard) mediaCard.classList.remove('has-video');
     if (mediaVideoContainer) mediaVideoContainer.classList.add('hidden');
     if (mediaExpandVideoBtn) mediaExpandVideoBtn.classList.add('hidden');
@@ -5571,14 +5587,22 @@ function handleOsWindowFocusChanged(focused) {
 }
 if (window.naptureAPI && window.naptureAPI.onOsWindowFocusChanged) {
   window.naptureAPI.onOsWindowFocusChanged((data) => {
-    handleOsWindowFocusChanged(data && typeof data.focused === 'boolean' ? data.focused : true);
+    if (data && typeof data === 'object') {
+      handleOsWindowFocusChanged(!!data.focused, typeof data.appFocused === 'boolean' ? data.appFocused : undefined);
+    } else {
+      handleOsWindowFocusChanged(typeof data === 'boolean' ? data : true);
+    }
   });
   if (window.naptureAPI.getOsWindowFocused) {
     try {
       const maybeFocused = window.naptureAPI.getOsWindowFocused();
       if (maybeFocused && typeof maybeFocused.then === 'function') {
-        maybeFocused.then((focused) => {
-          handleOsWindowFocusChanged(typeof focused === 'boolean' ? focused : true);
+        maybeFocused.then((state) => {
+          if (state && typeof state === 'object') {
+            handleOsWindowFocusChanged(!!state.focused, typeof state.appFocused === 'boolean' ? state.appFocused : undefined);
+          } else {
+            handleOsWindowFocusChanged(typeof state === 'boolean' ? state : true);
+          }
         }).catch(() => {});
       }
     } catch (e) {}
