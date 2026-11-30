@@ -1102,6 +1102,11 @@ function getWindowState(win) {
 function getActiveView(win) {
   const state = getWindowState(win);
   if (!state || !state.activeTabId) return null;
+  // A remote placeholder (tab focused in another window) sets activeTabId but is
+  // deliberately NOT in this window's `tabs`. Its WebContentsView belongs to the
+  // owner window, so returning it here would let this window resize/park someone
+  // else's page (which made the real page disappear until it was refocused).
+  if (!state.tabs.has(state.activeTabId)) return null;
   const view = tabViews.get(state.activeTabId);
   if (!view || !view.webContents || view.webContents.isDestroyed()) return null;
   if (typeof view.webContents.isCrashed === 'function' && view.webContents.isCrashed()) return null;
