@@ -919,6 +919,48 @@ function removePinnedSite(target, event) {
   unpinPinnedSite(target);
 }
 
+// Moves a pinned shortcut into the regular tab list. A pin that was never
+// loaded has no tab to move, so it is recreated as a sleeping tab — the site
+// stays visible without being fetched instead of vanishing with the shortcut.
+function movePinnedSiteToTabs(pinnedSite, targetInfo = null) {
+  if (!pinnedSite || !pinnedSite.url) return null;
+
+  const openTab = pinnedSite.tabId ? tabs.find(tab => tab.id === pinnedSite.tabId) : null;
+  if (openTab) {
+    unpinPinnedSite(pinnedSite);
+    return openTab.id;
+  }
+
+  const newTabId = createTab(pinnedSite.url, false, null, true, true);
+  const newTab = tabs.find(tab => tab.id === newTabId);
+  if (newTab) {
+    newTab.title = pinnedSite.title || newTab.title;
+    newTab.favicon = pinnedSite.favicon || null;
+  }
+  unpinPinnedSite(pinnedSite);
+
+  if (newTab && targetInfo) {
+    let toIndex = -1;
+    if (targetInfo.targetTabId) {
+      toIndex = tabs.findIndex(tab => tab.id === targetInfo.targetTabId);
+      if (toIndex !== -1 && targetInfo.position === 'after') toIndex += 1;
+    }
+    const fromIndex = tabs.indexOf(newTab);
+    if (fromIndex !== -1) {
+      tabs.splice(fromIndex, 1);
+      if (toIndex !== -1) tabs.splice(toIndex, 0, newTab);
+      else tabs.push(newTab);
+    }
+  }
+
+  renderTabsAnimated();
+  return newTabId;
+}
+
+if (typeof window !== 'undefined') {
+  window.movePinnedSiteToTabs = movePinnedSiteToTabs;
+}
+
 function getEmojiOrFallbackForUrl(url, title) {
   return title ? title.charAt(0).toUpperCase() : '';
 }
@@ -1381,6 +1423,16 @@ function executeTabReorder(e) {
     }
   } else if (currentPinned) {
     const pinnedTabId = currentPinned.tabId;
+
+    // An unloaded pin has no tab to move. Recreate it as a sleeping tab so the
+    // move keeps the site visible in its unloaded form.
+    if (!pinnedTabId) {
+      movePinnedSiteToTabs(currentPinned, targetInfo);
+      clearDropIndicators();
+      endDrag();
+      renderPinnedSites();
+      return;
+    }
     
     // Determine if we need to adopt from another window FIRST before unpinning
     // to prevent the old window from closing it in response to the storage event
@@ -7672,7 +7724,8 @@ if (typeof module !== 'undefined' && module.exports) {
     stopToolbarCustomizing,
     openPinnedSite,
     addPinnedSite,
-    unpinPinnedSite
+    unpinPinnedSite,
+    movePinnedSiteToTabs
   };
 }
 

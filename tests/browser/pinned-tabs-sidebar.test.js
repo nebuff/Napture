@@ -3,7 +3,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { loadRendererFixture } = require('./helpers/renderer-fixture');
+const { loadRendererFixture, sendTabContextMenuAction } = require('./helpers/renderer-fixture');
 
 const BOOKMARKS_PATH = path.join(__dirname, '..', '..', 'napture', 'renderer', 'bookmarks.js');
 const USER_CHROME_PATH = path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'userChrome.css');
@@ -105,6 +105,56 @@ describe('Pinned tab persistence', () => {
     expect(reopened).toHaveLength(1);
     expect(reopened[0].id).not.toBe(firstId);
     expect(document.querySelectorAll('#tabs-container .tab')).toHaveLength(0);
+  });
+});
+
+describe('Moving unloaded pins to Tabs', () => {
+  const unloadedPin = () => ({ title: 'Pinned Site', url: PIN_URL, favicon: null, tabId: null });
+
+  it('recreates an unloaded pin as a visible sleeping tab when moved', () => {
+    seedPin();
+
+    renderer.movePinnedSiteToTabs(unloadedPin());
+
+    expect(document.querySelectorAll('.shortcut-btn')).toHaveLength(0);
+    const movedTabs = window.tabs.filter((tab) => tab.url === PIN_URL);
+    expect(movedTabs).toHaveLength(1);
+    expect(movedTabs[0].isSleeping).toBe(true);
+    expect(movedTabs[0].title).toBe('Pinned Site');
+
+    const tabEl = document.querySelector(`#tabs-container .tab[data-tab-id="${movedTabs[0].id}"]`);
+    expect(tabEl).not.toBeNull();
+    expect(tabEl.classList.contains('is-sleeping')).toBe(true);
+    expect(tabEl.querySelector('.tab-sleep-icon')).not.toBeNull();
+  });
+
+  it('keeps an unloaded pin visible when it is dragged into the tab list', () => {
+    seedPin();
+
+    document.getElementById('tabs-container').dispatchEvent(dropEvent({
+      source: 'pinned',
+      index: 0,
+      ...unloadedPin()
+    }));
+
+    expect(document.querySelectorAll('.shortcut-btn')).toHaveLength(0);
+    const movedTabs = window.tabs.filter((tab) => tab.url === PIN_URL);
+    expect(movedTabs).toHaveLength(1);
+    expect(movedTabs[0].isSleeping).toBe(true);
+    expect(document.querySelector(`#tabs-container .tab[data-tab-id="${movedTabs[0].id}"]`)).not.toBeNull();
+  });
+
+  it('keeps an unloaded pin visible when moved with the Tabs context action', () => {
+    seedPin();
+
+    sendTabContextMenuAction('move-to-tabs', {
+      target: { type: 'pinned', data: unloadedPin() }
+    });
+
+    expect(document.querySelectorAll('.shortcut-btn')).toHaveLength(0);
+    const movedTabs = window.tabs.filter((tab) => tab.url === PIN_URL);
+    expect(movedTabs).toHaveLength(1);
+    expect(movedTabs[0].isSleeping).toBe(true);
   });
 });
 

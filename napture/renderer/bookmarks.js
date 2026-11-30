@@ -1248,7 +1248,10 @@ function showMoveToSubmenu() {
     tabsBtn.innerHTML = '<span>Tabs</span>';
     tabsBtn.addEventListener('click', () => {
       if (target.type === 'pinned') {
-        if (typeof unpinPinnedSite === 'function') {
+        // Unloaded pins are recreated as sleeping tabs so the site stays visible.
+        if (typeof window !== 'undefined' && typeof window.movePinnedSiteToTabs === 'function') {
+          window.movePinnedSiteToTabs(target.data);
+        } else if (typeof unpinPinnedSite === 'function') {
           unpinPinnedSite(target.data);
         }
       } else if (target.type === 'bookmark-link') {
@@ -1620,7 +1623,12 @@ function handleContextAction(action, payload) {
     executeMoveTo(null, target);
   } else if (action === 'move-to-tabs') {
     if (target.type === 'pinned') {
-      if (typeof unpinPinnedSite === 'function') unpinPinnedSite(target.data);
+      // Unloaded pins are recreated as sleeping tabs so the site stays visible.
+      if (typeof window !== 'undefined' && typeof window.movePinnedSiteToTabs === 'function') {
+        window.movePinnedSiteToTabs(target.data);
+      } else if (typeof unpinPinnedSite === 'function') {
+        unpinPinnedSite(target.data);
+      }
     } else if (target.type === 'bookmark-link') {
       let hasOpenTab = false;
       if (target.data && target.data.tabId && window.tabs) {
