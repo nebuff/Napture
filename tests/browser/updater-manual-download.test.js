@@ -17,6 +17,13 @@ jest.mock('../../napture/db/history', () => ({
 
 const { sanitizeInstallerName } = require('../../napture/updater-core');
 
+// Mounting the full settings page is CPU-bound: it builds a large HTML string,
+// parses it with jsdom and evaluates every page script. That routinely takes
+// ~1s on an idle machine, so the default 5s per-test budget is too tight when
+// this file shares the CPU with the rest of the suites in a full Jest run.
+// Budget for the loaded case instead of letting worker contention flake it.
+jest.setTimeout(30000);
+
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
@@ -135,13 +142,22 @@ describe('settings Download button', () => {
     });
   }
 
-  function mountSettingsPage(api) {
+  // Parsing the settings document is the expensive half of mounting and the
+  // markup does not depend on the per-test API mock, so do it once.
+  let settingsPage;
+  beforeAll(() => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const parsed = new DOMParser().parseFromString(buildSettingsPage(), 'text/html');
-    const scripts = Array.from(parsed.querySelectorAll('script')).map((script) => script.textContent);
-    document.documentElement.innerHTML = parsed.documentElement.innerHTML;
+    settingsPage = {
+      html: parsed.documentElement.innerHTML,
+      scripts: Array.from(parsed.querySelectorAll('script')).map((script) => script.textContent)
+    };
+  });
+
+  function mountSettingsPage(api) {
+    document.documentElement.innerHTML = settingsPage.html;
     window.naptureAPI = api;
-    scripts.forEach((code) => window.eval(code));
+    settingsPage.scripts.forEach((code) => window.eval(code));
   }
 
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
