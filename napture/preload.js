@@ -324,6 +324,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return () => ipcRenderer.removeListener('tab-context-menu-action', subscription);
   },
   contextMenuAction: (index) => ipcRenderer.send('context-menu-action', index),
+  onContextMenuClosed: (callback) => {
+    const subscription = () => callback();
+    ipcRenderer.on('context-menu-closed', subscription);
+    return () => ipcRenderer.removeListener('context-menu-closed', subscription);
+  },
   onUpdateMenu: (callback) => {
     const subscription = (event, html, styles, x, y) => callback(html, styles, x, y);
     ipcRenderer.on('update-menu', subscription);

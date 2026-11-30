@@ -263,6 +263,12 @@ function setSidebarCollapsed(collapsed, options = {}) {
   if (next) {
     const mainMenu = document.getElementById('napture-main-menu');
     if (mainMenu) hidePanel(mainMenu);
+    if (naptureMenuOpen) {
+      naptureMenuOpen = false;
+      if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
+        window.naptureAPI.contextMenuAction(-1);
+      }
+    }
   }
   applySidebarWidthVariables();
   if (options.persist !== false) persistSidebarCollapsed(next);
@@ -3379,6 +3385,50 @@ const menuItemDownloads = document.getElementById('menu-item-downloads');
 const menuItemAbout = document.getElementById('menu-item-about');
 const menuItemSettings = document.getElementById('menu-item-settings');
 const menuItemShortcuts = document.getElementById('menu-item-shortcuts');
+let naptureMenuOpen = false;
+
+function getNaptureMenuIcon(id) {
+  const item = document.getElementById(id);
+  const icon = item && item.querySelector('svg');
+  return icon ? icon.outerHTML : '';
+}
+
+function buildNaptureMenuItems() {
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const currentContainerId = normalizeContainerId(activeTab && activeTab.containerId);
+  const choices = typeof window.getContainerChoices === 'function'
+    ? window.getContainerChoices()
+    : [{ id: DEFAULT_CONTAINER_ID, name: 'No Container', color: null }];
+
+  const containerSubmenu = (Array.isArray(choices) ? choices : []).map((container) => {
+    const id = normalizeContainerId(container.id);
+    const color = String(container.color || 'transparent').replace(/"/g, '&quot;');
+    return {
+      label: container.name || (id === DEFAULT_CONTAINER_ID ? 'No Container' : id),
+      icon: id === DEFAULT_CONTAINER_ID
+        ? '<span class="container-swatch is-none"></span>'
+        : `<span class="container-swatch" style="background:${color}"></span>`,
+      accelerator: id === currentContainerId ? 'Current' : '',
+      action: 'napture-menu-container-new-tab',
+      payload: { containerId: id }
+    };
+  });
+  containerSubmenu.push({ type: 'separator' });
+  containerSubmenu.push({ label: 'Manage Containers…', action: 'napture-menu-manage-containers' });
+
+  return [
+    { label: 'New Tab', icon: getNaptureMenuIcon('menu-item-new-tab'), action: 'napture-menu-new-tab' },
+    { label: 'New Container Tab', icon: getNaptureMenuIcon('menu-item-new-container-tab'), submenu: containerSubmenu },
+    { label: 'History', icon: getNaptureMenuIcon('menu-item-history'), action: 'napture-menu-history' },
+    { label: 'Downloads', icon: getNaptureMenuIcon('menu-item-downloads'), action: 'napture-menu-downloads' },
+    { type: 'separator' },
+    { label: 'Settings', icon: getNaptureMenuIcon('menu-item-settings'), action: 'napture-menu-settings' },
+    { label: 'Keyboard Shortcuts', icon: getNaptureMenuIcon('menu-item-shortcuts'), action: 'napture-menu-shortcuts' },
+    { type: 'separator' },
+    { label: 'About Napture', icon: getNaptureMenuIcon('menu-item-about'), action: 'napture-menu-about' }
+  ];
+}
+
 
 function closeNewContainerTabFlyout() {
   if (!newContainerFlyoutOpen) return;
@@ -3457,6 +3507,30 @@ function openNaptureMainMenu(options = {}) {
   if (!naptureMainMenu) return;
   if (sidebarCollapsed) setSidebarCollapsed(false);
 
+  if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+    if (options.toggle && naptureMenuOpen) {
+      naptureMenuOpen = false;
+      if (window.naptureAPI.contextMenuAction) window.naptureAPI.contextMenuAction(-1);
+      return;
+    }
+
+    naptureMenuOpen = false;
+    hidePanel(naptureMainMenu);
+    closeAllPopups(naptureMainMenu);
+    let x = Number.isFinite(options.x) ? options.x : null;
+    let y = Number.isFinite(options.y) ? options.y : null;
+    if (x === null || y === null) {
+      const anchor = (brandMenuBtn && brandMenuBtn.getBoundingClientRect)
+        ? brandMenuBtn.getBoundingClientRect()
+        : { left: 8, bottom: 44 };
+      x = x === null ? anchor.left : x;
+      y = y === null ? anchor.bottom : y;
+    }
+    window.naptureAPI.showTabContextMenu(buildNaptureMenuItems(), { x, y });
+    naptureMenuOpen = true;
+    return;
+  }
+
   closeAllPopups(naptureMainMenu);
   resetNaptureMainMenuPosition();
   showPanel(naptureMainMenu);
@@ -3512,6 +3586,16 @@ if (brandMenuBtn && naptureMainMenu) {
     // The menu is part of the chrome, so it is only visible inside the
     // expanded sidebar. Restore the rail before opening it.
     if (sidebarCollapsed) setSidebarCollapsed(false);
+
+    if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+      const rect = brandMenuBtn.getBoundingClientRect();
+      const keyboardOpen = e.detail === 0;
+      const x = !keyboardOpen && Number.isFinite(e.clientX) ? e.clientX : rect.left;
+      const y = !keyboardOpen && Number.isFinite(e.clientY) ? e.clientY : rect.bottom;
+      openNaptureMainMenu({ x, y, toggle: true });
+      return;
+    }
+
     const willOpen = naptureMainMenu.classList.contains('hidden') || naptureMainMenu.classList.contains('closing');
     if (willOpen) {
       openNaptureMainMenu();
@@ -3519,6 +3603,13 @@ if (brandMenuBtn && naptureMainMenu) {
       resetNaptureMainMenuPosition();
       hidePanel(naptureMainMenu);
     }
+  });
+
+  brandMenuBtn.addEventListener('contextmenu', (e) => {
+    if (isToolbarCustomizing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openNaptureMainMenu({ x: e.clientX, y: e.clientY });
   });
 
   menuItemNewContainerTab.addEventListener('pointerenter', () => {
@@ -3568,6 +3659,24 @@ if (brandMenuBtn && naptureMainMenu) {
       openNaptureMainMenu({ x: e.clientX, y: e.clientY });
     }, true);
   }
+
+  if (window.naptureAPI && window.naptureAPI.onContextMenuClosed) {
+    window.naptureAPI.onContextMenuClosed(() => {
+      naptureMenuOpen = false;
+    });
+  }
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!naptureMenuOpen) return;
+    // A right-click is about to show its own context menu; leave this one in
+    // place so the new menu can replace it without a close/open race.
+    if (e.button === 2) return;
+    if (brandMenuBtn && brandMenuBtn.contains(e.target)) return;
+    naptureMenuOpen = false;
+    if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
+      window.naptureAPI.contextMenuAction(-1);
+    }
+  }, true);
 
   document.addEventListener('click', (e) => {
     if (!naptureMainMenu.classList.contains('hidden')) {
@@ -3884,6 +3993,12 @@ function closeAllPopups(exceptPanel = null) {
 
   if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
     window.naptureAPI.hideOmnibarPopup();
+  }
+  if (naptureMenuOpen) {
+    naptureMenuOpen = false;
+    if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
+      window.naptureAPI.contextMenuAction(-1);
+    }
   }
   containerPickerOverlayActive = false;
   newContainerFlyoutOpen = false;
@@ -6839,6 +6954,23 @@ document.addEventListener('click', (e) => {
 // Context menu action dispatch receiver
 if (window.naptureAPI && window.naptureAPI.onTabContextMenuAction) {
   window.naptureAPI.onTabContextMenuAction((action, payload) => {
+    if (typeof action === 'string' && action.indexOf('napture-menu-') === 0) {
+      naptureMenuOpen = false;
+      if (action === 'napture-menu-container-new-tab') {
+        applyContainerChoice(payload && payload.containerId, {
+          mode: 'new',
+          url: 'napture://welcome',
+          switchTo: true,
+          closeTabId: null,
+          siteUrl: ''
+        });
+      } else if (action === 'napture-menu-manage-containers') {
+        openContainerSettings();
+      } else {
+        executeMenuAction(action.slice('napture-menu-'.length));
+      }
+      return;
+    }
     if (action === 'edit-custom-site') {
       if (payload && payload.itemId) {
         const itemToEdit = activeToolbarLayout.find(i => i.id === payload.itemId);

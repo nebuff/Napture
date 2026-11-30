@@ -104,6 +104,11 @@ function hideContextMenu(win) {
       }
       if (wasVisible && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) {
         state.contextMenuView.webContents.executeJavaScript("if (window.hideContent) window.hideContent();").catch(() => {});
+        try {
+          if (!win.isDestroyed && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+            win.webContents.send('context-menu-closed');
+          }
+        } catch (e) {}
       }
     } catch (e) {
       console.error('[ContextMenu] hideContextMenu error:', e);
@@ -573,6 +578,16 @@ function ensureContextMenuOverlay(win, state) {
       left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
       z-index: 1;
     }
+    .nb-menu__icon .container-swatch {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: var(--nb-radius-full);
+    }
+    .nb-menu__icon .container-swatch.is-none {
+      background: transparent;
+      border: 1px dashed var(--nb-border-strong);
+    }
     /* Near the right edge the parent stays under the pointer and the nested
        panel opens to its left. */
     body[data-submenu-side="left"] .nb-menu {
@@ -767,6 +782,9 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
         if (!label) label = 'Item';
         const isDisabled = item.enabled === false;
         const children = Array.isArray(item.submenu) ? item.submenu.filter(Boolean) : [];
+        const iconHtml = typeof item.icon === 'string' && item.icon
+          ? `<span class="nb-menu__icon" aria-hidden="true">${item.icon}</span>`
+          : '';
 
         if (children.length > 0) {
           const submenuIndex = submenus.length;
@@ -774,6 +792,7 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
           submenus.push({ html: submenu.html, height: submenu.height });
           html += `
             <button type="button" class="nb-menu__item has-submenu${isDisabled ? ' is-disabled' : ''}" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-submenu="${submenuIndex}"${isDisabled ? ' aria-disabled="true"' : ''}>
+              ${iconHtml}
               <span class="nb-menu__label">${escapeHtml(label)}</span>
               <span class="nb-menu__chevron" aria-hidden="true"></span>
             </button>
@@ -789,6 +808,7 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
 
         html += `
           <button type="button" class="nb-menu__item${isDisabled ? ' is-disabled' : ''}" role="menuitem"${isDisabled ? ' aria-disabled="true"' : ''} onclick="if(!this.classList.contains('is-disabled')) { triggerAction(${actionIndex}); }">
+            ${iconHtml}
             <span class="nb-menu__label">${escapeHtml(label)}</span>
             ${accelHtml}
           </button>
@@ -908,7 +928,9 @@ ipcMain.on('show-tab-context-menu', (event, items, coords) => {
       if (item.type === 'separator') return { type: 'separator' };
       const entry = {
         label: item.label,
-        enabled: item.enabled !== false
+        enabled: item.enabled !== false,
+        icon: typeof item.icon === 'string' ? item.icon : null,
+        accelerator: item.accelerator || null
       };
       if (Array.isArray(item.submenu) && item.submenu.length > 0) {
         entry.submenu = buildTemplate(item.submenu);
