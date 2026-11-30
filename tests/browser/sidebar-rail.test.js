@@ -19,6 +19,7 @@ let sidebar;
 let cssContent;
 let htmlContent;
 let saveSetting;
+let renderer;
 
 function pressResizerKey(key) {
   resizer.dispatchEvent(new window.KeyboardEvent('keydown', {
@@ -63,7 +64,7 @@ function sidebarWidthVariable() {
 
 beforeAll(async () => {
   jest.useFakeTimers();
-  loadRendererFixture();
+  renderer = loadRendererFixture();
   await Promise.resolve();
   await Promise.resolve();
 
@@ -84,6 +85,10 @@ beforeEach(() => {
   document.body.classList.remove('is-resizing-sidebar', 'sidebar-resize-settled');
   resizer.classList.remove('is-keyboard-resizing');
   mainMenu.classList.add('hidden');
+  mainMenu.classList.remove('is-context-menu');
+  mainMenu.style.left = '';
+  mainMenu.style.top = '';
+  delete window.naptureAPI.toggleOmnibarPopup;
   saveSetting = jest.fn();
   window.naptureAPI.saveSetting = saveSetting;
   setRendererSetting('sidebarWidth', 240);
@@ -250,6 +255,83 @@ describe('Rail logo click', () => {
     expect(cssContent).not.toContain('.brand-badge.collapsed:hover .brand-text-group');
     expect(cssContent).toContain('body.sidebar-collapsed .brand-badge .brand-text-group');
     expect(cssContent).toContain('body.sidebar-collapsed .brand-menu-btn');
+  });
+});
+
+describe('Sidebar context menu', () => {
+  it('opens the Napture menu on an empty-sidebar right-click', () => {
+    const event = new window.MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: 120,
+      clientY: 240
+    });
+
+    sidebar.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(mainMenu.classList.contains('hidden')).toBe(false);
+    expect(mainMenu.classList.contains('is-context-menu')).toBe(true);
+    expect(mainMenu.style.left).toBe('16px');
+    expect(mainMenu.style.top).toBe('240px');
+  });
+
+  it('leaves right-clicks on tabs to the tab menu', () => {
+    const tab = document.createElement('div');
+    tab.className = 'tab';
+    sidebar.appendChild(tab);
+
+    tab.dispatchEvent(new window.MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: 40,
+      clientY: 180
+    }));
+
+    expect(mainMenu.classList.contains('hidden')).toBe(true);
+    tab.remove();
+  });
+
+  it('opens New Container Tab as a flyout on hover', () => {
+    const containers = [
+      { id: 'work', name: 'Work', color: '#e0af68' },
+      { id: 'personal', name: 'Personal', color: '#7aa2f7' }
+    ];
+    renderer.applyContainerState({ containers, sites: {} });
+    const toggleOmnibarPopup = jest.fn();
+    window.naptureAPI.toggleOmnibarPopup = toggleOmnibarPopup;
+
+    brandBtn.click();
+    const toggle = document.getElementById('menu-item-new-container-tab');
+    toggle.getBoundingClientRect = () => ({
+      top: 92,
+      bottom: 124,
+      left: 8,
+      right: 224,
+      width: 216,
+      height: 32
+    });
+
+    toggle.dispatchEvent(new window.MouseEvent('pointerenter'));
+    expect(toggleOmnibarPopup).toHaveBeenCalledTimes(1);
+
+    // Clicking the hovered row must not toggle the flyout shut.
+    toggle.click();
+    expect(toggleOmnibarPopup).toHaveBeenCalledTimes(1);
+
+    expect(mainMenu.classList.contains('hidden')).toBe(false);
+    expect(toggleOmnibarPopup).toHaveBeenCalledWith({
+      type: 'containers',
+      rect: { top: 92, bottom: 124, left: 8, right: 224 },
+      data: {
+        mode: 'new',
+        currentId: expect.any(String),
+        assignedId: null,
+        containers
+      }
+    });
   });
 });
 

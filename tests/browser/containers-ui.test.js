@@ -29,6 +29,7 @@ beforeEach(() => {
   window.naptureAPI.closeTab = jest.fn();
   window.naptureAPI.openSettingsWindow = jest.fn();
   window.naptureAPI.setContainerOverlayOpen = jest.fn();
+  delete window.naptureAPI.toggleOmnibarPopup;
   window.naptureAPI.setContainerSite = jest.fn(() => Promise.resolve({
     containers: CONTAINERS,
     sites: { 'example.com': 'work' }
@@ -137,6 +138,27 @@ describe('container tabs in the renderer', () => {
     expect(window.naptureAPI.setContainerOverlayOpen).not.toHaveBeenCalled();
 
     items[items.length - 1].click();
-    expect(window.naptureAPI.openSettingsWindow).toHaveBeenCalledWith({ section: 'containers' });
+    expect(window.naptureAPI.openSettingsWindow).not.toHaveBeenCalled();
+    expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
+      expect.any(String),
+      'napture://settings/#containers'
+    );
+  });
+
+  it('anchors the picker to the container badge in the overlay when available', () => {
+    window.naptureAPI.toggleOmnibarPopup = jest.fn();
+    renderer.createTab('https://anchored.example/', true, null, false, false, 'work');
+
+    document.getElementById('container-badge').click();
+
+    expect(window.naptureAPI.toggleOmnibarPopup).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'containers',
+      rect: expect.objectContaining({ top: expect.any(Number), right: expect.any(Number) }),
+      data: expect.objectContaining({
+        currentId: 'work',
+        containers: CONTAINERS.map(({ id, name, color }) => ({ id, name, color }))
+      })
+    }));
+    expect(document.getElementById('container-picker').classList.contains('hidden')).toBe(true);
   });
 });

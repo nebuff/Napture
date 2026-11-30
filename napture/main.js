@@ -235,9 +235,9 @@ function ensureOmnibarPopupOverlay(win, state) {
     .then(() => {
       state.isOmnibarPopupViewLoaded = true;
       if (state.pendingOmnibarPopup) {
-        const { type, rect, isLight, paletteTokens } = state.pendingOmnibarPopup;
+        const { type, rect, isLight, paletteTokens, popupData } = state.pendingOmnibarPopup;
         state.pendingOmnibarPopup = null;
-        showOmnibarPopup(win, type, rect, isLight, paletteTokens);
+        showOmnibarPopup(win, type, rect, isLight, paletteTokens, popupData);
       }
     })
     .catch((err) => {
@@ -247,7 +247,7 @@ function ensureOmnibarPopupOverlay(win, state) {
   return state.omnibarPopupView;
 }
 
-function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null) {
+function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupData = null) {
   if (!win || win.isDestroyed()) return;
   const state = getWindowState(win);
   if (!state) return;
@@ -263,7 +263,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null) {
   if (!omnibarPopupView || !omnibarPopupView.webContents || omnibarPopupView.webContents.isDestroyed()) return;
 
   if (!state.isOmnibarPopupViewLoaded) {
-    state.pendingOmnibarPopup = { type, rect, isLight, paletteTokens };
+    state.pendingOmnibarPopup = { type, rect, isLight, paletteTokens, popupData };
     return;
   }
 
@@ -391,9 +391,46 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null) {
       </button>
     `;
     menuItemCount += 2;
+  } else if (type === 'containers') {
+    const containers = popupData && Array.isArray(popupData.containers) ? popupData.containers : [];
+    const currentId = popupData && popupData.currentId ? String(popupData.currentId) : 'none';
+    const assignedId = popupData && popupData.assignedId ? String(popupData.assignedId) : null;
+    const isAssign = !!(popupData && popupData.mode === 'assign');
+
+    const containerChoice = (id, name, color) => {
+      const payload = encodeURIComponent(JSON.stringify({ containerId: id }));
+      const hint = isAssign
+        ? (assignedId === id ? 'Assigned' : '')
+        : (currentId === id ? 'Current' : '');
+      const swatch = id === 'none'
+        ? '<span class="container-swatch is-none"></span>'
+        : `<span class="container-swatch" style="background:${escapeHtml(color || 'transparent')}"></span>`;
+      htmlItems += `
+        <button class="nb-menu__item" role="menuitem" data-action="container-pick" data-payload="${payload}">
+          <span class="nb-menu__icon">${swatch}</span>
+          <span class="nb-menu__label">${escapeHtml(name)}</span>
+          ${hint ? `<span class="nb-menu__meta">${hint}</span>` : ''}
+        </button>
+      `;
+      menuItemCount++;
+    };
+
+    containerChoice('none', 'No Container', null);
+    containers.forEach((container) => {
+      containerChoice(String(container.id), container.name || container.id, container.color);
+    });
+
+    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
+    menuDividerCount++;
+    htmlItems += `
+      <button class="nb-menu__item" role="menuitem" data-action="container-manage">
+        <span class="nb-menu__label">Manage Containers…</span>
+      </button>
+    `;
+    menuItemCount++;
   }
 
-  const menuWidth = 300;
+  const menuWidth = type === 'containers' ? 260 : 300;
   const menuHeight = menuOuterHeight(menuItemCount, menuDividerCount);
 
   let x = winContentBounds.width - menuWidth - 10;
@@ -405,8 +442,10 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null) {
       x = Math.round(rect.right + 6);
       y = Math.round(rect.top);
     } else if (typeof rect.right === 'number') {
-      // Toolbar button: right-align popup with button
-      x = Math.round(rect.right - menuWidth);
+      // Toolbar button. The container chooser opens from the badge toward the
+      // right so it reads as attached to the badge; other toolbar popups keep
+      // their right-aligned placement.
+      x = type === 'containers' ? Math.round(rect.left) : Math.round(rect.right - menuWidth);
       y = Math.round(rect.bottom + 4);
     }
   }
@@ -7514,7 +7553,7 @@ ipcMain.handle('show-downloaded-file-in-folder', (event, itemData) => {
   return true;
 });
 
-ipcMain.on('toggle-omnibar-popup', (event, { type, rect }) => {
+ipcMain.on('toggle-omnibar-popup', (event, { type, rect, data } = {}) => {
   const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
   if (!win || win.isDestroyed()) return;
   const state = getWindowState(win);
@@ -7528,7 +7567,7 @@ ipcMain.on('toggle-omnibar-popup', (event, { type, rect }) => {
   const themeColor = resolveStoredThemeColor(state.activeTabId);
   const pagePalette = sitePalette.buildSitePalette(themeColor);
   const isLight = pagePalette ? pagePalette.isLight : !nativeTheme.shouldUseDarkColors;
-  showOmnibarPopup(win, type, rect, isLight, pagePalette ? pagePalette.tokens : null);
+  showOmnibarPopup(win, type, rect, isLight, pagePalette ? pagePalette.tokens : null, data || null);
 });
 
 ipcMain.on('hide-omnibar-popup', (event) => {

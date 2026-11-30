@@ -140,6 +140,8 @@ const DEFAULT_CONTAINER_ID = 'none';
 let containerList = [];
 let containerSites = {};
 let containerPicker = null;
+let containerPickerOverlayActive = false;
+let newContainerFlyoutOpen = false;
 let containerPickerState = { anchor: null, url: 'napture://welcome', switchTo: true, closeTabId: null, mode: 'new', siteUrl: '' };
 
 function normalizeContainerId(value) {
@@ -1947,6 +1949,13 @@ function renderContainerPicker() {
 }
 
 function openContainerSettings() {
+  // Settings is an internal page in Napture, not a separate application
+  // window. Open it as a normal tab and deep-link to the containers section.
+  if (typeof createTab === 'function') {
+    // Settings is global, so open it outside the active container.
+    createTab('napture://settings/#containers', true, null, false, false, DEFAULT_CONTAINER_ID);
+    return;
+  }
   if (window.naptureAPI && typeof window.naptureAPI.openSettingsWindow === 'function') {
     window.naptureAPI.openSettingsWindow({ section: 'containers' });
   }
@@ -1955,6 +1964,8 @@ function openContainerSettings() {
 function openContainerPicker(options = {}) {
   containerPicker = containerPicker || document.getElementById('container-picker');
   if (!containerPicker) return;
+  if (newContainerFlyoutOpen) closeNewContainerTabFlyout();
+  newContainerFlyoutOpen = false;
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   containerPickerState = {
     anchor: options.anchor || null,
@@ -1965,16 +1976,57 @@ function openContainerPicker(options = {}) {
     siteUrl: options.siteUrl || (activeTab ? activeTab.url : '')
   };
   if (sidebarCollapsed && typeof setSidebarCollapsed === 'function') setSidebarCollapsed(false);
-  if (typeof closeAllPopups === 'function') closeAllPopups();
+
+  const anchor = options.anchor || options.point || null;
+  const rect = anchor && typeof anchor.getBoundingClientRect === 'function'
+    ? anchor.getBoundingClientRect()
+    : null;
+  const useOverlay = !!(rect && window.naptureAPI && typeof window.naptureAPI.toggleOmnibarPopup === 'function');
+  // closeAllPopups also dismisses the native overlay. Skip it when the picker is
+  // already in overlay mode so clicking the badge again toggles the menu shut.
+  if (!containerPickerOverlayActive && typeof closeAllPopups === 'function') closeAllPopups();
+
+  if (useOverlay) {
+    // The native page view covers the chrome renderer below the toolbar, so a
+    // DOM menu opened next to the badge would be hidden. Render this picker in
+    // the popup overlay, which sits above the page and can anchor to the badge.
+    containerPickerOverlayActive = true;
+    containerPicker.classList.add('hidden');
+    window.naptureAPI.toggleOmnibarPopup({
+      type: 'containers',
+      rect: {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right
+      },
+      data: {
+        mode: containerPickerState.mode,
+        currentId: normalizeContainerId(activeTab && activeTab.containerId),
+        assignedId: containerPickerState.mode === 'assign'
+          ? getAssignedContainerId(containerPickerState.siteUrl || '')
+          : null,
+        containers: containerList.map((container) => ({
+          id: container.id,
+          name: container.name,
+          color: container.color
+        }))
+      }
+    });
+    return;
+  }
+
+  if (containerPickerOverlayActive) {
+    containerPickerOverlayActive = false;
+    if (typeof closeAllPopups === 'function') closeAllPopups();
+  }
   containerPicker.classList.remove('hidden');
   renderContainerPicker();
-  positionContainerPicker(options.anchor || options.point || null);
+  positionContainerPicker(anchor);
 }
 
-function chooseContainerFromPicker(containerId) {
-  const state = { ...containerPickerState };
+function applyContainerChoice(containerId, state) {
   const id = normalizeContainerId(containerId);
-  closeContainerPicker();
 
   if (state.mode === 'assign') {
     if (!window.naptureAPI || !window.naptureAPI.setContainerSite) return;
@@ -1991,6 +2043,12 @@ function chooseContainerFromPicker(containerId) {
   }
 
   createTab(state.url || 'napture://welcome', state.switchTo, null, true, false, id);
+}
+
+function chooseContainerFromPicker(containerId) {
+  const state = { ...containerPickerState };
+  closeContainerPicker();
+  applyContainerChoice(containerId, state);
 }
 
 
@@ -2023,6 +2081,14 @@ if (containerBadgeEl) {
   });
 }
 document.addEventListener('pointerdown', (e) => {
+  if (containerPickerOverlayActive) {
+    const anchor = containerPickerState.anchor;
+    if (anchor && anchor.contains && anchor.contains(e.target)) return;
+    containerPickerOverlayActive = false;
+    newContainerFlyoutOpen = false;
+    if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) window.naptureAPI.hideOmnibarPopup();
+    return;
+  }
   if (!containerPicker || containerPicker.classList.contains('hidden')) return;
   if (containerPicker.contains(e.target) || (containerPickerState.anchor && containerPickerState.anchor.contains && containerPickerState.anchor.contains(e.target))) return;
   closeContainerPicker();
@@ -3314,6 +3380,101 @@ const menuItemAbout = document.getElementById('menu-item-about');
 const menuItemSettings = document.getElementById('menu-item-settings');
 const menuItemShortcuts = document.getElementById('menu-item-shortcuts');
 
+function closeNewContainerTabFlyout() {
+  if (!newContainerFlyoutOpen) return;
+  newContainerFlyoutOpen = false;
+  containerPickerOverlayActive = false;
+  if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
+    window.naptureAPI.hideOmnibarPopup();
+  }
+}
+
+function openNewContainerTabFlyout() {
+  if (!menuItemNewContainerTab) return;
+
+  const rect = menuItemNewContainerTab.getBoundingClientRect();
+  const canUseOverlay = !!(window.naptureAPI && typeof window.naptureAPI.toggleOmnibarPopup === 'function');
+  if (!canUseOverlay || !rect) {
+    // Plain-browser fallback: the DOM picker is still available without the
+    // native overlay, even though the page view can cover it.
+    openContainerPicker({
+      mode: 'new',
+      url: 'napture://welcome',
+      switchTo: true,
+      anchor: menuItemNewContainerTab
+    });
+    return;
+  }
+
+  // Hovering the row repeatedly, or moving back onto it, must not toggle the
+  // flyout shut. Another row or a menu dismissal closes it explicitly.
+  if (newContainerFlyoutOpen) return;
+
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  containerPickerState = {
+    anchor: menuItemNewContainerTab,
+    url: 'napture://welcome',
+    switchTo: true,
+    closeTabId: null,
+    mode: 'new',
+    siteUrl: ''
+  };
+  containerPickerOverlayActive = true;
+  if (containerPicker) containerPicker.classList.add('hidden');
+  // Keep the Napture menu open; the overlay is the container submenu and sits
+  // beside it, above the native page view.
+  window.naptureAPI.toggleOmnibarPopup({
+    type: 'containers',
+    rect: {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right
+    },
+    data: {
+      mode: 'new',
+      currentId: normalizeContainerId(activeTab && activeTab.containerId),
+      assignedId: null,
+      containers: containerList.map((container) => ({
+        id: container.id,
+        name: container.name,
+        color: container.color
+      }))
+    }
+  });
+  newContainerFlyoutOpen = true;
+}
+
+function resetNaptureMainMenuPosition() {
+  if (!naptureMainMenu) return;
+  naptureMainMenu.classList.remove('is-context-menu');
+  naptureMainMenu.style.left = '';
+  naptureMainMenu.style.top = '';
+  naptureMainMenu.style.maxHeight = '';
+}
+
+function openNaptureMainMenu(options = {}) {
+  if (!naptureMainMenu) return;
+  if (sidebarCollapsed) setSidebarCollapsed(false);
+
+  closeAllPopups(naptureMainMenu);
+  resetNaptureMainMenuPosition();
+  showPanel(naptureMainMenu);
+
+  if (Number.isFinite(options.x) && Number.isFinite(options.y)) {
+    naptureMainMenu.classList.add('is-context-menu');
+    const sidebarWidth = Math.max(getChromeSidebarWidth(), currentSidebarWidth);
+    const menuWidth = naptureMainMenu.offsetWidth || 216;
+    const menuHeight = naptureMainMenu.offsetHeight || 320;
+    const maxLeft = Math.max(8, sidebarWidth - menuWidth - 8);
+    const left = Math.max(8, Math.min(options.x, maxLeft));
+    const top = Math.max(8, Math.min(options.y, window.innerHeight - menuHeight - 8));
+    naptureMainMenu.style.left = `${left}px`;
+    naptureMainMenu.style.top = `${top}px`;
+    naptureMainMenu.style.maxHeight = `${Math.max(120, window.innerHeight - top - 8)}px`;
+  }
+}
+
 function executeMenuAction(actionName) {
   if (naptureMainMenu) {
     hidePanel(naptureMainMenu);
@@ -3352,28 +3513,61 @@ if (brandMenuBtn && naptureMainMenu) {
     // expanded sidebar. Restore the rail before opening it.
     if (sidebarCollapsed) setSidebarCollapsed(false);
     const willOpen = naptureMainMenu.classList.contains('hidden') || naptureMainMenu.classList.contains('closing');
-    closeAllPopups(naptureMainMenu);
     if (willOpen) {
-      showPanel(naptureMainMenu);
+      openNaptureMainMenu();
     } else {
+      resetNaptureMainMenuPosition();
       hidePanel(naptureMainMenu);
     }
+  });
+
+  menuItemNewContainerTab.addEventListener('pointerenter', () => {
+    openNewContainerTabFlyout();
   });
 
   naptureMainMenu.addEventListener('click', (e) => {
     e.stopPropagation();
     const btn = e.target.closest ? e.target.closest('.menu-item') : null;
-    if (!btn) return;
+    if (!btn) {
+      closeNewContainerTabFlyout();
+      return;
+    }
     e.preventDefault();
     const id = btn.id;
+    if (id === 'menu-item-new-container-tab') {
+      openNewContainerTabFlyout();
+      return;
+    }
     if (id === 'menu-item-new-tab') executeMenuAction('new-tab');
-    else if (id === 'menu-item-new-container-tab') executeMenuAction('new-container-tab');
     else if (id === 'menu-item-history') executeMenuAction('history');
     else if (id === 'menu-item-downloads') executeMenuAction('downloads');
     else if (id === 'menu-item-about') executeMenuAction('about');
     else if (id === 'menu-item-settings') executeMenuAction('settings');
     else if (id === 'menu-item-shortcuts') executeMenuAction('shortcuts');
   });
+
+  // The container flyout behaves like a contextual submenu: moving to another
+  // row dismisses it, while moving into the native overlay keeps it open.
+  naptureMainMenu.addEventListener('pointerover', (e) => {
+    if (!newContainerFlyoutOpen) return;
+    const btn = e.target.closest ? e.target.closest('.menu-item') : null;
+    if (!btn || btn.id === 'menu-item-new-container-tab') return;
+    closeNewContainerTabFlyout();
+  });
+
+  // The empty sidebar uses the Napture menu as its context menu. Rows with
+  // their own menus (tabs, bookmarks, pinned sites, controls) keep those.
+  const sidebarContextEl = document.getElementById('sidebar');
+  if (sidebarContextEl) {
+    sidebarContextEl.addEventListener('contextmenu', (e) => {
+      if (isToolbarCustomizing) return;
+      if (!e.target || typeof e.target.closest !== 'function') return;
+      if (e.target.closest('.tab, .bookmark-item, .shortcut-btn, .sidebar-resizer, button, input, textarea, select, .history-panel, .downloads-panel, .activity-card')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openNaptureMainMenu({ x: e.clientX, y: e.clientY });
+    }, true);
+  }
 
   document.addEventListener('click', (e) => {
     if (!naptureMainMenu.classList.contains('hidden')) {
@@ -3651,6 +3845,9 @@ function hidePanel(panel) {
   panel.style.opacity = '';
   panel.style.pointerEvents = '';
   panel.style.maxHeight = '';
+  if (panel.id === 'napture-main-menu') {
+    closeNewContainerTabFlyout();
+  }
   if (typeof updateActivityCardsVisibility === 'function') {
     updateActivityCardsVisibility();
   }
@@ -3688,6 +3885,8 @@ function closeAllPopups(exceptPanel = null) {
   if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
     window.naptureAPI.hideOmnibarPopup();
   }
+  containerPickerOverlayActive = false;
+  newContainerFlyoutOpen = false;
 
   if (exceptPanel !== 'address-suggestions' && typeof hideAddressSuggestions === 'function') {
     hideAddressSuggestions();
@@ -7227,7 +7426,20 @@ document.addEventListener('click', (e) => {
 // Handle actions dispatched from the native omnibar overlay popup
 if (window.naptureAPI && window.naptureAPI.onOmnibarPopupAction) {
   window.naptureAPI.onOmnibarPopupAction(({ action, data }) => {
-    if (action === 'open-url' && data && data.url) {
+    if (action === 'container-pick' && data && data.containerId) {
+      const state = { ...containerPickerState };
+      containerPickerOverlayActive = false;
+      newContainerFlyoutOpen = false;
+      containerPickerState = { anchor: null, url: 'napture://welcome', switchTo: true, closeTabId: null, mode: 'new', siteUrl: '' };
+      hidePanel(naptureMainMenu);
+      applyContainerChoice(data.containerId, state);
+    } else if (action === 'container-manage') {
+      containerPickerOverlayActive = false;
+      newContainerFlyoutOpen = false;
+      containerPickerState = { anchor: null, url: 'napture://welcome', switchTo: true, closeTabId: null, mode: 'new', siteUrl: '' };
+      hidePanel(naptureMainMenu);
+      openContainerSettings();
+    } else if (action === 'open-url' && data && data.url) {
       if (data.url.startsWith('napture://') && typeof openInternalPage === 'function') {
         const pageName = data.url.replace('napture://', '');
         const title = pageName.charAt(0).toUpperCase() + pageName.slice(1);

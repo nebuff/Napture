@@ -272,6 +272,21 @@ body {
   display: flex;
 }
 
+#napture-main-menu {
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+/* Right-clicking the sidebar reuses this menu at the pointer. Keep it inside
+   the sidebar column so the native page view cannot cover it. */
+#napture-main-menu.is-context-menu {
+  position: fixed;
+  top: auto;
+  left: auto;
+  max-height: calc(100vh - 16px);
+  z-index: 100001;
+}
+
 .brand-logo {
   width: 22px;
   height: 22px;
