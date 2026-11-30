@@ -724,7 +724,7 @@ if (window.naptureAPI && window.naptureAPI.onAdoptTab) {
       const idx = tabs.findIndex(t => t.id === regularTabs[0].id);
       if (idx !== -1) tabs.splice(idx, 1);
     }
-    tabs.push({ id: data.tabId, url: data.url, title: data.title, favicon: data.favicon || null, isLoading: false, themeColor: null });
+    tabs.push({ id: data.tabId, url: data.url, title: data.title, favicon: data.favicon || null, isLoading: false, themeColor: data.themeColor || null });
     renderTabsAnimated();
     switchTab(data.tabId);
   });
@@ -7103,7 +7103,7 @@ if (typeof module !== 'undefined' && module.exports) {
           try {
             const exists = (window.tabs || []).some(x => x && x.id === sourceId);
             if (!exists) {
-              (window.tabs || []).push({ id: sourceId, url: (tab && tab.url) || '', title: (tab && tab.title) || 'Tab', favicon: (tab && tab.favicon) || null, isLoading: false, themeColor: null });
+              (window.tabs || []).push({ id: sourceId, url: (tab && tab.url) || '', title: (tab && tab.title) || 'Tab', favicon: (tab && tab.favicon) || null, isLoading: false, themeColor: (tab && tab.themeColor) || null });
             }
           } catch (e) {}
           if (typeof switchTab === 'function') switchTab(sourceId);

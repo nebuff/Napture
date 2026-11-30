@@ -1298,6 +1298,7 @@ function injectRoundingElements(webContents) {
 
 const tabViews = new Map(); // tabId -> WebContentsView
 const tabFavicons = new Map(); // tabId -> last favicon URL seen (for cross-window UI)
+const tabThemeColors = new Map(); // tabId -> last resolved dynamic-background colour (null = none)
 
 function initSuggestionsView(win, state) {
   if (state.suggestionsView) return;
@@ -2066,6 +2067,9 @@ function setupTabView(view, tabId, win) {
       })()
     `).catch(() => {});
   };
+  // Re-parented views keep their mask helper so another window can re-apply
+  // this tab's tone without re-running the page-side extraction.
+  view._naptureSetMaskColor = setWebContentsMaskColor;
 
   // Handle navigation failures gracefully with dedicated internal error page
   const handleNavFailure = (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
@@ -2113,6 +2117,7 @@ function setupTabView(view, tabId, win) {
 
       if (isInternal) {
         setWebContentsMaskColor('transparent');
+        tabThemeColors.set(tabId, null);
         if (activeWin && !activeWin.isDestroyed()) {
           activeWin.webContents.send('theme-color-updated', { tabId, color: null });
         }
@@ -2120,6 +2125,7 @@ function setupTabView(view, tabId, win) {
         const cachedColor = themeColorCache.get(url);
         if (cachedColor) {
           setWebContentsMaskColor(cachedColor);
+          tabThemeColors.set(tabId, cachedColor === 'transparent' ? null : cachedColor);
           if (activeWin && !activeWin.isDestroyed()) {
             activeWin.webContents.send('theme-color-updated', { tabId, color: cachedColor === 'transparent' ? null : cachedColor });
           }
@@ -2318,11 +2324,11 @@ function setupTabView(view, tabId, win) {
       }
       const themeColor = isBlended ? result.color : 'transparent';
       setWebContentsMaskColor(themeColor);
+      // Remember per tab so the tone survives moving the tab to another window.
+      tabThemeColors.set(tabId, isBlended ? (result.color || null) : null);
 
-      if (isBlended && activeWin && !activeWin.isDestroyed()) {
-        activeWin.webContents.send('theme-color-updated', { tabId, color: result.color });
-      } else if (activeWin && !activeWin.isDestroyed()) {
-        activeWin.webContents.send('theme-color-updated', { tabId, color: null });
+      if (activeWin && !activeWin.isDestroyed()) {
+        activeWin.webContents.send('theme-color-updated', { tabId, color: isBlended ? (result.color || null) : null });
       }
     }).catch(() => {
       const activeWin = getTargetWin();
@@ -2340,6 +2346,9 @@ function setupTabView(view, tabId, win) {
       }
     });
   };
+  // Exposed so a window that adopts this tab can resolve its tone on demand
+  // (a background tab never ran this while it was hidden).
+  view._naptureExtractThemeColor = extractThemeColor;
 
   webContents.on('dom-ready', () => {
     injectRoundingCSS();
@@ -3547,6 +3556,11 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
       });
     }
   }
+  // Re-apply this tab's own dynamic-background tone. Without this, switching to
+  // a tab that was moved here (or adding one) left the previous tab's tint in
+  // place until the page happened to navigate again.
+  applyStoredThemeColorToWindow(win, tabId);
+
   // Tab visibility changed: re-evaluate the global video-popup suppression
   // (popup shows only when NO window is displaying the playing tab).
   try { if (cachedMediaInfo) broadcastMediaState({ tabId: cachedMediaInfo.tabId, state: cachedMediaInfo.playing ? 'playing' : 'paused', mediaInfo: cachedMediaInfo }); } catch (e) {}
@@ -3998,6 +4012,45 @@ ipcMain.handle('get-tab-preview', async (event, { tabId }) => {
   } catch (e) { return null; }
 });
 
+// Reads the tone a tab is already known to have. Returns undefined when the
+// page has not reported one yet (the load-time extractor will fill it in).
+function resolveStoredThemeColor(tabId) {
+  if (tabThemeColors.has(tabId)) return tabThemeColors.get(tabId);
+  const view = tabViews.get(tabId);
+  if (view && view.webContents && !view.webContents.isDestroyed()) {
+    try {
+      const cached = themeColorCache.get(view.webContents.getURL());
+      if (cached !== undefined) return cached === 'transparent' ? null : cached;
+    } catch (e) {}
+  }
+  return undefined;
+}
+
+// Applies a tab's stored dynamic-background tone to the window now displaying
+// it (native view mask + chrome variables). Used on tab switch and whenever a
+// tab is adopted into another window.
+function applyStoredThemeColorToWindow(win, tabId) {
+  if (!win || win.isDestroyed() || !tabId) return;
+  const color = resolveStoredThemeColor(tabId);
+  if (color === undefined) {
+    // Never extracted while hidden — do it now that this window shows the tab.
+    const pendingView = tabViews.get(tabId);
+    if (pendingView && typeof pendingView._naptureExtractThemeColor === 'function'
+      && pendingView.webContents && !pendingView.webContents.isDestroyed()
+      && !pendingView.webContents.isLoading()) {
+      try { pendingView._naptureExtractThemeColor(); } catch (e) {}
+    }
+    return;
+  }
+  const view = tabViews.get(tabId);
+  if (view && typeof view._naptureSetMaskColor === 'function') {
+    try { view._naptureSetMaskColor(color || 'transparent'); } catch (e) {}
+  }
+  try {
+    win.webContents.send('theme-color-updated', { tabId, color: color || null });
+  } catch (e) {}
+}
+
 // Hand a detached tab to its new window: register ownership, move the native
 // view across *before* the renderer switches, then send the adopt payload.
 // Without re-parenting first, the page kept painting inside the source window
@@ -4021,7 +4074,21 @@ function adoptDetachedTabIntoWindow(newWin, tabId, url, title) {
     } catch (e) {}
     try { resizeActiveView(newWin, true, true); } catch (e) {}
   }
-  const payload = { tabId, url, title, favicon: tabFavicons.get(tabId) || null };
+  const themeColor = resolveStoredThemeColor(tabId);
+  if (themeColor !== undefined) {
+    if (view && typeof view._naptureSetMaskColor === 'function') {
+      try { view._naptureSetMaskColor(themeColor || 'transparent'); } catch (e) {}
+    }
+  }
+  const payload = {
+    tabId,
+    url,
+    title,
+    favicon: tabFavicons.get(tabId) || null,
+    // Carried with the payload so the new window paints with the tab's own tint
+    // immediately (rather than the previous tab's / the default).
+    themeColor: themeColor === undefined ? null : themeColor
+  };
   const send = () => {
     try {
       if (!newWin.isDestroyed()) newWin.webContents.send('adopt-tab', payload);
