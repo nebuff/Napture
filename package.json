@@ -72,6 +72,10 @@
     "directories": {
       "output": "dist"
     },
+    "electronVersion": "46.0.0-alpha.7+wvcus",
+    "electronDownload": {
+      "mirror": "https://github.com/castlabs/electron-releases/releases/download/"
+    },
     "files": [
       "napture/**/*",
       "versions.json",

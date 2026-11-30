@@ -3,7 +3,9 @@
 
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
 
-const { app, BrowserWindow, WebContentsView, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, nativeTheme, powerMonitor } = require('electron');
+// `components` only exists in castlabs' Electron for Content Security builds;
+// it installs and updates the Widevine CDM that packaged releases use.
+const { app, BrowserWindow, WebContentsView, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, nativeTheme, powerMonitor, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -17,7 +19,7 @@ const {
 const tabSleeper = require('./tab-sleeper');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
-const { registerWidevineCdm } = require('./widevine');
+const { getWidevineStatus, registerWidevineCdm, startWidevineComponents } = require('./widevine');
 // The global design system, inlined into standalone overlay documents that are
 // loaded from a data URL or a temp path where relative stylesheets cannot resolve.
 let _designSystemCss = null;
@@ -1490,13 +1492,16 @@ const activeElectronVersion = process.versions.electron || getDeclaredVersion('e
 const cleanUserAgent = `Mozilla/5.0 (${getPlatformUA()}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${activeChromiumVersion} Safari/537.36`;
 app.userAgentFallback = cleanUserAgent;
 
-// Spotify and other DRM services need a Widevine CDM, which Electron does not
-// ship. Register a locally available CDM before any tab renderer starts;
-// otherwise protected media requests fail with NotSupportedError.
-try {
-  registerWidevineCdm({ app });
-} catch (e) {
-  console.warn('[Widevine] Failed to initialise CDM support:', e && e.message);
+// Spotify and other DRM services need a Widevine CDM, which stock Electron
+// does not ship. Content Security builds install it through the component
+// updater instead; only fall back to a locally installed CDM when that API is
+// unavailable, so the two mechanisms never fight over the same switch.
+if (!components || typeof components.whenReady !== 'function') {
+  try {
+    registerWidevineCdm({ app });
+  } catch (e) {
+    console.warn('[Widevine] Failed to initialise CDM support:', e && e.message);
+  }
 }
 
 // Register protocol privileges before app is ready
@@ -5328,6 +5333,10 @@ ipcMain.handle('get-settings', () => {
   return settings;
 });
 
+// Used by the Settings > About Widevine row. The EME probe itself runs in the
+// settings renderer, which is a secure file:// context.
+ipcMain.handle('get-widevine-status', () => getWidevineStatus());
+
 ipcMain.handle('trigger-toolbar-customize', () => {
   const targetWin = Array.from(browserWindows)[0] || BrowserWindow.getFocusedWindow();
   if (targetWin && !targetWin.isDestroyed()) {
@@ -7856,6 +7865,10 @@ app.on('memory-pressure', (event, level) => {
 });
 
 app.whenReady().then(async () => {
+  // Start the component install immediately, but do not make the rest of the
+  // startup wait for it until the first window is about to open.
+  const widevineComponentsReady = startWidevineComponents(components);
+
   if (process.platform === 'darwin') {
     const template = [
       {
@@ -8367,6 +8380,10 @@ app.whenReady().then(async () => {
   } catch (e) {
     console.error('Failed to initialize extension host:', e && e.message);
   }
+
+  // The helper resolves even when the CDM cannot be installed, so an offline
+  // first launch still opens the browser.
+  await widevineComponentsReady;
 
   createBrowserWindow();
 

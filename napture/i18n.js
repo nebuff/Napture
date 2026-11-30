@@ -188,6 +188,8 @@ const TRANSLATIONS = {
     // About Section
     sec_about: 'About Napture',
     about_desc: 'A modern, ultra-lightweight web browser crafted with speed, privacy, and full desktop extensibility.',
+    widevine_label: 'Widevine DRM',
+    widevine_checking: 'Checking the installed CDM and protected playback support...',
     version: 'Version',
     runtime_environment: 'Runtime Environment',
     license: 'License',
@@ -414,6 +416,8 @@ const TRANSLATIONS = {
     // About Section
     sec_about: 'About Napture, eh?',
     about_desc: 'A modern, ultra-lightweight web browser crafted with speed, privacy, and full desktop extensibility.',
+    widevine_label: 'Widevine DRM',
+    widevine_checking: 'Checking the installed CDM and protected playback support, eh?...',
     version: 'Version',
     runtime_environment: 'Runtime Environment',
     license: 'Licence',
@@ -640,6 +644,8 @@ const TRANSLATIONS = {
     // About Section
     sec_about: 'Abowt Naptwwe',
     about_desc: 'A modewn, uwtwa-wightweight web bwowsew cwafted with speed, pwivacy, and fuww desktop extensibiwity (✿◠‿◠)',
+    widevine_label: 'Widevine DW-DWM',
+    widevine_checking: 'Checkin the instawwed CDM and pwotected pwayback suppowt...',
     version: 'Vewsion',
     runtime_environment: 'Wuntime Enviwonment',
     license: 'Wicense',

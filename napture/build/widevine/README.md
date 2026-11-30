@@ -1,7 +1,12 @@
-# Widevine CDM for packaged builds
+# Optional bundled Widevine CDM
 
-Chromium does not ship a Widevine CDM. Electron loads one for packaged apps
-from a `WidevineCdm` directory beside the executable:
+Packaged Napture builds use castlabs' Electron for Content Security, which
+downloads and updates the Widevine CDM automatically on first launch. The
+directory below is only needed when the CDM must be bundled with the app, for
+example to support offline installs.
+
+Chromium loads a bundled CDM from a `WidevineCdm` directory beside the
+executable:
 
 - Windows / Linux: `WidevineCdm/` next to the Napture executable
 - macOS: `Napture.app/Contents/MacOS/WidevineCdm/`
@@ -29,3 +34,7 @@ never committed by accident.
 For source runs, Napture reuses the CDM already installed by Google Chrome,
 Chromium, Microsoft Edge or Brave. Set `NAPTURE_WIDEVINE_CDM_PATH` to the
 directory containing `manifest.json` to use a specific CDM instead.
+
+To skip the component-updater download entirely, place the licensed files here
+and package the app; Electron for Content Security uses a bundled CDM as a
+pre-installed component.

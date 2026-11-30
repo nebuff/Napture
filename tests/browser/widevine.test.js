@@ -6,8 +6,11 @@ const {
   collectCdmCandidates,
   findWidevineCdm,
   getPlatformSpecificDirectory,
+  getWidevineStatus,
   inspectCdmDirectory,
-  registerWidevineCdm
+  registerWidevineCdm,
+  resetWidevineStatus,
+  startWidevineComponents
 } = require('../../napture/widevine');
 
 const LIBRARY_NAMES = {
@@ -48,6 +51,7 @@ describe('Widevine CDM support', () => {
 
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-widevine-'));
+    resetWidevineStatus();
   });
 
   afterEach(() => {
@@ -198,6 +202,13 @@ describe('Widevine CDM support', () => {
     expect(result.version).toBe('4.10.2891.0');
     expect(appendSwitch).toHaveBeenCalledWith('widevine-cdm-path', cdm);
     expect(logger.warn).not.toHaveBeenCalled();
+    expect(getWidevineStatus()).toMatchObject({
+      version: '4.10.2891.0',
+      source: 'NAPTURE_WIDEVINE_CDM_PATH',
+      platform: process.platform,
+      disabled: false,
+      componentUpdater: false
+    });
   });
 
   test('does not append the path switch for a packaged app', () => {
@@ -248,6 +259,64 @@ describe('Widevine CDM support', () => {
     expect(pkg.build.mac.extraFiles).toEqual([{ from: 'napture/build/widevine', to: 'MacOS/WidevineCdm' }]);
   });
 
+  test('packaging uses the Content Security runtime that installs the CDM', () => {
+    const pkg = require('../../package.json');
+
+    expect(pkg.build.electronVersion).toBe('46.0.0-alpha.7+wvcus');
+    expect(pkg.build.electronDownload).toEqual({
+      mirror: 'https://github.com/castlabs/electron-releases/releases/download/'
+    });
+  });
+
+  describe('component updater', () => {
+    test('does nothing on stock Electron without the components API', async () => {
+      await expect(startWidevineComponents(undefined)).resolves.toBeNull();
+      await expect(startWidevineComponents({})).resolves.toBeNull();
+    });
+
+    test('starts the CDM install and reports the installed version', async () => {
+      const logger = { log: jest.fn(), warn: jest.fn() };
+      const whenReady = jest.fn().mockResolvedValue([{ id: 'widevine-cdm', version: '4.10.2891.0' }]);
+
+      const result = await startWidevineComponents({ whenReady }, { logger });
+
+      expect(result).toEqual([{ id: 'widevine-cdm', version: '4.10.2891.0' }]);
+      expect(whenReady).toHaveBeenCalledTimes(1);
+      expect(logger.log.mock.calls[0][0]).toContain('4.10.2891.0');
+      expect(getWidevineStatus()).toMatchObject({
+        version: '4.10.2891.0',
+        source: 'component-updater',
+        pending: false,
+        error: null
+      });
+    });
+
+    test('continues startup when the CDM install fails', async () => {
+      const logger = { log: jest.fn(), warn: jest.fn() };
+      const whenReady = jest.fn().mockRejectedValue(new Error('offline'));
+
+      await expect(startWidevineComponents({ whenReady }, { logger })).resolves.toBeNull();
+
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('CDM installation failed'), 'offline');
+      expect(getWidevineStatus()).toMatchObject({ pending: false, version: null, error: 'offline' });
+    });
+
+    test('does not wait forever when the component service hangs', async () => {
+      const logger = { log: jest.fn(), warn: jest.fn() };
+      const whenReady = jest.fn().mockReturnValue(new Promise(() => {}));
+
+      const result = await startWidevineComponents({ whenReady }, { logger, timeoutMs: 5 });
+
+      expect(result).toBeNull();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('did not finish within 5ms'));
+      expect(getWidevineStatus()).toMatchObject({
+        pending: false,
+        version: null,
+        error: 'CDM installation did not finish within 5ms'
+      });
+    });
+  });
+
   test('honours NAPTURE_DISABLE_WIDEVINE', () => {
     writeCdm(path.join(tempRoot, 'explicit', 'WidevineCdm'));
     const appendSwitch = jest.fn();
@@ -268,5 +337,6 @@ describe('Widevine CDM support', () => {
 
     expect(result).toBeNull();
     expect(appendSwitch).not.toHaveBeenCalled();
+    expect(getWidevineStatus()).toMatchObject({ disabled: true, version: null });
   });
 });

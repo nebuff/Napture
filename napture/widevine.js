@@ -39,6 +39,23 @@ const PRIORITY_EXPLICIT = 0;
 const PRIORITY_BUNDLED = 1;
 const PRIORITY_SYSTEM = 2;
 
+// The component updater normally finishes in seconds. A slow or blocked
+// download must not keep the browser from opening on first launch.
+const DEFAULT_COMPONENT_TIMEOUT_MS = 20000;
+
+// Runtime state for the Settings > About status row. One CDM is active per
+// process, so a module-level snapshot is enough.
+const widevineStatus = {
+  checked: false,
+  disabled: false,
+  componentUpdater: false,
+  pending: false,
+  version: null,
+  source: null,
+  path: null,
+  error: null
+};
+
 const PLATFORM_SPECIFIC_DIRECTORIES = {
   darwin: { arm64: 'mac_arm64', x64: 'mac_x64' },
   linux: { arm: 'linux_arm', arm64: 'linux_arm64', ia32: 'linux_x86', x64: 'linux_x64' },
@@ -380,6 +397,114 @@ function isWidevineDisabled(env) {
   return value === '1' || value === 'true' || value === 'yes';
 }
 
+function resetWidevineStatus() {
+  widevineStatus.checked = false;
+  widevineStatus.disabled = false;
+  widevineStatus.componentUpdater = false;
+  widevineStatus.pending = false;
+  widevineStatus.version = null;
+  widevineStatus.source = null;
+  widevineStatus.path = null;
+  widevineStatus.error = null;
+}
+
+function rememberWidevineCdm(cdm, source) {
+  widevineStatus.version = (cdm && cdm.version) || null;
+  widevineStatus.source = source || null;
+  widevineStatus.path = (cdm && cdm.directory) || null;
+  widevineStatus.error = null;
+}
+
+function forgetWidevineCdm() {
+  widevineStatus.version = null;
+  widevineStatus.source = null;
+  widevineStatus.path = null;
+}
+
+/** Snapshot used by the Settings > About Widevine row. */
+function getWidevineStatus() {
+  return { ...widevineStatus, platform: process.platform };
+}
+
+/**
+ * Start the Widevine CDM install/update through the component updater available
+ * in castlabs' Electron for Content Security builds. Stock Electron has no
+ * `components` API, so this resolves to null there and the caller falls back to
+ * `registerWidevineCdm()`.
+ *
+ * The returned promise always resolves, even on failure or timeout, so startup
+ * cannot hang on a blocked component download.
+ */
+function startWidevineComponents(components, options = {}) {
+  const env = options.env || process.env;
+  widevineStatus.checked = true;
+  widevineStatus.disabled = isWidevineDisabled(env);
+  if (widevineStatus.disabled) {
+    widevineStatus.pending = false;
+    widevineStatus.error = null;
+    forgetWidevineCdm();
+    return Promise.resolve(null);
+  }
+
+  if (!components || typeof components.whenReady !== 'function') return Promise.resolve(null);
+  const logger = options.logger || console;
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_COMPONENT_TIMEOUT_MS;
+
+  widevineStatus.componentUpdater = true;
+  widevineStatus.pending = true;
+  widevineStatus.error = null;
+
+  let ready;
+  try {
+    // whenReady() also starts the install, so call it once and await it later
+    // while the rest of the startup work runs.
+    ready = Promise.resolve(components.whenReady());
+  } catch (err) {
+    widevineStatus.pending = false;
+    widevineStatus.error = (err && err.message) || 'Component updater failed to start';
+    logger.warn('[Widevine] Component updater failed to start:', err && err.message);
+    return Promise.resolve(null);
+  }
+
+  const settled = ready.then((results) => {
+    const entries = Array.isArray(results) ? results : [];
+    const widevine = entries.find((result) => result && /widevine/i.test(String(result.id || result.name || '')))
+      || (entries.length === 1 ? entries[0] : null);
+    const versions = entries.map((result) => result && result.version).filter(Boolean);
+    widevineStatus.pending = false;
+    widevineStatus.error = null;
+    rememberWidevineCdm(widevine, 'component-updater');
+    if (!widevine || !widevine.version) {
+      widevineStatus.error = 'The component updater did not report a Widevine CDM';
+    }
+    logger.log(`[Widevine] CDM ready via component updater${versions.length ? ` (${versions.join(', ')})` : ''}`);
+    return results;
+  }).catch((err) => {
+    widevineStatus.pending = false;
+    widevineStatus.error = (err && err.message) || 'CDM installation failed';
+    logger.warn('[Widevine] CDM installation failed; protected playback may be unavailable:', err && err.message);
+    return null;
+  });
+
+  if (!timeoutMs || timeoutMs <= 0) return settled;
+
+  let timer = null;
+  const timedOut = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      widevineStatus.pending = false;
+      widevineStatus.error = `CDM installation did not finish within ${timeoutMs}ms`;
+      logger.warn(`[Widevine] CDM installation did not finish within ${timeoutMs}ms; continuing startup.`);
+      resolve(null);
+    }, timeoutMs);
+    if (timer.unref) timer.unref();
+  });
+
+  return Promise.race([settled, timedOut]).then((result) => {
+    if (timer) clearTimeout(timer);
+    return result;
+  });
+}
+
 /**
  * Register a Widevine CDM with Chromium before the app becomes ready.
  * `app` is the Electron app module; pass a stub in tests.
@@ -395,7 +520,15 @@ function registerWidevineCdm(options = {}) {
     : !!(app && app.isPackaged);
   const logger = options.logger || console;
 
-  if (isWidevineDisabled(env)) return null;
+  widevineStatus.checked = true;
+  widevineStatus.componentUpdater = false;
+  widevineStatus.pending = false;
+  widevineStatus.disabled = isWidevineDisabled(env);
+  widevineStatus.error = null;
+  if (widevineStatus.disabled) {
+    forgetWidevineCdm();
+    return null;
+  }
 
   const configuredPath = readSwitch(process.argv, 'widevine-cdm-path');
   if (configuredPath && isPackaged) {
@@ -403,6 +536,7 @@ function registerWidevineCdm(options = {}) {
   } else if (configuredPath) {
     const configuredCdm = inspectCdmDirectory(configuredPath, { platform, arch });
     if (configuredCdm) {
+      rememberWidevineCdm(configuredCdm, 'command-line');
       logger.log(`[Widevine] Using CDM ${configuredCdm.version} from --widevine-cdm-path`);
       return configuredCdm;
     }
@@ -421,6 +555,7 @@ function registerWidevineCdm(options = {}) {
   });
 
   if (!cdm) {
+    forgetWidevineCdm();
     const bundledPath = path.join(path.dirname(execPath), CDM_DIRECTORY_NAME);
     logger.warn(isPackaged
       ? `[Widevine] No WidevineCdm found beside the executable (${bundledPath}). Protected playback such as Spotify is unavailable.`
@@ -434,6 +569,7 @@ function registerWidevineCdm(options = {}) {
     app.commandLine.appendSwitch('widevine-cdm-path', cdm.directory);
   }
 
+  rememberWidevineCdm(cdm, cdm.source);
   logger.log(`[Widevine] Registered CDM ${cdm.version} from ${cdm.source} (${cdm.directory})`);
   return cdm;
 }
@@ -443,6 +579,9 @@ module.exports = {
   collectCdmCandidates,
   findWidevineCdm,
   getPlatformSpecificDirectory,
+  getWidevineStatus,
   inspectCdmDirectory,
-  registerWidevineCdm
+  registerWidevineCdm,
+  resetWidevineStatus,
+  startWidevineComponents
 };

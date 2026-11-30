@@ -496,6 +496,130 @@ describe('Memory Saver Migration Logic', () => {
   });
 });
 
+describe('Widevine DRM status row', () => {
+  const renderSettings = async (status) => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const api = {
+      getDrmStatus: jest.fn().mockResolvedValue(status),
+      getSettings: () => Promise.resolve({}),
+      getContainers: () => Promise.resolve({ containers: [], sites: {} }),
+      extensionsList: () => Promise.resolve([])
+    };
+    const dom = new JSDOM(buildSettingsPage(), {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureAPI = new Proxy(api, {
+          get(target, prop) {
+            if (prop in target) return target[prop];
+            return () => Promise.resolve(null);
+          }
+        });
+        window.scrollTo = () => {};
+      }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return dom;
+  };
+
+  it('renders a live status row in the About section', () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const html = buildSettingsPage();
+
+    expect(html).toContain('id="widevine-status-desc"');
+    expect(html).toContain('id="badge-widevine-status"');
+    expect(html).toContain('id="widevine-help"');
+    expect(html).toContain('id="widevine-help-title"');
+    expect(html).toContain('id="widevine-help-body"');
+    expect(html).toContain('Widevine DRM');
+  });
+
+  it('shows the installed CDM version and available EME', async () => {
+    const dom = await renderSettings({
+      version: '4.10.3112.0',
+      source: 'component-updater',
+      platform: 'win32',
+      disabled: false,
+      pending: false,
+      eme: { supported: true, keySystem: 'com.widevine.alpha' }
+    });
+
+    try {
+      const document = dom.window.document;
+      const desc = document.getElementById('widevine-status-desc');
+      const badge = document.getElementById('badge-widevine-status');
+      expect(desc.textContent).toContain('CDM 4.10.3112.0');
+      expect(desc.textContent).toContain('Protected playback (EME) is available');
+      expect(badge.textContent).toBe('Available');
+      expect(badge.classList.contains('success')).toBe(true);
+      expect(document.getElementById('widevine-help').style.display).toBe('none');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('explains when the CDM is missing and EME is unavailable', async () => {
+    const dom = await renderSettings({
+      version: null,
+      platform: 'win32',
+      disabled: false,
+      pending: false,
+      eme: { supported: false, error: 'NotSupportedError' }
+    });
+
+    try {
+      const document = dom.window.document;
+      const desc = document.getElementById('widevine-status-desc');
+      const badge = document.getElementById('badge-widevine-status');
+      expect(desc.textContent).toContain('CDM not installed');
+      expect(desc.textContent).toContain('NotSupportedError');
+      expect(badge.textContent).toBe('Unavailable');
+      expect(badge.classList.contains('error')).toBe(true);
+      expect(document.getElementById('widevine-help').style.display).toBe('block');
+      expect(document.getElementById('widevine-help-title').textContent).toBe('How to fix this on Windows');
+      const helpText = document.getElementById('widevine-help-body').textContent;
+      expect(helpText).toContain('Windows Defender Firewall');
+      expect(helpText).toContain('NAPTURE_WIDEVINE_CDM_PATH');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('shows macOS-specific fixes', async () => {
+    const dom = await renderSettings({
+      version: null,
+      platform: 'darwin',
+      disabled: false,
+      pending: false,
+      eme: { supported: false, error: 'NotSupportedError' }
+    });
+
+    try {
+      const document = dom.window.document;
+      expect(document.getElementById('widevine-help-title').textContent).toBe('How to fix this on macOS');
+      const helpText = document.getElementById('widevine-help-body').textContent;
+      expect(helpText).toContain('Privacy & Security');
+      expect(helpText).toContain('library-validation entitlement');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('reports when Widevine is disabled by the environment', async () => {
+    const dom = await renderSettings({ version: null, platform: 'win32', disabled: true, pending: false });
+
+    try {
+      const document = dom.window.document;
+      expect(document.getElementById('widevine-status-desc').textContent).toContain('NAPTURE_DISABLE_WIDEVINE');
+      expect(document.getElementById('badge-widevine-status').textContent).toBe('Disabled');
+      expect(document.getElementById('widevine-help-title').textContent).toBe('How to fix this on Windows');
+      expect(document.getElementById('widevine-help-body').textContent).toContain('Environment Variables');
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+
 describe('Settings Software Updater UI & Invariants', () => {
   it('renders software update card, version badge, check update button, and progress elements', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
