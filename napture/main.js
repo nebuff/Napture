@@ -2721,6 +2721,23 @@ function getTabIdByView(targetView) {
   }
   return null;
 }
+// Global suppression: video popup shows only when NO window is actually
+// displaying the playing tab. A remote placeholder (activeTabId pointing at a
+// tab owned by another window) does not count — only the owner window
+// displaying it counts as visible.
+function isPlayingTabVisibleAnywhere(tabId) {
+  if (!tabId) return false;
+  for (const w of browserWindows) {
+    if (!w || w.isDestroyed()) continue;
+    const st = getWindowState(w);
+    if (!st) continue;
+    if (st.activeTabId === tabId && st.tabs.has(tabId)) return true;
+  }
+  return false;
+}
+ipcMain.handle('is-media-tab-visible', (event, { tabId }) => {
+  try { return isPlayingTabVisibleAnywhere(tabId); } catch (e) { return false; }
+});
 
 ipcMain.on('control-media', async (event, { action, value }) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -3302,6 +3319,7 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
       } catch (e) {}
       state.activeTabId = tabId;
       try { win.webContents.send('tab-remote-focus', { tabId }); } catch (e) {}
+      try { if (cachedMediaInfo) broadcastMediaState({ tabId: cachedMediaInfo.tabId, state: cachedMediaInfo.playing ? 'playing' : 'paused', mediaInfo: cachedMediaInfo }); } catch (e) {}
       return;
     }
   }
@@ -3492,6 +3510,9 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
       });
     }
   }
+  // Tab visibility changed: re-evaluate the global video-popup suppression
+  // (popup shows only when NO window is displaying the playing tab).
+  try { if (cachedMediaInfo) broadcastMediaState({ tabId: cachedMediaInfo.tabId, state: cachedMediaInfo.playing ? 'playing' : 'paused', mediaInfo: cachedMediaInfo }); } catch (e) {}
 });
 
 // Frameless Window Control Handlers

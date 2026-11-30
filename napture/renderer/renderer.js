@@ -4461,7 +4461,7 @@ setInterval(checkUpdates, 30 * 60 * 1000);
 
 // 3. Multimedia Controls & Artwork
 function refreshMediaInfo(infoOverride) {
-  const handleInfo = (info) => {
+  const handleInfo = async (info) => {
     // Shared widget: info.tabId may live in another window (e.g. YouTube on
     // monitor 2). Do NOT discard remote tabs — main only sends info for tabs
     // that still exist somewhere.
@@ -4491,11 +4491,21 @@ function refreshMediaInfo(infoOverride) {
       const isLocalMediaTab = !(Array.isArray(tabs) && tabs.length > 0) || tabs.some(t => t.id === info.tabId);
       const isCurrentlyOnPlayingTab = !!(activeTabId && info.tabId && activeTabId === info.tabId && isLocalMediaTab);
 
-      // Show video only on the focused window, on a different tab, not user-minimized, and media active.
-      // If the playing tab is focused anywhere, the focused window hides its popup
-      // (isCurrentlyOnPlayingTab) and blurred windows hide theirs (isWindowFocused),
-      // so no window shows the popup.
-      const shouldShowVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && !isMediaVideoMinimized && isMediaActive && isWindowFocused;
+      // Show video only when NO window is displaying the playing tab, on the
+      // focused window, on a different local tab, not user-minimized.
+      // If any window has the playing tab open (e.g. Window A is watching it
+      // while you click over to Window B), the popup stays hidden everywhere
+      // because the video is already visible.
+      const preliminaryShow = currentMediaHasVideo && !isCurrentlyOnPlayingTab && !isMediaVideoMinimized && isMediaActive && isWindowFocused;
+      let playingTabVisibleAnywhere = false;
+      if (preliminaryShow && info.tabId) {
+        try {
+          if (window.naptureAPI && window.naptureAPI.isMediaTabVisible) {
+            playingTabVisibleAnywhere = !!(await window.naptureAPI.isMediaTabVisible(info.tabId));
+          }
+        } catch (e) { playingTabVisibleAnywhere = false; }
+      }
+      const shouldShowVideo = preliminaryShow && !playingTabVisibleAnywhere;
 
       if (shouldShowVideo) {
         if (mediaCard) mediaCard.classList.add('has-video');
@@ -4509,8 +4519,8 @@ function refreshMediaInfo(infoOverride) {
         stopVideoStream();
 
         // On a different tab with video available but user-minimized: show up arrow on thumbnail hover
-        // (focused window only — blurred windows hide the preview entirely).
-        const canExpandVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && isMediaVideoMinimized && isMediaActive && isWindowFocused;
+        // (focused window only, and only when no window is displaying the playing tab).
+        const canExpandVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && isMediaVideoMinimized && isMediaActive && isWindowFocused && !playingTabVisibleAnywhere;
         if (mediaExpandVideoBtn) {
           if (canExpandVideo) {
             mediaExpandVideoBtn.classList.remove('hidden');
@@ -6827,74 +6837,61 @@ if (typeof module !== 'undefined' && module.exports) {
 
 // ==========================================================================
 // Cross-window focused tab overlay ("This tab is focused on another window")
-// Premium glassmorphism placeholder with blurred live preview + Focus here.
+// Built from Napture's design system (.nb-card, .nb-empty, .nb-btn) over a
+// blurred live preview, with a "Focus here" action to adopt the tab.
 // ==========================================================================
 (function initRemoteTabOverlay() {
   if (typeof document === 'undefined') return;
   if (window.__remoteOverlayInit) return;
   window.__remoteOverlayInit = true;
 
+  // Napture's own design system does the styling: the card is a `.nb-card`
+  // glass panel and its body is the standard `.nb-empty` feedback block, with
+  // `.nb-btn` actions. Only placement/sizing lives here so this overlay stays
+  // on-brand instead of inventing a one-off look.
   const css = `
   #remote-tab-overlay {
     position: absolute; inset: 0; z-index: 50;
     display: flex; align-items: center; justify-content: center;
-    overflow: hidden; border-radius: 12px;
-    background: rgba(15, 16, 26, 0.55);
-    backdrop-filter: blur(22px) saturate(1.3);
-    -webkit-backdrop-filter: blur(22px) saturate(1.3);
-    opacity: 0; pointer-events: none; transition: opacity 240ms ease;
+    overflow: hidden; border-radius: var(--nb-radius-xl);
+    background: var(--nb-bg-scrim);
+    opacity: 0; pointer-events: none;
+    transition: opacity var(--nb-duration-moderate) var(--nb-ease-standard);
   }
   #remote-tab-overlay.visible { opacity: 1; pointer-events: auto; }
   #remote-tab-overlay .remote-bg {
     position: absolute; inset: -24px;
     background-size: cover; background-position: center;
-    filter: blur(28px) brightness(0.55) saturate(1.2);
-    transform: scale(1.08); opacity: 0.9;
+    filter: blur(24px) brightness(0.45);
+    transform: scale(1.06);
   }
   #remote-tab-overlay .remote-scrim {
     position: absolute; inset: 0;
-    background: radial-gradient(ellipse at 50% 38%, rgba(127,140,255,0.16), transparent 62%),
-                linear-gradient(180deg, rgba(10,11,20,0.25), rgba(10,11,20,0.62));
+    background: var(--nb-bg-scrim);
   }
   #remote-tab-overlay .remote-card {
-    position: relative; max-width: 420px; width: min(420px, calc(100% - 48px));
-    padding: 28px 28px 24px; text-align: center;
-    background: linear-gradient(180deg, rgba(255,255,255,0.10), rgba(255,255,255,0.04));
-    border: 1px solid rgba(255,255,255,0.14);
-    border-radius: 20px;
-    box-shadow: 0 24px 64px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.12);
-    backdrop-filter: blur(18px) saturate(1.4);
-    -webkit-backdrop-filter: blur(18px) saturate(1.4);
-    animation: remotePop 320ms cubic-bezier(0.2, 0.9, 0.25, 1.2);
+    position: relative;
+    width: min(360px, calc(100% - var(--nb-space-12)));
+    margin: 0;
   }
-  @keyframes remotePop { from { transform: translateY(10px) scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }
+  #remote-tab-overlay .remote-body {
+    padding: var(--nb-space-9) var(--nb-space-8);
+    gap: var(--nb-space-2);
+  }
   #remote-tab-overlay .remote-icon {
-    width: 52px; height: 52px; margin: 0 auto 14px; border-radius: 16px;
-    display: flex; align-items: center; justify-content: center;
-    background: linear-gradient(135deg, rgba(127,140,255,0.35), rgba(127,140,255,0.12));
-    border: 1px solid rgba(127,140,255,0.35);
-    color: #c7ccff; font-size: 24px;
-    box-shadow: 0 8px 24px rgba(127,140,255,0.25);
+    width: 44px; height: 44px;
+    margin-bottom: var(--nb-space-2);
   }
-  #remote-tab-overlay .remote-title { font-size: 17px; font-weight: 650; color: #fff; letter-spacing: 0.1px; margin-bottom: 6px; font-family: Outfit, Inter, sans-serif; }
-  #remote-tab-overlay .remote-url { font-size: 12px; color: rgba(255,255,255,0.62); margin-bottom: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #remote-tab-overlay .remote-desc { font-size: 13px; line-height: 1.55; color: rgba(255,255,255,0.78); margin-bottom: 20px; }
-  #remote-tab-overlay .remote-actions { display: flex; gap: 10px; justify-content: center; }
-  #remote-tab-overlay .remote-focus-btn {
-    padding: 10px 22px; border-radius: 12px; border: none; cursor: pointer;
-    font-weight: 700; font-size: 13.5px; color: #fff;
-    background: linear-gradient(135deg, #7f8cff, #5b5ff0);
-    box-shadow: 0 8px 24px rgba(127,140,255,0.4), inset 0 1px 0 rgba(255,255,255,0.25);
-    transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
+  #remote-tab-overlay .remote-icon svg { width: 20px; height: 20px; }
+  #remote-tab-overlay .remote-url {
+    max-width: 100%;
+    color: var(--nb-text-muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  #remote-tab-overlay .remote-focus-btn:hover { transform: translateY(-1px); filter: brightness(1.08); box-shadow: 0 12px 32px rgba(127,140,255,0.5); }
-  #remote-tab-overlay .remote-focus-btn:active { transform: translateY(0); }
-  #remote-tab-overlay .remote-dismiss-btn {
-    padding: 10px 18px; border-radius: 12px; cursor: pointer;
-    font-weight: 600; font-size: 13px; color: rgba(255,255,255,0.85);
-    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14);
+  #remote-tab-overlay .remote-desc { margin: 0 0 var(--nb-space-6); }
+  #remote-tab-overlay .remote-actions {
+    display: flex; gap: var(--nb-space-4); justify-content: center; flex-wrap: wrap;
   }
-  #remote-tab-overlay .remote-dismiss-btn:hover { background: rgba(255,255,255,0.13); }
   `;
   try {
     const st = document.createElement('style');
@@ -6911,14 +6908,22 @@ if (typeof module !== 'undefined' && module.exports) {
     overlayEl.innerHTML = `
       <div class="remote-bg"></div>
       <div class="remote-scrim"></div>
-      <div class="remote-card">
-        <div class="remote-icon">&#10697;</div>
-        <div class="remote-title">This tab is open in another window</div>
-        <div class="remote-url"></div>
-        <div class="remote-desc">This tab is focused on another window.<br/>Click <b>Focus here</b> to move it to this window.</div>
-        <div class="remote-actions">
-          <button class="remote-focus-btn">Focus here</button>
-          <button class="remote-dismiss-btn">Stay here</button>
+      <div class="remote-card nb-card nb-card--glass">
+        <div class="remote-body nb-empty">
+          <div class="remote-icon nb-empty__icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+              <path d="M3 9h18"></path>
+              <path d="M8 4v5"></path>
+            </svg>
+          </div>
+          <div class="remote-title nb-empty__title">This tab is open in another window</div>
+          <div class="remote-url nb-u-text-sm"></div>
+          <p class="remote-desc nb-empty__desc">This tab is focused on another window. Move it here to keep working in this window.</p>
+          <div class="remote-actions">
+            <button class="remote-focus-btn nb-btn nb-btn--primary nb-btn--sm">Focus here</button>
+            <button class="remote-dismiss-btn nb-btn nb-btn--sm">Stay here</button>
+          </div>
         </div>
       </div>`;
     try {

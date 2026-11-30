@@ -132,6 +132,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return () => ipcRenderer.removeListener('os-window-focus-changed', subscription);
   },
   getOsWindowFocused: () => ipcRenderer.invoke('get-os-window-focused'),
+  isMediaTabVisible: (tabId) => ipcRenderer.invoke('is-media-tab-visible', { tabId }),
   onThemeColorUpdated: (callback) => {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('theme-color-updated', subscription);
