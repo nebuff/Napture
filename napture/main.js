@@ -3388,7 +3388,9 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
     if (remoteOwner) {
       try {
         const prevId = state.activeTabId;
-        if (prevId) {
+        // Only park a view this window actually owns. A remote placeholder id
+        // resolves to the *other* window's live WebContentsView.
+        if (prevId && state.tabs.has(prevId)) {
           const prevView = tabViews.get(prevId);
           if (prevView && prevView.webContents && !prevView.webContents.isDestroyed()) {
             try {
@@ -3426,7 +3428,9 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   // background view is already offscreen, so tab switching stays O(1) rather
   // than issuing two native calls for every open tab.
   const previousActiveId = state.activeTabId;
-  if (previousActiveId && previousActiveId !== tabId) {
+  // Skip remote placeholders: their id maps to the owner window's view, and
+  // parking it here hid the page in the other window until it was refocused.
+  if (previousActiveId && previousActiveId !== tabId && state.tabs.has(previousActiveId)) {
     const previousView = tabViews.get(previousActiveId);
     if (previousView && previousView.webContents && !previousView.webContents.isDestroyed()) {
       try {
@@ -3853,7 +3857,12 @@ ipcMain.on('navigate', (event, url) => {
   const state = getWindowState(win);
   if (!win || !state) return;
   let activeView = getActiveView(win);
-  if (!activeView && state.activeTabId) {
+  // Never mint a view for a remote placeholder: its id already belongs to the
+  // owner window's live view, and overwriting `tabViews` would orphan that page
+  // (it vanished until the owner window was refocused). Navigating is a no-op
+  // while this window is showing "this tab is already focused elsewhere".
+  const ownsActiveTab = !!(state.activeTabId && state.tabs.has(state.activeTabId));
+  if (!activeView && state.activeTabId && ownsActiveTab) {
     activeView = getPooledView();
     setTimeout(replenishViewPool, 500);
     tabViews.set(state.activeTabId, activeView);
