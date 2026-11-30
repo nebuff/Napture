@@ -1,6 +1,6 @@
 // Napture Complete Settings Suite - Flat Design System with Live Runtime Binding
 // Napture Browser Settings Panel - Preference tabs, theme switching, and config sync
-let fs, path, getSetting, setSetting, getAllSettings, saveAllSettings, getAppVersions, isNeProtocolSupported, i18n;
+let fs, path, getSetting, setSetting, getAllSettings, saveAllSettings, getAppVersions, isNeProtocolSupported, i18n, containerStore;
 if (typeof require !== 'undefined') {
   fs = require('fs');
   path = require('path');
@@ -13,6 +13,7 @@ if (typeof require !== 'undefined') {
   getAllSettings = hist.getAllSettings;
   saveAllSettings = hist.saveAllSettings;
   i18n = require('./i18n');
+  containerStore = require('./containers');
 }
 
 // The single global design system (napture/styles/design-system.css).
@@ -533,6 +534,110 @@ function buildSettingsPage() {
     .row-desc {
       font-size: 12px;
       color: var(--text-secondary);
+    }
+
+    /* Container management */
+    .container-settings-item .row-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .container-settings-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .container-settings-empty {
+      padding: 16px 20px;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    #containers-settings-list .card-row:last-child,
+    #container-sites-settings-list .card-row:last-child {
+      border-bottom: none;
+    }
+
+    .container-settings-form {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 14px;
+    }
+
+    .container-settings-form-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .container-settings-form-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .container-settings-field {
+      display: flex;
+      flex: 1;
+      min-width: 180px;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .container-settings-field input,
+    .container-settings-field select {
+      width: 100%;
+    }
+
+    .container-settings-swatches {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .container-settings-swatch {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: 2px solid transparent;
+      border-radius: 50%;
+      cursor: pointer;
+      box-shadow: inset 0 0 0 1px var(--border-color);
+    }
+
+    .container-settings-swatch.active {
+      border-color: var(--text-primary);
+    }
+
+    .container-settings-form-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .container-settings-error {
+      color: var(--danger);
+      font-size: 11px;
+    }
+
+    .container-site-add-controls {
+      flex: 1;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+
+    .container-site-add-controls input {
+      flex: 1;
+      min-width: 180px;
+    }
+
+    .container-site-add-controls select {
+      max-width: 180px;
     }
 
     /* Form Controls */
@@ -1633,6 +1738,15 @@ function buildSettingsPage() {
         </svg>
         <span>${t('nav_privacy')}</span>
       </li>
+      <li class="nav-item" data-target="containers">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+        </svg>
+        <span>${t('nav_containers')}</span>
+      </li>
 
       <li class="nav-item" data-target="downloads">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1992,6 +2106,42 @@ function buildSettingsPage() {
                 <option value="google" ${settings.secureDns === 'google' ? 'selected' : ''}>Google Public DNS (8.8.8.8)</option>
                 <option value="os" ${settings.secureDns === 'os' ? 'selected' : ''}>Operating System Default</option>
               </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION 6: Containers -->
+        <div class="section" id="sec-containers">
+          <div class="section-header"><h2 class="section-title">${t('sec_containers')}</h2></div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('containers_manage_label')}</div>
+                <div class="row-desc" id="containers-settings-summary">${t('containers_manage_desc')}</div>
+              </div>
+              <button class="btn btn-primary" id="btn-new-container">${t('containers_new_btn')}</button>
+            </div>
+            <div id="containers-settings-list"></div>
+            <div id="container-settings-form"></div>
+          </div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('containers_sites_label')}</div>
+                <div class="row-desc">${t('containers_sites_desc')}</div>
+              </div>
+            </div>
+            <div id="container-sites-settings-list"></div>
+            <div class="card-row container-site-assign-row">
+              <div class="row-info">
+                <label class="row-label" for="container-settings-site-input">Open a site in a container</label>
+                <div class="row-desc">This site will open in that container every time.</div>
+              </div>
+              <div class="control-group container-site-add-controls">
+                <input type="text" id="container-settings-site-input" placeholder="${t('containers_site_placeholder')}" autocomplete="off">
+                <select id="container-settings-site-container" aria-label="Container for this site"></select>
+                <button class="btn" id="btn-assign-container-site">${t('containers_site_assign_btn')}</button>
+              </div>
             </div>
           </div>
         </div>
@@ -4582,6 +4732,307 @@ ${getReleaseNotesSource()}
         renderExtensionsList();
       });
     }
+
+    const CONTAINER_COLORS = ${JSON.stringify((containerStore && containerStore.CONTAINER_COLORS) || ['#4f7cff'])};
+    const CONTAINER_ICONS = ${JSON.stringify((containerStore && containerStore.CONTAINER_ICONS) || ['circle'])};
+    const CONTAINER_LABELS = {
+      newContainer: ${JSON.stringify(t('containers_new_btn'))},
+      edit: ${JSON.stringify(t('edit'))},
+      delete: ${JSON.stringify(t('delete'))},
+      clear: ${JSON.stringify(t('clear_data_btn'))},
+      save: ${JSON.stringify(t('save'))},
+      cancel: ${JSON.stringify(t('cancel'))},
+      remove: ${JSON.stringify(t('extension_remove_btn'))},
+      noContainers: ${JSON.stringify(t('containers_no_containers'))},
+      noSites: ${JSON.stringify(t('containers_no_sites'))},
+      saved: 'Container saved',
+      deleted: 'Container deleted',
+      cleared: 'Container data cleared',
+      siteSaved: 'Site assignment saved'
+    };
+    let containerSettingsState = { containers: [], sites: {} };
+    let containerFormState = null;
+
+    function containerSettingsSiteCount(containerId) {
+      return Object.keys(containerSettingsState.sites).filter(function (site) {
+        return containerSettingsState.sites[site] === containerId;
+      }).length;
+    }
+
+    function renderContainerSettingsSummary() {
+      const summary = document.getElementById('containers-settings-summary');
+      if (!summary) return;
+      const containers = containerSettingsState.containers;
+      const sites = Object.keys(containerSettingsState.sites).length;
+      summary.textContent = containers.length + ' container' + (containers.length === 1 ? '' : 's') + ' \u00b7 ' + sites + ' assigned site' + (sites === 1 ? '' : 's');
+    }
+
+    function renderContainerSettingsList() {
+      const list = document.getElementById('containers-settings-list');
+      if (!list) return;
+      list.innerHTML = '';
+      if (containerSettingsState.containers.length === 0) {
+        list.innerHTML = '<div class="container-settings-empty">' + escapeHtml(CONTAINER_LABELS.noContainers) + '</div>';
+        return;
+      }
+      containerSettingsState.containers.forEach(function (container) {
+        const count = containerSettingsSiteCount(container.id);
+        const row = document.createElement('div');
+        row.className = 'card-row container-settings-item';
+        row.setAttribute('data-container-id', container.id);
+        row.innerHTML = '<div class="row-info">' +
+          '<div class="row-label"><span class="container-settings-dot" style="background:' + escapeHtml(container.color) + '"></span>' + escapeHtml(container.name) + '</div>' +
+          '<div class="row-desc">' + count + ' assigned site' + (count === 1 ? '' : 's') + ' \u00b7 isolated cookies & storage</div>' +
+          '</div>' +
+          '<div class="control-group">' +
+          '<button type="button" class="btn" data-action="edit">' + escapeHtml(CONTAINER_LABELS.edit) + '</button>' +
+          '<button type="button" class="btn" data-action="clear">' + escapeHtml(CONTAINER_LABELS.clear) + '</button>' +
+          '<button type="button" class="btn btn-danger" data-action="delete">' + escapeHtml(CONTAINER_LABELS.delete) + '</button>' +
+          '</div>';
+        list.appendChild(row);
+      });
+    }
+
+    function renderContainerSettingsSites() {
+      const list = document.getElementById('container-sites-settings-list');
+      if (!list) return;
+      list.innerHTML = '';
+      const assigned = Object.keys(containerSettingsState.sites)
+        .filter(function (site) {
+          const containerId = containerSettingsState.sites[site];
+          return containerSettingsState.containers.some(function (container) { return container.id === containerId; });
+        })
+        .sort(function (a, b) { return a.localeCompare(b); });
+      if (assigned.length === 0) {
+        list.innerHTML = '<div class="container-settings-empty">' + escapeHtml(CONTAINER_LABELS.noSites) + '</div>';
+        return;
+      }
+      assigned.forEach(function (site) {
+        const containerId = containerSettingsState.sites[site];
+        const container = containerSettingsState.containers.find(function (item) { return item.id === containerId; });
+        if (!container) return;
+        const row = document.createElement('div');
+        row.className = 'card-row container-settings-item';
+        row.setAttribute('data-site', site);
+        row.innerHTML = '<div class="row-info">' +
+          '<div class="row-label"><span class="container-settings-dot" style="background:' + escapeHtml(container.color) + '"></span>' + escapeHtml(site) + '</div>' +
+          '<div class="row-desc">Opens in ' + escapeHtml(container.name) + '</div>' +
+          '</div>' +
+          '<button type="button" class="btn" data-remove-site>Remove</button>';
+        list.appendChild(row);
+      });
+    }
+
+    function renderContainerSettingsSiteSelect() {
+      const select = document.getElementById('container-settings-site-container');
+      if (!select) return;
+      const previous = select.value;
+      select.innerHTML = '<option value="none">No Container</option>';
+      containerSettingsState.containers.forEach(function (container) {
+        const option = document.createElement('option');
+        option.value = container.id;
+        option.textContent = container.name;
+        select.appendChild(option);
+      });
+      if (previous && (previous === 'none' || containerSettingsState.containers.some(function (container) { return container.id === previous; }))) {
+        select.value = previous;
+      }
+    }
+
+    function renderContainerSettingsForm() {
+      const mount = document.getElementById('container-settings-form');
+      if (!mount) return;
+      if (!containerFormState) {
+        mount.innerHTML = '';
+        return;
+      }
+      const state = containerFormState;
+      const isNew = state.editingId === '__new__';
+      const iconOptions = CONTAINER_ICONS.map(function (icon) {
+        const label = icon.charAt(0).toUpperCase() + icon.slice(1);
+        return '<option value="' + escapeHtml(icon) + '"' + (state.icon === icon ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+      }).join('');
+      const swatches = CONTAINER_COLORS.map(function (color, index) {
+        return '<button type="button" class="container-settings-swatch' + (state.color === color ? ' active' : '') + '" data-color="' + escapeHtml(color) + '" style="background:' + escapeHtml(color) + '" aria-label="Color ' + (index + 1) + '" title="Color ' + (index + 1) + '"></button>';
+      }).join('');
+      mount.innerHTML = '<div class="card-row container-settings-form">' +
+        '<div class="container-settings-form-title">' + (isNew ? escapeHtml(CONTAINER_LABELS.newContainer) : escapeHtml(CONTAINER_LABELS.edit) + ' ' + escapeHtml(state.name)) + '</div>' +
+        '<div class="container-settings-form-grid">' +
+        '<label class="container-settings-field"><span>Name</span><input type="text" id="container-settings-name" maxlength="32" value="' + escapeHtml(state.name) + '"></label>' +
+        '<label class="container-settings-field"><span>Icon</span><select id="container-settings-icon">' + iconOptions + '</select></label>' +
+        '</div>' +
+        '<div class="container-settings-field"><span>Color</span><div class="container-settings-swatches" id="container-settings-swatches">' + swatches + '</div></div>' +
+        (state.error ? '<div class="container-settings-error">' + escapeHtml(state.error) + '</div>' : '') +
+        '<div class="container-settings-form-actions">' +
+        (!isNew ? '<button type="button" class="btn btn-secondary" data-form-action="clear">' + escapeHtml(CONTAINER_LABELS.clear) + '</button>' : '') +
+        '<button type="button" class="btn" data-form-action="cancel">' + escapeHtml(CONTAINER_LABELS.cancel) + '</button>' +
+        '<button type="button" class="btn btn-primary" data-form-action="save">' + escapeHtml(CONTAINER_LABELS.save) + '</button>' +
+        '</div></div>';
+
+      const nameInput = document.getElementById('container-settings-name');
+      const iconSelect = document.getElementById('container-settings-icon');
+      if (nameInput) nameInput.addEventListener('input', function () { state.name = nameInput.value; });
+      if (iconSelect) iconSelect.addEventListener('change', function () { state.icon = iconSelect.value; });
+      mount.querySelectorAll('.container-settings-swatch').forEach(function (button) {
+        button.addEventListener('click', function () {
+          state.color = button.getAttribute('data-color');
+          mount.querySelectorAll('.container-settings-swatch').forEach(function (item) { item.classList.toggle('active', item === button); });
+        });
+      });
+      mount.querySelectorAll('[data-form-action]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          const action = button.getAttribute('data-form-action');
+          if (action === 'cancel') {
+            containerFormState = null;
+            renderContainerSettingsForm();
+            return;
+          }
+          if (action === 'clear' && !isNew) {
+            if (!confirm('Clear all cookies, storage and cache for this container?')) return;
+            if (window.naptureAPI && window.naptureAPI.clearContainerData) {
+              window.naptureAPI.clearContainerData(state.editingId)
+                .then(function () { showToast(CONTAINER_LABELS.cleared); })
+                .catch(function (err) { state.error = String(err && err.message ? err.message : err); renderContainerSettingsForm(); });
+            }
+            return;
+          }
+          if (action !== 'save') return;
+          const name = nameInput ? nameInput.value.trim() : String(state.name || '').trim();
+          if (!name) {
+            state.error = 'Enter a container name.';
+            renderContainerSettingsForm();
+            return;
+          }
+          const method = isNew ? 'createContainer' : 'updateContainer';
+          if (!window.naptureAPI || typeof window.naptureAPI[method] !== 'function') {
+            state.error = 'Container management is not available in this window. Open Settings from the main menu and try again.';
+            renderContainerSettingsForm();
+            return;
+          }
+          const request = isNew
+            ? window.naptureAPI.createContainer({ name: name, color: state.color, icon: state.icon })
+            : window.naptureAPI.updateContainer(state.editingId, { name: name, color: state.color, icon: state.icon });
+          request.then(function (next) {
+            containerFormState = null;
+            applyContainerSettingsState(next);
+            renderContainerSettingsForm();
+            showToast(CONTAINER_LABELS.saved);
+          }).catch(function (err) {
+            state.error = String(err && err.message ? err.message : err);
+            renderContainerSettingsForm();
+          });
+        });
+      });
+    }
+
+    function applyContainerSettingsState(state) {
+      if (!state) return;
+      containerSettingsState = {
+        containers: Array.isArray(state.containers) ? state.containers : [],
+        sites: state.sites && typeof state.sites === 'object' ? state.sites : {}
+      };
+      renderContainerSettingsSummary();
+      renderContainerSettingsList();
+      renderContainerSettingsSites();
+      renderContainerSettingsSiteSelect();
+    }
+
+    function initContainerSettings() {
+      const newButton = document.getElementById('btn-new-container');
+      if (newButton) {
+        newButton.addEventListener('click', function () {
+          containerFormState = {
+            editingId: '__new__',
+            name: '',
+            color: CONTAINER_COLORS[containerSettingsState.containers.length % CONTAINER_COLORS.length] || CONTAINER_COLORS[0],
+            icon: CONTAINER_ICONS[0],
+            error: ''
+          };
+          renderContainerSettingsForm();
+        });
+      }
+
+      const list = document.getElementById('containers-settings-list');
+      if (list) {
+        list.addEventListener('click', function (event) {
+          const button = event.target.closest('button[data-action]');
+          const row = button && button.closest('[data-container-id]');
+          if (!button || !row) return;
+          const container = containerSettingsState.containers.find(function (item) { return item.id === row.getAttribute('data-container-id'); });
+          if (!container) return;
+          const action = button.getAttribute('data-action');
+          if (action === 'edit') {
+            containerFormState = { editingId: container.id, name: container.name, color: container.color, icon: container.icon, error: '' };
+            renderContainerSettingsForm();
+          } else if (action === 'clear') {
+            if (!confirm('Clear all cookies, storage and cache for ' + container.name + '?')) return;
+            if (window.naptureAPI && window.naptureAPI.clearContainerData) {
+              window.naptureAPI.clearContainerData(container.id)
+                .then(function () { showToast(CONTAINER_LABELS.cleared); })
+                .catch(function (err) { showToast(String(err && err.message ? err.message : err)); });
+            }
+          } else if (action === 'delete') {
+            if (!confirm('Delete the ' + container.name + ' container? Its open tabs and local website data will be removed.')) return;
+            if (window.naptureAPI && window.naptureAPI.deleteContainer) {
+              window.naptureAPI.deleteContainer(container.id).then(function (next) {
+                if (containerFormState && containerFormState.editingId === container.id) containerFormState = null;
+                applyContainerSettingsState(next);
+                renderContainerSettingsForm();
+                showToast(CONTAINER_LABELS.deleted);
+              }).catch(function (err) { showToast(String(err && err.message ? err.message : err)); });
+            }
+          }
+        });
+      }
+
+      const sitesList = document.getElementById('container-sites-settings-list');
+      if (sitesList) {
+        sitesList.addEventListener('click', function (event) {
+          const button = event.target.closest('button[data-remove-site]');
+          const row = button && button.closest('[data-site]');
+          if (!button || !row) return;
+          if (!window.naptureAPI || !window.naptureAPI.setContainerSite) return;
+          window.naptureAPI.setContainerSite(row.getAttribute('data-site'), 'none').then(function (next) {
+            applyContainerSettingsState(next);
+            showToast(CONTAINER_LABELS.siteSaved);
+          }).catch(function (err) { showToast(String(err && err.message ? err.message : err)); });
+        });
+      }
+
+      const assignButton = document.getElementById('btn-assign-container-site');
+      const siteInput = document.getElementById('container-settings-site-input');
+      const siteSelect = document.getElementById('container-settings-site-container');
+      function assignContainerSite() {
+        if (!siteInput || !siteSelect || !window.naptureAPI || !window.naptureAPI.setContainerSite) return;
+        const site = siteInput.value.trim();
+        if (!site) {
+          showToast('Enter a site first.');
+          siteInput.focus();
+          return;
+        }
+        window.naptureAPI.setContainerSite(site, siteSelect.value).then(function (next) {
+          siteInput.value = '';
+          applyContainerSettingsState(next);
+          showToast(CONTAINER_LABELS.siteSaved);
+        }).catch(function (err) { showToast(String(err && err.message ? err.message : err)); });
+      }
+      if (assignButton) assignButton.addEventListener('click', assignContainerSite);
+      if (siteInput) siteInput.addEventListener('keydown', function (event) { if (event.key === 'Enter') assignContainerSite(); });
+
+      renderContainerSettingsSummary();
+      renderContainerSettingsList();
+      renderContainerSettingsSites();
+      renderContainerSettingsSiteSelect();
+
+      if (window.naptureAPI && window.naptureAPI.getContainers) {
+        window.naptureAPI.getContainers().then(applyContainerSettingsState).catch(function () {});
+      }
+      if (window.naptureAPI && window.naptureAPI.onContainersChanged) {
+        window.naptureAPI.onContainersChanged(applyContainerSettingsState);
+      }
+    }
+
+    initContainerSettings();
 
     loadExtensions();
 

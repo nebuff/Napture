@@ -10,6 +10,7 @@ describe('i18n Localization Engine', () => {
     expect(i18n.t('nav_appearance', 'en-US')).toBe('Appearance & Features');
     expect(i18n.t('theme_label', 'en-US')).toBe('Theme Accent Color');
     expect(i18n.t('sec_languages', 'en-US')).toBe('Languages');
+    expect(i18n.t('nav_containers', 'en-US')).toBe('Containers');
     expect(i18n.t('folder_hover_label', 'en-US')).toBe('Hover to Open Folders');
   });
 

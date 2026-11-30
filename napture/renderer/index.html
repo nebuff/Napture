@@ -32,6 +32,25 @@
             <span>New Tab</span>
           </button>
 
+          <button class="menu-item" id="menu-item-new-container-tab" aria-label="New Container Tab">
+            <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+              <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+            </svg>
+            <span>New Container Tab</span>
+          </button>
+
+          <button class="menu-item" id="menu-item-containers" aria-label="Manage Containers">
+            <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 7l-8-4-8 4 8 4 8-4z"></path>
+              <path d="M4 12l8 4 8-4"></path>
+              <path d="M4 17l8 4 8-4"></path>
+            </svg>
+            <span>Manage Containers</span>
+          </button>
+
           <button class="menu-item" id="menu-item-history" aria-label="History">
             <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="10"></circle>
@@ -122,6 +141,10 @@
               <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
             </svg>
           </div>
+          <button id="container-badge" class="nb-chip container-badge nb-u-hidden" title="Container" aria-label="Container">
+            <span class="container-badge-dot" id="container-badge-dot"></span>
+            <span class="container-badge-label" id="container-badge-label"></span>
+          </button>
           <div id="address-display" class="address-display"></div>
           <input type="text" id="address-input" class="hidden" placeholder="Search or type URL..." autocomplete="off">
           <div id="loading-indicator" class="loading-spinner hidden"></div>
@@ -156,6 +179,9 @@
         </div>
       </div>
     </header>
+
+    <!-- Container tab chooser (new / reopen / move) -->
+    <div id="container-picker" class="napture-dropdown-menu container-picker hidden" role="menu" aria-label="Choose a container"></div>
 
     <!-- Omnibar Firefox-Style Downloads Popup -->
     <div id="omnibar-downloads-popup" class="omnibar-popup hidden">

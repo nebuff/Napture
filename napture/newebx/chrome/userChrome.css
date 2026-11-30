@@ -3834,3 +3834,80 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
 body.sidebar-collapsed .sidebar-bottom-container::before {
   display: none;
 }
+
+/* ---- Multi-account container tabs (Napture design system) ---- */
+.tab.has-container {
+  --container-color: var(--nb-accent);
+}
+
+.tab-container-stripe {
+  position: absolute;
+  left: 0;
+  top: var(--nb-space-3);
+  bottom: var(--nb-space-3);
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--container-color);
+  pointer-events: none;
+}
+
+.tab.has-container.active .tab-container-stripe {
+  width: 4px;
+}
+
+.container-badge {
+  max-width: 140px;
+}
+
+.container-badge-dot {
+  width: var(--nb-space-3);
+  height: var(--nb-space-3);
+  border-radius: var(--nb-radius-full);
+  background: var(--container-color, var(--nb-accent));
+  flex-shrink: 0;
+}
+
+.container-badge-label {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.container-picker {
+  position: fixed;
+  z-index: var(--nb-z-modal);
+  width: calc(var(--sidebar-width) - 24px);
+  min-width: 180px;
+  max-height: min(440px, calc(100vh - var(--nb-space-9)));
+  overflow-y: auto;
+}
+
+.container-picker .menu-item {
+  flex-shrink: 0;
+}
+
+.container-picker-hint {
+  margin-left: auto;
+  padding-left: var(--nb-space-4);
+  color: var(--popup-text-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.container-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--nb-icon-md);
+  height: var(--nb-icon-md);
+  border-radius: var(--nb-radius-sm);
+  color: var(--nb-text-on-accent);
+  flex-shrink: 0;
+}
+
+.container-swatch.is-none {
+  background: transparent;
+  border: 1px dashed var(--nb-border-strong);
+  color: var(--nb-text-muted);
+}

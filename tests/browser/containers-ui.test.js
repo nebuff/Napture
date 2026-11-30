@@ -1,0 +1,99 @@
+/**
+ * @jest-environment jsdom
+ */
+const { loadRendererFixture } = require('./helpers/renderer-fixture');
+
+const CONTAINERS = [
+  { id: 'work', name: 'Work', color: '#f18e32', icon: 'briefcase' },
+  { id: 'personal', name: 'Personal', color: '#4f7cff', icon: 'circle' }
+];
+
+let renderer;
+
+beforeAll(async () => {
+  jest.useFakeTimers();
+  renderer = loadRendererFixture();
+  await Promise.resolve();
+  await Promise.resolve();
+});
+
+afterAll(() => {
+  jest.useRealTimers();
+});
+
+beforeEach(() => {
+  window.tabs = [];
+  window.activeTabId = null;
+  window.naptureAPI.createTab = jest.fn();
+  window.naptureAPI.switchTab = jest.fn();
+  window.naptureAPI.closeTab = jest.fn();
+  window.naptureAPI.openSettingsWindow = jest.fn();
+  window.naptureAPI.setContainerOverlayOpen = jest.fn();
+  window.naptureAPI.setContainerSite = jest.fn(() => Promise.resolve({
+    containers: CONTAINERS,
+    sites: { 'example.com': 'work' }
+  }));
+  renderer.applyContainerState({ containers: CONTAINERS, sites: {} });
+});
+
+describe('container tabs in the renderer', () => {
+  it('creates an isolated tab and paints its container stripe and badge', () => {
+    const tabId = renderer.createTab('https://private.example/', true, null, false, false, 'work');
+
+    expect(window.tabs[0]).toMatchObject({ id: tabId, containerId: 'work' });
+    expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
+      tabId,
+      'https://private.example/',
+      { containerId: 'work' }
+    );
+
+    const tabEl = document.querySelector(`.tab[data-tab-id="${tabId}"]`);
+    expect(tabEl.classList.contains('has-container')).toBe(true);
+    expect(tabEl.querySelector('.tab-container-stripe')).not.toBeNull();
+    expect(document.getElementById('container-badge').classList.contains('nb-u-hidden')).toBe(false);
+    expect(document.getElementById('container-badge').classList.contains('nb-chip')).toBe(true);
+    expect(document.getElementById('container-badge-label').textContent).toBe('Work');
+  });
+
+  it('uses a site assignment when opening a URL without an explicit container', () => {
+    renderer.applyContainerState({ containers: CONTAINERS, sites: { 'example.com': 'work' } });
+
+    const tabId = renderer.createTab('https://accounts.example.com/login', true);
+    expect(window.tabs.find((tab) => tab.id === tabId).containerId).toBe('work');
+    expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
+      tabId,
+      'https://accounts.example.com/login',
+      { containerId: 'work' }
+    );
+  });
+
+  it('does not merge the same URL across container boundaries', () => {
+    const url = 'https://shared.example/';
+    const defaultTabId = renderer.createTab(url, true);
+    const workTabId = renderer.createTab(url, true, null, false, false, 'work');
+
+    expect(workTabId).not.toBe(defaultTabId);
+    expect(window.tabs).toHaveLength(2);
+    expect(window.tabs.map((tab) => tab.containerId)).toEqual(['none', 'work']);
+  });
+
+  it('builds the container chooser from the same menu components as the Napture menu', () => {
+    renderer.openContainerPicker({ mode: 'new' });
+
+    const picker = document.getElementById('container-picker');
+    expect(picker.classList.contains('napture-dropdown-menu')).toBe(true);
+    expect(picker.classList.contains('container-picker')).toBe(true);
+    expect(picker.classList.contains('hidden')).toBe(false);
+    // Menus are not dialogs: no heading/title row.
+    expect(picker.querySelector('.nb-menu__group')).toBeNull();
+    expect(picker.querySelector('.container-picker-heading')).toBeNull();
+    expect(picker.querySelector('.menu-divider')).not.toBeNull();
+    // No Container, the two configured containers, and Manage Containers.
+    const items = picker.querySelectorAll('.menu-item');
+    expect(items).toHaveLength(4);
+    expect(window.naptureAPI.setContainerOverlayOpen).not.toHaveBeenCalled();
+
+    items[items.length - 1].click();
+    expect(window.naptureAPI.openSettingsWindow).toHaveBeenCalledWith({ section: 'containers' });
+  });
+});

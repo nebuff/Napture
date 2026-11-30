@@ -155,6 +155,17 @@ if (isInternalPage()) {
       getSettings: () => ipcRenderer.invoke('get-settings'),
       saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
       saveAllSettings: (settings) => ipcRenderer.invoke('save-all-settings', settings),
+      getContainers: () => ipcRenderer.invoke('containers:get-state'),
+      createContainer: (data) => ipcRenderer.invoke('containers:create', data),
+      updateContainer: (id, patch) => ipcRenderer.invoke('containers:update', { id, patch }),
+      deleteContainer: (id) => ipcRenderer.invoke('containers:delete', { id }),
+      setContainerSite: (url, containerId) => ipcRenderer.invoke('containers:set-site', { url, containerId }),
+      clearContainerData: (id) => ipcRenderer.invoke('containers:clear-data', { id }),
+      onContainersChanged: (callback) => {
+        const subscription = (event, state) => callback(state);
+        ipcRenderer.on('containers-changed', subscription);
+        return () => ipcRenderer.removeListener('containers-changed', subscription);
+      },
       extensionsList: () => ipcRenderer.invoke('extensions:list'),
       extensionsInstall: (input) => ipcRenderer.invoke('extensions:install', input),
       extensionsRemove: (extensionId) => ipcRenderer.invoke('extensions:remove', extensionId),

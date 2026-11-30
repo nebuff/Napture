@@ -373,4 +373,36 @@ describe('Design system - adoption', () => {
     expect(html).toContain(coreCSS);
     expect(html).toContain('data-nb-surface="page"');
   });
+
+  it('builds container chrome from design system components', () => {
+    const shell = fs.readFileSync(path.join(root, 'napture/renderer/index.html'), 'utf8');
+    const renderer = fs.readFileSync(path.join(root, 'napture/renderer/renderer.js'), 'utf8');
+    const chrome = fs.readFileSync(
+      path.join(root, 'napture/newebx/chrome/userChrome.css'),
+      'utf8'
+    );
+
+    expect(shell).toContain('class="nb-chip container-badge');
+    expect(shell).toContain('class="napture-dropdown-menu container-picker');
+    expect(shell).not.toContain('class="nb-menu container-picker');
+    expect(shell).not.toContain('container-manager-overlay');
+
+    // The chooser is the same menu component as the app menu, not a bespoke
+    // popover or a dialog with a heading.
+    expect(renderer).toContain("className = 'menu-item'");
+    expect(renderer).toContain("className = 'menu-divider'");
+    expect(renderer).toContain('container-picker-hint');
+    expect(renderer).not.toContain('nb-menu__group');
+    expect(renderer).not.toContain('setContainerOverlayOpen');
+    expect(renderer).toContain("openSettingsWindow({ section: 'containers' })");
+    expect(renderer).not.toContain('openContainerManager');
+    expect(renderer).not.toContain('container-picker-item');
+
+    // The remaining container CSS is layout/data only; every visual value
+    // comes from the design system.
+    const containerCss = chrome.slice(chrome.indexOf('Multi-account container tabs'));
+    expect(containerCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+    expect(containerCss).not.toContain('.container-manager-overlay');
+    expect(containerCss).not.toContain('.container-manager-btn');
+  });
 });

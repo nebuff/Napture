@@ -58,6 +58,8 @@ function isWindows11() {
 
 let db = null;
 const { initDB, searchHistory, addHistory, getSetting, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, clearAllSessions, optimizeDatabase, setHistoryChangeListener } = require('./db/history');
+const containerStore = require('./containers');
+containerStore.setSessionModule(session);
 
 let downloadHistory = [];
 const activeDownloadItems = new Map();
@@ -822,6 +824,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
     if (!targetWebContents || targetWebContents.isDestroyed() || (typeof targetWebContents.isCrashed === 'function' && targetWebContents.isCrashed())) return;
 
     const template = [];
+    const sourceContainerId = getContainerForWebContents(targetWebContents);
 
     if (params && params.selectionText && params.selectionText.trim().length > 0) {
       if (params.isEditable) {
@@ -847,7 +850,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
             const mw = getMainWindow();
             if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
               const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(selectedText)}`;
-              mw.webContents.send('open-url-in-new-tab', { url: searchUrl });
+              mw.webContents.send('open-url-in-new-tab', { url: searchUrl, containerId: sourceContainerId });
             }
           } catch (err) {
             console.error('[ContextMenu] Search click error:', err);
@@ -876,7 +879,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
             try {
               const mw = getMainWindow();
               if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
-                mw.webContents.send('open-url-in-new-tab', { url: params.linkURL });
+                mw.webContents.send('open-url-in-new-tab', { url: params.linkURL, containerId: sourceContainerId });
               }
             } catch (err) {
               console.error('[ContextMenu] Open link click error:', err);
@@ -905,7 +908,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
             try {
               const mw = getMainWindow();
               if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
-                mw.webContents.send('open-url-in-new-tab', { url: params.srcURL });
+                mw.webContents.send('open-url-in-new-tab', { url: params.srcURL, containerId: sourceContainerId });
               }
             } catch (err) {
               console.error('[ContextMenu] Open image click error:', err);
@@ -1005,7 +1008,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
             if (mw && !mw.isDestroyed() && targetWebContents && !targetWebContents.isDestroyed()) {
               const currentUrl = targetWebContents.getURL() || '';
               const sourceUrl = currentUrl.startsWith('http') || currentUrl.startsWith('file') ? `view-source:${currentUrl}` : currentUrl;
-              if (sourceUrl) mw.webContents.send('open-url-in-new-tab', { url: sourceUrl });
+              if (sourceUrl) mw.webContents.send('open-url-in-new-tab', { url: sourceUrl, containerId: sourceContainerId });
             }
           } catch (err) {}
         }
@@ -1302,8 +1305,113 @@ function injectRoundingElements(webContents) {
 }
 
 const tabViews = new Map(); // tabId -> WebContentsView
+const tabContainers = new Map(); // tabId -> container id (none = default session)
 const tabFavicons = new Map(); // tabId -> last favicon URL seen (for cross-window UI)
 const tabThemeColors = new Map(); // tabId -> last resolved dynamic-background colour (null = none)
+const configuredContainerSessions = new WeakSet();
+
+// Set inside app.whenReady() once the ad blocker and privacy handlers exist.
+// Container sessions created before that point simply stay unconfigured until
+// the first tab asks for one.
+let configureContainerSession = null;
+
+function getTabContainerId(tabId) {
+  return containerStore.normalizeContainerId(tabContainers.get(tabId));
+}
+
+function rememberTabContainer(tabId, containerId) {
+  let id = containerStore.normalizeContainerId(containerId);
+  if (id !== containerStore.DEFAULT_CONTAINER_ID && !containerStore.getContainer(id)) {
+    id = containerStore.DEFAULT_CONTAINER_ID;
+  }
+  if (id === containerStore.DEFAULT_CONTAINER_ID) tabContainers.delete(tabId);
+  else tabContainers.set(tabId, id);
+  return id;
+}
+
+function ensureContainerSessionConfigured(containerId) {
+  const id = containerStore.normalizeContainerId(containerId);
+  const sess = containerStore.getSessionForContainer(id);
+  if (id === containerStore.DEFAULT_CONTAINER_ID) return sess;
+  if (sess && configureContainerSession && !configuredContainerSessions.has(sess)) {
+    configuredContainerSessions.add(sess);
+    try { configureContainerSession(sess); } catch (e) {
+      console.error('[Containers] Failed to configure session:', e);
+    }
+  }
+  return sess;
+}
+
+function getContainerForWebContents(contents) {
+  if (!contents) return containerStore.DEFAULT_CONTAINER_ID;
+  for (const [tabId, view] of tabViews) {
+    if (view && !view.webContents.isDestroyed() && view.webContents === contents) return getTabContainerId(tabId);
+  }
+  return containerStore.DEFAULT_CONTAINER_ID;
+}
+
+function getAllBrowserSessions() {
+  const list = [session.defaultSession];
+  for (const container of containerStore.getContainers()) {
+    try { list.push(containerStore.getSessionForContainer(container.id)); } catch (e) {}
+  }
+  return list;
+}
+
+function getContainerState() {
+  return {
+    containers: containerStore.getContainers(),
+    sites: containerStore.readSites(),
+    defaultContainerId: containerStore.DEFAULT_CONTAINER_ID
+  };
+}
+
+function broadcastContainersChanged() {
+  const payload = getContainerState();
+  for (const win of browserWindows) {
+    if (win && !win.isDestroyed()) {
+      try { win.webContents.send('containers-changed', payload); } catch (e) {}
+    }
+  }
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    try { settingsWindow.webContents.send('containers-changed', payload); } catch (e) {}
+  }
+}
+
+function closeTabsInContainer(containerId) {
+  const id = containerStore.normalizeContainerId(containerId);
+  if (id === containerStore.DEFAULT_CONTAINER_ID) return [];
+  const closed = [];
+  for (const win of browserWindows) {
+    if (!win || win.isDestroyed()) continue;
+    const state = getWindowState(win);
+    if (!state) continue;
+    for (const tabId of Array.from(state.tabs)) {
+      if (getTabContainerId(tabId) !== id) continue;
+      closed.push(tabId);
+      const view = tabViews.get(tabId);
+      if (view) {
+        try {
+          if (win.contentView && win.contentView.children.includes(view)) win.contentView.removeChildView(view);
+          if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
+        } catch (e) {}
+        tabViews.delete(tabId);
+      }
+      state.tabs.delete(tabId);
+      state.sleptTabs.delete(tabId);
+      state.sleepingTabInfo.delete(tabId);
+      const mruIndex = state.mruTabs.indexOf(tabId);
+      if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
+      if (state.activeTabId === tabId) state.activeTabId = null;
+      tabContainers.delete(tabId);
+      tabFavicons.delete(tabId);
+      tabThemeColors.delete(tabId);
+      try { fs.unlinkSync(path.join(getArchivePath(), `${tabId}.json`)); } catch (e) {}
+      try { win.webContents.send('remove-tab', tabId); } catch (e) {}
+    }
+  }
+  return closed;
+}
 
 function initSuggestionsView(win, state) {
   if (state.suggestionsView) return;
@@ -1555,6 +1663,7 @@ function claimWarmWindow(x, y, width, height) {
         }
         tabFavicons.delete(tabId);
         tabThemeColors.delete(tabId);
+        tabContainers.delete(tabId);
       }
       if (state.suggestionsView) {
         try { state.suggestionsView.webContents.destroy(); } catch(e) {}
@@ -1571,6 +1680,7 @@ function claimWarmWindow(x, y, width, height) {
     }
     if (browserWindows.size === 0 && !isUpdating && !isImporting) {
       tabViews.clear();
+      tabContainers.clear();
       destroyViewPool();
       if (process.platform !== 'darwin') {
         app.quit();
@@ -1764,6 +1874,8 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     return;
   }
 
+  // The toolbar customizer lives in the renderer beneath the native
+  // WebContentsView. Park the view so it is visible instead of being covered.
   if (state.isToolbarCustomizing) {
     activeView.setBounds({ x: -10000, y: -10000, width: Math.max(1, winW), height: Math.max(1, winH) });
     return;
@@ -1839,7 +1951,7 @@ function wireWindowMoveSync(win) {
 
 // IPC Handlers: Controlling Viewports from UI
 
-let viewPool = [];
+const viewPools = new Map(); // container id -> pre-warmed WebContentsViews
 let _archivePath = null;
 
 function getArchivePath() {
@@ -1858,26 +1970,29 @@ function getArchivePath() {
 const rehydrateArchivedTab = (view, tabId, url) =>
   tabSleeper.rehydrateArchivedTab(getTabSleeperRuntime(), view, tabId, url);
 
-function createViewForPool() {
-  const view = new WebContentsView({
-    webPreferences: {
-      preload: path.join(__dirname, 'tab-preload.js'),
-      userAgent: cleanUserAgent,
-      sandbox: true,
-      nodeIntegration: false,
-      contextIsolation: true,
-      javascript: true,
-      webSecurity: true,
-      safeDialogs: true
-    }
-  });
+function createViewForPool(containerId = containerStore.DEFAULT_CONTAINER_ID) {
+  const normalizedContainerId = containerStore.normalizeContainerId(containerId);
+  const webPreferences = {
+    preload: path.join(__dirname, 'tab-preload.js'),
+    userAgent: cleanUserAgent,
+    sandbox: true,
+    nodeIntegration: false,
+    contextIsolation: true,
+    javascript: true,
+    webSecurity: true,
+    safeDialogs: true
+  };
+  const partition = containerStore.getPartitionForContainer(normalizedContainerId);
+  if (partition) webPreferences.partition = partition;
+
+  const view = new WebContentsView({ webPreferences });
+  view._naptureContainerId = normalizedContainerId;
 
   // Attach a temporary listener to self-prune if the process dies while in the pool.
   const crashHandler = () => {
-    const idx = viewPool.indexOf(view);
-    if (idx !== -1) {
-      viewPool.splice(idx, 1);
-    }
+    const pool = viewPools.get(normalizedContainerId) || [];
+    const idx = pool.indexOf(view);
+    if (idx !== -1) pool.splice(idx, 1);
   };
   // Store the handler on the view to easily remove it later when taken out of pool
   view._poolCrashHandler = crashHandler;
@@ -1890,10 +2005,13 @@ function createViewForPool() {
   return view;
 }
 
-function getPooledView() {
+function getPooledView(containerId = containerStore.DEFAULT_CONTAINER_ID) {
+  const normalizedContainerId = containerStore.normalizeContainerId(containerId);
+  ensureContainerSessionConfigured(normalizedContainerId);
+  const pool = viewPools.get(normalizedContainerId) || [];
   let viewToReturn = null;
-  while (viewPool.length > 0) {
-    const view = viewPool.pop();
+  while (pool.length > 0) {
+    const view = pool.pop();
     if (view && view.webContents && !view.webContents.isDestroyed()) {
       const isCrashed = typeof view.webContents.isCrashed === 'function' ? view.webContents.isCrashed() : false;
       if (!isCrashed) {
@@ -1908,7 +2026,7 @@ function getPooledView() {
     // If it was destroyed or crashed, we just pop another one.
   }
   if (!viewToReturn) {
-    viewToReturn = createViewForPool();
+    viewToReturn = createViewForPool(normalizedContainerId);
   }
   viewToReturn._createdAt = Date.now();
   return viewToReturn;
@@ -1916,21 +2034,27 @@ function getPooledView() {
 
 let viewPoolTrimTimer = null;
 
-function destroyViewPool() {
+function destroyViewPool(containerId = null) {
   if (viewPoolTrimTimer) {
     clearTimeout(viewPoolTrimTimer);
     viewPoolTrimTimer = null;
   }
-  for (const view of viewPool) {
-    try {
-      if (view && view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
-    } catch (e) {}
+  const ids = containerId == null
+    ? Array.from(viewPools.keys())
+    : [containerStore.normalizeContainerId(containerId)];
+  for (const id of ids) {
+    const pool = viewPools.get(id) || [];
+    for (const view of pool) {
+      try {
+        if (view && view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
+      } catch (e) {}
+    }
+    viewPools.delete(id);
   }
-  viewPool = [];
 }
 
-// Keep at most one blank renderer warm. Two pre-warmed processes cost memory
-// permanently, and the pool is torn down after a minute of no tab creation.
+// Keep at most one blank renderer warm per container. Two pre-warmed processes
+// cost memory permanently, and pools are torn down after a minute without use.
 function scheduleViewPoolTrim() {
   if (viewPoolTrimTimer) clearTimeout(viewPoolTrimTimer);
   viewPoolTrimTimer = setTimeout(() => {
@@ -1940,12 +2064,14 @@ function scheduleViewPoolTrim() {
   if (viewPoolTrimTimer.unref) viewPoolTrimTimer.unref();
 }
 
-function replenishViewPool() {
-  // Clean up any naturally destroyed views before counting
-  viewPool = viewPool.filter(v => v && v.webContents && !v.webContents.isDestroyed() && !(typeof v.webContents.isCrashed === 'function' && v.webContents.isCrashed()));
+function replenishViewPool(containerId = containerStore.DEFAULT_CONTAINER_ID) {
+  const normalizedContainerId = containerStore.normalizeContainerId(containerId);
+  const pool = (viewPools.get(normalizedContainerId) || []).filter(v => v && v.webContents && !v.webContents.isDestroyed() && !(typeof v.webContents.isCrashed === 'function' && v.webContents.isCrashed()));
+  viewPools.set(normalizedContainerId, pool);
 
-  if (viewPool.length < 1) {
-    viewPool.push(createViewForPool());
+  if (pool.length < 1) {
+    ensureContainerSessionConfigured(normalizedContainerId);
+    pool.push(createViewForPool(normalizedContainerId));
   }
   scheduleViewPoolTrim();
 }
@@ -2116,7 +2242,11 @@ function setupTabView(view, tabId, win) {
     const targetWin = getTargetWin();
     const state = targetWin ? getWindowState(targetWin) : null;
     if (details && (details.reason === 'oom' || details.reason === 'memory-eviction')) {
-      try { const { session } = require('electron'); session.defaultSession.clearCache(); session.defaultSession.clearHostResolverCache(); } catch(e) {}
+      try {
+        const tabSession = ensureContainerSessionConfigured(getTabContainerId(tabId));
+        tabSession.clearCache();
+        tabSession.clearHostResolverCache();
+      } catch(e) {}
     }
     if (state && state.activeTabId === tabId) {
       // Reload active tab to recover from blank screen, but never let a crashing
@@ -2495,6 +2625,8 @@ function setupTabView(view, tabId, win) {
   // Capture link clicks configured with target="_blank" and open them in a tab, while allowing popup/OAuth auth windows
   webContents.setWindowOpenHandler((details) => {
     const targetUrl = unwrapRedirectUrl(details.url);
+    const sourceContainerId = getTabContainerId(tabId);
+    const sourcePartition = containerStore.getPartitionForContainer(sourceContainerId);
 
     // Determine if this is a genuine programmatic popup window (e.g. OAuth dialog or custom popup with explicit geometry/features)
     const hasPopupFeatures = typeof details.features === 'string' && details.features.length > 0 && (
@@ -2524,7 +2656,8 @@ function setupTabView(view, tabId, win) {
             nodeIntegration: false,
             contextIsolation: true,
             sandbox: true,
-            preload: path.join(__dirname, 'tab-preload.js')
+            preload: path.join(__dirname, 'tab-preload.js'),
+            ...(sourcePartition ? { partition: sourcePartition } : {})
           }
         }
       };
@@ -2532,7 +2665,7 @@ function setupTabView(view, tabId, win) {
 
     const targetWin = getTargetWin() || getMainWindow();
     if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.webContents.send('open-url-in-new-tab', { url: targetUrl });
+      targetWin.webContents.send('open-url-in-new-tab', { url: targetUrl, containerId: sourceContainerId });
     }
     return { action: 'deny' };
   });
@@ -2589,7 +2722,7 @@ function setupTabView(view, tabId, win) {
 
 }
 
-ipcMain.on('create-tab', (event, { tabId, url, defer, title }) => {
+ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId }) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const state = getWindowState(win);
   if (!win || !state) return;
@@ -2611,6 +2744,7 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title }) => {
     }
   }
 
+  const tabContainerId = rememberTabContainer(tabId, containerId);
   state.tabs.add(tabId);
   const mruIndex = state.mruTabs.indexOf(tabId);
   if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
@@ -2623,12 +2757,12 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title }) => {
   // process on it until the user actually activates it.
   if (defer) {
     state.sleptTabs.add(tabId);
-    state.sleepingTabInfo.set(tabId, { url, title: title || 'New Tab' });
+    state.sleepingTabInfo.set(tabId, { url, title: title || 'New Tab', containerId: tabContainerId });
     return;
   }
 
-  const view = getPooledView();
-  setTimeout(replenishViewPool, 500);
+  const view = getPooledView(tabContainerId);
+  setTimeout(() => replenishViewPool(tabContainerId), 500);
 
   const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
   if (isInternalUrl) {
@@ -2659,8 +2793,9 @@ ipcMain.on('warmup-tab', (event, { tabId, url }) => {
   if (!view) {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return;
-    view = getPooledView();
-    setTimeout(replenishViewPool, 500);
+    const warmContainerId = getTabContainerId(tabId);
+    view = getPooledView(warmContainerId);
+    setTimeout(() => replenishViewPool(warmContainerId), 500);
     const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
     if (isInternalUrl) {
       view.setBackgroundColor('#00000000');
@@ -3491,10 +3626,11 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   state.lastViewportBounds = null;
   let newActiveView = getActiveView(win);
 
-  // Recreate discarded or destroyed view
+  // Recreate discarded or destroyed view in the tab's own container session.
   if (!newActiveView) {
-    newActiveView = getPooledView();
-    setTimeout(replenishViewPool, 500);
+    const tabContainerId = getTabContainerId(tabId);
+    newActiveView = getPooledView(tabContainerId);
+    setTimeout(() => replenishViewPool(tabContainerId), 500);
     const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
     if (isInternalUrl) {
       newActiveView.setBackgroundColor('#00000000');
@@ -3857,6 +3993,7 @@ ipcMain.on('close-tab', (event, tabId) => {
 
   tabFavicons.delete(tabId);
   tabThemeColors.delete(tabId);
+  tabContainers.delete(tabId);
 
   // Another window may be showing this tab purely as a remote placeholder.
   // Its active id is now dead; clear it so layout/navigation cannot latch onto
@@ -3910,8 +4047,9 @@ ipcMain.on('navigate', (event, url) => {
   // while this window is showing "this tab is already focused elsewhere".
   const ownsActiveTab = !!(state.activeTabId && state.tabs.has(state.activeTabId));
   if (!activeView && state.activeTabId && ownsActiveTab) {
-    activeView = getPooledView();
-    setTimeout(replenishViewPool, 500);
+    const tabContainerId = getTabContainerId(state.activeTabId);
+    activeView = getPooledView(tabContainerId);
+    setTimeout(() => replenishViewPool(tabContainerId), 500);
     tabViews.set(state.activeTabId, activeView);
     setupTabView(activeView, state.activeTabId, win);
     if (typeof activeView.setVisible === 'function') {
@@ -4193,6 +4331,7 @@ function adoptDetachedTabIntoWindow(newWin, tabId, url, title) {
     url,
     title,
     favicon: tabFavicons.get(tabId) || null,
+    containerId: getTabContainerId(tabId),
     // Carried with the payload so the new window paints with the tab's own tint
     // immediately (rather than the previous tab's / the default).
     themeColor: themeColor === undefined ? null : themeColor
@@ -4901,6 +5040,7 @@ ipcMain.on('open-settings-window', (event, options) => {
   openSettingsWindow(options);
 });
 
+
 // Opens http(s) links from the settings window (manual update downloads) in the
 // user's real browser instead of navigating the settings page away.
 ipcMain.handle('open-external', async (event, url) => {
@@ -4931,7 +5071,12 @@ function broadcastSettingChanged(key, value) {
 }
 
 ipcMain.handle('get-settings', () => {
-  return getAllSettings();
+  const settings = getAllSettings();
+  try {
+    settings.containers = containerStore.getContainers();
+    settings.containerSites = containerStore.readSites();
+  } catch (e) {}
+  return settings;
 });
 
 ipcMain.handle('trigger-toolbar-customize', () => {
@@ -5190,8 +5335,10 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   if (key === 'customFilters' && typeof adblockCustomFilterReloader === 'function') {
     adblockCustomFilterReloader(value);
   }
-  if (key === 'spellCheck' && session.defaultSession) {
-    try { session.defaultSession.setSpellCheckerEnabled(Boolean(value)); } catch (e) {}
+  if (key === 'spellCheck') {
+    for (const targetSession of getAllBrowserSessions()) {
+      try { targetSession.setSpellCheckerEnabled(Boolean(value)); } catch (e) {}
+    }
   }
   if (key === 'defaultZoom') {
     const factor = parseInt(value, 10) / 100;
@@ -5531,8 +5678,10 @@ ipcMain.handle('save-all-settings', (event, settings) => {
     } else if (settings.batterySaver !== undefined) {
       applyPerformanceMode(settings.batterySaver ? 'battery_saver' : 'balanced');
     }
-    if (settings.spellCheck !== undefined && session.defaultSession) {
-      try { session.defaultSession.setSpellCheckerEnabled(Boolean(settings.spellCheck)); } catch (e) {}
+    if (settings.spellCheck !== undefined) {
+      for (const targetSession of getAllBrowserSessions()) {
+        try { targetSession.setSpellCheckerEnabled(Boolean(settings.spellCheck)); } catch (e) {}
+      }
     }
   }
   broadcastSettingChanged('ALL', settings);
@@ -6483,7 +6632,8 @@ function saveCurrentSessionFromMain() {
               id: tabId,
               url: info.url,
               title: info.title || 'New Tab',
-              isPinned: 0
+              isPinned: 0,
+              containerId: getTabContainerId(tabId)
             });
           }
           continue;
@@ -6495,7 +6645,8 @@ function saveCurrentSessionFromMain() {
           id: tabId,
           url: rawUrl,
           title: title,
-          isPinned: 0
+          isPinned: 0,
+          containerId: getTabContainerId(tabId)
         });
       }
     }
@@ -6518,6 +6669,56 @@ ipcMain.handle('load-session', (event) => {
     return [];
   }
   return require('./db/history').loadSession();
+});
+
+// ---- Container tabs ----
+// Firefox's context identities are extension metadata plus an isolated cookie
+// store. Napture owns both sides natively: these handlers manage the metadata,
+// while WebContentsViews are created with a per-container persistent partition.
+ipcMain.handle('containers:get-state', () => getContainerState());
+
+ipcMain.handle('containers:create', (event, data) => {
+  containerStore.createContainer(data || {});
+  broadcastContainersChanged();
+  return getContainerState();
+});
+
+ipcMain.handle('containers:update', (event, { id, patch } = {}) => {
+  containerStore.updateContainer(id, patch || {});
+  broadcastContainersChanged();
+  return getContainerState();
+});
+
+ipcMain.handle('containers:delete', async (event, { id } = {}) => {
+  const containerId = containerStore.normalizeContainerId(id);
+  closeTabsInContainer(containerId);
+  try {
+    const targetSession = containerStore.getSessionForContainer(containerId);
+    await targetSession.clearStorageData();
+    try { await targetSession.clearCache(); } catch (e) {}
+  } catch (e) {}
+  destroyViewPool(containerId);
+  containerStore.deleteContainer(containerId);
+  broadcastContainersChanged();
+  return getContainerState();
+});
+
+ipcMain.handle('containers:set-site', (event, { url, containerId } = {}) => {
+  containerStore.setSiteContainer(url, containerId);
+  broadcastContainersChanged();
+  return getContainerState();
+});
+
+ipcMain.handle('containers:clear-data', async (event, { id } = {}) => {
+  const containerId = containerStore.normalizeContainerId(id);
+  if (containerId === containerStore.DEFAULT_CONTAINER_ID) {
+    throw new Error('Use Clear Browsing Data for the default container.');
+  }
+  if (!containerStore.getContainer(containerId)) throw new Error('Container not found.');
+  const targetSession = ensureContainerSessionConfigured(containerId);
+  await targetSession.clearStorageData();
+  try { await targetSession.clearCache(); } catch (e) {}
+  return { ok: true };
 });
 ipcMain.handle('consume-update-restart', () => {
   try {
@@ -6553,15 +6754,20 @@ ipcMain.handle('clear-browsing-data', async (event, options = {}) => {
     }
     if (options.cache) types.push('appcache', 'shadercache', 'cachestorage', 'serviceworkers');
     const { session } = require('electron');
-    if (session && session.defaultSession) {
-      await session.defaultSession.clearStorageData({ storages: types });
+    const targetSessions = [];
+    if (session && session.defaultSession) targetSessions.push(session.defaultSession);
+    for (const container of containerStore.getContainers()) {
+      try { targetSessions.push(containerStore.getSessionForContainer(container.id)); } catch (e) {}
+    }
+    for (const targetSession of targetSessions) {
+      await targetSession.clearStorageData({ storages: types });
       if (options.cookies) {
-        try { await session.defaultSession.cookies.flushStore(); } catch (e) {}
+        try { await targetSession.cookies.flushStore(); } catch (e) {}
       }
       if (options.cache) {
         try {
-          await session.defaultSession.clearCache();
-          await session.defaultSession.clearHostResolverCache();
+          await targetSession.clearCache();
+          await targetSession.clearHostResolverCache();
         } catch (e) {}
       }
     }
@@ -6632,7 +6838,15 @@ function getDefaultSettings() {
 
 ipcMain.handle('reset-all-settings', () => {
   const defaults = getDefaultSettings();
+  // Containers and their site assignments are browsing data, not display
+  // preferences. Keep them when resetting preference values.
+  const savedContainers = getSetting('containers', null);
+  const savedContainerSites = getSetting('containerSites', null);
   resetAllSettings(defaults);
+  try {
+    if (savedContainers !== null) setSetting('containers', savedContainers);
+    if (savedContainerSites !== null) setSetting('containerSites', savedContainerSites);
+  } catch (e) {}
   const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
   if (focusedWindow && !focusedWindow.isDestroyed()) {
     getMainWindow().webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
@@ -6642,6 +6856,7 @@ ipcMain.handle('reset-all-settings', () => {
 
 ipcMain.handle('reset-all-data', async () => {
   const defaults = getDefaultSettings();
+  const containerIdsBeforeReset = containerStore.getContainers().map((container) => container.id);
   resetAllData(defaults);
 
   // Sleep archives can contain page state; reset-all-data must remove them.
@@ -6662,20 +6877,25 @@ ipcMain.handle('reset-all-data', async () => {
     syncEngine.resetCookiesSyncState();
   }
 
-  // Clear session storage data (cookies, storage, cache)
-  const { session } = require('electron');
-  if (session && session.defaultSession) {
+  // Clear session storage data (cookies, storage, cache) in every container.
+  const resetSessions = getAllBrowserSessions();
+  for (const containerId of containerIdsBeforeReset) {
+    try { resetSessions.push(containerStore.getSessionForContainer(containerId)); } catch (e) {}
+  }
+  for (const targetSession of resetSessions) {
     try {
-      await session.defaultSession.clearStorageData({
+      await targetSession.clearStorageData({
         storages: ['cookies', 'localStorage', 'sessionStorage', 'appcache', 'shadercache', 'cachestorage', 'serviceworkers', 'indexdb', 'websql']
       });
-      await session.defaultSession.cookies.flushStore();
-      await session.defaultSession.clearCache();
-      await session.defaultSession.clearHostResolverCache();
+      await targetSession.cookies.flushStore();
+      await targetSession.clearCache();
+      await targetSession.clearHostResolverCache();
     } catch (e) {
       console.error('Error clearing session storage data:', e);
     }
   }
+  tabContainers.clear();
+  destroyViewPool();
 
   // Reset tab views and state across all open browser windows
   if (typeof browserWindows !== 'undefined' && browserWindows) {
@@ -6998,11 +7218,15 @@ syncEngine.setSyncUpdateNotifier((data) => {
   const { BrowserWindow, session } = require('electron');
   if (data && data.importedSettings) {
     const s = data.importedSettings;
-    if (s.spellCheck !== undefined && session && session.defaultSession) {
-      try { session.defaultSession.setSpellCheckerEnabled(Boolean(s.spellCheck)); } catch (e) {}
+    if (s.spellCheck !== undefined) {
+      for (const targetSession of getAllBrowserSessions()) {
+        try { targetSession.setSpellCheckerEnabled(Boolean(s.spellCheck)); } catch (e) {}
+      }
     }
-    if (s.language && session && session.defaultSession) {
-      try { session.defaultSession.setSpellCheckerLanguages([s.language]); } catch (e) {}
+    if (s.language) {
+      for (const targetSession of getAllBrowserSessions()) {
+        try { targetSession.setSpellCheckerLanguages([s.language]); } catch (e) {}
+      }
     }
     if (s.performanceMode !== undefined) {
       applyPerformanceMode(s.performanceMode);
@@ -7500,11 +7724,11 @@ app.whenReady().then(async () => {
   const chromeVersion = activeChromiumVersion;
   const chromeMajorVersion = chromeVersion.split('.')[0];
 
-  try {
-    session.defaultSession.setUserAgent(cleanUserAgent);
-  } catch (e) {}
-
-  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+  // Every container runs in its own Session. The privacy/header/profile
+  // configuration is therefore applied per session instead of once to the
+  // default session only.
+  function applyRequestHeaders(targetSession) {
+    targetSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = { ...details.requestHeaders };
     if (getSetting('doNotTrack', false)) {
       headers['DNT'] = '1';
@@ -7537,8 +7761,9 @@ app.whenReady().then(async () => {
         }
       }
     }
-    callback({ cancel: false, requestHeaders: headers });
-  });
+      callback({ cancel: false, requestHeaders: headers });
+    });
+  }
 
   const adTrackerPatterns = [
     'fpjs.io',
@@ -7614,6 +7839,16 @@ app.whenReady().then(async () => {
     } catch (e) {}
   }
 
+  const adblockPreloadSessions = new WeakSet();
+  function registerAdblockPreload(targetSession) {
+    if (!targetSession || adblockPreloadSessions.has(targetSession)) return;
+    try {
+      const preloadPath = require.resolve('@ghostery/adblocker-electron-preload');
+      targetSession.registerPreloadScript({ type: 'frame', filePath: preloadPath });
+      adblockPreloadSessions.add(targetSession);
+    } catch (e) {}
+  }
+
   try {
     adblockerLib = require('@ghostery/adblocker-electron');
     electronDetailsToRequest = adblockerLib.fromElectronDetails;
@@ -7627,8 +7862,10 @@ app.whenReady().then(async () => {
       try {
         // Cosmetic filtering (hiding ad containers) needs the library's preload in
         // each frame plus its two IPC handlers; it does not touch webRequest.
-        const preloadPath = require.resolve('@ghostery/adblocker-electron-preload');
-        session.defaultSession.registerPreloadScript({ type: 'frame', filePath: preloadPath });
+        registerAdblockPreload(session.defaultSession);
+        for (const container of containerStore.getContainers()) {
+          try { registerAdblockPreload(containerStore.getSessionForContainer(container.id)); } catch (e) {}
+        }
         ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (event, url, msg) => {
           if (!getSetting('adBlock', true)) return { active: false };
           injectCustomCosmeticFilters(event, url, msg);
@@ -7646,7 +7883,7 @@ app.whenReady().then(async () => {
     console.error('Ad blocker unavailable:', err && err.message);
   }
 
-  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+  function handleBeforeRequest(details, callback) {
     const adBlockEnabled = getSetting('adBlock', true);
     let allowlisted = false;
 
@@ -7694,13 +7931,7 @@ app.whenReady().then(async () => {
       } catch (e) {}
     }
     callback({});
-  });
-
-  try {
-    session.defaultSession.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-    session.defaultSession.setSpellCheckerEnabled(Boolean(getSetting('spellCheck', true)));
-    session.defaultSession.setSpellCheckerLanguages([getSetting('language', 'en-US')]);
-  } catch (e) {}
+  }
 
   // Handle standard browser permission requests cleanly without silent failures
   const allowedPermissions = [
@@ -7708,7 +7939,7 @@ app.whenReady().then(async () => {
     'clipboard-read', 'clipboard-write', 'clipboard-sanitized-write',
     'storage-access', 'top-level-storage-access', 'idle-detection', 'window-management'
   ];
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+  function handlePermissionRequest(webContents, permission, callback, details) {
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
       if (blockCookies === 'all') {
@@ -7717,8 +7948,8 @@ app.whenReady().then(async () => {
       return callback(true);
     }
     callback(allowedPermissions.includes(permission));
-  });
-  session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+  }
+  function handlePermissionCheck(webContents, permission, requestingOrigin, details) {
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
       if (blockCookies === 'all') {
@@ -7727,15 +7958,9 @@ app.whenReady().then(async () => {
       return true;
     }
     return allowedPermissions.includes(permission);
-  });
-  if (session.defaultSession && session.defaultSession.cookies) {
-    session.defaultSession.cookies.on('changed', (event, cookie, cause, removed) => {
-      if (isImportingCookies) return;
-      scheduleDebouncedSyncPush();
-    });
   }
 
-  session.defaultSession.on('will-download', (event, item) => {
+  function handleWillDownload(event, item) {
     const configuredDir = getSetting('downloadPath', app.getPath('downloads'));
     const downloadsDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
     const name = item.getFilename();
@@ -7851,8 +8076,35 @@ app.whenReady().then(async () => {
       }
       saveDownloadHistory();
       broadcastDownloadUpdated();
-    });
-  });
+      });
+  }
+
+  function configureSession(targetSession, isDefaultSession = false) {
+    try { targetSession.setUserAgent(cleanUserAgent); } catch (e) {}
+    applyRequestHeaders(targetSession);
+    targetSession.webRequest.onBeforeRequest(handleBeforeRequest);
+    try {
+      targetSession.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+      targetSession.setSpellCheckerEnabled(Boolean(getSetting('spellCheck', true)));
+      targetSession.setSpellCheckerLanguages([getSetting('language', 'en-US')]);
+    } catch (e) {}
+    targetSession.setPermissionRequestHandler(handlePermissionRequest);
+    targetSession.setPermissionCheckHandler(handlePermissionCheck);
+    targetSession.on('will-download', handleWillDownload);
+    if (adBlocker) registerAdblockPreload(targetSession);
+
+    // Cookie sync follows the browser's main profile; container cookie jars are
+    // intentionally local to this device, just like Firefox containers.
+    if (isDefaultSession && targetSession.cookies) {
+      targetSession.cookies.on('changed', () => {
+        if (isImportingCookies) return;
+        scheduleDebouncedSyncPush();
+      });
+    }
+  }
+
+  configureContainerSession = (targetSession) => configureSession(targetSession, false);
+  configureSession(session.defaultSession, true);
 
   // Load any installed Chrome extensions into the default session before tabs open
   try {

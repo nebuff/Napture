@@ -967,7 +967,12 @@ function showTabContextMenu(e, targetType, targetId, tabData = null) {
     }
     menuItems.push({ label: 'Toggle Mute', action: 'mute' });
     menuItems.push({ label: 'Duplicate', action: 'duplicate-tab' });
-    
+    menuItems.push({
+      label: targetType === 'regular' ? 'Reopen in Container…' : 'Open in Container Tab…',
+      action: targetType === 'regular' ? 'reopen-in-container' : 'open-in-container-tab',
+      enabled: !!(tabData && tabData.url)
+    });
+
     if (targetType === 'regular') {
       menuItems.push({ label: 'Close Tab', action: 'close-tab' });
       menuItems.push({ label: 'Close Other Tabs', action: 'close-other-tabs' });
@@ -1011,7 +1016,8 @@ function showTabContextMenu(e, targetType, targetId, tabData = null) {
     title: typeof tabData.title === 'string' ? tabData.title : '',
     url: typeof tabData.url === 'string' ? tabData.url : '',
     favicon: typeof tabData.favicon === 'string' ? tabData.favicon : null,
-    tabId: typeof tabData.tabId === 'string' || typeof tabData.tabId === 'number' ? tabData.tabId : null
+    tabId: typeof tabData.tabId === 'string' || typeof tabData.tabId === 'number' ? tabData.tabId : null,
+    containerId: typeof tabData.containerId === 'string' ? tabData.containerId : 'none'
   } : null;
 
   const targetObj = { type: targetType, id: targetId, data: safeData };
@@ -1431,9 +1437,25 @@ function handleContextAction(action, payload) {
     } else {
       if (target.data && typeof createTab === 'function') {
         // forceNew: duplicating must not fall through to the switch-to-existing path.
-        createTab(target.data.url || 'napture://welcome', false, null, true);
+        createTab(target.data.url || 'napture://welcome', false, null, true, false, target.data.containerId);
       }
     }
+  } else if (action === 'open-in-container-tab' || action === 'reopen-in-container') {
+    const url = target.data && target.data.url;
+    if (!url) return;
+    const picker = typeof openContainerPicker === 'function'
+      ? openContainerPicker
+      : (typeof window !== 'undefined' && typeof window.openContainerPicker === 'function' ? window.openContainerPicker : null);
+    if (!picker) return;
+    const closeTabId = action === 'reopen-in-container'
+      ? (target.type === 'regular' ? target.id : (target.data && target.data.tabId) || null)
+      : null;
+    picker({
+      mode: action === 'reopen-in-container' ? 'reopen' : 'new',
+      url,
+      closeTabId,
+      point: { x: Math.max(12, Math.round(window.innerWidth / 2 - 124)), y: 96 }
+    });
   } else if (action === 'close-tab') {
     const tabToClose = (target.type === 'regular') ? target.id : (target.data && target.data.tabId);
     if (tabToClose && typeof closeTab === 'function') {
