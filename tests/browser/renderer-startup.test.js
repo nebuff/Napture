@@ -1,6 +1,8 @@
 /**
  * @jest-environment jsdom
  */
+const fs = require('fs');
+const path = require('path');
 const { loadRendererFixture } = require('./helpers/renderer-fixture');
 
 describe('Renderer startup without a preload settings bridge', () => {
@@ -24,11 +26,10 @@ describe('Renderer startup without a preload settings bridge', () => {
     expect(window.activeTabId).toBe(window.tabs[0].id);
   });
 
-  it('keeps the DRM status API available on internal tab pages', () => {
-    const fs = require('fs');
-    const path = require('path');
-    const tabPreload = fs.readFileSync(path.resolve(__dirname, '../../napture/tab-preload.js'), 'utf8');
+  it('exposes getDrmStatus to internal tab pages', () => {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../napture/tab-preload.js'), 'utf8');
 
-    expect(tabPreload).toContain("getDrmStatus:");
+    expect(source).toContain("getDrmStatus,");
+    expect(source).toContain("ipcRenderer.invoke('get-widevine-status')");
   });
 });
