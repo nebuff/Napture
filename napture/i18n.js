@@ -20,6 +20,7 @@ const TRANSLATIONS = {
     nav_sync: 'Sync',
     nav_search: 'Search Engine',
     nav_privacy: 'Privacy & Security',
+    nav_containers: 'Containers',
     nav_downloads: 'Downloads',
     nav_languages: 'Languages',
     nav_system: 'System & Performance',
@@ -120,6 +121,17 @@ const TRANSLATIONS = {
     dnt_desc: 'Send a DNT header with outgoing HTTP/HTTPS web requests',
     https_only_label: 'Always Use Secure Connections (HTTPS-Only)',
     https_only_desc: 'Automatically upgrade all HTTP site requests to secure HTTPS encryption',
+
+    // Containers Section
+    sec_containers: 'Containers',
+    containers_manage_label: 'Containers',
+    containers_new_btn: 'New Container',
+    containers_sites_label: 'Sites That Open in Containers',
+    containers_sites_desc: 'Choose a site and the container it should always open in.',
+    containers_site_placeholder: 'example.com or URL',
+    containers_site_assign_btn: 'Assign',
+    containers_no_containers: 'No containers yet.',
+    containers_no_sites: 'No sites yet.',
 
     // Languages Section
     sec_languages: 'Languages',
@@ -234,6 +246,7 @@ const TRANSLATIONS = {
     nav_sync: 'Sync',
     nav_search: 'Search Engine',
     nav_privacy: 'Privacy & Security',
+    nav_containers: 'Containers, eh?',
     nav_downloads: 'Downloads (sorry!)',
     nav_languages: 'Languages',
     nav_system: 'System & Performance',
@@ -334,6 +347,17 @@ const TRANSLATIONS = {
     dnt_desc: 'Send a DNT header with outgoing HTTP/HTTPS web requests',
     https_only_label: 'Always Use Secure Connections (HTTPS-Only)',
     https_only_desc: 'Automatically upgrade all HTTP site requests to secure HTTPS encryption',
+
+    // Containers Section
+    sec_containers: 'Containers',
+    containers_manage_label: 'Containers',
+    containers_new_btn: 'New Container, eh?',
+    containers_sites_label: 'Sites That Open in Containers',
+    containers_sites_desc: 'Choose a site and the container it should always open in, eh?',
+    containers_site_placeholder: 'example.com or URL',
+    containers_site_assign_btn: 'Assign',
+    containers_no_containers: 'No containers yet, sorry.',
+    containers_no_sites: 'No sites yet, sorry.',
 
     // Languages Section
     sec_languages: 'Languages',
@@ -448,6 +472,7 @@ const TRANSLATIONS = {
     nav_sync: 'Sync :3',
     nav_search: 'Seawch Engine',
     nav_privacy: 'Pwivacy & Secwwity',
+    nav_containers: 'Containews (owo)',
     nav_downloads: 'D-Downwoads',
     nav_languages: 'Wanguage',
     nav_system: 'System & Pewfowmance',
@@ -548,6 +573,17 @@ const TRANSLATIONS = {
     dnt_desc: 'Send a DNT headew with outgoing HTTP/HTTPS web wequests',
     https_only_label: 'Awwways Use Secwwe Connections (HTTPS-Onwy)',
     https_only_desc: 'Automaticawwy upgwade aww HTTP site wequests to secwwe HTTPS encwyption',
+
+    // Containers Section
+    sec_containers: 'Containews',
+    containers_manage_label: 'Containews',
+    containers_new_btn: 'Nyew Containew',
+    containers_sites_label: 'Sites That Open in Containews',
+    containers_sites_desc: 'Pick a site and the containew it shouwd awways open in (owo).',
+    containers_site_placeholder: 'example.com ow UWW',
+    containers_site_assign_btn: 'Assign',
+    containers_no_containers: 'No containews yet (owo).',
+    containers_no_sites: 'No sites yet (owo).',
 
     // Languages Section
     sec_languages: 'Wanguage',

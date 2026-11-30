@@ -134,6 +134,69 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.getS
 }
 
 // ----------------------------------------------------
+// Multi-account containers
+// ----------------------------------------------------
+const DEFAULT_CONTAINER_ID = 'none';
+let containerList = [];
+let containerSites = {};
+let containerPicker = null;
+let containerPickerOverlayActive = false;
+let newContainerFlyoutOpen = false;
+let containerPickerState = { anchor: null, url: 'napture://welcome', switchTo: true, closeTabId: null, mode: 'new', siteUrl: '' };
+
+function normalizeContainerId(value) {
+  const id = String(value == null ? '' : value).trim();
+  return id && id !== DEFAULT_CONTAINER_ID && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : DEFAULT_CONTAINER_ID;
+}
+
+function getContainer(containerId) {
+  const id = normalizeContainerId(containerId);
+  if (id === DEFAULT_CONTAINER_ID) return null;
+  return containerList.find((container) => container.id === id) || null;
+}
+
+function getSiteKey(url) {
+  try {
+    const parsed = new URL(String(url));
+    if (!/^https?:$/.test(parsed.protocol)) return '';
+    const host = String(parsed.hostname || '').toLowerCase().replace(/^www\./, '');
+    if (!host || host === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) return host;
+    const labels = host.split('.');
+    if (labels.length <= 2) return host;
+    const commonSecondLevel = new Set(['co', 'com', 'net', 'org', 'gov', 'ac', 'edu']);
+    return commonSecondLevel.has(labels[labels.length - 2]) ? labels.slice(-3).join('.') : labels.slice(-2).join('.');
+  } catch (e) {
+    return '';
+  }
+}
+
+function getAssignedContainerId(url) {
+  const site = getSiteKey(url);
+  if (!site) return DEFAULT_CONTAINER_ID;
+  const assigned = normalizeContainerId(containerSites[site]);
+  return assigned !== DEFAULT_CONTAINER_ID && getContainer(assigned) ? assigned : DEFAULT_CONTAINER_ID;
+}
+
+function getContainerForTab(tab) {
+  if (!tab) return null;
+  return getContainer(tab.containerId);
+}
+
+function applyContainerState(state) {
+  if (!state) return;
+  containerList = Array.isArray(state.containers) ? state.containers : [];
+  containerSites = state.sites && typeof state.sites === 'object' ? state.sites : {};
+  currentSettings.containers = containerList;
+  currentSettings.containerSites = containerSites;
+  window.currentSettings = currentSettings;
+  renderTabs();
+  updateContainerBadge();
+  if (containerPicker && !containerPicker.classList.contains('hidden')) {
+    renderContainerPicker();
+  }
+}
+
+// ----------------------------------------------------
 // Sidebar width (drag handle + collapsed rail)
 // ----------------------------------------------------
 const SIDEBAR_WIDTH_MIN = 200;
@@ -200,6 +263,12 @@ function setSidebarCollapsed(collapsed, options = {}) {
   if (next) {
     const mainMenu = document.getElementById('napture-main-menu');
     if (mainMenu) hidePanel(mainMenu);
+    if (naptureMenuOpen) {
+      naptureMenuOpen = false;
+      if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
+        window.naptureAPI.contextMenuAction(-1);
+      }
+    }
   }
   applySidebarWidthVariables();
   if (options.persist !== false) persistSidebarCollapsed(next);
@@ -633,6 +702,7 @@ function scheduleDetachCheck(tabData, x, y) {
       tabId: tabData.tabId,
       url: tabData.url,
       title: tabData.title,
+      containerId: tabData.containerId,
       x, y,
       width: 1200, height: 800
     });
@@ -724,7 +794,7 @@ if (window.naptureAPI && window.naptureAPI.onAdoptTab) {
       const idx = tabs.findIndex(t => t.id === regularTabs[0].id);
       if (idx !== -1) tabs.splice(idx, 1);
     }
-    tabs.push({ id: data.tabId, url: data.url, title: data.title, favicon: data.favicon || null, isLoading: false, themeColor: data.themeColor || null });
+    tabs.push({ id: data.tabId, url: data.url, title: data.title, favicon: data.favicon || null, isLoading: false, themeColor: data.themeColor || null, containerId: normalizeContainerId(data.containerId) });
     renderTabsAnimated();
     switchTab(data.tabId);
   });
@@ -1408,6 +1478,11 @@ function applyThemeColor(colorStr) {
     document.body.classList.remove('has-custom-theme');
     document.body.classList.remove('has-light-theme');
     document.body.classList.add('has-floating-gradient');
+    // Popups fall back to the design system's neutral surface.
+    if (window.NaptureSitePalette) {
+      window.NaptureSitePalette.clearSitePalette(root);
+      window.NaptureSitePalette.clearSitePalette(document.body);
+    }
     // Reset to beautiful default transparent/Mica/Acrylic blur theme
     root.style.setProperty('--bg-darkest', 'rgba(18, 19, 26, 0.7)');
     root.style.setProperty('--sidebar-panel-bg', 'rgba(23, 23, 32, 0.75)');
@@ -1433,6 +1508,18 @@ function applyThemeColor(colorStr) {
   // Calculate perceived luminance (0 to 255) for accurate high contrast dynamic popup colors
   const luminance = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b);
   const isLight = l >= 55 || luminance > 140;
+
+  // Menus, flyouts and tooltips use the old popup aliases, so tinting the
+  // popup tokens here keeps every popup in step with the page tone.
+  if (window.NaptureSitePalette) {
+    const palette = window.NaptureSitePalette.buildSitePalette(colorStr);
+    if (palette) {
+      // The light-theme block declares tokens on <body>, so body carries the
+      // inline palette too; otherwise those declarations would win.
+      window.NaptureSitePalette.applySitePalette(root, palette);
+      window.NaptureSitePalette.applySitePalette(document.body, palette);
+    }
+  }
 
   document.body.classList.add('has-custom-theme');
   document.body.classList.remove('has-floating-gradient');
@@ -1492,13 +1579,31 @@ function getInitialTabTitle(url) {
 // ----------------------------------------------------
 // switchTo: if false, the tab is created in the background without switching focus.
 // Returns the new tabId.
-function createTab(url = 'napture://welcome', switchTo = true, customTabId = null, forceNew = false, deferLoad = false) {
+function createTab(url = 'napture://welcome', switchTo = true, customTabId = null, forceNew = false, deferLoad = false, containerId = null) {
+  // Explicit container wins. Otherwise a site assignment selects its store;
+  // with no assignment, keep browsing in the tab's current container.
+  let targetContainerId;
+  if (containerId != null) {
+    targetContainerId = normalizeContainerId(containerId);
+  } else {
+    const assignedContainerId = getAssignedContainerId(url);
+    if (assignedContainerId !== DEFAULT_CONTAINER_ID) {
+      targetContainerId = assignedContainerId;
+    } else {
+      const activeTab = tabs.find((tab) => tab.id === activeTabId);
+      targetContainerId = normalizeContainerId(activeTab && activeTab.containerId);
+    }
+  }
+  if (targetContainerId !== DEFAULT_CONTAINER_ID && !getContainer(targetContainerId)) {
+    targetContainerId = DEFAULT_CONTAINER_ID;
+  }
+
   // If switch to existing tab/bookmark is enabled, check if the non-welcome URL is already open or bookmarked
   if (!customTabId && !forceNew && url && !isWelcomeUrl(url) && (!currentSettings || currentSettings.switchToExistingTab !== false)) {
     const cleanTarget = String(url).trim().toLowerCase().replace(/\/+$/, '');
     if (cleanTarget) {
       // 1. Check open tabs
-      const existingTab = tabs.find(t => t && t.url && !isWelcomeUrl(t.url) && String(t.url).trim().toLowerCase().replace(/\/+$/, '') === cleanTarget);
+      const existingTab = tabs.find(t => t && t.url && !isWelcomeUrl(t.url) && normalizeContainerId(t.containerId) === targetContainerId && String(t.url).trim().toLowerCase().replace(/\/+$/, '') === cleanTarget);
       if (existingTab) {
         switchTab(existingTab.id);
         if (typeof window.updateActiveBookmark === 'function') {
@@ -1547,12 +1652,19 @@ function createTab(url = 'napture://welcome', switchTo = true, customTabId = nul
     canGoBack: false,
     canGoForward: false,
     themeColor: null,
+    containerId: targetContainerId,
     openerTabId: activeTabId || null
   };
 
   tabs.push(newTab);
+  const createOptions = {};
   if (deferLoad) {
-    window.naptureAPI.createTab(tabId, url, { defer: true, title: newTab.title });
+    createOptions.defer = true;
+    createOptions.title = newTab.title;
+  }
+  if (targetContainerId !== DEFAULT_CONTAINER_ID) createOptions.containerId = targetContainerId;
+  if (Object.keys(createOptions).length > 0) {
+    window.naptureAPI.createTab(tabId, url, createOptions);
   } else {
     window.naptureAPI.createTab(tabId, url);
   }
@@ -1663,6 +1775,7 @@ function updateHeaderVisibility(url) {
 
 function switchTab(tabId) {
   if (isToolbarCustomizing) return;
+  if (containerPicker && !containerPicker.classList.contains('hidden')) closeContainerPicker();
   activeTabId = tabId;
   _lastSentBounds = null;
 
@@ -1695,6 +1808,7 @@ function switchTab(tabId) {
     updateHeaderVisibility('');
   }
 
+  updateContainerBadge();
   window.naptureAPI.switchTab({ tabId, url: activeTab ? activeTab.url : '' });
   // Guarantee resizing on tab switch by forcing sending fresh bounds
   _lastSentBounds = null;
@@ -1720,6 +1834,276 @@ function switchTab(tabId) {
   }
 }
 
+function updateContainerBadge() {
+  const badge = document.getElementById('container-badge');
+  if (!badge) return;
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const container = getContainerForTab(activeTab);
+  if (!container) {
+    badge.classList.add('nb-u-hidden');
+    badge.removeAttribute('style');
+    return;
+  }
+  badge.classList.remove('nb-u-hidden');
+  badge.style.setProperty('--container-color', container.color);
+  badge.title = `${container.name} Container — click to move this tab`;
+  badge.setAttribute('aria-label', `${container.name} Container`);
+  const dot = document.getElementById('container-badge-dot');
+  const label = document.getElementById('container-badge-label');
+  if (dot) dot.style.background = container.color;
+  if (label) label.textContent = container.name;
+}
+
+function closeContainerPicker() {
+  const picker = containerPicker || document.getElementById('container-picker');
+  if (!picker) return;
+  picker.classList.add('hidden');
+  picker.innerHTML = '';
+}
+
+function getChromeSidebarWidth() {
+  const sidebar = document.getElementById('sidebar');
+  if (sidebar) {
+    const rect = sidebar.getBoundingClientRect();
+    if (rect.width > 0) return rect.width;
+  }
+  const raw = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-width');
+  const width = parseFloat(raw);
+  return Number.isFinite(width) && width > 0 ? width : 240;
+}
+
+function positionContainerPicker(anchor) {
+  const picker = containerPicker || document.getElementById('container-picker');
+  if (!picker) return;
+  const margin = 8;
+  let left = 100;
+  let top = 100;
+  if (anchor && typeof anchor.getBoundingClientRect === 'function') {
+    const rect = anchor.getBoundingClientRect();
+    left = rect.left;
+    top = rect.bottom + 6;
+    if (top + picker.offsetHeight > window.innerHeight - margin) top = rect.top - picker.offsetHeight - 6;
+  } else if (anchor && typeof anchor.x === 'number') {
+    left = anchor.x;
+    top = anchor.y;
+  }
+  // Keep the menu inside the sidebar. The native page view starts to the right
+  // of it, so drawing the chooser there would put it under the page.
+  const sidebarWidth = getChromeSidebarWidth();
+  const pickerWidth = picker.offsetWidth || Math.max(180, sidebarWidth - 24);
+  const maxLeft = Math.max(margin, sidebarWidth - pickerWidth - margin);
+  picker.style.left = `${Math.max(margin, Math.min(left, maxLeft))}px`;
+  picker.style.top = `${Math.max(margin, Math.min(top, window.innerHeight - picker.offsetHeight - margin))}px`;
+}
+
+function renderContainerPicker() {
+  const picker = containerPicker || document.getElementById('container-picker');
+  if (!picker) return;
+  picker.innerHTML = '';
+
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const currentContainerId = normalizeContainerId(activeTab && activeTab.containerId);
+  const addContainerChoice = (id, name, color) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'menu-item';
+    item.setAttribute('role', 'menuitem');
+
+    const swatch = document.createElement('span');
+    swatch.className = 'container-swatch' + (id === DEFAULT_CONTAINER_ID ? ' is-none' : '');
+    if (id !== DEFAULT_CONTAINER_ID) swatch.style.background = color;
+
+    const label = document.createElement('span');
+    label.textContent = name;
+
+    item.append(swatch, label);
+    let hint = '';
+    if (containerPickerState.mode === 'assign') {
+      hint = getAssignedContainerId(containerPickerState.siteUrl || '') === id ? 'Assigned' : '';
+    } else if (id === currentContainerId) {
+      hint = 'Current';
+    }
+    if (hint) {
+      const meta = document.createElement('span');
+      meta.className = 'container-picker-hint';
+      meta.textContent = hint;
+      item.appendChild(meta);
+    }
+    item.addEventListener('click', () => chooseContainerFromPicker(id));
+    picker.appendChild(item);
+  };
+
+  addContainerChoice(DEFAULT_CONTAINER_ID, 'No Container', null);
+  containerList.forEach((container) => addContainerChoice(container.id, container.name, container.color));
+
+  const divider = document.createElement('div');
+  divider.className = 'menu-divider';
+  picker.appendChild(divider);
+
+  const manage = document.createElement('button');
+  manage.type = 'button';
+  manage.className = 'menu-item';
+  manage.setAttribute('role', 'menuitem');
+  const manageLabel = document.createElement('span');
+  manageLabel.textContent = 'Manage Containers…';
+  manage.appendChild(manageLabel);
+  manage.addEventListener('click', () => {
+    closeContainerPicker();
+    openContainerSettings();
+  });
+  picker.appendChild(manage);
+}
+
+function openContainerSettings() {
+  // Settings is an internal page in Napture, not a separate application
+  // window. Open it as a normal tab and deep-link to the containers section.
+  if (typeof createTab === 'function') {
+    // Settings is global, so open it outside the active container.
+    createTab('napture://settings/#containers', true, null, false, false, DEFAULT_CONTAINER_ID);
+    return;
+  }
+  if (window.naptureAPI && typeof window.naptureAPI.openSettingsWindow === 'function') {
+    window.naptureAPI.openSettingsWindow({ section: 'containers' });
+  }
+}
+
+function openContainerPicker(options = {}) {
+  containerPicker = containerPicker || document.getElementById('container-picker');
+  if (!containerPicker) return;
+  if (newContainerFlyoutOpen) closeNewContainerTabFlyout();
+  newContainerFlyoutOpen = false;
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  containerPickerState = {
+    anchor: options.anchor || null,
+    url: options.url || 'napture://welcome',
+    switchTo: options.switchTo !== false,
+    closeTabId: options.closeTabId || null,
+    mode: options.mode || 'new',
+    siteUrl: options.siteUrl || (activeTab ? activeTab.url : '')
+  };
+  if (sidebarCollapsed && typeof setSidebarCollapsed === 'function') setSidebarCollapsed(false);
+
+  const anchor = options.anchor || options.point || null;
+  const rect = anchor && typeof anchor.getBoundingClientRect === 'function'
+    ? anchor.getBoundingClientRect()
+    : null;
+  const useOverlay = !!(rect && window.naptureAPI && typeof window.naptureAPI.toggleOmnibarPopup === 'function');
+  // closeAllPopups also dismisses the native overlay. Skip it when the picker is
+  // already in overlay mode so clicking the badge again toggles the menu shut.
+  if (!containerPickerOverlayActive && typeof closeAllPopups === 'function') closeAllPopups();
+
+  if (useOverlay) {
+    // The native page view covers the chrome renderer below the toolbar, so a
+    // DOM menu opened next to the badge would be hidden. Render this picker in
+    // the popup overlay, which sits above the page and can anchor to the badge.
+    containerPickerOverlayActive = true;
+    containerPicker.classList.add('hidden');
+    window.naptureAPI.toggleOmnibarPopup({
+      type: 'containers',
+      rect: {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right
+      },
+      data: {
+        mode: containerPickerState.mode,
+        currentId: normalizeContainerId(activeTab && activeTab.containerId),
+        assignedId: containerPickerState.mode === 'assign'
+          ? getAssignedContainerId(containerPickerState.siteUrl || '')
+          : null,
+        containers: containerList.map((container) => ({
+          id: container.id,
+          name: container.name,
+          color: container.color
+        }))
+      }
+    });
+    return;
+  }
+
+  if (containerPickerOverlayActive) {
+    containerPickerOverlayActive = false;
+    if (typeof closeAllPopups === 'function') closeAllPopups();
+  }
+  containerPicker.classList.remove('hidden');
+  renderContainerPicker();
+  positionContainerPicker(anchor);
+}
+
+function applyContainerChoice(containerId, state) {
+  const id = normalizeContainerId(containerId);
+
+  if (state.mode === 'assign') {
+    if (!window.naptureAPI || !window.naptureAPI.setContainerSite) return;
+    window.naptureAPI.setContainerSite(state.siteUrl, id)
+      .then((next) => applyContainerState(next))
+      .catch((err) => console.error('Failed to assign site container:', err));
+    return;
+  }
+
+  if (state.mode === 'reopen' && state.closeTabId) {
+    createTab(state.url, true, null, true, false, id);
+    closeTab(state.closeTabId);
+    return;
+  }
+
+  createTab(state.url || 'napture://welcome', state.switchTo, null, true, false, id);
+}
+
+function chooseContainerFromPicker(containerId) {
+  const state = { ...containerPickerState };
+  closeContainerPicker();
+  applyContainerChoice(containerId, state);
+}
+
+
+if (typeof window !== 'undefined') {
+  // bookmarks.js owns the tab context menu and runs before this controller.
+  // Expose the picker explicitly so its container actions always find it.
+  window.openContainerPicker = openContainerPicker;
+  // Nested "Reopen in Container" menu rows read the live container list.
+  window.getContainerChoices = () => [
+    { id: DEFAULT_CONTAINER_ID, name: 'No Container', color: null, icon: 'circle' },
+    ...containerList.map((container) => ({
+      id: container.id,
+      name: container.name,
+      color: container.color,
+      icon: container.icon
+    }))
+  ];
+  window.openContainerSettings = openContainerSettings;
+}
+
+containerPicker = document.getElementById('container-picker');
+const containerBadgeEl = document.getElementById('container-badge');
+if (containerBadgeEl) {
+  containerBadgeEl.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const activeTab = tabs.find((tab) => tab.id === activeTabId);
+    if (!activeTab || !getContainerForTab(activeTab)) return;
+    openContainerPicker({ mode: 'reopen', url: activeTab.url, closeTabId: activeTab.id, anchor: containerBadgeEl });
+  });
+}
+document.addEventListener('pointerdown', (e) => {
+  if (containerPickerOverlayActive) {
+    const anchor = containerPickerState.anchor;
+    if (anchor && anchor.contains && anchor.contains(e.target)) return;
+    containerPickerOverlayActive = false;
+    newContainerFlyoutOpen = false;
+    if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) window.naptureAPI.hideOmnibarPopup();
+    return;
+  }
+  if (!containerPicker || containerPicker.classList.contains('hidden')) return;
+  if (containerPicker.contains(e.target) || (containerPickerState.anchor && containerPickerState.anchor.contains && containerPickerState.anchor.contains(e.target))) return;
+  closeContainerPicker();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (containerPicker && !containerPicker.classList.contains('hidden')) closeContainerPicker();
+});
+
 let closedTabsHistory = [];
 
 function closeTab(tabId, event) {
@@ -1728,7 +2112,10 @@ function closeTab(tabId, event) {
 
   const targetTab = tabs.find(t => t.id === tabId);
   if (targetTab && !isWelcomeUrl(targetTab.url)) {
-    closedTabsHistory.push({ url: targetTab.url, title: targetTab.title });
+    const closedEntry = { url: targetTab.url, title: targetTab.title };
+    const closedContainerId = normalizeContainerId(targetTab.containerId);
+    if (closedContainerId !== DEFAULT_CONTAINER_ID) closedEntry.containerId = closedContainerId;
+    closedTabsHistory.push(closedEntry);
     if (closedTabsHistory.length > 20) closedTabsHistory.shift();
   }
 
@@ -1818,7 +2205,9 @@ function updateActiveTabHighlight() {
 
 function getTabAriaLabel(tab) {
   const label = (tab && tab.title) || 'Tab';
-  return tab && tab.isSleeping ? `${label} (sleeping)` : label;
+  const container = getContainerForTab(tab);
+  const containerLabel = container ? ` (${container.name} Container)` : '';
+  return `${label}${containerLabel}${tab && tab.isSleeping ? ' (sleeping)' : ''}`;
 }
 
 const SLEEP_TAB_ICON = '<svg class="tab-sleep-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
@@ -1850,7 +2239,10 @@ function updateTabSleepState(tab) {
   if (!tabEl) return false;
 
   tabEl.classList.toggle('is-sleeping', !!tab.isSleeping);
-  tabEl.title = tab.isSleeping ? 'Sleeping tab (click to wake)' : '';
+  const container = getContainerForTab(tab);
+  tabEl.title = container
+    ? `${container.name} Container${tab.isSleeping ? ' — sleeping (click to wake)' : ''}`
+    : (tab.isSleeping ? 'Sleeping tab (click to wake)' : '');
   tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
 
   const titleEl = tabEl.querySelector('.tab-title');
@@ -1886,11 +2278,22 @@ function renderTabs() {
       const tabEl = document.createElement('div');
       tabEl.className = `tab ${tab.id === activeTabId ? 'active' : ''}`;
       if (tab.isSleeping) tabEl.classList.add('is-sleeping');
+      const tabContainer = getContainerForTab(tab);
+      if (tabContainer) {
+        tabEl.classList.add('has-container');
+        tabEl.style.setProperty('--container-color', tabContainer.color);
+        tabEl.title = `${tabContainer.name} Container${tab.isSleeping ? ' — sleeping (click to wake)' : ''}`;
+        const stripeEl = document.createElement('div');
+        stripeEl.className = 'tab-container-stripe';
+        stripeEl.setAttribute('aria-hidden', 'true');
+        tabEl.appendChild(stripeEl);
+      } else if (tab.isSleeping) {
+        tabEl.title = 'Sleeping tab (click to wake)';
+      }
       tabEl.dataset.tabId = tab.id;
       tabEl.draggable = true;
       tabEl.setAttribute('role', 'tab');
       tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
-      if (tab.isSleeping) tabEl.title = 'Sleeping tab (click to wake)';
 
       // Draggable event listeners
       tabEl.addEventListener('dragstart', (e) => {
@@ -1906,7 +2309,8 @@ function renderTabs() {
           tabId: tab.id,
           title: tab.title,
           url: tab.url,
-          favicon: tab.favicon
+          favicon: tab.favicon,
+          containerId: normalizeContainerId(tab.containerId)
         };
         draggedTab = tabData;
         activeDragState.tab = tabData;
@@ -2204,7 +2608,7 @@ function handleAddressSubmit() {
       const cleanTarget = String(url).trim().toLowerCase().replace(/\/+$/, '');
       if (cleanTarget) {
         // 1. Check open tabs
-        const existingTab = tabs.find(t => t.id !== activeTab.id && t.url && !isWelcomeUrl(t.url) && String(t.url).trim().toLowerCase().replace(/\/+$/, '') === cleanTarget);
+        const existingTab = tabs.find(t => t.id !== activeTab.id && t.url && !isWelcomeUrl(t.url) && normalizeContainerId(t.containerId) === normalizeContainerId(activeTab.containerId) && String(t.url).trim().toLowerCase().replace(/\/+$/, '') === cleanTarget);
         if (existingTab) {
           switchTab(existingTab.id);
           closeTab(activeTab.id);
@@ -2233,6 +2637,16 @@ function handleAddressSubmit() {
           }
         }
       }
+    }
+
+    // "Always Open in This Container": a URL typed into a tab from another
+    // container reopens in the assigned isolated store, then closes the old tab.
+    const assignedContainerId = getAssignedContainerId(url);
+    if (assignedContainerId !== DEFAULT_CONTAINER_ID && normalizeContainerId(activeTab.containerId) !== assignedContainerId) {
+      createTab(url, true, null, true, false, assignedContainerId);
+      closeTab(activeTab.id);
+      hideAddressInput();
+      return;
     }
 
     activeTab.url = url;
@@ -2361,6 +2775,12 @@ if (newTabBtn) {
     if (isToolbarCustomizing) return;
     createTab('napture://welcome');
   });
+  newTabBtn.addEventListener('contextmenu', (e) => {
+    if (isToolbarCustomizing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openContainerPicker({ mode: 'new', url: 'napture://welcome', switchTo: true, anchor: newTabBtn });
+  });
 }
 
 // Address Bar Suggestions Controller
@@ -2394,10 +2814,19 @@ function renderAddressSuggestions() {
   if (window.naptureAPI && window.naptureAPI.updateSuggestionsOverlay && addressContainer) {
     const rect = addressContainer.getBoundingClientRect();
     const isLight = document.body.classList.contains('has-light-theme');
+    let popupPalette = null;
+    try {
+      if (currentSettings.dynamicBackground && window.NaptureSitePalette) {
+        const activeSuggestionTab = typeof tabs !== 'undefined' ? tabs.find(t => t.id === activeTabId) : null;
+        const palette = activeSuggestionTab ? window.NaptureSitePalette.buildSitePalette(activeSuggestionTab.themeColor) : null;
+        popupPalette = palette ? palette.tokens : null;
+      }
+    } catch (e) {}
     window.naptureAPI.updateSuggestionsOverlay({
       suggestions: currentAddressSuggestions,
       bounds: { x: rect.left, y: rect.bottom, width: rect.width },
-      isLight: isLight
+      isLight: isLight,
+      palette: popupPalette
     });
   }
 }
@@ -2791,9 +3220,29 @@ window.naptureAPI.onTabFaviconUpdated(({ tabId, favicon }) => {
   }
 });
 
-window.naptureAPI.onOpenUrlInNewTab(({ url }) => {
-  createTab(url);
+window.naptureAPI.onOpenUrlInNewTab(({ url, containerId }) => {
+  createTab(url, true, null, false, false, containerId);
 });
+
+// A container was deleted while its tabs were open. Remove those tabs from the
+// strip without echoing another close IPC back to the main process.
+if (window.naptureAPI && typeof window.naptureAPI.onRemoveTab === 'function') {
+  window.naptureAPI.onRemoveTab((tabId) => {
+    const index = tabs.findIndex((tab) => tab.id === tabId);
+    if (index === -1) return;
+    const wasActive = activeTabId === tabId;
+    tabs.splice(index, 1);
+    if (wasActive) {
+      if (tabs.length > 0) {
+        switchTab(tabs[Math.min(index, tabs.length - 1)].id);
+      } else {
+        createTab('napture://welcome');
+      }
+    } else {
+      renderTabs();
+    }
+  });
+}
 
 window.naptureAPI.onTriggerResize(() => {
   sendViewResize();
@@ -2816,11 +3265,17 @@ window.naptureAPI.onWindowMaximizeState((isMaximized) => {
 
 window.naptureAPI.onThemeColorUpdated(({ tabId, color }) => {
   const tab = tabs.find(t => t.id === tabId);
-  if (tab) {
-    tab.themeColor = color;
-    if (tabId === activeTabId) {
-      applyThemeColor(color);
-    }
+  if (!tab) return;
+  // Internal pages always paint their own neutral surface. A late tone from a
+  // page that was open in the same container must not tint the new-tab screen.
+  if (isWelcomeUrl(tab.url) || isInternalUrl(tab.url)) {
+    tab.themeColor = null;
+    if (tabId === activeTabId) applyThemeColor(null);
+    return;
+  }
+  tab.themeColor = color;
+  if (tabId === activeTabId) {
+    applyThemeColor(color);
   }
 });
 
@@ -2856,7 +3311,7 @@ function handleShortcutAction(action, data) {
     case 'reopen-tab':
       if (closedTabsHistory.length > 0) {
         const last = closedTabsHistory.pop();
-        createTab(last.url);
+        createTab(last.url, true, null, false, false, last.containerId);
       }
       break;
     case 'focus-location':
@@ -2924,11 +3379,175 @@ if (window.naptureAPI && window.naptureAPI.onShortcutAction) {
 const brandMenuBtn = document.getElementById('brand-menu-btn');
 const naptureMainMenu = document.getElementById('napture-main-menu');
 const menuItemNewTab = document.getElementById('menu-item-new-tab');
+const menuItemNewContainerTab = document.getElementById('menu-item-new-container-tab');
 const menuItemHistory = document.getElementById('menu-item-history');
 const menuItemDownloads = document.getElementById('menu-item-downloads');
 const menuItemAbout = document.getElementById('menu-item-about');
 const menuItemSettings = document.getElementById('menu-item-settings');
 const menuItemShortcuts = document.getElementById('menu-item-shortcuts');
+let naptureMenuOpen = false;
+
+function getNaptureMenuIcon(id) {
+  const item = document.getElementById(id);
+  const icon = item && item.querySelector('svg');
+  return icon ? icon.outerHTML : '';
+}
+
+function buildNaptureMenuItems() {
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const currentContainerId = normalizeContainerId(activeTab && activeTab.containerId);
+  const choices = typeof window.getContainerChoices === 'function'
+    ? window.getContainerChoices()
+    : [{ id: DEFAULT_CONTAINER_ID, name: 'No Container', color: null }];
+
+  const containerSubmenu = (Array.isArray(choices) ? choices : []).map((container) => {
+    const id = normalizeContainerId(container.id);
+    const color = String(container.color || 'transparent').replace(/"/g, '&quot;');
+    return {
+      label: container.name || (id === DEFAULT_CONTAINER_ID ? 'No Container' : id),
+      icon: id === DEFAULT_CONTAINER_ID
+        ? '<span class="container-swatch is-none"></span>'
+        : `<span class="container-swatch" style="background:${color}"></span>`,
+      accelerator: id === currentContainerId ? 'Current' : '',
+      action: 'napture-menu-container-new-tab',
+      payload: { containerId: id }
+    };
+  });
+  containerSubmenu.push({ type: 'separator' });
+  containerSubmenu.push({ label: 'Manage Containers…', action: 'napture-menu-manage-containers' });
+
+  return [
+    { label: 'New Tab', icon: getNaptureMenuIcon('menu-item-new-tab'), action: 'napture-menu-new-tab' },
+    { label: 'New Container Tab', icon: getNaptureMenuIcon('menu-item-new-container-tab'), submenu: containerSubmenu },
+    { label: 'History', icon: getNaptureMenuIcon('menu-item-history'), action: 'napture-menu-history' },
+    { label: 'Downloads', icon: getNaptureMenuIcon('menu-item-downloads'), action: 'napture-menu-downloads' },
+    { type: 'separator' },
+    { label: 'Settings', icon: getNaptureMenuIcon('menu-item-settings'), action: 'napture-menu-settings' },
+    { label: 'Keyboard Shortcuts', icon: getNaptureMenuIcon('menu-item-shortcuts'), action: 'napture-menu-shortcuts' },
+    { type: 'separator' },
+    { label: 'About Napture', icon: getNaptureMenuIcon('menu-item-about'), action: 'napture-menu-about' }
+  ];
+}
+
+
+function closeNewContainerTabFlyout() {
+  if (!newContainerFlyoutOpen) return;
+  newContainerFlyoutOpen = false;
+  containerPickerOverlayActive = false;
+  if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
+    window.naptureAPI.hideOmnibarPopup();
+  }
+}
+
+function openNewContainerTabFlyout() {
+  if (!menuItemNewContainerTab) return;
+
+  const rect = menuItemNewContainerTab.getBoundingClientRect();
+  const canUseOverlay = !!(window.naptureAPI && typeof window.naptureAPI.toggleOmnibarPopup === 'function');
+  if (!canUseOverlay || !rect) {
+    // Plain-browser fallback: the DOM picker is still available without the
+    // native overlay, even though the page view can cover it.
+    openContainerPicker({
+      mode: 'new',
+      url: 'napture://welcome',
+      switchTo: true,
+      anchor: menuItemNewContainerTab
+    });
+    return;
+  }
+
+  // Hovering the row repeatedly, or moving back onto it, must not toggle the
+  // flyout shut. Another row or a menu dismissal closes it explicitly.
+  if (newContainerFlyoutOpen) return;
+
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  containerPickerState = {
+    anchor: menuItemNewContainerTab,
+    url: 'napture://welcome',
+    switchTo: true,
+    closeTabId: null,
+    mode: 'new',
+    siteUrl: ''
+  };
+  containerPickerOverlayActive = true;
+  if (containerPicker) containerPicker.classList.add('hidden');
+  // Keep the Napture menu open; the overlay is the container submenu and sits
+  // beside it, above the native page view.
+  window.naptureAPI.toggleOmnibarPopup({
+    type: 'containers',
+    rect: {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right
+    },
+    data: {
+      mode: 'new',
+      currentId: normalizeContainerId(activeTab && activeTab.containerId),
+      assignedId: null,
+      containers: containerList.map((container) => ({
+        id: container.id,
+        name: container.name,
+        color: container.color
+      }))
+    }
+  });
+  newContainerFlyoutOpen = true;
+}
+
+function resetNaptureMainMenuPosition() {
+  if (!naptureMainMenu) return;
+  naptureMainMenu.classList.remove('is-context-menu');
+  naptureMainMenu.style.left = '';
+  naptureMainMenu.style.top = '';
+  naptureMainMenu.style.maxHeight = '';
+}
+
+function openNaptureMainMenu(options = {}) {
+  if (!naptureMainMenu) return;
+  if (sidebarCollapsed) setSidebarCollapsed(false);
+
+  if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+    if (options.toggle && naptureMenuOpen) {
+      naptureMenuOpen = false;
+      if (window.naptureAPI.contextMenuAction) window.naptureAPI.contextMenuAction(-1);
+      return;
+    }
+
+    naptureMenuOpen = false;
+    hidePanel(naptureMainMenu);
+    closeAllPopups(naptureMainMenu);
+    let x = Number.isFinite(options.x) ? options.x : null;
+    let y = Number.isFinite(options.y) ? options.y : null;
+    if (x === null || y === null) {
+      const anchor = (brandMenuBtn && brandMenuBtn.getBoundingClientRect)
+        ? brandMenuBtn.getBoundingClientRect()
+        : { left: 8, bottom: 44 };
+      x = x === null ? anchor.left : x;
+      y = y === null ? anchor.bottom : y;
+    }
+    window.naptureAPI.showTabContextMenu(buildNaptureMenuItems(), { x, y });
+    naptureMenuOpen = true;
+    return;
+  }
+
+  closeAllPopups(naptureMainMenu);
+  resetNaptureMainMenuPosition();
+  showPanel(naptureMainMenu);
+
+  if (Number.isFinite(options.x) && Number.isFinite(options.y)) {
+    naptureMainMenu.classList.add('is-context-menu');
+    const sidebarWidth = Math.max(getChromeSidebarWidth(), currentSidebarWidth);
+    const menuWidth = naptureMainMenu.offsetWidth || 216;
+    const menuHeight = naptureMainMenu.offsetHeight || 320;
+    const maxLeft = Math.max(8, sidebarWidth - menuWidth - 8);
+    const left = Math.max(8, Math.min(options.x, maxLeft));
+    const top = Math.max(8, Math.min(options.y, window.innerHeight - menuHeight - 8));
+    naptureMainMenu.style.left = `${left}px`;
+    naptureMainMenu.style.top = `${top}px`;
+    naptureMainMenu.style.maxHeight = `${Math.max(120, window.innerHeight - top - 8)}px`;
+  }
+}
 
 function executeMenuAction(actionName) {
   if (naptureMainMenu) {
@@ -2937,6 +3556,9 @@ function executeMenuAction(actionName) {
   switch (actionName) {
     case 'new-tab':
       createTab('napture://welcome');
+      break;
+    case 'new-container-tab':
+      openContainerPicker({ mode: 'new', url: 'napture://welcome', switchTo: true, anchor: brandMenuBtn });
       break;
     case 'history':
       openInternalPage('napture://history', 'History');
@@ -2964,21 +3586,49 @@ if (brandMenuBtn && naptureMainMenu) {
     // The menu is part of the chrome, so it is only visible inside the
     // expanded sidebar. Restore the rail before opening it.
     if (sidebarCollapsed) setSidebarCollapsed(false);
+
+    if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+      const rect = brandMenuBtn.getBoundingClientRect();
+      const keyboardOpen = e.detail === 0;
+      const x = !keyboardOpen && Number.isFinite(e.clientX) ? e.clientX : rect.left;
+      const y = !keyboardOpen && Number.isFinite(e.clientY) ? e.clientY : rect.bottom;
+      openNaptureMainMenu({ x, y, toggle: true });
+      return;
+    }
+
     const willOpen = naptureMainMenu.classList.contains('hidden') || naptureMainMenu.classList.contains('closing');
-    closeAllPopups(naptureMainMenu);
     if (willOpen) {
-      showPanel(naptureMainMenu);
+      openNaptureMainMenu();
     } else {
+      resetNaptureMainMenuPosition();
       hidePanel(naptureMainMenu);
     }
+  });
+
+  brandMenuBtn.addEventListener('contextmenu', (e) => {
+    if (isToolbarCustomizing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openNaptureMainMenu({ x: e.clientX, y: e.clientY });
+  });
+
+  menuItemNewContainerTab.addEventListener('pointerenter', () => {
+    openNewContainerTabFlyout();
   });
 
   naptureMainMenu.addEventListener('click', (e) => {
     e.stopPropagation();
     const btn = e.target.closest ? e.target.closest('.menu-item') : null;
-    if (!btn) return;
+    if (!btn) {
+      closeNewContainerTabFlyout();
+      return;
+    }
     e.preventDefault();
     const id = btn.id;
+    if (id === 'menu-item-new-container-tab') {
+      openNewContainerTabFlyout();
+      return;
+    }
     if (id === 'menu-item-new-tab') executeMenuAction('new-tab');
     else if (id === 'menu-item-history') executeMenuAction('history');
     else if (id === 'menu-item-downloads') executeMenuAction('downloads');
@@ -2986,6 +3636,47 @@ if (brandMenuBtn && naptureMainMenu) {
     else if (id === 'menu-item-settings') executeMenuAction('settings');
     else if (id === 'menu-item-shortcuts') executeMenuAction('shortcuts');
   });
+
+  // The container flyout behaves like a contextual submenu: moving to another
+  // row dismisses it, while moving into the native overlay keeps it open.
+  naptureMainMenu.addEventListener('pointerover', (e) => {
+    if (!newContainerFlyoutOpen) return;
+    const btn = e.target.closest ? e.target.closest('.menu-item') : null;
+    if (!btn || btn.id === 'menu-item-new-container-tab') return;
+    closeNewContainerTabFlyout();
+  });
+
+  // The empty sidebar uses the Napture menu as its context menu. Rows with
+  // their own menus (tabs, bookmarks, pinned sites, controls) keep those.
+  const sidebarContextEl = document.getElementById('sidebar');
+  if (sidebarContextEl) {
+    sidebarContextEl.addEventListener('contextmenu', (e) => {
+      if (isToolbarCustomizing) return;
+      if (!e.target || typeof e.target.closest !== 'function') return;
+      if (e.target.closest('.tab, .bookmark-item, .shortcut-btn, .sidebar-resizer, button, input, textarea, select, .history-panel, .downloads-panel, .activity-card')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openNaptureMainMenu({ x: e.clientX, y: e.clientY });
+    }, true);
+  }
+
+  if (window.naptureAPI && window.naptureAPI.onContextMenuClosed) {
+    window.naptureAPI.onContextMenuClosed(() => {
+      naptureMenuOpen = false;
+    });
+  }
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!naptureMenuOpen) return;
+    // A right-click is about to show its own context menu; leave this one in
+    // place so the new menu can replace it without a close/open race.
+    if (e.button === 2) return;
+    if (brandMenuBtn && brandMenuBtn.contains(e.target)) return;
+    naptureMenuOpen = false;
+    if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
+      window.naptureAPI.contextMenuAction(-1);
+    }
+  }, true);
 
   document.addEventListener('click', (e) => {
     if (!naptureMainMenu.classList.contains('hidden')) {
@@ -3263,6 +3954,9 @@ function hidePanel(panel) {
   panel.style.opacity = '';
   panel.style.pointerEvents = '';
   panel.style.maxHeight = '';
+  if (panel.id === 'napture-main-menu') {
+    closeNewContainerTabFlyout();
+  }
   if (typeof updateActivityCardsVisibility === 'function') {
     updateActivityCardsVisibility();
   }
@@ -3300,6 +3994,14 @@ function closeAllPopups(exceptPanel = null) {
   if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
     window.naptureAPI.hideOmnibarPopup();
   }
+  if (naptureMenuOpen) {
+    naptureMenuOpen = false;
+    if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
+      window.naptureAPI.contextMenuAction(-1);
+    }
+  }
+  containerPickerOverlayActive = false;
+  newContainerFlyoutOpen = false;
 
   if (exceptPanel !== 'address-suggestions' && typeof hideAddressSuggestions === 'function') {
     hideAddressSuggestions();
@@ -3541,6 +4243,18 @@ loadPinnedSites();
     }
   }
 
+  if (window.naptureAPI && window.naptureAPI.getContainers) {
+    try {
+      const state = await window.naptureAPI.getContainers();
+      applyContainerState(state);
+    } catch (e) {
+      console.error('Failed to load containers:', e);
+    }
+    if (window.naptureAPI.onContainersChanged) {
+      window.naptureAPI.onContainersChanged((state) => applyContainerState(state));
+    }
+  }
+
   // Wait until the first frame has been painted before loading bookmarks.
   // The normal path reads the tree from SQLite asynchronously; only a legacy
   // localStorage migration can still block, so keep that off first paint while
@@ -3609,7 +4323,7 @@ loadPinnedSites();
         // Reusing the stored id also lets a slept tab find its scroll/history
         // archive after a restart.
         const restoredId = t.id != null ? String(t.id) : null;
-        const createdId = createTab(t.url, false, restoredId, false, true);
+        const createdId = createTab(t.url, false, restoredId, false, true, t.containerId);
         if (!firstRestoredTabId) firstRestoredTabId = createdId;
         restoredTabs++;
       }
@@ -6240,6 +6954,23 @@ document.addEventListener('click', (e) => {
 // Context menu action dispatch receiver
 if (window.naptureAPI && window.naptureAPI.onTabContextMenuAction) {
   window.naptureAPI.onTabContextMenuAction((action, payload) => {
+    if (typeof action === 'string' && action.indexOf('napture-menu-') === 0) {
+      naptureMenuOpen = false;
+      if (action === 'napture-menu-container-new-tab') {
+        applyContainerChoice(payload && payload.containerId, {
+          mode: 'new',
+          url: 'napture://welcome',
+          switchTo: true,
+          closeTabId: null,
+          siteUrl: ''
+        });
+      } else if (action === 'napture-menu-manage-containers') {
+        openContainerSettings();
+      } else {
+        executeMenuAction(action.slice('napture-menu-'.length));
+      }
+      return;
+    }
     if (action === 'edit-custom-site') {
       if (payload && payload.itemId) {
         const itemToEdit = activeToolbarLayout.find(i => i.id === payload.itemId);
@@ -6827,7 +7558,20 @@ document.addEventListener('click', (e) => {
 // Handle actions dispatched from the native omnibar overlay popup
 if (window.naptureAPI && window.naptureAPI.onOmnibarPopupAction) {
   window.naptureAPI.onOmnibarPopupAction(({ action, data }) => {
-    if (action === 'open-url' && data && data.url) {
+    if (action === 'container-pick' && data && data.containerId) {
+      const state = { ...containerPickerState };
+      containerPickerOverlayActive = false;
+      newContainerFlyoutOpen = false;
+      containerPickerState = { anchor: null, url: 'napture://welcome', switchTo: true, closeTabId: null, mode: 'new', siteUrl: '' };
+      hidePanel(naptureMainMenu);
+      applyContainerChoice(data.containerId, state);
+    } else if (action === 'container-manage') {
+      containerPickerOverlayActive = false;
+      newContainerFlyoutOpen = false;
+      containerPickerState = { anchor: null, url: 'napture://welcome', switchTo: true, closeTabId: null, mode: 'new', siteUrl: '' };
+      hidePanel(naptureMainMenu);
+      openContainerSettings();
+    } else if (action === 'open-url' && data && data.url) {
       if (data.url.startsWith('napture://') && typeof openInternalPage === 'function') {
         const pageName = data.url.replace('napture://', '');
         const title = pageName.charAt(0).toUpperCase() + pageName.slice(1);
@@ -6873,6 +7617,9 @@ if (typeof module !== 'undefined' && module.exports) {
     closeTab,
     updateNavButtons,
     closedTabsHistory,
+    applyContainerState,
+    openContainerPicker,
+    updateContainerBadge,
     startToolbarCustomizing,
     stopToolbarCustomizing
   };

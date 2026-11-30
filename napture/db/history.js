@@ -50,12 +50,29 @@ function initDB() {
       url TEXT,
       title TEXT,
       isPinned INTEGER DEFAULT 0,
+      containerId TEXT,
       last_active INTEGER
     );
     -- Bolt: Add index on last_visited_timestamp to prevent O(N) full table scans
     -- during searchHistory() fetching. Significantly speeds up initial load of history panel.
     CREATE INDEX IF NOT EXISTS idx_history_last_visited ON history(last_visited_timestamp DESC);
   `);
+
+  // Upgrade profiles created before container tabs. `CREATE TABLE IF NOT EXISTS`
+  // leaves existing tables alone, so add the column explicitly when missing.
+  try {
+    let columns = null;
+    if (typeof db.pragma === 'function') {
+      columns = db.pragma('table_info(sessions)');
+    } else if (typeof db.prepare === 'function') {
+      columns = db.prepare('PRAGMA table_info(sessions)').all();
+    }
+    if (Array.isArray(columns) && columns.length > 0 && !columns.some((column) => column.name === 'containerId')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN containerId TEXT;');
+    }
+  } catch (e) {
+    console.error('Error migrating sessions table for containers:', e);
+  }
 }
 
 // Keep track of recent visits to avoid duplicate visit_count increments on title/favicon updates
@@ -380,11 +397,12 @@ function addBookmarksBatch(nodes, parentId = 0) {
 function saveSession(tabs) {
   if (!db) initDB();
   try {
-    const insert = db.prepare('INSERT INTO sessions (tabId, url, title, isPinned, last_active) VALUES (?, ?, ?, ?, ?)');
+    const insert = db.prepare('INSERT INTO sessions (tabId, url, title, isPinned, containerId, last_active) VALUES (?, ?, ?, ?, ?, ?)');
     const transaction = db.transaction((tabList) => {
       db.exec('DELETE FROM sessions'); // clear old session
       for (const t of tabList) {
-        insert.run(t.id, t.url, t.title, t.isPinned ? 1 : 0, Date.now());
+        const containerId = t.containerId && t.containerId !== 'none' ? String(t.containerId) : null;
+        insert.run(t.id, t.url, t.title, t.isPinned ? 1 : 0, containerId, Date.now());
       }
     });
     transaction(tabs);

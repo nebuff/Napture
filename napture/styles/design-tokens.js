@@ -35,6 +35,17 @@ const colors = {
   bgActive: 'rgba(32, 33, 42, 0.65)',
   bgScrim: 'rgba(10, 11, 14, 0.85)',
 
+  // Popup surfaces (neutral fallback; the renderer tints these from the page)
+  popupBg: '#161720',
+  popupBorder: 'rgba(255, 255, 255, 0.12)',
+  popupHover: 'rgba(255, 255, 255, 0.06)',
+  popupActive: 'rgba(255, 255, 255, 0.10)',
+  popupDivider: 'rgba(255, 255, 255, 0.08)',
+  popupText: '#ffffff',
+  popupTextMuted: '#565f89',
+  popupIcon: '#565f89',
+  popupAccent: '#7f8cff',
+
   // Text
   textPrimary: '#ffffff',
   textSecondary: '#a9b1d6',
@@ -179,7 +190,9 @@ const MENU_GEOMETRY = Object.freeze({
   padding: 6,
   itemHeight: 28,
   dividerHeight: 9,
-  gap: 2
+  gap: 2,
+  width: 215,
+  submenuGap: 4
 });
 
 /**
@@ -202,6 +215,17 @@ function menuOuterHeight(itemCount, dividerCount = 0) {
   );
 }
 
+/**
+ * Outer width of a menu plus, when present, its nested panel. Overlay views are
+ * sized once before the submenu exists, so both panels are reserved up front.
+ *
+ * @param {boolean} [hasSubmenu]
+ * @returns {number}
+ */
+function menuOuterWidth(hasSubmenu = false) {
+  return MENU_GEOMETRY.width + (hasSubmenu ? MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width : 0);
+}
+
 module.exports = {
   colors,
   fonts,
@@ -215,5 +239,6 @@ module.exports = {
   toCssVariables,
   toCssRootBlock,
   MENU_GEOMETRY,
-  menuOuterHeight
+  menuOuterHeight,
+  menuOuterWidth
 };

@@ -6,7 +6,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { loadRendererFixture, setRendererSetting } = require('./helpers/renderer-fixture');
+const { loadRendererFixture, setRendererSetting, sendContextMenuClosed, sendTabContextMenuAction } = require('./helpers/renderer-fixture');
 
 const REPO_ROOT = path.join(__dirname, '..', '..');
 const CSS_PATH = path.join(REPO_ROOT, 'napture', 'newebx', 'chrome', 'userChrome.css');
@@ -19,6 +19,9 @@ let sidebar;
 let cssContent;
 let htmlContent;
 let saveSetting;
+let showTabContextMenu;
+let contextMenuAction;
+let renderer;
 
 function pressResizerKey(key) {
   resizer.dispatchEvent(new window.KeyboardEvent('keydown', {
@@ -63,7 +66,7 @@ function sidebarWidthVariable() {
 
 beforeAll(async () => {
   jest.useFakeTimers();
-  loadRendererFixture();
+  renderer = loadRendererFixture();
   await Promise.resolve();
   await Promise.resolve();
 
@@ -80,10 +83,19 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  sendContextMenuClosed();
   resizer.blur();
   document.body.classList.remove('is-resizing-sidebar', 'sidebar-resize-settled');
   resizer.classList.remove('is-keyboard-resizing');
   mainMenu.classList.add('hidden');
+  mainMenu.classList.remove('is-context-menu');
+  mainMenu.style.left = '';
+  mainMenu.style.top = '';
+  delete window.naptureAPI.toggleOmnibarPopup;
+  showTabContextMenu = jest.fn();
+  contextMenuAction = jest.fn();
+  window.naptureAPI.showTabContextMenu = showTabContextMenu;
+  window.naptureAPI.contextMenuAction = contextMenuAction;
   saveSetting = jest.fn();
   window.naptureAPI.saveSetting = saveSetting;
   setRendererSetting('sidebarWidth', 240);
@@ -131,6 +143,9 @@ describe('Sidebar collapse', () => {
   it('keeps the mark visible and stacks the rail actions vertically', () => {
     expect(htmlContent).toContain('id="brand-menu-btn"');
     expect(htmlContent).toContain('class="brand-logo"');
+    // Container management stays in Settings, not in the logo menu.
+    expect(htmlContent).not.toContain('id="menu-item-containers"');
+    expect(htmlContent).not.toContain('Manage Containers');
     expect(htmlContent).not.toContain('sidebar-expand-btn');
     expect(cssContent).not.toContain('.sidebar-expand-btn');
     expect(cssContent).toContain('body.sidebar-collapsed .brand-logo');
@@ -216,37 +231,146 @@ describe('Sidebar width persistence', () => {
 });
 
 describe('Rail logo click', () => {
-  it('expands the rail and opens the Napture menu, then toggles it closed', () => {
+  it('expands the rail and opens the native Napture menu at the pointer, then toggles it closed', () => {
     setRendererSetting('sidebarCollapsed', true);
     expect(isCollapsed()).toBe(true);
     expect(mainMenu.classList.contains('hidden')).toBe(true);
 
-    brandBtn.click();
+    brandBtn.dispatchEvent(new window.MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      clientX: 64,
+      clientY: 18
+    }));
 
     expect(isCollapsed()).toBe(false);
     expect(sidebar.classList.contains('is-collapsed')).toBe(false);
     expect(sidebarWidthVariable()).toBe('240px');
-    expect(mainMenu.classList.contains('hidden')).toBe(false);
+    expect(showTabContextMenu).toHaveBeenCalledTimes(1);
+    const [items, point] = showTabContextMenu.mock.calls[0];
+    expect(point).toEqual({ x: 64, y: 18 });
+    expect(items.map((item) => item.label || item.type)).toEqual([
+      'New Tab',
+      'New Container Tab',
+      'History',
+      'Downloads',
+      'separator',
+      'Settings',
+      'Keyboard Shortcuts',
+      'separator',
+      'About Napture'
+    ]);
 
-    brandBtn.click();
-    expect(mainMenu.classList.contains('hidden')).toBe(true);
+    brandBtn.dispatchEvent(new window.MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      clientX: 64,
+      clientY: 18
+    }));
+    expect(contextMenuAction).toHaveBeenCalledWith(-1);
+    expect(showTabContextMenu).toHaveBeenCalledTimes(1);
   });
 
   it('closes the menu when the rail is collapsed again', () => {
     setRendererSetting('sidebarCollapsed', true);
     brandBtn.click();
-    expect(mainMenu.classList.contains('hidden')).toBe(false);
+    expect(showTabContextMenu).toHaveBeenCalledTimes(1);
 
     setRendererSetting('sidebarCollapsed', true);
 
     expect(isCollapsed()).toBe(true);
-    expect(mainMenu.classList.contains('hidden')).toBe(true);
+    expect(contextMenuAction).toHaveBeenCalledWith(-1);
   });
 
   it('does not reveal the brand text on hover', () => {
     expect(cssContent).not.toContain('.brand-badge.collapsed:hover .brand-text-group');
     expect(cssContent).toContain('body.sidebar-collapsed .brand-badge .brand-text-group');
     expect(cssContent).toContain('body.sidebar-collapsed .brand-menu-btn');
+  });
+});
+
+describe('Sidebar context menu', () => {
+  it('opens the native Napture menu at the pointer on an empty-sidebar right-click', () => {
+    const event = new window.MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: 120,
+      clientY: 240
+    });
+
+    sidebar.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(showTabContextMenu).toHaveBeenCalledTimes(1);
+    expect(showTabContextMenu.mock.calls[0][1]).toEqual({ x: 120, y: 240 });
+    expect(mainMenu.classList.contains('hidden')).toBe(true);
+  });
+
+  it('opens the native Napture menu at the pointer when right-clicking the logo', () => {
+    const event = new window.MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: 72,
+      clientY: 22
+    });
+
+    brandBtn.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(showTabContextMenu).toHaveBeenCalledTimes(1);
+    expect(showTabContextMenu.mock.calls[0][1]).toEqual({ x: 72, y: 22 });
+  });
+
+  it('leaves right-clicks on tabs to the tab menu', () => {
+    const tab = document.createElement('div');
+    tab.className = 'tab';
+    sidebar.appendChild(tab);
+
+    tab.dispatchEvent(new window.MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: 40,
+      clientY: 180
+    }));
+
+    expect(mainMenu.classList.contains('hidden')).toBe(true);
+    tab.remove();
+  });
+
+  it('keeps the container choices in the native New Container Tab submenu', () => {
+    const containers = [
+      { id: 'work', name: 'Work', color: '#e0af68' },
+      { id: 'personal', name: 'Personal', color: '#7aa2f7' }
+    ];
+    renderer.applyContainerState({ containers, sites: {} });
+
+    brandBtn.click();
+    const [items] = showTabContextMenu.mock.calls[0];
+    const newContainerTab = items.find((item) => item.label === 'New Container Tab');
+    expect(newContainerTab.submenu.map((item) => item.label || item.type)).toEqual([
+      'No Container',
+      'Work',
+      'Personal',
+      'separator',
+      'Manage Containers…'
+    ]);
+    expect(newContainerTab.submenu[0].accelerator).toBe('Current');
+    expect(newContainerTab.submenu[1].icon).toContain('container-swatch');
+    expect(newContainerTab.submenu[1].icon).toContain('#e0af68');
+  });
+
+  it('routes native Napture menu actions to the existing handlers', () => {
+    const navigate = jest.fn();
+    window.naptureAPI.navigate = navigate;
+
+    sendTabContextMenuAction('napture-menu-history');
+
+    expect(navigate).toHaveBeenCalledWith('napture://history');
   });
 });
 

@@ -261,6 +261,64 @@ describe('Tab context menu actions', () => {
     expect(window.customBookmarks[1].tabId).not.toBe(bookmark.tabId);
   });
 
+  it('nests the container list under Reopen in Container', () => {
+    renderer.createTab('napture://welcome', true);
+    const targetId = renderer.createTab('https://nested.example/page', true);
+    renderer.applyContainerState({
+      containers: [{ id: 'work', name: 'Work', color: '#f18e32', icon: 'briefcase' }],
+      sites: {}
+    });
+    window.getContainerChoices = () => [
+      { id: 'none', name: 'No Container' },
+      { id: 'work', name: 'Work' }
+    ];
+
+    const menuItems = openMenuFor(targetId);
+    const parent = menuItems.find((item) => item.label === 'Reopen in Container');
+    expect(parent).toBeDefined();
+    expect(parent.action).toBeUndefined();
+    expect(parent.submenu.map((item) => item.label).filter(Boolean)).toEqual([
+      'No Container',
+      'Work',
+      'Manage Containers…'
+    ]);
+
+    const workChoice = parent.submenu.find((item) => item.label === 'Work');
+    sendTabContextMenuAction('reopen-in-container-choice', workChoice.payload);
+
+    const reopened = window.tabs.find(
+      (tab) => tab.url === 'https://nested.example/page' && tab.containerId === 'work'
+    );
+    expect(reopened).toBeDefined();
+    expect(reopened.id).not.toBe(targetId);
+    expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
+      reopened.id,
+      'https://nested.example/page',
+      expect.objectContaining({ containerId: 'work' })
+    );
+    expect(window.naptureAPI.closeTab).toHaveBeenCalledWith(targetId);
+
+    delete window.getContainerChoices;
+  });
+
+  it('nests bookmark destinations under Move to instead of flattening folders', () => {
+    renderer.createTab('napture://welcome', true);
+    const targetId = renderer.createTab('https://move.example', true);
+    window.customBookmarks = [
+      { id: 'folder-1', type: 'folder', title: 'Reading', children: [] }
+    ];
+
+    const menuItems = openMenuFor(targetId);
+    const move = menuItems.find((item) => item.label === 'Move to');
+    expect(move).toBeDefined();
+    expect(move.submenu.map((item) => item.label).filter(Boolean)).toEqual([
+      'Pinned',
+      'Bookmarks',
+      'Reading'
+    ]);
+    expect(menuItems.some((item) => String(item.label || '').startsWith('Move to: '))).toBe(false);
+  });
+
   it('closes every other tab and keeps the target active', () => {
     const welcomeId = renderer.createTab('napture://welcome', true);
     const targetId = renderer.createTab('https://target.example', true);

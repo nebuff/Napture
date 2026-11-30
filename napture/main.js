@@ -15,7 +15,8 @@ const {
   rankTabsForDiscard
 } = require('./memory-manager');
 const tabSleeper = require('./tab-sleeper');
-const { menuOuterHeight } = require('./styles/design-tokens');
+const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth } = require('./styles/design-tokens');
+const sitePalette = require('./site-palette');
 // The global design system, inlined into standalone overlay documents that are
 // loaded from a data URL or a temp path where relative stylesheets cannot resolve.
 let _designSystemCss = null;
@@ -58,6 +59,8 @@ function isWindows11() {
 
 let db = null;
 const { initDB, searchHistory, addHistory, getSetting, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, clearAllSessions, optimizeDatabase, setHistoryChangeListener } = require('./db/history');
+const containerStore = require('./containers');
+containerStore.setSessionModule(session);
 
 let downloadHistory = [];
 const activeDownloadItems = new Map();
@@ -101,6 +104,11 @@ function hideContextMenu(win) {
       }
       if (wasVisible && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) {
         state.contextMenuView.webContents.executeJavaScript("if (window.hideContent) window.hideContent();").catch(() => {});
+        try {
+          if (!win.isDestroyed && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+            win.webContents.send('context-menu-closed');
+          }
+        } catch (e) {}
       }
     } catch (e) {
       console.error('[ContextMenu] hideContextMenu error:', e);
@@ -232,9 +240,9 @@ function ensureOmnibarPopupOverlay(win, state) {
     .then(() => {
       state.isOmnibarPopupViewLoaded = true;
       if (state.pendingOmnibarPopup) {
-        const { type, rect, isLight } = state.pendingOmnibarPopup;
+        const { type, rect, isLight, paletteTokens, popupData } = state.pendingOmnibarPopup;
         state.pendingOmnibarPopup = null;
-        showOmnibarPopup(win, type, rect, isLight);
+        showOmnibarPopup(win, type, rect, isLight, paletteTokens, popupData);
       }
     })
     .catch((err) => {
@@ -244,7 +252,7 @@ function ensureOmnibarPopupOverlay(win, state) {
   return state.omnibarPopupView;
 }
 
-function showOmnibarPopup(win, type, rect, isLight) {
+function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupData = null) {
   if (!win || win.isDestroyed()) return;
   const state = getWindowState(win);
   if (!state) return;
@@ -260,7 +268,7 @@ function showOmnibarPopup(win, type, rect, isLight) {
   if (!omnibarPopupView || !omnibarPopupView.webContents || omnibarPopupView.webContents.isDestroyed()) return;
 
   if (!state.isOmnibarPopupViewLoaded) {
-    state.pendingOmnibarPopup = { type, rect, isLight };
+    state.pendingOmnibarPopup = { type, rect, isLight, paletteTokens, popupData };
     return;
   }
 
@@ -388,9 +396,46 @@ function showOmnibarPopup(win, type, rect, isLight) {
       </button>
     `;
     menuItemCount += 2;
+  } else if (type === 'containers') {
+    const containers = popupData && Array.isArray(popupData.containers) ? popupData.containers : [];
+    const currentId = popupData && popupData.currentId ? String(popupData.currentId) : 'none';
+    const assignedId = popupData && popupData.assignedId ? String(popupData.assignedId) : null;
+    const isAssign = !!(popupData && popupData.mode === 'assign');
+
+    const containerChoice = (id, name, color) => {
+      const payload = encodeURIComponent(JSON.stringify({ containerId: id }));
+      const hint = isAssign
+        ? (assignedId === id ? 'Assigned' : '')
+        : (currentId === id ? 'Current' : '');
+      const swatch = id === 'none'
+        ? '<span class="container-swatch is-none"></span>'
+        : `<span class="container-swatch" style="background:${escapeHtml(color || 'transparent')}"></span>`;
+      htmlItems += `
+        <button class="nb-menu__item" role="menuitem" data-action="container-pick" data-payload="${payload}">
+          <span class="nb-menu__icon">${swatch}</span>
+          <span class="nb-menu__label">${escapeHtml(name)}</span>
+          ${hint ? `<span class="nb-menu__meta">${hint}</span>` : ''}
+        </button>
+      `;
+      menuItemCount++;
+    };
+
+    containerChoice('none', 'No Container', null);
+    containers.forEach((container) => {
+      containerChoice(String(container.id), container.name || container.id, container.color);
+    });
+
+    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
+    menuDividerCount++;
+    htmlItems += `
+      <button class="nb-menu__item" role="menuitem" data-action="container-manage">
+        <span class="nb-menu__label">Manage Containers…</span>
+      </button>
+    `;
+    menuItemCount++;
   }
 
-  const menuWidth = 300;
+  const menuWidth = type === 'containers' ? 260 : 300;
   const menuHeight = menuOuterHeight(menuItemCount, menuDividerCount);
 
   let x = winContentBounds.width - menuWidth - 10;
@@ -402,8 +447,10 @@ function showOmnibarPopup(win, type, rect, isLight) {
       x = Math.round(rect.right + 6);
       y = Math.round(rect.top);
     } else if (typeof rect.right === 'number') {
-      // Toolbar button: right-align popup with button
-      x = Math.round(rect.right - menuWidth);
+      // Toolbar button. The container chooser opens from the badge toward the
+      // right so it reads as attached to the badge; other toolbar popups keep
+      // their right-aligned placement.
+      x = type === 'containers' ? Math.round(rect.left) : Math.round(rect.right - menuWidth);
       y = Math.round(rect.bottom + 4);
     }
   }
@@ -439,7 +486,7 @@ function showOmnibarPopup(win, type, rect, isLight) {
   state.isOmnibarPopupVisible = true;
   state.activeOmnibarPopupType = type;
 
-  const argsArray = [htmlItems, isLight];
+  const argsArray = [htmlItems, isLight, paletteTokens];
 
   const updateScript = `(function() {
     const args = ${JSON.stringify(argsArray)};
@@ -513,66 +560,157 @@ function ensureContextMenuOverlay(win, state) {
       margin: 0;
       padding: 0;
     }
-    /* The overlay view is sized to the menu, so the menu fills it. */
-    .nb-menu {
+    #menuRoot {
       position: absolute;
       inset: 0;
-      width: 100%;
-      height: 100%;
+    }
+    /* The overlay is sized to the parent menu plus its nested panel. */
+    .nb-menu {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: ${MENU_GEOMETRY.width}px;
+      height: auto;
       transform-origin: top left;
       animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
+    }
+    .nb-menu--submenu {
+      left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
+      z-index: 1;
+    }
+    .nb-menu__icon .container-swatch {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: var(--nb-radius-full);
+    }
+    .nb-menu__icon .container-swatch.is-none {
+      background: transparent;
+      border: 1px dashed var(--nb-border-strong);
+    }
+    /* Near the right edge the parent stays under the pointer and the nested
+       panel opens to its left. */
+    body[data-submenu-side="left"] .nb-menu {
+      left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
+    }
+    body[data-submenu-side="left"] .nb-menu--submenu {
+      left: 0;
     }
     .nb-menu.is-hidden {
       display: none !important;
     }
-    .nb-menu.animate {
-      animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
-    }
   </style>
 </head>
 <body>
-  <div class="nb-menu" id="menuContainer" role="menu"></div>
+  <div id="menuRoot">
+    <div class="nb-menu" id="menuContainer" role="menu"></div>
+    <div class="nb-menu nb-menu--submenu is-hidden" id="submenuContainer" role="menu"></div>
+  </div>
   <script>
+    const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
+
     function triggerAction(index) {
       if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
         window.naptureAPI.contextMenuAction(index);
       }
     }
+    function submenuElement() {
+      return document.getElementById('submenuContainer');
+    }
+    function closeSubmenu() {
+      const submenu = submenuElement();
+      if (!submenu) return;
+      submenu.classList.add('is-hidden');
+      submenu.innerHTML = '';
+      document.querySelectorAll('.nb-menu__item[aria-expanded="true"]').forEach(function(el) {
+        el.setAttribute('aria-expanded', 'false');
+      });
+    }
+    function openSubmenu(index, item) {
+      const data = (window.__submenus || [])[index];
+      const submenu = submenuElement();
+      if (!data || !submenu) return;
+      submenu.innerHTML = data.html;
+      submenu.classList.remove('is-hidden');
+      const maxTop = Math.max(0, window.innerHeight - submenu.offsetHeight);
+      submenu.style.top = Math.max(0, Math.min(item.offsetTop, maxTop)) + 'px';
+      document.querySelectorAll('.nb-menu__item[aria-expanded="true"]').forEach(function(el) {
+        el.setAttribute('aria-expanded', 'false');
+      });
+      item.setAttribute('aria-expanded', 'true');
+    }
     window.hideContent = function() {
       const container = document.getElementById('menuContainer');
-      if (container) {
-        container.classList.add('is-hidden');
-        container.classList.remove('animate');
-      }
+      closeSubmenu();
+      if (container) container.classList.add('is-hidden');
     };
+    window.__submenus = [];
     window.pendingUpdate = null;
-    // The design system owns the menu skin; this only supplies content + theme.
-    window.updateContent = function(html, isLight) {
-       window.pendingUpdate = null;
-       const container = document.getElementById('menuContainer');
-       if (!container) return;
-       container.classList.add('is-hidden');
-       container.classList.remove('animate');
+    // The design system owns the skin; the palette carries the page tone.
+    window.updateContent = function(html, isLight, palette, submenus, submenuSide) {
+      window.pendingUpdate = null;
+      const container = document.getElementById('menuContainer');
+      if (!container) return;
 
-       document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
-       container.innerHTML = html;
+      document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
+      document.body.setAttribute('data-submenu-side', submenuSide === 'left' ? 'left' : 'right');
+      POPUP_TOKENS.forEach(function(name) {
+        document.documentElement.style.removeProperty(name);
+      });
+      if (palette) {
+        Object.keys(palette).forEach(function(name) {
+          document.documentElement.style.setProperty(name, palette[name]);
+        });
+      }
 
-       void container.offsetWidth;
-       container.classList.remove('is-hidden');
-       container.classList.add('animate');
+      window.__submenus = Array.isArray(submenus) ? submenus : [];
+      closeSubmenu();
+      container.innerHTML = html;
+      container.classList.remove('is-hidden');
     };
     if (window.pendingUpdate) {
       window.updateContent.apply(null, window.pendingUpdate);
     }
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') triggerAction(-1);
+
+    const menuContainer = document.getElementById('menuContainer');
+    if (menuContainer) {
+      menuContainer.addEventListener('pointerover', function(event) {
+        const item = event.target.closest('.nb-menu__item');
+        if (!item) return;
+        if (item.classList.contains('is-disabled')) {
+          closeSubmenu();
+          return;
+        }
+        if (item.dataset.submenu !== undefined) {
+          openSubmenu(Number(item.dataset.submenu), item);
+        } else {
+          closeSubmenu();
+        }
+      });
+      menuContainer.addEventListener('click', function(event) {
+        const item = event.target.closest('.nb-menu__item.has-submenu');
+        if (!item) return;
+        event.preventDefault();
+        if (item.getAttribute('aria-expanded') === 'true') {
+          closeSubmenu();
+        } else {
+          openSubmenu(Number(item.dataset.submenu), item);
+        }
+      });
+    }
+
+    document.addEventListener('keydown', function(e) {
+      if (e.key !== 'Escape') return;
+      const submenu = submenuElement();
+      if (submenu && !submenu.classList.contains('is-hidden')) closeSubmenu();
+      else triggerAction(-1);
     });
-    document.addEventListener('pointerdown', (e) => {
+    document.addEventListener('pointerdown', function(e) {
       if (!e.target.closest('.nb-menu__item')) {
         triggerAction(-1);
       }
     });
-    document.addEventListener('contextmenu', (e) => {
+    document.addEventListener('contextmenu', function(e) {
       e.preventDefault();
       if (!e.target.closest('.nb-menu__item')) {
         triggerAction(-1);
@@ -619,21 +757,23 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
     currentContextMenuTarget = webContentsTarget;
     contextMenuActions.clear();
 
-    let menuItemCount = 0;
-    let menuDividerCount = 0;
-    let htmlItems = '';
-    template.forEach((item, index) => {
-      if (!item) return;
-      if (item.type === 'separator') {
-        menuDividerCount++;
-        htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
-      } else {
-        menuItemCount++;
-        contextMenuActions.set(index, item);
-        let accelHtml = '';
-        if (item.accelerator) {
-          accelHtml = `<span class="nb-menu__meta">${escapeHtml(item.accelerator)}</span>`;
+    const submenus = [];
+    let nextActionIndex = 0;
+
+    const renderItems = (items) => {
+      let html = '';
+      let itemCount = 0;
+      let dividerCount = 0;
+
+      items.forEach((item) => {
+        if (!item) return;
+        if (item.type === 'separator') {
+          dividerCount++;
+          html += '<div class="nb-menu__divider" role="separator"></div>';
+          return;
         }
+
+        itemCount++;
         let label = item.label;
         if (!label && item.role) {
           if (item.role === 'selectAll') label = 'Select All';
@@ -641,27 +781,78 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
         }
         if (!label) label = 'Item';
         const isDisabled = item.enabled === false;
+        const children = Array.isArray(item.submenu) ? item.submenu.filter(Boolean) : [];
+        const iconHtml = typeof item.icon === 'string' && item.icon
+          ? `<span class="nb-menu__icon" aria-hidden="true">${item.icon}</span>`
+          : '';
 
-        htmlItems += `
-          <button class="nb-menu__item${isDisabled ? ' is-disabled' : ''}" role="menuitem"${isDisabled ? ' aria-disabled="true"' : ''} onclick="if(!this.classList.contains('is-disabled')) { triggerAction(${index}); }">
+        if (children.length > 0) {
+          const submenuIndex = submenus.length;
+          const submenu = renderItems(children);
+          submenus.push({ html: submenu.html, height: submenu.height });
+          html += `
+            <button type="button" class="nb-menu__item has-submenu${isDisabled ? ' is-disabled' : ''}" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-submenu="${submenuIndex}"${isDisabled ? ' aria-disabled="true"' : ''}>
+              ${iconHtml}
+              <span class="nb-menu__label">${escapeHtml(label)}</span>
+              <span class="nb-menu__chevron" aria-hidden="true"></span>
+            </button>
+          `;
+          return;
+        }
+
+        const actionIndex = nextActionIndex++;
+        contextMenuActions.set(actionIndex, item);
+        const accelHtml = item.accelerator
+          ? `<span class="nb-menu__meta">${escapeHtml(item.accelerator)}</span>`
+          : '';
+
+        html += `
+          <button type="button" class="nb-menu__item${isDisabled ? ' is-disabled' : ''}" role="menuitem"${isDisabled ? ' aria-disabled="true"' : ''} onclick="if(!this.classList.contains('is-disabled')) { triggerAction(${actionIndex}); }">
+            ${iconHtml}
             <span class="nb-menu__label">${escapeHtml(label)}</span>
             ${accelHtml}
           </button>
         `;
-      }
-    });
+      });
 
-    const isLight = !nativeTheme.shouldUseDarkColors;
+      return {
+        html,
+        itemCount,
+        dividerCount,
+        height: menuOuterHeight(itemCount, dividerCount)
+      };
+    };
 
-    const menuWidth = 215;
-    const menuHeight = menuOuterHeight(menuItemCount, menuDividerCount);
+    const parentMenu = renderItems(template);
+    const hasSubmenus = submenus.length > 0;
+    const menuWidth = menuOuterWidth(hasSubmenus);
+    const menuHeight = Math.max(
+      parentMenu.height,
+      ...submenus.map((submenu) => submenu.height)
+    );
+
+    const themeColor = resolveStoredThemeColor(state.activeTabId);
+    const pagePalette = sitePalette.buildSitePalette(themeColor);
+    const isLight = pagePalette ? pagePalette.isLight : !nativeTheme.shouldUseDarkColors;
+    const paletteTokens = pagePalette ? pagePalette.tokens : null;
 
     const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
+    const parentWidth = MENU_GEOMETRY.width;
     let finalX = typeof x === 'number' ? Math.round(x) : 100;
     let finalY = typeof y === 'number' ? Math.round(y) : 100;
+    let submenuSide = 'right';
 
-    if (finalX + menuWidth > winContentBounds.width) {
-      finalX = Math.max(8, winContentBounds.width - menuWidth - 8);
+    // Keep the parent menu under the pointer. If a nested panel would run off
+    // the right edge, reserve its width on the left instead.
+    finalX = Math.max(8, Math.min(finalX, winContentBounds.width - parentWidth - 8));
+    if (hasSubmenus && finalX + menuWidth > winContentBounds.width - 8) {
+      const leftViewX = finalX - (parentWidth + MENU_GEOMETRY.submenuGap);
+      if (leftViewX >= 8) {
+        submenuSide = 'left';
+        finalX = leftViewX;
+      } else {
+        finalX = Math.max(8, winContentBounds.width - menuWidth - 8);
+      }
     }
     if (finalY + menuHeight > winContentBounds.height) {
       finalY = Math.max(8, winContentBounds.height - menuHeight - 8);
@@ -686,7 +877,13 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
       try { contextMenuView.webContents.invalidate(); } catch(e) {}
     }
 
-    const argsArray = [htmlItems, isLight];
+    const argsArray = [
+      parentMenu.html,
+      isLight,
+      paletteTokens,
+      submenus.map((submenu) => ({ html: submenu.html })),
+      submenuSide
+    ];
 
     const updateScript = `(function() {
       const args = ${JSON.stringify(argsArray)};
@@ -726,23 +923,32 @@ ipcMain.on('show-tab-context-menu', (event, items, coords) => {
     const win = getWindowFromWebContents(event.sender) || getMainWindow();
     if (!win || win.isDestroyed() || !Array.isArray(items)) return;
 
-    const template = items.map(item => {
+    const buildTemplate = (menuItems) => menuItems.map(item => {
       if (!item) return null;
       if (item.type === 'separator') return { type: 'separator' };
-      return {
+      const entry = {
         label: item.label,
         enabled: item.enabled !== false,
-        click: () => {
-          try {
-            if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-              win.webContents.send('tab-context-menu-action', item.action, item.payload);
-            }
-          } catch (err) {
-            console.error('[ContextMenu] tab-context-menu-action click error:', err);
+        icon: typeof item.icon === 'string' ? item.icon : null,
+        accelerator: item.accelerator || null
+      };
+      if (Array.isArray(item.submenu) && item.submenu.length > 0) {
+        entry.submenu = buildTemplate(item.submenu);
+        return entry;
+      }
+      entry.click = () => {
+        try {
+          if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+            win.webContents.send('tab-context-menu-action', item.action, item.payload);
           }
+        } catch (err) {
+          console.error('[ContextMenu] tab-context-menu-action click error:', err);
         }
       };
+      return entry;
     }).filter(Boolean);
+
+    const template = buildTemplate(items);
 
     showCustomContextMenu(template, coords ? coords.x : null, coords ? coords.y : null, event.sender);
   } catch (err) {
@@ -822,6 +1028,35 @@ const handleContextMenu = (e, params, targetWebContents) => {
     if (!targetWebContents || targetWebContents.isDestroyed() || (typeof targetWebContents.isCrashed === 'function' && targetWebContents.isCrashed())) return;
 
     const template = [];
+    const sourceContainerId = getContainerForWebContents(targetWebContents);
+
+    // Right-click targets can be opened into any container without leaving the
+    // menu: one parent row, the container list as a nested panel.
+    let containerChoices = [];
+    try { containerChoices = containerStore.getContainers(); } catch (err) {}
+    const openUrlInNewTab = (url, containerId, ignoreAssignment = false) => {
+      try {
+        const mw = getWindowFromWebContents(targetWebContents) || getMainWindow();
+        if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
+          const destinationContainerId = ignoreAssignment
+            ? containerId
+            : containerStore.resolveOpenContainerId(url, containerId);
+          mw.webContents.send('open-url-in-new-tab', { url, containerId: destinationContainerId });
+        }
+      } catch (err) {
+        console.error('[ContextMenu] open-url-in-new-tab error:', err);
+      }
+    };
+    const containerMenuItems = (url) => {
+      const items = [{ label: 'No Container', click: () => openUrlInNewTab(url, 'none', true) }];
+      if (containerChoices.length > 0) {
+        items.push({ type: 'separator' });
+        containerChoices.forEach((container) => {
+          items.push({ label: container.name, click: () => openUrlInNewTab(url, container.id, true) });
+        });
+      }
+      return items;
+    };
 
     if (params && params.selectionText && params.selectionText.trim().length > 0) {
       if (params.isEditable) {
@@ -847,7 +1082,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
             const mw = getMainWindow();
             if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
               const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(selectedText)}`;
-              mw.webContents.send('open-url-in-new-tab', { url: searchUrl });
+              mw.webContents.send('open-url-in-new-tab', { url: searchUrl, containerId: sourceContainerId });
             }
           } catch (err) {
             console.error('[ContextMenu] Search click error:', err);
@@ -872,16 +1107,11 @@ const handleContextMenu = (e, params, targetWebContents) => {
       template.push(
         {
           label: 'Open link in new tab',
-          click: () => {
-            try {
-              const mw = getMainWindow();
-              if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
-                mw.webContents.send('open-url-in-new-tab', { url: params.linkURL });
-              }
-            } catch (err) {
-              console.error('[ContextMenu] Open link click error:', err);
-            }
-          }
+          click: () => openUrlInNewTab(params.linkURL, sourceContainerId)
+        },
+        {
+          label: 'Open link in container tab',
+          submenu: containerMenuItems(params.linkURL)
         },
         {
           label: 'Copy link address',
@@ -901,16 +1131,11 @@ const handleContextMenu = (e, params, targetWebContents) => {
       template.push(
         {
           label: 'Open image in new tab',
-          click: () => {
-            try {
-              const mw = getMainWindow();
-              if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
-                mw.webContents.send('open-url-in-new-tab', { url: params.srcURL });
-              }
-            } catch (err) {
-              console.error('[ContextMenu] Open image click error:', err);
-            }
-          }
+          click: () => openUrlInNewTab(params.srcURL, sourceContainerId)
+        },
+        {
+          label: 'Open image in container tab',
+          submenu: containerMenuItems(params.srcURL)
         },
         {
           label: 'Save image as...',
@@ -1005,7 +1230,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
             if (mw && !mw.isDestroyed() && targetWebContents && !targetWebContents.isDestroyed()) {
               const currentUrl = targetWebContents.getURL() || '';
               const sourceUrl = currentUrl.startsWith('http') || currentUrl.startsWith('file') ? `view-source:${currentUrl}` : currentUrl;
-              if (sourceUrl) mw.webContents.send('open-url-in-new-tab', { url: sourceUrl });
+              if (sourceUrl) mw.webContents.send('open-url-in-new-tab', { url: sourceUrl, containerId: sourceContainerId });
             }
           } catch (err) {}
         }
@@ -1302,8 +1527,113 @@ function injectRoundingElements(webContents) {
 }
 
 const tabViews = new Map(); // tabId -> WebContentsView
+const tabContainers = new Map(); // tabId -> container id (none = default session)
 const tabFavicons = new Map(); // tabId -> last favicon URL seen (for cross-window UI)
 const tabThemeColors = new Map(); // tabId -> last resolved dynamic-background colour (null = none)
+const configuredContainerSessions = new WeakSet();
+
+// Set inside app.whenReady() once the ad blocker and privacy handlers exist.
+// Container sessions created before that point simply stay unconfigured until
+// the first tab asks for one.
+let configureContainerSession = null;
+
+function getTabContainerId(tabId) {
+  return containerStore.normalizeContainerId(tabContainers.get(tabId));
+}
+
+function rememberTabContainer(tabId, containerId) {
+  let id = containerStore.normalizeContainerId(containerId);
+  if (id !== containerStore.DEFAULT_CONTAINER_ID && !containerStore.getContainer(id)) {
+    id = containerStore.DEFAULT_CONTAINER_ID;
+  }
+  if (id === containerStore.DEFAULT_CONTAINER_ID) tabContainers.delete(tabId);
+  else tabContainers.set(tabId, id);
+  return id;
+}
+
+function ensureContainerSessionConfigured(containerId) {
+  const id = containerStore.normalizeContainerId(containerId);
+  const sess = containerStore.getSessionForContainer(id);
+  if (id === containerStore.DEFAULT_CONTAINER_ID) return sess;
+  if (sess && configureContainerSession && !configuredContainerSessions.has(sess)) {
+    configuredContainerSessions.add(sess);
+    try { configureContainerSession(sess); } catch (e) {
+      console.error('[Containers] Failed to configure session:', e);
+    }
+  }
+  return sess;
+}
+
+function getContainerForWebContents(contents) {
+  if (!contents) return containerStore.DEFAULT_CONTAINER_ID;
+  for (const [tabId, view] of tabViews) {
+    if (view && !view.webContents.isDestroyed() && view.webContents === contents) return getTabContainerId(tabId);
+  }
+  return containerStore.DEFAULT_CONTAINER_ID;
+}
+
+function getAllBrowserSessions() {
+  const list = [session.defaultSession];
+  for (const container of containerStore.getContainers()) {
+    try { list.push(containerStore.getSessionForContainer(container.id)); } catch (e) {}
+  }
+  return list;
+}
+
+function getContainerState() {
+  return {
+    containers: containerStore.getContainers(),
+    sites: containerStore.readSites(),
+    defaultContainerId: containerStore.DEFAULT_CONTAINER_ID
+  };
+}
+
+function broadcastContainersChanged() {
+  const payload = getContainerState();
+  for (const win of browserWindows) {
+    if (win && !win.isDestroyed()) {
+      try { win.webContents.send('containers-changed', payload); } catch (e) {}
+    }
+  }
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    try { settingsWindow.webContents.send('containers-changed', payload); } catch (e) {}
+  }
+}
+
+function closeTabsInContainer(containerId) {
+  const id = containerStore.normalizeContainerId(containerId);
+  if (id === containerStore.DEFAULT_CONTAINER_ID) return [];
+  const closed = [];
+  for (const win of browserWindows) {
+    if (!win || win.isDestroyed()) continue;
+    const state = getWindowState(win);
+    if (!state) continue;
+    for (const tabId of Array.from(state.tabs)) {
+      if (getTabContainerId(tabId) !== id) continue;
+      closed.push(tabId);
+      const view = tabViews.get(tabId);
+      if (view) {
+        try {
+          if (win.contentView && win.contentView.children.includes(view)) win.contentView.removeChildView(view);
+          if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
+        } catch (e) {}
+        tabViews.delete(tabId);
+      }
+      state.tabs.delete(tabId);
+      state.sleptTabs.delete(tabId);
+      state.sleepingTabInfo.delete(tabId);
+      const mruIndex = state.mruTabs.indexOf(tabId);
+      if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
+      if (state.activeTabId === tabId) state.activeTabId = null;
+      tabContainers.delete(tabId);
+      tabFavicons.delete(tabId);
+      tabThemeColors.delete(tabId);
+      try { fs.unlinkSync(path.join(getArchivePath(), `${tabId}.json`)); } catch (e) {}
+      try { win.webContents.send('remove-tab', tabId); } catch (e) {}
+    }
+  }
+  return closed;
+}
 
 function initSuggestionsView(win, state) {
   if (state.suggestionsView) return;
@@ -1344,16 +1674,29 @@ function initSuggestionsView(win, state) {
   </style>
 </head>
 <body>
-  <div id="card" class="nb-card nb-card--glass nb-card--list" role="listbox"></div>
+  <div id="card" class="nb-menu nb-menu--list" role="listbox"></div>
   <script>
+    const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
+
     function selectSug(sug) {
       if (window.naptureAPI && window.naptureAPI.selectSuggestion) {
         window.naptureAPI.selectSuggestion(sug);
       }
     }
-    // The design system owns the card and row skin; this supplies content + theme.
+    // The design system owns the menu and row skin; the palette carries the page tone.
     window.updateContent = function(html, isLight) {
+      const palette = arguments[2];
       document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
+      POPUP_TOKENS.forEach(function(name) {
+        document.documentElement.style.removeProperty(name);
+        document.body.style.removeProperty(name);
+      });
+      if (palette) {
+        Object.keys(palette).forEach(function(name) {
+          document.documentElement.style.setProperty(name, palette[name]);
+          document.body.style.setProperty(name, palette[name]);
+        });
+      }
       const card = document.getElementById('card');
       if (card) card.innerHTML = html;
     };
@@ -1555,6 +1898,7 @@ function claimWarmWindow(x, y, width, height) {
         }
         tabFavicons.delete(tabId);
         tabThemeColors.delete(tabId);
+        tabContainers.delete(tabId);
       }
       if (state.suggestionsView) {
         try { state.suggestionsView.webContents.destroy(); } catch(e) {}
@@ -1571,6 +1915,7 @@ function claimWarmWindow(x, y, width, height) {
     }
     if (browserWindows.size === 0 && !isUpdating && !isImporting) {
       tabViews.clear();
+      tabContainers.clear();
       destroyViewPool();
       if (process.platform !== 'darwin') {
         app.quit();
@@ -1764,6 +2109,8 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     return;
   }
 
+  // The toolbar customizer lives in the renderer beneath the native
+  // WebContentsView. Park the view so it is visible instead of being covered.
   if (state.isToolbarCustomizing) {
     activeView.setBounds({ x: -10000, y: -10000, width: Math.max(1, winW), height: Math.max(1, winH) });
     return;
@@ -1839,7 +2186,7 @@ function wireWindowMoveSync(win) {
 
 // IPC Handlers: Controlling Viewports from UI
 
-let viewPool = [];
+const viewPools = new Map(); // container id -> pre-warmed WebContentsViews
 let _archivePath = null;
 
 function getArchivePath() {
@@ -1858,26 +2205,29 @@ function getArchivePath() {
 const rehydrateArchivedTab = (view, tabId, url) =>
   tabSleeper.rehydrateArchivedTab(getTabSleeperRuntime(), view, tabId, url);
 
-function createViewForPool() {
-  const view = new WebContentsView({
-    webPreferences: {
-      preload: path.join(__dirname, 'tab-preload.js'),
-      userAgent: cleanUserAgent,
-      sandbox: true,
-      nodeIntegration: false,
-      contextIsolation: true,
-      javascript: true,
-      webSecurity: true,
-      safeDialogs: true
-    }
-  });
+function createViewForPool(containerId = containerStore.DEFAULT_CONTAINER_ID) {
+  const normalizedContainerId = containerStore.normalizeContainerId(containerId);
+  const webPreferences = {
+    preload: path.join(__dirname, 'tab-preload.js'),
+    userAgent: cleanUserAgent,
+    sandbox: true,
+    nodeIntegration: false,
+    contextIsolation: true,
+    javascript: true,
+    webSecurity: true,
+    safeDialogs: true
+  };
+  const partition = containerStore.getPartitionForContainer(normalizedContainerId);
+  if (partition) webPreferences.partition = partition;
+
+  const view = new WebContentsView({ webPreferences });
+  view._naptureContainerId = normalizedContainerId;
 
   // Attach a temporary listener to self-prune if the process dies while in the pool.
   const crashHandler = () => {
-    const idx = viewPool.indexOf(view);
-    if (idx !== -1) {
-      viewPool.splice(idx, 1);
-    }
+    const pool = viewPools.get(normalizedContainerId) || [];
+    const idx = pool.indexOf(view);
+    if (idx !== -1) pool.splice(idx, 1);
   };
   // Store the handler on the view to easily remove it later when taken out of pool
   view._poolCrashHandler = crashHandler;
@@ -1890,10 +2240,13 @@ function createViewForPool() {
   return view;
 }
 
-function getPooledView() {
+function getPooledView(containerId = containerStore.DEFAULT_CONTAINER_ID) {
+  const normalizedContainerId = containerStore.normalizeContainerId(containerId);
+  ensureContainerSessionConfigured(normalizedContainerId);
+  const pool = viewPools.get(normalizedContainerId) || [];
   let viewToReturn = null;
-  while (viewPool.length > 0) {
-    const view = viewPool.pop();
+  while (pool.length > 0) {
+    const view = pool.pop();
     if (view && view.webContents && !view.webContents.isDestroyed()) {
       const isCrashed = typeof view.webContents.isCrashed === 'function' ? view.webContents.isCrashed() : false;
       if (!isCrashed) {
@@ -1908,7 +2261,7 @@ function getPooledView() {
     // If it was destroyed or crashed, we just pop another one.
   }
   if (!viewToReturn) {
-    viewToReturn = createViewForPool();
+    viewToReturn = createViewForPool(normalizedContainerId);
   }
   viewToReturn._createdAt = Date.now();
   return viewToReturn;
@@ -1916,21 +2269,27 @@ function getPooledView() {
 
 let viewPoolTrimTimer = null;
 
-function destroyViewPool() {
+function destroyViewPool(containerId = null) {
   if (viewPoolTrimTimer) {
     clearTimeout(viewPoolTrimTimer);
     viewPoolTrimTimer = null;
   }
-  for (const view of viewPool) {
-    try {
-      if (view && view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
-    } catch (e) {}
+  const ids = containerId == null
+    ? Array.from(viewPools.keys())
+    : [containerStore.normalizeContainerId(containerId)];
+  for (const id of ids) {
+    const pool = viewPools.get(id) || [];
+    for (const view of pool) {
+      try {
+        if (view && view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
+      } catch (e) {}
+    }
+    viewPools.delete(id);
   }
-  viewPool = [];
 }
 
-// Keep at most one blank renderer warm. Two pre-warmed processes cost memory
-// permanently, and the pool is torn down after a minute of no tab creation.
+// Keep at most one blank renderer warm per container. Two pre-warmed processes
+// cost memory permanently, and pools are torn down after a minute without use.
 function scheduleViewPoolTrim() {
   if (viewPoolTrimTimer) clearTimeout(viewPoolTrimTimer);
   viewPoolTrimTimer = setTimeout(() => {
@@ -1940,12 +2299,14 @@ function scheduleViewPoolTrim() {
   if (viewPoolTrimTimer.unref) viewPoolTrimTimer.unref();
 }
 
-function replenishViewPool() {
-  // Clean up any naturally destroyed views before counting
-  viewPool = viewPool.filter(v => v && v.webContents && !v.webContents.isDestroyed() && !(typeof v.webContents.isCrashed === 'function' && v.webContents.isCrashed()));
+function replenishViewPool(containerId = containerStore.DEFAULT_CONTAINER_ID) {
+  const normalizedContainerId = containerStore.normalizeContainerId(containerId);
+  const pool = (viewPools.get(normalizedContainerId) || []).filter(v => v && v.webContents && !v.webContents.isDestroyed() && !(typeof v.webContents.isCrashed === 'function' && v.webContents.isCrashed()));
+  viewPools.set(normalizedContainerId, pool);
 
-  if (viewPool.length < 1) {
-    viewPool.push(createViewForPool());
+  if (pool.length < 1) {
+    ensureContainerSessionConfigured(normalizedContainerId);
+    pool.push(createViewForPool(normalizedContainerId));
   }
   scheduleViewPoolTrim();
 }
@@ -2067,16 +2428,19 @@ function setupTabView(view, tabId, win) {
 
   const setWebContentsMaskColor = (colorHex) => {
     if (!webContents || webContents.isDestroyed()) return;
-    const targetColor = colorHex || 'transparent';
-    
+    const url = (webContents.getURL() || '').toLowerCase();
+    const isInternalPage = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
+    // Internal pages (especially a new tab opened inside a container) paint their
+    // own transparent surface. A late tone from the previous page must never
+    // become the WebContentsView background, or the whole new tab turns that
+    // page's colour.
+    const targetColor = isInternalPage ? 'transparent' : (colorHex || 'transparent');
+
     // Fix: Only make the tab view transparent if it's an internal page to avoid massive lag
-    if (targetColor === 'transparent') {
-      const url = (webContents.getURL() || '').toLowerCase();
-      if (!url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:')) {
-        view.setBackgroundColor('#00000000');
-      } else {
-        view.setBackgroundColor('#171720');
-      }
+    if (isInternalPage) {
+      view.setBackgroundColor('#00000000');
+    } else if (targetColor === 'transparent') {
+      view.setBackgroundColor('#171720');
     } else {
       view.setBackgroundColor(targetColor);
     }
@@ -2116,7 +2480,11 @@ function setupTabView(view, tabId, win) {
     const targetWin = getTargetWin();
     const state = targetWin ? getWindowState(targetWin) : null;
     if (details && (details.reason === 'oom' || details.reason === 'memory-eviction')) {
-      try { const { session } = require('electron'); session.defaultSession.clearCache(); session.defaultSession.clearHostResolverCache(); } catch(e) {}
+      try {
+        const tabSession = ensureContainerSessionConfigured(getTabContainerId(tabId));
+        tabSession.clearCache();
+        tabSession.clearHostResolverCache();
+      } catch(e) {}
     }
     if (state && state.activeTabId === tabId) {
       // Reload active tab to recover from blank screen, but never let a crashing
@@ -2495,6 +2863,9 @@ function setupTabView(view, tabId, win) {
   // Capture link clicks configured with target="_blank" and open them in a tab, while allowing popup/OAuth auth windows
   webContents.setWindowOpenHandler((details) => {
     const targetUrl = unwrapRedirectUrl(details.url);
+    const sourceContainerId = getTabContainerId(tabId);
+    const destinationContainerId = containerStore.resolveOpenContainerId(targetUrl, sourceContainerId);
+    const destinationPartition = containerStore.getPartitionForContainer(destinationContainerId);
 
     // Determine if this is a genuine programmatic popup window (e.g. OAuth dialog or custom popup with explicit geometry/features)
     const hasPopupFeatures = typeof details.features === 'string' && details.features.length > 0 && (
@@ -2524,7 +2895,8 @@ function setupTabView(view, tabId, win) {
             nodeIntegration: false,
             contextIsolation: true,
             sandbox: true,
-            preload: path.join(__dirname, 'tab-preload.js')
+            preload: path.join(__dirname, 'tab-preload.js'),
+            ...(destinationPartition ? { partition: destinationPartition } : {})
           }
         }
       };
@@ -2532,7 +2904,7 @@ function setupTabView(view, tabId, win) {
 
     const targetWin = getTargetWin() || getMainWindow();
     if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.webContents.send('open-url-in-new-tab', { url: targetUrl });
+      targetWin.webContents.send('open-url-in-new-tab', { url: targetUrl, containerId: destinationContainerId });
     }
     return { action: 'deny' };
   });
@@ -2589,7 +2961,7 @@ function setupTabView(view, tabId, win) {
 
 }
 
-ipcMain.on('create-tab', (event, { tabId, url, defer, title }) => {
+ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId }) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const state = getWindowState(win);
   if (!win || !state) return;
@@ -2611,6 +2983,7 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title }) => {
     }
   }
 
+  const tabContainerId = rememberTabContainer(tabId, containerId);
   state.tabs.add(tabId);
   const mruIndex = state.mruTabs.indexOf(tabId);
   if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
@@ -2623,12 +2996,12 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title }) => {
   // process on it until the user actually activates it.
   if (defer) {
     state.sleptTabs.add(tabId);
-    state.sleepingTabInfo.set(tabId, { url, title: title || 'New Tab' });
+    state.sleepingTabInfo.set(tabId, { url, title: title || 'New Tab', containerId: tabContainerId });
     return;
   }
 
-  const view = getPooledView();
-  setTimeout(replenishViewPool, 500);
+  const view = getPooledView(tabContainerId);
+  setTimeout(() => replenishViewPool(tabContainerId), 500);
 
   const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
   if (isInternalUrl) {
@@ -2659,8 +3032,9 @@ ipcMain.on('warmup-tab', (event, { tabId, url }) => {
   if (!view) {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return;
-    view = getPooledView();
-    setTimeout(replenishViewPool, 500);
+    const warmContainerId = getTabContainerId(tabId);
+    view = getPooledView(warmContainerId);
+    setTimeout(() => replenishViewPool(warmContainerId), 500);
     const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
     if (isInternalUrl) {
       view.setBackgroundColor('#00000000');
@@ -3491,10 +3865,11 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   state.lastViewportBounds = null;
   let newActiveView = getActiveView(win);
 
-  // Recreate discarded or destroyed view
+  // Recreate discarded or destroyed view in the tab's own container session.
   if (!newActiveView) {
-    newActiveView = getPooledView();
-    setTimeout(replenishViewPool, 500);
+    const tabContainerId = getTabContainerId(tabId);
+    newActiveView = getPooledView(tabContainerId);
+    setTimeout(() => replenishViewPool(tabContainerId), 500);
     const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
     if (isInternalUrl) {
       newActiveView.setBackgroundColor('#00000000');
@@ -3857,6 +4232,7 @@ ipcMain.on('close-tab', (event, tabId) => {
 
   tabFavicons.delete(tabId);
   tabThemeColors.delete(tabId);
+  tabContainers.delete(tabId);
 
   // Another window may be showing this tab purely as a remote placeholder.
   // Its active id is now dead; clear it so layout/navigation cannot latch onto
@@ -3910,8 +4286,9 @@ ipcMain.on('navigate', (event, url) => {
   // while this window is showing "this tab is already focused elsewhere".
   const ownsActiveTab = !!(state.activeTabId && state.tabs.has(state.activeTabId));
   if (!activeView && state.activeTabId && ownsActiveTab) {
-    activeView = getPooledView();
-    setTimeout(replenishViewPool, 500);
+    const tabContainerId = getTabContainerId(state.activeTabId);
+    activeView = getPooledView(tabContainerId);
+    setTimeout(() => replenishViewPool(tabContainerId), 500);
     tabViews.set(state.activeTabId, activeView);
     setupTabView(activeView, state.activeTabId, win);
     if (typeof activeView.setVisible === 'function') {
@@ -4193,6 +4570,7 @@ function adoptDetachedTabIntoWindow(newWin, tabId, url, title) {
     url,
     title,
     favicon: tabFavicons.get(tabId) || null,
+    containerId: getTabContainerId(tabId),
     // Carried with the payload so the new window paints with the tab's own tint
     // immediately (rather than the previous tab's / the default).
     themeColor: themeColor === undefined ? null : themeColor
@@ -4249,7 +4627,7 @@ ipcMain.on('detach-tab', (event, { tabId, url, title, x, y, width, height }) => 
   }
 });
 
-ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight, selectedIndex = -1 }) => {
+ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight, selectedIndex = -1, palette = null }) => {
   const win = getWindowFromWebContents(event.sender);
   const state = getWindowState(win);
   if (!win || !state) return;
@@ -4266,7 +4644,7 @@ ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight,
   }
 
   const paddingOffset = 16;
-  const cardHeight = suggestions.length * 38 + 14;
+  const cardHeight = suggestions.length * 30 + 12;
   const height = cardHeight + (paddingOffset * 2);
   const x = Math.round(bounds.x - paddingOffset);
   const y = Math.round(bounds.y + 4 - paddingOffset);
@@ -4294,7 +4672,7 @@ ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight,
   }
   suggestionsView.setBounds({ x, y, width, height });
 
-  const script = `if (window.updateContent) { window.updateContent(${JSON.stringify(itemsHtml)}, ${isLight ? 'true' : 'false'}); }`;
+  const script = `if (window.updateContent) { window.updateContent(${JSON.stringify(itemsHtml)}, ${isLight ? 'true' : 'false'}, ${JSON.stringify(palette)}); }`;
   suggestionsView.webContents.executeJavaScript(script).catch(() => {});
 });
 
@@ -4901,6 +5279,7 @@ ipcMain.on('open-settings-window', (event, options) => {
   openSettingsWindow(options);
 });
 
+
 // Opens http(s) links from the settings window (manual update downloads) in the
 // user's real browser instead of navigating the settings page away.
 ipcMain.handle('open-external', async (event, url) => {
@@ -4931,7 +5310,12 @@ function broadcastSettingChanged(key, value) {
 }
 
 ipcMain.handle('get-settings', () => {
-  return getAllSettings();
+  const settings = getAllSettings();
+  try {
+    settings.containers = containerStore.getContainers();
+    settings.containerSites = containerStore.readSites();
+  } catch (e) {}
+  return settings;
 });
 
 ipcMain.handle('trigger-toolbar-customize', () => {
@@ -5190,8 +5574,10 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   if (key === 'customFilters' && typeof adblockCustomFilterReloader === 'function') {
     adblockCustomFilterReloader(value);
   }
-  if (key === 'spellCheck' && session.defaultSession) {
-    try { session.defaultSession.setSpellCheckerEnabled(Boolean(value)); } catch (e) {}
+  if (key === 'spellCheck') {
+    for (const targetSession of getAllBrowserSessions()) {
+      try { targetSession.setSpellCheckerEnabled(Boolean(value)); } catch (e) {}
+    }
   }
   if (key === 'defaultZoom') {
     const factor = parseInt(value, 10) / 100;
@@ -5531,8 +5917,10 @@ ipcMain.handle('save-all-settings', (event, settings) => {
     } else if (settings.batterySaver !== undefined) {
       applyPerformanceMode(settings.batterySaver ? 'battery_saver' : 'balanced');
     }
-    if (settings.spellCheck !== undefined && session.defaultSession) {
-      try { session.defaultSession.setSpellCheckerEnabled(Boolean(settings.spellCheck)); } catch (e) {}
+    if (settings.spellCheck !== undefined) {
+      for (const targetSession of getAllBrowserSessions()) {
+        try { targetSession.setSpellCheckerEnabled(Boolean(settings.spellCheck)); } catch (e) {}
+      }
     }
   }
   broadcastSettingChanged('ALL', settings);
@@ -6483,7 +6871,8 @@ function saveCurrentSessionFromMain() {
               id: tabId,
               url: info.url,
               title: info.title || 'New Tab',
-              isPinned: 0
+              isPinned: 0,
+              containerId: getTabContainerId(tabId)
             });
           }
           continue;
@@ -6495,7 +6884,8 @@ function saveCurrentSessionFromMain() {
           id: tabId,
           url: rawUrl,
           title: title,
-          isPinned: 0
+          isPinned: 0,
+          containerId: getTabContainerId(tabId)
         });
       }
     }
@@ -6518,6 +6908,56 @@ ipcMain.handle('load-session', (event) => {
     return [];
   }
   return require('./db/history').loadSession();
+});
+
+// ---- Container tabs ----
+// Firefox's context identities are extension metadata plus an isolated cookie
+// store. Napture owns both sides natively: these handlers manage the metadata,
+// while WebContentsViews are created with a per-container persistent partition.
+ipcMain.handle('containers:get-state', () => getContainerState());
+
+ipcMain.handle('containers:create', (event, data) => {
+  containerStore.createContainer(data || {});
+  broadcastContainersChanged();
+  return getContainerState();
+});
+
+ipcMain.handle('containers:update', (event, { id, patch } = {}) => {
+  containerStore.updateContainer(id, patch || {});
+  broadcastContainersChanged();
+  return getContainerState();
+});
+
+ipcMain.handle('containers:delete', async (event, { id } = {}) => {
+  const containerId = containerStore.normalizeContainerId(id);
+  closeTabsInContainer(containerId);
+  try {
+    const targetSession = containerStore.getSessionForContainer(containerId);
+    await targetSession.clearStorageData();
+    try { await targetSession.clearCache(); } catch (e) {}
+  } catch (e) {}
+  destroyViewPool(containerId);
+  containerStore.deleteContainer(containerId);
+  broadcastContainersChanged();
+  return getContainerState();
+});
+
+ipcMain.handle('containers:set-site', (event, { url, containerId } = {}) => {
+  containerStore.setSiteContainer(url, containerId);
+  broadcastContainersChanged();
+  return getContainerState();
+});
+
+ipcMain.handle('containers:clear-data', async (event, { id } = {}) => {
+  const containerId = containerStore.normalizeContainerId(id);
+  if (containerId === containerStore.DEFAULT_CONTAINER_ID) {
+    throw new Error('Use Clear Browsing Data for the default container.');
+  }
+  if (!containerStore.getContainer(containerId)) throw new Error('Container not found.');
+  const targetSession = ensureContainerSessionConfigured(containerId);
+  await targetSession.clearStorageData();
+  try { await targetSession.clearCache(); } catch (e) {}
+  return { ok: true };
 });
 ipcMain.handle('consume-update-restart', () => {
   try {
@@ -6553,15 +6993,20 @@ ipcMain.handle('clear-browsing-data', async (event, options = {}) => {
     }
     if (options.cache) types.push('appcache', 'shadercache', 'cachestorage', 'serviceworkers');
     const { session } = require('electron');
-    if (session && session.defaultSession) {
-      await session.defaultSession.clearStorageData({ storages: types });
+    const targetSessions = [];
+    if (session && session.defaultSession) targetSessions.push(session.defaultSession);
+    for (const container of containerStore.getContainers()) {
+      try { targetSessions.push(containerStore.getSessionForContainer(container.id)); } catch (e) {}
+    }
+    for (const targetSession of targetSessions) {
+      await targetSession.clearStorageData({ storages: types });
       if (options.cookies) {
-        try { await session.defaultSession.cookies.flushStore(); } catch (e) {}
+        try { await targetSession.cookies.flushStore(); } catch (e) {}
       }
       if (options.cache) {
         try {
-          await session.defaultSession.clearCache();
-          await session.defaultSession.clearHostResolverCache();
+          await targetSession.clearCache();
+          await targetSession.clearHostResolverCache();
         } catch (e) {}
       }
     }
@@ -6632,7 +7077,15 @@ function getDefaultSettings() {
 
 ipcMain.handle('reset-all-settings', () => {
   const defaults = getDefaultSettings();
+  // Containers and their site assignments are browsing data, not display
+  // preferences. Keep them when resetting preference values.
+  const savedContainers = getSetting('containers', null);
+  const savedContainerSites = getSetting('containerSites', null);
   resetAllSettings(defaults);
+  try {
+    if (savedContainers !== null) setSetting('containers', savedContainers);
+    if (savedContainerSites !== null) setSetting('containerSites', savedContainerSites);
+  } catch (e) {}
   const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
   if (focusedWindow && !focusedWindow.isDestroyed()) {
     getMainWindow().webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
@@ -6642,6 +7095,7 @@ ipcMain.handle('reset-all-settings', () => {
 
 ipcMain.handle('reset-all-data', async () => {
   const defaults = getDefaultSettings();
+  const containerIdsBeforeReset = containerStore.getContainers().map((container) => container.id);
   resetAllData(defaults);
 
   // Sleep archives can contain page state; reset-all-data must remove them.
@@ -6662,20 +7116,25 @@ ipcMain.handle('reset-all-data', async () => {
     syncEngine.resetCookiesSyncState();
   }
 
-  // Clear session storage data (cookies, storage, cache)
-  const { session } = require('electron');
-  if (session && session.defaultSession) {
+  // Clear session storage data (cookies, storage, cache) in every container.
+  const resetSessions = getAllBrowserSessions();
+  for (const containerId of containerIdsBeforeReset) {
+    try { resetSessions.push(containerStore.getSessionForContainer(containerId)); } catch (e) {}
+  }
+  for (const targetSession of resetSessions) {
     try {
-      await session.defaultSession.clearStorageData({
+      await targetSession.clearStorageData({
         storages: ['cookies', 'localStorage', 'sessionStorage', 'appcache', 'shadercache', 'cachestorage', 'serviceworkers', 'indexdb', 'websql']
       });
-      await session.defaultSession.cookies.flushStore();
-      await session.defaultSession.clearCache();
-      await session.defaultSession.clearHostResolverCache();
+      await targetSession.cookies.flushStore();
+      await targetSession.clearCache();
+      await targetSession.clearHostResolverCache();
     } catch (e) {
       console.error('Error clearing session storage data:', e);
     }
   }
+  tabContainers.clear();
+  destroyViewPool();
 
   // Reset tab views and state across all open browser windows
   if (typeof browserWindows !== 'undefined' && browserWindows) {
@@ -6998,11 +7457,15 @@ syncEngine.setSyncUpdateNotifier((data) => {
   const { BrowserWindow, session } = require('electron');
   if (data && data.importedSettings) {
     const s = data.importedSettings;
-    if (s.spellCheck !== undefined && session && session.defaultSession) {
-      try { session.defaultSession.setSpellCheckerEnabled(Boolean(s.spellCheck)); } catch (e) {}
+    if (s.spellCheck !== undefined) {
+      for (const targetSession of getAllBrowserSessions()) {
+        try { targetSession.setSpellCheckerEnabled(Boolean(s.spellCheck)); } catch (e) {}
+      }
     }
-    if (s.language && session && session.defaultSession) {
-      try { session.defaultSession.setSpellCheckerLanguages([s.language]); } catch (e) {}
+    if (s.language) {
+      for (const targetSession of getAllBrowserSessions()) {
+        try { targetSession.setSpellCheckerLanguages([s.language]); } catch (e) {}
+      }
     }
     if (s.performanceMode !== undefined) {
       applyPerformanceMode(s.performanceMode);
@@ -7112,7 +7575,7 @@ ipcMain.handle('show-downloaded-file-in-folder', (event, itemData) => {
   return true;
 });
 
-ipcMain.on('toggle-omnibar-popup', (event, { type, rect }) => {
+ipcMain.on('toggle-omnibar-popup', (event, { type, rect, data } = {}) => {
   const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
   if (!win || win.isDestroyed()) return;
   const state = getWindowState(win);
@@ -7123,8 +7586,10 @@ ipcMain.on('toggle-omnibar-popup', (event, { type, rect }) => {
     return;
   }
 
-  const isLight = !nativeTheme.shouldUseDarkColors;
-  showOmnibarPopup(win, type, rect, isLight);
+  const themeColor = resolveStoredThemeColor(state.activeTabId);
+  const pagePalette = sitePalette.buildSitePalette(themeColor);
+  const isLight = pagePalette ? pagePalette.isLight : !nativeTheme.shouldUseDarkColors;
+  showOmnibarPopup(win, type, rect, isLight, pagePalette ? pagePalette.tokens : null, data || null);
 });
 
 ipcMain.on('hide-omnibar-popup', (event) => {
@@ -7440,7 +7905,6 @@ app.whenReady().then(async () => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   }
 
-  setupProtocolHandlers();
   loadDownloadHistory();
 
   if (process.defaultApp) {
@@ -7500,11 +7964,11 @@ app.whenReady().then(async () => {
   const chromeVersion = activeChromiumVersion;
   const chromeMajorVersion = chromeVersion.split('.')[0];
 
-  try {
-    session.defaultSession.setUserAgent(cleanUserAgent);
-  } catch (e) {}
-
-  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+  // Every container runs in its own Session. The privacy/header/profile
+  // configuration is therefore applied per session instead of once to the
+  // default session only.
+  function applyRequestHeaders(targetSession) {
+    targetSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = { ...details.requestHeaders };
     if (getSetting('doNotTrack', false)) {
       headers['DNT'] = '1';
@@ -7537,8 +8001,9 @@ app.whenReady().then(async () => {
         }
       }
     }
-    callback({ cancel: false, requestHeaders: headers });
-  });
+      callback({ cancel: false, requestHeaders: headers });
+    });
+  }
 
   const adTrackerPatterns = [
     'fpjs.io',
@@ -7614,6 +8079,16 @@ app.whenReady().then(async () => {
     } catch (e) {}
   }
 
+  const adblockPreloadSessions = new WeakSet();
+  function registerAdblockPreload(targetSession) {
+    if (!targetSession || adblockPreloadSessions.has(targetSession)) return;
+    try {
+      const preloadPath = require.resolve('@ghostery/adblocker-electron-preload');
+      targetSession.registerPreloadScript({ type: 'frame', filePath: preloadPath });
+      adblockPreloadSessions.add(targetSession);
+    } catch (e) {}
+  }
+
   try {
     adblockerLib = require('@ghostery/adblocker-electron');
     electronDetailsToRequest = adblockerLib.fromElectronDetails;
@@ -7627,8 +8102,10 @@ app.whenReady().then(async () => {
       try {
         // Cosmetic filtering (hiding ad containers) needs the library's preload in
         // each frame plus its two IPC handlers; it does not touch webRequest.
-        const preloadPath = require.resolve('@ghostery/adblocker-electron-preload');
-        session.defaultSession.registerPreloadScript({ type: 'frame', filePath: preloadPath });
+        registerAdblockPreload(session.defaultSession);
+        for (const container of containerStore.getContainers()) {
+          try { registerAdblockPreload(containerStore.getSessionForContainer(container.id)); } catch (e) {}
+        }
         ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (event, url, msg) => {
           if (!getSetting('adBlock', true)) return { active: false };
           injectCustomCosmeticFilters(event, url, msg);
@@ -7646,7 +8123,7 @@ app.whenReady().then(async () => {
     console.error('Ad blocker unavailable:', err && err.message);
   }
 
-  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+  function handleBeforeRequest(details, callback) {
     const adBlockEnabled = getSetting('adBlock', true);
     let allowlisted = false;
 
@@ -7694,13 +8171,7 @@ app.whenReady().then(async () => {
       } catch (e) {}
     }
     callback({});
-  });
-
-  try {
-    session.defaultSession.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-    session.defaultSession.setSpellCheckerEnabled(Boolean(getSetting('spellCheck', true)));
-    session.defaultSession.setSpellCheckerLanguages([getSetting('language', 'en-US')]);
-  } catch (e) {}
+  }
 
   // Handle standard browser permission requests cleanly without silent failures
   const allowedPermissions = [
@@ -7708,7 +8179,7 @@ app.whenReady().then(async () => {
     'clipboard-read', 'clipboard-write', 'clipboard-sanitized-write',
     'storage-access', 'top-level-storage-access', 'idle-detection', 'window-management'
   ];
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+  function handlePermissionRequest(webContents, permission, callback, details) {
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
       if (blockCookies === 'all') {
@@ -7717,8 +8188,8 @@ app.whenReady().then(async () => {
       return callback(true);
     }
     callback(allowedPermissions.includes(permission));
-  });
-  session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+  }
+  function handlePermissionCheck(webContents, permission, requestingOrigin, details) {
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
       if (blockCookies === 'all') {
@@ -7727,15 +8198,9 @@ app.whenReady().then(async () => {
       return true;
     }
     return allowedPermissions.includes(permission);
-  });
-  if (session.defaultSession && session.defaultSession.cookies) {
-    session.defaultSession.cookies.on('changed', (event, cookie, cause, removed) => {
-      if (isImportingCookies) return;
-      scheduleDebouncedSyncPush();
-    });
   }
 
-  session.defaultSession.on('will-download', (event, item) => {
+  function handleWillDownload(event, item) {
     const configuredDir = getSetting('downloadPath', app.getPath('downloads'));
     const downloadsDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
     const name = item.getFilename();
@@ -7851,8 +8316,40 @@ app.whenReady().then(async () => {
       }
       saveDownloadHistory();
       broadcastDownloadUpdated();
-    });
-  });
+      });
+  }
+
+  function configureSession(targetSession, isDefaultSession = false) {
+    // Custom protocols are per-session: the chrome renderer's default session
+    // and every container partition each need their own napture:// handler.
+    try { setupProtocolHandlers(targetSession); } catch (e) {
+      console.error('[Protocols] Failed to register session handlers:', e);
+    }
+    try { targetSession.setUserAgent(cleanUserAgent); } catch (e) {}
+    applyRequestHeaders(targetSession);
+    targetSession.webRequest.onBeforeRequest(handleBeforeRequest);
+    try {
+      targetSession.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+      targetSession.setSpellCheckerEnabled(Boolean(getSetting('spellCheck', true)));
+      targetSession.setSpellCheckerLanguages([getSetting('language', 'en-US')]);
+    } catch (e) {}
+    targetSession.setPermissionRequestHandler(handlePermissionRequest);
+    targetSession.setPermissionCheckHandler(handlePermissionCheck);
+    targetSession.on('will-download', handleWillDownload);
+    if (adBlocker) registerAdblockPreload(targetSession);
+
+    // Cookie sync follows the browser's main profile; container cookie jars are
+    // intentionally local to this device, just like Firefox containers.
+    if (isDefaultSession && targetSession.cookies) {
+      targetSession.cookies.on('changed', () => {
+        if (isImportingCookies) return;
+        scheduleDebouncedSyncPush();
+      });
+    }
+  }
+
+  configureContainerSession = (targetSession) => configureSession(targetSession, false);
+  configureSession(session.defaultSession, true);
 
   // Load any installed Chrome extensions into the default session before tabs open
   try {

@@ -1,6 +1,7 @@
 const path = require('path');
 const os = require('os');
 const vm = require('vm');
+const { JSDOM } = require('jsdom');
 
 jest.mock('electron', () => ({
   app: { getPath: jest.fn(() => require('os').tmpdir()) }
@@ -191,6 +192,30 @@ describe('Settings UI Languages and Options', () => {
     expect(html).toContain('id="btn-reset-toolbar-defaults"');
   });
 
+  it('renders container management directly in the Containers settings section', () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const html = buildSettingsPage();
+
+    expect(html).toContain('data-target="containers"');
+    expect(html).toContain('id="sec-containers"');
+    expect(html).not.toContain('containers-settings-summary');
+    expect(html).not.toContain('isolated cookies & storage');
+    expect(html).toContain('id="btn-new-container"');
+    expect(html).toContain('id="containers-settings-list"');
+    expect(html).toContain('id="container-settings-form"');
+    expect(html).toContain('id="container-sites-settings-list"');
+    expect(html).toContain('id="container-settings-site-input"');
+    expect(html).toContain('id="container-settings-site-container"');
+    expect(html).toContain('id="btn-assign-container-site"');
+    expect(html).toContain('initContainerSettings()');
+    expect(html).toContain('window.naptureAPI.createContainer');
+    expect(html).toContain('window.naptureAPI.updateContainer');
+    expect(html).toContain('window.naptureAPI.deleteContainer');
+    expect(html).toContain('window.naptureAPI.setContainerSite');
+    expect(html).toContain('window.naptureAPI.onContainersChanged');
+    expect(html).not.toContain('btn-open-container-manager');
+  });
+
   it('renders Alpha badge next to Battery Saver and Memory Saver in settings UI', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const html = buildSettingsPage();
@@ -207,6 +232,90 @@ describe('Settings UI Languages and Options', () => {
     expect(html).not.toContain('id="setting-showHomeBtn"');
     expect(html).toContain('id="setting-homeUrl"');
     expect(html).not.toContain('display:none');
+  });
+});
+
+describe('Containers settings management', () => {
+  it('lists, creates, and assigns containers directly from Settings', async () => {
+    const { buildSettingsPage, getDefaultSettings } = require('../../napture/settings-ui');
+    const containers = [{ id: 'work', name: 'Work', color: '#f18e32', icon: 'briefcase' }];
+    const sites = { 'example.com': 'work' };
+    let created = null;
+    let assigned = null;
+    const api = {
+      getSettings: () => Promise.resolve(getDefaultSettings()),
+      saveSetting: () => Promise.resolve(true),
+      getContainers: () => Promise.resolve({ containers, sites }),
+      onContainersChanged: () => () => {},
+      createContainer: (data) => {
+        created = data;
+        return Promise.resolve({
+          containers: containers.concat([{ id: 'research', ...data }]),
+          sites
+        });
+      },
+      setContainerSite: (site, containerId) => {
+        assigned = { site, containerId };
+        return Promise.resolve({ containers, sites });
+      },
+      extensionsList: () => Promise.resolve([]),
+      onExtensionsChanged: () => () => {},
+      onSettingChanged: () => () => {},
+      onSettingsNavigate: () => () => {},
+      onBrowserDataImported: () => () => {},
+      isDefaultBrowser: () => Promise.resolve(false),
+      checkForUpdates: () => Promise.resolve({ updateAvailable: false })
+    };
+
+    const dom = new JSDOM(buildSettingsPage(), {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureAPI = new Proxy(api, {
+          get(target, prop) {
+            if (prop in target) return target[prop];
+            return () => Promise.resolve(null);
+          }
+        });
+        window.scrollTo = () => {};
+      }
+    });
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const document = dom.window.document;
+      expect(document.querySelectorAll('#containers-settings-list .card-row')).toHaveLength(1);
+      expect(document.querySelectorAll('#container-sites-settings-list .card-row')).toHaveLength(1);
+
+      document.getElementById('btn-new-container').click();
+      const nameInput = document.getElementById('container-settings-name');
+      expect(nameInput).not.toBeNull();
+      expect(document.getElementById('container-settings-icon')).toBeNull();
+      expect(document.querySelector('.container-settings-form').textContent).not.toContain('Icon');
+      nameInput.value = 'Research';
+      nameInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      document.querySelector('[data-form-action="save"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(created).toMatchObject({ name: 'Research' });
+      expect(document.querySelectorAll('#containers-settings-list .card-row')).toHaveLength(2);
+
+      const siteInput = document.getElementById('container-settings-site-input');
+      const siteSelect = document.getElementById('container-settings-site-container');
+      const optionValues = Array.from(siteSelect.options).map((option) => option.value);
+      expect(optionValues).not.toContain('none');
+      expect(optionValues).toEqual(['work', 'research']);
+      expect(siteSelect.value).toBe('work');
+
+      // The first container is selected by default; "No Container" is not an
+      // option, so assigning works without touching the picker.
+      siteInput.value = 'new.example';
+      document.getElementById('btn-assign-container-site').click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(assigned).toEqual({ site: 'new.example', containerId: 'work' });
+    } finally {
+      dom.window.close();
+    }
   });
 });
 

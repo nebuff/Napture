@@ -701,15 +701,19 @@ function buildNeErrorPage(domain, reason) {
 </html>`;
 }
 
-function setupProtocolHandlers() {
+function setupProtocolHandlers(targetSession) {
+  // Electron's module-level protocol object only serves the default session.
+  // Container tabs run in their own persistent partition, so each partition
+  // must register the same handlers or napture:// / ne:// fail with ERR_FAILED.
+  const protocolApi = targetSession && targetSession.protocol ? targetSession.protocol : protocol;
   try {
-    protocol.handle('napture', handleCustomProtocolRequest);
+    protocolApi.handle('napture', handleCustomProtocolRequest);
   } catch (e) {
     console.error('Error setting napture protocol handler:', e);
   }
   if (isNeProtocolSupported()) {
     try {
-      protocol.handle('ne', handleNeProtocolRequest);
+      protocolApi.handle('ne', handleNeProtocolRequest);
     } catch (e) {
       console.error('Error setting ne protocol handler:', e);
     }

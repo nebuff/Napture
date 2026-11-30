@@ -195,8 +195,9 @@ describe('Design system - component catalogue', () => {
       '.nb-list', '.nb-list-item', '.nb-list-item__icon',
       '.nb-list-item__title', '.nb-list-item__meta', '.nb-list-item__actions',
       '.nb-list-item.is-highlighted', '.nb-card--list',
-      '.nb-menu', '.nb-menu__item', '.nb-menu__icon', '.nb-menu__label',
-      '.nb-menu__meta', '.nb-menu__divider', '.nb-menu__group',
+      '.nb-menu', '.nb-menu--list', '.nb-menu__item', '.nb-menu__icon',
+      '.nb-menu__label', '.nb-menu__meta', '.nb-menu__divider',
+      '.nb-menu__group',
       '.nb-popover', '.nb-tooltip',
       '.nb-modal', '.nb-modal__dialog', '.nb-modal__title', '.nb-modal__desc',
       '.nb-modal__footer', '.nb-modal__close',
@@ -310,13 +311,15 @@ describe('Design system - adoption', () => {
     expect(main).toContain('data:text/html;charset=utf-8,');
   });
 
-  it('builds the suggestions overlay from nb-list components', () => {
+  it('builds the suggestions overlay from menu list components', () => {
     const main = fs.readFileSync(path.join(root, 'napture/main.js'), 'utf8');
-    expect(main).toContain('nb-card nb-card--glass nb-card--list');
+    expect(main).toContain('nb-menu nb-menu--list');
     expect(main).toContain('nb-list-item__icon');
     expect(main).toContain('nb-list-item__title');
     expect(main).toContain('is-highlighted');
+    expect(main).toContain('POPUP_TOKENS');
     expect(main).toContain('window.updateContent = function(html, isLight)');
+    expect(main).not.toContain('nb-card nb-card--glass nb-card--list');
     expect(main).not.toContain('sug-item');
     expect(main).not.toContain('suggestions-card');
   });
@@ -372,5 +375,37 @@ describe('Design system - adoption', () => {
     expect(coreCSS).toContain('--nb-accent');
     expect(html).toContain(coreCSS);
     expect(html).toContain('data-nb-surface="page"');
+  });
+
+  it('builds container chrome from design system components', () => {
+    const shell = fs.readFileSync(path.join(root, 'napture/renderer/index.html'), 'utf8');
+    const renderer = fs.readFileSync(path.join(root, 'napture/renderer/renderer.js'), 'utf8');
+    const chrome = fs.readFileSync(
+      path.join(root, 'napture/newebx/chrome/userChrome.css'),
+      'utf8'
+    );
+
+    expect(shell).toContain('class="nb-chip container-badge');
+    expect(shell).toContain('class="napture-dropdown-menu container-picker');
+    expect(shell).not.toContain('class="nb-menu container-picker');
+    expect(shell).not.toContain('container-manager-overlay');
+
+    // The chooser is the same menu component as the app menu, not a bespoke
+    // popover or a dialog with a heading.
+    expect(renderer).toContain("className = 'menu-item'");
+    expect(renderer).toContain("className = 'menu-divider'");
+    expect(renderer).toContain('container-picker-hint');
+    expect(renderer).not.toContain('nb-menu__group');
+    expect(renderer).not.toContain('setContainerOverlayOpen');
+    expect(renderer).toContain("openSettingsWindow({ section: 'containers' })");
+    expect(renderer).not.toContain('openContainerManager');
+    expect(renderer).not.toContain('container-picker-item');
+
+    // The remaining container CSS is layout/data only; every visual value
+    // comes from the design system.
+    const containerCss = chrome.slice(chrome.indexOf('Multi-account container tabs'));
+    expect(containerCss).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+    expect(containerCss).not.toContain('.container-manager-overlay');
+    expect(containerCss).not.toContain('.container-manager-btn');
   });
 });

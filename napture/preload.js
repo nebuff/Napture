@@ -9,7 +9,8 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     tabId,
     url,
     defer: !!(options && options.defer),
-    title: options && options.title
+    title: options && options.title,
+    containerId: options && options.containerId
   }),
   switchTab: (payload) => ipcRenderer.send('switch-tab', payload),
   toggleMuteTab: (tabId) => ipcRenderer.send('toggle-mute-tab', tabId),
@@ -176,6 +177,17 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
+  getContainers: () => ipcRenderer.invoke('containers:get-state'),
+  createContainer: (data) => ipcRenderer.invoke('containers:create', data),
+  updateContainer: (id, patch) => ipcRenderer.invoke('containers:update', { id, patch }),
+  deleteContainer: (id) => ipcRenderer.invoke('containers:delete', { id }),
+  setContainerSite: (url, containerId) => ipcRenderer.invoke('containers:set-site', { url, containerId }),
+  clearContainerData: (id) => ipcRenderer.invoke('containers:clear-data', { id }),
+  onContainersChanged: (callback) => {
+    const subscription = (event, state) => callback(state);
+    ipcRenderer.on('containers-changed', subscription);
+    return () => ipcRenderer.removeListener('containers-changed', subscription);
+  },
   extensionsList: () => ipcRenderer.invoke('extensions:list'),
   extensionsInstall: (input) => ipcRenderer.invoke('extensions:install', input),
   extensionsRemove: (extensionId) => ipcRenderer.invoke('extensions:remove', extensionId),
@@ -312,6 +324,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return () => ipcRenderer.removeListener('tab-context-menu-action', subscription);
   },
   contextMenuAction: (index) => ipcRenderer.send('context-menu-action', index),
+  onContextMenuClosed: (callback) => {
+    const subscription = () => callback();
+    ipcRenderer.on('context-menu-closed', subscription);
+    return () => ipcRenderer.removeListener('context-menu-closed', subscription);
+  },
   onUpdateMenu: (callback) => {
     const subscription = (event, html, styles, x, y) => callback(html, styles, x, y);
     ipcRenderer.on('update-menu', subscription);
