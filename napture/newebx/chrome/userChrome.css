@@ -851,7 +851,8 @@ body.is-resizing-sidebar .header-left {
   overflow: hidden !important;
 }
 
-body.dragging-tab .pinned-shortcuts {
+body.dragging-tab .pinned-shortcuts,
+body.dragging-bookmark .pinned-shortcuts {
   display: flex !important;
   height: auto !important;
   min-height: 60px !important;
@@ -1827,7 +1828,7 @@ body:not(.is-welcome-tab) .welcome-search-wrapper {
   flex-direction: column;
   gap: 4px;
   min-height: 20px;
-  border: 1.5px solid transparent;
+  border: 1.5px dashed transparent;
   border-radius: 8px;
   padding: 4px;
   transition: border-color 0.2s, background-color 0.2s;
@@ -1873,22 +1874,26 @@ body:not(.is-welcome-tab) .welcome-search-wrapper {
   background-color: var(--bg-active);
 }
 
-/* Expand and show bookmarks area when dragging */
+/* Expand and show bookmarks area when dragging a tab or pinned site */
 body.dragging-tab .bookmarks-section.is-empty,
-body.dragging-bookmark .bookmarks-section.is-empty {
+body.dragging-bookmark .bookmarks-section.is-empty,
+body.dragging-pinned-site .bookmarks-section.is-empty {
   display: flex !important;
   min-height: 40px;
 }
 
 /* Always ensure min-height if we drag into an already populated but small section */
 body.dragging-tab .bookmarks-section,
-body.dragging-bookmark .bookmarks-section {
+body.dragging-bookmark .bookmarks-section,
+body.dragging-pinned-site .bookmarks-section {
   min-height: 40px;
 }
 
+/* Same dashed drop outline as the Pinned section */
 #bookmarks-container.drag-over {
-  border-color: var(--accent) !important;
-  background-color: rgba(127, 140, 255, 0.08) !important;
+  border-color: var(--text-primary) !important;
+  background-color: rgba(127, 140, 255, 0.25) !important;
+  box-shadow: 0 0 16px rgba(127, 140, 255, 0.3) !important;
 }
 
 .bookmark-item.dragging {

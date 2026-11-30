@@ -926,15 +926,98 @@ function removePinnedSite(target, event) {
   unpinPinnedSite(target);
 }
 
+// Moves a pinned shortcut into the regular tab list. A pin that was never
+// loaded has no tab to move, so it is recreated as a sleeping tab — the site
+// stays visible without being fetched instead of vanishing with the shortcut.
+function movePinnedSiteToTabs(pinnedSite, targetInfo = null) {
+  if (!pinnedSite || !pinnedSite.url) return null;
+
+  const openTab = pinnedSite.tabId ? tabs.find(tab => tab.id === pinnedSite.tabId) : null;
+  if (openTab) {
+    unpinPinnedSite(pinnedSite);
+    return openTab.id;
+  }
+
+  const newTabId = createTab(pinnedSite.url, false, null, true, true);
+  const newTab = tabs.find(tab => tab.id === newTabId);
+  if (newTab) {
+    newTab.title = pinnedSite.title || newTab.title;
+    newTab.favicon = pinnedSite.favicon || null;
+  }
+  unpinPinnedSite(pinnedSite);
+
+  if (newTab && targetInfo) {
+    let toIndex = -1;
+    if (targetInfo.targetTabId) {
+      toIndex = tabs.findIndex(tab => tab.id === targetInfo.targetTabId);
+      if (toIndex !== -1 && targetInfo.position === 'after') toIndex += 1;
+    }
+    const fromIndex = tabs.indexOf(newTab);
+    if (fromIndex !== -1) {
+      tabs.splice(fromIndex, 1);
+      if (toIndex !== -1) tabs.splice(toIndex, 0, newTab);
+      else tabs.push(newTab);
+    }
+  }
+
+  renderTabsAnimated();
+  return newTabId;
+}
+
+if (typeof window !== 'undefined') {
+  window.movePinnedSiteToTabs = movePinnedSiteToTabs;
+}
+
 function getEmojiOrFallbackForUrl(url, title) {
   return title ? title.charAt(0).toUpperCase() : '';
 }
 
 let wasDroppedInPinnedGrid = false;
 
+function normalizePinnedUrl(url) {
+  return String(url || '').trim().toLowerCase().replace(/\/+$/, '');
+}
+
+// Opens the tab that belongs to a pinned shortcut. Pinned sites persist only
+// their URL, so after a restart tabId is empty; adopt an already-open tab for
+// the same URL instead of opening a duplicate. Rendering the strip after the
+// association exists is what keeps the tab out of the regular tab list.
+function openPinnedSite(pinnedSite) {
+  if (!pinnedSite || !pinnedSite.url) return;
+
+  if (pinnedSite.tabId && tabs.some(t => t.id === pinnedSite.tabId)) {
+    switchTab(pinnedSite.tabId);
+    return;
+  }
+
+  const pinnedTabIds = new Set(pinnedSites.map(site => site.tabId).filter(id => id != null));
+  const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
+  const cleanTarget = normalizePinnedUrl(pinnedSite.url);
+  const existingTab = tabs.find(tab => {
+    if (!tab || !tab.url || isWelcomeUrl(tab.url)) return false;
+    if (pinnedTabIds.has(tab.id) || bookmarkTabIds.has(tab.id)) return false;
+    return normalizePinnedUrl(tab.url) === cleanTarget;
+  });
+
+  if (existingTab) {
+    pinnedSite.tabId = existingTab.id;
+    savePinnedSites();
+    switchTab(pinnedSite.tabId);
+  } else {
+    // forceNew bypasses the bookmark/switch-to-existing lookups: those can
+    // hand back a tab id owned by another window, which made the shortcut
+    // look like it had failed to open.
+    pinnedSite.tabId = createTab(pinnedSite.url, true, null, true);
+    savePinnedSites();
+  }
+
+  renderPinnedSites();
+  renderTabs();
+}
+
 function renderPinnedSites() {
   const pinnedContainer = document.getElementById('pinned-shortcuts') || document.querySelector('.pinned-shortcuts');
-  const isDraggingTab = document.body.classList.contains('dragging-tab');
+  const isDraggingTab = document.body.classList.contains('dragging-tab') || document.body.classList.contains('dragging-bookmark');
 
   if (pinnedContainer) {
     if (pinnedSites.length === 0) {
@@ -976,6 +1059,7 @@ function renderPinnedSites() {
       }
 
       const pinnedData = {
+        source: 'pinned',
         title: p.title,
         url: p.url,
         favicon: p.favicon,
@@ -989,6 +1073,7 @@ function renderPinnedSites() {
 
       e.dataTransfer.effectAllowed = 'all';
       e.dataTransfer.setData('text/plain', JSON.stringify(pinnedData));
+      e.dataTransfer.setData('application/json', JSON.stringify(pinnedData));
     });
 
     btn.addEventListener('dragend', () => {
@@ -1005,14 +1090,7 @@ function renderPinnedSites() {
 
     btn.addEventListener('click', () => {
       if (isToolbarCustomizing) return;
-      const tabExists = p.tabId && tabs.some(t => t.id === p.tabId);
-      if (!tabExists) {
-        p.tabId = createTab(p.url, true);
-        savePinnedSites();
-        renderPinnedSites();
-      } else {
-        switchTab(p.tabId);
-      }
+      openPinnedSite(p);
     });
 
     btn.addEventListener('auxclick', (e) => {
@@ -1075,7 +1153,11 @@ function handlePinnedDrop(e) {
       const raw = e.dataTransfer.getData('text/plain');
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed.tabId && parsed.url) currentTab = parsed;
+        // Bookmarks and restarted pins have no tabId, so identify the source
+        // explicitly instead of requiring a live tab id.
+        if (parsed.source === 'bookmark') currentTab = parsed;
+        else if (parsed.source === 'pinned') currentPinned = parsed;
+        else if (parsed.tabId && parsed.url) currentTab = parsed;
         else if (parsed.index !== undefined) currentPinned = parsed;
       }
     } catch (err) {}
@@ -1099,7 +1181,13 @@ function handlePinnedDrop(e) {
   }
 
   if (currentTab && currentTab.url) {
+    const isBookmarkDrag = currentTab.source === 'bookmark';
     addPinnedSite(currentTab.title, currentTab.url, currentTab.favicon, currentTab.tabId);
+    // Matches the "Move to → Pinned" menu action: the bookmark entry is
+    // consumed by the move, while its open tab (if any) becomes the pin's tab.
+    if (isBookmarkDrag && currentTab.type !== 'folder' && currentTab.id && typeof window.removeBookmarkById === 'function') {
+      window.removeBookmarkById(currentTab.id, false);
+    }
   }
 
   renderPinnedSites();
@@ -1265,6 +1353,8 @@ function executeTabReorder(e) {
         const parsed = JSON.parse(raw);
         if (parsed.source === 'bookmark') {
           currentTab = parsed;
+        } else if (parsed.source === 'pinned') {
+          currentPinned = parsed;
         } else if (parsed.tabId) currentTab = parsed;
         else if (parsed.index !== undefined) currentPinned = parsed;
       }
@@ -1348,6 +1438,16 @@ function executeTabReorder(e) {
     }
   } else if (currentPinned) {
     const pinnedTabId = currentPinned.tabId;
+
+    // An unloaded pin has no tab to move. Recreate it as a sleeping tab so the
+    // move keeps the site visible in its unloaded form.
+    if (!pinnedTabId) {
+      movePinnedSiteToTabs(currentPinned, targetInfo);
+      clearDropIndicators();
+      endDrag();
+      renderPinnedSites();
+      return;
+    }
     
     // Determine if we need to adopt from another window FIRST before unpinning
     // to prevent the old window from closing it in response to the storage event
@@ -7720,7 +7820,11 @@ if (typeof module !== 'undefined' && module.exports) {
     openContainerPicker,
     updateContainerBadge,
     startToolbarCustomizing,
-    stopToolbarCustomizing
+    stopToolbarCustomizing,
+    openPinnedSite,
+    addPinnedSite,
+    unpinPinnedSite,
+    movePinnedSiteToTabs
   };
 }
 
