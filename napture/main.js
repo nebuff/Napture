@@ -1037,7 +1037,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
     const win = getWindowFromWebContents(targetWebContents) || getMainWindow();
     if (win && !win.isDestroyed() && targetWebContents && !targetWebContents.isDestroyed()) {
       const state = getWindowState(win);
-      if (state && state.activeTabId) {
+      if (state && state.activeTabId && state.tabs.has(state.activeTabId)) {
         const activeView = tabViews.get(state.activeTabId);
         if (activeView && activeView.webContents && !activeView.webContents.isDestroyed() && activeView.webContents === targetWebContents) {
           try {
@@ -1553,6 +1553,8 @@ function claimWarmWindow(x, y, width, height) {
           try { view.webContents.destroy(); } catch(e) {}
           tabViews.delete(tabId);
         }
+        tabFavicons.delete(tabId);
+        tabThemeColors.delete(tabId);
       }
       if (state.suggestionsView) {
         try { state.suggestionsView.webContents.destroy(); } catch(e) {}
@@ -1718,6 +1720,8 @@ function createBrowserWindow(options = {}) {
             try { view.webContents.destroy(); } catch(e) {}
             tabViews.delete(tabId);
           }
+          tabFavicons.delete(tabId);
+          tabThemeColors.delete(tabId);
         }
         if (state.suggestionsView) {
           try { state.suggestionsView.webContents.destroy(); } catch(e) {}
@@ -2145,6 +2149,10 @@ function setupTabView(view, tabId, win) {
           if (activeWin && !activeWin.isDestroyed()) {
             activeWin.webContents.send('theme-color-updated', { tabId, color: cachedColor === 'transparent' ? null : cachedColor });
           }
+        } else {
+          // Unknown destination: drop the previous page's tone instead of
+          // carrying it over until the new page reports its own.
+          tabThemeColors.delete(tabId);
         }
       }
       if (activeWin && !activeWin.isDestroyed()) {
@@ -3412,6 +3420,14 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
     }
   }
 
+  // Ownership mismatch (a close raced with a switch): if this window has no
+  // record of the tab, adopt it only when a live view still exists. A truly
+  // stale id must not leave the window with an active tab that can never render.
+  if (!state.tabs.has(tabId)) {
+    if (!tabViews.has(tabId)) return;
+    state.tabs.add(tabId);
+  }
+
   // Activating a slept tab hydrates it below from its archive (or URL).
   state.sleptTabs.delete(tabId);
   state.sleepingTabInfo.delete(tabId);
@@ -3823,6 +3839,22 @@ ipcMain.on('close-tab', (event, tabId) => {
   try { stopMediaVideoStream(tabId); } catch (e) {}
   syncMediaStateToWindows();
   broadcastMediaState({ tabId, state: 'stopped', mediaInfo: null });
+
+  tabFavicons.delete(tabId);
+  tabThemeColors.delete(tabId);
+
+  // Another window may be showing this tab purely as a remote placeholder.
+  // Its active id is now dead; clear it so layout/navigation cannot latch onto
+  // the id of a tab that no longer exists anywhere. Runs for slept tabs too,
+  // which have no view and return below.
+  for (const other of browserWindows) {
+    if (other === win || other.isDestroyed()) continue;
+    const otherState = getWindowState(other);
+    if (otherState && otherState.activeTabId === tabId && !otherState.tabs.has(tabId)) {
+      otherState.activeTabId = null;
+      try { other.webContents.send('tab-remote-focus', { tabId: null }); } catch (e) {}
+    }
+  }
 
   const view = tabViews.get(tabId);
   if (!view) {

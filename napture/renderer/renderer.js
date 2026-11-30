@@ -4486,8 +4486,14 @@ checkUpdates();
 setInterval(checkUpdates, 30 * 60 * 1000);
 
 // 3. Multimedia Controls & Artwork
+// Rapid refreshes (focus moves, media events) can overlap; only the newest
+// request may apply its result, otherwise an older async check can re-show the
+// preview in a window that has already lost focus.
+let mediaInfoRequestSeq = 0;
 function refreshMediaInfo(infoOverride) {
+  const requestSeq = ++mediaInfoRequestSeq;
   const handleInfo = async (info) => {
+    if (requestSeq !== mediaInfoRequestSeq) return;
     // Shared widget: info.tabId may live in another window (e.g. YouTube on
     // monitor 2). Do NOT discard remote tabs — main only sends info for tabs
     // that still exist somewhere.
@@ -4531,6 +4537,8 @@ function refreshMediaInfo(infoOverride) {
           }
         } catch (e) { playingTabVisibleAnywhere = false; }
       }
+      // A newer refresh started while this one awaited main; drop the result.
+      if (requestSeq !== mediaInfoRequestSeq) return;
       const shouldShowVideo = preliminaryShow && !playingTabVisibleAnywhere;
 
       if (shouldShowVideo) {
