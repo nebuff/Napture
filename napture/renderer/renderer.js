@@ -595,8 +595,15 @@ function endDrag() {
 }
 
 // Global mouse and drag position trackers to guarantee smooth cursor following & state cleanup
+// Drag-end fires for the tab element, the document and the window; only the
+// first one should tear the tab out, otherwise a second window is created for
+// a tab that is already gone.
+const pendingDetachTabIds = new Set();
+
 function scheduleDetachCheck(tabData, x, y) {
   if (!tabData) return;
+  if (pendingDetachTabIds.has(tabData.tabId)) return;
+  pendingDetachTabIds.add(tabData.tabId);
   
   // Instantly hide the tab so it feels like it detached immediately
   const tabEl = document.querySelector(`.tab-container[data-id="${tabData.tabId}"]`) || document.querySelector(`.tab[data-id="${tabData.tabId}"]`);
@@ -609,7 +616,18 @@ function scheduleDetachCheck(tabData, x, y) {
     // If the tab was adopted by another window, onTabAdoptedByAnotherWindow 
     // will have already removed it from our local tabs array!
     const idx = tabs.findIndex(t => t.id === tabData.tabId);
-    if (idx === -1) return; // Tab no longer belongs to us
+    if (idx === -1) {
+      pendingDetachTabIds.delete(tabData.tabId);
+      if (tabEl) tabEl.style.display = '';
+      return; // Tab no longer belongs to us
+    }
+    // Without the bridge there is no way to hand the tab off; keep it here
+    // instead of leaving a permanently hidden row behind.
+    if (!window.naptureAPI || typeof window.naptureAPI.detachTab !== 'function') {
+      pendingDetachTabIds.delete(tabData.tabId);
+      if (tabEl) tabEl.style.display = '';
+      return;
+    }
 
     window.naptureAPI.detachTab({
       tabId: tabData.tabId,
@@ -620,6 +638,7 @@ function scheduleDetachCheck(tabData, x, y) {
     });
 
     tabs.splice(idx, 1);
+    pendingDetachTabIds.delete(tabData.tabId);
     if (activeTabId === tabData.tabId) {
       if (tabs.length > 0) switchTab(tabs[0].id);
       else activeTabId = null;
@@ -705,7 +724,7 @@ if (window.naptureAPI && window.naptureAPI.onAdoptTab) {
       const idx = tabs.findIndex(t => t.id === regularTabs[0].id);
       if (idx !== -1) tabs.splice(idx, 1);
     }
-    tabs.push({ id: data.tabId, url: data.url, title: data.title, favicon: null, isLoading: false, themeColor: null });
+    tabs.push({ id: data.tabId, url: data.url, title: data.title, favicon: data.favicon || null, isLoading: false, themeColor: null });
     renderTabsAnimated();
     switchTab(data.tabId);
   });
@@ -6883,6 +6902,7 @@ if (typeof module !== 'undefined' && module.exports) {
     margin-bottom: var(--nb-space-2);
   }
   #remote-tab-overlay .remote-icon svg { width: 20px; height: 20px; }
+  #remote-tab-overlay .remote-icon img { width: 24px; height: 24px; object-fit: contain; }
   #remote-tab-overlay .remote-url {
     max-width: 100%;
     color: var(--nb-text-muted);
@@ -6938,6 +6958,8 @@ if (typeof module !== 'undefined' && module.exports) {
   }
   const bgEl = overlayEl.querySelector('.remote-bg');
   const urlEl = overlayEl.querySelector('.remote-url');
+  const iconEl = overlayEl.querySelector('.remote-icon');
+  const defaultIconMarkup = iconEl ? iconEl.innerHTML : '';
   const focusBtn = overlayEl.querySelector('.remote-focus-btn');
   const dismissBtn = overlayEl.querySelector('.remote-dismiss-btn');
 
@@ -6967,6 +6989,24 @@ if (typeof module !== 'undefined' && module.exports) {
         urlEl.textContent = disp || '';
       } catch (e) {}
     }
+    // Show the page's own favicon in the icon tile; fall back to the generic
+    // window glyph when the owner has not reported one (yet).
+    if (iconEl) {
+      const favicon = (info && info.favicon) || (tab && tab.favicon) || '';
+      if (favicon && /^(https?:|data:image\/)/i.test(favicon)) {
+        iconEl.textContent = '';
+        const img = document.createElement('img');
+        img.alt = '';
+        img.decoding = 'async';
+        img.addEventListener('error', () => {
+          try { iconEl.innerHTML = defaultIconMarkup; } catch (e) {}
+        }, { once: true });
+        img.src = favicon;
+        iconEl.appendChild(img);
+      } else {
+        iconEl.innerHTML = defaultIconMarkup;
+      }
+    }
     if (bgEl) {
       bgEl.style.backgroundImage = '';
       try {
@@ -6994,10 +7034,10 @@ if (typeof module !== 'undefined' && module.exports) {
       try {
         if (window.naptureAPI && window.naptureAPI.getTabOwner) {
           const owner = await window.naptureAPI.getTabOwner(tab.remoteSourceId || tabId);
-          if (owner && owner.found) { info.title = owner.title || info.title; info.url = owner.url || info.url; }
+          if (owner && owner.found) { info.title = owner.title || info.title; info.url = owner.url || info.url; info.favicon = owner.favicon || info.favicon; }
           else if (window.naptureAPI.getTabOwnerByUrl && tab.url) {
             const byUrl = await window.naptureAPI.getTabOwnerByUrl(tab.url);
-            if (byUrl && byUrl.found) { info.sourceTabId = byUrl.tabId; currentRemoteSourceId = byUrl.tabId; info.title = byUrl.title || info.title; }
+            if (byUrl && byUrl.found) { info.sourceTabId = byUrl.tabId; currentRemoteSourceId = byUrl.tabId; info.title = byUrl.title || info.title; info.favicon = byUrl.favicon || info.favicon; }
             else { hideRemoteOverlay(); return; }
           } else { hideRemoteOverlay(); return; }
         }
@@ -7013,7 +7053,7 @@ if (typeof module !== 'undefined' && module.exports) {
         if (owner && owner.found && !owner.ownedByRequester) {
           const t = getTabById(tabId);
           if (t) { t.isRemote = true; t.remoteSourceId = tabId; }
-          await showRemoteOverlay(tabId, { title: owner.title, url: owner.url, sourceTabId: tabId });
+          await showRemoteOverlay(tabId, { title: owner.title, url: owner.url, favicon: owner.favicon, sourceTabId: tabId });
           return;
         }
       }
@@ -7025,7 +7065,7 @@ if (typeof module !== 'undefined' && module.exports) {
           const byUrl = await window.naptureAPI.getTabOwnerByUrl(tab.url);
           if (byUrl && byUrl.found && !byUrl.ownedByRequester && byUrl.tabId !== tabId) {
             // Duplicate URL: keep current tab id but remember remote source for Focus here
-            await showRemoteOverlay(tabId, { title: byUrl.title, url: byUrl.url, sourceTabId: byUrl.tabId });
+            await showRemoteOverlay(tabId, { title: byUrl.title, url: byUrl.url, favicon: byUrl.favicon, sourceTabId: byUrl.tabId });
             // stash duplicate mapping
             currentRemoteSourceId = byUrl.tabId;
             return;

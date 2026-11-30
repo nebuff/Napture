@@ -1297,6 +1297,7 @@ function injectRoundingElements(webContents) {
 }
 
 const tabViews = new Map(); // tabId -> WebContentsView
+const tabFavicons = new Map(); // tabId -> last favicon URL seen (for cross-window UI)
 
 function initSuggestionsView(win, state) {
   if (state.suggestionsView) return;
@@ -1517,6 +1518,7 @@ function claimWarmWindow(x, y, width, height) {
     resizeActiveView(win);
     if (win) win.webContents.send('trigger-resize');
   });
+  wireWindowMoveSync(win);
   win.on('maximize', () => {
     if (win) win.webContents.send('window-maximize-state', true);
   });
@@ -1670,6 +1672,7 @@ function createBrowserWindow(options = {}) {
       win.webContents.send('trigger-resize');
     }
   });
+  wireWindowMoveSync(win);
 
   win.on('maximize', () => {
     if (win) {
@@ -1791,6 +1794,37 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
       }
     } catch (e) {}
   }
+}
+
+// The page lives in a native WebContentsView, so dragging a window (especially
+// across monitors with different scale factors) can leave that view stale and
+// looking blank/glitched until the next resize. Re-sync and repaint the active
+// view whenever the window moves so the tab never appears to vanish.
+function wireWindowMoveSync(win) {
+  if (!win || win.isDestroyed()) return;
+  let settleTimer = null;
+  const sync = () => {
+    if (!win || win.isDestroyed()) return;
+    try { resizeActiveView(win, true); } catch (e) {}
+    const view = getActiveView(win);
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      try {
+        if (typeof view.webContents.invalidate === 'function') view.webContents.invalidate();
+      } catch (e) {}
+    }
+    // Once the drag settles, let the chrome re-measure its viewport so the
+    // native view lands on exact bounds (moving across monitors changes DPI).
+    if (settleTimer) clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      settleTimer = null;
+      if (!win || win.isDestroyed()) return;
+      try { resizeActiveView(win, true); } catch (e) {}
+      try { win.webContents.send('trigger-resize'); } catch (e) {}
+    }, 120);
+  };
+  win.on('move', sync);
+  win.on('moved', sync);
+  win.on('restore', sync);
 }
 
 // IPC Handlers: Controlling Viewports from UI
@@ -2374,6 +2408,9 @@ function setupTabView(view, tabId, win) {
 
   webContents.on('page-favicon-updated', (event, favicons) => {
     const targetWin = getTargetWin();
+    if (favicons && favicons.length > 0) {
+      tabFavicons.set(tabId, favicons[0]);
+    }
     if (favicons && favicons.length > 0 && targetWin && !targetWin.isDestroyed()) {
       targetWin.webContents.send('tab-favicon-updated', { tabId, favicon: favicons[0] });
       const url = webContents.getURL();
@@ -3894,7 +3931,7 @@ ipcMain.handle('get-tab-owner', (event, { tabId }) => {
     const st = getWindowState(w);
     if (st && st.tabs.has(tabId)) { ownerWin = w; break; }
   }
-  if (!ownerWin) return { found: false, ownedByRequester: false, activeInOwner: false, url: null, title: null };
+  if (!ownerWin) return { found: false, ownedByRequester: false, activeInOwner: false, url: null, title: null, favicon: null };
   const ownerState = getWindowState(ownerWin);
   const view = tabViews.get(tabId);
   let url = null, title = null;
@@ -3908,7 +3945,8 @@ ipcMain.handle('get-tab-owner', (event, { tabId }) => {
     found: true,
     ownedByRequester: ownerWin === reqWin,
     activeInOwner: !!(ownerState && ownerState.activeTabId === tabId),
-    url, title
+    url, title,
+    favicon: tabFavicons.get(tabId) || null
   };
 });
 
@@ -3933,6 +3971,7 @@ ipcMain.handle('get-tab-owner-by-url', (event, { url }) => {
               ownedByRequester: w === reqWin,
               activeInOwner: !!(st && st.activeTabId === tid),
               tabId: tid,
+              favicon: tabFavicons.get(tid) || null,
               title: (() => { try { return v.webContents.getTitle(); } catch (e) { return null; } })(),
               url: (() => { try { return v.webContents.getURL(); } catch (e) { return url; } })()
             };
@@ -3959,8 +3998,54 @@ ipcMain.handle('get-tab-preview', async (event, { tabId }) => {
   } catch (e) { return null; }
 });
 
+// Hand a detached tab to its new window: register ownership, move the native
+// view across *before* the renderer switches, then send the adopt payload.
+// Without re-parenting first, the page kept painting inside the source window
+// (and the new window stayed blank) while the renderer round-tripped.
+function adoptDetachedTabIntoWindow(newWin, tabId, url, title) {
+  if (!newWin || newWin.isDestroyed()) return;
+  const newState = getWindowState(newWin);
+  if (newState) {
+    newState.tabs.add(tabId);
+    newState.activeTabId = tabId;
+    // Source-window viewport metrics do not apply to the new window.
+    newState.lastViewportBounds = null;
+  }
+  const view = tabViews.get(tabId);
+  if (view) {
+    try {
+      if (typeof view.setVisible === 'function') view.setVisible(true);
+      if (newWin.contentView && !newWin.contentView.children.includes(view)) {
+        newWin.contentView.addChildView(view, 0);
+      }
+    } catch (e) {}
+    try { resizeActiveView(newWin, true, true); } catch (e) {}
+  }
+  const payload = { tabId, url, title, favicon: tabFavicons.get(tabId) || null };
+  const send = () => {
+    try {
+      if (!newWin.isDestroyed()) newWin.webContents.send('adopt-tab', payload);
+    } catch (e) {}
+  };
+  try {
+    if (newWin.webContents.isLoading()) newWin.webContents.once('did-finish-load', send);
+    else send();
+  } catch (e) {
+    send();
+  }
+}
+
 ipcMain.on('detach-tab', (event, { tabId, url, title, x, y, width, height }) => {
+  if (!tabId) return;
   const sourceWin = BrowserWindow.fromWebContents(event.sender);
+
+  // A duplicate drag-end must not spawn a second window for the same tab.
+  for (const w of browserWindows) {
+    if (w === sourceWin || w.isDestroyed()) continue;
+    const st = getWindowState(w);
+    if (st && st.tabs.has(tabId)) return;
+  }
+
   const state = getWindowState(sourceWin);
   if (state) {
     state.tabs.delete(tabId);
@@ -3979,19 +4064,13 @@ ipcMain.on('detach-tab', (event, { tabId, url, title, x, y, width, height }) => 
   let newWin = (warmWindowReady) ? claimWarmWindow(x, y, width, height) : null;
 
   if (newWin) {
-    // Warm window is already loaded — send adopt immediately
-    const newState = getWindowState(newWin);
-    if (newState) newState.tabs.add(tabId);
-    newWin.webContents.send('adopt-tab', { tabId, url, title });
+    adoptDetachedTabIntoWindow(newWin, tabId, url, title);
   } else {
     // Fallback: cold-create a window
     newWin = createBrowserWindow({ x, y, width, height, isDetached: true });
-    const newState = getWindowState(newWin);
-    if (newState) newState.tabs.add(tabId);
+    if (!newWin || newWin.isDestroyed()) return;
     newWin.show();
-    newWin.once('ready-to-show', () => {
-      newWin.webContents.send('adopt-tab', { tabId, url, title });
-    });
+    adoptDetachedTabIntoWindow(newWin, tabId, url, title);
   }
 });
 
