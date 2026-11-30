@@ -12,7 +12,7 @@
   flex-direction: column;
   gap: 4px;
   min-height: 100px;
-  border: 1.5px solid transparent;
+  border: 1.5px dashed transparent;
   border-radius: 8px;
   padding: 4px;
   padding-bottom: 24px;
@@ -23,9 +23,11 @@ body.dragging-pinned-site #tabs-container {
   background-color: rgba(255, 255, 255, 0.03);
 }
 
+/* Same dashed drop outline as the Pinned and Bookmarks sections */
 #tabs-container.drag-over {
-  border-color: var(--accent) !important;
-  background-color: rgba(127, 140, 255, 0.08) !important;
+  border-color: var(--text-primary) !important;
+  background-color: rgba(127, 140, 255, 0.25) !important;
+  box-shadow: 0 0 16px rgba(127, 140, 255, 0.3) !important;
 }
 
 /* Vertical Tab Item */

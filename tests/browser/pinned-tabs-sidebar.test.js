@@ -7,6 +7,7 @@ const { loadRendererFixture } = require('./helpers/renderer-fixture');
 
 const BOOKMARKS_PATH = path.join(__dirname, '..', '..', 'napture', 'renderer', 'bookmarks.js');
 const USER_CHROME_PATH = path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'userChrome.css');
+const NAVIGATION_CSS_PATH = path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'components', 'navigation.css');
 const PIN_URL = 'https://pinned.example/';
 
 let renderer;
@@ -151,11 +152,15 @@ describe('Moving between Bookmarks and Pinned', () => {
 
 describe('Drag drop outlines', () => {
   const css = fs.readFileSync(USER_CHROME_PATH, 'utf8');
+  const navigationCss = fs.readFileSync(NAVIGATION_CSS_PATH, 'utf8');
 
-  it('uses the same dashed outline for Pinned and Bookmarks drop zones', () => {
+  it('uses the same dashed outline for Pinned, Bookmarks, and Tabs drop zones', () => {
     expect(css).toMatch(/\.shortcuts-grid\s*\{[\s\S]*?border:\s*1\.5px dashed transparent;/);
     expect(css).toMatch(/#bookmarks-container\s*\{[\s\S]*?border:\s*1\.5px dashed transparent;/);
     expect(css).toMatch(/#bookmarks-container\.drag-over\s*\{[\s\S]*?border-color:\s*var\(--text-primary\)/);
+    expect(navigationCss).toMatch(/#tabs-container\s*\{[\s\S]*?border:\s*1\.5px dashed transparent;/);
+    expect(navigationCss).toMatch(/#tabs-container\.drag-over\s*\{[\s\S]*?border-color:\s*var\(--text-primary\)/);
+    expect(navigationCss).toMatch(/#tabs-container\.drag-over\s*\{[\s\S]*?box-shadow:\s*0 0 16px rgba\(127, 140, 255, 0\.3\)/);
   });
 
   it('reveals each section as a drop target for the other kind of drag', () => {
