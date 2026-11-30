@@ -26,7 +26,12 @@ if (typeof window !== 'undefined' && !window.naptureAPI) {
     onThemeColorUpdated: () => () => {},
     setDraggingState: () => {},
     warmupTab: (data) => {},
-    syncPinnedTabs: () => {}
+    syncPinnedTabs: () => {},
+    adoptTabToWindow: () => {},
+    getTabOwner: () => Promise.resolve({ found: false }),
+    getTabOwnerByUrl: () => Promise.resolve({ found: false }),
+    getTabPreview: () => Promise.resolve(null),
+    onTabRemoteFocus: () => () => {}
   };
 }
 
@@ -590,8 +595,15 @@ function endDrag() {
 }
 
 // Global mouse and drag position trackers to guarantee smooth cursor following & state cleanup
+// Drag-end fires for the tab element, the document and the window; only the
+// first one should tear the tab out, otherwise a second window is created for
+// a tab that is already gone.
+const pendingDetachTabIds = new Set();
+
 function scheduleDetachCheck(tabData, x, y) {
   if (!tabData) return;
+  if (pendingDetachTabIds.has(tabData.tabId)) return;
+  pendingDetachTabIds.add(tabData.tabId);
   
   // Instantly hide the tab so it feels like it detached immediately
   const tabEl = document.querySelector(`.tab-container[data-id="${tabData.tabId}"]`) || document.querySelector(`.tab[data-id="${tabData.tabId}"]`);
@@ -604,7 +616,18 @@ function scheduleDetachCheck(tabData, x, y) {
     // If the tab was adopted by another window, onTabAdoptedByAnotherWindow 
     // will have already removed it from our local tabs array!
     const idx = tabs.findIndex(t => t.id === tabData.tabId);
-    if (idx === -1) return; // Tab no longer belongs to us
+    if (idx === -1) {
+      pendingDetachTabIds.delete(tabData.tabId);
+      if (tabEl) tabEl.style.display = '';
+      return; // Tab no longer belongs to us
+    }
+    // Without the bridge there is no way to hand the tab off; keep it here
+    // instead of leaving a permanently hidden row behind.
+    if (!window.naptureAPI || typeof window.naptureAPI.detachTab !== 'function') {
+      pendingDetachTabIds.delete(tabData.tabId);
+      if (tabEl) tabEl.style.display = '';
+      return;
+    }
 
     window.naptureAPI.detachTab({
       tabId: tabData.tabId,
@@ -615,6 +638,7 @@ function scheduleDetachCheck(tabData, x, y) {
     });
 
     tabs.splice(idx, 1);
+    pendingDetachTabIds.delete(tabData.tabId);
     if (activeTabId === tabData.tabId) {
       if (tabs.length > 0) switchTab(tabs[0].id);
       else activeTabId = null;
@@ -700,7 +724,7 @@ if (window.naptureAPI && window.naptureAPI.onAdoptTab) {
       const idx = tabs.findIndex(t => t.id === regularTabs[0].id);
       if (idx !== -1) tabs.splice(idx, 1);
     }
-    tabs.push({ id: data.tabId, url: data.url, title: data.title, favicon: null, isLoading: false, themeColor: null });
+    tabs.push({ id: data.tabId, url: data.url, title: data.title, favicon: data.favicon || null, isLoading: false, themeColor: data.themeColor || null });
     renderTabsAnimated();
     switchTab(data.tabId);
   });
@@ -2600,6 +2624,12 @@ const tabLoadingWatchdogs = new Map();
 
 window.naptureAPI.onTabLoadingState(({ tabId, isLoading }) => {
   const tab = tabs.find(t => t.id === tabId);
+  // The active tab drives the reload spinner. Update it even when the tab object
+  // is not in this window's list yet, so a stop can never be dropped and leave
+  // the icon spinning forever.
+  if (!tab && tabId === activeTabId) {
+    updatePageLoadingState(Boolean(isLoading));
+  }
   if (tab) {
     tab.isLoading = isLoading;
 
@@ -2620,6 +2650,7 @@ window.naptureAPI.onTabLoadingState(({ tabId, isLoading }) => {
         if (tabId === activeTabId) {
           updatePageLoadingState(false);
         }
+        renderTabs();
       }, 10000));
     }
 
@@ -4084,6 +4115,9 @@ let isMediaMuted = false;
 let volumePopupHideTimeout = null;
 
 let isMediaVideoMinimized = false;
+// Focus-follow: only the currently focused window shows the video popup.
+// Unfocused windows keep shared audio controls but hide the preview.
+let isWindowFocused = (typeof document !== 'undefined' && typeof document.hasFocus === 'function') ? document.hasFocus() : true;
 let currentMediaHasVideo = false;
 let mediaPeerConnection = null;
 let activeVideoStreamTabId = null;
@@ -4282,7 +4316,8 @@ function startVideoStream(tabId) {
   if (!window.naptureAPI || !window.naptureAPI.startMediaVideoStream) return;
   if (!tabId) return;
   if (activeTabId && activeTabId === tabId) return;
-  if (Array.isArray(tabs) && tabs.length > 0 && !tabs.some(t => t.id === tabId)) return;
+  // Shared widget: tabId may live in another window — allow remote streams
+  // so the preview shows actual frames instead of a black box.
   lastMediaSourceTabId = tabId;
   if (activeVideoStreamTabId === tabId) return;
 
@@ -4460,12 +4495,17 @@ checkUpdates();
 setInterval(checkUpdates, 30 * 60 * 1000);
 
 // 3. Multimedia Controls & Artwork
+// Rapid refreshes (focus moves, media events) can overlap; only the newest
+// request may apply its result, otherwise an older async check can re-show the
+// preview in a window that has already lost focus.
+let mediaInfoRequestSeq = 0;
 function refreshMediaInfo(infoOverride) {
-  const handleInfo = (info) => {
-    // If info points to a tab that no longer exists, discard it
-    if (info && info.tabId && Array.isArray(tabs) && tabs.length > 0 && !tabs.some(t => t.id === info.tabId)) {
-      info = null;
-    }
+  const requestSeq = ++mediaInfoRequestSeq;
+  const handleInfo = async (info) => {
+    if (requestSeq !== mediaInfoRequestSeq) return;
+    // Shared widget: info.tabId may live in another window (e.g. YouTube on
+    // monitor 2). Do NOT discard remote tabs — main only sends info for tabs
+    // that still exist somewhere.
 
     if (info && (info.playing || info.artwork || info.hasVideo)) {
       // If the media source tab has changed, reset the dismissed and minimized states
@@ -4485,11 +4525,30 @@ function refreshMediaInfo(infoOverride) {
 
       currentMediaHasVideo = !!(info.hasVideo);
 
-      // Check if currently viewing the tab where media is playing
-      const isCurrentlyOnPlayingTab = !!(activeTabId && info.tabId && activeTabId === info.tabId);
+      // Check if currently viewing the tab where media is playing.
+      // Remote tabs (owned by another window, shown as an overlay placeholder)
+      // do NOT count — the video is not actually visible here, so the popup
+      // should still follow focus to this window.
+      const isLocalMediaTab = !(Array.isArray(tabs) && tabs.length > 0) || tabs.some(t => t.id === info.tabId);
+      const isCurrentlyOnPlayingTab = !!(activeTabId && info.tabId && activeTabId === info.tabId && isLocalMediaTab);
 
-      // Show video if available, on a different tab, not user-minimized, and media active
-      const shouldShowVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && !isMediaVideoMinimized && isMediaActive;
+      // Show video only when NO window is displaying the playing tab, on the
+      // focused window, on a different local tab, not user-minimized.
+      // If any window has the playing tab open (e.g. Window A is watching it
+      // while you click over to Window B), the popup stays hidden everywhere
+      // because the video is already visible.
+      const preliminaryShow = currentMediaHasVideo && !isCurrentlyOnPlayingTab && !isMediaVideoMinimized && isMediaActive && isWindowFocused;
+      let playingTabVisibleAnywhere = false;
+      if (preliminaryShow && info.tabId) {
+        try {
+          if (window.naptureAPI && window.naptureAPI.isMediaTabVisible) {
+            playingTabVisibleAnywhere = !!(await window.naptureAPI.isMediaTabVisible(info.tabId));
+          }
+        } catch (e) { playingTabVisibleAnywhere = false; }
+      }
+      // A newer refresh started while this one awaited main; drop the result.
+      if (requestSeq !== mediaInfoRequestSeq) return;
+      const shouldShowVideo = preliminaryShow && !playingTabVisibleAnywhere;
 
       if (shouldShowVideo) {
         if (mediaCard) mediaCard.classList.add('has-video');
@@ -4503,7 +4562,8 @@ function refreshMediaInfo(infoOverride) {
         stopVideoStream();
 
         // On a different tab with video available but user-minimized: show up arrow on thumbnail hover
-        const canExpandVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && isMediaVideoMinimized && isMediaActive;
+        // (focused window only, and only when no window is displaying the playing tab).
+        const canExpandVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && isMediaVideoMinimized && isMediaActive && isWindowFocused && !playingTabVisibleAnywhere;
         if (mediaExpandVideoBtn) {
           if (canExpandVideo) {
             mediaExpandVideoBtn.classList.remove('hidden');
@@ -4575,6 +4635,41 @@ function refreshMediaInfo(infoOverride) {
     if (mediaExpandVideoBtn) mediaExpandVideoBtn.classList.add('hidden');
     updateActivityCardsVisibility();
   });
+}
+
+// Focus-follow for the video popup: only the OS-focused window shows the preview.
+// NOTE: DOM window focus/blur flickers when clicking between the sidebar and
+// the page view inside the SAME BrowserWindow, so we use OS-level focus from
+// main (os-window-focus-changed) instead. Blurred windows keep shared audio
+// controls but hide video + stop their stream.
+function handleOsWindowFocusChanged(focused) {
+  const next = !!focused;
+  if (next === isWindowFocused) return;
+  isWindowFocused = next;
+  if (!isWindowFocused) {
+    // Hide immediately so the popup appears to "follow" focus, then re-sync
+    // controls (which stay shared across windows).
+    if (mediaCard) mediaCard.classList.remove('has-video');
+    if (mediaVideoContainer) mediaVideoContainer.classList.add('hidden');
+    if (mediaExpandVideoBtn) mediaExpandVideoBtn.classList.add('hidden');
+    stopVideoStream();
+  }
+  refreshMediaInfo();
+}
+if (window.naptureAPI && window.naptureAPI.onOsWindowFocusChanged) {
+  window.naptureAPI.onOsWindowFocusChanged((data) => {
+    handleOsWindowFocusChanged(data && typeof data.focused === 'boolean' ? data.focused : true);
+  });
+  if (window.naptureAPI.getOsWindowFocused) {
+    try {
+      const maybeFocused = window.naptureAPI.getOsWindowFocused();
+      if (maybeFocused && typeof maybeFocused.then === 'function') {
+        maybeFocused.then((focused) => {
+          handleOsWindowFocusChanged(typeof focused === 'boolean' ? focused : true);
+        }).catch(() => {});
+      }
+    } catch (e) {}
+  }
 }
 
 // Media Control Event Listeners
@@ -6782,4 +6877,310 @@ if (typeof module !== 'undefined' && module.exports) {
     stopToolbarCustomizing
   };
 }
+
+// ==========================================================================
+// Cross-window focused tab overlay ("This tab is focused on another window")
+// Built from Napture's design system (.nb-card, .nb-empty, .nb-btn) over a
+// blurred live preview, with a "Focus here" action to adopt the tab.
+// ==========================================================================
+(function initRemoteTabOverlay() {
+  if (typeof document === 'undefined') return;
+  if (window.__remoteOverlayInit) return;
+  window.__remoteOverlayInit = true;
+
+  // Napture's own design system does the styling: the card is a `.nb-card`
+  // glass panel and its body is the standard `.nb-empty` feedback block, with
+  // `.nb-btn` actions. Only placement/sizing lives here so this overlay stays
+  // on-brand instead of inventing a one-off look.
+  const css = `
+  #remote-tab-overlay {
+    position: absolute; inset: 0; z-index: 50;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden; border-radius: var(--nb-radius-xl);
+    background: var(--nb-bg-scrim);
+    opacity: 0; pointer-events: none;
+    transition: opacity var(--nb-duration-moderate) var(--nb-ease-standard);
+  }
+  #remote-tab-overlay.visible { opacity: 1; pointer-events: auto; }
+  #remote-tab-overlay .remote-bg {
+    position: absolute; inset: -24px;
+    background-size: cover; background-position: center;
+    filter: blur(24px) brightness(0.45);
+    transform: scale(1.06);
+  }
+  #remote-tab-overlay .remote-scrim {
+    position: absolute; inset: 0;
+    background: var(--nb-bg-scrim);
+  }
+  #remote-tab-overlay .remote-card {
+    position: relative;
+    width: min(360px, calc(100% - var(--nb-space-12)));
+    margin: 0;
+  }
+  #remote-tab-overlay .remote-body {
+    padding: var(--nb-space-9) var(--nb-space-8);
+    gap: var(--nb-space-2);
+  }
+  #remote-tab-overlay .remote-icon {
+    width: 44px; height: 44px;
+    margin-bottom: var(--nb-space-2);
+  }
+  #remote-tab-overlay .remote-icon svg { width: 20px; height: 20px; }
+  #remote-tab-overlay .remote-icon img { width: 24px; height: 24px; object-fit: contain; }
+  #remote-tab-overlay .remote-url {
+    max-width: 100%;
+    color: var(--nb-text-muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #remote-tab-overlay .remote-desc { margin: 0 0 var(--nb-space-6); }
+  #remote-tab-overlay .remote-actions {
+    display: flex; gap: var(--nb-space-4); justify-content: center; flex-wrap: wrap;
+  }
+  `;
+  try {
+    const st = document.createElement('style');
+    st.id = 'remote-tab-overlay-style';
+    st.textContent = css;
+    document.head.appendChild(st);
+  } catch (e) {}
+
+  let overlayEl = document.getElementById('remote-tab-overlay');
+  if (!overlayEl) {
+    const viewport = document.getElementById('viewport-container') || document.getElementById('viewport-placeholder') || document.body;
+    overlayEl = document.createElement('div');
+    overlayEl.id = 'remote-tab-overlay';
+    overlayEl.innerHTML = `
+      <div class="remote-bg"></div>
+      <div class="remote-scrim"></div>
+      <div class="remote-card nb-card nb-card--glass">
+        <div class="remote-body nb-empty">
+          <div class="remote-icon nb-empty__icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+              <path d="M3 9h18"></path>
+              <path d="M8 4v5"></path>
+            </svg>
+          </div>
+          <div class="remote-title nb-empty__title">This tab is open in another window</div>
+          <div class="remote-url nb-u-text-sm"></div>
+          <p class="remote-desc nb-empty__desc">This tab is focused on another window. Move it here to keep working in this window.</p>
+          <div class="remote-actions">
+            <button class="remote-focus-btn nb-btn nb-btn--primary nb-btn--sm">Focus here</button>
+            <button class="remote-dismiss-btn nb-btn nb-btn--sm">Stay here</button>
+          </div>
+        </div>
+      </div>`;
+    try {
+      const vp = document.getElementById('viewport-container');
+      if (vp) {
+        if (getComputedStyle(vp).position === 'static') vp.style.position = 'relative';
+        vp.appendChild(overlayEl);
+      } else {
+        (document.getElementById('viewport-placeholder') || document.body).appendChild(overlayEl);
+      }
+    } catch (e) {}
+  }
+  const bgEl = overlayEl.querySelector('.remote-bg');
+  const urlEl = overlayEl.querySelector('.remote-url');
+  const iconEl = overlayEl.querySelector('.remote-icon');
+  const defaultIconMarkup = iconEl ? iconEl.innerHTML : '';
+  const focusBtn = overlayEl.querySelector('.remote-focus-btn');
+  const dismissBtn = overlayEl.querySelector('.remote-dismiss-btn');
+
+  let currentRemoteTabId = null;
+  let currentRemoteSourceId = null;
+
+  function getTabById(id) {
+    try {
+      const list = (typeof window !== 'undefined' && Array.isArray(window.tabs)) ? window.tabs : (typeof tabs !== 'undefined' ? tabs : []);
+      return list.find(x => x && x.id === id) || null;
+    } catch (e) { return null; }
+  }
+
+  async function showRemoteOverlay(tabId, info) {
+    currentRemoteTabId = tabId;
+    currentRemoteSourceId = (info && info.sourceTabId) || tabId;
+    const tab = getTabById(tabId);
+    const title = (info && info.title) || (tab && tab.title) || 'Bookmarked tab';
+    const url = (info && info.url) || (tab && tab.url) || '';
+    try {
+      overlayEl.querySelector('.remote-title').textContent = title ? (title.length > 60 ? title.slice(0, 57) + '...' : title) : 'This tab is open in another window';
+    } catch (e) {}
+    if (urlEl) {
+      try {
+        let disp = url;
+        try { const u = new URL(url.startsWith('http') ? url : 'https://' + url); disp = u.hostname + u.pathname; } catch (e) {}
+        urlEl.textContent = disp || '';
+      } catch (e) {}
+    }
+    // Show the page's own favicon in the icon tile; fall back to the generic
+    // window glyph when the owner has not reported one (yet).
+    if (iconEl) {
+      const favicon = (info && info.favicon) || (tab && tab.favicon) || '';
+      if (favicon && /^(https?:|data:image\/)/i.test(favicon)) {
+        iconEl.textContent = '';
+        const img = document.createElement('img');
+        img.alt = '';
+        img.decoding = 'async';
+        img.addEventListener('error', () => {
+          try { iconEl.innerHTML = defaultIconMarkup; } catch (e) {}
+        }, { once: true });
+        img.src = favicon;
+        iconEl.appendChild(img);
+      } else {
+        iconEl.innerHTML = defaultIconMarkup;
+      }
+    }
+    if (bgEl) {
+      bgEl.style.backgroundImage = '';
+      try {
+        if (window.naptureAPI && window.naptureAPI.getTabPreview) {
+          const preview = await window.naptureAPI.getTabPreview(currentRemoteSourceId);
+          if (preview && currentRemoteTabId === tabId) bgEl.style.backgroundImage = `url("${preview}")`;
+        }
+      } catch (e) {}
+    }
+    overlayEl.classList.add('visible');
+  }
+
+  function hideRemoteOverlay() {
+    currentRemoteTabId = null;
+    currentRemoteSourceId = null;
+    overlayEl.classList.remove('visible');
+  }
+
+  async function checkAndShowRemote(tabId) {
+    if (!tabId) { hideRemoteOverlay(); return; }
+    const tab = getTabById(tabId);
+    // Explicit remote placeholder always shows overlay
+    if (tab && tab.isRemote) {
+      let info = { title: tab.title, url: tab.url, sourceTabId: tab.remoteSourceId || tabId };
+      try {
+        if (window.naptureAPI && window.naptureAPI.getTabOwner) {
+          const owner = await window.naptureAPI.getTabOwner(tab.remoteSourceId || tabId);
+          if (owner && owner.found) { info.title = owner.title || info.title; info.url = owner.url || info.url; info.favicon = owner.favicon || info.favicon; }
+          else if (window.naptureAPI.getTabOwnerByUrl && tab.url) {
+            const byUrl = await window.naptureAPI.getTabOwnerByUrl(tab.url);
+            if (byUrl && byUrl.found) { info.sourceTabId = byUrl.tabId; currentRemoteSourceId = byUrl.tabId; info.title = byUrl.title || info.title; info.favicon = byUrl.favicon || info.favicon; }
+            else { hideRemoteOverlay(); return; }
+          } else { hideRemoteOverlay(); return; }
+        }
+      } catch (e) {}
+      await showRemoteOverlay(tabId, info);
+      return;
+    }
+    try {
+      if (!window.naptureAPI) { hideRemoteOverlay(); return; }
+      // 1) same tab id owned elsewhere (shared bookmark id)
+      if (window.naptureAPI.getTabOwner) {
+        const owner = await window.naptureAPI.getTabOwner(tabId);
+        if (owner && owner.found && !owner.ownedByRequester) {
+          const t = getTabById(tabId);
+          if (t) { t.isRemote = true; t.remoteSourceId = tabId; }
+          await showRemoteOverlay(tabId, { title: owner.title, url: owner.url, favicon: owner.favicon, sourceTabId: tabId });
+          return;
+        }
+      }
+      // 2) same URL active elsewhere (shared pinned URL with different ids)
+      if (tab && tab.url && window.naptureAPI.getTabOwnerByUrl) {
+        const clean = String(tab.url).trim().toLowerCase();
+        const isWelcome = !clean || clean === 'about:blank' || clean.includes('napture://welcome') || clean.includes('ne://welcome');
+        if (!isWelcome) {
+          const byUrl = await window.naptureAPI.getTabOwnerByUrl(tab.url);
+          if (byUrl && byUrl.found && !byUrl.ownedByRequester && byUrl.tabId !== tabId) {
+            // Duplicate URL: keep current tab id but remember remote source for Focus here
+            await showRemoteOverlay(tabId, { title: byUrl.title, url: byUrl.url, favicon: byUrl.favicon, sourceTabId: byUrl.tabId });
+            // stash duplicate mapping
+            currentRemoteSourceId = byUrl.tabId;
+            return;
+          }
+        }
+      }
+    } catch (e) {}
+    // Local tab: hide overlay if it was for another tab
+    if (!currentRemoteTabId || currentRemoteTabId === tabId) hideRemoteOverlay();
+  }
+
+  async function focusRemoteHere() {
+    const localId = currentRemoteTabId;
+    if (!localId) return;
+    const tab = getTabById(localId);
+    const sourceId = currentRemoteSourceId || (tab && tab.remoteSourceId) || localId;
+    try {
+      if (focusBtn) { focusBtn.disabled = true; focusBtn.textContent = 'Focusing...'; }
+      if (window.naptureAPI && window.naptureAPI.adoptTabToWindow) {
+        // If duplicate-URL case (different ids), close the duplicate first
+        if (sourceId !== localId) {
+          try {
+            const dupIdx = (window.tabs || []).findIndex(x => x && x.id === localId);
+            if (dupIdx !== -1) {
+              const dup = window.tabs[dupIdx];
+              // remove duplicate locally without destroying remote view
+              window.tabs.splice(dupIdx, 1);
+              try { if (window.naptureAPI && window.naptureAPI.closeTab) window.naptureAPI.closeTab(localId); } catch (e) {}
+              if (typeof renderTabsAnimated === 'function') renderTabsAnimated();
+              else if (typeof renderTabs === 'function') renderTabs();
+            }
+          } catch (e) {}
+          window.naptureAPI.adoptTabToWindow({ tabId: sourceId });
+          // adopt remote tab object locally
+          try {
+            const exists = (window.tabs || []).some(x => x && x.id === sourceId);
+            if (!exists) {
+              (window.tabs || []).push({ id: sourceId, url: (tab && tab.url) || '', title: (tab && tab.title) || 'Tab', favicon: (tab && tab.favicon) || null, isLoading: false, themeColor: (tab && tab.themeColor) || null });
+            }
+          } catch (e) {}
+          if (typeof switchTab === 'function') switchTab(sourceId);
+          else if (window.tabs) window.activeTabId = sourceId;
+        } else {
+          window.naptureAPI.adoptTabToWindow({ tabId: sourceId });
+          if (tab) { delete tab.isRemote; delete tab.remoteSourceId; }
+          if (typeof switchTab === 'function') switchTab(sourceId);
+        }
+      }
+    } catch (e) {} finally {
+      try { hideRemoteOverlay(); } catch (e) {}
+      if (focusBtn) { focusBtn.disabled = false; focusBtn.textContent = 'Focus here'; }
+      setTimeout(() => { try { checkAndShowRemote(window.activeTabId || (typeof activeTabId !== 'undefined' ? activeTabId : null)); } catch (e) {} }, 300);
+    }
+  }
+
+  if (focusBtn) focusBtn.addEventListener('click', (e) => { e.stopPropagation(); focusRemoteHere(); });
+  if (dismissBtn) dismissBtn.addEventListener('click', (e) => { e.stopPropagation(); hideRemoteOverlay(); });
+
+  // Wrap switchTab to auto-show/hide overlay
+  try {
+    if (typeof switchTab === 'function' && !switchTab.__remoteWrapped) {
+      const origSwitch = switchTab;
+      const wrapped = function(tabId, ...rest) {
+        const r = origSwitch.call(this, tabId, ...rest);
+        setTimeout(() => { checkAndShowRemote(tabId); }, 60);
+        setTimeout(() => { checkAndShowRemote(tabId); }, 400);
+        return r;
+      };
+      wrapped.__remoteWrapped = true;
+      switchTab = wrapped;
+      try { window.switchTab = wrapped; } catch (e) {}
+    }
+  } catch (e) {}
+
+  if (window.naptureAPI && window.naptureAPI.onTabRemoteFocus) {
+    try {
+      window.naptureAPI.onTabRemoteFocus((tabId) => {
+        const id = (typeof tabId === 'string') ? tabId : (tabId && tabId.tabId ? tabId.tabId : null);
+        const active = (typeof window !== 'undefined' && window.activeTabId) || (typeof activeTabId !== 'undefined' ? activeTabId : null);
+        checkAndShowRemote(id || active);
+      });
+    } catch (e) {}
+  }
+  if (window.naptureAPI && window.naptureAPI.onTabAdoptedByAnotherWindow) {
+    try {
+      window.naptureAPI.onTabAdoptedByAnotherWindow(() => { setTimeout(() => { hideRemoteOverlay(); }, 100); });
+    } catch (e) {}
+  }
+
+  window.__showRemoteTabOverlay = showRemoteOverlay;
+  window.__hideRemoteTabOverlay = hideRemoteOverlay;
+  window.__checkRemoteTab = checkAndShowRemote;
+})();
 
