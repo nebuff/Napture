@@ -1486,6 +1486,11 @@ function applyThemeColor(colorStr) {
     document.body.classList.remove('has-custom-theme');
     document.body.classList.remove('has-light-theme');
     document.body.classList.add('has-floating-gradient');
+    // Popups fall back to the design system's neutral surface.
+    if (window.NaptureSitePalette) {
+      window.NaptureSitePalette.clearSitePalette(root);
+      window.NaptureSitePalette.clearSitePalette(document.body);
+    }
     // Reset to beautiful default transparent/Mica/Acrylic blur theme
     root.style.setProperty('--bg-darkest', 'rgba(18, 19, 26, 0.7)');
     root.style.setProperty('--sidebar-panel-bg', 'rgba(23, 23, 32, 0.75)');
@@ -1511,6 +1516,18 @@ function applyThemeColor(colorStr) {
   // Calculate perceived luminance (0 to 255) for accurate high contrast dynamic popup colors
   const luminance = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b);
   const isLight = l >= 55 || luminance > 140;
+
+  // Menus, flyouts and tooltips use the old popup aliases, so tinting the
+  // popup tokens here keeps every popup in step with the page tone.
+  if (window.NaptureSitePalette) {
+    const palette = window.NaptureSitePalette.buildSitePalette(colorStr);
+    if (palette) {
+      // The light-theme block declares tokens on <body>, so body carries the
+      // inline palette too; otherwise those declarations would win.
+      window.NaptureSitePalette.applySitePalette(root, palette);
+      window.NaptureSitePalette.applySitePalette(document.body, palette);
+    }
+  }
 
   document.body.classList.add('has-custom-theme');
   document.body.classList.remove('has-floating-gradient');
@@ -1571,11 +1588,20 @@ function getInitialTabTitle(url) {
 // switchTo: if false, the tab is created in the background without switching focus.
 // Returns the new tabId.
 function createTab(url = 'napture://welcome', switchTo = true, customTabId = null, forceNew = false, deferLoad = false, containerId = null) {
-  // Explicit container wins. Otherwise a site assigned with "Always open in
-  // this container" selects its store; unrelated new tabs use the default one.
-  let targetContainerId = containerId == null
-    ? getAssignedContainerId(url)
-    : normalizeContainerId(containerId);
+  // Explicit container wins. Otherwise a site assignment selects its store;
+  // with no assignment, keep browsing in the tab's current container.
+  let targetContainerId;
+  if (containerId != null) {
+    targetContainerId = normalizeContainerId(containerId);
+  } else {
+    const assignedContainerId = getAssignedContainerId(url);
+    if (assignedContainerId !== DEFAULT_CONTAINER_ID) {
+      targetContainerId = assignedContainerId;
+    } else {
+      const activeTab = tabs.find((tab) => tab.id === activeTabId);
+      targetContainerId = normalizeContainerId(activeTab && activeTab.containerId);
+    }
+  }
   if (targetContainerId !== DEFAULT_CONTAINER_ID && !getContainer(targetContainerId)) {
     targetContainerId = DEFAULT_CONTAINER_ID;
   }
@@ -1989,6 +2015,17 @@ if (typeof window !== 'undefined') {
   // bookmarks.js owns the tab context menu and runs before this controller.
   // Expose the picker explicitly so its container actions always find it.
   window.openContainerPicker = openContainerPicker;
+  // Nested "Reopen in Container" menu rows read the live container list.
+  window.getContainerChoices = () => [
+    { id: DEFAULT_CONTAINER_ID, name: 'No Container', color: null, icon: 'circle' },
+    ...containerList.map((container) => ({
+      id: container.id,
+      name: container.name,
+      color: container.color,
+      icon: container.icon
+    }))
+  ];
+  window.openContainerSettings = openContainerSettings;
 }
 
 containerPicker = document.getElementById('container-picker');
@@ -2722,10 +2759,19 @@ function renderAddressSuggestions() {
   if (window.naptureAPI && window.naptureAPI.updateSuggestionsOverlay && addressContainer) {
     const rect = addressContainer.getBoundingClientRect();
     const isLight = document.body.classList.contains('has-light-theme');
+    let popupPalette = null;
+    try {
+      if (currentSettings.dynamicBackground && window.NaptureSitePalette) {
+        const activeSuggestionTab = typeof tabs !== 'undefined' ? tabs.find(t => t.id === activeTabId) : null;
+        const palette = activeSuggestionTab ? window.NaptureSitePalette.buildSitePalette(activeSuggestionTab.themeColor) : null;
+        popupPalette = palette ? palette.tokens : null;
+      }
+    } catch (e) {}
     window.naptureAPI.updateSuggestionsOverlay({
       suggestions: currentAddressSuggestions,
       bounds: { x: rect.left, y: rect.bottom, width: rect.width },
-      isLight: isLight
+      isLight: isLight,
+      palette: popupPalette
     });
   }
 }

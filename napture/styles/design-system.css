@@ -112,6 +112,22 @@
   --nb-bg-scrim: rgba(10, 11, 14, 0.85);
   --nb-bg-transparent: transparent;
 
+  /* --- Popup surfaces ---------------------------------------------------
+     Menus and tooltips read their tone from the page currently on screen.
+     The renderer overrides these inline with the values produced by
+     napture/site-palette.js; the defaults below are the neutral fallback
+     for pages that report no tone. */
+  --nb-popup-bg: #161720;
+  --nb-popup-border: var(--nb-border);
+  --nb-popup-hover: var(--nb-alpha-06);
+  --nb-popup-active: var(--nb-alpha-10);
+  --nb-popup-divider: var(--nb-border-subtle);
+  --nb-popup-text: var(--nb-text-primary);
+  --nb-popup-text-muted: var(--nb-text-muted);
+  --nb-popup-icon: var(--nb-slate-400);
+  --nb-popup-accent: var(--nb-accent);
+  --nb-popup-shadow: none;
+
   /* --- Text ------------------------------------------------------------- */
   --nb-text-primary: var(--nb-white);
   --nb-text-secondary: var(--nb-slate-200);
@@ -321,6 +337,17 @@ body.light-theme {
   --nb-bg-selected: rgba(75, 91, 229, 0.12);
   --nb-bg-scrim: rgba(255, 255, 255, 0.70);
 
+  --nb-popup-bg: #ffffff;
+  --nb-popup-border: var(--nb-border);
+  --nb-popup-hover: var(--nb-alpha-06);
+  --nb-popup-active: var(--nb-alpha-10);
+  --nb-popup-divider: var(--nb-border-subtle);
+  --nb-popup-text: var(--nb-text-primary);
+  --nb-popup-text-muted: var(--nb-text-muted);
+  --nb-popup-icon: var(--nb-slate-400);
+  --nb-popup-accent: var(--nb-accent);
+  --nb-popup-shadow: none;
+
   --nb-text-primary: #12131a;
   --nb-text-secondary: #4a5578;
   --nb-text-muted: #8c96ba;
@@ -416,16 +443,17 @@ body.light-theme {
   --header-height: var(--nb-header-height);
   --sidebar-panel-bg: var(--nb-bg-panel);
 
-  --popup-bg: rgba(22, 23, 32, 0.82);
-  --popup-border: var(--nb-border);
-  --popup-shadow: var(--nb-shadow-lg);
-  --popup-text-primary: var(--nb-text-primary);
-  --popup-text-secondary: var(--nb-text-secondary);
-  --popup-text-muted: var(--nb-text-muted);
-  --popup-icon: #8f90a6;
-  --popup-hover: var(--nb-alpha-08);
-  --popup-item-active: var(--nb-alpha-12);
-  --popup-divider: var(--nb-alpha-08);
+  --popup-bg: var(--nb-popup-bg);
+  --popup-border: var(--nb-popup-border);
+  --popup-shadow: var(--nb-popup-shadow);
+  --popup-text-primary: var(--nb-popup-text);
+  --popup-text-secondary: var(--nb-popup-text-muted);
+  --popup-text-muted: var(--nb-popup-text-muted);
+  --popup-icon: var(--nb-popup-icon);
+  --popup-accent: var(--nb-popup-accent);
+  --popup-hover: var(--nb-popup-hover);
+  --popup-item-active: var(--nb-popup-active);
+  --popup-divider: var(--nb-popup-divider);
   --popup-input-bg: var(--nb-alpha-06);
   --popup-input-border: var(--nb-alpha-10);
 }
@@ -450,18 +478,19 @@ body.light-theme,
   --text-muted: var(--nb-text-muted);
   --accent: var(--nb-accent);
   --accent-hover: var(--nb-accent-hover);
-  --popup-bg: rgba(255, 255, 255, 0.88);
-  --popup-border: var(--nb-border);
-  --popup-shadow: 0 16px 40px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(0, 0, 0, 0.06);
-  --popup-text-primary: #12131a;
-  --popup-text-secondary: #374151;
-  --popup-text-muted: #6b7280;
-  --popup-icon: #4b5563;
-  --popup-hover: rgba(0, 0, 0, 0.06);
-  --popup-item-active: rgba(0, 0, 0, 0.10);
-  --popup-divider: rgba(0, 0, 0, 0.08);
-  --popup-input-bg: rgba(0, 0, 0, 0.05);
-  --popup-input-border: rgba(0, 0, 0, 0.12);
+  --popup-bg: var(--nb-popup-bg);
+  --popup-border: var(--nb-popup-border);
+  --popup-shadow: var(--nb-popup-shadow);
+  --popup-text-primary: var(--nb-popup-text);
+  --popup-text-secondary: var(--nb-popup-text-muted);
+  --popup-text-muted: var(--nb-popup-text-muted);
+  --popup-icon: var(--nb-popup-icon);
+  --popup-accent: var(--nb-popup-accent);
+  --popup-hover: var(--nb-popup-hover);
+  --popup-item-active: var(--nb-popup-active);
+  --popup-divider: var(--nb-popup-divider);
+  --popup-input-bg: var(--nb-alpha-06);
+  --popup-input-border: var(--nb-alpha-10);
 }
 
 /* ==========================================================================
@@ -1322,15 +1351,13 @@ svg {
   gap: var(--nb-space-1);
   min-width: 200px;
   padding: var(--nb-space-3);
-  background: var(--nb-bg-glass);
-  backdrop-filter: var(--nb-blur-lg);
-  -webkit-backdrop-filter: var(--nb-blur-lg);
-  border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius-2xl);
-  box-shadow: var(--nb-shadow-popup);
-  color: var(--nb-text-primary);
+  background: var(--nb-popup-bg);
+  border: 1px solid var(--nb-popup-border);
+  border-radius: var(--nb-radius-lg);
+  box-shadow: var(--nb-popup-shadow);
+  color: var(--nb-popup-text);
   font-family: var(--nb-font-sans);
-  overflow: hidden;
+  overflow: visible;
   -webkit-app-region: no-drag;
 }
 
@@ -1358,12 +1385,13 @@ svg {
 
 .nb-menu__item:hover:not(.is-disabled),
 .nb-menu__item:focus-visible:not(.is-disabled) {
-  background: var(--nb-alpha-08);
+  background: var(--nb-popup-hover);
   outline: none;
 }
 
-.nb-menu__item.is-selected {
-  background: var(--nb-accent-soft);
+.nb-menu__item.is-selected,
+.nb-menu__item[aria-expanded="true"] {
+  background: var(--nb-popup-active);
 }
 
 .nb-menu__item.is-disabled,
@@ -1379,12 +1407,12 @@ svg {
   width: var(--nb-icon-md);
   height: var(--nb-icon-md);
   flex-shrink: 0;
-  color: var(--popup-icon);
+  color: var(--nb-popup-icon);
   transition: color var(--nb-duration-fast) ease;
 }
 
 .nb-menu__item:hover .nb-menu__icon {
-  color: var(--nb-accent);
+  color: var(--nb-popup-accent);
 }
 
 .nb-menu__label {
@@ -1414,8 +1442,74 @@ svg {
 .nb-menu__divider {
   height: 1px;
   margin: var(--nb-space-2) var(--nb-space-4);
-  background: var(--nb-border-subtle);
+  background: var(--nb-popup-divider);
   flex-shrink: 0;
+}
+
+/* A menu that hosts .nb-list-item rows (autocomplete, command palettes). */
+.nb-menu--list {
+  min-width: 0;
+}
+
+.nb-menu--list .nb-list-item {
+  min-height: var(--nb-control-sm);
+  padding: 0 var(--nb-space-5);
+  border: none;
+  border-radius: var(--nb-radius-sm);
+  color: var(--nb-popup-text);
+}
+
+.nb-menu--list .nb-list-item:hover,
+.nb-menu--list .nb-list-item:focus-visible {
+  background: var(--nb-popup-hover);
+  color: var(--nb-popup-text);
+  outline: none;
+}
+
+.nb-menu--list .nb-list-item.is-highlighted {
+  background: var(--nb-popup-active);
+  color: var(--nb-popup-text);
+}
+
+.nb-menu--list .nb-list-item.is-highlighted::before {
+  background: var(--nb-popup-accent);
+}
+
+.nb-menu--list .nb-list-item:active {
+  transform: none;
+}
+
+.nb-menu--list .nb-list-item__icon {
+  color: var(--nb-popup-icon);
+}
+
+.nb-menu--list .nb-list-item:hover .nb-list-item__icon,
+.nb-menu--list .nb-list-item.is-highlighted .nb-list-item__icon {
+  color: var(--nb-popup-accent);
+}
+
+/* A menu item that opens a nested panel. The chevron is drawn, not an icon. */
+.nb-menu__item.has-submenu {
+  justify-content: space-between;
+}
+
+.nb-menu__chevron {
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  opacity: 0.45;
+}
+
+/* Nested panel: same surface, offset from its parent. */
+.nb-menu--submenu {
+  position: absolute;
+  z-index: var(--nb-z-dropdown);
+  min-width: 0;
+  animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
 }
 
 .nb-menu__group {
@@ -1438,13 +1532,11 @@ svg {
   position: absolute;
   z-index: var(--nb-z-popover);
   padding: var(--nb-space-3);
-  background: var(--nb-bg-glass);
-  backdrop-filter: var(--nb-blur-lg);
-  -webkit-backdrop-filter: var(--nb-blur-lg);
-  border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius-2xl);
-  box-shadow: var(--nb-shadow-popup);
-  color: var(--nb-text-primary);
+  background: var(--nb-popup-bg);
+  border: 1px solid var(--nb-popup-border);
+  border-radius: var(--nb-radius-lg);
+  box-shadow: var(--nb-popup-shadow);
+  color: var(--nb-popup-text);
   animation: nb-pop-in var(--nb-duration-base) var(--nb-ease-out);
 }
 
@@ -1455,13 +1547,13 @@ svg {
   max-width: 240px;
   padding: var(--nb-space-2) var(--nb-space-4);
   border-radius: var(--nb-radius-sm);
-  background: var(--nb-slate-800);
-  border: 1px solid var(--nb-border);
-  color: var(--nb-text-primary);
+  background: var(--nb-popup-bg);
+  border: 1px solid var(--nb-popup-border);
+  color: var(--nb-popup-text);
   font-size: var(--nb-text-xs);
   font-weight: var(--nb-weight-medium);
   line-height: var(--nb-leading-normal);
-  box-shadow: var(--nb-shadow-md);
+  box-shadow: var(--nb-popup-shadow);
   pointer-events: none;
 }
 
@@ -2084,8 +2176,8 @@ svg {
 }
 
 @keyframes nb-pop-in {
-  from { opacity: 0; transform: translateY(-8px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes nb-pop-out {

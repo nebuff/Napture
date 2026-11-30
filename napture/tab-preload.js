@@ -26,7 +26,8 @@ if (isInternalPage()) {
         tabId,
         url,
         defer: !!(options && options.defer),
-        title: options && options.title
+        title: options && options.title,
+        containerId: options && options.containerId
       }),
       switchTab: (payload) => ipcRenderer.send('switch-tab', payload),
       toggleMuteTab: (tabId) => ipcRenderer.send('toggle-mute-tab', tabId),

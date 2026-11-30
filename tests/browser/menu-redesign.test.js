@@ -1,0 +1,96 @@
+const fs = require('fs');
+const path = require('path');
+
+const root = path.resolve(__dirname, '../..');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+const { menuOuterWidth } = require('../../napture/styles/design-tokens');
+
+describe('Popup menu redesign', () => {
+  const chrome = read('napture/newebx/chrome/userChrome.css');
+  const main = read('napture/main.js');
+  const renderer = read('napture/renderer/renderer.js');
+  const bookmarks = read('napture/renderer/bookmarks.js');
+  const shell = read('napture/renderer/index.html');
+  const downloads = read('napture/downloads-ui.js');
+  const history = read('napture/history-ui.js');
+  const settings = read('napture/settings-ui.js');
+
+  it('paints menus with the page palette instead of a fixed gradient', () => {
+    expect(chrome).toContain('background: var(--nb-popup-bg');
+    expect(chrome).toContain('border: 1px solid var(--nb-popup-border');
+    expect(chrome).not.toContain('linear-gradient(135deg, rgba(26, 27, 38');
+    expect(chrome).not.toContain('backdrop-filter: blur(28px)');
+
+    expect(renderer).toContain('NaptureSitePalette');
+    expect(renderer).toContain('buildSitePalette(colorStr)');
+    expect(shell).toContain('../site-palette.js');
+  });
+
+  it('uses flat rows and drawn chevrons for nested panels', () => {
+    expect(chrome).toContain('.menu-item.has-submenu::after');
+    expect(chrome).toContain('.menu-submenu');
+    expect(chrome).toContain('.menu-submenu-wrapper');
+  });
+
+  it('reserves a second menu column only when a submenu exists', () => {
+    expect(menuOuterWidth(false)).toBe(215);
+    expect(menuOuterWidth(true)).toBe(434);
+  });
+
+  it('sizes and swaps nested overlay panels beside the parent menu', () => {
+    expect(main).toContain('nb-menu--submenu');
+    expect(main).toContain('data-submenu');
+    expect(main).toContain('menuOuterWidth(');
+    expect(main).toContain('sitePalette.buildSitePalette');
+    expect(main).toContain("document.body.setAttribute('data-submenu-side'");
+    expect(main).toContain('nb-menu__chevron');
+  });
+
+  it('lists containers as a nested submenu in the tab and page menus', () => {
+    expect(bookmarks).toContain('reopen-in-container-choice');
+    expect(bookmarks).toContain('open-in-container-tab-choice');
+    expect(bookmarks).toContain('manage-containers');
+    expect(bookmarks).toContain("label: 'Move to'");
+
+    expect(main).toContain("label: 'Open link in new tab'");
+    expect(main).toContain("label: 'Open link in container tab'");
+    expect(main).toContain('submenu: containerMenuItems');
+  });
+
+  it('no longer flattens every bookmark folder into the tab menu', () => {
+    expect(bookmarks).not.toContain('Move to: ');
+    expect(bookmarks).toContain('folderMoves.push');
+  });
+
+  it('tints the address suggestions dropdown with the page palette', () => {
+    expect(main).toContain('nb-menu nb-menu--list');
+    expect(main).toContain("ipcMain.on('update-suggestions-overlay'");
+    expect(main).toContain('palette = null');
+    expect(renderer).toContain('palette: popupPalette');
+    expect(renderer).toContain('buildSitePalette(activeSuggestionTab.themeColor)');
+  });
+
+  it('keeps omnibar popup rows on popup tokens, not fixed dark colours', () => {
+    expect(chrome).not.toContain('color: #f3f4f6');
+    expect(chrome).not.toContain('color: #9ca3af');
+    expect(chrome).not.toContain('background: rgba(0, 0, 0, 0.12)');
+    expect(chrome).toContain('.omnibar-history-title');
+    expect(chrome).toContain('.omnibar-popup-footer-btn');
+  });
+
+  it('paints internal page action menus from the same popup tokens', () => {
+    [downloads, history].forEach((source) => {
+      expect(source).toContain('.popover-menu {');
+      expect(source).toContain('background: var(--nb-popup-bg)');
+      expect(source).toContain('box-shadow: var(--nb-popup-shadow)');
+      expect(source).toContain('height: var(--nb-control-sm)');
+      expect(source).not.toContain('background-color: #1f202c');
+    });
+
+    expect(settings).toContain('.customizer-context-menu {');
+    expect(settings).toContain('background: var(--nb-popup-bg)');
+    expect(settings).toContain('box-shadow: var(--nb-popup-shadow)');
+    expect(settings).toContain('.customizer-context-item.danger');
+    expect(settings).not.toContain("removeBtn.style.color = '#f87171'");
+  });
+});

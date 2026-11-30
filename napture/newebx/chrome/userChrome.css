@@ -131,51 +131,26 @@ body {
   top: 44px;
   left: -4px;
   width: calc(var(--sidebar-width) - 24px);
-  background: linear-gradient(135deg, rgba(26, 27, 38, 0.88), rgba(18, 19, 26, 0.94));
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 14px;
-  padding: 6px;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  z-index: 99999;
+  padding: var(--nb-space-3);
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  overflow: hidden;
+  gap: var(--nb-space-1);
+  background: var(--nb-popup-bg, #161720);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  border-radius: var(--nb-radius-lg);
+  box-shadow: none;
+  color: var(--nb-popup-text, #ffffff);
+  z-index: 99999;
+  overflow: visible;
   -webkit-app-region: no-drag !important;
-  animation: menuSlideDown 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+  animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
+  transition: background-color var(--nb-duration-base) ease,
+    border-color var(--nb-duration-base) ease;
   pointer-events: auto !important;
 }
 
-body.has-light-theme .napture-dropdown-menu {
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.92), rgba(240, 242, 248, 0.96));
-  border-color: rgba(0, 0, 0, 0.12);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.6);
-}
-
-/* Explicit Frosted Glass Backdrop Support for Welcome / New Tab Pages */
-body.is-welcome-tab .napture-dropdown-menu,
-#header-bar.is-welcome-tab .napture-dropdown-menu {
-  background-color: rgba(20, 21, 30, 0.90) !important;
-  backdrop-filter: blur(24px) saturate(180%) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
-  border-color: rgba(255, 255, 255, 0.15) !important;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
-}
-
-body.has-light-theme.is-welcome-tab .napture-dropdown-menu,
-body.has-light-theme #header-bar.is-welcome-tab .napture-dropdown-menu {
-  background-color: rgba(255, 255, 255, 0.92) !important;
-  backdrop-filter: blur(24px) saturate(180%) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
-  border-color: rgba(0, 0, 0, 0.15) !important;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.08) !important;
-}
-
 .napture-dropdown-menu.closing {
-  animation: menuSlideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+  animation: menuSlideUp var(--nb-duration-fast) var(--nb-ease-out) forwards !important;
   pointer-events: none;
 }
 
@@ -186,7 +161,7 @@ body.has-light-theme #header-bar.is-welcome-tab .napture-dropdown-menu {
 @keyframes menuSlideDown {
   from {
     opacity: 0;
-    transform: translateY(-12px);
+    transform: translateY(-2px);
   }
   to {
     opacity: 1;
@@ -201,27 +176,29 @@ body.has-light-theme #header-bar.is-welcome-tab .napture-dropdown-menu {
   }
   to {
     opacity: 0;
-    transform: translateY(-12px);
+    transform: translateY(-2px);
   }
 }
 
 .menu-item {
   width: 100%;
-  height: 28px;
+  height: var(--nb-control-sm);
+  min-height: var(--nb-control-sm);
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--nb-radius-sm);
   display: flex;
   align-items: center;
-  padding: 0 8px;
-  gap: 8px;
-  color: var(--popup-text-primary);
-  font-size: 13px;
-  font-weight: 500;
+  padding: 0 var(--nb-space-5);
+  gap: var(--nb-space-5);
+  color: var(--nb-popup-text);
+  font-size: var(--nb-text-base);
+  font-weight: var(--nb-weight-medium);
   cursor: pointer !important;
   pointer-events: auto !important;
   -webkit-app-region: no-drag !important;
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+  transition: background-color var(--nb-duration-fast) ease,
+    color var(--nb-duration-fast) ease;
 }
 
 .menu-item * {
@@ -230,27 +207,69 @@ body.has-light-theme #header-bar.is-welcome-tab .napture-dropdown-menu {
 }
 
 .menu-item:hover {
-  background-color: var(--popup-hover);
-  color: var(--popup-text-primary);
-}
-
-.menu-item:active {
-  transform: scale(0.98);
+  background-color: var(--nb-popup-hover);
 }
 
 .menu-item svg {
-  color: var(--popup-icon);
-  transition: color 0.15s ease, transform 0.15s ease;
+  color: var(--nb-popup-icon);
+  transition: color var(--nb-duration-fast) ease;
 }
 
 .menu-item:hover svg {
-  color: var(--accent);
+  color: var(--nb-popup-accent);
+}
+
+.menu-item .menu-hint {
+  margin-left: auto;
+  color: var(--nb-popup-text-muted);
+  font-size: var(--nb-text-xs);
+  font-weight: 400;
 }
 
 .menu-divider {
   height: 1px;
-  background-color: var(--popup-divider);
-  margin: 4px 8px;
+  background-color: var(--nb-popup-divider);
+  margin: var(--nb-space-2) var(--nb-space-4);
+  flex-shrink: 0;
+}
+
+/* Nested menu panel (Submenu item -> flyout). */
+.menu-item.has-submenu::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  opacity: 0.45;
+}
+
+.menu-submenu {
+  position: absolute;
+  left: calc(100% + var(--nb-space-2));
+  top: 0;
+  z-index: 1;
+  min-width: 190px;
+  padding: var(--nb-space-3);
+  display: none;
+  flex-direction: column;
+  gap: var(--nb-space-1);
+  background: var(--nb-popup-bg, #161720);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  border-radius: var(--nb-radius-lg);
+  box-shadow: none;
+  color: var(--nb-popup-text, #ffffff);
+}
+
+.menu-submenu-wrapper {
+  position: relative;
+}
+
+.menu-submenu-wrapper:hover > .menu-submenu,
+.menu-submenu-wrapper:focus-within > .menu-submenu {
+  display: flex;
 }
 
 .brand-logo {
@@ -1653,29 +1672,30 @@ body:not(.is-welcome-tab) .welcome-search-wrapper {
 .history-search-container {
   display: flex;
   align-items: center;
-  background-color: var(--popup-input-bg);
-  border: 1px solid var(--popup-input-border);
-  border-radius: 6px;
-  padding: 4px 8px;
+  height: var(--nb-control-sm);
+  background: transparent;
+  border: 1px solid var(--nb-popup-border);
+  border-radius: var(--nb-radius-sm);
+  padding: 0 var(--nb-space-4);
   flex-grow: 1;
 }
 
 .history-search-icon {
-  color: var(--popup-icon);
-  margin-right: 6px;
+  color: var(--nb-popup-icon);
+  margin-right: var(--nb-space-3);
 }
 
 #history-search-input {
   background: transparent;
   border: none;
   outline: none;
-  color: var(--popup-text-primary);
-  font-size: 11px;
+  color: var(--nb-popup-text);
+  font-size: var(--nb-text-sm);
   width: 100%;
 }
 
 #history-search-input::placeholder {
-  color: var(--popup-text-muted);
+  color: var(--nb-popup-text-muted);
 }
 
 .history-list {
@@ -2017,7 +2037,7 @@ body.dragging-bookmark .bookmarks-section {
 }
 
 #tab-context-menu .menu-item {
-  padding: 6px 10px;
+  padding: 0 var(--nb-space-5);
   justify-content: flex-start;
 }
 
@@ -2700,15 +2720,14 @@ body.dragging-bookmark .bookmarks-section {
   top: calc(100% + 6px);
   left: 0;
   min-width: 170px;
-  background: var(--bg-card);
-  backdrop-filter: blur(16px);
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  padding: 6px;
+  background: var(--nb-popup-bg, #161720);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  border-radius: var(--nb-radius-lg);
+  padding: var(--nb-space-3);
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+  gap: var(--nb-space-1);
+  box-shadow: none;
   z-index: 100001;
 }
 
@@ -2719,21 +2738,21 @@ body.dragging-bookmark .bookmarks-section {
 .toolbar-folder-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 6px;
+  gap: var(--nb-space-5);
+  height: var(--nb-control-sm);
+  padding: 0 var(--nb-space-5);
+  border-radius: var(--nb-radius-sm);
   background: transparent;
   border: none;
-  color: var(--text-primary);
+  color: var(--nb-popup-text);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--nb-text-base);
   width: 100%;
   text-align: left;
 }
 
 .toolbar-folder-item:hover {
-  background: var(--bg-hover);
-  color: var(--accent);
+  background: var(--nb-popup-hover);
 }
 
 /* Custom Link Buttons */
@@ -3475,27 +3494,26 @@ body.dragging-bookmark .bookmarks-section {
   z-index: 2000;
   width: 360px;
   max-width: calc(100vw - 24px);
-  background: linear-gradient(135deg, rgba(26, 27, 38, 0.92), rgba(18, 19, 26, 0.96));
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 14px;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  background: var(--nb-popup-bg, #161720);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  border-radius: var(--nb-radius-lg);
+  box-shadow: none;
+  color: var(--nb-popup-text, #ffffff);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: omnibarPopupFadeIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-  font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  animation: omnibarPopupFadeIn var(--nb-duration-fast) var(--nb-ease-out);
+  font-family: var(--nb-font-sans);
 }
 
 @keyframes omnibarPopupFadeIn {
   from {
     opacity: 0;
-    transform: translateY(-6px) scale(0.98);
+    transform: translateY(-2px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
@@ -3515,42 +3533,31 @@ body.dragging-bookmark .bookmarks-section {
 .omnibar-download-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  gap: var(--nb-space-5);
+  padding: 4px var(--nb-space-5);
+  border-radius: var(--nb-radius-sm);
   cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.12s ease;
+  transition: background-color var(--nb-duration-fast) ease;
   position: relative;
   user-select: none;
 }
 
 .omnibar-download-item:hover {
-  background-color: var(--popup-hover);
-  transform: translateX(1px);
+  background-color: var(--nb-popup-hover);
 }
 
-.omnibar-download-item:active {
-  transform: scale(0.99);
-}
-
-/* Napture Rounded Icon Badge */
+/* Small, flat destination badge. */
 .omnibar-download-icon-badge {
-  width: 34px;
-  height: 34px;
-  background: rgba(127, 140, 255, 0.15);
-  border: 1px solid rgba(127, 140, 255, 0.25);
-  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  background: transparent;
+  border: 1px solid var(--nb-popup-border);
+  border-radius: var(--nb-radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--accent);
-  transition: transform 0.15s ease, background 0.15s ease;
-}
-
-.omnibar-download-item:hover .omnibar-download-icon-badge {
-  transform: scale(1.05);
-  background: rgba(127, 140, 255, 0.22);
+  color: var(--nb-popup-icon);
 }
 
 .omnibar-download-info {
@@ -3562,97 +3569,99 @@ body.dragging-bookmark .bookmarks-section {
 }
 
 .omnibar-download-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: #f3f4f6;
+  font-size: var(--nb-text-base);
+  font-weight: var(--nb-weight-medium);
+  color: var(--nb-popup-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--nb-tracking-tight);
 }
 
 .omnibar-download-meta {
-  font-size: 11.5px;
-  color: #9ca3af;
+  font-size: var(--nb-text-xs);
+  color: var(--nb-popup-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .omnibar-download-meta.missing {
-  color: #9ca3af;
+  color: var(--nb-popup-text-muted);
 }
 
 .download-progress-bar {
-  background: rgba(255, 255, 255, 0.1);
-  height: 4px;
-  border-radius: 4px;
+  background: var(--nb-popup-divider);
+  height: 3px;
+  border-radius: 2px;
   overflow: hidden;
   margin-top: 4px;
 }
 
 .download-progress-fill {
-  background: linear-gradient(90deg, #7f8cff, #9d8cff);
+  background: var(--nb-popup-accent);
   height: 100%;
-  border-radius: 4px;
+  border-radius: var(--nb-radius-full);
   transition: width 0.2s ease;
 }
 
 .omnibar-download-action-btn {
-  width: 28px;
-  height: 28px;
+  width: var(--nb-control-sm);
+  height: var(--nb-control-sm);
   border: none;
   background: transparent;
-  color: #9ca3af;
-  border-radius: 6px;
+  color: var(--nb-popup-icon);
+  border-radius: var(--nb-radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: all 0.15s ease;
+  transition: background-color var(--nb-duration-fast) ease,
+    color var(--nb-duration-fast) ease;
   opacity: 0.8;
+}
+
+.omnibar-download-action-btn:hover {
+  background: var(--nb-popup-hover);
+  color: var(--nb-popup-text);
 }
 
 .omnibar-download-item:hover .omnibar-download-action-btn {
   opacity: 1;
 }
 
-.omnibar-download-action-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
-}
-
 /* Omnibar Popup Footer - Napture Menu Style */
 .omnibar-popup-footer {
   padding: 4px 6px;
-  border-top: 1px solid var(--popup-divider);
+  border-top: 1px solid var(--nb-popup-divider);
   display: flex;
   align-items: center;
-  background: rgba(0, 0, 0, 0.12);
+  background: transparent;
 }
 
 .omnibar-popup-footer-btn {
   width: 100%;
-  height: 30px;
+  height: var(--nb-control-sm);
   background: transparent;
   border: none;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
+  color: var(--nb-popup-text-muted);
+  font-size: var(--nb-text-base);
+  font-weight: var(--nb-weight-medium);
   font-family: inherit;
   cursor: pointer;
-  padding: 0 10px;
-  border-radius: 8px;
+  padding: 0 var(--nb-space-5);
+  border-radius: var(--nb-radius-sm);
   display: flex;
   align-items: center;
-  gap: 8px;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  gap: var(--nb-space-5);
+  transition: background-color var(--nb-duration-fast) ease,
+    color var(--nb-duration-fast) ease;
 }
 
 .omnibar-popup-footer-btn:hover {
-  background: var(--popup-hover);
-  color: #ffffff;
+  background: var(--nb-popup-hover);
+  color: var(--nb-popup-text);
 }
 
 /* Omnibar History Popup Header & Items */
@@ -3663,20 +3672,15 @@ body.dragging-bookmark .bookmarks-section {
 .omnibar-history-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  gap: var(--nb-space-5);
+  padding: 4px var(--nb-space-5);
+  border-radius: var(--nb-radius-sm);
   cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.12s ease;
+  transition: background-color var(--nb-duration-fast) ease;
 }
 
 .omnibar-history-item:hover {
-  background-color: var(--popup-hover);
-  transform: translateX(1px);
-}
-
-.omnibar-history-item:active {
-  transform: scale(0.99);
+  background-color: var(--nb-popup-hover);
 }
 
 .omnibar-history-favicon {
@@ -3687,9 +3691,9 @@ body.dragging-bookmark .bookmarks-section {
 }
 
 .omnibar-history-title {
-  font-size: 13px;
-  font-weight: 500;
-  color: #f3f4f6;
+  font-size: var(--nb-text-base);
+  font-weight: var(--nb-weight-medium);
+  color: var(--nb-popup-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3697,8 +3701,8 @@ body.dragging-bookmark .bookmarks-section {
 }
 
 .omnibar-history-time {
-  font-size: 11px;
-  color: #9ca3af;
+  font-size: var(--nb-text-xs);
+  color: var(--nb-popup-text-muted);
   flex-shrink: 0;
 }
 
@@ -3890,8 +3894,8 @@ body.sidebar-collapsed .sidebar-bottom-container::before {
 .container-picker-hint {
   margin-left: auto;
   padding-left: var(--nb-space-4);
-  color: var(--popup-text-muted);
-  font-size: 11px;
+  color: var(--nb-popup-text-muted);
+  font-size: var(--nb-text-xs);
   font-weight: 400;
 }
 

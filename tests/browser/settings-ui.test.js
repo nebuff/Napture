@@ -198,7 +198,8 @@ describe('Settings UI Languages and Options', () => {
 
     expect(html).toContain('data-target="containers"');
     expect(html).toContain('id="sec-containers"');
-    expect(html).toContain('id="containers-settings-summary"');
+    expect(html).not.toContain('containers-settings-summary');
+    expect(html).not.toContain('isolated cookies & storage');
     expect(html).toContain('id="btn-new-container"');
     expect(html).toContain('id="containers-settings-list"');
     expect(html).toContain('id="container-settings-form"');

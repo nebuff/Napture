@@ -1368,16 +1368,17 @@ function buildSettingsPage() {
     /* Context menu in settings */
     .customizer-context-menu {
       position: fixed;
-      background: var(--bg-card);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-      padding: 4px;
+      background: var(--nb-popup-bg);
+      border: 1px solid var(--nb-popup-border);
+      border-radius: var(--nb-radius-lg);
+      box-shadow: var(--nb-popup-shadow);
+      padding: var(--nb-space-3);
       z-index: 3000;
-      min-width: 150px;
+      min-width: 190px;
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: var(--nb-space-1);
+      animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
     }
 
     .customizer-context-menu.hidden {
@@ -1387,21 +1388,29 @@ function buildSettingsPage() {
     .customizer-context-item {
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 6px 10px;
-      border-radius: 6px;
+      gap: var(--nb-space-5);
+      height: var(--nb-control-sm);
+      padding: 0 var(--nb-space-5);
+      border-radius: var(--nb-radius-sm);
       border: none;
       background: transparent;
-      color: var(--text-primary);
-      font-size: 12px;
+      color: var(--nb-popup-text);
+      font-family: inherit;
+      font-size: var(--nb-text-base);
+      font-weight: var(--nb-weight-medium);
       cursor: pointer;
       text-align: left;
       width: 100%;
     }
 
     .customizer-context-item:hover {
-      background: var(--bg-hover);
-      color: var(--accent);
+      background: var(--nb-popup-hover);
+      color: var(--nb-popup-text);
+    }
+
+    .customizer-context-item.danger,
+    .customizer-context-item.danger:hover {
+      color: var(--nb-danger);
     }
 
     /* Software Update Clean Layout */
@@ -2117,7 +2126,6 @@ function buildSettingsPage() {
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('containers_manage_label')}</div>
-                <div class="row-desc" id="containers-settings-summary">${t('containers_manage_desc')}</div>
               </div>
               <button class="btn btn-primary" id="btn-new-container">${t('containers_new_btn')}</button>
             </div>
@@ -3765,8 +3773,7 @@ ${getReleaseNotesSource()}
 
       if (item.id !== 'address-container') {
         const removeBtn = document.createElement('button');
-        removeBtn.className = 'customizer-context-item';
-        removeBtn.style.color = '#f87171';
+        removeBtn.className = 'customizer-context-item danger';
         removeBtn.innerHTML = '<span>&times; Remove from Toolbar</span>';
         removeBtn.addEventListener('click', () => {
           hideCustomizerContextMenu();
@@ -3788,12 +3795,15 @@ ${getReleaseNotesSource()}
       customizerContextMenu.appendChild(resetBtn);
 
       const modalRect = modalToolbarCustomizer.getBoundingClientRect();
-      const x = Math.min(e.clientX, modalRect.right - 180);
-      const y = Math.min(e.clientY, modalRect.bottom - 160);
-
+      customizerContextMenu.classList.remove('hidden');
+      customizerContextMenu.style.left = '0px';
+      customizerContextMenu.style.top = '0px';
+      const menuWidth = customizerContextMenu.offsetWidth || 190;
+      const menuHeight = customizerContextMenu.offsetHeight || 160;
+      const x = Math.max(modalRect.left + 8, Math.min(e.clientX, modalRect.right - menuWidth - 8));
+      const y = Math.max(modalRect.top + 8, Math.min(e.clientY, modalRect.bottom - menuHeight - 8));
       customizerContextMenu.style.left = x + 'px';
       customizerContextMenu.style.top = y + 'px';
-      customizerContextMenu.classList.remove('hidden');
     }
 
     function clearSlotDropIndicators() {
@@ -4753,20 +4763,6 @@ ${getReleaseNotesSource()}
     let containerSettingsState = { containers: [], sites: {} };
     let containerFormState = null;
 
-    function containerSettingsSiteCount(containerId) {
-      return Object.keys(containerSettingsState.sites).filter(function (site) {
-        return containerSettingsState.sites[site] === containerId;
-      }).length;
-    }
-
-    function renderContainerSettingsSummary() {
-      const summary = document.getElementById('containers-settings-summary');
-      if (!summary) return;
-      const containers = containerSettingsState.containers;
-      const sites = Object.keys(containerSettingsState.sites).length;
-      summary.textContent = containers.length + ' container' + (containers.length === 1 ? '' : 's') + ' \u00b7 ' + sites + ' assigned site' + (sites === 1 ? '' : 's');
-    }
-
     function renderContainerSettingsList() {
       const list = document.getElementById('containers-settings-list');
       if (!list) return;
@@ -4776,13 +4772,11 @@ ${getReleaseNotesSource()}
         return;
       }
       containerSettingsState.containers.forEach(function (container) {
-        const count = containerSettingsSiteCount(container.id);
         const row = document.createElement('div');
         row.className = 'card-row container-settings-item';
         row.setAttribute('data-container-id', container.id);
         row.innerHTML = '<div class="row-info">' +
           '<div class="row-label"><span class="container-settings-dot" style="background:' + escapeHtml(container.color) + '"></span>' + escapeHtml(container.name) + '</div>' +
-          '<div class="row-desc">' + count + ' assigned site' + (count === 1 ? '' : 's') + ' \u00b7 isolated cookies & storage</div>' +
           '</div>' +
           '<div class="control-group">' +
           '<button type="button" class="btn" data-action="edit">' + escapeHtml(CONTAINER_LABELS.edit) + '</button>' +
@@ -4931,7 +4925,6 @@ ${getReleaseNotesSource()}
         containers: Array.isArray(state.containers) ? state.containers : [],
         sites: state.sites && typeof state.sites === 'object' ? state.sites : {}
       };
-      renderContainerSettingsSummary();
       renderContainerSettingsList();
       renderContainerSettingsSites();
       renderContainerSettingsSiteSelect();
@@ -5019,7 +5012,6 @@ ${getReleaseNotesSource()}
       if (assignButton) assignButton.addEventListener('click', assignContainerSite);
       if (siteInput) siteInput.addEventListener('keydown', function (event) { if (event.key === 'Enter') assignContainerSite(); });
 
-      renderContainerSettingsSummary();
       renderContainerSettingsList();
       renderContainerSettingsSites();
       renderContainerSettingsSiteSelect();

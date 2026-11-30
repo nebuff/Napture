@@ -62,11 +62,23 @@ document.addEventListener('click', (e) => {
  * the document which theme to resolve its tokens against.
  */
 window.updateContent = function(html, isLight) {
+  // Third argument carries the palette tokens derived from the page tone.
+  const palette = arguments[2];
   const container = document.getElementById('popup-container');
   if (!container) return;
   const theme = isLight ? 'light-theme' : 'dark-theme';
   document.body.className = theme;
   document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
+
+  const popupTokens = (window.NaptureSitePalette && window.NaptureSitePalette.POPUP_TOKENS) || [];
+  [document.documentElement, document.body].forEach((element) => {
+    if (!element) return;
+    popupTokens.forEach((name) => element.style.removeProperty(name));
+    if (palette) {
+      Object.keys(palette).forEach((name) => element.style.setProperty(name, palette[name]));
+    }
+  });
+
   container.innerHTML = html;
   reportHeight();
 };

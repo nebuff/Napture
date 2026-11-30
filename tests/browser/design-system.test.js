@@ -195,8 +195,9 @@ describe('Design system - component catalogue', () => {
       '.nb-list', '.nb-list-item', '.nb-list-item__icon',
       '.nb-list-item__title', '.nb-list-item__meta', '.nb-list-item__actions',
       '.nb-list-item.is-highlighted', '.nb-card--list',
-      '.nb-menu', '.nb-menu__item', '.nb-menu__icon', '.nb-menu__label',
-      '.nb-menu__meta', '.nb-menu__divider', '.nb-menu__group',
+      '.nb-menu', '.nb-menu--list', '.nb-menu__item', '.nb-menu__icon',
+      '.nb-menu__label', '.nb-menu__meta', '.nb-menu__divider',
+      '.nb-menu__group',
       '.nb-popover', '.nb-tooltip',
       '.nb-modal', '.nb-modal__dialog', '.nb-modal__title', '.nb-modal__desc',
       '.nb-modal__footer', '.nb-modal__close',
@@ -310,13 +311,15 @@ describe('Design system - adoption', () => {
     expect(main).toContain('data:text/html;charset=utf-8,');
   });
 
-  it('builds the suggestions overlay from nb-list components', () => {
+  it('builds the suggestions overlay from menu list components', () => {
     const main = fs.readFileSync(path.join(root, 'napture/main.js'), 'utf8');
-    expect(main).toContain('nb-card nb-card--glass nb-card--list');
+    expect(main).toContain('nb-menu nb-menu--list');
     expect(main).toContain('nb-list-item__icon');
     expect(main).toContain('nb-list-item__title');
     expect(main).toContain('is-highlighted');
+    expect(main).toContain('POPUP_TOKENS');
     expect(main).toContain('window.updateContent = function(html, isLight)');
+    expect(main).not.toContain('nb-card nb-card--glass nb-card--list');
     expect(main).not.toContain('sug-item');
     expect(main).not.toContain('suggestions-card');
   });

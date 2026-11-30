@@ -124,8 +124,7 @@ const TRANSLATIONS = {
 
     // Containers Section
     sec_containers: 'Containers',
-    containers_manage_label: 'Your Containers',
-    containers_manage_desc: 'Keep tabs for different parts of your life separate. Work, personal, shopping — each gets its own space.',
+    containers_manage_label: 'Containers',
     containers_new_btn: 'New Container',
     containers_sites_label: 'Sites That Open in Containers',
     containers_sites_desc: 'Choose a site and the container it should always open in.',
@@ -351,8 +350,7 @@ const TRANSLATIONS = {
 
     // Containers Section
     sec_containers: 'Containers',
-    containers_manage_label: 'Your Containers',
-    containers_manage_desc: 'Keep tabs for different parts of your life separate. Work, personal, shopping — each gets its own space, eh?',
+    containers_manage_label: 'Containers',
     containers_new_btn: 'New Container, eh?',
     containers_sites_label: 'Sites That Open in Containers',
     containers_sites_desc: 'Choose a site and the container it should always open in, eh?',
@@ -578,8 +576,7 @@ const TRANSLATIONS = {
 
     // Containers Section
     sec_containers: 'Containews',
-    containers_manage_label: 'Youw Containews',
-    containers_manage_desc: 'Keep tabs fow wowk, pewsonaw, and shoppin in theiw own space (owo).',
+    containers_manage_label: 'Containews',
     containers_new_btn: 'Nyew Containew',
     containers_sites_label: 'Sites That Open in Containews',
     containers_sites_desc: 'Pick a site and the containew it shouwd awways open in (owo).',

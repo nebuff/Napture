@@ -55,6 +55,36 @@ describe('container tabs in the renderer', () => {
     expect(document.getElementById('container-badge-label').textContent).toBe('Work');
   });
 
+  it('keeps new tabs in the current container when none is chosen', () => {
+    renderer.createTab('https://work.example/', true, null, false, false, 'work');
+    const newId = renderer.createTab('napture://welcome');
+
+    expect(window.tabs.find((tab) => tab.id === newId).containerId).toBe('work');
+    expect(window.naptureAPI.createTab).toHaveBeenLastCalledWith(
+      newId,
+      'napture://welcome',
+      { containerId: 'work' }
+    );
+  });
+
+  it('opens the tab in the container chosen from the picker', () => {
+    renderer.openContainerPicker({ mode: 'new', url: 'https://picked.example/' });
+    const picker = document.getElementById('container-picker');
+    const workItem = Array.from(picker.querySelectorAll('.menu-item'))
+      .find((item) => item.textContent.includes('Work'));
+    expect(workItem).toBeTruthy();
+
+    workItem.click();
+
+    expect(window.tabs).toHaveLength(1);
+    expect(window.tabs[0]).toMatchObject({ url: 'https://picked.example/', containerId: 'work' });
+    expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
+      window.tabs[0].id,
+      'https://picked.example/',
+      { containerId: 'work' }
+    );
+  });
+
   it('uses a site assignment when opening a URL without an explicit container', () => {
     renderer.applyContainerState({ containers: CONTAINERS, sites: { 'example.com': 'work' } });
 

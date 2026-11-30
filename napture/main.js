@@ -15,7 +15,8 @@ const {
   rankTabsForDiscard
 } = require('./memory-manager');
 const tabSleeper = require('./tab-sleeper');
-const { menuOuterHeight } = require('./styles/design-tokens');
+const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth } = require('./styles/design-tokens');
+const sitePalette = require('./site-palette');
 // The global design system, inlined into standalone overlay documents that are
 // loaded from a data URL or a temp path where relative stylesheets cannot resolve.
 let _designSystemCss = null;
@@ -234,9 +235,9 @@ function ensureOmnibarPopupOverlay(win, state) {
     .then(() => {
       state.isOmnibarPopupViewLoaded = true;
       if (state.pendingOmnibarPopup) {
-        const { type, rect, isLight } = state.pendingOmnibarPopup;
+        const { type, rect, isLight, paletteTokens } = state.pendingOmnibarPopup;
         state.pendingOmnibarPopup = null;
-        showOmnibarPopup(win, type, rect, isLight);
+        showOmnibarPopup(win, type, rect, isLight, paletteTokens);
       }
     })
     .catch((err) => {
@@ -246,7 +247,7 @@ function ensureOmnibarPopupOverlay(win, state) {
   return state.omnibarPopupView;
 }
 
-function showOmnibarPopup(win, type, rect, isLight) {
+function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null) {
   if (!win || win.isDestroyed()) return;
   const state = getWindowState(win);
   if (!state) return;
@@ -262,7 +263,7 @@ function showOmnibarPopup(win, type, rect, isLight) {
   if (!omnibarPopupView || !omnibarPopupView.webContents || omnibarPopupView.webContents.isDestroyed()) return;
 
   if (!state.isOmnibarPopupViewLoaded) {
-    state.pendingOmnibarPopup = { type, rect, isLight };
+    state.pendingOmnibarPopup = { type, rect, isLight, paletteTokens };
     return;
   }
 
@@ -441,7 +442,7 @@ function showOmnibarPopup(win, type, rect, isLight) {
   state.isOmnibarPopupVisible = true;
   state.activeOmnibarPopupType = type;
 
-  const argsArray = [htmlItems, isLight];
+  const argsArray = [htmlItems, isLight, paletteTokens];
 
   const updateScript = `(function() {
     const args = ${JSON.stringify(argsArray)};
@@ -515,66 +516,147 @@ function ensureContextMenuOverlay(win, state) {
       margin: 0;
       padding: 0;
     }
-    /* The overlay view is sized to the menu, so the menu fills it. */
-    .nb-menu {
+    #menuRoot {
       position: absolute;
       inset: 0;
-      width: 100%;
-      height: 100%;
+    }
+    /* The overlay is sized to the parent menu plus its nested panel. */
+    .nb-menu {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: ${MENU_GEOMETRY.width}px;
+      height: auto;
       transform-origin: top left;
       animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
+    }
+    .nb-menu--submenu {
+      left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
+      z-index: 1;
+    }
+    /* Near the right edge the parent stays under the pointer and the nested
+       panel opens to its left. */
+    body[data-submenu-side="left"] .nb-menu {
+      left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
+    }
+    body[data-submenu-side="left"] .nb-menu--submenu {
+      left: 0;
     }
     .nb-menu.is-hidden {
       display: none !important;
     }
-    .nb-menu.animate {
-      animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
-    }
   </style>
 </head>
 <body>
-  <div class="nb-menu" id="menuContainer" role="menu"></div>
+  <div id="menuRoot">
+    <div class="nb-menu" id="menuContainer" role="menu"></div>
+    <div class="nb-menu nb-menu--submenu is-hidden" id="submenuContainer" role="menu"></div>
+  </div>
   <script>
+    const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
+
     function triggerAction(index) {
       if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
         window.naptureAPI.contextMenuAction(index);
       }
     }
+    function submenuElement() {
+      return document.getElementById('submenuContainer');
+    }
+    function closeSubmenu() {
+      const submenu = submenuElement();
+      if (!submenu) return;
+      submenu.classList.add('is-hidden');
+      submenu.innerHTML = '';
+      document.querySelectorAll('.nb-menu__item[aria-expanded="true"]').forEach(function(el) {
+        el.setAttribute('aria-expanded', 'false');
+      });
+    }
+    function openSubmenu(index, item) {
+      const data = (window.__submenus || [])[index];
+      const submenu = submenuElement();
+      if (!data || !submenu) return;
+      submenu.innerHTML = data.html;
+      submenu.classList.remove('is-hidden');
+      const maxTop = Math.max(0, window.innerHeight - submenu.offsetHeight);
+      submenu.style.top = Math.max(0, Math.min(item.offsetTop, maxTop)) + 'px';
+      document.querySelectorAll('.nb-menu__item[aria-expanded="true"]').forEach(function(el) {
+        el.setAttribute('aria-expanded', 'false');
+      });
+      item.setAttribute('aria-expanded', 'true');
+    }
     window.hideContent = function() {
       const container = document.getElementById('menuContainer');
-      if (container) {
-        container.classList.add('is-hidden');
-        container.classList.remove('animate');
-      }
+      closeSubmenu();
+      if (container) container.classList.add('is-hidden');
     };
+    window.__submenus = [];
     window.pendingUpdate = null;
-    // The design system owns the menu skin; this only supplies content + theme.
-    window.updateContent = function(html, isLight) {
-       window.pendingUpdate = null;
-       const container = document.getElementById('menuContainer');
-       if (!container) return;
-       container.classList.add('is-hidden');
-       container.classList.remove('animate');
+    // The design system owns the skin; the palette carries the page tone.
+    window.updateContent = function(html, isLight, palette, submenus, submenuSide) {
+      window.pendingUpdate = null;
+      const container = document.getElementById('menuContainer');
+      if (!container) return;
 
-       document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
-       container.innerHTML = html;
+      document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
+      document.body.setAttribute('data-submenu-side', submenuSide === 'left' ? 'left' : 'right');
+      POPUP_TOKENS.forEach(function(name) {
+        document.documentElement.style.removeProperty(name);
+      });
+      if (palette) {
+        Object.keys(palette).forEach(function(name) {
+          document.documentElement.style.setProperty(name, palette[name]);
+        });
+      }
 
-       void container.offsetWidth;
-       container.classList.remove('is-hidden');
-       container.classList.add('animate');
+      window.__submenus = Array.isArray(submenus) ? submenus : [];
+      closeSubmenu();
+      container.innerHTML = html;
+      container.classList.remove('is-hidden');
     };
     if (window.pendingUpdate) {
       window.updateContent.apply(null, window.pendingUpdate);
     }
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') triggerAction(-1);
+
+    const menuContainer = document.getElementById('menuContainer');
+    if (menuContainer) {
+      menuContainer.addEventListener('pointerover', function(event) {
+        const item = event.target.closest('.nb-menu__item');
+        if (!item) return;
+        if (item.classList.contains('is-disabled')) {
+          closeSubmenu();
+          return;
+        }
+        if (item.dataset.submenu !== undefined) {
+          openSubmenu(Number(item.dataset.submenu), item);
+        } else {
+          closeSubmenu();
+        }
+      });
+      menuContainer.addEventListener('click', function(event) {
+        const item = event.target.closest('.nb-menu__item.has-submenu');
+        if (!item) return;
+        event.preventDefault();
+        if (item.getAttribute('aria-expanded') === 'true') {
+          closeSubmenu();
+        } else {
+          openSubmenu(Number(item.dataset.submenu), item);
+        }
+      });
+    }
+
+    document.addEventListener('keydown', function(e) {
+      if (e.key !== 'Escape') return;
+      const submenu = submenuElement();
+      if (submenu && !submenu.classList.contains('is-hidden')) closeSubmenu();
+      else triggerAction(-1);
     });
-    document.addEventListener('pointerdown', (e) => {
+    document.addEventListener('pointerdown', function(e) {
       if (!e.target.closest('.nb-menu__item')) {
         triggerAction(-1);
       }
     });
-    document.addEventListener('contextmenu', (e) => {
+    document.addEventListener('contextmenu', function(e) {
       e.preventDefault();
       if (!e.target.closest('.nb-menu__item')) {
         triggerAction(-1);
@@ -621,21 +703,23 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
     currentContextMenuTarget = webContentsTarget;
     contextMenuActions.clear();
 
-    let menuItemCount = 0;
-    let menuDividerCount = 0;
-    let htmlItems = '';
-    template.forEach((item, index) => {
-      if (!item) return;
-      if (item.type === 'separator') {
-        menuDividerCount++;
-        htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
-      } else {
-        menuItemCount++;
-        contextMenuActions.set(index, item);
-        let accelHtml = '';
-        if (item.accelerator) {
-          accelHtml = `<span class="nb-menu__meta">${escapeHtml(item.accelerator)}</span>`;
+    const submenus = [];
+    let nextActionIndex = 0;
+
+    const renderItems = (items) => {
+      let html = '';
+      let itemCount = 0;
+      let dividerCount = 0;
+
+      items.forEach((item) => {
+        if (!item) return;
+        if (item.type === 'separator') {
+          dividerCount++;
+          html += '<div class="nb-menu__divider" role="separator"></div>';
+          return;
         }
+
+        itemCount++;
         let label = item.label;
         if (!label && item.role) {
           if (item.role === 'selectAll') label = 'Select All';
@@ -643,27 +727,73 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
         }
         if (!label) label = 'Item';
         const isDisabled = item.enabled === false;
+        const children = Array.isArray(item.submenu) ? item.submenu.filter(Boolean) : [];
 
-        htmlItems += `
-          <button class="nb-menu__item${isDisabled ? ' is-disabled' : ''}" role="menuitem"${isDisabled ? ' aria-disabled="true"' : ''} onclick="if(!this.classList.contains('is-disabled')) { triggerAction(${index}); }">
+        if (children.length > 0) {
+          const submenuIndex = submenus.length;
+          const submenu = renderItems(children);
+          submenus.push({ html: submenu.html, height: submenu.height });
+          html += `
+            <button type="button" class="nb-menu__item has-submenu${isDisabled ? ' is-disabled' : ''}" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-submenu="${submenuIndex}"${isDisabled ? ' aria-disabled="true"' : ''}>
+              <span class="nb-menu__label">${escapeHtml(label)}</span>
+              <span class="nb-menu__chevron" aria-hidden="true"></span>
+            </button>
+          `;
+          return;
+        }
+
+        const actionIndex = nextActionIndex++;
+        contextMenuActions.set(actionIndex, item);
+        const accelHtml = item.accelerator
+          ? `<span class="nb-menu__meta">${escapeHtml(item.accelerator)}</span>`
+          : '';
+
+        html += `
+          <button type="button" class="nb-menu__item${isDisabled ? ' is-disabled' : ''}" role="menuitem"${isDisabled ? ' aria-disabled="true"' : ''} onclick="if(!this.classList.contains('is-disabled')) { triggerAction(${actionIndex}); }">
             <span class="nb-menu__label">${escapeHtml(label)}</span>
             ${accelHtml}
           </button>
         `;
-      }
-    });
+      });
 
-    const isLight = !nativeTheme.shouldUseDarkColors;
+      return {
+        html,
+        itemCount,
+        dividerCount,
+        height: menuOuterHeight(itemCount, dividerCount)
+      };
+    };
 
-    const menuWidth = 215;
-    const menuHeight = menuOuterHeight(menuItemCount, menuDividerCount);
+    const parentMenu = renderItems(template);
+    const hasSubmenus = submenus.length > 0;
+    const menuWidth = menuOuterWidth(hasSubmenus);
+    const menuHeight = Math.max(
+      parentMenu.height,
+      ...submenus.map((submenu) => submenu.height)
+    );
+
+    const themeColor = resolveStoredThemeColor(state.activeTabId);
+    const pagePalette = sitePalette.buildSitePalette(themeColor);
+    const isLight = pagePalette ? pagePalette.isLight : !nativeTheme.shouldUseDarkColors;
+    const paletteTokens = pagePalette ? pagePalette.tokens : null;
 
     const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
+    const parentWidth = MENU_GEOMETRY.width;
     let finalX = typeof x === 'number' ? Math.round(x) : 100;
     let finalY = typeof y === 'number' ? Math.round(y) : 100;
+    let submenuSide = 'right';
 
-    if (finalX + menuWidth > winContentBounds.width) {
-      finalX = Math.max(8, winContentBounds.width - menuWidth - 8);
+    // Keep the parent menu under the pointer. If a nested panel would run off
+    // the right edge, reserve its width on the left instead.
+    finalX = Math.max(8, Math.min(finalX, winContentBounds.width - parentWidth - 8));
+    if (hasSubmenus && finalX + menuWidth > winContentBounds.width - 8) {
+      const leftViewX = finalX - (parentWidth + MENU_GEOMETRY.submenuGap);
+      if (leftViewX >= 8) {
+        submenuSide = 'left';
+        finalX = leftViewX;
+      } else {
+        finalX = Math.max(8, winContentBounds.width - menuWidth - 8);
+      }
     }
     if (finalY + menuHeight > winContentBounds.height) {
       finalY = Math.max(8, winContentBounds.height - menuHeight - 8);
@@ -688,7 +818,13 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
       try { contextMenuView.webContents.invalidate(); } catch(e) {}
     }
 
-    const argsArray = [htmlItems, isLight];
+    const argsArray = [
+      parentMenu.html,
+      isLight,
+      paletteTokens,
+      submenus.map((submenu) => ({ html: submenu.html })),
+      submenuSide
+    ];
 
     const updateScript = `(function() {
       const args = ${JSON.stringify(argsArray)};
@@ -728,23 +864,30 @@ ipcMain.on('show-tab-context-menu', (event, items, coords) => {
     const win = getWindowFromWebContents(event.sender) || getMainWindow();
     if (!win || win.isDestroyed() || !Array.isArray(items)) return;
 
-    const template = items.map(item => {
+    const buildTemplate = (menuItems) => menuItems.map(item => {
       if (!item) return null;
       if (item.type === 'separator') return { type: 'separator' };
-      return {
+      const entry = {
         label: item.label,
-        enabled: item.enabled !== false,
-        click: () => {
-          try {
-            if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-              win.webContents.send('tab-context-menu-action', item.action, item.payload);
-            }
-          } catch (err) {
-            console.error('[ContextMenu] tab-context-menu-action click error:', err);
+        enabled: item.enabled !== false
+      };
+      if (Array.isArray(item.submenu) && item.submenu.length > 0) {
+        entry.submenu = buildTemplate(item.submenu);
+        return entry;
+      }
+      entry.click = () => {
+        try {
+          if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+            win.webContents.send('tab-context-menu-action', item.action, item.payload);
           }
+        } catch (err) {
+          console.error('[ContextMenu] tab-context-menu-action click error:', err);
         }
       };
+      return entry;
     }).filter(Boolean);
+
+    const template = buildTemplate(items);
 
     showCustomContextMenu(template, coords ? coords.x : null, coords ? coords.y : null, event.sender);
   } catch (err) {
@@ -826,6 +969,31 @@ const handleContextMenu = (e, params, targetWebContents) => {
     const template = [];
     const sourceContainerId = getContainerForWebContents(targetWebContents);
 
+    // Right-click targets can be opened into any container without leaving the
+    // menu: one parent row, the container list as a nested panel.
+    let containerChoices = [];
+    try { containerChoices = containerStore.getContainers(); } catch (err) {}
+    const openUrlInNewTab = (url, containerId) => {
+      try {
+        const mw = getWindowFromWebContents(targetWebContents) || getMainWindow();
+        if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
+          mw.webContents.send('open-url-in-new-tab', { url, containerId });
+        }
+      } catch (err) {
+        console.error('[ContextMenu] open-url-in-new-tab error:', err);
+      }
+    };
+    const containerMenuItems = (url) => {
+      const items = [{ label: 'No Container', click: () => openUrlInNewTab(url, 'none') }];
+      if (containerChoices.length > 0) {
+        items.push({ type: 'separator' });
+        containerChoices.forEach((container) => {
+          items.push({ label: container.name, click: () => openUrlInNewTab(url, container.id) });
+        });
+      }
+      return items;
+    };
+
     if (params && params.selectionText && params.selectionText.trim().length > 0) {
       if (params.isEditable) {
         template.push(
@@ -875,16 +1043,11 @@ const handleContextMenu = (e, params, targetWebContents) => {
       template.push(
         {
           label: 'Open link in new tab',
-          click: () => {
-            try {
-              const mw = getMainWindow();
-              if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
-                mw.webContents.send('open-url-in-new-tab', { url: params.linkURL, containerId: sourceContainerId });
-              }
-            } catch (err) {
-              console.error('[ContextMenu] Open link click error:', err);
-            }
-          }
+          click: () => openUrlInNewTab(params.linkURL, sourceContainerId)
+        },
+        {
+          label: 'Open link in container tab',
+          submenu: containerMenuItems(params.linkURL)
         },
         {
           label: 'Copy link address',
@@ -904,16 +1067,11 @@ const handleContextMenu = (e, params, targetWebContents) => {
       template.push(
         {
           label: 'Open image in new tab',
-          click: () => {
-            try {
-              const mw = getMainWindow();
-              if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
-                mw.webContents.send('open-url-in-new-tab', { url: params.srcURL, containerId: sourceContainerId });
-              }
-            } catch (err) {
-              console.error('[ContextMenu] Open image click error:', err);
-            }
-          }
+          click: () => openUrlInNewTab(params.srcURL, sourceContainerId)
+        },
+        {
+          label: 'Open image in container tab',
+          submenu: containerMenuItems(params.srcURL)
         },
         {
           label: 'Save image as...',
@@ -1452,16 +1610,29 @@ function initSuggestionsView(win, state) {
   </style>
 </head>
 <body>
-  <div id="card" class="nb-card nb-card--glass nb-card--list" role="listbox"></div>
+  <div id="card" class="nb-menu nb-menu--list" role="listbox"></div>
   <script>
+    const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
+
     function selectSug(sug) {
       if (window.naptureAPI && window.naptureAPI.selectSuggestion) {
         window.naptureAPI.selectSuggestion(sug);
       }
     }
-    // The design system owns the card and row skin; this supplies content + theme.
+    // The design system owns the menu and row skin; the palette carries the page tone.
     window.updateContent = function(html, isLight) {
+      const palette = arguments[2];
       document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
+      POPUP_TOKENS.forEach(function(name) {
+        document.documentElement.style.removeProperty(name);
+        document.body.style.removeProperty(name);
+      });
+      if (palette) {
+        Object.keys(palette).forEach(function(name) {
+          document.documentElement.style.setProperty(name, palette[name]);
+          document.body.style.setProperty(name, palette[name]);
+        });
+      }
       const card = document.getElementById('card');
       if (card) card.innerHTML = html;
     };
@@ -4388,7 +4559,7 @@ ipcMain.on('detach-tab', (event, { tabId, url, title, x, y, width, height }) => 
   }
 });
 
-ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight, selectedIndex = -1 }) => {
+ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight, selectedIndex = -1, palette = null }) => {
   const win = getWindowFromWebContents(event.sender);
   const state = getWindowState(win);
   if (!win || !state) return;
@@ -4405,7 +4576,7 @@ ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight,
   }
 
   const paddingOffset = 16;
-  const cardHeight = suggestions.length * 38 + 14;
+  const cardHeight = suggestions.length * 30 + 12;
   const height = cardHeight + (paddingOffset * 2);
   const x = Math.round(bounds.x - paddingOffset);
   const y = Math.round(bounds.y + 4 - paddingOffset);
@@ -4433,7 +4604,7 @@ ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight,
   }
   suggestionsView.setBounds({ x, y, width, height });
 
-  const script = `if (window.updateContent) { window.updateContent(${JSON.stringify(itemsHtml)}, ${isLight ? 'true' : 'false'}); }`;
+  const script = `if (window.updateContent) { window.updateContent(${JSON.stringify(itemsHtml)}, ${isLight ? 'true' : 'false'}, ${JSON.stringify(palette)}); }`;
   suggestionsView.webContents.executeJavaScript(script).catch(() => {});
 });
 
@@ -7347,8 +7518,10 @@ ipcMain.on('toggle-omnibar-popup', (event, { type, rect }) => {
     return;
   }
 
-  const isLight = !nativeTheme.shouldUseDarkColors;
-  showOmnibarPopup(win, type, rect, isLight);
+  const themeColor = resolveStoredThemeColor(state.activeTabId);
+  const pagePalette = sitePalette.buildSitePalette(themeColor);
+  const isLight = pagePalette ? pagePalette.isLight : !nativeTheme.shouldUseDarkColors;
+  showOmnibarPopup(win, type, rect, isLight, pagePalette ? pagePalette.tokens : null);
 });
 
 ipcMain.on('hide-omnibar-popup', (event) => {
@@ -7664,7 +7837,6 @@ app.whenReady().then(async () => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   }
 
-  setupProtocolHandlers();
   loadDownloadHistory();
 
   if (process.defaultApp) {
@@ -8080,6 +8252,11 @@ app.whenReady().then(async () => {
   }
 
   function configureSession(targetSession, isDefaultSession = false) {
+    // Custom protocols are per-session: the chrome renderer's default session
+    // and every container partition each need their own napture:// handler.
+    try { setupProtocolHandlers(targetSession); } catch (e) {
+      console.error('[Protocols] Failed to register session handlers:', e);
+    }
     try { targetSession.setUserAgent(cleanUserAgent); } catch (e) {}
     applyRequestHeaders(targetSession);
     targetSession.webRequest.onBeforeRequest(handleBeforeRequest);

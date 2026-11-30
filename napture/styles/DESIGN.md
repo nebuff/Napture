@@ -82,6 +82,23 @@ Never use these directly — they exist only to build semantic tokens.
 | `--nb-bg-selected` | `rgba(127,140,255,.18)` | Accent selection |
 | `--nb-bg-scrim` | `rgba(10,11,14,.85)` | Modal overlay |
 
+Popup surfaces get their own group because they are tinted from the page that
+is currently on screen (`napture/site-palette.js`):
+
+| Token | Use for |
+| --- | --- |
+| `--nb-popup-bg` | Menu, popover and tooltip fill |
+| `--nb-popup-border` | Popup outline |
+| `--nb-popup-hover` / `--nb-popup-active` | Row hover / expanded row |
+| `--nb-popup-divider` | Separator line |
+| `--nb-popup-text` / `--nb-popup-text-muted` | Label / metadata |
+| `--nb-popup-icon` / `--nb-popup-accent` | Leading icon / hover accent |
+| `--nb-popup-shadow` | Disabled: the flat menu skin has no drop shadow |
+
+The renderer writes the palette onto `<html>` and `<body>` so it also wins over
+the light-theme token block; a page with no tone leaves the neutral fallbacks
+above in place.
+
 ### 2.3 Text
 
 | Token | Use for |
@@ -139,9 +156,9 @@ Common pairings: control padding `4/6`, card padding `16/20`, section gap `24`.
 | `--nb-radius-xs` | 4px | Badges, keycaps, tiny icons |
 | `--nb-radius-sm` | 6px | Menu items, chips |
 | `--nb-radius-md` | 8px | Buttons, inputs, list rows |
-| `--nb-radius-lg` | 10px | Large buttons |
+| `--nb-radius-lg` | 10px | Menus, popovers, large buttons |
 | `--nb-radius-xl` | 12px | Cards, address bar, viewport |
-| `--nb-radius-2xl` | 14px | Menus, popovers |
+| `--nb-radius-2xl` | 14px | Panels |
 | `--nb-radius-3xl` | 16px | Modals, panels |
 | `--nb-radius-full` | 9999px | Pills, switches, avatars |
 
@@ -334,19 +351,33 @@ The browser's core floating surface (app menu, context menus, omnibar popups).
 ```
 
 Parts: `__icon` (16px, muted → accent on hover), `__label` (truncating, flex),
-`__meta` (right-aligned, 11px, muted), `__chevron` (submenu affordance),
-`__divider`, `__group` (uppercase section label), `__footer`.
-States: `:hover`, `.is-selected` (accent tint), `.is-disabled`.
+`__meta` (right-aligned, 11px, muted), `__chevron` (drawn submenu
+affordance), `__divider`, `__group` (uppercase section label), `__footer`.
+States: `:hover`, `.is-selected`, `[aria-expanded="true"]`, `.is-disabled`.
 
-Rules: menus are 14px radius, 6px padding, 2px gap, 28px rows, blurred glass
-with `--nb-shadow-popup`. A menu never scrolls internally on chrome; use a
-panel for long content.
+Rules: menus are flat, solid `--nb-popup-bg` surfaces: 10px radius, 6px
+padding, 2px gap, 28px rows, 1px border, no gradient, no backdrop blur and no
+drop shadow. Their tone comes from the page, so a menu always belongs to the
+site it opened over. A menu never scrolls internally on chrome; use a panel for
+long content. `.nb-menu--list`
+hosts `.nb-list-item` rows (address autocomplete, command lists) on the same
+surface; the rows pick up `--nb-popup-*` instead of the page-panel colours.
+
+Nested panels use the same component: `.nb-menu--submenu`, opened from an item
+with `.has-submenu`. The copy reads `Reopen in Container` → container list
+rather than a flat wall of destinations or a separate dialog. Overlay views
+reserve both columns with `menuOuterWidth(hasSubmenu)`; place the panel left of
+the parent near the right edge so the parent stays under the pointer.
 
 When a menu lives in its own overlay view, size that view with
 `menuOuterHeight(itemCount, dividerCount)` from `design-tokens.js` instead of
 hard-coding a pixel height: it mirrors these metrics (border, padding, row,
 divider, gap) and a test keeps it in sync with the tokens. Rounding a height
-down clips the last row, because `.nb-menu` is `overflow: hidden`.
+down clips the last row.
+
+Site tinting: call `buildSitePalette(pageTone)` from `napture/site-palette.js`
+and apply its tokens to the popup root. The main process passes the same token
+map into data-URL overlays; never re-derive colours in a second place.
 
 ### 4.8 Popover — `.nb-popover`
 
@@ -521,7 +552,7 @@ Utilities never carry colour/identity — they adjust layout or emphasis only.
 | History page | System inlined; `data-nb-surface="page"`. |
 | Updater window | Linked; tokens only. |
 | Context menu + omnibar overlays (`main.js`, `omnibar-popup.*`) | Built from `.nb-menu` / `.nb-menu__item`; the design system is inlined into the data-URL context menu. |
-| Address-bar suggestions overlay | `.nb-card--list` + `.nb-list-item` (`.is-highlighted` for keyboard selection); system inlined into its data-URL document. |
+| Address-bar suggestions overlay | `.nb-menu.nb-menu--list` + `.nb-list-item` (`.is-highlighted` for keyboard selection); site palette passed into the data-URL document. |
 | `src/constants/theme.js`, `src/components/ui-builder.js`, `src/components/shared-ui.js` | Thin adapters over the system. |
 
 Every browser UI surface now renders from the design system. New UI should extend

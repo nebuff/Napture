@@ -8,7 +8,13 @@ jest.mock('electron', () => ({
   }
 }));
 
-const { getRouteFromUrl, handleCustomProtocolRequest } = require('../../napture/protocol-handler');
+const fs = require('fs');
+const path = require('path');
+const {
+  getRouteFromUrl,
+  handleCustomProtocolRequest,
+  setupProtocolHandlers
+} = require('../../napture/protocol-handler');
 
 describe('Custom Protocol Handlers & Route Resolution', () => {
   describe('getRouteFromUrl', () => {
@@ -46,6 +52,32 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
 
     it('falls back to welcome for unrecognized routes', () => {
       expect(getRouteFromUrl('napture://unknown-route')).toBe('welcome');
+    });
+  });
+
+  describe('Session protocol registration', () => {
+    it('registers napture:// on a container partition, not only the default session', () => {
+      const targetSession = { protocol: { handle: jest.fn() } };
+      setupProtocolHandlers(targetSession);
+      expect(targetSession.protocol.handle).toHaveBeenCalledWith(
+        'napture',
+        handleCustomProtocolRequest
+      );
+    });
+
+    it('reuses the default-session protocol object when no session is passed', () => {
+      setupProtocolHandlers();
+      const { protocol } = require('electron');
+      expect(protocol.handle).toHaveBeenCalledWith('napture', handleCustomProtocolRequest);
+    });
+
+    it('registers handlers when each browser session is configured', () => {
+      const main = fs.readFileSync(
+        path.join(__dirname, '../../napture/main.js'),
+        'utf8'
+      );
+      expect(main).toContain('setupProtocolHandlers(targetSession)');
+      expect(main).toContain('configureContainerSession = (targetSession) => configureSession(targetSession, false)');
     });
   });
 

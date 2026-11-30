@@ -454,44 +454,63 @@ function buildDownloadsPage() {
       position: absolute;
       right: 0;
       top: calc(100% + 4px);
-      background-color: #1f202c;
-      border: 1px solid var(--border-color);
-      border-radius: 10px;
-      padding: 6px;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05);
+      background: var(--nb-popup-bg);
+      border: 1px solid var(--nb-popup-border);
+      border-radius: var(--nb-radius-lg);
+      padding: var(--nb-space-3);
+      box-shadow: var(--nb-popup-shadow);
       z-index: 1000;
       display: none;
-      min-width: 170px;
+      min-width: 190px;
+      flex-direction: column;
+      gap: var(--nb-space-1);
     }
 
     .popover-menu.active {
       display: flex;
-      flex-direction: column;
+      animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
     }
 
     .popover-item {
       background: transparent;
       border: none;
-      color: var(--text-primary);
+      color: var(--nb-popup-text);
       font-family: inherit;
-      font-size: 12px;
-      padding: 8px 12px;
-      border-radius: 6px;
+      font-size: var(--nb-text-base);
+      font-weight: var(--nb-weight-medium);
+      height: var(--nb-control-sm);
+      padding: 0 var(--nb-space-5);
+      border-radius: var(--nb-radius-sm);
       text-align: left;
       cursor: pointer;
       display: flex;
       align-items: center;
-      gap: 8px;
-      transition: background-color 0.15s ease, color 0.15s ease;
+      gap: var(--nb-space-5);
+      transition: background-color var(--nb-duration-fast) ease,
+        color var(--nb-duration-fast) ease;
+    }
+
+    .popover-item svg {
+      color: var(--nb-popup-icon);
+      flex-shrink: 0;
     }
 
     .popover-item:hover {
-      background-color: var(--bg-hover);
-      color: var(--accent);
+      background-color: var(--nb-popup-hover);
+      color: var(--nb-popup-text);
+    }
+
+    .popover-item:hover svg {
+      color: var(--nb-popup-accent);
+    }
+
+    .popover-item.danger {
+      color: var(--nb-danger);
     }
 
     .popover-item.danger:hover {
-      color: var(--danger);
+      background-color: var(--nb-popup-hover);
+      color: var(--nb-danger);
     }
 
     /* Standard Flat Buttons */
