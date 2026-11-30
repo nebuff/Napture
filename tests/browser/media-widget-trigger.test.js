@@ -1,0 +1,139 @@
+/**
+ * @jest-environment jsdom
+ */
+// Regression tests for issue #14: the multimedia widget popped up on pages with
+// media the user never asked to play (animated-GIF clips in chats, autoplay
+// video ads). main.js decides whether a page has a media session by running the
+// detection script below in the page; these tests run that exact script against
+// realistic media elements.
+
+const fs = require('fs');
+const path = require('path');
+
+const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8');
+
+function extractMediaDetectionScript(source) {
+  const fnStart = source.indexOf('async function updateCachedMediaInfo');
+  expect(fnStart).toBeGreaterThan(-1);
+  const marker = 'wc.executeJavaScript(`';
+  const execStart = source.indexOf(marker, fnStart);
+  expect(execStart).toBeGreaterThan(-1);
+  const codeStart = execStart + marker.length;
+  const codeEnd = source.indexOf('`);', codeStart);
+  expect(codeEnd).toBeGreaterThan(codeStart);
+  return source.slice(codeStart, codeEnd);
+}
+
+const detectionScript = extractMediaDetectionScript(mainSource);
+
+function detectMediaInfo() {
+  // The extracted script is an IIFE, so evaluate it and return its result.
+  return new Function(`return (${detectionScript});`)();
+}
+
+function makeMedia(tagName, props = {}) {
+  const el = document.createElement(tagName);
+  Object.defineProperty(el, 'paused', { value: props.paused !== false, configurable: true });
+  Object.defineProperty(el, 'currentTime', { value: props.currentTime === undefined ? 30 : props.currentTime, configurable: true });
+  Object.defineProperty(el, 'ended', { value: !!props.ended, configurable: true });
+  // Chromium exposes decoded audio bytes; 0 means the clip has no audio track.
+  Object.defineProperty(el, 'webkitAudioDecodedByteCount', {
+    value: props.audioBytes === undefined ? 4096 : props.audioBytes,
+    configurable: true
+  });
+  el.muted = !!props.muted;
+  el.volume = props.volume === undefined ? 1 : props.volume;
+  el.loop = !!props.loop;
+  el.controls = !!props.controls;
+  if (props.className) el.className = props.className;
+  document.body.appendChild(el);
+  return el;
+}
+
+const video = (props) => makeMedia('video', props);
+
+describe('multimedia widget media detection (issue #14)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    document.head.innerHTML = '';
+  });
+
+  test('ignores muted autoplay video ads', () => {
+    video({ muted: true, paused: false, currentTime: 12 });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('ignores silent GIF-style chat clips (muted, looping, no audio track)', () => {
+    video({ muted: true, paused: false, loop: true, audioBytes: 0 });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('ignores muted silent clips even when paused mid-way', () => {
+    video({ muted: true, paused: true, currentTime: 7, audioBytes: 0 });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('reports media the user is actually hearing', () => {
+    video({ muted: false, paused: false, currentTime: 42 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+    expect(info.muted).toBe(false);
+  });
+
+  test('keeps the widget for a main player the user muted from its controls', () => {
+    video({ muted: true, paused: false, currentTime: 90, className: 'html5-main-video' });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+    expect(info.muted).toBe(true);
+  });
+
+  test('keeps paused media the user already watched', () => {
+    video({ muted: false, paused: true, currentTime: 180 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(false);
+    expect(info.hasVideo).toBe(false);
+  });
+
+  test('skips a muted ad when real playback is on the same page', () => {
+    video({ muted: true, paused: false, currentTime: 5 });
+    video({ muted: false, paused: false, currentTime: 60, className: 'html5-main-video' });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+    expect(info.muted).toBe(false);
+  });
+});
+
+describe('multimedia widget session gating in main.js', () => {
+  test('only starts a media session when the tab is actually audible', () => {
+    expect(mainSource).toMatch(/webContents\.on\('audio-state-changed'[\s\S]*?if \(!event \|\| !event\.audible[\s\S]*?mediaSessionTabIds\.add\(tabId\)/);
+    expect(mainSource).toMatch(/webContents\.on\('media-started-playing'[\s\S]*?isAudibleNow\(\)[\s\S]*?if \(!audible && !mediaSessionTabIds\.has\(tabId\)\) return;/);
+  });
+
+  test('does not report paused/stopped decoration as a media session', () => {
+    expect(mainSource).toMatch(/webContents\.on\('media-paused'[\s\S]{0,400}if \(!mediaSessionTabIds\.has\(tabId\)\) return;/);
+  });
+
+  test('never probes a tab that has no media session just because it is active', () => {
+    expect(mainSource).toMatch(/4\. Fall back to this window's active tab[\s\S]*?if \(state\.activeTabId && mediaSessionTabIds\.has\(state\.activeTabId\)\)/);
+  });
+
+  test('drops a tab media session when the tab navigates, closes, or is destroyed', () => {
+    const removals = mainSource.match(/mediaSessionTabIds\.delete\(tabId\)/g) || [];
+    expect(removals.length).toBeGreaterThanOrEqual(4);
+  });
+});
