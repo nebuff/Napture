@@ -4204,14 +4204,8 @@ function getAboutHtml() {
       font-size: 22px;
       font-weight: 700;
       color: #ECECEC;
-      margin-bottom: 4px;
+      margin-bottom: 20px;
       letter-spacing: -0.01em;
-    }
-    .author {
-      font-size: 13px;
-      color: #7f8cff;
-      font-weight: 500;
-      margin-bottom: 16px;
     }
     .version-badge {
       display: inline-block;
@@ -4267,7 +4261,6 @@ function getAboutHtml() {
     <img src="logo.png" alt="Napture Logo">
   </div>
   <h1>Napture Browser</h1>
-  <div class="author">By nebuff</div>
   <div class="version-badge">v1.0.0 (Developer Build)</div>
 
   <div class="desc-card">
@@ -5066,160 +5059,169 @@ function getImporterHtml(logoBase64, browserName) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Importing from ${titleName}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     /* Tokens and components: napture/styles/design-system.css */
     ${getDesignSystemCss()}
-    /* This window is a small solid frame, not a translucent chrome layer. */
+    /* The window is transparent so the rounded card is the only visible surface. */
     :root {
       --nb-bg-app: #0F0F14;
-      --nb-bg-card: rgba(18, 19, 26, 0.85);
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
     body {
-      background-color: var(--bg-app);
-      color: var(--text-primary);
-      font-family: var(--font-main);
-      height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
+      padding: 10px;
+      background: transparent;
+      color: var(--nb-text-primary);
+      font-family: var(--nb-font-sans);
       user-select: none;
       overflow: hidden;
       -webkit-font-smoothing: antialiased;
-      border: 1px solid var(--border-color);
-      border-radius: 12px;
       -webkit-app-region: drag;
     }
-    .importer-card {
-      width: 88%;
-      max-width: 400px;
+    .importer-shell {
+      position: relative;
+      height: 100%;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      text-align: center;
-      background: var(--bg-card);
-      border: 1px solid var(--border-color);
-      border-radius: 16px;
-      padding: 28px 24px;
-      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.4);
-      backdrop-filter: blur(12px);
-      -webkit-app-region: no-drag;
+      overflow: hidden;
+      background:
+        radial-gradient(130% 110% at 0% -30%, var(--nb-accent-soft) 0%, rgba(127, 140, 255, 0) 60%),
+        linear-gradient(180deg, var(--nb-bg-panel-solid) 0%, var(--nb-bg-app) 100%);
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-3xl);
+      box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.06);
     }
-    .brand-group {
+    .importer-header {
       display: flex;
       align-items: center;
-      gap: 10px;
-      margin-bottom: 20px;
+      gap: var(--nb-space-5);
+      padding: 18px var(--nb-space-8) 16px;
+      border-bottom: 1px solid var(--nb-border-subtle);
     }
     .brand-logo {
-      width: 44px;
-      height: 44px;
+      width: 30px;
+      height: 30px;
+      flex: none;
       object-fit: contain;
-      filter: drop-shadow(0 4px 12px var(--nb-accent-glow));
-      animation: pulse 2.4s infinite ease-in-out;
-    }
-    .brand-text {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
+      filter: drop-shadow(0 3px 8px var(--nb-accent-glow));
     }
     .brand-title {
-      font-size: 20px;
-      font-weight: 700;
-      color: var(--text-primary);
-      letter-spacing: -0.3px;
+      font-family: var(--nb-font-display);
+      font-size: var(--nb-text-md);
+      font-weight: 600;
       line-height: 1.2;
+      letter-spacing: -0.01em;
+      color: var(--nb-text-primary);
     }
-    .brand-author {
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--text-muted);
-      letter-spacing: 0.2px;
+    .importer-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 16px var(--nb-space-8);
     }
     .status-title {
-      font-size: 15px;
+      font-family: var(--nb-font-display);
+      font-size: var(--nb-text-lg);
       font-weight: 600;
-      color: var(--text-primary);
-      margin-bottom: 6px;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+      color: var(--nb-text-primary);
     }
     .status-subtitle {
-      font-size: 12px;
-      color: var(--text-secondary);
-      margin-bottom: 20px;
-      min-height: 18px;
+      margin-top: var(--nb-space-2);
+      min-height: 30px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--nb-text-secondary);
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
     }
     .progress-track {
-      width: 100%;
-      height: 8px;
-      background: #171822;
-      border: 1px solid var(--border-color);
-      border-radius: 4px;
-      overflow: hidden;
-      margin-bottom: 14px;
       position: relative;
+      height: 6px;
+      margin-top: 14px;
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-bg-input);
+      box-shadow: inset 0 0 0 1px var(--nb-border-subtle);
+      overflow: hidden;
     }
     .progress-fill {
       height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, #6c7af7 0%, #7f8cff 50%, #9ca8ff 100%);
-      box-shadow: 0 0 12px var(--nb-accent-glow);
-      border-radius: 4px;
-      transition: width 0.2s cubic-bezier(0.1, 0.8, 0.1, 1);
+      width: 0;
+      border-radius: inherit;
+      background: linear-gradient(
+        90deg,
+        var(--nb-accent-hover) 0%,
+        var(--nb-accent) 55%,
+        var(--nb-indigo-300) 100%
+      );
+      box-shadow: 0 0 10px var(--nb-accent-glow);
+      transition: width 200ms cubic-bezier(0.2, 0, 0, 1);
     }
     .progress-fill.indeterminate {
-      width: 40% !important;
       position: absolute;
-      animation: indeterminate 1.4s infinite ease-in-out;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 38% !important;
+      animation: sweep 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
     }
     .metrics-row {
       display: flex;
       justify-content: space-between;
-      width: 100%;
-      font-size: 11px;
-      color: var(--text-secondary);
-      font-weight: 500;
+      gap: var(--nb-space-7);
+      margin-top: var(--nb-space-5);
+      min-height: 13px;
+      font-size: var(--nb-text-2xs);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+      color: var(--nb-text-muted);
     }
-    @keyframes pulse {
-      0%, 100% {
-        transform: scale(1);
-        filter: drop-shadow(0 4px 12px var(--nb-accent-glow));
-      }
-      50% {
-        transform: scale(1.05);
-        filter: drop-shadow(0 6px 20px rgba(127, 140, 255, 0.55));
-      }
+    .metrics-row span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
-    @keyframes indeterminate {
-      0% { left: -40%; }
-      100% { left: 100%; }
+    @keyframes sweep {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(330%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .progress-fill { transition: none; }
+      .progress-fill.indeterminate {
+        animation: none;
+        left: 0;
+        width: 60% !important;
+        opacity: 0.7;
+      }
     }
   </style>
 </head>
 <body>
-  <div class="importer-card">
-    <div class="brand-group">
+  <div class="importer-shell">
+    <header class="importer-header">
       ${logoBase64 ? `<img src="data:image/png;base64,${logoBase64}" class="brand-logo" alt="Napture Logo" onerror="this.style.display='none'">` : ''}
-      <div class="brand-text">
-        <span class="brand-title">Napture</span>
-        <span class="brand-author">| By nebuff</span>
-      </div>
-    </div>
-    
-    <div class="status-title" id="status-title">Importing from ${titleName}</div>
-    <div class="status-subtitle" id="status-subtitle">Processing browser data...</div>
-    
-    <div class="progress-track">
-      <div class="progress-fill indeterminate" id="progress-bar"></div>
-    </div>
+      <span class="brand-title">Napture</span>
+    </header>
 
-    <div class="metrics-row">
-      <span id="speed-val">Reading profiles...</span>
-      <span id="time-val">Please wait...</span>
-    </div>
+    <main class="importer-body">
+      <div class="status-title" id="status-title">Importing from ${titleName}</div>
+      <div class="status-subtitle" id="status-subtitle">Processing browser data...</div>
+
+      <div class="progress-track">
+        <div class="progress-fill indeterminate" id="progress-bar"></div>
+      </div>
+
+      <div class="metrics-row">
+        <span id="speed-val">Reading profiles...</span>
+        <span id="time-val">Please wait...</span>
+      </div>
+    </main>
   </div>
 
   <script>
@@ -5262,13 +5264,14 @@ function createImporterWindow(browserName) {
 
   importerWindow = new BrowserWindow({
     width: 460,
-    height: 320,
+    height: 296,
     show: false,
     frame: false,
-    transparent: false,
+    // The card paints its own rounded surface, like the updater window.
+    transparent: true,
     resizable: false,
     alwaysOnTop: true,
-    backgroundColor: '#0F0F14',
+    backgroundColor: '#00000000',
     icon: path.join(__dirname, 'logo.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

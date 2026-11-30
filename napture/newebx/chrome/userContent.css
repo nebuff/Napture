@@ -267,14 +267,6 @@ body.has-light-theme #header-bar.is-welcome-tab .napture-dropdown-menu {
   letter-spacing: 0.5px;
 }
 
-.brand-author {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--accent);
-  letter-spacing: 0.3px;
-  opacity: 0.9;
-}
-
 /* Collapsed state: text slides out & logo scales into view */
 .brand-badge.collapsed .brand-text-group {
   max-width: 0px;
@@ -288,7 +280,7 @@ body.has-light-theme #header-bar.is-welcome-tab .napture-dropdown-menu {
   transform: scale(1) rotate(0deg);
 }
 
-/* Expand brand logo to show "By nebuff" text when hovered */
+/* Expand brand logo to show the Napture wordmark when hovered */
 .brand-badge.collapsed:hover .brand-text-group,
 .brand-menu-btn:hover .brand-badge.collapsed .brand-text-group {
   max-width: 260px;

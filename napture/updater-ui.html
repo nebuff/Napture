@@ -56,13 +56,6 @@
       filter: drop-shadow(0 3px 8px var(--nb-accent-glow));
     }
 
-    .brand-text {
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-      min-width: 0;
-    }
-
     .brand-title {
       font-family: var(--nb-font-display);
       font-size: var(--nb-text-md);
@@ -70,13 +63,6 @@
       line-height: 1.2;
       letter-spacing: -0.01em;
       color: var(--nb-text-primary);
-    }
-
-    .brand-author {
-      font-size: var(--nb-text-2xs);
-      font-weight: 500;
-      color: var(--nb-text-muted);
-      letter-spacing: 0.02em;
     }
 
     .version-chip {
@@ -172,25 +158,18 @@
       white-space: nowrap;
     }
 
-    .updater-footer {
+    .actions-row {
       display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px var(--nb-space-8) 12px;
-      border-top: 1px solid var(--nb-border-subtle);
-      font-size: var(--nb-text-2xs);
-      line-height: 1.4;
-      color: var(--nb-text-muted);
+      justify-content: flex-end;
+      margin-top: var(--nb-space-4);
     }
 
-    .footer-text {
-      flex: 1;
-      min-width: 0;
+    .actions-row:has(.cancel-btn[hidden]) {
+      display: none;
     }
 
     .cancel-btn {
       flex: none;
-      margin-left: auto;
       appearance: none;
       -webkit-appearance: none;
       padding: 4px 10px;
@@ -218,21 +197,7 @@
     .cancel-btn:disabled { opacity: 0.55; cursor: default; }
     .cancel-btn[hidden] { display: none; }
 
-    .status-dot {
-      width: 5px;
-      height: 5px;
-      flex: none;
-      border-radius: 50%;
-      background: var(--nb-success);
-      box-shadow: 0 0 6px rgba(40, 167, 69, 0.55);
-    }
-
     .updater-shell.is-error .progress-fill {
-      background: var(--nb-danger);
-      box-shadow: none;
-    }
-
-    .updater-shell.is-error .status-dot {
       background: var(--nb-danger);
       box-shadow: none;
     }
@@ -257,10 +222,7 @@
   <div class="updater-shell" id="updater-shell">
     <header class="updater-header">
       {{LOGO_PLACEHOLDER}}
-      <div class="brand-text">
-        <span class="brand-title">Napture</span>
-        <span class="brand-author">By nebuff</span>
-      </div>
+      <span class="brand-title">Napture</span>
       {{VERSION_PLACEHOLDER}}
     </header>
 
@@ -276,13 +238,11 @@
         <span id="speed-val">Starting...</span>
         <span id="time-val"></span>
       </div>
-    </main>
 
-    <footer class="updater-footer">
-      <span class="status-dot" id="status-dot"></span>
-      <span class="footer-text" id="footnote">Bookmarks, history and settings stay untouched.</span>
-      <button type="button" class="cancel-btn" id="cancel-btn">Cancel</button>
-    </footer>
+      <div class="actions-row">
+        <button type="button" class="cancel-btn" id="cancel-btn">Cancel</button>
+      </div>
+    </main>
   </div>
 
   <script>
@@ -292,7 +252,6 @@
     const statusSubtitle = document.getElementById('status-subtitle');
     const speedVal = document.getElementById('speed-val');
     const timeVal = document.getElementById('time-val');
-    const footnote = document.getElementById('footnote');
     const cancelBtn = document.getElementById('cancel-btn');
 
     function formatSpeed(speedBps) {
@@ -345,7 +304,6 @@
         speedVal.textContent = formatSpeed(data.speedBps) + ' \u00b7 ' + Math.round(percent) + '%';
         timeVal.textContent = formatTime(data.remainingSeconds);
       }
-      footnote.textContent = 'Bookmarks, history and settings stay untouched.';
     }
 
     function showInstalling(status) {
@@ -358,7 +316,6 @@
       progressBar.style.width = '';
       speedVal.textContent = 'Finishing up';
       timeVal.textContent = 'Please wait...';
-      footnote.textContent = 'Napture reopens with the tabs you had open.';
     }
 
     function showError(message) {
@@ -370,7 +327,6 @@
       progressBar.style.width = '100%';
       speedVal.textContent = 'Update stopped';
       timeVal.textContent = 'Closing shortly...';
-      footnote.textContent = 'You can close this window and try again.';
     }
 
     function showCancelled() {
@@ -385,7 +341,6 @@
       progressBar.style.width = '0%';
       speedVal.textContent = '';
       timeVal.textContent = 'Closing...';
-      footnote.textContent = 'Bookmarks, history and settings stay untouched.';
     }
 
     if (cancelBtn) {

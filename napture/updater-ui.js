@@ -38,9 +38,7 @@ const FALLBACK_HTML = `<!DOCTYPE html>
       border-bottom: 1px solid var(--nb-border-subtle);
     }
     .brand-logo { width: 30px; height: 30px; object-fit: contain; }
-    .brand-text { display: flex; flex-direction: column; gap: 1px; }
     .brand-title { font-size: 14px; font-weight: 600; line-height: 1.2; }
-    .brand-author { font-size: 10px; font-weight: 500; color: var(--nb-text-muted); }
     .version-chip {
       margin-left: auto;
       padding: 3px 8px;
@@ -89,16 +87,12 @@ const FALLBACK_HTML = `<!DOCTYPE html>
       font-size: 10px;
       color: var(--nb-text-muted);
     }
-    .updater-footer {
+    .actions-row {
       display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 20px 12px;
-      border-top: 1px solid var(--nb-border-subtle);
-      font-size: 10px;
-      color: var(--nb-text-muted);
+      justify-content: flex-end;
+      margin-top: 10px;
     }
-    .footer-text { flex: 1; min-width: 0; }
+    .actions-row:has(.cancel-btn[hidden]) { display: none; }
     .cancel-btn {
       flex: none;
       appearance: none;
@@ -116,17 +110,13 @@ const FALLBACK_HTML = `<!DOCTYPE html>
     }
     .cancel-btn:hover:not(:disabled) { background: var(--nb-bg-hover); color: var(--nb-text-primary); }
     .cancel-btn:disabled { opacity: 0.55; cursor: default; }
-    .status-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--nb-success); flex: none; }
   </style>
 </head>
 <body>
   <div class="updater-shell" id="updater-shell">
     <header class="updater-header">
       {{LOGO_PLACEHOLDER}}
-      <div class="brand-text">
-        <span class="brand-title">Napture</span>
-        <span class="brand-author">By nebuff</span>
-      </div>
+      <span class="brand-title">Napture</span>
       {{VERSION_PLACEHOLDER}}
     </header>
     <main class="updater-body">
@@ -134,12 +124,8 @@ const FALLBACK_HTML = `<!DOCTYPE html>
       <div class="status-subtitle" id="status-subtitle">Getting the update package ready...</div>
       <div class="progress-track"><div class="progress-fill" id="progress-bar"></div></div>
       <div class="metrics-row"><span id="speed-val">Starting...</span><span id="time-val"></span></div>
+      <div class="actions-row"><button type="button" class="cancel-btn" id="cancel-btn">Cancel</button></div>
     </main>
-    <footer class="updater-footer">
-      <span class="status-dot"></span>
-      <span class="footer-text" id="footnote">Bookmarks, history and settings stay untouched.</span>
-      <button type="button" class="cancel-btn" id="cancel-btn">Cancel</button>
-    </footer>
   </div>
   <script>
     const shell = document.getElementById('updater-shell');
@@ -148,7 +134,6 @@ const FALLBACK_HTML = `<!DOCTYPE html>
     const ss = document.getElementById('status-subtitle');
     const speed = document.getElementById('speed-val');
     const time = document.getElementById('time-val');
-    const footnote = document.getElementById('footnote');
     const cancelBtn = document.getElementById('cancel-btn');
     function fmtSpeed(bps) {
       const v = Number(bps) || 0;
@@ -176,19 +161,18 @@ const FALLBACK_HTML = `<!DOCTYPE html>
         if (data.isExtracting) {
           const text = data.status || 'Applying the update...';
           shell.classList.remove('is-error');
-          if (cancelBtn) cancelBtn.style.display = 'none';
+          if (cancelBtn) cancelBtn.hidden = true;
           st.textContent = /^restarting\b/i.test(text) ? 'Restarting Napture' : 'Installing update';
           ss.textContent = text;
           pb.style.width = '100%';
           speed.textContent = 'Finishing up';
           time.textContent = 'Please wait...';
-          footnote.textContent = 'Napture reopens with the tabs you had open.';
           return;
         }
         const pct = Math.min(100, Math.max(0, Number(data.percent) || 0));
         const resumedFrom = Math.max(0, Number(data.resumedFromBytes) || 0);
         shell.classList.remove('is-error');
-        if (cancelBtn) cancelBtn.style.display = '';
+        if (cancelBtn) cancelBtn.hidden = false;
         pb.style.width = pct + '%';
         st.textContent = pct >= 100 ? 'Download complete' : (resumedFrom > 0 ? 'Resuming update' : 'Downloading update');
         ss.textContent = pct >= 100
@@ -203,24 +187,23 @@ const FALLBACK_HTML = `<!DOCTYPE html>
     if (window.naptureAPI && window.naptureAPI.onUpdateDownloadError) {
       window.naptureAPI.onUpdateDownloadError((data) => {
         shell.classList.add('is-error');
-        if (cancelBtn) cancelBtn.style.display = 'none';
+        if (cancelBtn) cancelBtn.hidden = true;
         st.textContent = 'Update failed';
         ss.textContent = (data && data.error) || 'An error occurred during the update.';
         pb.style.width = '100%';
         speed.textContent = 'Update stopped';
         time.textContent = 'Closing shortly...';
-        footnote.textContent = 'You can close this window and try again.';
       });
     }
     if (cancelBtn) {
       if (!window.naptureAPI || !window.naptureAPI.cancelUpdate) {
-        cancelBtn.style.display = 'none';
+        cancelBtn.hidden = true;
       } else {
         cancelBtn.addEventListener('click', () => {
           cancelBtn.disabled = true;
           cancelBtn.textContent = 'Cancelling...';
           window.naptureAPI.cancelUpdate().then((res) => {
-            if (!res || !res.cancelled) cancelBtn.style.display = 'none';
+            if (!res || !res.cancelled) cancelBtn.hidden = true;
           }).catch(() => {
             cancelBtn.disabled = false;
             cancelBtn.textContent = 'Cancel';
@@ -230,7 +213,8 @@ const FALLBACK_HTML = `<!DOCTYPE html>
     }
     if (window.naptureAPI && window.naptureAPI.onUpdateDownloadCancelled) {
       window.naptureAPI.onUpdateDownloadCancelled(() => {
-        if (cancelBtn) { cancelBtn.style.display = 'none'; cancelBtn.disabled = true; }
+        if (cancelBtn) { cancelBtn.hidden = true; cancelBtn.disabled = true; }
+        shell.classList.remove('is-error');
         st.textContent = 'Update cancelled';
         ss.textContent = 'Nothing was changed. Your download will resume when you try again.';
         pb.style.width = '0%';

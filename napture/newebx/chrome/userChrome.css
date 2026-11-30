@@ -285,14 +285,6 @@ body.has-light-theme #header-bar.is-welcome-tab .napture-dropdown-menu {
   letter-spacing: 0.5px;
 }
 
-.brand-author {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--accent);
-  letter-spacing: 0.3px;
-  opacity: 0.9;
-}
-
 /* Collapsed state: text slides out & logo scales into view */
 .brand-badge.collapsed .brand-text-group {
   max-width: 0px;

@@ -3587,7 +3587,7 @@ loadPinnedSites();
   }
 })();
 
-// Brand intro animation: "Napture | By nebuff" -> morphs into logo.png
+// Brand intro animation: the "Napture" wordmark morphs into logo.png
 setTimeout(() => {
   const brandBadge = document.getElementById('brand-badge');
   if (brandBadge) {
