@@ -2624,6 +2624,12 @@ const tabLoadingWatchdogs = new Map();
 
 window.naptureAPI.onTabLoadingState(({ tabId, isLoading }) => {
   const tab = tabs.find(t => t.id === tabId);
+  // The active tab drives the reload spinner. Update it even when the tab object
+  // is not in this window's list yet, so a stop can never be dropped and leave
+  // the icon spinning forever.
+  if (!tab && tabId === activeTabId) {
+    updatePageLoadingState(Boolean(isLoading));
+  }
   if (tab) {
     tab.isLoading = isLoading;
 
@@ -2644,6 +2650,7 @@ window.naptureAPI.onTabLoadingState(({ tabId, isLoading }) => {
         if (tabId === activeTabId) {
           updatePageLoadingState(false);
         }
+        renderTabs();
       }, 10000));
     }
 

@@ -2097,8 +2097,19 @@ function setupTabView(view, tabId, win) {
       try { const { session } = require('electron'); session.defaultSession.clearCache(); session.defaultSession.clearHostResolverCache(); } catch(e) {}
     }
     if (state && state.activeTabId === tabId) {
-      // Reload active tab to recover from blank screen
-      webContents.reload();
+      // Reload active tab to recover from blank screen, but never let a crashing
+      // page reload in an endless loop.
+      const now = Date.now();
+      const crashHistory = (view._crashReloadTimes || []).filter((t) => now - t < 15000);
+      crashHistory.push(now);
+      view._crashReloadTimes = crashHistory;
+      if (crashHistory.length > 3) {
+        try {
+          webContents.loadURL(`napture://error/network?url=${encodeURIComponent(webContents.getURL() || '')}&code=-1&desc=${encodeURIComponent('The page kept crashing')}`).catch(() => {});
+        } catch (e) {}
+      } else {
+        webContents.reload();
+      }
     } else {
       // Background tab: delete view so it gets cleanly recreated from the pool on switch
       try { webContents.destroy(); } catch(e) {}
@@ -2137,20 +2148,38 @@ function setupTabView(view, tabId, win) {
     }
   });
 
-  webContents.on('did-start-loading', () => {
-    if (view._isWarmingUp) return;
+  // Loading indicator state. Electron does not always deliver a matching
+  // `did-stop-loading` (interrupted navigations, reloads of pages that keep a
+  // request open, renderer swaps), which left the reload spinner spinning
+  // forever while the page was already loaded. Every `true` is now guaranteed a
+  // `false`: stop/finish/fail all clear it, and a watchdog fires if none arrive.
+  let loadingWatchdog = null;
+  const clearLoadingWatchdog = () => {
+    if (loadingWatchdog) { clearTimeout(loadingWatchdog); loadingWatchdog = null; }
+  };
+  const sendTabLoadingState = (isLoading) => {
     const targetWin = getTargetWin();
     if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.webContents.send('tab-loading-state', { tabId, isLoading: true });
+      try { targetWin.webContents.send('tab-loading-state', { tabId, isLoading }); } catch (e) {}
     }
+  };
+
+  webContents.on('did-start-loading', () => {
+    if (view._isWarmingUp) return;
+    sendTabLoadingState(true);
+    clearLoadingWatchdog();
+    loadingWatchdog = setTimeout(() => {
+      loadingWatchdog = null;
+      if (!webContents.isDestroyed()) sendTabLoadingState(false);
+    }, 15000);
   });
 
   webContents.on('did-stop-loading', () => {
-    if (view._isWarmingUp) return;
-    const targetWin = getTargetWin();
-    if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.webContents.send('tab-loading-state', { tabId, isLoading: false });
-    }
+    clearLoadingWatchdog();
+    // Forward the stop even for warming-up views: a matching start may already
+    // have been sent before the view was reused, and swallowing it strands the
+    // spinner.
+    sendTabLoadingState(false);
     try {
       const zoomSetting = require('./db/history').getSetting('defaultZoom', '100');
       const zoomFactor = parseInt(zoomSetting, 10) / 100;
@@ -2159,6 +2188,8 @@ function setupTabView(view, tabId, win) {
       }
     } catch(e) {}
   });
+
+  webContents.on('destroyed', () => { clearLoadingWatchdog(); });
 
   webContents.on('media-started-playing', async () => {
     await updateCachedMediaInfo(webContents, tabId, true, getTargetWin());
@@ -2380,6 +2411,10 @@ function setupTabView(view, tabId, win) {
     // Removed redundant injection
   });
   webContents.on('did-finish-load', () => {
+    // The main frame is done; clear any stale spinner even if the stop event
+    // never arrives (long-lived subresource requests keep it pending).
+    clearLoadingWatchdog();
+    sendTabLoadingState(false);
     injectRoundingCSS();
     injectRoundingElements(webContents);
     extractThemeColor();
@@ -3455,6 +3490,12 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   if (newActiveView && newActiveView.webContents && !newActiveView.webContents.isDestroyed()) {
     newActiveView._isWarmingUp = false;
     newActiveView._lastActiveAt = Date.now();
+    // Authoritative loading state for the tab that just became active. An
+    // earlier start/stop pair may have been missed or routed to another window,
+    // so re-sync here instead of trusting a stale `isLoading` flag.
+    try {
+      win.webContents.send('tab-loading-state', { tabId, isLoading: !!newActiveView.webContents.isLoading() });
+    } catch (e) {}
     if (typeof newActiveView.setVisible === 'function') {
       newActiveView.setVisible(true);
     }
@@ -3862,6 +3903,12 @@ ipcMain.on('reload', (event) => {
   if (!win) return;
   const activeView = getActiveView(win);
   if (activeView && !activeView.webContents.isDestroyed()) {
+    // Swallow duplicate reload requests (double click, key repeat, shortcut and
+    // button firing together) so a burst cannot turn into a reload loop.
+    const now = Date.now();
+    const lastReload = activeView._lastReloadAt || 0;
+    if (now - lastReload < 400) return;
+    activeView._lastReloadAt = now;
     activeView.webContents.reload();
   }
 });
