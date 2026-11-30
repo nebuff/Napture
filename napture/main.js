@@ -1975,6 +1975,19 @@ function setupTabView(view, tabId, win) {
 
   setupKeyboardShortcuts(webContents);
 
+  // Track real use, not just activation time. Without this a tab that was
+  // actively used for an hour looked idle for an hour the moment the user
+  // switched away, and the memory saver immediately archived it.
+  const markTabUsed = () => { view._lastActiveAt = Date.now(); };
+  webContents.on('focus', markTabUsed);
+  webContents.on('before-input-event', (event, input) => {
+    if (input && (input.type === 'keyDown' || input.type === 'char')) markTabUsed();
+  });
+  // Throttled reports from tab-preload.js (clicks, scrolling, typing).
+  webContents.on('ipc-message', (event, channel) => {
+    if (channel === 'tab-user-activity') markTabUsed();
+  });
+
   const getTargetWin = () => getWindowByTabId(tabId) || win;
   const state = getWindowState(win);
 
@@ -3161,6 +3174,8 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   if (previousActiveId && previousActiveId !== tabId) {
     const previousView = tabViews.get(previousActiveId);
     if (previousView && previousView.webContents && !previousView.webContents.isDestroyed()) {
+      // The user was just using this tab; its idle clock starts now.
+      previousView._lastActiveAt = Date.now();
       try {
         const b = typeof previousView.getBounds === 'function' ? previousView.getBounds() : null;
         const w = (b && b.width > 0) ? b.width : 800;
@@ -4498,33 +4513,34 @@ Categories=Network;WebBrowser;
   }
 }
 
-ipcMain.handle('is-default-browser', () => {
+ipcMain.handle('is-default-browser', async () => {
   try {
     if (app.isDefaultProtocolClient('http')) {
       return true;
     }
-    if (process.platform === 'linux') {
-      const { execSync } = require('child_process');
-      try {
-        const currentBrowser = execSync('xdg-settings get default-web-browser 2>/dev/null', { encoding: 'utf8' }).trim().toLowerCase();
-        if (currentBrowser.includes('napture')) {
-          return true;
-        }
-      } catch (e) {}
-      try {
-        const currentMime = execSync('xdg-mime query default x-scheme-handler/http 2>/dev/null', { encoding: 'utf8' }).trim().toLowerCase();
-        if (currentMime.includes('napture')) {
-          return true;
-        }
-      } catch (e) {}
-      try {
-        const gioMime = execSync('gio mime x-scheme-handler/http 2>/dev/null', { encoding: 'utf8' }).toLowerCase();
-        if (gioMime.includes('napture.desktop')) {
-          return true;
-        }
-      } catch (e) {}
+    if (process.platform !== 'linux') {
+      return false;
     }
-    return false;
+
+    const { execFile } = require('child_process');
+    const query = (command, args) => new Promise((resolve) => {
+      execFile(command, args, { encoding: 'utf8', timeout: 1500 }, (err, stdout) => {
+        resolve(err ? '' : String(stdout || ''));
+      });
+    });
+
+    const currentBrowser = (await query('xdg-settings', ['get', 'default-web-browser'])).trim().toLowerCase();
+    if (currentBrowser.includes('napture')) {
+      return true;
+    }
+
+    const currentMime = (await query('xdg-mime', ['query', 'default', 'x-scheme-handler/http'])).trim().toLowerCase();
+    if (currentMime.includes('napture')) {
+      return true;
+    }
+
+    const gioMime = (await query('gio', ['mime', 'x-scheme-handler/http'])).toLowerCase();
+    return gioMime.includes('napture.desktop');
   } catch (e) {
     return false;
   }
@@ -5906,6 +5922,19 @@ ipcMain.handle('remove-bookmark', (event, id) => {
 ipcMain.handle('get-bookmarks', () => {
   return require('./db/history').getBookmarks();
 });
+ipcMain.handle('get-bookmarks-tree', () => {
+  const tree = getSetting('bookmarks_tree', null);
+  return Array.isArray(tree) ? tree : null;
+});
+ipcMain.handle('init-empty-bookmarks-tree', () => {
+  const historyDb = require('./db/history');
+  if (Array.isArray(getSetting('bookmarks_tree', null))) return false;
+  const flat = historyDb.getBookmarks();
+  if (Array.isArray(flat) && flat.length > 0) return false;
+  // Do not mark bookmarks as modified or push: this only records that the
+  // profile has no local bookmark tree, avoiding a sync of empty data.
+  return historyDb.setSetting('bookmarks_tree', []);
+});
 
 function isWelcomeUrl(url) {
   if (!url) return true;
@@ -6798,8 +6827,15 @@ function sleepTabToDisk(win, state, tabId, view) {
   return tabSleeper.sleepTabToDisk(getTabSleeperRuntime(), win, state, tabId, view);
 }
 
+let memorySaverInFlight = false;
+
 function runMemorySaver(options = {}) {
-  return tabSleeper.runMemorySaver(getTabSleeperRuntime(), options);
+  // A pass can take a moment while scroll state is serialized. Never stack
+  // passes on top of each other, whether from the timer or OS memory pressure.
+  if (memorySaverInFlight) return Promise.resolve([]);
+  memorySaverInFlight = true;
+  return tabSleeper.runMemorySaver(getTabSleeperRuntime(), options)
+    .finally(() => { memorySaverInFlight = false; });
 }
 
 // App Lifecycle
@@ -6934,7 +6970,9 @@ app.whenReady().then(async () => {
   // Napture Memory Saver: sleep least-recently-used background tabs. The pass
   // also performs hard-idle maintenance (tabs untouched for an hour) even when
   // the app is under its target, so long sessions gradually release memory.
-  const memorySaverTimer = setInterval(() => runMemorySaver(), 30000);
+  // One pass per minute is plenty; the pass exits cheaply when every tab was
+  // recently used, so it does not poll process metrics without a reason.
+  const memorySaverTimer = setInterval(() => runMemorySaver(), 60000);
   if (memorySaverTimer.unref) memorySaverTimer.unref();
 
   // Intercept HTTP request headers to remove Electron identifiers and sanitize Client Hints.
@@ -7308,8 +7346,9 @@ app.whenReady().then(async () => {
   // Start background sync listener
   syncEngine.startBackgroundSync();
 
-  // Start warming a spare window in the background for fast tab detachment
-  setTimeout(createWarmWindow, 3000);
+  // The detached-window pool is intentionally not pre-warmed at startup: a
+  // hidden window costs two extra renderers. Tab detach uses the cold window
+  // path until an on-demand prewarm is added.
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

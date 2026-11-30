@@ -157,37 +157,81 @@ function preserveBookmarkState(oldList, newList) {
   apply(newList);
 }
 
+function applyBookmarksTree(tree, options = {}) {
+  const deduplicated = deduplicateBookmarksTree(Array.isArray(tree) ? tree : []);
+
+  // Preserve existing tabIds and folder isOpen states from memory to avoid collapsing folders on sync
+  preserveBookmarkState(customBookmarks, deduplicated);
+  customBookmarks = deduplicated;
+
+  if (options.persistLocalStorage && typeof localStorage !== 'undefined') {
+    // Direct write rather than read-then-compare: the mirror must exist for
+    // cross-window updates and for settings import merging, but startup should
+    // not perform a synchronous localStorage read.
+    localStorage.setItem('napture-bookmarks', JSON.stringify(customBookmarks));
+  }
+
+  renderCustomBookmarks();
+  if (typeof renderTabs === 'function') renderTabs();
+  if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.syncBookmarkTabs && typeof window.getBookmarkTabIds === 'function') {
+    window.naptureAPI.syncBookmarkTabs(window.getBookmarkTabIds());
+  }
+}
+
 // Load Bookmarks
-function loadBookmarks(options = {}) {
+async function loadBookmarks(options = {}) {
   if (_loadBookmarksInProgress) return;
   _loadBookmarksInProgress = true;
   try {
+    let tree = null;
+    let loadedFromDb = false;
+
+    if (typeof window !== 'undefined' && window.naptureAPI && typeof window.naptureAPI.getBookmarksTree === 'function') {
+      try {
+        const stored = await window.naptureAPI.getBookmarksTree();
+        if (Array.isArray(stored)) {
+          tree = stored;
+          loadedFromDb = true;
+        }
+      } catch (e) {
+        console.error('Error loading bookmarks from database:', e);
+      }
+    }
+
+    if (loadedFromDb) {
+      // Keep the localStorage mirror populated for cross-window and settings
+      // import paths. This writes without reading, so the startup read stays
+      // entirely asynchronous.
+      applyBookmarksTree(tree, { persistLocalStorage: true });
+      return;
+    }
+
+    // One-time legacy fallback: only profiles without a database bookmark tree
+    // reach this synchronous read. The migrated tree is written back to the DB
+    // below, so subsequent loads stay entirely asynchronous.
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('napture-bookmarks') : null;
     if (saved) {
       try {
-        const parsed = JSON.parse(saved);
-        const deduplicated = deduplicateBookmarksTree(parsed);
-        
-        // Preserve existing tabIds and folder isOpen states from memory to avoid collapsing folders on sync
-        preserveBookmarkState(customBookmarks, deduplicated);
-
-        customBookmarks = deduplicated;
-        // Persist deduplicated tree back to localStorage
-        if (typeof localStorage !== 'undefined' && !options.skipLocalStorageWrite) {
-          const newSavedStr = JSON.stringify(customBookmarks);
-          if (newSavedStr !== saved) {
-            localStorage.setItem('napture-bookmarks', newSavedStr);
-          }
-        }
+        tree = JSON.parse(saved);
       } catch (e) {
         console.error('Error loading bookmarks', e);
+        tree = null;
       }
     }
-    renderCustomBookmarks();
-    if (typeof renderTabs === 'function') renderTabs();
-    if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.syncBookmarkTabs && typeof window.getBookmarkTabIds === 'function') {
-      window.naptureAPI.syncBookmarkTabs(window.getBookmarkTabIds());
+
+    if (Array.isArray(tree) && tree.length > 0) {
+      if (typeof window !== 'undefined' && window.naptureAPI && typeof window.naptureAPI.saveBookmarksTree === 'function') {
+        window.naptureAPI.saveBookmarksTree(tree);
+      }
+    } else if (typeof window !== 'undefined' && window.naptureAPI && typeof window.naptureAPI.initEmptyBookmarksTree === 'function') {
+      // No local tree: record an authoritative empty tree without marking
+      // bookmarks modified or pushing an empty tree to sync.
+      window.naptureAPI.initEmptyBookmarksTree();
     }
+
+    applyBookmarksTree(Array.isArray(tree) ? tree : [], {
+      persistLocalStorage: !options.skipLocalStorageWrite && Boolean(saved)
+    });
   } finally {
     _loadBookmarksInProgress = false;
   }
@@ -235,8 +279,16 @@ function saveBookmarks() {
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     // Only respond to real cross-window storage events (e.key will be set)
-    if (e.key === 'napture-bookmarks') {
-      loadBookmarks({ skipLocalStorageWrite: true });
+    if (e.key !== 'napture-bookmarks') return;
+    try {
+      const tree = e.newValue ? JSON.parse(e.newValue) : [];
+      if (!Array.isArray(tree)) return;
+      // Update the in-memory tree only. Writers (saveBookmarks, imports)
+      // persist to SQLite themselves; writing from this event would duplicate
+      // sync pushes and could fire during mirror hydration at startup.
+      applyBookmarksTree(tree, { persistLocalStorage: false });
+    } catch (err) {
+      console.error('Error applying bookmarks storage update:', err);
     }
   });
 }
@@ -1888,24 +1940,18 @@ if (typeof window !== 'undefined') {
 }
 
 // Initial Load
+// renderer.js awaits loadBookmarks() after the first paint. Normal loads read
+// the SQLite bookmark tree asynchronously; the localStorage fallback runs only
+// once for legacy profiles that do not have a database tree yet.
 if (typeof window !== 'undefined' && (typeof process === 'undefined' || !process.env || process.env.NODE_ENV !== 'test')) {
-  setTimeout(loadBookmarks, 100);
-
   if (window.naptureAPI && window.naptureAPI.onBrowserDataImported) {
     window.naptureAPI.onBrowserDataImported((data) => {
       if (data && data.importedBookmarks && Array.isArray(data.importedBookmarks)) {
         try {
-          const deduplicated = deduplicateBookmarksTree(data.importedBookmarks);
-          preserveBookmarkState(customBookmarks, deduplicated);
-          customBookmarks = deduplicated;
-          if (typeof localStorage !== 'undefined') {
-            const newSavedStr = JSON.stringify(customBookmarks);
-            if (newSavedStr !== localStorage.getItem('napture-bookmarks')) {
-              localStorage.setItem('napture-bookmarks', newSavedStr);
-            }
+          applyBookmarksTree(data.importedBookmarks, { persistLocalStorage: true });
+          if (window.naptureAPI && window.naptureAPI.saveBookmarksTree) {
+            window.naptureAPI.saveBookmarksTree(customBookmarks);
           }
-          renderCustomBookmarks();
-          if (typeof renderTabs === 'function') renderTabs();
         } catch (e) {
           console.error('Error in onBrowserDataImported handler:', e);
         }

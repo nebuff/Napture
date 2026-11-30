@@ -4,6 +4,8 @@
 // All Electron and browser state is injected through a runtime context so the
 // production paths can be exercised in Jest without launching a browser.
 
+const { MIN_TAB_AGE_MS } = require('./memory-manager');
+
 function captureNavigationHistory(webContents, { maxEntries = 50 } = {}) {
   try {
     const history = webContents.navigationHistory;
@@ -139,6 +141,12 @@ function sleepTabToDisk(context, win, state, tabId, view) {
   } = context;
 
   if (!view || !view.webContents || view.webContents.isDestroyed() || view._isArchiving) return Promise.resolve();
+  // Defensive guard for direct callers: never archive a tab that was used
+  // moments ago, even if a stale candidate list asks for it.
+  if (Number(view._lastActiveAt || 0) > 0 && Date.now() - Number(view._lastActiveAt) < MIN_TAB_AGE_MS) {
+    return Promise.resolve();
+  }
+  const startedAt = Date.now();
   view._isArchiving = true;
 
   const wc = view.webContents;
@@ -150,12 +158,18 @@ function sleepTabToDisk(context, win, state, tabId, view) {
     title = wc.getTitle();
   } catch (e) {}
 
-  return captureScrollState(wc).then((scrollState) => {
+  return captureScrollState(wc).then(async (scrollState) => {
     // The tab may have been closed, activated, or moved while serializing.
     if (tabViews.get(tabId) !== view) return;
     const currentWin = getWindowByTabId(tabId);
     const currentState = currentWin ? getWindowState(currentWin) : null;
     if (!currentWin || !currentState || !currentState.tabs.has(tabId) || currentState.activeTabId === tabId) {
+      view._isArchiving = false;
+      return;
+    }
+
+    // Real input while we were serializing means this tab is in use.
+    if (Number(view._lastActiveAt || 0) > startedAt) {
       view._isArchiving = false;
       return;
     }
@@ -181,18 +195,52 @@ function sleepTabToDisk(context, win, state, tabId, view) {
       savedAt: Date.now()
     };
 
+    const archiveFile = path.join(getArchivePath(), `${tabId}.json`);
+    let serialized;
     try {
-      fs.writeFileSync(path.join(getArchivePath(), `${tabId}.json`), JSON.stringify(payload), 'utf8');
+      serialized = JSON.stringify(payload);
     } catch (e) {
       view._isArchiving = false;
       return;
     }
 
-    if (currentWin.contentView && currentWin.contentView.children.includes(view)) {
-      try { currentWin.contentView.removeChildView(view); } catch (e) {}
+    try {
+      // History archives can be large; writing them asynchronously keeps the
+      // main process responsive while tabs are being put to sleep.
+      if (fs.promises && typeof fs.promises.writeFile === 'function') {
+        await fs.promises.writeFile(archiveFile, serialized, 'utf8');
+      } else {
+        fs.writeFileSync(archiveFile, serialized, 'utf8');
+      }
+    } catch (e) {
+      view._isArchiving = false;
+      return;
     }
-    currentState.sleptTabs.add(tabId);
-    currentState.sleepingTabInfo.set(tabId, { url: payload.url, title: payload.title });
+
+    // The window/tab state can change while the archive is being written.
+    const latestWin = getWindowByTabId(tabId);
+    const latestState = latestWin ? getWindowState(latestWin) : null;
+    let startedPlayingAudio = false;
+    try {
+      startedPlayingAudio = typeof wc.isCurrentlyAudible === 'function' && wc.isCurrentlyAudible();
+    } catch (e) {}
+    if (tabViews.get(tabId) !== view ||
+        !latestWin || !latestState || !latestState.tabs.has(tabId) ||
+        latestState.activeTabId === tabId ||
+        Number(view._lastActiveAt || 0) > startedAt ||
+        startedPlayingAudio) {
+      view._isArchiving = false;
+      try { fs.unlinkSync(archiveFile); } catch (e) {}
+      return;
+    }
+
+    if (!latestState.sleptTabs) latestState.sleptTabs = new Set();
+    if (!latestState.sleepingTabInfo) latestState.sleepingTabInfo = new Map();
+    if (latestWin.contentView && latestWin.contentView.children.includes(view)) {
+      try { latestWin.contentView.removeChildView(view); } catch (e) {}
+    }
+    latestState.sleptTabs.add(tabId);
+    latestState.sleepingTabInfo.set(tabId, { url: payload.url, title: payload.title });
 
     // Let the chrome renderer show its sleep indicator before the renderer
     // process for this tab is torn down.
@@ -232,39 +280,61 @@ async function runMemorySaver(context, { forcedPressure = null } = {}) {
     const enabled = getSetting('memorySaver', true) !== false;
     if (!enabled && !forcedPressure) return [];
 
-    const { appBytes, bytesByPid } = getAppMemorySnapshot(app);
-    const targetBytes = getMemoryTargetBytes(getSetting('memoryTarget', defaultMemoryTargetMB));
-    const systemBytes = typeof os.totalmem === 'function' ? os.totalmem() : 0;
-    const pressure = forcedPressure || classifyMemoryPressure({ appBytes, targetBytes, systemBytes });
-    const streamingTabId = typeof getActiveStreamingTabId === 'function' ? getActiveStreamingTabId() : null;
     const now = Date.now();
-    const tabs = [];
+    const streamingTabId = typeof getActiveStreamingTabId === 'function' ? getActiveStreamingTabId() : null;
+    const candidates = [];
 
+    // Cheap pass first: collect only background, unpinned tabs that have not
+    // been used inside the shortest possible grace period. This avoids native
+    // process probes and app.getAppMetrics() when nothing can be slept.
     for (const win of browserWindows) {
       if (!win || win.isDestroyed()) continue;
       const state = getWindowState(win);
       if (!state) continue;
 
       for (const tabId of state.tabs) {
+        if (state.activeTabId === tabId) continue;
+        if (state.pinnedTabs && state.pinnedTabs.has(tabId)) continue;
+
         const view = tabViews.get(tabId);
         if (!view || !view.webContents || view.webContents.isDestroyed()) continue;
 
-        let pid = 0;
-        try { pid = view.webContents.getOSProcessId(); } catch (e) {}
+        const lastActiveAt = Number(view._lastActiveAt || 0);
+        const createdAt = Number(view._createdAt || 0);
+        const lastUsedAt = lastActiveAt || createdAt;
+        if (lastUsedAt <= 0 || now - lastUsedAt < MIN_TAB_AGE_MS) continue;
 
-        tabs.push({
-          tabId,
-          lastActiveAt: view._lastActiveAt || view._createdAt || 0,
-          createdAt: view._createdAt || 0,
-          memoryBytes: bytesByPid.get(pid) || 0,
-          isActive: state.activeTabId === tabId,
-          isPinned: !!(state.pinnedTabs && state.pinnedTabs.has(tabId)),
-          isAudible: typeof view.webContents.isCurrentlyAudible === 'function' && view.webContents.isCurrentlyAudible(),
-          isLoading: typeof view.webContents.isLoading === 'function' && view.webContents.isLoading(),
-          isStreaming: streamingTabId === tabId,
-          isArchiving: !!view._isArchiving
-        });
+        candidates.push({ tabId, view, lastActiveAt, createdAt });
       }
+    }
+
+    if (candidates.length === 0) return [];
+
+    const { appBytes, bytesByPid } = getAppMemorySnapshot(app);
+    const targetBytes = getMemoryTargetBytes(getSetting('memoryTarget', defaultMemoryTargetMB));
+    const systemBytes = typeof os.totalmem === 'function' ? os.totalmem() : 0;
+    const pressure = forcedPressure || classifyMemoryPressure({ appBytes, targetBytes, systemBytes });
+    const tabs = [];
+
+    for (const candidate of candidates) {
+      const { tabId, view } = candidate;
+      let pid = 0;
+      try { pid = view.webContents.getOSProcessId(); } catch (e) {}
+
+      tabs.push({
+        tabId,
+        lastActiveAt: candidate.lastActiveAt,
+        createdAt: candidate.createdAt,
+        memoryBytes: bytesByPid.get(pid) || 0,
+        // Active and pinned tabs are filtered out above; the flags stay for
+        // rankTabsForDiscard's contract.
+        isActive: false,
+        isPinned: false,
+        isAudible: typeof view.webContents.isCurrentlyAudible === 'function' && view.webContents.isCurrentlyAudible(),
+        isLoading: typeof view.webContents.isLoading === 'function' && view.webContents.isLoading(),
+        isStreaming: streamingTabId === tabId,
+        isArchiving: !!view._isArchiving
+      });
     }
 
     const ids = rankTabsForDiscard(tabs, {

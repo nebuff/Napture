@@ -234,6 +234,8 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   addBookmark: (title, url, parentId, isFolder) => ipcRenderer.invoke('add-bookmark', { title, url, parentId, isFolder }),
   removeBookmark: (id) => ipcRenderer.invoke('remove-bookmark', id),
   getBookmarks: () => ipcRenderer.invoke('get-bookmarks'),
+  getBookmarksTree: () => ipcRenderer.invoke('get-bookmarks-tree'),
+  initEmptyBookmarksTree: () => ipcRenderer.invoke('init-empty-bookmarks-tree'),
   saveBookmarksTree: (tree) => ipcRenderer.invoke('save-bookmarks-tree', tree),
   savePinnedSites: (sites) => ipcRenderer.invoke('save-pinned-sites', sites),
   saveSession: (tabs) => ipcRenderer.invoke('save-session', tabs),

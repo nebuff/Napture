@@ -82,9 +82,27 @@ describe('memory-manager', () => {
 
       expect(rankTabsForDiscard(tabs, {
         now: NOW,
-        pressure: 'high',
+        pressure: 'critical',
         bytesToFree: 1000 * MB
       })).toEqual(['one', 'two', 'three']);
+    });
+
+    it('leaves recently used tabs alone under high pressure', () => {
+      const tabs = [tab('twoMinutes', 2), tab('twelveMinutes', 12)];
+
+      expect(rankTabsForDiscard(tabs, {
+        now: NOW,
+        pressure: 'high',
+        bytesToFree: 1000 * MB
+      })).toEqual([]);
+    });
+
+    it('sleeps tabs idle for at least fifteen minutes under high pressure', () => {
+      expect(rankTabsForDiscard([tab('twentyMinutes', 20)], {
+        now: NOW,
+        pressure: 'high',
+        bytesToFree: 1000 * MB
+      })).toEqual(['twentyMinutes']);
     });
 
     it('reclaims enough memory for the deficit and stops', () => {
@@ -109,10 +127,10 @@ describe('memory-manager', () => {
       })).toEqual(['one', 'two']);
     });
 
-    it('falls back to recently idle tabs when memory is genuinely under pressure', () => {
+    it('still reclaims recently idle tabs when memory is critical', () => {
       expect(rankTabsForDiscard([tab('busy', 2)], {
         now: NOW,
-        pressure: 'high',
+        pressure: 'critical',
         bytesToFree: 400 * MB
       })).toEqual(['busy']);
     });
