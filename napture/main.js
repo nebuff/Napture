@@ -1525,9 +1525,12 @@ function claimWarmWindow(x, y, width, height) {
   });
   win.on('focus', () => {
     applyPerformanceModeToWindow(win, true);
+    try { win.webContents.send('os-window-focus-changed', { focused: true }); } catch (e) {}
+    try { if (cachedMediaInfo) win.webContents.send('media-state-changed', { tabId: cachedMediaInfo.tabId, state: cachedMediaInfo.playing ? 'playing' : 'paused', mediaInfo: cachedMediaInfo }); } catch (e) {}
   });
   win.on('blur', () => {
     applyPerformanceModeToWindow(win, false);
+    try { win.webContents.send('os-window-focus-changed', { focused: false }); } catch (e) {}
   });
   win.on('close', () => {
     saveCurrentSessionFromMain();
@@ -1682,10 +1685,13 @@ function createBrowserWindow(options = {}) {
 
   win.on('focus', () => {
     applyPerformanceModeToWindow(win, true);
+    try { win.webContents.send('os-window-focus-changed', { focused: true }); } catch (e) {}
+    try { if (cachedMediaInfo) win.webContents.send('media-state-changed', { tabId: cachedMediaInfo.tabId, state: cachedMediaInfo.playing ? 'playing' : 'paused', mediaInfo: cachedMediaInfo }); } catch (e) {}
   });
 
   win.on('blur', () => {
     applyPerformanceModeToWindow(win, false);
+    try { win.webContents.send('os-window-focus-changed', { focused: false }); } catch (e) {}
   });
 
   win.on('close', () => {
@@ -2883,6 +2889,11 @@ ipcMain.handle('get-active-media-info', async (event) => {
     syncMediaStateToWindows();
   }
   return cachedMediaInfo;
+});
+
+ipcMain.handle('get-os-window-focused', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  try { return win ? win.isFocused() : true; } catch (e) { return true; }
 });
 
 async function updateCachedMediaInfo(wc, tabId, isPlaying, winHint) {

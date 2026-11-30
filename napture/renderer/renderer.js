@@ -4080,6 +4080,9 @@ let isMediaMuted = false;
 let volumePopupHideTimeout = null;
 
 let isMediaVideoMinimized = false;
+// Focus-follow: only the currently focused window shows the video popup.
+// Unfocused windows keep shared audio controls but hide the preview.
+let isWindowFocused = (typeof document !== 'undefined' && typeof document.hasFocus === 'function') ? document.hasFocus() : true;
 let currentMediaHasVideo = false;
 let mediaPeerConnection = null;
 let activeVideoStreamTabId = null;
@@ -4278,7 +4281,8 @@ function startVideoStream(tabId) {
   if (!window.naptureAPI || !window.naptureAPI.startMediaVideoStream) return;
   if (!tabId) return;
   if (activeTabId && activeTabId === tabId) return;
-  if (Array.isArray(tabs) && tabs.length > 0 && !tabs.some(t => t.id === tabId)) return;
+  // Shared widget: tabId may live in another window — allow remote streams
+  // so the preview shows actual frames instead of a black box.
   lastMediaSourceTabId = tabId;
   if (activeVideoStreamTabId === tabId) return;
 
@@ -4480,11 +4484,18 @@ function refreshMediaInfo(infoOverride) {
 
       currentMediaHasVideo = !!(info.hasVideo);
 
-      // Check if currently viewing the tab where media is playing
-      const isCurrentlyOnPlayingTab = !!(activeTabId && info.tabId && activeTabId === info.tabId);
+      // Check if currently viewing the tab where media is playing.
+      // Remote tabs (owned by another window, shown as an overlay placeholder)
+      // do NOT count — the video is not actually visible here, so the popup
+      // should still follow focus to this window.
+      const isLocalMediaTab = !(Array.isArray(tabs) && tabs.length > 0) || tabs.some(t => t.id === info.tabId);
+      const isCurrentlyOnPlayingTab = !!(activeTabId && info.tabId && activeTabId === info.tabId && isLocalMediaTab);
 
-      // Show video if available, on a different tab, not user-minimized, and media active
-      const shouldShowVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && !isMediaVideoMinimized && isMediaActive;
+      // Show video only on the focused window, on a different tab, not user-minimized, and media active.
+      // If the playing tab is focused anywhere, the focused window hides its popup
+      // (isCurrentlyOnPlayingTab) and blurred windows hide theirs (isWindowFocused),
+      // so no window shows the popup.
+      const shouldShowVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && !isMediaVideoMinimized && isMediaActive && isWindowFocused;
 
       if (shouldShowVideo) {
         if (mediaCard) mediaCard.classList.add('has-video');
@@ -4498,7 +4509,8 @@ function refreshMediaInfo(infoOverride) {
         stopVideoStream();
 
         // On a different tab with video available but user-minimized: show up arrow on thumbnail hover
-        const canExpandVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && isMediaVideoMinimized && isMediaActive;
+        // (focused window only — blurred windows hide the preview entirely).
+        const canExpandVideo = currentMediaHasVideo && !isCurrentlyOnPlayingTab && isMediaVideoMinimized && isMediaActive && isWindowFocused;
         if (mediaExpandVideoBtn) {
           if (canExpandVideo) {
             mediaExpandVideoBtn.classList.remove('hidden');
@@ -4570,6 +4582,41 @@ function refreshMediaInfo(infoOverride) {
     if (mediaExpandVideoBtn) mediaExpandVideoBtn.classList.add('hidden');
     updateActivityCardsVisibility();
   });
+}
+
+// Focus-follow for the video popup: only the OS-focused window shows the preview.
+// NOTE: DOM window focus/blur flickers when clicking between the sidebar and
+// the page view inside the SAME BrowserWindow, so we use OS-level focus from
+// main (os-window-focus-changed) instead. Blurred windows keep shared audio
+// controls but hide video + stop their stream.
+function handleOsWindowFocusChanged(focused) {
+  const next = !!focused;
+  if (next === isWindowFocused) return;
+  isWindowFocused = next;
+  if (!isWindowFocused) {
+    // Hide immediately so the popup appears to "follow" focus, then re-sync
+    // controls (which stay shared across windows).
+    if (mediaCard) mediaCard.classList.remove('has-video');
+    if (mediaVideoContainer) mediaVideoContainer.classList.add('hidden');
+    if (mediaExpandVideoBtn) mediaExpandVideoBtn.classList.add('hidden');
+    stopVideoStream();
+  }
+  refreshMediaInfo();
+}
+if (window.naptureAPI && window.naptureAPI.onOsWindowFocusChanged) {
+  window.naptureAPI.onOsWindowFocusChanged((data) => {
+    handleOsWindowFocusChanged(data && typeof data.focused === 'boolean' ? data.focused : true);
+  });
+  if (window.naptureAPI.getOsWindowFocused) {
+    try {
+      const maybeFocused = window.naptureAPI.getOsWindowFocused();
+      if (maybeFocused && typeof maybeFocused.then === 'function') {
+        maybeFocused.then((focused) => {
+          handleOsWindowFocusChanged(typeof focused === 'boolean' ? focused : true);
+        }).catch(() => {});
+      }
+    } catch (e) {}
+  }
 }
 
 // Media Control Event Listeners

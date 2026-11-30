@@ -126,6 +126,12 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     ipcRenderer.on('window-maximize-state', subscription);
     return () => ipcRenderer.removeListener('window-maximize-state', subscription);
   },
+  onOsWindowFocusChanged: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('os-window-focus-changed', subscription);
+    return () => ipcRenderer.removeListener('os-window-focus-changed', subscription);
+  },
+  getOsWindowFocused: () => ipcRenderer.invoke('get-os-window-focused'),
   onThemeColorUpdated: (callback) => {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('theme-color-updated', subscription);
