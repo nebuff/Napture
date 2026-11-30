@@ -4744,7 +4744,6 @@ ${getReleaseNotesSource()}
     }
 
     const CONTAINER_COLORS = ${JSON.stringify((containerStore && containerStore.CONTAINER_COLORS) || ['#4f7cff'])};
-    const CONTAINER_ICONS = ${JSON.stringify((containerStore && containerStore.CONTAINER_ICONS) || ['circle'])};
     const CONTAINER_LABELS = {
       newContainer: ${JSON.stringify(t('containers_new_btn'))},
       edit: ${JSON.stringify(t('edit'))},
@@ -4842,10 +4841,6 @@ ${getReleaseNotesSource()}
       }
       const state = containerFormState;
       const isNew = state.editingId === '__new__';
-      const iconOptions = CONTAINER_ICONS.map(function (icon) {
-        const label = icon.charAt(0).toUpperCase() + icon.slice(1);
-        return '<option value="' + escapeHtml(icon) + '"' + (state.icon === icon ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
-      }).join('');
       const swatches = CONTAINER_COLORS.map(function (color, index) {
         return '<button type="button" class="container-settings-swatch' + (state.color === color ? ' active' : '') + '" data-color="' + escapeHtml(color) + '" style="background:' + escapeHtml(color) + '" aria-label="Color ' + (index + 1) + '" title="Color ' + (index + 1) + '"></button>';
       }).join('');
@@ -4853,7 +4848,6 @@ ${getReleaseNotesSource()}
         '<div class="container-settings-form-title">' + (isNew ? escapeHtml(CONTAINER_LABELS.newContainer) : escapeHtml(CONTAINER_LABELS.edit) + ' ' + escapeHtml(state.name)) + '</div>' +
         '<div class="container-settings-form-grid">' +
         '<label class="container-settings-field"><span>Name</span><input type="text" id="container-settings-name" maxlength="32" value="' + escapeHtml(state.name) + '"></label>' +
-        '<label class="container-settings-field"><span>Icon</span><select id="container-settings-icon">' + iconOptions + '</select></label>' +
         '</div>' +
         '<div class="container-settings-field"><span>Color</span><div class="container-settings-swatches" id="container-settings-swatches">' + swatches + '</div></div>' +
         (state.error ? '<div class="container-settings-error">' + escapeHtml(state.error) + '</div>' : '') +
@@ -4864,9 +4858,7 @@ ${getReleaseNotesSource()}
         '</div></div>';
 
       const nameInput = document.getElementById('container-settings-name');
-      const iconSelect = document.getElementById('container-settings-icon');
       if (nameInput) nameInput.addEventListener('input', function () { state.name = nameInput.value; });
-      if (iconSelect) iconSelect.addEventListener('change', function () { state.icon = iconSelect.value; });
       mount.querySelectorAll('.container-settings-swatch').forEach(function (button) {
         button.addEventListener('click', function () {
           state.color = button.getAttribute('data-color');
@@ -4904,8 +4896,8 @@ ${getReleaseNotesSource()}
             return;
           }
           const request = isNew
-            ? window.naptureAPI.createContainer({ name: name, color: state.color, icon: state.icon })
-            : window.naptureAPI.updateContainer(state.editingId, { name: name, color: state.color, icon: state.icon });
+            ? window.naptureAPI.createContainer({ name: name, color: state.color })
+            : window.naptureAPI.updateContainer(state.editingId, { name: name, color: state.color });
           request.then(function (next) {
             containerFormState = null;
             applyContainerSettingsState(next);
@@ -4938,7 +4930,6 @@ ${getReleaseNotesSource()}
             editingId: '__new__',
             name: '',
             color: CONTAINER_COLORS[containerSettingsState.containers.length % CONTAINER_COLORS.length] || CONTAINER_COLORS[0],
-            icon: CONTAINER_ICONS[0],
             error: ''
           };
           renderContainerSettingsForm();
@@ -4955,7 +4946,7 @@ ${getReleaseNotesSource()}
           if (!container) return;
           const action = button.getAttribute('data-action');
           if (action === 'edit') {
-            containerFormState = { editingId: container.id, name: container.name, color: container.color, icon: container.icon, error: '' };
+            containerFormState = { editingId: container.id, name: container.name, color: container.color, error: '' };
             renderContainerSettingsForm();
           } else if (action === 'clear') {
             if (!confirm('Clear all cookies, storage and cache for ' + container.name + '?')) return;

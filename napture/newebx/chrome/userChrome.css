@@ -3900,18 +3900,14 @@ body.sidebar-collapsed .sidebar-bottom-container::before {
 }
 
 .container-swatch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--nb-icon-md);
-  height: var(--nb-icon-md);
-  border-radius: var(--nb-radius-sm);
-  color: var(--nb-text-on-accent);
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--nb-radius-full);
   flex-shrink: 0;
 }
 
 .container-swatch.is-none {
   background: transparent;
   border: 1px dashed var(--nb-border-strong);
-  color: var(--nb-text-muted);
 }

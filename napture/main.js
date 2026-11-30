@@ -2364,16 +2364,19 @@ function setupTabView(view, tabId, win) {
 
   const setWebContentsMaskColor = (colorHex) => {
     if (!webContents || webContents.isDestroyed()) return;
-    const targetColor = colorHex || 'transparent';
-    
+    const url = (webContents.getURL() || '').toLowerCase();
+    const isInternalPage = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
+    // Internal pages (especially a new tab opened inside a container) paint their
+    // own transparent surface. A late tone from the previous page must never
+    // become the WebContentsView background, or the whole new tab turns that
+    // page's colour.
+    const targetColor = isInternalPage ? 'transparent' : (colorHex || 'transparent');
+
     // Fix: Only make the tab view transparent if it's an internal page to avoid massive lag
-    if (targetColor === 'transparent') {
-      const url = (webContents.getURL() || '').toLowerCase();
-      if (!url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:')) {
-        view.setBackgroundColor('#00000000');
-      } else {
-        view.setBackgroundColor('#171720');
-      }
+    if (isInternalPage) {
+      view.setBackgroundColor('#00000000');
+    } else if (targetColor === 'transparent') {
+      view.setBackgroundColor('#171720');
     } else {
       view.setBackgroundColor(targetColor);
     }

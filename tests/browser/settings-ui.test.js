@@ -290,6 +290,8 @@ describe('Containers settings management', () => {
       document.getElementById('btn-new-container').click();
       const nameInput = document.getElementById('container-settings-name');
       expect(nameInput).not.toBeNull();
+      expect(document.getElementById('container-settings-icon')).toBeNull();
+      expect(document.querySelector('.container-settings-form').textContent).not.toContain('Icon');
       nameInput.value = 'Research';
       nameInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
       document.querySelector('[data-form-action="save"]').click();

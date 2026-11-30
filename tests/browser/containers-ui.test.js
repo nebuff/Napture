@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-const { loadRendererFixture } = require('./helpers/renderer-fixture');
+const { loadRendererFixture, sendThemeColor } = require('./helpers/renderer-fixture');
 
 const CONTAINERS = [
   { id: 'work', name: 'Work', color: '#f18e32', icon: 'briefcase' },
@@ -50,6 +50,7 @@ describe('container tabs in the renderer', () => {
     const tabEl = document.querySelector(`.tab[data-tab-id="${tabId}"]`);
     expect(tabEl.classList.contains('has-container')).toBe(true);
     expect(tabEl.querySelector('.tab-container-stripe')).not.toBeNull();
+    expect(document.querySelector('.container-swatch svg')).toBeNull();
     expect(document.getElementById('container-badge').classList.contains('nb-u-hidden')).toBe(false);
     expect(document.getElementById('container-badge').classList.contains('nb-chip')).toBe(true);
     expect(document.getElementById('container-badge-label').textContent).toBe('Work');
@@ -65,6 +66,18 @@ describe('container tabs in the renderer', () => {
       'napture://welcome',
       { containerId: 'work' }
     );
+  });
+
+  it('keeps a new-tab surface neutral when a late page tone names the container colour', () => {
+    const tabId = renderer.createTab('napture://welcome', true, null, false, false, 'work');
+    renderer.switchTab(tabId);
+
+    sendThemeColor({ tabId, color: '#f18e32' });
+
+    expect(window.tabs.find((tab) => tab.id === tabId).themeColor).toBeNull();
+    expect(document.body.classList.contains('has-custom-theme')).toBe(false);
+    expect(document.documentElement.style.getPropertyValue('--bg-darkest'))
+      .toBe('rgba(18, 19, 26, 0.7)');
   });
 
   it('opens the tab in the container chosen from the picker', () => {

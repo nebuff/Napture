@@ -79,6 +79,16 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
       expect(main).toContain('setupProtocolHandlers(targetSession)');
       expect(main).toContain('configureContainerSession = (targetSession) => configureSession(targetSession, false)');
     });
+
+    it('keeps internal new-tab views transparent instead of painting a late page tone', () => {
+      const main = fs.readFileSync(
+        path.join(__dirname, '../../napture/main.js'),
+        'utf8'
+      );
+      expect(main).toContain('const isInternalPage = !url || isWelcomeUrl(url)');
+      expect(main).toContain("const targetColor = isInternalPage ? 'transparent'");
+      expect(main).toContain("view.setBackgroundColor('#00000000')");
+    });
   });
 
   describe('Path Traversal Prevention in handleCustomProtocolRequest', () => {

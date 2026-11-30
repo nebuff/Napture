@@ -20,6 +20,7 @@ const settingHandlers = [];
 const shortcutHandlers = [];
 const tabContextMenuHandlers = [];
 const tabSleptHandlers = [];
+const themeColorHandlers = [];
 
 function installBrowserStubs() {
   // jsdom has no layout/observer/timer machinery; the renderer expects them.
@@ -71,12 +72,14 @@ function installApiMock(options = {}) {
   shortcutHandlers.length = 0;
   tabContextMenuHandlers.length = 0;
   tabSleptHandlers.length = 0;
+  themeColorHandlers.length = 0;
   const overrides = {
     getSettings: () => Promise.resolve({}),
     onSettingChanged: (cb) => { settingHandlers.push(cb); return () => {}; },
     onShortcutAction: (cb) => { shortcutHandlers.push(cb); return () => {}; },
     onTabContextMenuAction: (cb) => { tabContextMenuHandlers.push(cb); return () => {}; },
     onTabSlept: (cb) => { tabSleptHandlers.push(cb); return () => {}; },
+    onThemeColorUpdated: (cb) => { themeColorHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
     getRecentDownloads: () => Promise.resolve([]),
@@ -138,10 +141,17 @@ function sendTabSlept(data) {
   for (const handler of tabSleptHandlers) handler(data);
 }
 
+// Pushes the page-tone notification the main process emits after extracting a
+// website's background colour.
+function sendThemeColor(data) {
+  for (const handler of themeColorHandlers) handler(data);
+}
+
 module.exports = {
   loadRendererFixture,
   setRendererSetting,
   sendShortcutAction,
   sendTabContextMenuAction,
-  sendTabSlept
+  sendTabSlept,
+  sendThemeColor
 };

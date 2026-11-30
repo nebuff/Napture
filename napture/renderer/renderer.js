@@ -194,22 +194,6 @@ function applyContainerState(state) {
   }
 }
 
-function getContainerIconSvg(icon, size = 12) {
-  const paths = {
-    circle: '<circle cx="12" cy="12" r="8"></circle>',
-    briefcase: '<rect x="2" y="7" width="20" height="14" rx="2"></rect><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>',
-    lock: '<rect x="4" y="10" width="16" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path>',
-    cart: '<circle cx="9" cy="20" r="1"></circle><circle cx="19" cy="20" r="1"></circle><path d="M3 3h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.6L21 7H6"></path>',
-    heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"></path>',
-    home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline>',
-    star: '<polygon points="12 2 15.1 8.6 22 9.3 16.8 14 18.3 21 12 17.3 5.7 21 7.2 14 2 9.3 8.9 8.6"></polygon>',
-    plane: '<path d="M22 2L11 13"></path><path d="M22 2l-7 20-4-9-9-4z"></path>',
-    book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>',
-    game: '<rect x="2" y="7" width="20" height="11" rx="4"></rect><path d="M7 10v4M5 12h4M16 11h.01M18 14h.01"></path>'
-  };
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">${paths[icon] || paths.circle}</svg>`;
-}
-
 // ----------------------------------------------------
 // Sidebar width (drag handle + collapsed rail)
 // ----------------------------------------------------
@@ -1911,7 +1895,7 @@ function renderContainerPicker() {
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const currentContainerId = normalizeContainerId(activeTab && activeTab.containerId);
-  const addContainerChoice = (id, name, color, icon) => {
+  const addContainerChoice = (id, name, color) => {
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'menu-item';
@@ -1920,7 +1904,6 @@ function renderContainerPicker() {
     const swatch = document.createElement('span');
     swatch.className = 'container-swatch' + (id === DEFAULT_CONTAINER_ID ? ' is-none' : '');
     if (id !== DEFAULT_CONTAINER_ID) swatch.style.background = color;
-    if (id !== DEFAULT_CONTAINER_ID) swatch.innerHTML = getContainerIconSvg(icon, 12);
 
     const label = document.createElement('span');
     label.textContent = name;
@@ -1942,8 +1925,8 @@ function renderContainerPicker() {
     picker.appendChild(item);
   };
 
-  addContainerChoice(DEFAULT_CONTAINER_ID, 'No Container', null, 'circle');
-  containerList.forEach((container) => addContainerChoice(container.id, container.name, container.color, container.icon));
+  addContainerChoice(DEFAULT_CONTAINER_ID, 'No Container', null);
+  containerList.forEach((container) => addContainerChoice(container.id, container.name, container.color));
 
   const divider = document.createElement('div');
   divider.className = 'menu-divider';
@@ -3210,11 +3193,17 @@ window.naptureAPI.onWindowMaximizeState((isMaximized) => {
 
 window.naptureAPI.onThemeColorUpdated(({ tabId, color }) => {
   const tab = tabs.find(t => t.id === tabId);
-  if (tab) {
-    tab.themeColor = color;
-    if (tabId === activeTabId) {
-      applyThemeColor(color);
-    }
+  if (!tab) return;
+  // Internal pages always paint their own neutral surface. A late tone from a
+  // page that was open in the same container must not tint the new-tab screen.
+  if (isWelcomeUrl(tab.url) || isInternalUrl(tab.url)) {
+    tab.themeColor = null;
+    if (tabId === activeTabId) applyThemeColor(null);
+    return;
+  }
+  tab.themeColor = color;
+  if (tabId === activeTabId) {
+    applyThemeColor(color);
   }
 });
 
