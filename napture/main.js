@@ -3365,57 +3365,21 @@ ipcMain.on('control-media', async (event, { action, value }) => {
       }
     }).catch(() => {});
   } else if (action === 'toggle-mute') {
-    wc.executeJavaScript(`
-      (function() {
-        function findMedia() {
-          const elements = Array.from(document.querySelectorAll('video, audio'));
-          if (elements.length === 0) return null;
-          return elements.find(el => !el.paused && el.currentTime > 0) ||
-                 document.querySelector('.html5-main-video, video.video-stream') ||
-                 elements.find(el => el.duration > 0) ||
-                 elements[0];
-        }
-        const v = findMedia();
-        if (v) {
-          v.muted = !v.muted;
-          return { muted: v.muted, volume: v.volume };
-        }
-        return null;
-      })()
-    `).then(res => {
-      let isMuted;
-      if (res && typeof res.muted === 'boolean') {
-        isMuted = res.muted;
-        wc.setAudioMuted(isMuted);
-      } else {
-        isMuted = !wc.isAudioMuted();
-        wc.setAudioMuted(isMuted);
-      }
-      if (cachedMediaInfo) {
-        cachedMediaInfo.muted = isMuted;
-        if (res && typeof res.volume === 'number') {
-          cachedMediaInfo.volume = res.volume;
-        }
-        syncMediaStateToWindows();
-      }
-      const volPayload = {
-        muted: isMuted,
-        volume: res ? res.volume : (cachedMediaInfo ? cachedMediaInfo.volume : 1)
-      };
-      for (const w of browserWindows) {
-        try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', volPayload); } catch (e) {}
-      }
-    }).catch(() => {
-      const isMuted = !wc.isAudioMuted();
-      wc.setAudioMuted(isMuted);
-      if (cachedMediaInfo) {
-        cachedMediaInfo.muted = isMuted;
-        syncMediaStateToWindows();
-      }
-      for (const w of browserWindows) {
-        try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', { muted: isMuted }); } catch (e) {}
-      }
-    });
+    // Mute the tab's audio output rather than the <video>/<audio> element.
+    // An element-level mute looks identical to an autoplay ad or GIF-style clip
+    // to page-side media detection, which would close the widget (and take the
+    // unmute button with it) the moment the user muted from here.
+    const isMuted = !wc.isAudioMuted();
+    wc.setAudioMuted(isMuted);
+    let volume = 1;
+    if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
+      cachedMediaInfo.muted = isMuted;
+      if (typeof cachedMediaInfo.volume === 'number') volume = cachedMediaInfo.volume;
+      syncMediaStateToWindows();
+    }
+    for (const w of browserWindows) {
+      try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', { muted: isMuted, volume }); } catch (e) {}
+    }
   }
 });
 
@@ -3459,11 +3423,15 @@ async function updateCachedMediaInfo(wc, tabId, isPlaying, winHint) {
           } catch (e) {}
           return true; // Unknown: let the other signals decide.
         }
-        function producesSound(el) {
-          return !el.muted && el.volume > 0;
+        // A muted element is how sites (and autoplay policy) silence decorative
+        // clips. Volume 0 is deliberately not treated as silenced: the widget's
+        // volume control can reach 0, and the same player must stay detected so
+        // it can be raised again.
+        function isSilenced(el) {
+          return !!el.muted;
         }
         function isDecorative(el) {
-          if (producesSound(el)) return false;
+          if (!isSilenced(el)) return false;
           // Muted with no audio track: a GIF-style loop or silent background ad.
           if (!hasAudioTrack(el)) return true;
           // Muted loop without controls: decorative motion, not a player.
@@ -3479,15 +3447,15 @@ async function updateCachedMediaInfo(wc, tabId, isPlaying, winHint) {
                 const doc = f.contentDocument || (f.contentWindow && f.contentWindow.document);
                 if (doc) {
                   const el = Array.from(doc.querySelectorAll('video, audio')).find(candidate => !isDecorative(candidate));
-                  if (el && !el.paused && el.currentTime > 0 && producesSound(el)) return el;
+                  if (el && !el.paused && el.currentTime > 0 && !isSilenced(el)) return el;
                 }
               } catch(e) {}
             }
             return null;
           }
 
-          // 1. Actively playing element that is actually producing sound
-          const playing = elements.find(el => !el.paused && el.currentTime > 0 && !el.ended && producesSound(el));
+          // 1. Actively playing, audible element (not muted by the page)
+          const playing = elements.find(el => !el.paused && el.currentTime > 0 && !el.ended && !isSilenced(el));
           if (playing) return playing;
 
           // 2. Main video player (e.g. YouTube, Twitch) if actively playing or with watch progress.
@@ -3496,7 +3464,7 @@ async function updateCachedMediaInfo(wc, tabId, isPlaying, winHint) {
           if (mainVideo && (!mainVideo.paused || mainVideo.currentTime > 0) && !mainVideo.ended) return mainVideo;
 
           // 3. Paused media with progress the user watched (never a muted silent ad)
-          const pausedWithProgress = elements.find(el => el.paused && el.currentTime > 0 && !el.ended && producesSound(el));
+          const pausedWithProgress = elements.find(el => el.paused && el.currentTime > 0 && !el.ended && !isSilenced(el));
           if (pausedWithProgress) return pausedWithProgress;
 
           // 4. Check if MediaSession has active metadata indicating media interaction with playing/interacted element

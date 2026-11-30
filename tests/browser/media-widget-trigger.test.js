@@ -96,6 +96,15 @@ describe('multimedia widget media detection (issue #14)', () => {
     expect(info.muted).toBe(true);
   });
 
+  test('keeps a player whose widget volume was dragged to 0', () => {
+    video({ muted: false, volume: 0, paused: false, currentTime: 30 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+  });
+
   test('keeps paused media the user already watched', () => {
     video({ muted: false, paused: true, currentTime: 180 });
 
