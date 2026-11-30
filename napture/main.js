@@ -5799,6 +5799,14 @@ function openExtensionPopup(event, payload) {
   extensionPopupZoomFactor = zoom;
   extensionPopupAppliedSize = { width, height };
 
+  // target="_blank" links and window.open() inside an extension popup behave
+  // like they do in Chrome: the page opens in a normal Napture tab.
+  popup.webContents.setWindowOpenHandler((details) => {
+    const targetUrl = details && details.url;
+    if (targetUrl && targetUrl !== 'about:blank') openExtensionTab({ url: targetUrl });
+    return { action: 'deny' };
+  });
+
   popup.loadURL(popupUrl);
   popup.once('ready-to-show', () => {
     if (!popup.isDestroyed()) popup.show();
@@ -5824,8 +5832,14 @@ const extensionTabs = new Map();
 let nextExtensionTabId = 100000;
 
 // Extensions act while their popup has focus, so the focused window is the popup
-// itself (which ignores open-url-in-new-tab). Target the popup's parent app window.
-function getExtensionTargetWindow() {
+// itself (which ignores open-url-in-new-tab). Target the popup's parent app
+// window, or the browser window that owns the extension page that asked (a
+// full-page extension view runs in a normal Napture tab).
+function getExtensionTargetWindow(senderWebContents) {
+  if (senderWebContents && !senderWebContents.isDestroyed()) {
+    const senderWin = getWindowFromWebContents(senderWebContents);
+    if (senderWin && !senderWin.isDestroyed() && browserWindows.has(senderWin)) return senderWin;
+  }
   if (extensionPopupParent && !extensionPopupParent.isDestroyed()) return extensionPopupParent;
   const focused = BrowserWindow.getFocusedWindow();
   if (focused && browserWindows.has(focused)) return focused;
@@ -5835,10 +5849,10 @@ function getExtensionTargetWindow() {
   return null;
 }
 
-function openExtensionTab(props) {
+function openExtensionTab(props, senderWebContents) {
   const url = props && typeof props.url === 'string' && props.url ? props.url : 'about:blank';
   const id = nextExtensionTabId++;
-  const win = getExtensionTargetWindow();
+  const win = getExtensionTargetWindow(senderWebContents);
   const tab = {
     id,
     windowId: win && !win.isDestroyed() ? win.id : -1,
@@ -5861,16 +5875,7 @@ function openExtensionTab(props) {
   return tab;
 }
 
-ipcMain.handle('extensions:tabs-create', (event, props) => openExtensionTab(props));
-
-ipcMain.handle('extensions:open-full-page', () => {
-  if (!extensionPopupId) return null;
-  const popupUrl = extensionHost.getPopupUrl(extensionPopupId);
-  if (!popupUrl) return null;
-  const tab = openExtensionTab({ url: popupUrl + '#/' });
-  if (extensionPopupWindow && !extensionPopupWindow.isDestroyed()) extensionPopupWindow.close();
-  return tab;
-});
+ipcMain.handle('extensions:tabs-create', (event, props) => openExtensionTab(props, event.sender));
 
 ipcMain.handle('extensions:tabs-update', (event, { id, props }) => {
   const tab = extensionTabs.get(id);
@@ -5878,7 +5883,7 @@ ipcMain.handle('extensions:tabs-update', (event, { id, props }) => {
   const nextUrl = props && typeof props.url === 'string' ? props.url : '';
   if (nextUrl && nextUrl !== tab.url) {
     tab.url = nextUrl;
-    const win = getMainWindow();
+    const win = getExtensionTargetWindow(event.sender);
     if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
       win.show();

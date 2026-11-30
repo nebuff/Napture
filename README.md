@@ -7,11 +7,10 @@
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-blue.svg)](https://github.com/nebuff/napture)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen.svg)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Release](https://github.com/nebuff/Napture/actions/workflows/release.yml/badge.svg)](https://github.com/nebuff/Napture/actions/workflows/release.yml)
+[![Tests](https://github.com/nebuff/Napture/actions/workflows/tests.yml/badge.svg)](https://github.com/nebuff/Napture/actions/workflows/tests.yml)
 
 </div>
-
-> [!NOTE]
-> Napture is not **Abandoned** it is being remade for the modern web, Hopefully soon Napture will be ready again from is once was..
 
 ---
 

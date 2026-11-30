@@ -236,6 +236,52 @@ describe('main.js performance mode and frame rate', () => {
   });
 });
 
+describe('main.js getExtensionTargetWindow', () => {
+  const liveWin = (id) => ({ id, isDestroyed: () => false });
+
+  function loadTargetWindow({ popupParent = null, focused = null, windows = [] }) {
+    return loadFunctions(['getExtensionTargetWindow'], {
+      browserWindows: new Set(windows),
+      extensionPopupParent: popupParent,
+      getWindowFromWebContents: (wc) => (wc && wc.win ? wc.win : null),
+      BrowserWindow: { getFocusedWindow: () => focused }
+    }).getExtensionTargetWindow;
+  }
+
+  test('uses the browser window that owns the extension page', () => {
+    const appWin = liveWin(1);
+    const popupWin = liveWin(2);
+    const getTarget = loadTargetWindow({ popupParent: popupWin, windows: [appWin] });
+
+    expect(getTarget({ isDestroyed: () => false, win: appWin })).toBe(appWin);
+  });
+
+  test('routes popup senders to the popup parent window', () => {
+    const appWin = liveWin(1);
+    const popupWin = liveWin(2);
+    const getTarget = loadTargetWindow({ popupParent: appWin, windows: [appWin] });
+
+    expect(getTarget({ isDestroyed: () => false, win: popupWin })).toBe(appWin);
+  });
+
+  test('falls back to the focused window, then any open window', () => {
+    const appWin = liveWin(1);
+    const focused = liveWin(3);
+
+    expect(loadTargetWindow({ focused, windows: [appWin, focused] })(null)).toBe(focused);
+    expect(loadTargetWindow({ windows: [appWin] })(null)).toBe(appWin);
+    expect(loadTargetWindow({})(null)).toBeNull();
+  });
+
+  test('ignores destroyed senders and windows', () => {
+    const destroyed = { id: 4, isDestroyed: () => true };
+    const getTarget = loadTargetWindow({ windows: [destroyed] });
+
+    expect(getTarget({ isDestroyed: () => true, win: destroyed })).toBeNull();
+    expect(getTarget(null)).toBeNull();
+  });
+});
+
 describe('main.js isWindows11', () => {
   test('is always false off Windows', () => {
     const { isWindows11 } = loadFunctions(['isWindows11'], {
