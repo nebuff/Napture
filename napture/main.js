@@ -5063,6 +5063,13 @@ ipcMain.on('open-shortcuts-window', () => {
   openShortcutsWindow();
 });
 
+// Opens a fresh browser window from the sidebar drag gesture. The window is
+// marked detached so it starts on its own welcome tab instead of restoring
+// (and duplicating) the session tabs in the original window.
+ipcMain.on('open-new-window', () => {
+  createBrowserWindow({ isDetached: true });
+});
+
 let aboutWindow = null;
 
 function getAboutHtml() {
