@@ -4820,16 +4820,23 @@ ${getReleaseNotesSource()}
       const select = document.getElementById('container-settings-site-container');
       if (!select) return;
       const previous = select.value;
-      select.innerHTML = '<option value="none">No Container</option>';
-      containerSettingsState.containers.forEach(function (container) {
+      const containers = containerSettingsState.containers;
+      select.innerHTML = '';
+      containers.forEach(function (container) {
         const option = document.createElement('option');
         option.value = container.id;
         option.textContent = container.name;
         select.appendChild(option);
       });
-      if (previous && (previous === 'none' || containerSettingsState.containers.some(function (container) { return container.id === previous; }))) {
-        select.value = previous;
-      }
+
+      const assignButton = document.getElementById('btn-assign-container-site');
+      const hasContainers = containers.length > 0;
+      select.disabled = !hasContainers;
+      if (assignButton) assignButton.disabled = !hasContainers;
+      if (!hasContainers) return;
+
+      const previousStillExists = previous && containers.some(function (container) { return container.id === previous; });
+      select.value = previousStillExists ? previous : containers[0].id;
     }
 
     function renderContainerSettingsForm() {
@@ -4992,6 +4999,10 @@ ${getReleaseNotesSource()}
         if (!site) {
           showToast('Enter a site first.');
           siteInput.focus();
+          return;
+        }
+        if (!siteSelect.value) {
+          showToast('Create a container first.');
           return;
         }
         window.naptureAPI.setContainerSite(site, siteSelect.value).then(function (next) {

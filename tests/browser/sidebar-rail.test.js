@@ -131,6 +131,9 @@ describe('Sidebar collapse', () => {
   it('keeps the mark visible and stacks the rail actions vertically', () => {
     expect(htmlContent).toContain('id="brand-menu-btn"');
     expect(htmlContent).toContain('class="brand-logo"');
+    // Container management stays in Settings, not in the logo menu.
+    expect(htmlContent).not.toContain('id="menu-item-containers"');
+    expect(htmlContent).not.toContain('Manage Containers');
     expect(htmlContent).not.toContain('sidebar-expand-btn');
     expect(cssContent).not.toContain('.sidebar-expand-btn');
     expect(cssContent).toContain('body.sidebar-collapsed .brand-logo');

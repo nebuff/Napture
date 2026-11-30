@@ -973,22 +973,25 @@ const handleContextMenu = (e, params, targetWebContents) => {
     // menu: one parent row, the container list as a nested panel.
     let containerChoices = [];
     try { containerChoices = containerStore.getContainers(); } catch (err) {}
-    const openUrlInNewTab = (url, containerId) => {
+    const openUrlInNewTab = (url, containerId, ignoreAssignment = false) => {
       try {
         const mw = getWindowFromWebContents(targetWebContents) || getMainWindow();
         if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
-          mw.webContents.send('open-url-in-new-tab', { url, containerId });
+          const destinationContainerId = ignoreAssignment
+            ? containerId
+            : containerStore.resolveOpenContainerId(url, containerId);
+          mw.webContents.send('open-url-in-new-tab', { url, containerId: destinationContainerId });
         }
       } catch (err) {
         console.error('[ContextMenu] open-url-in-new-tab error:', err);
       }
     };
     const containerMenuItems = (url) => {
-      const items = [{ label: 'No Container', click: () => openUrlInNewTab(url, 'none') }];
+      const items = [{ label: 'No Container', click: () => openUrlInNewTab(url, 'none', true) }];
       if (containerChoices.length > 0) {
         items.push({ type: 'separator' });
         containerChoices.forEach((container) => {
-          items.push({ label: container.name, click: () => openUrlInNewTab(url, container.id) });
+          items.push({ label: container.name, click: () => openUrlInNewTab(url, container.id, true) });
         });
       }
       return items;
@@ -2800,7 +2803,8 @@ function setupTabView(view, tabId, win) {
   webContents.setWindowOpenHandler((details) => {
     const targetUrl = unwrapRedirectUrl(details.url);
     const sourceContainerId = getTabContainerId(tabId);
-    const sourcePartition = containerStore.getPartitionForContainer(sourceContainerId);
+    const destinationContainerId = containerStore.resolveOpenContainerId(targetUrl, sourceContainerId);
+    const destinationPartition = containerStore.getPartitionForContainer(destinationContainerId);
 
     // Determine if this is a genuine programmatic popup window (e.g. OAuth dialog or custom popup with explicit geometry/features)
     const hasPopupFeatures = typeof details.features === 'string' && details.features.length > 0 && (
@@ -2831,7 +2835,7 @@ function setupTabView(view, tabId, win) {
             contextIsolation: true,
             sandbox: true,
             preload: path.join(__dirname, 'tab-preload.js'),
-            ...(sourcePartition ? { partition: sourcePartition } : {})
+            ...(destinationPartition ? { partition: destinationPartition } : {})
           }
         }
       };
@@ -2839,7 +2843,7 @@ function setupTabView(view, tabId, win) {
 
     const targetWin = getTargetWin() || getMainWindow();
     if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.webContents.send('open-url-in-new-tab', { url: targetUrl, containerId: sourceContainerId });
+      targetWin.webContents.send('open-url-in-new-tab', { url: targetUrl, containerId: destinationContainerId });
     }
     return { action: 'deny' };
   });

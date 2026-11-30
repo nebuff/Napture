@@ -3308,7 +3308,6 @@ const brandMenuBtn = document.getElementById('brand-menu-btn');
 const naptureMainMenu = document.getElementById('napture-main-menu');
 const menuItemNewTab = document.getElementById('menu-item-new-tab');
 const menuItemNewContainerTab = document.getElementById('menu-item-new-container-tab');
-const menuItemContainers = document.getElementById('menu-item-containers');
 const menuItemHistory = document.getElementById('menu-item-history');
 const menuItemDownloads = document.getElementById('menu-item-downloads');
 const menuItemAbout = document.getElementById('menu-item-about');
@@ -3325,9 +3324,6 @@ function executeMenuAction(actionName) {
       break;
     case 'new-container-tab':
       openContainerPicker({ mode: 'new', url: 'napture://welcome', switchTo: true, anchor: brandMenuBtn });
-      break;
-    case 'containers':
-      openContainerSettings();
       break;
     case 'history':
       openInternalPage('napture://history', 'History');
@@ -3372,7 +3368,6 @@ if (brandMenuBtn && naptureMainMenu) {
     const id = btn.id;
     if (id === 'menu-item-new-tab') executeMenuAction('new-tab');
     else if (id === 'menu-item-new-container-tab') executeMenuAction('new-container-tab');
-    else if (id === 'menu-item-containers') executeMenuAction('containers');
     else if (id === 'menu-item-history') executeMenuAction('history');
     else if (id === 'menu-item-downloads') executeMenuAction('downloads');
     else if (id === 'menu-item-about') executeMenuAction('about');

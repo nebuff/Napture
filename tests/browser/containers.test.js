@@ -64,9 +64,24 @@ describe('site assignments', () => {
     expect(containers.getAssignedContainerId('https://example.com/other')).toBe('work');
     expect(containers.getContainerSites('work')).toEqual(['example.com']);
 
+    // Settings accepts bare site text, including a pasted path without a scheme.
+    containers.setSiteContainer('www.example.org/cart', 'work');
+    expect(containers.getAssignedContainerId('https://example.org/checkout')).toBe('work');
+    expect(containers.getContainerSites('work')).toEqual(['example.com', 'example.org']);
+
     containers.setSiteContainer('https://example.com', 'none');
+    containers.setSiteContainer('example.org', 'none');
     expect(containers.getAssignedContainerId('https://example.com')).toBe('none');
+    expect(containers.getAssignedContainerId('https://example.org')).toBe('none');
     expect(containers.getContainerSites('work')).toEqual([]);
+  });
+
+  it('resolves an assigned site over the container that opened the link', () => {
+    containers.setSiteContainer('https://www.example.com/login', 'work');
+
+    expect(containers.resolveOpenContainerId('https://example.com/other', 'personal')).toBe('work');
+    expect(containers.resolveOpenContainerId('https://unassigned.example/', 'personal')).toBe('personal');
+    expect(containers.resolveOpenContainerId('https://unassigned.example/', 'none')).toBe('none');
   });
 
   it('drops assignments when their container is deleted', () => {

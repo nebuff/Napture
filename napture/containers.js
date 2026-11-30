@@ -255,11 +255,34 @@ function getAssignedContainerId(url) {
   return normalizeContainerId(sites[site]);
 }
 
+// Accepts either a full URL or the bare site text people type into Settings
+// (for example "example.com" or "www.example.com/path").
+function siteKeyForInput(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (!/^https?:$/.test(parsed.protocol)) return '';
+    return siteKeyForUrl(withScheme);
+  } catch (e) {
+    return '';
+  }
+}
+
+// A site assignment wins over the tab/container that opened the URL. Explicit
+// user choices (for example an "Open in container" menu item) call the store
+// directly and are not routed through this helper.
+function resolveOpenContainerId(url, fallbackContainerId = DEFAULT_CONTAINER_ID) {
+  const assigned = getAssignedContainerId(url);
+  if (assigned !== DEFAULT_CONTAINER_ID) return assigned;
+  const fallback = normalizeContainerId(fallbackContainerId);
+  return fallback !== DEFAULT_CONTAINER_ID && getContainer(fallback) ? fallback : DEFAULT_CONTAINER_ID;
+}
+
 function setSiteContainer(urlOrSite, containerId) {
   const { getSetting } = getSettingApi();
-  const site = String(urlOrSite || '').startsWith('http')
-    ? siteKeyForUrl(urlOrSite)
-    : String(urlOrSite || '').trim().toLowerCase().replace(/^www\./, '');
+  const site = siteKeyForInput(urlOrSite);
   if (!site) throw new Error('Only http(s) sites can be assigned to a container.');
 
   const sites = getSetting('containerSites', {});
@@ -316,6 +339,7 @@ module.exports = {
   normalizeIcon,
   normalizeName,
   siteKeyForUrl,
+  siteKeyForInput,
   getContainers,
   getContainer,
   findContainerByName,
@@ -324,6 +348,7 @@ module.exports = {
   deleteContainer,
   readSites,
   getAssignedContainerId,
+  resolveOpenContainerId,
   setSiteContainer,
   getContainerSites,
   getPartitionForContainer,

@@ -302,11 +302,17 @@ describe('Containers settings management', () => {
 
       const siteInput = document.getElementById('container-settings-site-input');
       const siteSelect = document.getElementById('container-settings-site-container');
+      const optionValues = Array.from(siteSelect.options).map((option) => option.value);
+      expect(optionValues).not.toContain('none');
+      expect(optionValues).toEqual(['work', 'research']);
+      expect(siteSelect.value).toBe('work');
+
+      // The first container is selected by default; "No Container" is not an
+      // option, so assigning works without touching the picker.
       siteInput.value = 'new.example';
-      siteSelect.value = 'research';
       document.getElementById('btn-assign-container-site').click();
       await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(assigned).toEqual({ site: 'new.example', containerId: 'research' });
+      expect(assigned).toEqual({ site: 'new.example', containerId: 'work' });
     } finally {
       dom.window.close();
     }
