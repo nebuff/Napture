@@ -1805,6 +1805,7 @@ function createWarmWindow() {
     lastViewportBounds: null,
     isHtmlFullscreen: false,
     tabs: new Set(),
+    pinnedTabs: new Set(),
     // Tabs registered with the window but intentionally running no renderer
     // process (lazy session restore or memory-saver sleep). They hydrate on
     // first activation, like Firefox/Chrome's unloaded tabs.
@@ -1962,6 +1963,7 @@ function createBrowserWindow(options = {}) {
     lastViewportBounds: null,
     isHtmlFullscreen: false,
     tabs: new Set(),
+    pinnedTabs: new Set(),
     // Tabs registered with the window but intentionally running no renderer
     // process (lazy session restore or memory-saver sleep). They hydrate on
     // first activation, like Firefox/Chrome's unloaded tabs.
@@ -6876,7 +6878,8 @@ function saveCurrentSessionFromMain() {
               id: tabId,
               url: info.url,
               title: info.title || 'New Tab',
-              isPinned: 0,
+              // Mark pins so a restart does not restore them as regular tabs.
+              isPinned: state.pinnedTabs && state.pinnedTabs.has(tabId) ? 1 : 0,
               containerId: getTabContainerId(tabId)
             });
           }
@@ -6889,7 +6892,8 @@ function saveCurrentSessionFromMain() {
           id: tabId,
           url: rawUrl,
           title: title,
-          isPinned: 0,
+          // Mark pins so a restart does not restore them as regular tabs.
+          isPinned: state.pinnedTabs && state.pinnedTabs.has(tabId) ? 1 : 0,
           containerId: getTabContainerId(tabId)
         });
       }

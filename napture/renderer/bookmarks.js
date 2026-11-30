@@ -423,6 +423,11 @@ function renderCustomBookmarks() {
         if (typeof window.naptureAPI !== 'undefined' && window.naptureAPI.setDraggingState) {
           window.naptureAPI.setDraggingState(true);
         }
+        // Reveal the empty Pinned drop zone while a bookmark is dragged, just
+        // like a regular tab drag does.
+        if (typeof renderPinnedSites === 'function') {
+          renderPinnedSites();
+        }
         if (e.dataTransfer) {
           if (typeof emptyDragImage !== 'undefined') {
             e.dataTransfer.setDragImage(emptyDragImage, 0, 0);
@@ -1693,17 +1698,18 @@ if (targetBookmarksContainer) {
       activeDragState.targetInfo = { type: 'bookmark' };
     }
     
-    // Check if dragging a tab
+    // Check if dragging a tab or a pinned site
     let droppedTab = (typeof draggedTab !== 'undefined' && draggedTab && draggedTab.source !== 'bookmark') ? draggedTab : null;
     if (!droppedTab && e.dataTransfer) {
       try {
         const raw = e.dataTransfer.getData('text/plain');
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (parsed.tabId && parsed.url && parsed.source !== 'bookmark') droppedTab = parsed;
+          if (parsed.source === 'pinned' || (parsed.tabId && parsed.url && parsed.source !== 'bookmark')) droppedTab = parsed;
         }
       } catch(e) {}
     }
+    const isPinnedDrop = Boolean(droppedTab && droppedTab.source === 'pinned');
 
     if (droppedTab && droppedTab.url) {
       const newBookmark = {
@@ -1773,7 +1779,12 @@ if (targetBookmarksContainer) {
       dropTarget?.classList.remove('drop-target-top', 'drop-target-bottom');
       const allBookmarks = Array.from(bookmarksContainer.querySelectorAll('.bookmark-item'));
       allBookmarks.forEach(t => t.classList.remove('shift-down', 'shift-up'));
-      
+
+      // A pinned site becomes a bookmark: drop the shortcut, keep its open tab.
+      if (isPinnedDrop && typeof unpinPinnedSite === 'function') {
+        unpinPinnedSite(droppedTab);
+      }
+
       saveBookmarks();
       renderCustomBookmarks();
       if (typeof renderTabs === 'function') renderTabs();
