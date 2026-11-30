@@ -30,6 +30,10 @@
 - **Tab & Session Management** – Multi-tab workspace with session restore, tab previews, and memory-saving hibernation.
 - **Cross-Platform Compatibility** – Native packaging support for Linux (AppImage, Deb, Rpm, Flatpak, Snap), Windows (Installer & Portable), and macOS (Apple Silicon & Intel).
 
+## DRM playback (Widevine)
+
+Spotify and other DRM-protected services need a Widevine CDM, which Electron does not ship. When running from source, Napture reuses the CDM installed with Google Chrome, Chromium, Microsoft Edge or Brave; set `NAPTURE_WIDEVINE_CDM_PATH` to the directory containing `manifest.json` to use a different one. Packaged builds load `WidevineCdm` from beside the executable, so licensed CDM files must be placed in `napture/build/widevine` before packaging (see its README). CDM files are not distributed with Napture.
+
 ---
 
 ## Installing

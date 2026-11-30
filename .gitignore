@@ -19,6 +19,10 @@ dist/
 *.node
 build/Release/
 
+# Widevine CDM payloads are licensed and must not be committed
+napture/build/widevine/*
+!napture/build/widevine/README.md
+
 # Cache & temporary directories
 .cache/
 .tmp/

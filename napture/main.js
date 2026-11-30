@@ -17,6 +17,7 @@ const {
 const tabSleeper = require('./tab-sleeper');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
+const { registerWidevineCdm } = require('./widevine');
 // The global design system, inlined into standalone overlay documents that are
 // loaded from a data URL or a temp path where relative stylesheets cannot resolve.
 let _designSystemCss = null;
@@ -1488,6 +1489,15 @@ const activeChromiumVersion = process.versions.chrome || getDeclaredVersion('chr
 const activeElectronVersion = process.versions.electron || getDeclaredVersion('electronVersion') || 'Unknown';
 const cleanUserAgent = `Mozilla/5.0 (${getPlatformUA()}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${activeChromiumVersion} Safari/537.36`;
 app.userAgentFallback = cleanUserAgent;
+
+// Spotify and other DRM services need a Widevine CDM, which Electron does not
+// ship. Register a locally available CDM before any tab renderer starts;
+// otherwise protected media requests fail with NotSupportedError.
+try {
+  registerWidevineCdm({ app });
+} catch (e) {
+  console.warn('[Widevine] Failed to initialise CDM support:', e && e.message);
+}
 
 // Register protocol privileges before app is ready
 registerCustomProtocols();
