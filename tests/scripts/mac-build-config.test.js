@@ -30,9 +30,11 @@ describe('macOS Build Configuration & Entitlements', () => {
         const entitlementsContent = fs.readFileSync(entitlementsPath, 'utf8');
         expect(entitlementsContent).toContain('com.apple.security.cs.allow-jit');
         expect(entitlementsContent).toContain('com.apple.security.cs.allow-unsigned-executable-memory');
+        expect(entitlementsContent).toContain('com.apple.security.cs.disable-library-validation');
 
         const inheritContent = fs.readFileSync(entitlementsInheritPath, 'utf8');
         expect(inheritContent).toContain('com.apple.security.inherit');
+        expect(inheritContent).toContain('com.apple.security.cs.disable-library-validation');
     });
 
     test('GitHub Actions build.yml includes macOS artifacts and manifest uploads', () => {

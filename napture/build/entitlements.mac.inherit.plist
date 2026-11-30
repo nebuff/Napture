@@ -10,5 +10,9 @@
     <true/>
     <key>com.apple.security.inherit</key>
     <true/>
+    <!-- The CDM can be loaded by a helper process, which needs the same
+         library-validation exception as the main app. -->
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
   </dict>
 </plist>

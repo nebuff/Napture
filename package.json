@@ -72,6 +72,10 @@
     "directories": {
       "output": "dist"
     },
+    "electronVersion": "46.0.0-alpha.7+wvcus",
+    "electronDownload": {
+      "mirror": "https://github.com/castlabs/electron-releases/releases/download/"
+    },
     "files": [
       "napture/**/*",
       "versions.json",
@@ -82,6 +86,12 @@
       "target": [
         "nsis",
         "portable"
+      ],
+      "extraFiles": [
+        {
+          "from": "napture/build/widevine",
+          "to": "WidevineCdm"
+        }
       ]
     },
     "nsis": {
@@ -101,6 +111,12 @@
       "target": [
         "dmg",
         "zip"
+      ],
+      "extraFiles": [
+        {
+          "from": "napture/build/widevine",
+          "to": "MacOS/WidevineCdm"
+        }
       ],
       "category": "public.app-category.productivity",
       "identity": "-",
@@ -155,6 +171,12 @@
     ],
     "linux": {
       "icon": "napture/build/icons",
+      "extraFiles": [
+        {
+          "from": "napture/build/widevine",
+          "to": "WidevineCdm"
+        }
+      ],
       "synopsis": "Lightweight, cross-platform Chromium Forked web browser",
       "description": "Lightweight, cross-platform Chromium Forked web browser",
       "category": "Network;WebBrowser",
