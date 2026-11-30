@@ -32,7 +32,7 @@
 
 ## DRM playback (Widevine)
 
-Spotify and other DRM-protected services need a Widevine CDM, which Electron does not ship. When running from source, Napture reuses the CDM installed with Google Chrome, Chromium, Microsoft Edge or Brave; set `NAPTURE_WIDEVINE_CDM_PATH` to the directory containing `manifest.json` to use a different one. Packaged builds use castlabs' Electron for Content Security, which installs and updates the Widevine CDM from Google's component service on first launch (so the first launch needs a network connection). A licensed CDM can still be bundled in `napture/build/widevine` for offline installs; see its README. CDM files are not distributed with Napture.
+Spotify and other DRM-protected services need a Widevine CDM, which Electron does not ship. When running from source, Napture reuses the CDM installed with Google Chrome, Chromium, Microsoft Edge or Brave; set `NAPTURE_WIDEVINE_CDM_PATH` to the directory containing `manifest.json` to use a different one. Packaged builds use castlabs' Electron for Content Security, which installs and updates the Widevine CDM from Google's component service on first launch (so the first launch needs a network connection). A licensed CDM can still be bundled in `napture/build/widevine` for offline installs; see its README. CDM files are not distributed with Napture. CI packages the ECS runtime on Windows and macOS and smoke-tests the live CDM/EME status; see `.github/workflows/ecs-widevine-smoke.yml`.
 
 ---
 

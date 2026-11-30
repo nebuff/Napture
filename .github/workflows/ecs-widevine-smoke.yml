@@ -1,0 +1,80 @@
+name: ECS Widevine Smoke
+
+# Packaging happens on the target OS so the smoke test exercises the real ECS
+# binary, app bundle/exe and component updater. The test needs network access on
+# first launch so the CDM can be installed from Google's component service.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'napture/main.js'
+      - 'napture/preload.js'
+      - 'napture/settings-ui.js'
+      - 'napture/widevine.js'
+      - 'napture/build/entitlements.mac.plist'
+      - 'napture/build/entitlements.mac.inherit.plist'
+      - 'napture/build/widevine/**'
+      - 'scripts/smoke-ecs-widevine.js'
+      - '.github/workflows/ecs-widevine-smoke.yml'
+  pull_request:
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'napture/main.js'
+      - 'napture/preload.js'
+      - 'napture/settings-ui.js'
+      - 'napture/widevine.js'
+      - 'napture/build/entitlements.mac.plist'
+      - 'napture/build/entitlements.mac.inherit.plist'
+      - 'napture/build/widevine/**'
+      - 'scripts/smoke-ecs-widevine.js'
+      - '.github/workflows/ecs-widevine-smoke.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ecs-widevine-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
+
+jobs:
+  smoke:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run verify:engine
+
+      - name: Package the ECS runtime
+        run: npx electron-builder --dir
+
+      - name: Smoke-test the live Widevine status
+        run: node scripts/smoke-ecs-widevine.js
+
+      - name: Upload the smoke log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecs-widevine-${{ matrix.os }}
+          path: dist/ecs-smoke.log
+          if-no-files-found: ignore
