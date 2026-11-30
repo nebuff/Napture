@@ -168,6 +168,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   zoomOut: () => ipcRenderer.send('zoom-out'),
   zoomReset: () => ipcRenderer.send('zoom-reset'),
   openShortcutsWindow: () => ipcRenderer.send('open-shortcuts-window'),
+  openNewWindow: () => ipcRenderer.send('open-new-window'),
   openAboutWindow: () => ipcRenderer.send('open-about-window'),
   openSettingsWindow: (options) => ipcRenderer.send('open-settings-window', options),
   onSettingsNavigate: (callback) => {
@@ -176,6 +177,36 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return () => ipcRenderer.removeListener('settings-navigate', subscription);
   },
   getSettings: () => ipcRenderer.invoke('get-settings'),
+  getDrmStatus: async () => {
+    const status = { version: null, source: null, disabled: false, pending: false, error: null };
+    try {
+      const base = await ipcRenderer.invoke('get-widevine-status');
+      if (base && typeof base === 'object') Object.assign(status, base);
+    } catch (err) {
+      status.error = (err && err.message) || 'Widevine status unavailable';
+    }
+
+    if (typeof navigator === 'undefined' || typeof navigator.requestMediaKeySystemAccess !== 'function') {
+      status.eme = { supported: false, error: 'Encrypted Media Extensions are unavailable' };
+      return status;
+    }
+
+    try {
+      // AAC is what Spotify uses; a successful access object means the CDM is
+      // installed and EME can create a MediaKeys session for it.
+      const access = await navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
+        initDataTypes: ['cenc'],
+        audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }]
+      }]);
+      status.eme = {
+        supported: !!access,
+        keySystem: (access && access.keySystem) || 'com.widevine.alpha'
+      };
+    } catch (err) {
+      status.eme = { supported: false, error: (err && err.name) || 'NotSupportedError' };
+    }
+    return status;
+  },
   saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
   getContainers: () => ipcRenderer.invoke('containers:get-state'),
   createContainer: (data) => ipcRenderer.invoke('containers:create', data),

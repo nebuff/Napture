@@ -536,6 +536,77 @@ function buildSettingsPage() {
       color: var(--text-secondary);
     }
 
+    /* Widevine troubleshooting disclosure */
+    .widevine-help {
+      border-top: 1px solid var(--border-color);
+    }
+
+    .widevine-help-summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      cursor: pointer;
+      list-style: none;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .widevine-help-summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .widevine-help-summary:hover {
+      color: var(--accent);
+    }
+
+    .widevine-help-chevron {
+      flex-shrink: 0;
+      color: var(--text-muted);
+      transition: transform 0.2s ease;
+    }
+
+    .widevine-help[open] .widevine-help-chevron {
+      transform: rotate(180deg);
+    }
+
+    .widevine-help-body {
+      padding: 0 20px 16px;
+      font-size: 12px;
+      line-height: 1.65;
+      color: var(--text-secondary);
+      overflow-wrap: anywhere;
+    }
+
+    .widevine-help-body p {
+      margin: 0 0 8px;
+    }
+
+    .widevine-help-body ol {
+      margin: 0 0 8px;
+      padding-left: 20px;
+    }
+
+    .widevine-help-body li {
+      margin-bottom: 5px;
+    }
+
+    .widevine-help-body strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .widevine-help-body code {
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-primary);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
+
     /* Container management */
     .container-settings-item .row-label {
       display: flex;
@@ -2380,6 +2451,24 @@ function buildSettingsPage() {
             </div>
           </div>
 
+          <!-- Widevine DRM Status -->
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('widevine_label')}</div>
+                <div class="row-desc" id="widevine-status-desc">${t('widevine_checking')}</div>
+              </div>
+              <div id="badge-widevine-status" class="update-status-badge" style="display: none; padding: 6px 12px; border-radius: 4px; font-weight: 600; font-size: 13px;"></div>
+            </div>
+            <details class="widevine-help" id="widevine-help" style="display: none;">
+              <summary class="widevine-help-summary">
+                <span id="widevine-help-title">How to fix this</span>
+                <svg class="widevine-help-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+              </summary>
+              <div class="widevine-help-body" id="widevine-help-body"></div>
+            </details>
+          </div>
+
           <!-- Technical Metrics Table -->
           <div class="card-group">
             <table class="metrics-table">
@@ -2552,9 +2641,172 @@ ${getReleaseNotesSource()}
       }
     }
 
+    function widevinePlatformFromStatus(status) {
+      if (status && typeof status.platform === 'string' && status.platform) return status.platform;
+      const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+      if (/Windows/i.test(ua)) return 'win32';
+      if (/Mac OS X|Macintosh/i.test(ua)) return 'darwin';
+      if (/Linux/i.test(ua)) return 'linux';
+      return 'unknown';
+    }
+
+    function widevineHelpHtml(platform, disabled) {
+      if (disabled) {
+        if (platform === 'win32') {
+          return '<p>Widevine is turned off by the <code>NAPTURE_DISABLE_WIDEVINE</code> environment variable.</p>' +
+            '<ol>' +
+            '<li>Open Start > Settings > System > About > Advanced system settings > Environment Variables.</li>' +
+            '<li>Remove <code>NAPTURE_DISABLE_WIDEVINE</code> from your user or system variables.</li>' +
+            '<li>Restart Napture and open Settings > About again.</li>' +
+            '</ol>';
+        }
+        if (platform === 'darwin') {
+          return '<p>Widevine is turned off by the <code>NAPTURE_DISABLE_WIDEVINE</code> environment variable.</p>' +
+            '<ol>' +
+            '<li>Remove <code>NAPTURE_DISABLE_WIDEVINE</code> from the shell profile or launch environment that starts Napture (for example <code>~/.zshrc</code>).</li>' +
+            '<li>Restart Napture and open Settings > About again.</li>' +
+            '</ol>';
+        }
+        if (platform === 'linux') {
+          return '<p>Widevine is turned off by the <code>NAPTURE_DISABLE_WIDEVINE</code> environment variable.</p>' +
+            '<ol>' +
+            '<li>Remove <code>NAPTURE_DISABLE_WIDEVINE</code> from your shell profile or launch environment (for example <code>~/.bashrc</code> or <code>~/.profile</code>).</li>' +
+            '<li>Restart Napture and open Settings > About again.</li>' +
+            '</ol>';
+        }
+        return '<p>Widevine is turned off by the <code>NAPTURE_DISABLE_WIDEVINE</code> environment variable.</p>' +
+          '<ol>' +
+          '<li>Remove <code>NAPTURE_DISABLE_WIDEVINE</code> from the environment that launches Napture.</li>' +
+          '<li>Restart Napture and open Settings > About again.</li>' +
+          '</ol>';
+      }
+
+      if (platform === 'win32') {
+        return '<p><strong>Packaged Napture builds install Widevine automatically.</strong> Connect to the internet and restart Napture so it can download the CDM.</p>' +
+          '<ol>' +
+          '<li>If Windows Defender Firewall or your antivirus asks, allow Napture to use the network, and do not block <code>widevinecdm.dll</code>.</li>' +
+          '<li>Open Settings > About again to recheck the status.</li>' +
+          '</ol>' +
+          '<p><strong>Running from source?</strong> Install Google Chrome or Microsoft Edge, or set <code>NAPTURE_WIDEVINE_CDM_PATH</code> to the folder containing <code>manifest.json</code>, then restart Napture.</p>' +
+          '<p>Protected playback also depends on the service allowing web playback in your account and region.</p>';
+      }
+      if (platform === 'darwin') {
+        return '<p><strong>Packaged Napture builds install Widevine automatically.</strong> Connect to the internet and restart Napture so it can download the CDM.</p>' +
+          '<ol>' +
+          '<li>Use an official signed Napture build. If macOS blocked the app, allow it in System Settings > Privacy & Security, then reopen it. Releases include the library-validation entitlement Widevine needs.</li>' +
+          '<li>Open Settings > About again to recheck the status.</li>' +
+          '</ol>' +
+          '<p><strong>Running from source?</strong> Install Google Chrome, Microsoft Edge or Brave, or set <code>NAPTURE_WIDEVINE_CDM_PATH</code> to the folder containing <code>manifest.json</code>, then restart Napture.</p>' +
+          '<p>Protected playback also depends on the service allowing web playback in your account and region.</p>';
+      }
+      if (platform === 'linux') {
+        return '<p><strong>Packaged Napture builds install Widevine automatically.</strong> Connect to the internet and restart Napture so it can download the CDM.</p>' +
+          '<ol>' +
+          '<li>Make sure a firewall, VPN or proxy is not blocking Napture from reaching the Google component update service.</li>' +
+          '<li>Open Settings > About again to recheck the status.</li>' +
+          '</ol>' +
+          '<p><strong>Running from source?</strong> Install Google Chrome or Chromium, or set <code>NAPTURE_WIDEVINE_CDM_PATH</code> to the folder containing <code>manifest.json</code>, then restart Napture.</p>' +
+          '<p>Protected playback also depends on the service allowing web playback in your account and region.</p>';
+      }
+      return '<p><strong>Packaged Napture builds install Widevine automatically.</strong> Connect to the internet and restart Napture.</p>' +
+        '<ol>' +
+        '<li>Allow Napture through your firewall, VPN or proxy so it can reach the Google component update service.</li>' +
+        '<li>Open Settings > About again to recheck the status.</li>' +
+        '</ol>' +
+        '<p><strong>Running from source?</strong> Install Google Chrome, Chromium, Microsoft Edge or Brave, or set <code>NAPTURE_WIDEVINE_CDM_PATH</code> to the folder containing <code>manifest.json</code>.</p>';
+    }
+
+    function setWidevineHelp(visible, platform, disabled) {
+      const help = document.getElementById('widevine-help');
+      const title = document.getElementById('widevine-help-title');
+      const body = document.getElementById('widevine-help-body');
+      if (!help || !body) return;
+      if (!visible) {
+        help.style.display = 'none';
+        help.open = false;
+        return;
+      }
+      const labels = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
+      if (title) title.textContent = labels[platform] ? 'How to fix this on ' + labels[platform] : 'How to fix this';
+      body.innerHTML = widevineHelpHtml(platform, !!disabled);
+      help.style.display = 'block';
+    }
+
+    function setWidevineBadge(state, label) {
+      const badge = document.getElementById('badge-widevine-status');
+      if (!badge) return;
+      const styles = {
+        available: ['success', 'rgba(52, 211, 153, 0.1)'],
+        unavailable: ['error', 'rgba(248, 113, 113, 0.1)'],
+        checking: ['info', 'rgba(129, 140, 248, 0.1)']
+      };
+      const [className, background] = styles[state] || styles.checking;
+      badge.textContent = label;
+      badge.className = 'update-status-badge ' + className;
+      badge.style.display = 'inline-flex';
+      badge.style.background = background;
+    }
+
+    async function refreshWidevineStatus() {
+      const desc = document.getElementById('widevine-status-desc');
+      if (!desc) return;
+      desc.textContent = 'Checking installed CDM and protected playback support...';
+      setWidevineHelp(false);
+
+      if (!window.naptureAPI || typeof window.naptureAPI.getDrmStatus !== 'function') {
+        desc.textContent = 'Widevine status is unavailable. Protected playback may not work.';
+        setWidevineBadge('unavailable', 'Unavailable');
+        setWidevineHelp(true, widevinePlatformFromStatus(null), false);
+        return;
+      }
+
+      try {
+        const status = await window.naptureAPI.getDrmStatus();
+        const platform = widevinePlatformFromStatus(status);
+        if (!status) {
+          desc.textContent = 'Widevine status is unavailable. Protected playback may not work.';
+          setWidevineBadge('unavailable', 'Unavailable');
+          setWidevineHelp(true, platform, false);
+          return;
+        }
+        if (status.disabled) {
+          desc.textContent = 'Widevine is disabled with NAPTURE_DISABLE_WIDEVINE. Protected playback is unavailable.';
+          setWidevineBadge('unavailable', 'Disabled');
+          setWidevineHelp(true, platform, true);
+          return;
+        }
+        if (status.pending) {
+          desc.textContent = 'Installing the Widevine CDM... Protected playback will be available when it finishes.';
+          setWidevineBadge('checking', 'Installing');
+          setWidevineHelp(false);
+          return;
+        }
+
+        const eme = status.eme || {};
+        const versionText = status.version ? 'CDM ' + status.version : 'CDM not installed';
+        if (eme.supported) {
+          desc.textContent = versionText + ' · Protected playback (EME) is available.';
+          setWidevineBadge('available', 'Available');
+          setWidevineHelp(false);
+          return;
+        }
+
+        const reason = eme.error ? ' (' + eme.error + ')' : '';
+        const statusReason = !status.version && status.error ? ' (' + status.error + ')' : '';
+        desc.textContent = versionText + statusReason + ' · Protected playback (EME) is unavailable' + reason + '.';
+        setWidevineBadge('unavailable', 'Unavailable');
+        setWidevineHelp(true, platform, false);
+      } catch (err) {
+        desc.textContent = 'Could not check Widevine status. Protected playback may be unavailable.';
+        setWidevineBadge('unavailable', 'Unavailable');
+        setWidevineHelp(true, widevinePlatformFromStatus(null), false);
+      }
+    }
+
     // Check status on load and on window focus
     checkDefaultBrowserStatus();
     window.addEventListener('focus', checkDefaultBrowserStatus);
+    refreshWidevineStatus();
 
     // Check URL hash on load (e.g. napture://settings#about)
     function checkHashTarget() {
@@ -2567,6 +2819,7 @@ ${getReleaseNotesSource()}
           itemToActivate.classList.add('active');
           const secEl = document.getElementById('sec-' + hashTarget);
           if (secEl) secEl.classList.add('active');
+          if (hashTarget === 'about') refreshWidevineStatus();
         }
       }
     }
@@ -2589,6 +2842,7 @@ ${getReleaseNotesSource()}
         }
         const secEl = document.getElementById('sec-' + target);
         if (secEl) secEl.classList.add('active');
+        if (target === 'about') refreshWidevineStatus();
         document.getElementById('viewport').scrollTop = 0;
       });
     });
@@ -2612,6 +2866,7 @@ ${getReleaseNotesSource()}
         }
         const secEl = document.getElementById('sec-' + target);
         if (secEl) secEl.classList.add('active');
+        if (target === 'about') refreshWidevineStatus();
         document.getElementById('viewport').scrollTop = 0;
       });
     }

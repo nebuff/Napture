@@ -189,6 +189,62 @@ describe('GitHub Actions Electron update workflow', () => {
   });
 });
 
+describe('GitHub Actions ECS Widevine smoke workflow', () => {
+  const workflowPath = path.resolve(__dirname, '../../.github/workflows/ecs-widevine-smoke.yml');
+
+  function loadWorkflow() {
+    expect(fs.existsSync(workflowPath)).toBe(true);
+    return YAML.parse(fs.readFileSync(workflowPath, 'utf8'));
+  }
+
+  test('packages and smoke-tests on Windows and macOS', () => {
+    const workflow = loadWorkflow();
+
+    expect(workflow.name).toBe('ECS Widevine Smoke');
+    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch', 'push', 'pull_request']);
+    expect(workflow.jobs.smoke.strategy.matrix.os).toEqual(['windows-latest', 'macos-latest']);
+    expect(workflow.jobs.smoke['timeout-minutes']).toBe(30);
+  });
+
+  test('installs, packages the ECS runtime, then runs the live smoke test', () => {
+    const commands = loadWorkflow().jobs.smoke.steps
+      .filter((step) => step.run)
+      .map((step) => step.run);
+
+    const ciIndex = commands.findIndex((cmd) => /\bnpm ci\b/.test(cmd));
+    const buildIndex = commands.findIndex((cmd) => /electron-builder --dir/.test(cmd));
+    const smokeIndex = commands.findIndex((cmd) => cmd.includes('scripts/smoke-ecs-widevine.js'));
+
+    expect(ciIndex).toBeGreaterThanOrEqual(0);
+    expect(buildIndex).toBeGreaterThan(ciIndex);
+    expect(smokeIndex).toBeGreaterThan(buildIndex);
+    expect(commands.some((cmd) => cmd.includes('verify:engine'))).toBe(true);
+  });
+
+  test('never publishes and uploads the smoke log on failure', () => {
+    const workflow = loadWorkflow();
+    const steps = workflow.jobs.smoke.steps;
+    const yamlText = fs.readFileSync(workflowPath, 'utf8');
+    const upload = steps.find((step) => step.uses === 'actions/upload-artifact@v4');
+
+    expect(yamlText).not.toMatch(/--publish\s+(always|onTag)/);
+    expect(upload).toBeDefined();
+    expect(upload.if).toBe('failure()');
+    expect(upload.with.path).toBe('dist/ecs-smoke.log');
+  });
+
+  test('asserts component-updater state and live EME support', () => {
+    const script = fs.readFileSync(
+      path.resolve(__dirname, '../../scripts/smoke-ecs-widevine.js'),
+      'utf8'
+    );
+
+    expect(script).toContain('componentUpdater');
+    expect(script).toContain('getDrmStatus');
+    expect(script).toContain('eme.supported');
+  });
+});
+
 describe('engine version verification in CI', () => {
   test('runs before the test suite in build, release and tests workflows', () => {
     for (const file of ['build.yml', 'release.yml', 'tests.yml']) {

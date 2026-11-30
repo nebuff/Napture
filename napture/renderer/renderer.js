@@ -28,6 +28,7 @@ if (typeof window !== 'undefined' && !window.naptureAPI) {
     warmupTab: (data) => {},
     syncPinnedTabs: () => {},
     adoptTabToWindow: () => {},
+    openNewWindow: () => {},
     getTabOwner: () => Promise.resolve({ found: false }),
     getTabOwnerByUrl: () => Promise.resolve({ found: false }),
     getTabPreview: () => Promise.resolve(null),
@@ -58,6 +59,12 @@ let draggedTab = null;
 let dragCounter = 0;
 let draggedPinnedSite = null;
 let tabsDragCounter = 0;
+// Empty-sidebar drag gesture: pressing empty space arms a drag that opens a
+// new window when released outside the sidebar. The flags are shared with the
+// tab/bookmark drop handlers so those never treat this gesture as a tab drag.
+let sidebarWindowDragArmed = false;
+let sidebarWindowDragActive = false;
+let sidebarWindowDragCanceled = false;
 let draggedTopBarIdx = null;
 let draggedSidebarIdx = null;
 let draggedPaletteItem = null;
@@ -1132,6 +1139,7 @@ const shortcutsGridEl = document.getElementById('shortcuts-grid');
 const sidebarTopEl = document.querySelector('.sidebar-top');
 
 function handlePinnedDrop(e) {
+  if (sidebarWindowDragActive) return;
   if (e) {
     e.preventDefault();
     e.stopPropagation();
@@ -1190,6 +1198,7 @@ function handlePinnedDrop(e) {
 [pinnedContainer, shortcutsGridEl].forEach(el => {
   if (!el) return;
   el.addEventListener('dragenter', (e) => {
+    if (sidebarWindowDragActive) return;
     e.preventDefault();
     e.stopPropagation();
     dragCounter++;
@@ -1197,6 +1206,7 @@ function handlePinnedDrop(e) {
   });
 
   el.addEventListener('dragover', (e) => {
+    if (sidebarWindowDragActive) return;
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'move';
@@ -1206,6 +1216,7 @@ function handlePinnedDrop(e) {
   });
 
   el.addEventListener('dragleave', (e) => {
+    if (sidebarWindowDragActive) return;
     e.preventDefault();
     e.stopPropagation();
     dragCounter--;
@@ -1246,12 +1257,14 @@ if (sidebarTopEl) {
 
 if (tabsContainer) {
   tabsContainer.addEventListener('dragenter', (e) => {
+    if (sidebarWindowDragActive) return;
     e.preventDefault();
     tabsDragCounter++;
     tabsContainer.classList.add('drag-over');
   });
 
   tabsContainer.addEventListener('dragover', (e) => {
+  if (sidebarWindowDragActive) return;
   e.preventDefault();
 
   const pinnedRect = pinnedContainer ? pinnedContainer.getBoundingClientRect() : null;
@@ -1311,6 +1324,7 @@ if (tabsContainer) {
 });
 
   tabsContainer.addEventListener('dragleave', (e) => {
+    if (sidebarWindowDragActive) return;
     e.preventDefault();
     tabsDragCounter--;
     if (tabsDragCounter <= 0) {
@@ -1322,6 +1336,7 @@ if (tabsContainer) {
 }
 
 function executeTabReorder(e) {
+  if (sidebarWindowDragActive) return;
   if (e) {
     e.preventDefault();
     e.stopPropagation();
@@ -4845,6 +4860,90 @@ if (sidebarEl) {
       createTab('napture://welcome', true);
     }
   });
+
+  // Drag from an empty part of the sidebar and release outside it to open a
+  // new window on the new tab screen. This mirrors dragging a tab out of the
+  // window, except the new window starts with a welcome tab instead of the
+  // dragged tab.
+  const SIDEBAR_WINDOW_DRAG_BLOCKER = '.tab, .bookmark-item, .shortcut-btn, .sidebar-resizer, button, a, input, textarea, select, [draggable="true"], .history-panel, .downloads-panel, .quick-menu-panel, .activity-card';
+
+  const isSidebarWindowDragOrigin = (target) => {
+    if (!sidebarTopEl || !target || !sidebarTopEl.contains(target)) return false;
+    if (target === sidebarTopEl) return true;
+    if (typeof target.closest !== 'function') return false;
+    return !target.closest(SIDEBAR_WINDOW_DRAG_BLOCKER);
+  };
+
+  const resetSidebarWindowDrag = () => {
+    sidebarWindowDragArmed = false;
+    sidebarWindowDragActive = false;
+    sidebarWindowDragCanceled = false;
+    if (sidebarTopEl) sidebarTopEl.draggable = false;
+    document.body.classList.remove('is-dragging-sidebar-window');
+    removeDragGhost();
+  };
+
+  if (sidebarTopEl) {
+    sidebarTopEl.addEventListener('mousedown', (e) => {
+      // Only a primary press on empty sidebar space arms the gesture. Tabs,
+      // pinned sites, bookmarks and controls keep their own drag behaviour.
+      if (e.button !== 0 || isToolbarCustomizing || !isSidebarWindowDragOrigin(e.target)) {
+        if (e.button === 0) sidebarTopEl.draggable = false;
+        return;
+      }
+      sidebarWindowDragArmed = true;
+      sidebarWindowDragCanceled = false;
+      // Set only for this press: making the whole sidebar permanently
+      // draggable would interfere with text selection and child drags.
+      sidebarTopEl.draggable = true;
+    });
+
+    sidebarTopEl.addEventListener('dragstart', (e) => {
+      if (!sidebarWindowDragArmed) return;
+      sidebarWindowDragArmed = false;
+      sidebarWindowDragActive = true;
+      document.body.classList.add('is-dragging-sidebar-window');
+      if (e.dataTransfer) {
+        e.dataTransfer.setDragImage(emptyDragImage, 0, 0);
+        e.dataTransfer.effectAllowed = 'move';
+        // Private type: dropping this on page content stays inert.
+        e.dataTransfer.setData('application/x-napture-new-window', '1');
+      }
+      createDragGhost({ title: 'New Window' });
+      updateDragGhostPosition(e);
+    });
+
+    sidebarTopEl.addEventListener('dragend', (e) => {
+      const wasActive = sidebarWindowDragActive;
+      const canceled = sidebarWindowDragCanceled;
+      resetSidebarWindowDrag();
+      if (!wasActive || canceled) return;
+
+      // dragend reports the release point even when the pointer was over the
+      // native page view or outside the window, so the sidebar bounds decide
+      // whether the gesture completed outside it.
+      const x = Number.isFinite(e.clientX) ? e.clientX : 0;
+      const y = Number.isFinite(e.clientY) ? e.clientY : 0;
+      const rect = sidebarEl.getBoundingClientRect();
+      const releasedOutside = x < rect.left || x > rect.right || y < rect.top || y > rect.bottom;
+      if (releasedOutside && window.naptureAPI && typeof window.naptureAPI.openNewWindow === 'function') {
+        window.naptureAPI.openNewWindow();
+      }
+    });
+
+    // A press that never became a drag (or a drag canceled before dragstart)
+    // must leave the sidebar non-draggable again.
+    document.addEventListener('mouseup', () => {
+      if (sidebarWindowDragActive) return; // dragend owns the active drag
+      if (sidebarWindowDragArmed) resetSidebarWindowDrag();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (sidebarWindowDragActive) sidebarWindowDragCanceled = true;
+      else if (sidebarWindowDragArmed) resetSidebarWindowDrag();
+    });
+  }
 }
 
 // Debounce helper using requestAnimationFrame for high performance scroll masking
