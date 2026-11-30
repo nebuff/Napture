@@ -2600,15 +2600,39 @@ function setupTabView(view, tabId, win) {
     } catch(e) {}
   });
 
-  webContents.on('destroyed', () => { clearLoadingWatchdog(); });
+  webContents.on('destroyed', () => {
+    clearLoadingWatchdog();
+    mediaSessionTabIds.delete(tabId);
+  });
+
+  // Media earns the widget only once the user has actually heard it. Silent
+  // playback (autoplay ads, GIF replacements) stays page decoration. The first
+  // audible moment also covers playback whose media-started-playing event
+  // arrives before Chromium reports the tab's audio state.
+  const isAudibleNow = () => typeof webContents.isCurrentlyAudible === 'function' && webContents.isCurrentlyAudible();
+
+  webContents.on('audio-state-changed', async (event) => {
+    if (!event || !event.audible || webContents.isDestroyed()) return;
+    if (!mediaSessionTabIds.has(tabId)) mediaSessionTabIds.add(tabId);
+    setViewBackgroundThrottled(view, false);
+    await updateCachedMediaInfo(webContents, tabId, true, getTargetWin());
+    broadcastMediaState({ tabId, state: 'playing', mediaInfo: cachedMediaInfo });
+  });
 
   webContents.on('media-started-playing', async () => {
+    if (webContents.isDestroyed()) return;
+    const audible = isAudibleNow();
+    if (!audible && !mediaSessionTabIds.has(tabId)) return;
+    if (audible) mediaSessionTabIds.add(tabId);
     await updateCachedMediaInfo(webContents, tabId, true, getTargetWin());
     setViewBackgroundThrottled(view, false);
     broadcastMediaState({ tabId, state: 'playing', mediaInfo: cachedMediaInfo });
   });
 
   webContents.on('media-paused', async () => {
+    // Only sessions the user started get pause/resume controls; a paused ad or
+    // decorative clip must not surface the widget either.
+    if (!mediaSessionTabIds.has(tabId)) return;
     await updateCachedMediaInfo(webContents, tabId, false, getTargetWin());
     const ownerWin = getWindowByTabId(tabId);
     const ownerState = ownerWin ? getWindowState(ownerWin) : null;
@@ -2804,6 +2828,9 @@ function setupTabView(view, tabId, win) {
   webContents.on('did-start-navigation', (event, url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
       const _navWin = getTargetWin();
+      // A new document ends the old page's media session, so its silent media
+      // can never inherit playback controls from the previous page.
+      mediaSessionTabIds.delete(tabId);
       if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
         cachedMediaInfo = null;
       }
@@ -3157,6 +3184,12 @@ let cachedMediaInfo = null;
 let activeStreamingTabId = null;
 let videoStreamInterval = null;
 
+// Tabs where the user has intentionally started media. Incidental media —
+// muted autoplay video ads, GIF-style clips in chats, decorative background
+// loops — never makes a sound, so audibility is what separates a playback
+// session the user asked for from page decoration that must not open the widget.
+const mediaSessionTabIds = new Set();
+
 function getMediaView(win) {
   const state = getWindowState(win);
   if (!state) return null;
@@ -3203,8 +3236,10 @@ function getMediaView(win) {
     }
   }
 
-  // 4. Default to this window's active tab view
-  if (state.activeTabId) {
+  // 4. Fall back to this window's active tab only when it already has an
+  // intentional media session. Probing every page would let a silent autoplay
+  // ad or an inline GIF-style clip open the widget just by being on screen.
+  if (state.activeTabId && mediaSessionTabIds.has(state.activeTabId)) {
     const activeView = tabViews.get(state.activeTabId);
     if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
       return { view: activeView, tabId: state.activeTabId };
@@ -3332,57 +3367,21 @@ ipcMain.on('control-media', async (event, { action, value }) => {
       }
     }).catch(() => {});
   } else if (action === 'toggle-mute') {
-    wc.executeJavaScript(`
-      (function() {
-        function findMedia() {
-          const elements = Array.from(document.querySelectorAll('video, audio'));
-          if (elements.length === 0) return null;
-          return elements.find(el => !el.paused && el.currentTime > 0) ||
-                 document.querySelector('.html5-main-video, video.video-stream') ||
-                 elements.find(el => el.duration > 0) ||
-                 elements[0];
-        }
-        const v = findMedia();
-        if (v) {
-          v.muted = !v.muted;
-          return { muted: v.muted, volume: v.volume };
-        }
-        return null;
-      })()
-    `).then(res => {
-      let isMuted;
-      if (res && typeof res.muted === 'boolean') {
-        isMuted = res.muted;
-        wc.setAudioMuted(isMuted);
-      } else {
-        isMuted = !wc.isAudioMuted();
-        wc.setAudioMuted(isMuted);
-      }
-      if (cachedMediaInfo) {
-        cachedMediaInfo.muted = isMuted;
-        if (res && typeof res.volume === 'number') {
-          cachedMediaInfo.volume = res.volume;
-        }
-        syncMediaStateToWindows();
-      }
-      const volPayload = {
-        muted: isMuted,
-        volume: res ? res.volume : (cachedMediaInfo ? cachedMediaInfo.volume : 1)
-      };
-      for (const w of browserWindows) {
-        try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', volPayload); } catch (e) {}
-      }
-    }).catch(() => {
-      const isMuted = !wc.isAudioMuted();
-      wc.setAudioMuted(isMuted);
-      if (cachedMediaInfo) {
-        cachedMediaInfo.muted = isMuted;
-        syncMediaStateToWindows();
-      }
-      for (const w of browserWindows) {
-        try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', { muted: isMuted }); } catch (e) {}
-      }
-    });
+    // Mute the tab's audio output rather than the <video>/<audio> element.
+    // An element-level mute looks identical to an autoplay ad or GIF-style clip
+    // to page-side media detection, which would close the widget (and take the
+    // unmute button with it) the moment the user muted from here.
+    const isMuted = !wc.isAudioMuted();
+    wc.setAudioMuted(isMuted);
+    let volume = 1;
+    if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
+      cachedMediaInfo.muted = isMuted;
+      if (typeof cachedMediaInfo.volume === 'number') volume = cachedMediaInfo.volume;
+      syncMediaStateToWindows();
+    }
+    for (const w of browserWindows) {
+      try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', { muted: isMuted, volume }); } catch (e) {}
+    }
   }
 });
 
@@ -3416,32 +3415,58 @@ async function updateCachedMediaInfo(wc, tabId, isPlaying, winHint) {
   try {
     const info = await wc.executeJavaScript(`
       (function() {
+        // Muted, looping, audio-less clips are the signature of page decoration
+        // (autoplay video ads, animated-GIF replacements in chats, hover
+        // previews). They must never open the multimedia widget.
+        function hasAudioTrack(el) {
+          try {
+            if (typeof el.webkitAudioDecodedByteCount === 'number') return el.webkitAudioDecodedByteCount > 0;
+            if (typeof el.mozHasAudio === 'boolean') return el.mozHasAudio;
+          } catch (e) {}
+          return true; // Unknown: let the other signals decide.
+        }
+        // A muted element is how sites (and autoplay policy) silence decorative
+        // clips. Volume 0 is deliberately not treated as silenced: the widget's
+        // volume control can reach 0, and the same player must stay detected so
+        // it can be raised again.
+        function isSilenced(el) {
+          return !!el.muted;
+        }
+        function isDecorative(el) {
+          if (!isSilenced(el)) return false;
+          // Muted with no audio track: a GIF-style loop or silent background ad.
+          if (!hasAudioTrack(el)) return true;
+          // Muted loop without controls: decorative motion, not a player.
+          return !!el.loop && !el.controls;
+        }
+
         function findMedia() {
-          const elements = Array.from(document.querySelectorAll('video, audio'));
+          const elements = Array.from(document.querySelectorAll('video, audio')).filter(el => !isDecorative(el));
           if (elements.length === 0) {
             const iframes = Array.from(document.querySelectorAll('iframe'));
             for (const f of iframes) {
               try {
                 const doc = f.contentDocument || (f.contentWindow && f.contentWindow.document);
                 if (doc) {
-                  const el = doc.querySelector('video, audio');
-                  if (el && (!el.paused || el.currentTime > 0)) return el;
+                  const el = Array.from(doc.querySelectorAll('video, audio')).find(candidate => !isDecorative(candidate));
+                  if (el && !el.paused && el.currentTime > 0 && !isSilenced(el)) return el;
                 }
               } catch(e) {}
             }
             return null;
           }
 
-          // 1. Actively playing element
-          const playing = elements.find(el => !el.paused && el.currentTime > 0 && !el.ended);
+          // 1. Actively playing, audible element (not muted by the page)
+          const playing = elements.find(el => !el.paused && el.currentTime > 0 && !el.ended && !isSilenced(el));
           if (playing) return playing;
 
-          // 2. Main video player (e.g. YouTube, Twitch) if actively playing or with watch progress
+          // 2. Main video player (e.g. YouTube, Twitch) if actively playing or with watch progress.
+          //    Keeps the widget when the user muted the main player from its own controls.
           const mainVideo = document.querySelector('.html5-main-video, video.video-stream');
           if (mainVideo && (!mainVideo.paused || mainVideo.currentTime > 0) && !mainVideo.ended) return mainVideo;
 
-          // 3. Paused media with progress (user watched or interacted with it)
-          const pausedWithProgress = elements.find(el => el.currentTime > 0 && !el.ended);
+          // 3. Paused media with progress the user watched (never a muted silent ad)
+          const pausedWithProgress = elements.find(el => el.paused && el.currentTime > 0 && !el.ended && !isSilenced(el));
           if (pausedWithProgress) return pausedWithProgress;
 
           // 4. Check if MediaSession has active metadata indicating media interaction with playing/interacted element
@@ -4237,6 +4262,7 @@ ipcMain.on('close-tab', (event, tabId) => {
   state.tabs.delete(tabId);
 
   // Clear shared media tracking if it belongs to the closing tab.
+  mediaSessionTabIds.delete(tabId);
   if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
     cachedMediaInfo = null;
   }
@@ -7836,6 +7862,7 @@ function getTabSleeperRuntime() {
           if (_m.activeStreamingTabId === tabId) stopMediaVideoStream(tabId, _w);
         }
       } catch (e) {}
+      mediaSessionTabIds.delete(tabId);
       if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) cachedMediaInfo = null;
       if (lastActiveMediaTabId === tabId) lastActiveMediaTabId = null;
       if (activeStreamingTabId === tabId) { try { stopMediaVideoStream(tabId); } catch (e) {} }

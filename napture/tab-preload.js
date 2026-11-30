@@ -1,7 +1,9 @@
-// Tab Preload: Injected into browsing WebContentsViews
-// For internal pages (napture://, ne://, file://), safely exposes naptureAPI for settings/history/welcome UI.
-// For external web pages, strictly isolates the context and sanitizes browser fingerprints to standard Google Chrome.
+'use strict';
 
+// Tab preload: injected into browsing WebContentsViews.
+// Internal Napture pages (napture://, ne://, file:) get the safe IPC bridge
+// their chrome UI needs. External pages get no bridge, and their fingerprint is
+// sanitized to standard Google Chrome.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 
@@ -229,9 +231,14 @@ async function getDrmStatus() {
   return status;
 }
 
+// Internal pages share the browser-chrome bridge so settings, history,
+// downloads and containers keep working in tabs. Keep this surface in sync with
+// napture/preload.js — except for the one-shot update-restart marker, which only
+// the browser window itself may consume.
 if (isInternalPage()) {
   try {
     contextBridge.exposeInMainWorld('naptureAPI', {
+      // Renderer to Main Process calls
       createTab: (tabId, url, options) => ipcRenderer.send('create-tab', {
         tabId,
         url,
@@ -251,20 +258,28 @@ if (isInternalPage()) {
       windowClose: () => ipcRenderer.send('window-close'),
       resizeViewContents: (bounds) => ipcRenderer.send('resize-view-contents', bounds),
       setDraggingState: (isDragging) => ipcRenderer.send('set-dragging-state', isDragging),
+      setSidebarResizing: (isResizing, info) => ipcRenderer.send('set-sidebar-resizing', {
+        isResizing,
+        width: info && info.width,
+        clientX: info && info.clientX
+      }),
       setSuggestionsHeight: (height) => ipcRenderer.send('set-suggestions-height', height),
       getSuggestions: (query) => ipcRenderer.invoke('get-suggestions', query),
       updateSuggestionsOverlay: (payload) => ipcRenderer.send('update-suggestions-overlay', payload),
       selectSuggestion: (sug) => ipcRenderer.send('select-suggestion', sug),
       detachTab: (data) => ipcRenderer.send('detach-tab', data),
       adoptTabToWindow: (data) => ipcRenderer.send('adopt-tab-to-window', data),
-  getTabOwner: (tabId) => ipcRenderer.invoke('get-tab-owner', { tabId }),
-  getTabPreview: (tabId) => ipcRenderer.invoke('get-tab-preview', { tabId }),
-  getTabOwnerByUrl: (url) => ipcRenderer.invoke('get-tab-owner-by-url', { url }),
+      getTabOwner: (tabId) => ipcRenderer.invoke('get-tab-owner', { tabId }),
+      getTabPreview: (tabId) => ipcRenderer.invoke('get-tab-preview', { tabId }),
+      getTabOwnerByUrl: (url) => ipcRenderer.invoke('get-tab-owner-by-url', { url }),
       warmupTab: (data) => ipcRenderer.send('warmup-tab', data),
       syncPinnedTabs: (ids) => ipcRenderer.send('sync-pinned-tabs', ids),
       syncBookmarkTabs: (ids) => ipcRenderer.send('sync-bookmark-tabs', ids),
       checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
       installUpdate: () => ipcRenderer.invoke('install-update'),
+      cancelUpdate: () => ipcRenderer.invoke('cancel-update'),
+      downloadUpdatePackage: () => ipcRenderer.invoke('download-update-package'),
+      openExternal: (url) => ipcRenderer.invoke('open-external', url),
       onUpdateDownloadProgress: (callback) => {
         const subscription = (event, data) => callback(data);
         ipcRenderer.on('update-download-progress', subscription);
@@ -274,6 +289,11 @@ if (isInternalPage()) {
         const subscription = (event, data) => callback(data);
         ipcRenderer.on('update-download-error', subscription);
         return () => ipcRenderer.removeListener('update-download-error', subscription);
+      },
+      onUpdateDownloadCancelled: (callback) => {
+        const subscription = () => callback();
+        ipcRenderer.on('update-download-cancelled', subscription);
+        return () => ipcRenderer.removeListener('update-download-cancelled', subscription);
       },
       controlMedia: (action, value) => ipcRenderer.send('control-media', { action, value }),
       getActiveMediaInfo: () => ipcRenderer.invoke('get-active-media-info'),
@@ -287,6 +307,15 @@ if (isInternalPage()) {
         ipcRenderer.on('media-volume-updated', subscription);
         return () => ipcRenderer.removeListener('media-volume-updated', subscription);
       },
+      startMediaVideoStream: (tabId) => ipcRenderer.send('start-media-video-stream', { tabId }),
+      stopMediaVideoStream: (tabId) => ipcRenderer.send('stop-media-video-stream', { tabId }),
+      onMediaVideoFrame: (callback) => {
+        const subscription = (event, data) => callback(data);
+        ipcRenderer.on('media-video-frame', subscription);
+        return () => ipcRenderer.removeListener('media-video-frame', subscription);
+      },
+
+      // Main to Renderer Process subscriptions
       onSuggestionSelected: (callback) => {
         const subscription = (event, sug) => callback(sug);
         ipcRenderer.on('suggestion-selected', subscription);
@@ -306,6 +335,11 @@ if (isInternalPage()) {
         const subscription = (event, data) => callback(data);
         ipcRenderer.on('tab-title-updated', subscription);
         return () => ipcRenderer.removeListener('tab-title-updated', subscription);
+      },
+      onTabSlept: (callback) => {
+        const subscription = (event, data) => callback(data);
+        ipcRenderer.on('tab-slept', subscription);
+        return () => ipcRenderer.removeListener('tab-slept', subscription);
       },
       onTabFaviconUpdated: (callback) => {
         const subscription = (event, data) => callback(data);
@@ -327,6 +361,13 @@ if (isInternalPage()) {
         ipcRenderer.on('window-maximize-state', subscription);
         return () => ipcRenderer.removeListener('window-maximize-state', subscription);
       },
+      onOsWindowFocusChanged: (callback) => {
+        const subscription = (event, data) => callback(data);
+        ipcRenderer.on('os-window-focus-changed', subscription);
+        return () => ipcRenderer.removeListener('os-window-focus-changed', subscription);
+      },
+      getOsWindowFocused: () => ipcRenderer.invoke('get-os-window-focused'),
+      isMediaTabVisible: (tabId) => ipcRenderer.invoke('is-media-tab-visible', { tabId }),
       onThemeColorUpdated: (callback) => {
         const subscription = (event, data) => callback(data);
         ipcRenderer.on('theme-color-updated', subscription);
@@ -348,11 +389,11 @@ if (isInternalPage()) {
         return () => ipcRenderer.removeListener('remove-tab', subscription);
       },
       onTabRemoteFocus: (callback) => {
-    const subscription = (event, data) => callback(data && data.tabId ? data.tabId : data);
-    ipcRenderer.on('tab-remote-focus', subscription);
-    return () => ipcRenderer.removeListener('tab-remote-focus', subscription);
-  },
-  onTabAdoptedByAnotherWindow: (callback) => {
+        const subscription = (event, data) => callback(data && data.tabId ? data.tabId : data);
+        ipcRenderer.on('tab-remote-focus', subscription);
+        return () => ipcRenderer.removeListener('tab-remote-focus', subscription);
+      },
+      onTabAdoptedByAnotherWindow: (callback) => {
         const subscription = (event, tabId) => callback(tabId);
         ipcRenderer.on('tab-adopted-by-another-window', subscription);
         return () => ipcRenderer.removeListener('tab-adopted-by-another-window', subscription);
@@ -361,12 +402,17 @@ if (isInternalPage()) {
       zoomOut: () => ipcRenderer.send('zoom-out'),
       zoomReset: () => ipcRenderer.send('zoom-reset'),
       openShortcutsWindow: () => ipcRenderer.send('open-shortcuts-window'),
+      openNewWindow: () => ipcRenderer.send('open-new-window'),
       openAboutWindow: () => ipcRenderer.send('open-about-window'),
-      openSettingsWindow: () => ipcRenderer.send('open-settings-window'),
+      openSettingsWindow: (options) => ipcRenderer.send('open-settings-window', options),
+      onSettingsNavigate: (callback) => {
+        const subscription = (event, data) => callback(data);
+        ipcRenderer.on('settings-navigate', subscription);
+        return () => ipcRenderer.removeListener('settings-navigate', subscription);
+      },
       getSettings: () => ipcRenderer.invoke('get-settings'),
       getDrmStatus,
       saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
-      saveAllSettings: (settings) => ipcRenderer.invoke('save-all-settings', settings),
       getContainers: () => ipcRenderer.invoke('containers:get-state'),
       createContainer: (data) => ipcRenderer.invoke('containers:create', data),
       updateContainer: (id, patch) => ipcRenderer.invoke('containers:update', { id, patch }),
@@ -387,11 +433,12 @@ if (isInternalPage()) {
         ipcRenderer.on('extensions-changed', subscription);
         return () => ipcRenderer.removeListener('extensions-changed', subscription);
       },
+      saveAllSettings: (settings) => ipcRenderer.invoke('save-all-settings', settings),
       isNeProtocolSupported: () => ipcRenderer.invoke('is-ne-protocol-supported'),
       flushNeDnsCache: () => ipcRenderer.invoke('flush-ne-dns-cache'),
       testNeResolver: (host, port) => ipcRenderer.invoke('test-ne-resolver', { host, port }),
       closeSecondaryWindows: () => ipcRenderer.send('close-secondary-windows'),
-      triggerToolbarCustomize: () => ipcRenderer.invoke('trigger-toolbar-customize'),
+      onAddressBarFocused: () => ipcRenderer.send('address-bar-focused'),
       getDownloadsHistory: () => ipcRenderer.invoke('get-downloads-history'),
       getHistory: (query) => ipcRenderer.invoke('get-history', query),
       deleteHistoryItem: (id) => ipcRenderer.invoke('delete-history-item', id),
@@ -413,6 +460,11 @@ if (isInternalPage()) {
         ipcRenderer.on('close-all-popups', subscription);
         return () => ipcRenderer.removeListener('close-all-popups', subscription);
       },
+      onClosePopupsKeepSecondary: (callback) => {
+        const subscription = () => callback();
+        ipcRenderer.on('close-popups-keep-secondary', subscription);
+        return () => ipcRenderer.removeListener('close-popups-keep-secondary', subscription);
+      },
       openDownloadedFile: (itemData) => ipcRenderer.send('open-downloaded-file', itemData),
       showDownloadedFileInFolder: (itemData) => ipcRenderer.send('show-downloaded-file-in-folder', itemData),
       pauseDownload: (id) => ipcRenderer.invoke('pause-download', id),
@@ -431,6 +483,16 @@ if (isInternalPage()) {
         const subscription = (event, isFullscreen) => callback(isFullscreen);
         ipcRenderer.on('html-fullscreen-state', subscription);
         return () => ipcRenderer.removeListener('html-fullscreen-state', subscription);
+      },
+      onSidebarResizeMove: (callback) => {
+        const subscription = (event, width) => callback(width);
+        ipcRenderer.on('sidebar-resize-move', subscription);
+        return () => ipcRenderer.removeListener('sidebar-resize-move', subscription);
+      },
+      onSidebarResizeEnd: (callback) => {
+        const subscription = () => callback();
+        ipcRenderer.on('sidebar-resize-end', subscription);
+        return () => ipcRenderer.removeListener('sidebar-resize-end', subscription);
       },
       addBookmark: (title, url, parentId, isFolder) => ipcRenderer.invoke('add-bookmark', { title, url, parentId, isFolder }),
       removeBookmark: (id) => ipcRenderer.invoke('remove-bookmark', id),
@@ -470,6 +532,7 @@ if (isInternalPage()) {
         ipcRenderer.on('setting-changed', subscription);
         return () => ipcRenderer.removeListener('setting-changed', subscription);
       },
+      // Napture Zero-Knowledge Sync APIs
       getSyncStatus: () => ipcRenderer.invoke('sync:get-status'),
       initSyncGroup: (name) => ipcRenderer.invoke('sync:init-group', name),
       generatePairingCode: () => ipcRenderer.invoke('sync:generate-code'),
@@ -483,7 +546,50 @@ if (isInternalPage()) {
       onClosePopups: (callback) => {
         const subscription = () => callback();
         ipcRenderer.on('close-popups', subscription);
-        return () => ipcRenderer.removeListener('close-popups', subscription);
+        ipcRenderer.on('close-all-popups', subscription);
+        return () => {
+          ipcRenderer.removeListener('close-popups', subscription);
+          ipcRenderer.removeListener('close-all-popups', subscription);
+        };
+      },
+      showTabContextMenu: (items, coords) => ipcRenderer.send('show-tab-context-menu', items, coords),
+      onTabContextMenuAction: (callback) => {
+        const subscription = (event, action, payload) => callback(action, payload);
+        ipcRenderer.on('tab-context-menu-action', subscription);
+        return () => ipcRenderer.removeListener('tab-context-menu-action', subscription);
+      },
+      contextMenuAction: (index) => ipcRenderer.send('context-menu-action', index),
+      onContextMenuClosed: (callback) => {
+        const subscription = () => callback();
+        ipcRenderer.on('context-menu-closed', subscription);
+        return () => ipcRenderer.removeListener('context-menu-closed', subscription);
+      },
+      onUpdateMenu: (callback) => {
+        const subscription = (event, html, styles, x, y) => callback(html, styles, x, y);
+        ipcRenderer.on('update-menu', subscription);
+        return () => ipcRenderer.removeListener('update-menu', subscription);
+      },
+      showToolbarFolderMenu: (data) => ipcRenderer.send('show-toolbar-folder-menu', data),
+      onToolbarFolderItemClicked: (callback) => {
+        const subscription = (event, child) => callback(child);
+        ipcRenderer.on('toolbar-folder-item-clicked', subscription);
+        return () => ipcRenderer.removeListener('toolbar-folder-item-clicked', subscription);
+      },
+      triggerToolbarCustomize: () => ipcRenderer.invoke('trigger-toolbar-customize'),
+      setToolbarCustomizing: (isCustomizing) => ipcRenderer.send('set-toolbar-customizing', isCustomizing),
+      onStartToolbarCustomize: (callback) => {
+        const subscription = () => callback();
+        ipcRenderer.on('start-toolbar-customize', subscription);
+        return () => ipcRenderer.removeListener('start-toolbar-customize', subscription);
+      },
+      toggleOmnibarPopup: (payload) => ipcRenderer.send('toggle-omnibar-popup', payload),
+      hideOmnibarPopup: () => ipcRenderer.send('hide-omnibar-popup'),
+      setOmnibarPopupHeight: (height) => ipcRenderer.send('set-omnibar-popup-height', height),
+      omnibarPopupAction: (action, data) => ipcRenderer.send('omnibar-popup-action', { action, data }),
+      onOmnibarPopupAction: (callback) => {
+        const subscription = (event, data) => callback(data);
+        ipcRenderer.on('omnibar-popup-action', subscription);
+        return () => ipcRenderer.removeListener('omnibar-popup-action', subscription);
       }
     });
   } catch (e) {}
