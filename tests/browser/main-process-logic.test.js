@@ -401,3 +401,34 @@ describe('main.js resolveDownloadItemPath', () => {
     expect(resolve({}).targetPath).toBeUndefined();
   });
 });
+
+describe('main.js saveCurrentSessionFromMain', () => {
+  test('marks pinned tabs so a restart does not restore them as regular tabs', () => {
+    const saveSession = jest.fn();
+    const pinnedState = {
+      isDetached: false,
+      tabs: new Set(['tab-pinned', 'tab-regular']),
+      pinnedTabs: new Set(['tab-pinned'])
+    };
+
+    const { saveCurrentSessionFromMain } = loadFunctions(['saveCurrentSessionFromMain'], {
+      browserWindows: [{ isDestroyed: () => false, state: pinnedState }],
+      getWindowState: (win) => win.state,
+      tabViews: new Map([
+        ['tab-pinned', { webContents: { isDestroyed: () => false, getURL: () => 'https://pinned.example/', getTitle: () => 'Pinned' } }],
+        ['tab-regular', { webContents: { isDestroyed: () => false, getURL: () => 'https://regular.example/', getTitle: () => 'Regular' } }]
+      ]),
+      isWelcomeUrl: (url) => !url || url.startsWith('napture://welcome'),
+      getTabContainerId: () => null,
+      require: () => ({ saveSession })
+    });
+
+    saveCurrentSessionFromMain();
+
+    expect(saveSession).toHaveBeenCalledTimes(1);
+    expect(saveSession).toHaveBeenCalledWith([
+      { id: 'tab-pinned', url: 'https://pinned.example/', title: 'Pinned', isPinned: 1, containerId: null },
+      { id: 'tab-regular', url: 'https://regular.example/', title: 'Regular', isPinned: 0, containerId: null }
+    ]);
+  });
+});
