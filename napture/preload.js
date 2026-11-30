@@ -34,6 +34,9 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   selectSuggestion: (sug) => ipcRenderer.send('select-suggestion', sug),
   detachTab: (data) => ipcRenderer.send('detach-tab', data),
   adoptTabToWindow: (data) => ipcRenderer.send('adopt-tab-to-window', data),
+  getTabOwner: (tabId) => ipcRenderer.invoke('get-tab-owner', { tabId }),
+  getTabPreview: (tabId) => ipcRenderer.invoke('get-tab-preview', { tabId }),
+  getTabOwnerByUrl: (url) => ipcRenderer.invoke('get-tab-owner-by-url', { url }),
   warmupTab: (data) => ipcRenderer.send('warmup-tab', data),
   syncPinnedTabs: (ids) => ipcRenderer.send('sync-pinned-tabs', ids),
   syncBookmarkTabs: (ids) => ipcRenderer.send('sync-bookmark-tabs', ids),
@@ -142,6 +145,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     const subscription = (event, tabId) => callback(tabId);
     ipcRenderer.on('remove-tab', subscription);
     return () => ipcRenderer.removeListener('remove-tab', subscription);
+  },
+  onTabRemoteFocus: (callback) => {
+    const subscription = (event, data) => callback(data && data.tabId ? data.tabId : data);
+    ipcRenderer.on('tab-remote-focus', subscription);
+    return () => ipcRenderer.removeListener('tab-remote-focus', subscription);
   },
   onTabAdoptedByAnotherWindow: (callback) => {
     const subscription = (event, tabId) => callback(tabId);

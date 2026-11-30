@@ -2115,25 +2115,20 @@ function setupTabView(view, tabId, win) {
   });
 
   webContents.on('media-started-playing', async () => {
-    await updateCachedMediaInfo(webContents, tabId, true);
+    await updateCachedMediaInfo(webContents, tabId, true, getTargetWin());
     setViewBackgroundThrottled(view, false);
-    const targetWin = getTargetWin();
-    if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.webContents.send('media-state-changed', { tabId, state: 'playing' });
-    }
+    broadcastMediaState({ tabId, state: 'playing', mediaInfo: cachedMediaInfo });
   });
 
   webContents.on('media-paused', async () => {
-    await updateCachedMediaInfo(webContents, tabId, false);
-    const targetWin = getTargetWin();
-    const targetState = targetWin ? getWindowState(targetWin) : null;
-    const isActive = targetState ? (targetState.activeTabId === tabId) : false;
+    await updateCachedMediaInfo(webContents, tabId, false, getTargetWin());
+    const ownerWin = getWindowByTabId(tabId);
+    const ownerState = ownerWin ? getWindowState(ownerWin) : null;
+    const isActive = ownerState ? (ownerState.activeTabId === tabId) : false;
     if (!isActive) {
       setViewBackgroundThrottled(view, true);
     }
-    if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.webContents.send('media-state-changed', { tabId, state: 'paused' });
-    }
+    broadcastMediaState({ tabId, state: 'paused', mediaInfo: cachedMediaInfo });
   });
 
   const injectRoundingCSS = () => {
@@ -2317,19 +2312,16 @@ function setupTabView(view, tabId, win) {
   });
   webContents.on('did-start-navigation', (event, url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
+      const _navWin = getTargetWin();
       if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
         cachedMediaInfo = null;
       }
       if (lastActiveMediaTabId === tabId) {
         lastActiveMediaTabId = null;
       }
-      if (activeStreamingTabId === tabId) {
-        stopMediaVideoStream();
-      }
-      const targetWin = getTargetWin();
-      if (targetWin && !targetWin.isDestroyed()) {
-        targetWin.webContents.send('media-state-changed', { tabId, state: 'stopped', mediaInfo: null });
-      }
+      syncMediaStateToWindows();
+      try { stopMediaVideoStream(tabId); } catch (e) {}
+      broadcastMediaState({ tabId, state: 'stopped', mediaInfo: null });
     }
   });
   webContents.on('did-navigate', () => {
@@ -2443,9 +2435,13 @@ function setupTabView(view, tabId, win) {
   });
 
   // HTML Fullscreen support (YouTube, Vimeo, etc.)
-  // When a page requests fullscreen, expand the view to cover the entire screen
+  // When a page requests fullscreen, expand the view to cover the entire screen.
+  // NOTE: pooled WebContentsViews are reused across windows, so always resolve
+  // the owning window at event time instead of using the captured `win`.
   webContents.on('enter-html-full-screen', () => {
-    state.isHtmlFullscreen = true;
+    const targetWin = getTargetWin();
+    const targetState = targetWin ? getWindowState(targetWin) : null;
+    if (targetState) targetState.isHtmlFullscreen = true;
     // Hide the rounded corner masks so fullscreen is truly edge-to-edge
     webContents.executeJavaScript(`
       (function() {
@@ -2453,15 +2449,17 @@ function setupTabView(view, tabId, win) {
         if (el) el.style.display = 'none';
       })()
     `).catch(() => {});
-    if (win && !win.isDestroyed()) {
-      win.setFullScreen(true);
-      win.webContents.send('html-fullscreen-state', true);
-      resizeActiveView(win);
+    if (targetWin && !targetWin.isDestroyed()) {
+      targetWin.setFullScreen(true);
+      targetWin.webContents.send('html-fullscreen-state', true);
+      resizeActiveView(targetWin);
     }
   });
 
   webContents.on('leave-html-full-screen', () => {
-    state.isHtmlFullscreen = false;
+    const targetWin = getTargetWin();
+    const targetState = targetWin ? getWindowState(targetWin) : null;
+    if (targetState) targetState.isHtmlFullscreen = false;
     // Restore the rounded corner masks
     webContents.executeJavaScript(`
       (function() {
@@ -2469,10 +2467,10 @@ function setupTabView(view, tabId, win) {
         if (el) el.style.display = '';
       })()
     `).catch(() => {});
-    if (win && !win.isDestroyed()) {
-      win.setFullScreen(false);
-      win.webContents.send('html-fullscreen-state', false);
-      resizeActiveView(win);
+    if (targetWin && !targetWin.isDestroyed()) {
+      targetWin.setFullScreen(false);
+      targetWin.webContents.send('html-fullscreen-state', false);
+      resizeActiveView(targetWin);
     }
   });
 
@@ -2483,6 +2481,22 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title }) => {
   const state = getWindowState(win);
   if (!win || !state) return;
   if (!getMainWindow()) return;
+
+  // If another window already owns this tab id (shared bookmark/pinned id),
+  // do not create a duplicate WebContentsView. The requester should show the
+  // remote-focus overlay instead.
+  if (tabViews.has(tabId)) {
+    let otherOwner = null;
+    for (const w of browserWindows) {
+      if (w === win || w.isDestroyed()) continue;
+      const st = getWindowState(w);
+      if (st && st.tabs.has(tabId)) { otherOwner = w; break; }
+    }
+    if (otherOwner) {
+      try { win.webContents.send('tab-remote-focus', { tabId }); } catch (e) {}
+      return;
+    }
+  }
 
   state.tabs.add(tabId);
   const mruIndex = state.mruTabs.indexOf(tabId);
@@ -2598,47 +2612,94 @@ ipcMain.on('toggle-mute-tab', (event, tabId) => {
   }
 });
 
+// Shared media state: every window shows the same widget so media playing in
+// one window (e.g. YouTube on a second monitor) can be controlled from any
+// other window. Per-window entries only hold video-stream intervals; the
+// cached info / last-active tab are mirrored to the shared globals.
+const mediaStateByWindow = new WeakMap();
+function getMediaState(win) {
+  if (!win) return null;
+  let s = mediaStateByWindow.get(win);
+  if (!s) {
+    s = { cachedMediaInfo: null, lastActiveMediaTabId: null, activeStreamingTabId: null, videoStreamInterval: null };
+    mediaStateByWindow.set(win, s);
+  }
+  return s;
+}
+function broadcastMediaState(payload) {
+  for (const w of browserWindows) {
+    try {
+      if (w && !w.isDestroyed() && w.webContents && !w.webContents.isDestroyed()) {
+        w.webContents.send('media-state-changed', payload);
+      }
+    } catch (e) {}
+  }
+}
+function syncMediaStateToWindows() {
+  for (const w of browserWindows) {
+    if (!w || w.isDestroyed()) continue;
+    try {
+      const ms = getMediaState(w);
+      if (ms) {
+        ms.cachedMediaInfo = cachedMediaInfo;
+        ms.lastActiveMediaTabId = lastActiveMediaTabId;
+      }
+    } catch (e) {}
+  }
+}
+// Legacy globals kept for tab-sleeper runtime compat (resolved per owner window below).
 let lastActiveMediaTabId = null;
+let cachedMediaInfo = null;
+let activeStreamingTabId = null;
+let videoStreamInterval = null;
 
 function getMediaView(win) {
   const state = getWindowState(win);
   if (!state) return null;
+  const ms = getMediaState(win);
 
-  // 1. Check if active tab is currently audible or playing
+  // 1. Check if this window's active tab is currently audible
   if (state.activeTabId) {
     const activeView = tabViews.get(state.activeTabId);
     if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
-      if (activeView.webContents.isCurrentlyAudible()) {
-        lastActiveMediaTabId = state.activeTabId;
-        return { view: activeView, tabId: state.activeTabId };
-      }
+      try {
+        if (activeView.webContents.isCurrentlyAudible()) {
+          if (ms) ms.lastActiveMediaTabId = state.activeTabId;
+          lastActiveMediaTabId = state.activeTabId;
+          return { view: activeView, tabId: state.activeTabId };
+        }
+      } catch (e) {}
     }
   }
 
-  // 2. Check last known media tab if still open
-  if (lastActiveMediaTabId && state.tabs.has(lastActiveMediaTabId)) {
-    const lastView = tabViews.get(lastActiveMediaTabId);
-    if (lastView && lastView.webContents && !lastView.webContents.isDestroyed()) {
-      return { view: lastView, tabId: lastActiveMediaTabId };
-    } else {
-      lastActiveMediaTabId = null;
-    }
-  } else if (lastActiveMediaTabId) {
-    lastActiveMediaTabId = null;
-  }
-
-  // 3. Search all open tabs for any currently audible tab
-  for (const tabId of state.tabs) {
-    const view = tabViews.get(tabId);
-    if (view && view.webContents && !view.webContents.isDestroyed()) {
-      if (view.webContents.isCurrentlyAudible()) {
+  // 2. Shared: any audible tab in ANY window wins (e.g. YouTube on monitor 2).
+  for (const [tabId, view] of tabViews) {
+    try {
+      if (view && view.webContents && !view.webContents.isDestroyed() && view.webContents.isCurrentlyAudible()) {
+        if (ms) ms.lastActiveMediaTabId = tabId;
         lastActiveMediaTabId = tabId;
         return { view, tabId };
       }
+    } catch (e) {}
+  }
+
+  // 3. Fall back to last known shared media tab if it still exists anywhere.
+  const sharedLast = lastActiveMediaTabId || (ms && ms.lastActiveMediaTabId);
+  if (sharedLast && tabViews.has(sharedLast)) {
+    const lastView = tabViews.get(sharedLast);
+    if (lastView && lastView.webContents && !lastView.webContents.isDestroyed()) {
+      return { view: lastView, tabId: sharedLast };
+    }
+  }
+  const sharedCached = cachedMediaInfo && cachedMediaInfo.tabId;
+  if (sharedCached && tabViews.has(sharedCached)) {
+    const cachedView = tabViews.get(sharedCached);
+    if (cachedView && cachedView.webContents && !cachedView.webContents.isDestroyed()) {
+      return { view: cachedView, tabId: sharedCached };
     }
   }
 
-  // 4. Default to active tab view
+  // 4. Default to this window's active tab view
   if (state.activeTabId) {
     const activeView = tabViews.get(state.activeTabId);
     if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
@@ -2646,6 +2707,12 @@ function getMediaView(win) {
     }
   }
 
+  return null;
+}
+function getTabIdByView(targetView) {
+  for (const [id, v] of tabViews) {
+    if (v === targetView) return id;
+  }
   return null;
 }
 
@@ -2677,11 +2744,8 @@ ipcMain.on('control-media', async (event, { action, value }) => {
       })()
     `).then(async (isPlaying) => {
       if (isPlaying !== null) {
-        if (cachedMediaInfo) {
-          cachedMediaInfo.playing = isPlaying;
-        }
-        await updateCachedMediaInfo(wc, tabId, isPlaying);
-        event.sender.send('media-state-changed', { tabId, state: isPlaying ? 'playing' : 'paused' });
+        await updateCachedMediaInfo(wc, tabId, isPlaying, win);
+        broadcastMediaState({ tabId, state: isPlaying ? 'playing' : 'paused', mediaInfo: cachedMediaInfo });
       }
     }).catch(() => {});
   } else if (action === 'next') {
@@ -2736,11 +2800,14 @@ ipcMain.on('control-media', async (event, { action, value }) => {
         if (cachedMediaInfo) {
           cachedMediaInfo.volume = res.volume;
           cachedMediaInfo.muted = res.muted;
+          syncMediaStateToWindows();
         }
         if (res.muted === false && wc.isAudioMuted()) {
           wc.setAudioMuted(false);
         }
-        event.sender.send('media-volume-updated', res);
+        for (const w of browserWindows) {
+          try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', res); } catch (e) {}
+        }
       }
     }).catch(() => {});
   } else if (action === 'toggle-mute') {
@@ -2775,43 +2842,50 @@ ipcMain.on('control-media', async (event, { action, value }) => {
         if (res && typeof res.volume === 'number') {
           cachedMediaInfo.volume = res.volume;
         }
+        syncMediaStateToWindows();
       }
-      event.sender.send('media-volume-updated', {
+      const volPayload = {
         muted: isMuted,
         volume: res ? res.volume : (cachedMediaInfo ? cachedMediaInfo.volume : 1)
-      });
+      };
+      for (const w of browserWindows) {
+        try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', volPayload); } catch (e) {}
+      }
     }).catch(() => {
       const isMuted = !wc.isAudioMuted();
       wc.setAudioMuted(isMuted);
-      if (cachedMediaInfo) cachedMediaInfo.muted = isMuted;
-      event.sender.send('media-volume-updated', { muted: isMuted });
+      if (cachedMediaInfo) {
+        cachedMediaInfo.muted = isMuted;
+        syncMediaStateToWindows();
+      }
+      for (const w of browserWindows) {
+        try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', { muted: isMuted }); } catch (e) {}
+      }
     });
   }
 });
 
-let cachedMediaInfo = null;
 const themeColorCache = new Map();
 
 ipcMain.handle('get-active-media-info', async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (win) {
-    const mediaTarget = getMediaView(win);
-    if (mediaTarget && mediaTarget.view && mediaTarget.view.webContents && !mediaTarget.view.webContents.isDestroyed()) {
-      await updateCachedMediaInfo(mediaTarget.view.webContents, mediaTarget.tabId);
-    } else {
-      cachedMediaInfo = null;
-    }
+  if (!win) return null;
+  const ms = getMediaState(win);
+  const mediaTarget = getMediaView(win);
+  if (mediaTarget && mediaTarget.view && mediaTarget.view.webContents && !mediaTarget.view.webContents.isDestroyed()) {
+    await updateCachedMediaInfo(mediaTarget.view.webContents, mediaTarget.tabId, undefined, win);
+  } else if (!cachedMediaInfo) {
+    if (ms) ms.cachedMediaInfo = null;
   }
-  if (cachedMediaInfo && cachedMediaInfo.tabId) {
-    const state = win ? getWindowState(win) : null;
-    if (!state || !state.tabs.has(cachedMediaInfo.tabId)) {
-      cachedMediaInfo = null;
-    }
+  // Shared: only discard when the tab is gone everywhere, not just in this window.
+  if (cachedMediaInfo && cachedMediaInfo.tabId && !tabViews.has(cachedMediaInfo.tabId)) {
+    cachedMediaInfo = null;
+    syncMediaStateToWindows();
   }
   return cachedMediaInfo;
 });
 
-async function updateCachedMediaInfo(wc, tabId, isPlaying) {
+async function updateCachedMediaInfo(wc, tabId, isPlaying, winHint) {
   if (!wc || wc.isDestroyed()) return;
   try {
     const info = await wc.executeJavaScript(`
@@ -2893,23 +2967,33 @@ async function updateCachedMediaInfo(wc, tabId, isPlaying) {
         };
       })()
     `);
+    const ownerWin = winHint || getWindowByTabId(tabId);
+    const ms = ownerWin ? getMediaState(ownerWin) : null;
     if (info) {
       info.tabId = tabId;
       info.playing = (typeof isPlaying === 'boolean') ? isPlaying : info.playing;
       if (wc.isAudioMuted()) {
         info.muted = true;
       }
+      // Shared: every window mirrors the same cached info.
       cachedMediaInfo = info;
+      lastActiveMediaTabId = tabId;
+      if (ms) {
+        ms.cachedMediaInfo = info;
+        ms.lastActiveMediaTabId = tabId;
+      }
+      syncMediaStateToWindows();
     } else {
+      if (ms && ms.cachedMediaInfo && ms.cachedMediaInfo.tabId === tabId) {
+        ms.cachedMediaInfo = null;
+      }
       if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
         cachedMediaInfo = null;
+        syncMediaStateToWindows();
       }
     }
   } catch (e) {}
 }
-
-let activeStreamingTabId = null;
-let videoStreamInterval = null;
 
 function restoreTabVideoDisplay(targetTabId) {
   if (!targetTabId) return;
@@ -2966,29 +3050,60 @@ function restoreTabVideoDisplay(targetTabId) {
   } catch(e) {}
 }
 
-function stopMediaVideoStream(tabId) {
-  const targetTabId = tabId || activeStreamingTabId;
+function stopMediaVideoStream(tabId, winHint) {
+  if (winHint && !winHint.isDestroyed()) {
+    const ms = getMediaState(winHint);
+    const targetTabId = tabId || ms.activeStreamingTabId;
+    if (ms.videoStreamInterval) {
+      clearInterval(ms.videoStreamInterval);
+      ms.videoStreamInterval = null;
+    }
+    ms.activeStreamingTabId = null;
+    if (!tabId) {
+      activeStreamingTabId = null;
+      videoStreamInterval = null;
+    } else if (activeStreamingTabId === tabId) {
+      activeStreamingTabId = null;
+      videoStreamInterval = null;
+    }
+    if (targetTabId) restoreTabVideoDisplay(targetTabId);
+    return;
+  }
+  // No window hint: stop matching stream in every window (tab may have moved).
+  let stoppedTab = tabId;
+  for (const w of browserWindows) {
+    if (!w || w.isDestroyed()) continue;
+    const ms = getMediaState(w);
+    if (!tabId || ms.activeStreamingTabId === tabId) {
+      if (ms.videoStreamInterval) {
+        clearInterval(ms.videoStreamInterval);
+        ms.videoStreamInterval = null;
+      }
+      if (!stoppedTab) stoppedTab = ms.activeStreamingTabId;
+      ms.activeStreamingTabId = null;
+    }
+  }
   if (videoStreamInterval) {
-    clearInterval(videoStreamInterval);
+    try { clearInterval(videoStreamInterval); } catch (e) {}
     videoStreamInterval = null;
   }
   activeStreamingTabId = null;
-
-  if (targetTabId) {
-    restoreTabVideoDisplay(targetTabId);
-  }
+  if (stoppedTab) restoreTabVideoDisplay(stoppedTab);
+  else if (tabId) restoreTabVideoDisplay(tabId);
 }
 
 function startMediaVideoStream(win, tabId) {
   if (!tabId || !win || win.isDestroyed()) return;
   const state = getWindowState(win);
+  const ms = getMediaState(win);
   if (state && state.activeTabId === tabId) {
-    stopMediaVideoStream(tabId);
+    stopMediaVideoStream(tabId, win);
     return;
   }
-  if (activeStreamingTabId === tabId && videoStreamInterval) return;
+  if (ms.activeStreamingTabId === tabId && ms.videoStreamInterval) return;
 
-  stopMediaVideoStream();
+  stopMediaVideoStream(undefined, win);
+  ms.activeStreamingTabId = tabId;
   activeStreamingTabId = tabId;
 
   const view = tabViews.get(tabId);
@@ -2997,10 +3112,12 @@ function startMediaVideoStream(win, tabId) {
   }
 
   let isCapturing = false;
-  videoStreamInterval = setInterval(async () => {
+  ms.videoStreamInterval = setInterval(async () => {
     const currentState = win && !win.isDestroyed() ? getWindowState(win) : null;
-    if (activeStreamingTabId !== tabId || win.isDestroyed() || (currentState && currentState.activeTabId === tabId)) {
-      stopMediaVideoStream(tabId);
+    const curMs = win && !win.isDestroyed() ? getMediaState(win) : null;
+    const curStreaming = curMs ? curMs.activeStreamingTabId : null;
+    if (curStreaming !== tabId || win.isDestroyed() || (currentState && currentState.activeTabId === tabId)) {
+      stopMediaVideoStream(tabId, win);
       return;
     }
 
@@ -3010,7 +3127,7 @@ function startMediaVideoStream(win, tabId) {
     try {
       const vView = tabViews.get(tabId);
       if (!vView || !vView.webContents || vView.webContents.isDestroyed()) {
-        stopMediaVideoStream(tabId);
+        stopMediaVideoStream(tabId, win);
         return;
       }
 
@@ -3090,12 +3207,13 @@ function startMediaVideoStream(win, tabId) {
         })()
       `);
 
-      if (res && activeStreamingTabId === tabId && !win.isDestroyed()) {
+      const stillStreaming = win && !win.isDestroyed() && getMediaState(win).activeStreamingTabId === tabId;
+      if (res && stillStreaming && !win.isDestroyed()) {
         if (res.frame) {
           win.webContents.send('media-video-frame', { tabId, frame: res.frame, width: res.width, height: res.height });
         } else if (res.useCapturePage && res.rect) {
           const image = await wc.capturePage(res.rect);
-          if (image && !image.isEmpty() && activeStreamingTabId === tabId && !win.isDestroyed()) {
+          if (image && !image.isEmpty() && getMediaState(win).activeStreamingTabId === tabId && !win.isDestroyed()) {
             const sourceW = res.width || res.rect.width || 320;
             const sourceH = res.height || res.rect.height || 180;
             const scale = Math.min(320 / sourceW, 240 / sourceH);
@@ -3129,7 +3247,8 @@ ipcMain.on('start-media-video-stream', (event, { tabId }) => {
 });
 
 ipcMain.on('stop-media-video-stream', (event, { tabId }) => {
-  stopMediaVideoStream(tabId);
+  const w = BrowserWindow.fromWebContents(event.sender);
+  stopMediaVideoStream(tabId, w || undefined);
 });
 
 ipcMain.on('switch-tab', (event, { tabId, url }) => {
@@ -3142,12 +3261,46 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   if (!win || !state) return;
   if (!getMainWindow()) return;
 
+  // Remote tab: owned by another window. Park the current view so the
+  // renderer's blurred overlay is visible, and track the remote id without
+  // stealing the WebContentsView.
+  if (!state.tabs.has(tabId)) {
+    let remoteOwner = null;
+    for (const w of browserWindows) {
+      if (w === win || w.isDestroyed()) continue;
+      const st = getWindowState(w);
+      if (st && st.tabs.has(tabId)) { remoteOwner = w; break; }
+    }
+    if (remoteOwner) {
+      try {
+        const prevId = state.activeTabId;
+        if (prevId) {
+          const prevView = tabViews.get(prevId);
+          if (prevView && prevView.webContents && !prevView.webContents.isDestroyed()) {
+            try {
+              const b = typeof prevView.getBounds === 'function' ? prevView.getBounds() : null;
+              const w0 = (b && b.width > 0) ? b.width : 800;
+              const h0 = (b && b.height > 0) ? b.height : 600;
+              prevView.setBounds({ x: -10000, y: -10000, width: w0, height: h0 });
+              if (win.contentView && win.contentView.children.includes(prevView)) {
+                try { win.contentView.removeChildView(prevView); } catch (e) {}
+              }
+            } catch (e) {}
+          }
+        }
+      } catch (e) {}
+      state.activeTabId = tabId;
+      try { win.webContents.send('tab-remote-focus', { tabId }); } catch (e) {}
+      return;
+    }
+  }
+
   // Activating a slept tab hydrates it below from its archive (or URL).
   state.sleptTabs.delete(tabId);
   state.sleepingTabInfo.delete(tabId);
 
   // Stop video stream immediately when switching to the streaming tab to return video to the page
-  stopMediaVideoStream(tabId);
+  stopMediaVideoStream(tabId, win);
 
   // Track MRU
   const mruIndex = state.mruTabs.indexOf(tabId);
@@ -3177,9 +3330,10 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
     // Already-throttled tabs cannot be playing media; only the previous active
     // tab and media tabs are still unthrottled at this point, so the native
     // isCurrentlyAudible() probe is limited to those.
-    if (otherView._backgroundThrottled === true && activeStreamingTabId !== tId) return;
+    try { const _swMs = getMediaState(win); if (otherView._backgroundThrottled === true && _swMs && _swMs.activeStreamingTabId !== tId && activeStreamingTabId !== tId) return; } catch (e) { if (otherView._backgroundThrottled === true && activeStreamingTabId !== tId) return; }
     const isAudible = typeof otherView.webContents.isCurrentlyAudible === 'function' && otherView.webContents.isCurrentlyAudible();
-    const isStreaming = (activeStreamingTabId === tId);
+    let isStreaming = (activeStreamingTabId === tId);
+    try { const _swMs2 = getMediaState(win); if (_swMs2 && _swMs2.activeStreamingTabId === tId) isStreaming = true; } catch (e) {}
     setViewBackgroundThrottled(otherView, !(isAudible || isStreaming));
   });
 
@@ -3526,19 +3680,16 @@ ipcMain.on('close-tab', (event, tabId) => {
   if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
   state.tabs.delete(tabId);
 
-  // Clear any active media tracking if it belongs to the closing tab
+  // Clear shared media tracking if it belongs to the closing tab.
   if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
     cachedMediaInfo = null;
   }
   if (lastActiveMediaTabId === tabId) {
     lastActiveMediaTabId = null;
   }
-  if (activeStreamingTabId === tabId) {
-    stopMediaVideoStream();
-  }
-  try {
-    win.webContents.send('media-state-changed', { tabId, state: 'stopped', mediaInfo: null });
-  } catch (e) {}
+  try { stopMediaVideoStream(tabId); } catch (e) {}
+  syncMediaStateToWindows();
+  broadcastMediaState({ tabId, state: 'stopped', mediaInfo: null });
 
   const view = tabViews.get(tabId);
   if (!view) {
@@ -3699,6 +3850,81 @@ ipcMain.on('adopt-tab-to-window', (event, { tabId }) => {
   if (targetState) {
     targetState.tabs.add(tabId);
   }
+});
+
+// Cross-window tab ownership: lets a window show a premium placeholder
+// when the user tries to open a pinned/bookmark tab focused elsewhere.
+ipcMain.handle('get-tab-owner', (event, { tabId }) => {
+  const reqWin = BrowserWindow.fromWebContents(event.sender);
+  let ownerWin = null;
+  for (const w of browserWindows) {
+    if (w.isDestroyed()) continue;
+    const st = getWindowState(w);
+    if (st && st.tabs.has(tabId)) { ownerWin = w; break; }
+  }
+  if (!ownerWin) return { found: false, ownedByRequester: false, activeInOwner: false, url: null, title: null };
+  const ownerState = getWindowState(ownerWin);
+  const view = tabViews.get(tabId);
+  let url = null, title = null;
+  try {
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      url = view.webContents.getURL();
+      title = view.webContents.getTitle();
+    }
+  } catch (e) {}
+  return {
+    found: true,
+    ownedByRequester: ownerWin === reqWin,
+    activeInOwner: !!(ownerState && ownerState.activeTabId === tabId),
+    url, title
+  };
+});
+
+ipcMain.handle('get-tab-owner-by-url', (event, { url }) => {
+  try {
+    const reqWin = BrowserWindow.fromWebContents(event.sender);
+    if (!url) return { found: false };
+    const cleanTarget = String(url).trim().toLowerCase().replace(/\/+$/, '');
+    if (!cleanTarget) return { found: false };
+    for (const w of browserWindows) {
+      if (w.isDestroyed()) continue;
+      const st = getWindowState(w);
+      if (!st) continue;
+      for (const tid of st.tabs) {
+        const v = tabViews.get(tid);
+        if (!v || !v.webContents || v.webContents.isDestroyed()) continue;
+        try {
+          const vu = String(v.webContents.getURL() || '').trim().toLowerCase().replace(/\/+$/, '');
+          if (vu === cleanTarget) {
+            return {
+              found: true,
+              ownedByRequester: w === reqWin,
+              activeInOwner: !!(st && st.activeTabId === tid),
+              tabId: tid,
+              title: (() => { try { return v.webContents.getTitle(); } catch (e) { return null; } })(),
+              url: (() => { try { return v.webContents.getURL(); } catch (e) { return url; } })()
+            };
+          }
+        } catch (e) {}
+      }
+    }
+    return { found: false };
+  } catch (e) { return { found: false }; }
+});
+
+ipcMain.handle('get-tab-preview', async (event, { tabId }) => {
+  try {
+    const view = tabViews.get(tabId);
+    if (!view || !view.webContents || view.webContents.isDestroyed()) return null;
+    const img = await view.webContents.capturePage();
+    if (!img || img.isEmpty()) return null;
+    try {
+      const resized = img.resize({ width: 640, quality: 'good' });
+      return resized.toDataURL();
+    } catch (e) {
+      return img.toDataURL();
+    }
+  } catch (e) { return null; }
 });
 
 ipcMain.on('detach-tab', (event, { tabId, url, title, x, y, width, height }) => {
@@ -4690,7 +4916,16 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
       }
     }
   }
-  broadcastSettingChanged(key, value);
+  // Sidebar collapsed/width are per-window. Persist as the default for new
+  // windows but do not broadcast to other open windows.
+  const PER_WINDOW_SETTINGS = new Set(['sidebarCollapsed', 'sidebarWidth']);
+  if (!PER_WINDOW_SETTINGS.has(key)) {
+    broadcastSettingChanged(key, value);
+  } else if (event && event.sender && !event.sender.isDestroyed()) {
+    // Echo back to the sender only so its UI stays in sync without
+    // affecting other windows.
+    try { event.sender.send('setting-changed', { key, value }); } catch (e) {}
+  }
   if (typeof scheduleDebouncedSyncPush === 'function') {
     scheduleDebouncedSyncPush();
   }
@@ -6775,7 +7010,12 @@ function getTabSleeperRuntime() {
     classifyMemoryPressure,
     rankTabsForDiscard,
     defaultMemoryTargetMB: DEFAULT_MEMORY_TARGET_MB,
-    getActiveStreamingTabId: () => activeStreamingTabId,
+    getActiveStreamingTabId: (winHint) => {
+      try {
+        if (winHint && getMediaState(winHint)) return getMediaState(winHint).activeStreamingTabId;
+      } catch (e) {}
+      return activeStreamingTabId;
+    },
     notifyTabSlept: (tabId, info) => {
       const win = getWindowByTabId(tabId);
       if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
@@ -6786,10 +7026,19 @@ function getTabSleeperRuntime() {
         });
       }
     },
-    clearMediaForTab: (tabId) => {
+    clearMediaForTab: (tabId, winHint) => {
+      try {
+        const _w = winHint || getWindowByTabId(tabId);
+        if (_w) {
+          const _m = getMediaState(_w);
+          if (_m.cachedMediaInfo && _m.cachedMediaInfo.tabId === tabId) _m.cachedMediaInfo = null;
+          if (_m.lastActiveMediaTabId === tabId) _m.lastActiveMediaTabId = null;
+          if (_m.activeStreamingTabId === tabId) stopMediaVideoStream(tabId, _w);
+        }
+      } catch (e) {}
       if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) cachedMediaInfo = null;
       if (lastActiveMediaTabId === tabId) lastActiveMediaTabId = null;
-      if (activeStreamingTabId === tabId) stopMediaVideoStream();
+      if (activeStreamingTabId === tabId) { try { stopMediaVideoStream(tabId); } catch (e) {} }
     }
   };
 }
