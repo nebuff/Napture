@@ -168,6 +168,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   zoomOut: () => ipcRenderer.send('zoom-out'),
   zoomReset: () => ipcRenderer.send('zoom-reset'),
   openShortcutsWindow: () => ipcRenderer.send('open-shortcuts-window'),
+  openNewWindow: () => ipcRenderer.send('open-new-window'),
   openAboutWindow: () => ipcRenderer.send('open-about-window'),
   openSettingsWindow: (options) => ipcRenderer.send('open-settings-window', options),
   onSettingsNavigate: (callback) => {
