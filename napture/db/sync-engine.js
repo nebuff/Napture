@@ -487,6 +487,7 @@ function getChangedUserSettings() {
       { id: 'address-container', type: 'system', name: 'Address Bar & Search', enabled: true }
     ]),
     addressSuggestions: false,
+    inlineAutocomplete: true,
     showFullUrl: false,
     searchEngine: 'duckduckgo',
     safeBrowsing: 'standard',

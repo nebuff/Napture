@@ -91,6 +91,11 @@ async function buildSuggestResponse(rawQuery) {
       headers: { 'Content-Type': 'application/json' }
     });
   }
+  if (getSetting('inlineAutocomplete', true) === false) {
+    return new Response(JSON.stringify([query, []]), {
+      headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+    });
+  }
 
   let local = [];
   try {

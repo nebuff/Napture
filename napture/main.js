@@ -5024,6 +5024,7 @@ ipcMain.on('reload', (event) => {
 ipcMain.handle('get-suggestions', async (event, query) => {
   const value = String(query == null ? '' : query).trim();
   if (!value) return ['', []];
+  if (getSetting('inlineAutocomplete', true) === false) return [value, []];
 
   // Local history and bookmarks always rank first and never leave the device.
   // The address bar only fills in bare domains, so every result is a host name
@@ -8683,6 +8684,7 @@ function getDefaultSettings() {
     fontSize: 'medium',
     searchEngine: 'duckduckgo',
     addressSuggestions: false,
+    inlineAutocomplete: true,
     showFullUrl: false,
     safeBrowsing: 'standard',
     blockCookies: 'incognito',

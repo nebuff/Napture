@@ -168,6 +168,7 @@ function getDefaultSettings() {
     showHomeBtn: true,
     homeUrl: 'napture://welcome',
     addressSuggestions: false,
+    inlineAutocomplete: true,
     showFullUrl: false,
     toolbarLayout: JSON.stringify(DEFAULT_TOOLBAR_LAYOUT),
     safeBrowsing: 'standard',
@@ -1984,6 +1985,13 @@ function buildSettingsPage() {
             </div>
             <div class="card-row">
               <div class="row-info">
+                <div class="row-label">${t('inline_autocomplete_label')}</div>
+                <div class="row-desc">${t('inline_autocomplete_desc')}</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="setting-inlineAutocomplete" ${settings.inlineAutocomplete ? 'checked' : ''}><span class="slider"></span></label>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
                 <div class="row-label">${t('full_url_label')}</div>
                 <div class="row-desc">${t('full_url_desc')}</div>
               </div>
@@ -2953,6 +2961,7 @@ ${getReleaseNotesSource()}
       'setting-switchToExistingTab': 'switchToExistingTab',
       'setting-searchEngine': 'searchEngine',
       'setting-addressSuggestions': 'addressSuggestions',
+      'setting-inlineAutocomplete': 'inlineAutocomplete',
       'setting-showFullUrl': 'showFullUrl',
       'setting-blockCookies': 'blockCookies',
       'setting-doNotTrack': 'doNotTrack',

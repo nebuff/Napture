@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-const { loadRendererFixture } = require('./helpers/renderer-fixture');
+const { loadRendererFixture, setRendererSetting } = require('./helpers/renderer-fixture');
 
 let addressInput;
 let getSuggestions;
@@ -32,10 +32,15 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  setRendererSetting('inlineAutocomplete', true);
   getSuggestions.mockReset();
   addressInput.classList.remove('hidden');
   addressInput.value = '';
   addressInput.focus();
+});
+
+afterEach(() => {
+  setRendererSetting('inlineAutocomplete', true);
 });
 
 describe('Address bar inline domain autocomplete', () => {
@@ -58,6 +63,16 @@ describe('Address bar inline domain autocomplete', () => {
     await flushCompletion();
 
     expect(addressInput.value).toBe('zzz');
+  });
+
+  it('stops completing domains when the setting is turned off', async () => {
+    setRendererSetting('inlineAutocomplete', false);
+
+    dispatchInput('you');
+    await flushCompletion();
+
+    expect(getSuggestions).not.toHaveBeenCalled();
+    expect(addressInput.value).toBe('you');
   });
 
   it('does not request completions for paths, schemes or internal pages', async () => {

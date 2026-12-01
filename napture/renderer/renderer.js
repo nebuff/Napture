@@ -88,6 +88,7 @@ const DEFAULT_SIDEBAR_BOTTOM_LAYOUT = [
 let currentSettings = {
   searchEngine: 'duckduckgo',
   addressSuggestions: false,
+  inlineAutocomplete: true,
   showFullUrl: false,
   showHomeBtn: true,
   homeUrl: 'napture://welcome',
@@ -123,6 +124,9 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.getS
         }
         window.currentSettings = currentSettings;
         applySettingsToUI();
+        if (currentSettings.inlineAutocomplete === false) {
+          clearInlineCompletion();
+        }
         if (data.key === 'toolbarLayout' || data.key === 'ALL' || data.key === 'ALL_RESET') {
           if (!isToolbarCustomizing) {
             if (typeof loadToolbarState === 'function') loadToolbarState();
@@ -3344,6 +3348,12 @@ if (addressInput && addressSuggestions) {
     }
 
     hideAddressSuggestions();
+
+    // Inline autocomplete can be disabled without affecting Quick Site
+    // Snippets, which are handled above.
+    if (currentSettings && currentSettings.inlineAutocomplete === false) {
+      return;
+    }
 
     // Only bare domains are completed inline; paths, spaces, schemes and
     // internal pages are left exactly as typed.
