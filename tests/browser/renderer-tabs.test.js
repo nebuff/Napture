@@ -270,3 +270,17 @@ describe('Renderer tab management', () => {
     });
   });
 });
+
+describe('Renderer HTML escaping', () => {
+  it('escapes attribute-breaking characters as well as markup', () => {
+    expect(renderer.escapeHtml(`<b>a & "b" 'c'</b>`)).toBe(
+      '&lt;b&gt;a &amp; &quot;b&quot; &#039;c&#039;&lt;/b&gt;'
+    );
+  });
+
+  it('handles missing and non-string values', () => {
+    expect(renderer.escapeHtml(null)).toBe('');
+    expect(renderer.escapeHtml(undefined)).toBe('');
+    expect(renderer.escapeHtml(42)).toBe('42');
+  });
+});
