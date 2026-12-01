@@ -3708,7 +3708,42 @@ const PAGE_MEDIA_HELPERS = `
     if (!hasAudioTrack(el)) return tag !== 'AUDIO' || !!el.loop;
     return isMarkedAsImage(el);
   }
+  // YouTube's thumbnail hover previews are real <video> elements that reuse the
+  // main player's classes ('video-stream html5-main-video') inside their own
+  // player (#inline-preview-player / ytdVideoPreviewPlayerContainer) or a
+  // thumbnail renderer. The site starts one while the pointer is over a card
+  // and stops it the moment the pointer leaves, so mistaking it for the page's
+  // media made the widget open on, mirror, and pause a thumbnail instead of the
+  // real player (issue #63).
+  function isThumbnailPreview(el) {
+    let node = el;
+    for (let depth = 0; node && node.getAttribute && depth < 8; depth++, node = node.parentElement) {
+      try {
+        const tag = node.tagName ? node.tagName.toUpperCase() : '';
+        if (tag === 'YTD-MOVING-THUMBNAIL-RENDERER' || tag === 'YTD-VIDEO-PREVIEW' || tag === 'YTD-THUMBNAIL') return true;
+        if (node.id === 'inline-preview-player') return true;
+        const classes = node.classList;
+        if (classes && (classes.contains('ytd-thumbnail') ||
+                        classes.contains('ytdVideoPreviewPlayerContainer') ||
+                        classes.contains('ytdVideoPreviewPlayerContainerWrapper') ||
+                        classes.contains('ytdVideoPreviewMediaContainer'))) return true;
+      } catch (e) {}
+    }
+    return false;
+  }
+  // The page's real player, ignoring thumbnail hover previews that borrow its
+  // classes so detection, mirroring and controls all target the same element.
+  function findMainPlayer() {
+    const players = Array.from(document.querySelectorAll('.html5-main-video, video.video-stream'));
+    for (const player of players) {
+      if (!isThumbnailPreview(player)) return player;
+    }
+    return null;
+  }
   function isDecorative(el) {
+    // A thumbnail's hover preview is page decoration whatever its classes say:
+    // the site stops it the moment the pointer leaves the card.
+    if (isThumbnailPreview(el)) return true;
     // The page's main video player is media even before its audio probe has
     // reported (just started, or muted from the site's own controls).
     const classes = el.classList;
@@ -3820,7 +3855,7 @@ ${PAGE_MEDIA_HELPERS}
           const elements = Array.from(document.querySelectorAll('video, audio')).filter(el => !isDecorative(el));
           if (elements.length === 0) return null;
           return elements.find(el => !el.paused && el.currentTime > 0) ||
-                 document.querySelector('.html5-main-video, video.video-stream') ||
+                 findMainPlayer() ||
                  elements.find(el => el.duration > 0) ||
                  elements[0];
         }
@@ -3865,7 +3900,7 @@ ${PAGE_MEDIA_HELPERS}
           const elements = Array.from(document.querySelectorAll('video, audio')).filter(el => !isDecorative(el));
           if (elements.length === 0) return null;
           return elements.find(el => !el.paused && el.currentTime > 0) ||
-                 document.querySelector('.html5-main-video, video.video-stream') ||
+                 findMainPlayer() ||
                  elements.find(el => el.duration > 0) ||
                  elements[0];
         }
@@ -4027,7 +4062,7 @@ ${PAGE_MEDIA_HELPERS}
 
           // 2. Main video player (e.g. YouTube, Twitch) if actively playing or with watch progress.
           //    Keeps the widget when the user muted the main player from its own controls.
-          const mainVideo = document.querySelector('.html5-main-video, video.video-stream');
+          const mainVideo = findMainPlayer();
           if (mainVideo && (!mainVideo.paused || mainVideo.currentTime > 0) && !mainVideo.ended) return mainVideo;
 
           // 3. Paused media with progress the user watched (never a muted silent ad)
@@ -4054,7 +4089,7 @@ ${PAGE_MEDIA_HELPERS}
         }
         if (!artwork && v.poster) artwork = v.poster;
         // Only search DOM for cover/artwork if mediaSession/poster isn't present AND it's a dedicated media player element
-        if (!artwork && (document.querySelector('.html5-main-video, video.video-stream') || (v.tagName && v.tagName.toUpperCase() === 'AUDIO'))) {
+        if (!artwork && (findMainPlayer() || (v.tagName && v.tagName.toUpperCase() === 'AUDIO'))) {
           const img = document.querySelector('.ytd-thumbnail img, meta[property="og:image"]');
           if (img) artwork = img.src || (img.content ? img.content : null);
         }
@@ -4283,7 +4318,7 @@ ${PAGE_MEDIA_HELPERS}
             const playing = vids.find(v => !v.paused && v.currentTime > 0 && !v.ended);
             if (playing) return playing;
             // Main video classes if playing or with progress
-            const main = document.querySelector('.html5-main-video, video.video-stream');
+            const main = findMainPlayer();
             if (main && (!main.paused || main.currentTime > 0) && !main.ended) return main;
             // Largest video with progress or actively playing
             const withProgress = vids.filter(v => (v.videoWidth || v.clientWidth) > 0 && (!v.paused || v.currentTime > 0) && !v.ended);
