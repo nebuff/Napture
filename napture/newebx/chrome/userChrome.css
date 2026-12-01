@@ -3783,7 +3783,7 @@ body.sidebar-collapsed .pinned-divider,
 body.sidebar-collapsed .bookmarks-divider {
   display: block;
   height: 1px;
-  margin: 4px 4px 8px;
+  margin: 4px;
   flex-shrink: 0;
 }
 
@@ -3795,19 +3795,30 @@ body.sidebar-collapsed .bookmarks-section {
 
 body.sidebar-collapsed .shortcuts-grid {
   grid-template-columns: 1fr;
+  gap: 4px;
+  min-height: 0;
   padding: 4px 0;
+}
+
+body.sidebar-collapsed .pinned-shortcuts {
+  margin-bottom: 0;
 }
 
 body.sidebar-collapsed #tabs-container,
 body.sidebar-collapsed #bookmarks-container {
   padding: 4px 0;
-  padding-bottom: 12px;
 }
 
-/* Small left inset so the rail's tab rows line up with the section dividers
-   instead of sitting flush against the sidebar edge. */
-body.sidebar-collapsed #tabs-container {
-  padding-left: 4px;
+/* Every rail entry is the same 32px square. The list borders plus the auto
+   margins center it over the 4px-inset section dividers. */
+body.sidebar-collapsed .shortcut-btn,
+body.sidebar-collapsed .tab,
+body.sidebar-collapsed .bookmark-item {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 body.sidebar-collapsed .tab {
@@ -3855,8 +3866,10 @@ body.sidebar-collapsed .shortcut-btn .tab-close {
 
 body.sidebar-collapsed .tabs-empty {
   justify-content: center;
-  margin: 4px 0;
-  padding: 6px 0;
+  width: 32px;
+  height: 32px;
+  margin: 4px auto;
+  padding: 0;
 }
 
 body.sidebar-collapsed .tabs-empty span {
