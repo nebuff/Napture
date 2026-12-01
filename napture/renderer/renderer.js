@@ -1862,6 +1862,9 @@ function createTab(url = 'napture://welcome', switchTo = true, customTabId = nul
     createOptions.defer = true;
     createOptions.title = newTab.title;
   }
+  // Main presents the view before the first navigation when the tab is shown
+  // right away, so streaming pages initialize while visible (issue #60).
+  if (switchTo && !deferLoad) createOptions.activate = true;
   if (targetContainerId !== DEFAULT_CONTAINER_ID) createOptions.containerId = targetContainerId;
   if (Object.keys(createOptions).length > 0) {
     window.naptureAPI.createTab(tabId, url, createOptions);

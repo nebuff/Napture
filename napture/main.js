@@ -3410,7 +3410,69 @@ function setupTabView(view, tabId, win) {
 
 }
 
-ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId }) => {
+// A tab the user is about to look at has to be laid out, attached, visible and
+// unthrottled *before* its first document loads. A fresh tab used to navigate
+// while its view was still parked offscreen at -10000,-10000, background
+// throttled and detached from the window, so its first document started in a
+// hidden frame and only became visible once the navigation was already running.
+// Streaming players (YouTube, Floatplane) build their media pipeline from that
+// first document and stalled until the page was reloaded in a visible view
+// (issue #60).
+function presentTabView(win, state, tabId, view) {
+  if (!win || win.isDestroyed() || !state || !view) return false;
+  const webContents = view.webContents;
+  if (!webContents || webContents.isDestroyed()) return false;
+
+  // Park the tab that was showing, exactly like a normal switch does. Skipping
+  // this would leave the old view attached on top of the new one, because
+  // `switch-tab` treats the tab as active already and parks nothing.
+  const previousActiveId = state.activeTabId;
+  if (previousActiveId && previousActiveId !== tabId && state.tabs.has(previousActiveId)) {
+    const previousView = tabViews.get(previousActiveId);
+    if (previousView && previousView.webContents && !previousView.webContents.isDestroyed()) {
+      previousView._lastActiveAt = Date.now();
+      try {
+        const bounds = typeof previousView.getBounds === 'function' ? previousView.getBounds() : null;
+        const width = (bounds && bounds.width > 0) ? bounds.width : 800;
+        const height = (bounds && bounds.height > 0) ? bounds.height : 600;
+        previousView.setBounds({ x: -10000, y: -10000, width, height });
+      } catch (e) {}
+    }
+  }
+
+  // Let resizeActiveView() below resolve this view, not the previous tab's.
+  state.activeTabId = tabId;
+  state.lastViewportBounds = null;
+
+  if (typeof view.setVisible === 'function') {
+    try { view.setVisible(true); } catch (e) {}
+  }
+  setViewBackgroundThrottled(view, false);
+  try { webContents.setAudioMuted(false); } catch (e) {}
+
+  // Size before mounting so Chromium creates the frame sink with real
+  // dimensions instead of the offscreen parking bounds.
+  resizeActiveView(win, true, true);
+
+  if (win.contentView) {
+    try {
+      // Keep the page below the renderer-owned browser chrome and its popups.
+      win.contentView.addChildView(view, 0);
+      for (const overlay of [state.suggestionsView, state.contextMenuView, state.omnibarPopupView]) {
+        if (overlay && win.contentView.children.includes(overlay)) {
+          win.contentView.removeChildView(overlay);
+          win.contentView.addChildView(overlay);
+        }
+      }
+    } catch (e) {}
+  }
+
+  resizeActiveView(win, true, true);
+  try { webContents.focus(); } catch (e) {}
+  return true;
+}
+
+ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId, activate }) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const state = getWindowState(win);
   if (!win || !state) return;
@@ -3459,6 +3521,11 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId }) => {
     view.setBackgroundColor('#ffffff');
   }
   tabViews.set(tabId, view);
+
+  // Show the view before the first navigation. A deferred tab stays unloaded
+  // until it is activated, so only a tab opened for the user right now is
+  // presented up front.
+  if (activate) presentTabView(win, state, tabId, view);
 
   setupTabView(view, tabId, win);
   view._lastActiveAt = Date.now();
@@ -4433,6 +4500,9 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
       newActiveView.setBackgroundColor('#ffffff');
     }
     tabViews.set(tabId, newActiveView);
+    // A restored tab hydrates its first document below; present the view first
+    // so streaming pages initialize while visible (issue #60).
+    presentTabView(win, state, tabId, newActiveView);
     setupTabView(newActiveView, tabId, win);
 
     const targetUrl = (url && url !== 'about:blank') ? url : 'napture://welcome';
