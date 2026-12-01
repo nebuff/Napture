@@ -21,7 +21,7 @@
 
 'use strict';
 
-const SHIM_MARKER = '/* napture-extension-api-shim:v3 */';
+const SHIM_MARKER = '/* napture-extension-api-shim:v4 */';
 
 function installExtensionApiShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
@@ -289,31 +289,42 @@ function installNapturePermissionsShim() {
   return true;
 }
 
-// Electron's extension service worker can end up with no usable chrome.tabs
-// object. Extension popups publish a snapshot of Napture's real tabs into the
-// extension's own storage, so background queries (Proton Pass asks its worker
-// for the active tab when the popup opens) can still be answered.
+// Electron's extension service worker sees only its own window contents as
+// tabs (the popup page itself), and without the "tabs" permission it does not
+// even report a url. Password managers ask their worker for the active tab
+// when the popup opens, so they matched nothing. Extension popups publish a
+// snapshot of Napture's real tabs into the extension's own storage; the shim
+// prefers that snapshot whenever the native answer does not name a web page.
 function installNaptureTabsShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
-  if (!api || !api.runtime || !api.runtime.id || !api.storage || !api.storage.local) return false;
+  if (!api || !api.runtime || !api.runtime.id) return false;
   let tabs = api.tabs;
   if (!tabs) {
     try { api.tabs = tabs = {}; } catch (e) { return false; }
     if (!tabs) return false;
   }
-  if (tabs.__naptureSnapshotShim) return true;
+  if (tabs.__naptureShimVersion === 4) return true;
+
+  // Electron hands the worker a chrome object whose storage disappears again
+  // shortly after startup, so keep the handle captured at install time.
+  const storageLocal = api.storage && api.storage.local;
+  if (!storageLocal || typeof storageLocal.get !== 'function') return false;
 
   const KEY = '__napture_tabs_snapshot_v1';
+  let cachedSnapshot = null;
   const readSnapshot = () => new Promise((resolve) => {
     let settled = false;
     const done = (data) => {
       if (settled) return;
       settled = true;
       const value = data && data[KEY];
-      resolve(value && typeof value === 'object' ? value : null);
+      if (value && typeof value === 'object') cachedSnapshot = value;
+      // A storage read made after Electron dropped chrome.storage fails; the
+      // last snapshot is still a better answer than no active tab at all.
+      resolve(value && typeof value === 'object' ? value : cachedSnapshot);
     };
     try {
-      const pending = api.storage.local.get(KEY, done);
+      const pending = storageLocal.get(KEY, done);
       if (pending && typeof pending.then === 'function') pending.then(done, () => done(null));
       if (typeof setTimeout === 'function') setTimeout(() => done(null), 250);
     } catch (e) {
@@ -373,14 +384,27 @@ function installNaptureTabsShim() {
     return Promise.resolve(value);
   };
 
+  // Napture's tab snapshot describes the pages the user is actually browsing;
+  // Electron's native worker tabs describe only the extension's own window.
+  const isWebTab = (tab) => /^(https?|file|ftp):/i.test(String((tab && tab.url) || ''));
+  const preferSnapshot = (nativeTabs, snap, q) => {
+    const list = Array.isArray(nativeTabs) ? nativeTabs : [];
+    const snapshotTabs = fromSnapshot(snap, q);
+    if (!snapshotTabs.length) return list;
+    if (!list.length || !list.some(isWebTab)) return snapshotTabs;
+    return list;
+  };
+
   const nativeQuery = typeof tabs.query === 'function' ? tabs.query.bind(tabs) : null;
   const shimQuery = (query, callback) => {
     const q = query || {};
     let nativeResult = Promise.resolve(null);
     try { if (nativeQuery) nativeResult = Promise.resolve(nativeQuery(q)).catch(() => null); } catch (e) {}
     return nativeResult.then((nativeTabs) => {
-      if (Array.isArray(nativeTabs) && nativeTabs.length) return nativeTabs;
-      return waitSnapshot(Date.now() + 500).then((snap) => fromSnapshot(snap, q));
+      if (Array.isArray(nativeTabs) && nativeTabs.some(isWebTab)) return nativeTabs;
+      // The popup writes its first snapshot a moment after the worker starts;
+      // wait rather than answer with the popup page as the current site.
+      return waitSnapshot(Date.now() + 1500).then((snap) => preferSnapshot(nativeTabs, snap, q));
     }).then((result) => settle(result, callback));
   };
   const nativeGet = typeof tabs.get === 'function' ? tabs.get.bind(tabs) : null;
@@ -388,8 +412,8 @@ function installNaptureTabsShim() {
     let nativeResult = Promise.resolve(null);
     try { if (nativeGet) nativeResult = Promise.resolve(nativeGet(id)).catch(() => null); } catch (e) {}
     return nativeResult.then((tab) => {
-      if (tab) return tab;
-      return waitSnapshot(Date.now() + 500).then((snap) => (snap.tabs || []).find((item) => item.id === id) || undefined);
+      if (tab && isWebTab(tab)) return tab;
+      return waitSnapshot(Date.now() + 1500).then((snap) => (snap.tabs || []).find((item) => item.id === id) || tab || undefined);
     }).then((result) => settle(result, callback));
   };
 
@@ -406,11 +430,15 @@ function installNaptureTabsShim() {
       }
     }
     tabs.__naptureSnapshotShim = true;
+    tabs.__naptureShimVersion = 4;
   } catch (e) {}
-  return tabs.__naptureSnapshotShim === true;
+  return tabs.__naptureShimVersion === 4;
 }
 
-const SHIM_SOURCE = `${SHIM_MARKER}\n(${installExtensionApiShim.toString()})();\n${installNapturePermissionsShim.toString()}\n${installNaptureTabsShim.toString()}\n(function () {\n  var permissionAttempts = 0;\n  (function runPermissions() {\n    var ready = false;\n    try { ready = installNapturePermissionsShim(); } catch (e) {}\n    if (!ready && ++permissionAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPermissions, 100);\n  })();\n  var tabAttempts = 0;\n  (function runTabs() {\n    var ready = false;\n    try { ready = installNaptureTabsShim(); } catch (e) {}\n    if (!ready && ++tabAttempts < 100 && typeof setTimeout === 'function') setTimeout(runTabs, 150);\n  })();\n})();\n`;
+// The whole shim sits inside one IIFE: a previously shimmed worker copy may
+// still carry an older shim block above this one, and top-level function
+// declarations would otherwise collide (the later one wins).
+const SHIM_SOURCE = `${SHIM_MARKER}\n(function () {\n${installExtensionApiShim.toString()}\n${installNapturePermissionsShim.toString()}\n${installNaptureTabsShim.toString()}\ntry { installExtensionApiShim(); } catch (e) {}\nvar permissionAttempts = 0;\n(function runPermissions() {\n  var ready = false;\n  try { ready = installNapturePermissionsShim(); } catch (e) {}\n  if (!ready && ++permissionAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPermissions, 100);\n})();\nvar tabAttempts = 0;\n(function runTabs() {\n  var ready = false;\n  try { ready = installNaptureTabsShim(); } catch (e) {}\n  if (!ready && ++tabAttempts < 100 && typeof setTimeout === 'function') setTimeout(runTabs, 150);\n})();\n})();\n`;
 
 module.exports = {
   SHIM_MARKER,

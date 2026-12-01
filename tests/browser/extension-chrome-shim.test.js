@@ -212,17 +212,41 @@ describe('service worker tabs shim', () => {
     await expect(chrome.tabs.getCurrent()).resolves.toBeUndefined();
   });
 
-  test('keeps native worker tabs results and events', async () => {
+  test('keeps native worker tabs that name a real page, and native events', async () => {
     const nativeEvent = { addListener: jest.fn() };
+    const nativeTab = { id: 9, windowId: 7, url: 'https://news.example/', title: 'News' };
     const { chrome } = loadWorkerTabs({
-      query: jest.fn(() => Promise.resolve([{ id: 9 }])),
-      get: jest.fn(() => Promise.resolve({ id: 9 })),
+      query: jest.fn(() => Promise.resolve([nativeTab])),
+      get: jest.fn(() => Promise.resolve(nativeTab)),
       onUpdated: nativeEvent
     });
 
-    await expect(chrome.tabs.query({ active: true })).resolves.toEqual([{ id: 9 }]);
-    await expect(chrome.tabs.get(9)).resolves.toEqual({ id: 9 });
+    await expect(chrome.tabs.query({ active: true })).resolves.toEqual([nativeTab]);
+    await expect(chrome.tabs.get(9)).resolves.toEqual(nativeTab);
     expect(chrome.tabs.onUpdated).toBe(nativeEvent);
+  });
+
+  // Electron's worker only knows the popup page as a tab, and without the
+  // "tabs" permission it reports it without a url. Proton Pass then thinks the
+  // current site is nothing and shows no matching logins.
+  test('replaces a url-less native worker tab with the real snapshot tab', async () => {
+    const { chrome, snapshot } = loadWorkerTabs({
+      query: jest.fn(() => Promise.resolve([{ id: 9, active: true, windowId: 0 }])),
+      get: jest.fn(() => Promise.resolve({ id: 9, active: true, windowId: 0 }))
+    });
+
+    await expect(chrome.tabs.query({ active: true, currentWindow: true })).resolves.toEqual([snapshot.tabs[0]]);
+    await expect(chrome.tabs.get(9)).resolves.toEqual({ id: 9, active: true, windowId: 0 });
+  });
+
+  // Electron drops chrome.storage again a moment after the worker starts, so
+  // reads must use the handle captured while the shim installed.
+  test('still reads the snapshot after chrome.storage disappears', async () => {
+    const { chrome, snapshot } = loadWorkerTabs();
+
+    delete chrome.storage;
+
+    await expect(chrome.tabs.query({ active: true })).resolves.toEqual([snapshot.tabs[0]]);
   });
 });
 
