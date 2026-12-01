@@ -3777,9 +3777,14 @@ body.sidebar-collapsed .brand-badge .brand-text-group {
   margin-left: -8px;
 }
 
-body.sidebar-collapsed .bookmarks-section,
 body.sidebar-collapsed .bookmarks-divider {
   display: none !important;
+}
+
+/* Bookmarked tabs stay reachable in the rail: the favicon replaces the label,
+   matching the tab list directly below. */
+body.sidebar-collapsed .bookmarks-section {
+  flex-shrink: 0;
 }
 
 body.sidebar-collapsed .shortcuts-grid {
@@ -3787,7 +3792,8 @@ body.sidebar-collapsed .shortcuts-grid {
   padding: 4px 0;
 }
 
-body.sidebar-collapsed #tabs-container {
+body.sidebar-collapsed #tabs-container,
+body.sidebar-collapsed #bookmarks-container {
   padding: 4px 0;
   padding-bottom: 12px;
 }
@@ -3798,8 +3804,40 @@ body.sidebar-collapsed .tab {
   gap: 0;
 }
 
-body.sidebar-collapsed .tab-title,
-body.sidebar-collapsed .tab-close {
+/* Nested bookmarks keep their order but lose the expanded indent. */
+body.sidebar-collapsed .bookmark-item {
+  padding-left: 0 !important;
+}
+
+body.sidebar-collapsed .tab-title {
+  display: none !important;
+}
+
+/* Regular tabs get a compact close button pinned to the top-right corner.
+   Bookmarked and pinned entries never render a close button. */
+body.sidebar-collapsed #tabs-container .tab .tab-close {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  background-color: var(--bg-active);
+  opacity: 0;
+  z-index: 2;
+}
+
+body.sidebar-collapsed #tabs-container .tab:hover .tab-close {
+  opacity: 1;
+}
+
+body.sidebar-collapsed .bookmark-item .tab-close,
+body.sidebar-collapsed .shortcut-btn .tab-close {
   display: none !important;
 }
 

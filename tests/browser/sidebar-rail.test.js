@@ -21,6 +21,7 @@ let htmlContent;
 let saveSetting;
 let showTabContextMenu;
 let contextMenuAction;
+let tabsContainer;
 let renderer;
 
 function pressResizerKey(key) {
@@ -74,6 +75,7 @@ beforeAll(async () => {
   brandBtn = document.getElementById('brand-menu-btn');
   mainMenu = document.getElementById('napture-main-menu');
   sidebar = document.getElementById('sidebar');
+  tabsContainer = document.getElementById('tabs-container');
   cssContent = fs.readFileSync(CSS_PATH, 'utf8');
   htmlContent = fs.readFileSync(INDEX_PATH, 'utf8');
 });
@@ -371,6 +373,44 @@ describe('Sidebar context menu', () => {
     sendTabContextMenuAction('napture-menu-history');
 
     expect(navigate).toHaveBeenCalledWith('napture://history');
+  });
+});
+
+describe('Collapsed rail tab affordances', () => {
+  it('shows the tab name as a tooltip only while the rail is collapsed', () => {
+    setRendererSetting('sidebarCollapsed', false);
+    const id = renderer.createTab('https://tooltip.example', true);
+    const tabEl = tabsContainer.querySelector(`.tab[data-tab-id="${id}"]`);
+    expect(tabEl).not.toBeNull();
+    expect(tabEl.title).toBe('');
+
+    setRendererSetting('sidebarCollapsed', true);
+
+    expect(tabEl.title).toBe('tooltip.example');
+
+    setRendererSetting('sidebarCollapsed', false);
+
+    expect(tabEl.title).toBe('');
+  });
+
+  it('keeps bookmarked tabs visible while the rail is collapsed', () => {
+    expect(cssContent).not.toMatch(/body\.sidebar-collapsed \.bookmarks-section[^{]*\{[^}]*display:\s*none/s);
+    expect(cssContent).toContain('body.sidebar-collapsed .bookmarks-section');
+    expect(cssContent).toContain('body.sidebar-collapsed #bookmarks-container');
+  });
+
+  it('pins the close button to the tab top-right corner on hover', () => {
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*position:\s*absolute/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*top:\s*1px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*right:\s*1px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab:hover \.tab-close\s*\{[^}]*opacity:\s*1/s);
+  });
+
+  it('never shows the close button on bookmarked or pinned entries', () => {
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.bookmark-item \.tab-close[^{]*\{[^}]*display:\s*none/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.shortcut-btn \.tab-close[^{]*\{[^}]*display:\s*none/s);
+    expect(tabsContainer.querySelectorAll('.bookmark-item .tab-close')).toHaveLength(0);
+    expect(tabsContainer.querySelectorAll('.shortcut-btn .tab-close')).toHaveLength(0);
   });
 });
 

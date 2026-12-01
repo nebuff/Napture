@@ -278,6 +278,7 @@ function setSidebarCollapsed(collapsed, options = {}) {
     }
   }
   applySidebarWidthVariables();
+  refreshTabTooltips();
   if (options.persist !== false) persistSidebarCollapsed(next);
   if (changed) {
     sendViewResize();
@@ -2325,6 +2326,26 @@ function getTabAriaLabel(tab) {
   return `${label}${containerLabel}${tab && tab.isSleeping ? ' (sleeping)' : ''}`;
 }
 
+// The collapsed rail only shows a tab's favicon, so the native tooltip carries
+// its name. Expanded tabs keep the existing container/sleep hints.
+function getTabTooltip(tab) {
+  if (!tab) return '';
+  if (sidebarCollapsed) return tab.title || tab.url || 'Tab';
+  const container = getContainerForTab(tab);
+  if (container) {
+    return `${container.name} Container${tab.isSleeping ? ' — sleeping (click to wake)' : ''}`;
+  }
+  return tab.isSleeping ? 'Sleeping tab (click to wake)' : '';
+}
+
+function refreshTabTooltips() {
+  if (!tabsContainer) return;
+  tabs.forEach((tab) => {
+    const tabEl = tabsContainer.querySelector(`.tab[data-tab-id="${tab.id}"]`);
+    if (tabEl) tabEl.title = getTabTooltip(tab);
+  });
+}
+
 const SLEEP_TAB_ICON = '<svg class="tab-sleep-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
 
 function renderTabIcon(tab, iconEl) {
@@ -2354,10 +2375,7 @@ function updateTabSleepState(tab) {
   if (!tabEl) return false;
 
   tabEl.classList.toggle('is-sleeping', !!tab.isSleeping);
-  const container = getContainerForTab(tab);
-  tabEl.title = container
-    ? `${container.name} Container${tab.isSleeping ? ' — sleeping (click to wake)' : ''}`
-    : (tab.isSleeping ? 'Sleeping tab (click to wake)' : '');
+  tabEl.title = getTabTooltip(tab);
   tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
 
   const titleEl = tabEl.querySelector('.tab-title');
@@ -2397,14 +2415,12 @@ function renderTabs() {
       if (tabContainer) {
         tabEl.classList.add('has-container');
         tabEl.style.setProperty('--container-color', tabContainer.color);
-        tabEl.title = `${tabContainer.name} Container${tab.isSleeping ? ' — sleeping (click to wake)' : ''}`;
         const stripeEl = document.createElement('div');
         stripeEl.className = 'tab-container-stripe';
         stripeEl.setAttribute('aria-hidden', 'true');
         tabEl.appendChild(stripeEl);
-      } else if (tab.isSleeping) {
-        tabEl.title = 'Sleeping tab (click to wake)';
       }
+      tabEl.title = getTabTooltip(tab);
       tabEl.dataset.tabId = tab.id;
       tabEl.draggable = true;
       tabEl.setAttribute('role', 'tab');
@@ -3242,6 +3258,7 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward }
     if (tabEl && !isWelcomeUrl(tab.url)) {
       const titleEl = tabEl.querySelector('.tab-title');
       if (titleEl && tab.title) titleEl.textContent = tab.title;
+      tabEl.title = getTabTooltip(tab);
       tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
     } else {
       renderTabs();
@@ -3275,6 +3292,7 @@ window.naptureAPI.onTabTitleUpdated(({ tabId, title }) => {
     if (tabEl) {
       const titleEl = tabEl.querySelector('.tab-title');
       if (titleEl && tab.title) titleEl.textContent = tab.title;
+      tabEl.title = getTabTooltip(tab);
       tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
     } else {
       renderTabs();
