@@ -15,6 +15,7 @@ const {
   handleCustomProtocolRequest,
   setupProtocolHandlers
 } = require('../../napture/protocol-handler');
+const { getInlineScripts } = require('./helpers/inline-script');
 
 describe('Custom Protocol Handlers & Route Resolution', () => {
   describe('getRouteFromUrl', () => {
@@ -114,7 +115,7 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
     it('compiles every inline script on the new tab page', async () => {
       const res = handleCustomProtocolRequest({ url: 'napture://welcome' });
       const text = await res.text();
-      const scripts = Array.from(text.matchAll(/<script>([\s\S]*?)<\/script>/g)).map((match) => match[1]);
+      const scripts = getInlineScripts(text);
 
       expect(scripts.length).toBeGreaterThan(0);
       scripts.forEach((source) => {
