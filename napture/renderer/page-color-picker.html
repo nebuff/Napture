@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+  <title>Pick a page color</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+      font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #page-color-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 0;
+      /* Eyedropper cursor, with a crosshair fallback on platforms that reject
+         SVG cursors. */
+      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 22 1-1h3l9-9'/%3E%3Cpath d='M3 21v-3l9-9'/%3E%3Cpath d='m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z'/%3E%3C/svg%3E") 2 2, crosshair;
+    }
+    .bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      color: #fff;
+      background: rgba(18, 19, 26, 0.9);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.38);
+    }
+    #picker-head {
+      top: 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    #picker-head .title { font-size: 13px; font-weight: 600; white-space: nowrap; }
+    #picker-head .url {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 11.5px;
+      color: #a9b1d6;
+    }
+    #picker-head .esc {
+      font-size: 11px;
+      color: #565f89;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 6px;
+      padding: 3px 7px;
+      white-space: nowrap;
+    }
+    #picker-foot {
+      bottom: 0;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      flex-wrap: wrap;
+    }
+    #picker-foot .hint {
+      flex: 1 1 220px;
+      min-width: 0;
+      font-size: 12px;
+      color: #a9b1d6;
+    }
+    .sample {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 128px;
+    }
+    #sample-swatch {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: transparent;
+      flex: 0 0 auto;
+    }
+    #sample-value {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      letter-spacing: 0.02em;
+      color: #fff;
+    }
+    .subdomains {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: #a9b1d6;
+      white-space: nowrap;
+    }
+    .subdomains input { accent-color: #7f8cff; width: 14px; height: 14px; }
+    button {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 8px;
+      padding: 8px 14px;
+      cursor: pointer;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: #fff;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+    button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
+    button.primary {
+      background: #6c7af7;
+      border-color: #6c7af7;
+    }
+    button.primary:hover:not(:disabled) { background: #7f8cff; }
+    button:disabled { opacity: 0.45; cursor: default; }
+  </style>
+</head>
+<body>
+  <canvas id="page-color-canvas" aria-label="Page screenshot. Click to sample a color."></canvas>
+
+  <div class="bar" id="picker-head">
+    <span class="title">Pick a color off this page</span>
+    <span class="url" id="picker-url"></span>
+    <span class="esc">Esc to cancel</span>
+  </div>
+
+  <div class="bar" id="picker-foot">
+    <span class="hint" id="picker-hint">Click anywhere on the page to sample its color.</span>
+    <div class="sample">
+      <span id="sample-swatch"></span>
+      <span id="sample-value">-</span>
+    </div>
+    <label class="subdomains">
+      <input type="checkbox" id="include-subdomains">
+      <span>Include subdomains</span>
+    </label>
+    <button type="button" id="btn-cancel">Cancel</button>
+    <button type="button" id="btn-apply" class="primary" disabled>Use color</button>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('page-color-canvas');
+      const context = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
+      const urlEl = document.getElementById('picker-url');
+      const hintEl = document.getElementById('picker-hint');
+      const swatchEl = document.getElementById('sample-swatch');
+      const valueEl = document.getElementById('sample-value');
+      const subdomainsEl = document.getElementById('include-subdomains');
+      const applyBtn = document.getElementById('btn-apply');
+      const cancelBtn = document.getElementById('btn-cancel');
+
+      let pickedColor = null;
+      let currentUrl = '';
+
+      function resetSample() {
+        pickedColor = null;
+        if (valueEl) valueEl.textContent = '-';
+        if (swatchEl) swatchEl.style.background = 'transparent';
+        if (applyBtn) applyBtn.disabled = true;
+        if (hintEl) hintEl.textContent = 'Click anywhere on the page to sample its color.';
+      }
+
+      function cancel() {
+        if (window.naptureAPI && typeof window.naptureAPI.cancelPageColorPick === 'function') {
+          window.naptureAPI.cancelPageColorPick();
+        }
+      }
+
+      window.showShot = function (shot) {
+        if (!shot || !canvas || !context) return;
+        currentUrl = shot.url || '';
+        if (urlEl) urlEl.textContent = currentUrl;
+        if (subdomainsEl) subdomainsEl.checked = !!shot.includeSubdomains;
+        resetSample();
+
+        const image = new Image();
+        image.onload = function () {
+          canvas.width = image.naturalWidth || shot.width || 1;
+          canvas.height = image.naturalHeight || shot.height || 1;
+          context.clearRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(image, 0, 0);
+          document.body.style.opacity = '1';
+        };
+        image.onerror = function () {
+          if (hintEl) hintEl.textContent = 'The page image could not be loaded. Press Esc and try again.';
+        };
+        image.src = shot.dataUrl;
+      };
+
+      function sample(event) {
+        if (!canvas || !context || !canvas.width || !canvas.height) return;
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const x = Math.floor((event.clientX - rect.left) * (canvas.width / rect.width));
+        const y = Math.floor((event.clientY - rect.top) * (canvas.height / rect.height));
+        if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return;
+
+        let data;
+        try {
+          data = context.getImageData(x, y, 1, 1).data;
+        } catch (e) {
+          return;
+        }
+        const hex = '#' + [data[0], data[1], data[2]]
+          .map(function (channel) { return channel.toString(16).padStart(2, '0'); })
+          .join('');
+        pickedColor = hex;
+        if (valueEl) valueEl.textContent = hex;
+        if (swatchEl) swatchEl.style.background = hex;
+        if (applyBtn) applyBtn.disabled = false;
+        if (hintEl) hintEl.textContent = 'Click again to adjust the sample, or use this color.';
+      }
+
+      if (canvas) canvas.addEventListener('click', sample);
+
+      if (applyBtn) {
+        applyBtn.addEventListener('click', function () {
+          if (!pickedColor) return;
+          if (window.naptureAPI && typeof window.naptureAPI.finishPageColorPick === 'function') {
+            window.naptureAPI.finishPageColorPick({
+              color: pickedColor,
+              includeSubdomains: !!(subdomainsEl && subdomainsEl.checked),
+              url: currentUrl
+            });
+          }
+        });
+      }
+      if (cancelBtn) cancelBtn.addEventListener('click', cancel);
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') cancel();
+      });
+    })();
+  </script>
+</body>
+</html>

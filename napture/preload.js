@@ -209,6 +209,18 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
   capturePageForColorPick: () => ipcRenderer.invoke('capture-page-for-color-pick'),
+  // Link-bar page actions (three-dot menu).
+  startPageColorPick: () => ipcRenderer.invoke('start-page-color-pick'),
+  finishPageColorPick: (payload) => ipcRenderer.send('finish-page-color-pick', payload),
+  cancelPageColorPick: () => ipcRenderer.send('cancel-page-color-pick'),
+  onPageColorPicked: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('page-color-picked', subscription);
+    return () => ipcRenderer.removeListener('page-color-picked', subscription);
+  },
+  inspectActiveTab: () => ipcRenderer.invoke('inspect-active-tab'),
+  viewPageSource: () => ipcRenderer.invoke('page-actions-view-source'),
+  savePageAs: () => ipcRenderer.invoke('page-actions-save-as'),
   getContainers: () => ipcRenderer.invoke('containers:get-state'),
   createContainer: (data) => ipcRenderer.invoke('containers:create', data),
   updateContainer: (id, patch) => ipcRenderer.invoke('containers:update', { id, patch }),

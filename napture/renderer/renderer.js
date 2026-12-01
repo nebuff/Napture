@@ -365,6 +365,7 @@ const loadingIndicator = document.getElementById('loading-indicator');
 const addressLoadingBar = document.getElementById('address-loading-bar');
 const securityBadge = document.getElementById('security-badge');
 const shortcutsGrid = document.getElementById('shortcuts-grid');
+const pageActionsBtn = document.getElementById('page-actions-btn');
 
 function updatePageLoadingState(isLoading) {
   const headerBar = document.getElementById('header-bar');
@@ -1887,6 +1888,180 @@ function updateHeaderVisibility(url) {
   } else {
     document.body.classList.remove('is-welcome-tab');
   }
+  updatePageActionsButton(url);
+}
+
+// The three-dot page menu only makes sense for a real page, not the new-tab
+// screen or Napture's own internal pages.
+function updatePageActionsButton(url) {
+  const btn = pageActionsBtn || document.getElementById('page-actions-btn');
+  if (!btn) return;
+  const canUse = !!url && !isWelcomeUrl(url) && !isInternalUrl(url);
+  btn.classList.toggle('hidden', !canUse);
+}
+
+function getActivePageRule() {
+  const api = window.NaptureCustomBackgroundRules;
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  if (!api || !activeTab) return null;
+  let rules = [];
+  try {
+    rules = api.parseRules(currentSettings.customBackgroundRules || '[]');
+  } catch (e) {
+    rules = [];
+  }
+  return api.findRuleForUrl(rules, activeTab.url);
+}
+
+function buildPageActionsMenuItems() {
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  if (!activeTab) return [];
+  const choices = typeof window.getContainerChoices === 'function'
+    ? window.getContainerChoices()
+    : [{ id: DEFAULT_CONTAINER_ID, name: 'No Container', color: null }];
+
+  if (!window.NapturePageActions) return [];
+  return window.NapturePageActions.buildPageActionsMenu({
+    url: activeTab.url,
+    title: activeTab.title,
+    dynamicBackground: currentSettings.dynamicBackground !== false,
+    savedRule: getActivePageRule(),
+    containers: choices,
+    currentContainerId: normalizeContainerId(activeTab.containerId)
+  });
+}
+
+function openPageActionsMenu() {
+  if (!pageActionsBtn || isToolbarCustomizing) return;
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  if (!activeTab || isWelcomeUrl(activeTab.url) || isInternalUrl(activeTab.url)) return;
+  const items = buildPageActionsMenuItems();
+  if (!items.length) return;
+
+  if (typeof closeAllPopups === 'function') closeAllPopups(pageActionsBtn);
+  if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+    const rect = pageActionsBtn.getBoundingClientRect();
+    window.naptureAPI.showTabContextMenu(items, {
+      x: Math.max(8, Math.round(rect.right - 215)),
+      y: Math.round(rect.bottom + 6)
+    });
+  }
+}
+
+function setCustomBackgroundRules(rules) {
+  const api = window.NaptureCustomBackgroundRules;
+  if (!api) return;
+  const value = api.serializeRules(rules);
+  currentSettings.customBackgroundRules = value;
+  if (window.naptureAPI && window.naptureAPI.saveSetting) {
+    window.naptureAPI.saveSetting('customBackgroundRules', value);
+  }
+}
+
+function readCustomBackgroundRules() {
+  const api = window.NaptureCustomBackgroundRules;
+  if (!api) return [];
+  try {
+    return api.parseRules(currentSettings.customBackgroundRules || '[]');
+  } catch (e) {
+    return [];
+  }
+}
+
+function handlePageAction(action, payload) {
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  switch (action) {
+    case 'page-actions-toggle-dynamic': {
+      const next = currentSettings.dynamicBackground === false;
+      currentSettings.dynamicBackground = next;
+      if (window.naptureAPI && window.naptureAPI.saveSetting) {
+        window.naptureAPI.saveSetting('dynamicBackground', next);
+      }
+      applySettingsToUI();
+      break;
+    }
+    case 'page-actions-pick-color':
+      if (window.naptureAPI && typeof window.naptureAPI.startPageColorPick === 'function') {
+        window.naptureAPI.startPageColorPick()
+          .then((result) => {
+            if (result && result.error) console.warn('Page color picker:', result.error);
+          })
+          .catch((err) => {
+            console.error('Failed to open the page color picker:', err);
+          });
+      }
+      break;
+    case 'page-actions-clear-color': {
+      const api = window.NaptureCustomBackgroundRules;
+      if (!api) break;
+      let ruleId = payload && payload.ruleId ? String(payload.ruleId) : '';
+      if (!ruleId && activeTab) {
+        const rules = readCustomBackgroundRules();
+        const rule = api.findRuleForUrl(rules, activeTab.url);
+        ruleId = rule ? rule.id : '';
+      }
+      if (!ruleId) break;
+      setCustomBackgroundRules(api.removeRule(readCustomBackgroundRules(), ruleId));
+      break;
+    }
+    case 'page-actions-inspect':
+      if (window.naptureAPI && window.naptureAPI.inspectActiveTab) window.naptureAPI.inspectActiveTab();
+      break;
+    case 'page-actions-move-container': {
+      if (!activeTab) break;
+      const containerId = normalizeContainerId(payload && payload.containerId);
+      if (containerId === normalizeContainerId(activeTab.containerId)) break;
+      createTab(activeTab.url, true, null, true, false, containerId);
+      closeTab(activeTab.id);
+      break;
+    }
+    case 'page-actions-manage-containers':
+      openContainerSettings();
+      break;
+    case 'page-actions-manage-colors':
+      if (typeof createTab === 'function') {
+        createTab('napture://settings/#page-colors', true, null, false, false, DEFAULT_CONTAINER_ID);
+      } else if (window.naptureAPI && window.naptureAPI.openSettingsWindow) {
+        window.naptureAPI.openSettingsWindow({ section: 'page-colors' });
+      }
+      break;
+    case 'page-actions-mute':
+      if (activeTab && window.naptureAPI && window.naptureAPI.toggleMuteTab) {
+        window.naptureAPI.toggleMuteTab(activeTab.id);
+      }
+      break;
+    case 'page-actions-copy-url':
+      if (activeTab && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(activeTab.url).catch(() => {});
+      }
+      break;
+    case 'page-actions-reload':
+      if (window.naptureAPI && window.naptureAPI.reload) window.naptureAPI.reload();
+      break;
+    case 'page-actions-zoom-in':
+      if (window.naptureAPI && window.naptureAPI.zoomIn) window.naptureAPI.zoomIn();
+      break;
+    case 'page-actions-zoom-out':
+      if (window.naptureAPI && window.naptureAPI.zoomOut) window.naptureAPI.zoomOut();
+      break;
+    case 'page-actions-zoom-reset':
+      if (window.naptureAPI && window.naptureAPI.zoomReset) window.naptureAPI.zoomReset();
+      break;
+    case 'page-actions-view-source':
+      if (window.naptureAPI && window.naptureAPI.viewPageSource) window.naptureAPI.viewPageSource();
+      break;
+    case 'page-actions-save-as':
+      if (window.naptureAPI && window.naptureAPI.savePageAs) window.naptureAPI.savePageAs();
+      break;
+  }
+}
+
+if (pageActionsBtn) {
+  pageActionsBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openPageActionsMenu();
+  });
 }
 
 function switchTab(tabId) {
@@ -3395,6 +3570,34 @@ window.naptureAPI.onWindowMaximizeState((isMaximized) => {
     restoreIcon.classList.add('hidden');
   }
 });
+
+if (window.naptureAPI && typeof window.naptureAPI.onPageColorPicked === 'function') {
+  window.naptureAPI.onPageColorPicked((data) => {
+    if (!data || !data.url || !data.color) return;
+    const api = window.NaptureCustomBackgroundRules;
+    if (!api) return;
+    const domain = api.normalizeDomain(data.url);
+    const color = api.normalizeColor(data.color);
+    if (!domain || !color) return;
+
+    const rules = readCustomBackgroundRules();
+    setCustomBackgroundRules(api.upsertRule(rules, {
+      domain,
+      color,
+      includeSubdomains: !!data.includeSubdomains
+    }));
+
+    // A freshly picked color is meant to be seen, so re-enable the master toggle
+    // when it was switched off from this same menu.
+    if (currentSettings.dynamicBackground === false) {
+      currentSettings.dynamicBackground = true;
+      if (window.naptureAPI && window.naptureAPI.saveSetting) {
+        window.naptureAPI.saveSetting('dynamicBackground', true);
+      }
+      applySettingsToUI();
+    }
+  });
+}
 
 window.naptureAPI.onThemeColorUpdated(({ tabId, color }) => {
   const tab = tabs.find(t => t.id === tabId);
@@ -7195,6 +7398,10 @@ document.addEventListener('click', (e) => {
 // Context menu action dispatch receiver
 if (window.naptureAPI && window.naptureAPI.onTabContextMenuAction) {
   window.naptureAPI.onTabContextMenuAction((action, payload) => {
+    if (typeof action === 'string' && action.indexOf('page-actions-') === 0) {
+      handlePageAction(action, payload);
+      return;
+    }
     if (typeof action === 'string' && action.indexOf('napture-menu-') === 0) {
       naptureMenuOpen = false;
       if (action === 'napture-menu-container-new-tab') {

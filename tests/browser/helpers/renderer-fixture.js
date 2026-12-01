@@ -22,6 +22,7 @@ const tabContextMenuHandlers = [];
 const contextMenuClosedHandlers = [];
 const tabSleptHandlers = [];
 const themeColorHandlers = [];
+const pageColorHandlers = [];
 
 function installBrowserStubs() {
   // jsdom has no layout/observer/timer machinery; the renderer expects them.
@@ -75,6 +76,7 @@ function installApiMock(options = {}) {
   contextMenuClosedHandlers.length = 0;
   tabSleptHandlers.length = 0;
   themeColorHandlers.length = 0;
+  pageColorHandlers.length = 0;
   const overrides = {
     getSettings: () => Promise.resolve({}),
     onSettingChanged: (cb) => { settingHandlers.push(cb); return () => {}; },
@@ -83,6 +85,7 @@ function installApiMock(options = {}) {
     onContextMenuClosed: (cb) => { contextMenuClosedHandlers.push(cb); return () => {}; },
     onTabSlept: (cb) => { tabSleptHandlers.push(cb); return () => {}; },
     onThemeColorUpdated: (cb) => { themeColorHandlers.push(cb); return () => {}; },
+    onPageColorPicked: (cb) => { pageColorHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
     getRecentDownloads: () => Promise.resolve([]),
@@ -154,6 +157,12 @@ function sendThemeColor(data) {
   for (const handler of themeColorHandlers) handler(data);
 }
 
+// Pushes the eyedropper result the main process forwards after the user samples
+// a pixel from the active page.
+function sendPageColorPicked(data) {
+  for (const handler of pageColorHandlers) handler(data);
+}
+
 module.exports = {
   loadRendererFixture,
   setRendererSetting,
@@ -161,5 +170,6 @@ module.exports = {
   sendTabContextMenuAction,
   sendContextMenuClosed,
   sendTabSlept,
-  sendThemeColor
+  sendThemeColor,
+  sendPageColorPicked
 };

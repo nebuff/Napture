@@ -3999,3 +3999,36 @@ body.sidebar-collapsed .sidebar-bottom-container::before {
   background: transparent;
   border: 1px dashed var(--nb-border-strong);
 }
+
+/* Three-dot page actions menu at the right end of the link bar */
+#page-actions-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin-left: 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  -webkit-app-region: no-drag !important;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+#page-actions-btn:hover {
+  background-color: var(--nb-bg-hover);
+  color: var(--text-primary);
+}
+
+#page-actions-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+#page-actions-btn.hidden {
+  display: none;
+}
