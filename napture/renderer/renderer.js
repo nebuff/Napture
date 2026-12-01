@@ -36,6 +36,82 @@ if (typeof window !== 'undefined' && !window.naptureAPI) {
   };
 }
 
+// ----------------------------------------------------
+// Localization (napture/i18n.js is loaded before this file)
+// ----------------------------------------------------
+let uiI18n = null;
+try {
+  if (typeof window !== 'undefined' && window.NaptureI18n) {
+    uiI18n = window.NaptureI18n;
+  } else if (typeof require === 'function') {
+    // jsdom tests and other CommonJS hosts have no script tag to read from.
+    uiI18n = require('../i18n');
+  }
+} catch (e) {
+  uiI18n = null;
+}
+
+let uiLang = 'en-US';
+try {
+  if (window.naptureAPI && typeof window.naptureAPI.getLanguage === 'function') {
+    uiLang = window.naptureAPI.getLanguage() || 'en-US';
+  }
+} catch (e) {
+  uiLang = 'en-US';
+}
+
+if (uiI18n && typeof uiI18n.setActiveLanguage === 'function') {
+  uiI18n.setActiveLanguage(uiLang);
+}
+
+// Chromium refuses to interpolate relative paths into a file: page for scripts
+// that were not listed in the document, so the locale arrives either from the
+// script tag (Electron) or the preload bridge (when available).
+function t(key, params) {
+  if (uiI18n && typeof uiI18n.t === 'function') return uiI18n.t(key, uiLang, params);
+  if (window.naptureAPI && typeof window.naptureAPI.translate === 'function') {
+    return window.naptureAPI.translate(key, params, uiLang);
+  }
+  return key;
+}
+
+// Fills the static markup in index.html: data-i18n for text, plus the title,
+// aria-label, placeholder and alt variants for the attributes we render.
+function applyTranslations(root) {
+  const scope = root && root.querySelectorAll ? root : document;
+  if (!scope || typeof scope.querySelectorAll !== 'function') return;
+  scope.querySelectorAll('[data-i18n]').forEach((el) => {
+    el.textContent = t(el.getAttribute('data-i18n'));
+  });
+  scope.querySelectorAll('[data-i18n-title]').forEach((el) => {
+    el.setAttribute('title', t(el.getAttribute('data-i18n-title')));
+  });
+  scope.querySelectorAll('[data-i18n-aria-label]').forEach((el) => {
+    el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria-label')));
+  });
+  scope.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+    el.setAttribute('placeholder', t(el.getAttribute('data-i18n-placeholder')));
+  });
+  scope.querySelectorAll('[data-i18n-alt]').forEach((el) => {
+    el.setAttribute('alt', t(el.getAttribute('data-i18n-alt')));
+  });
+  document.documentElement.setAttribute('lang', uiLang);
+}
+
+if (window.naptureAPI && typeof window.naptureAPI.onLanguageChanged === 'function') {
+  window.naptureAPI.onLanguageChanged((data) => {
+    uiLang = (data && data.lang) || 'en-US';
+    if (uiI18n && typeof uiI18n.setActiveLanguage === 'function') {
+      uiI18n.setActiveLanguage(uiLang);
+    }
+    applyTranslations(document);
+    if (typeof refreshTabTooltips === 'function') refreshTabTooltips();
+    if (typeof updateContainerBadge === 'function') updateContainerBadge();
+    if (typeof renderSidebarBottom === 'function') renderSidebarBottom();
+    if (typeof updateDefaultBrowserCard === 'function') updateDefaultBrowserCard();
+  });
+}
+
 // Browser State
 let tabs = [];
 let activeTabId = null;
@@ -1174,9 +1250,9 @@ function renderPinnedSites() {
       const returnBtn = document.createElement('div');
       returnBtn.className = 'shortcut-return-btn';
       returnBtn.innerHTML = '&minus;';
-      returnBtn.title = 'Return to pinned page';
+      returnBtn.title = t('return_to_pinned_page');
       returnBtn.setAttribute('role', 'button');
-      returnBtn.setAttribute('aria-label', 'Return to pinned page');
+      returnBtn.setAttribute('aria-label', t('return_to_pinned_page'));
       returnBtn.draggable = false;
       returnBtn.addEventListener('mousedown', (e) => e.stopPropagation());
       returnBtn.addEventListener('click', (e) => {
@@ -1757,6 +1833,22 @@ if (typeof window !== 'undefined') {
   window.applyFaviconContrast = applyFaviconContrast;
 }
 
+// Tab/report titles are stored as stable English sentinels because the app
+// compares them; only the rendered text is translated.
+const TAB_TITLE_KEYS = {
+  'New Tab': 'new_tab',
+  'Settings': 'settings',
+  'About Napture': 'about_napture',
+  'History': 'history',
+  'Shortcuts': 'shortcuts',
+  'Problem Loading Page': 'problem_loading_page',
+  'Loading...': 'loading'
+};
+
+function displayTabTitle(title) {
+  return TAB_TITLE_KEYS[title] ? t(TAB_TITLE_KEYS[title]) : title;
+}
+
 function getInitialTabTitle(url) {
   if (!url || isWelcomeUrl(url)) return 'New Tab';
   try {
@@ -2008,7 +2100,7 @@ function buildPageActionsMenuItems() {
   if (!activeTab) return [];
   const choices = typeof window.getContainerChoices === 'function'
     ? window.getContainerChoices()
-    : [{ id: DEFAULT_CONTAINER_ID, name: 'No Container', color: null }];
+    : [{ id: DEFAULT_CONTAINER_ID, name: t('no_container'), color: null }];
 
   if (!window.NapturePageActions) return [];
   return window.NapturePageActions.buildPageActionsMenu({
@@ -2138,7 +2230,7 @@ function handlePageAction(action, payload) {
       window.naptureAPI.startMediaDownload(request).then((result) => {
         if (result && result.error) showToast(result.error);
       }).catch(() => {
-        showToast('Could not start the media download.');
+        showToast(t('media_download_start_failed'));
       });
       break;
     }
@@ -2232,8 +2324,8 @@ function updateContainerBadge() {
   }
   badge.classList.remove('nb-u-hidden');
   badge.style.setProperty('--container-color', container.color);
-  badge.title = `${container.name} Container — click to move this tab`;
-  badge.setAttribute('aria-label', `${container.name} Container`);
+  badge.title = t('container_badge_tip', { name: container.name });
+  badge.setAttribute('aria-label', t('container_badge_label', { name: container.name }));
   const dot = document.getElementById('container-badge-dot');
   const label = document.getElementById('container-badge-label');
   if (dot) dot.style.background = container.color;
@@ -2305,9 +2397,9 @@ function renderContainerPicker() {
     item.append(swatch, label);
     let hint = '';
     if (containerPickerState.mode === 'assign') {
-      hint = getAssignedContainerId(containerPickerState.siteUrl || '') === id ? 'Assigned' : '';
+      hint = getAssignedContainerId(containerPickerState.siteUrl || '') === id ? t('assigned') : '';
     } else if (id === currentContainerId) {
-      hint = 'Current';
+      hint = t('current');
     }
     if (hint) {
       const meta = document.createElement('span');
@@ -2319,7 +2411,7 @@ function renderContainerPicker() {
     picker.appendChild(item);
   };
 
-  addContainerChoice(DEFAULT_CONTAINER_ID, 'No Container', null);
+  addContainerChoice(DEFAULT_CONTAINER_ID, t('no_container'), null);
   containerList.forEach((container) => addContainerChoice(container.id, container.name, container.color));
 
   const divider = document.createElement('div');
@@ -2331,7 +2423,7 @@ function renderContainerPicker() {
   manage.className = 'menu-item';
   manage.setAttribute('role', 'menuitem');
   const manageLabel = document.createElement('span');
-  manageLabel.textContent = 'Manage Containers…';
+  manageLabel.textContent = t('manage_containers');
   manage.appendChild(manageLabel);
   manage.addEventListener('click', () => {
     closeContainerPicker();
@@ -2600,12 +2692,14 @@ function getTabAriaLabel(tab) {
 // its name. Expanded tabs keep the existing container/sleep hints.
 function getTabTooltip(tab) {
   if (!tab) return '';
-  if (sidebarCollapsed) return tab.title || tab.url || 'Tab';
+  if (sidebarCollapsed) return tab.title || tab.url || t('tab');
   const container = getContainerForTab(tab);
   if (container) {
-    return `${container.name} Container${tab.isSleeping ? ' — sleeping (click to wake)' : ''}`;
+    return tab.isSleeping
+      ? t('container_sleeping_tip', { name: container.name })
+      : t('container_badge_label', { name: container.name });
   }
-  return tab.isSleeping ? 'Sleeping tab (click to wake)' : '';
+  return tab.isSleeping ? t('sleeping_tab_tip') : '';
 }
 
 function refreshTabTooltips() {
@@ -2844,13 +2938,13 @@ function renderTabs() {
 
       const titleEl = document.createElement('div');
       titleEl.className = 'tab-title';
-      titleEl.textContent = tab.title;
+      titleEl.textContent = displayTabTitle(tab.title);
 
       const closeEl = document.createElement('div');
       closeEl.className = 'tab-close';
       closeEl.innerHTML = '&times;';
       closeEl.setAttribute('role', 'button');
-      closeEl.setAttribute('aria-label', 'Close tab');
+      closeEl.setAttribute('aria-label', t('close_tab'));
       closeEl.addEventListener('click', (e) => {
         if (isToolbarCustomizing) return;
         closeTab(tab.id, e);
@@ -2871,7 +2965,7 @@ function renderTabs() {
 
 function getDefaultFaviconIcon(url) {
   if (!url || url.startsWith('napture://') || url.startsWith('ne://') || isWelcomeUrl(url)) {
-    return `<img src="logo.png" style="width: 14px; height: 14px; object-fit: contain; flex-shrink: 0;" alt="Napture Logo">`;
+    return `<img src="logo.png" style="width: 14px; height: 14px; object-fit: contain; flex-shrink: 0;" alt="${t('napture_logo')}">`;
   }
   return `<svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
     <circle cx="12" cy="12" r="10"></circle>
@@ -2898,19 +2992,19 @@ function isInternalUrl(url) {
 function updateSecurityIcon(url) {
   if (url.startsWith('https://')) {
     securityBadge.style.color = '#10b981';
-    securityBadge.title = 'Connection is secure (HTTPS)';
+    securityBadge.title = t('security_secure_https');
   } else if (url.startsWith('napture://')) {
     securityBadge.style.color = '#7f8cff';
-    securityBadge.title = 'Napture System Page';
+    securityBadge.title = t('security_system_page');
   } else if (url.startsWith('ne://')) {
     securityBadge.style.color = '#73daca';
-    securityBadge.title = 'Authoritative Neweb Protocol (ne://)';
+    securityBadge.title = t('security_ne_protocol');
   } else if (url.startsWith('file://')) {
     securityBadge.style.color = '#3b82f6';
-    securityBadge.title = 'Local System File';
+    securityBadge.title = t('security_local_file');
   } else {
     securityBadge.style.color = '#f59e0b';
-    securityBadge.title = 'Connection is not secure (HTTP)';
+    securityBadge.title = t('security_not_secure_http');
   }
 }
 
@@ -3937,34 +4031,34 @@ function buildNaptureMenuItems() {
   const currentContainerId = normalizeContainerId(activeTab && activeTab.containerId);
   const choices = typeof window.getContainerChoices === 'function'
     ? window.getContainerChoices()
-    : [{ id: DEFAULT_CONTAINER_ID, name: 'No Container', color: null }];
+    : [{ id: DEFAULT_CONTAINER_ID, name: t('no_container'), color: null }];
 
   const containerSubmenu = (Array.isArray(choices) ? choices : []).map((container) => {
     const id = normalizeContainerId(container.id);
     const color = String(container.color || 'transparent').replace(/"/g, '&quot;');
     return {
-      label: container.name || (id === DEFAULT_CONTAINER_ID ? 'No Container' : id),
+      label: container.name || (id === DEFAULT_CONTAINER_ID ? t('no_container') : id),
       icon: id === DEFAULT_CONTAINER_ID
         ? '<span class="container-swatch is-none"></span>'
         : `<span class="container-swatch" style="background:${color}"></span>`,
-      accelerator: id === currentContainerId ? 'Current' : '',
+      accelerator: id === currentContainerId ? t('current') : '',
       action: 'napture-menu-container-new-tab',
       payload: { containerId: id }
     };
   });
   containerSubmenu.push({ type: 'separator' });
-  containerSubmenu.push({ label: 'Manage Containers…', action: 'napture-menu-manage-containers' });
+  containerSubmenu.push({ label: t('manage_containers'), action: 'napture-menu-manage-containers' });
 
   return [
-    { label: 'New Tab', icon: getNaptureMenuIcon('menu-item-new-tab'), action: 'napture-menu-new-tab' },
-    { label: 'New Container Tab', icon: getNaptureMenuIcon('menu-item-new-container-tab'), submenu: containerSubmenu },
-    { label: 'History', icon: getNaptureMenuIcon('menu-item-history'), action: 'napture-menu-history' },
-    { label: 'Downloads', icon: getNaptureMenuIcon('menu-item-downloads'), action: 'napture-menu-downloads' },
+    { label: t('new_tab'), icon: getNaptureMenuIcon('menu-item-new-tab'), action: 'napture-menu-new-tab' },
+    { label: t('new_container_tab'), icon: getNaptureMenuIcon('menu-item-new-container-tab'), submenu: containerSubmenu },
+    { label: t('history'), icon: getNaptureMenuIcon('menu-item-history'), action: 'napture-menu-history' },
+    { label: t('nav_downloads'), icon: getNaptureMenuIcon('menu-item-downloads'), action: 'napture-menu-downloads' },
     { type: 'separator' },
-    { label: 'Settings', icon: getNaptureMenuIcon('menu-item-settings'), action: 'napture-menu-settings' },
-    { label: 'Keyboard Shortcuts', icon: getNaptureMenuIcon('menu-item-shortcuts'), action: 'napture-menu-shortcuts' },
+    { label: t('settings'), icon: getNaptureMenuIcon('menu-item-settings'), action: 'napture-menu-settings' },
+    { label: t('shortcuts'), icon: getNaptureMenuIcon('menu-item-shortcuts'), action: 'napture-menu-shortcuts' },
     { type: 'separator' },
-    { label: 'About Napture', icon: getNaptureMenuIcon('menu-item-about'), action: 'napture-menu-about' }
+    { label: t('about_napture'), icon: getNaptureMenuIcon('menu-item-about'), action: 'napture-menu-about' }
   ];
 }
 
@@ -4296,12 +4390,12 @@ function updateDownloadIconState(items) {
     if (activeDownloads.length > 0) {
       const activeItem = activeDownloads[0];
       const safeName = escapeHtml(activeItem.name || '');
-      let timeDisplay = activeItem.paused ? 'Paused' : (activeItem.timeStr.includes('•') ? activeItem.timeStr.split('•').pop().trim() : activeItem.timeStr);
-      if (!timeDisplay || timeDisplay === 'Downloading...') {
+      let timeDisplay = activeItem.paused ? t('status_paused') : (activeItem.timeStr.includes('•') ? activeItem.timeStr.split('•').pop().trim() : activeItem.timeStr);
+      if (!timeDisplay || timeDisplay === 'Downloading...' || timeDisplay === t('status_downloading_dots')) {
         timeDisplay = `${activeItem.progress || 0}%`;
       }
       btn.innerHTML = `
-        <div class="download-icon-bar-container" title="Downloading: ${safeName}">
+        <div class="download-icon-bar-container" title="${escapeHtml(t('downloading_item', { name: activeItem.name || '' }))}">
           <div class="download-icon-bar-fill" style="width: ${activeItem.progress || 0}%"></div>
           <span class="download-icon-bar-text">${escapeHtml(timeDisplay)}</span>
         </div>
@@ -4326,7 +4420,7 @@ function renderDownloadsList(items) {
   listEl.innerHTML = '';
 
   if (!items || items.length === 0) {
-    listEl.innerHTML = '<div style="padding: 24px; text-align: center; color: #565f89; font-size: 12px;">No recent downloads</div>';
+    listEl.innerHTML = `<div style="padding: 24px; text-align: center; color: #565f89; font-size: 12px;">${escapeHtml(t('no_recent_downloads'))}</div>`;
     return;
   }
 
@@ -4361,10 +4455,10 @@ function renderDownloadsList(items) {
       actionsHtml = `
         <div class="download-actions">
           ${canPause ? `
-          <button class="download-btn-action download-btn-pause" title="${item.paused ? 'Resume' : 'Pause'}" aria-label="${item.paused ? 'Resume' : 'Pause'}">
+          <button class="download-btn-action download-btn-pause" title="${item.paused ? t('resume') : t('pause')}" aria-label="${item.paused ? t('resume') : t('pause')}">
             ${pauseIcon}
           </button>` : ''}
-          <button class="download-btn-action download-btn-cancel" title="Cancel" aria-label="Cancel">
+          <button class="download-btn-action download-btn-cancel" title="${t('cancel')}" aria-label="${t('cancel')}">
             <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
           </button>
         </div>
@@ -4463,7 +4557,7 @@ function triggerDownloadFlyAnimation(data) {
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7f8cff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
   `;
   const nameSpan = document.createElement('span');
-  nameSpan.textContent = (data && data.name) ? data.name : 'Downloading...';
+  nameSpan.textContent = (data && data.name) ? data.name : t('status_downloading_dots');
   particle.appendChild(nameSpan);
 
   particle.style.left = `${startX}px`;
@@ -4521,15 +4615,15 @@ function showToast(message) {
 
 if (window.naptureAPI && window.naptureAPI.onMediaDownloadError) {
   window.naptureAPI.onMediaDownloadError((data) => {
-    const message = data && data.message ? data.message : 'The media download failed.';
-    showToast('Download failed: ' + message);
+    const message = data && data.message ? data.message : t('media_download_failed');
+    showToast(t('download_failed_with_reason', { reason: message }));
   });
 }
 
 if (window.naptureAPI && window.naptureAPI.onMediaDownloadFinished) {
   window.naptureAPI.onMediaDownloadFinished((data) => {
-    const name = data && data.name ? data.name : 'Media file';
-    showToast('Saved ' + name);
+    const name = data && data.name ? data.name : t('media_file');
+    showToast(t('saved_file', { name }));
   });
 }
 
@@ -5032,9 +5126,9 @@ function renderHistoryList(items) {
     });
   };
 
-  appendGroup('Today', grouped.today);
-  appendGroup('Yesterday', grouped.yesterday);
-  appendGroup('Older', grouped.older);
+  appendGroup(t('history_today'), grouped.today);
+  appendGroup(t('history_yesterday'), grouped.yesterday);
+  appendGroup(t('history_older'), grouped.older);
 
   listEl.appendChild(fragment);
 }
@@ -5627,20 +5721,20 @@ function updateVolumeVisualizer(vol, muted) {
     if (volSvg) {
       if (isMediaMuted || currentMediaVolume === 0) {
         volSvg.innerHTML = '<path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73 4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>';
-        mediaBtnVolume.title = 'Unmute (Click to unmute, scroll to adjust volume)';
-        mediaBtnVolume.setAttribute('aria-label', 'Unmute');
+        mediaBtnVolume.title = t('volume_unmute_tip');
+        mediaBtnVolume.setAttribute('aria-label', t('volume_unmute'));
       } else if (currentMediaVolume < 0.35) {
         volSvg.innerHTML = '<path d="M7 9v6h4l5 5V4l-5 5H7z"/>';
-        mediaBtnVolume.title = `Volume: ${pct}% (Click to mute, scroll to adjust)`;
-        mediaBtnVolume.setAttribute('aria-label', `Volume: ${pct}%`);
+        mediaBtnVolume.title = t('volume_level_tip', { percent: pct });
+        mediaBtnVolume.setAttribute('aria-label', t('volume_level', { percent: pct }));
       } else if (currentMediaVolume < 0.7) {
         volSvg.innerHTML = '<path d="M5 9v6h4l5 5V4L9 9H5zm11.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/>';
-        mediaBtnVolume.title = `Volume: ${pct}% (Click to mute, scroll to adjust)`;
-        mediaBtnVolume.setAttribute('aria-label', `Volume: ${pct}%`);
+        mediaBtnVolume.title = t('volume_level_tip', { percent: pct });
+        mediaBtnVolume.setAttribute('aria-label', t('volume_level', { percent: pct }));
       } else {
         volSvg.innerHTML = '<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>';
-        mediaBtnVolume.title = `Volume: ${pct}% (Click to mute, scroll to adjust)`;
-        mediaBtnVolume.setAttribute('aria-label', `Volume: ${pct}%`);
+        mediaBtnVolume.title = t('volume_level_tip', { percent: pct });
+        mediaBtnVolume.setAttribute('aria-label', t('volume_level', { percent: pct }));
       }
     }
   }
@@ -5834,13 +5928,13 @@ if (updateRestartBtn) {
       const url = latestUpdateCheck.installer_url || latestUpdateCheck.release_url;
       if (latestUpdateCheck.installer_url && window.naptureAPI && window.naptureAPI.downloadUpdatePackage) {
         updateRestartBtn.disabled = true;
-        updateRestartBtn.textContent = 'Downloading...';
+        updateRestartBtn.textContent = t('status_downloading_dots');
         window.naptureAPI.downloadUpdatePackage().then(() => {
           updateRestartBtn.disabled = false;
-          updateRestartBtn.textContent = 'Downloaded';
+          updateRestartBtn.textContent = t('update_downloaded');
         }).catch(() => {
           updateRestartBtn.disabled = false;
-          updateRestartBtn.textContent = 'Retry Download';
+          updateRestartBtn.textContent = t('update_retry_download');
         });
       } else if (url && window.naptureAPI && window.naptureAPI.openExternal) {
         window.naptureAPI.openExternal(url);
@@ -5849,16 +5943,16 @@ if (updateRestartBtn) {
     }
     if (window.naptureAPI && window.naptureAPI.installUpdate) {
       updateRestartBtn.disabled = true;
-      updateRestartBtn.textContent = 'Installing...';
+      updateRestartBtn.textContent = t('update_installing');
       window.naptureAPI.installUpdate().then((result) => {
         if (result && result.cancelled) {
           updateRestartBtn.disabled = false;
-          updateRestartBtn.textContent = 'Install and Update';
+          updateRestartBtn.textContent = t('install_and_update');
         }
       }).catch(err => {
         console.error(err);
         updateRestartBtn.disabled = false;
-        updateRestartBtn.textContent = 'Retry Install';
+        updateRestartBtn.textContent = t('update_retry_install');
       });
     }
   });
@@ -5977,8 +6071,8 @@ function refreshMediaInfo(infoOverride) {
             ? '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>'
             : '<path d="M8 5v14l11-7z"/>';
         }
-        mediaBtnPlay.title = isPlaying ? 'Pause' : 'Play';
-        mediaBtnPlay.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
+        mediaBtnPlay.title = isPlaying ? t('pause') : t('play');
+        mediaBtnPlay.setAttribute('aria-label', isPlaying ? t('pause') : t('play'));
       }
 
       // Update Volume & Mute State
@@ -6101,8 +6195,8 @@ if (mediaBtnPlay) {
         playSvg.innerHTML = willBePlaying
           ? '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>'
           : '<path d="M8 5v14l11-7z"/>';
-        mediaBtnPlay.title = willBePlaying ? 'Pause' : 'Play';
-        mediaBtnPlay.setAttribute('aria-label', willBePlaying ? 'Pause' : 'Play');
+        mediaBtnPlay.title = willBePlaying ? t('pause') : t('play');
+        mediaBtnPlay.setAttribute('aria-label', willBePlaying ? t('pause') : t('play'));
       }
       setTimeout(refreshMediaInfo, 120);
     }
@@ -6245,7 +6339,7 @@ if (window.naptureAPI && window.naptureAPI.onBrowserDataImported) {
           const clean = (p.url || '').trim().toLowerCase().replace(/\/+$/, '');
           if (!seen.has(clean)) {
             seen.add(clean);
-            unique.push({ title: p.title || 'Pinned Site', url: p.url, favicon: p.favicon || '' });
+            unique.push({ title: p.title || t('pinned_site'), url: p.url, favicon: p.favicon || '' });
           }
         }
 
@@ -6265,7 +6359,7 @@ if (window.naptureAPI && window.naptureAPI.onBrowserDataImported) {
       const syncCard = document.getElementById('sync-card');
       const syncMsg = document.getElementById('sync-card-message');
       if (syncCard && syncMsg) {
-        syncMsg.textContent = `${data.deviceJoined.deviceName || 'A device'} has been added to the group`;
+        syncMsg.textContent = t('sync_device_joined', { device: data.deviceJoined.deviceName || t('a_device') });
         syncCard.classList.remove('hidden');
         if (typeof updateActivityCardsVisibility === 'function') updateActivityCardsVisibility();
         
@@ -6281,7 +6375,7 @@ if (window.naptureAPI && window.naptureAPI.onBrowserDataImported) {
       const syncCard = document.getElementById('sync-card');
       const syncMsg = document.getElementById('sync-card-message');
       if (syncCard && syncMsg) {
-        syncMsg.textContent = 'A device left the sync group';
+        syncMsg.textContent = t('sync_device_left');
         syncCard.classList.remove('hidden');
         if (typeof updateActivityCardsVisibility === 'function') updateActivityCardsVisibility();
         
@@ -6383,7 +6477,7 @@ function getExtensionPaletteItems() {
     type: 'extension',
     extensionId: ext.id,
     name: ext.name,
-    desc: 'Extension action button',
+    desc: t('toolbar_desc_extension'),
     isMultiple: false,
     icon: extensionIconMarkup(ext, 16)
   }));
@@ -6414,17 +6508,17 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.onEx
 }
 
 const CUSTOMIZER_PALETTE_CATALOG = [
-  { id: 'back-btn', type: 'system', name: 'Back', desc: 'Navigate backward', icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="15 18 9 12 15 6"></polyline></svg>' },
-  { id: 'forward-btn', type: 'system', name: 'Forward', desc: 'Navigate forward', icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="9 18 15 12 9 6"></polyline></svg>' },
-  { id: 'reload-btn', type: 'system', name: 'Reload', desc: 'Refresh page', icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path></svg>' },
-  { id: 'home-btn', type: 'system', name: 'Home', desc: 'Open home page', icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>' },
-  { id: 'downloads-btn', type: 'system', name: 'Downloads', desc: 'Recent downloads popup', icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>' },
-  { id: 'history-btn', type: 'system', name: 'History', desc: 'Browsing history popup', icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>' },
-  { id: 'bookmarks-btn', type: 'system', name: 'Bookmarks', desc: 'Toggle bookmarks sidebar', icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>' },
-  { id: 'newtab-btn', type: 'system', name: 'New Tab', desc: 'Open new tab', icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>' },
-  { id: 'template-margin', type: 'margin', name: 'Flexible Space', desc: 'Expanding spacer block', isMultiple: true, icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline><polyline points="12 19 5 12 12 5"></polyline></svg>' },
-  { id: 'template-separator', type: 'separator', name: 'Fixed Separator', desc: 'Divider line gap', isMultiple: true, icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><line x1="12" y1="4" x2="12" y2="20"></line></svg>' },
-  { id: 'template-link', type: 'link', name: 'Custom Link', desc: 'Web shortcut button', isMultiple: true, isCustomLink: true, icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>' }
+  { id: 'back-btn', type: 'system', name: t('back'), desc: t('toolbar_desc_back'), icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="15 18 9 12 15 6"></polyline></svg>' },
+  { id: 'forward-btn', type: 'system', name: t('forward'), desc: t('toolbar_desc_forward'), icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="9 18 15 12 9 6"></polyline></svg>' },
+  { id: 'reload-btn', type: 'system', name: t('reload'), desc: t('toolbar_desc_reload'), icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path></svg>' },
+  { id: 'home-btn', type: 'system', name: t('toolbar_home'), desc: t('toolbar_desc_home'), icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>' },
+  { id: 'downloads-btn', type: 'system', name: t('nav_downloads'), desc: t('toolbar_desc_downloads'), icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>' },
+  { id: 'history-btn', type: 'system', name: t('history'), desc: t('toolbar_desc_history'), icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>' },
+  { id: 'bookmarks-btn', type: 'system', name: t('bookmarks'), desc: t('toolbar_desc_bookmarks'), icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>' },
+  { id: 'newtab-btn', type: 'system', name: t('new_tab'), desc: t('toolbar_desc_new_tab'), icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>' },
+  { id: 'template-margin', type: 'margin', name: t('flexible_space'), desc: t('toolbar_desc_flexible_space'), isMultiple: true, icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline><polyline points="12 19 5 12 12 5"></polyline></svg>' },
+  { id: 'template-separator', type: 'separator', name: t('fixed_separator'), desc: t('toolbar_desc_separator'), isMultiple: true, icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><line x1="12" y1="4" x2="12" y2="20"></line></svg>' },
+  { id: 'template-link', type: 'link', name: t('custom_link'), desc: t('toolbar_desc_custom_link'), isMultiple: true, isCustomLink: true, icon: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>' }
 ];
 
 let activeToolbarLayout = [];
@@ -6714,8 +6808,8 @@ function openCustomizerLinkDialog(targetIdx = -1, targetZone = 'topbar') {
 
   if (titleInput) titleInput.value = '';
   if (urlInput) urlInput.value = '';
-  if (modalTitleSpan) modalTitleSpan.textContent = 'Add Custom Link';
-  if (saveBtn) saveBtn.textContent = 'Add Link';
+  if (modalTitleSpan) modalTitleSpan.textContent = t('add_custom_link');
+  if (saveBtn) saveBtn.textContent = t('add_link');
 
   if (overlay) {
     overlay.classList.remove('hidden');
@@ -6735,8 +6829,8 @@ function openCustomizerEditLinkDialog(item) {
 
   if (titleInput) titleInput.value = item.name || '';
   if (urlInput) urlInput.value = item.url || '';
-  if (modalTitleSpan) modalTitleSpan.textContent = 'Edit Custom Site';
-  if (saveBtn) saveBtn.textContent = 'Save Changes';
+  if (modalTitleSpan) modalTitleSpan.textContent = t('edit_custom_site');
+  if (saveBtn) saveBtn.textContent = t('save_changes');
 
   if (overlay) {
     overlay.classList.remove('hidden');
@@ -6753,8 +6847,8 @@ function closeCustomizerLinkDialog() {
   pendingCustomLinkInsertIdx = -1;
   editingCustomLinkId = null;
 
-  if (modalTitleSpan) modalTitleSpan.textContent = 'Add Custom Link';
-  if (saveBtn) saveBtn.textContent = 'Add Link';
+  if (modalTitleSpan) modalTitleSpan.textContent = t('add_custom_link');
+  if (saveBtn) saveBtn.textContent = t('add_link');
 }
 
 function insertPaletteItem(catalogItem, targetIdx = -1, targetZone = 'topbar') {
@@ -6776,9 +6870,9 @@ function insertPaletteItem(catalogItem, targetIdx = -1, targetZone = 'topbar') {
 
   let newItem = null;
   if (catalogItem.type === 'margin') {
-    newItem = { id: 'margin-' + Date.now(), type: 'margin', name: 'Flexible Space', enabled: true };
+    newItem = { id: 'margin-' + Date.now(), type: 'margin', name: t('flexible_space'), enabled: true };
   } else if (catalogItem.type === 'separator') {
-    newItem = { id: 'sep-' + Date.now(), type: 'separator', name: 'Fixed Separator', enabled: true };
+    newItem = { id: 'sep-' + Date.now(), type: 'separator', name: t('fixed_separator'), enabled: true };
   } else if (catalogItem.type === 'extension') {
     newItem = { id: catalogItem.id, type: 'extension', extensionId: catalogItem.extensionId, name: catalogItem.name, enabled: true };
   } else {
@@ -7015,7 +7109,7 @@ function renderToolbarCustomizable() {
 
     if (isToolbarCustomizing) {
       wrapper.setAttribute('draggable', 'true');
-      wrapper.title = 'Drag to reorder or drag down to remove';
+      wrapper.title = t('toolbar_drag_tip');
 
       wrapper.addEventListener('dragstart', (e) => {
         draggedTopBarIdx = index;
@@ -7092,7 +7186,7 @@ function renderToolbarCustomizable() {
         if (isToolbarCustomizing) {
           const resizeHandle = document.createElement('div');
           resizeHandle.className = 'toolbar-resize-handle';
-          resizeHandle.title = 'Drag to resize link bar width (Double-click to reset)';
+          resizeHandle.title = t('toolbar_resize_tip');
 
           resizeHandle.addEventListener('mousedown', (e) => {
             e.preventDefault();
@@ -7168,7 +7262,7 @@ function renderToolbarCustomizable() {
       const btn = document.createElement('button');
       btn.id = 'toolbar-downloads-btn';
       btn.className = 'nav-btn toolbar-system-btn';
-      btn.title = 'Downloads';
+      btn.title = t('nav_downloads');
       btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
       btn.addEventListener('click', (e) => {
         if (isToolbarCustomizing) return;
@@ -7180,7 +7274,7 @@ function renderToolbarCustomizable() {
       const btn = document.createElement('button');
       btn.id = 'toolbar-history-btn';
       btn.className = 'nav-btn toolbar-system-btn';
-      btn.title = 'History';
+      btn.title = t('history');
       btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>';
       btn.addEventListener('click', (e) => {
         if (isToolbarCustomizing) return;
@@ -7192,7 +7286,7 @@ function renderToolbarCustomizable() {
       const btn = document.createElement('button');
       btn.id = 'toolbar-bookmarks-btn';
       btn.className = 'nav-btn toolbar-system-btn';
-      btn.title = 'Bookmarks';
+      btn.title = t('bookmarks');
       btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>';
       btn.addEventListener('click', (e) => {
         if (isToolbarCustomizing) return;
@@ -7205,7 +7299,7 @@ function renderToolbarCustomizable() {
       const btn = document.createElement('button');
       btn.id = 'toolbar-newtab-btn';
       btn.className = 'nav-btn toolbar-system-btn';
-      btn.title = 'New Tab';
+      btn.title = t('new_tab');
       btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
       btn.addEventListener('click', (e) => {
         if (isToolbarCustomizing) return;
@@ -7217,7 +7311,7 @@ function renderToolbarCustomizable() {
       const ext = getExtensionDescriptor(item.extensionId || String(item.id).replace(/^ext:/, ''));
       const extBtn = document.createElement('button');
       extBtn.className = 'nav-btn toolbar-system-btn toolbar-extension-btn';
-      extBtn.title = (ext && ext.name) || item.name || 'Extension';
+      extBtn.title = (ext && ext.name) || item.name || t('extension');
       extBtn.innerHTML = extensionIconMarkup(ext, 16);
       extBtn.addEventListener('click', (e) => {
         if (isToolbarCustomizing) return;
@@ -7239,7 +7333,7 @@ function renderToolbarCustomizable() {
     } else if (item.type === 'link') {
       const linkBtn = document.createElement('button');
       linkBtn.className = 'nav-btn toolbar-custom-btn';
-      linkBtn.title = (item.name || 'Link') + (item.url ? ' (' + item.url + ')' : '');
+      linkBtn.title = (item.name || t('link')) + (item.url ? ' (' + item.url + ')' : '');
 
       const favUrl = item.favicon || getFaviconForUrl(item.url);
       if (favUrl) {
@@ -7264,8 +7358,8 @@ function renderToolbarCustomizable() {
 
       const folderBtn = document.createElement('button');
       folderBtn.className = 'toolbar-folder-btn';
-      folderBtn.title = item.name || 'Tools';
-      folderBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg><span class="folder-name-label">${escapeHtml(item.name || 'Tools')}</span><svg viewBox="0 0 24 24" width="10" height="10" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="6 9 12 15 18 9"></polyline></svg>`;
+      folderBtn.title = item.name || t('tools');
+      folderBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg><span class="folder-name-label">${escapeHtml(item.name || t('tools'))}</span><svg viewBox="0 0 24 24" width="10" height="10" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="6 9 12 15 18 9"></polyline></svg>`;
 
       folderBtn.addEventListener('click', (e) => {
         if (isToolbarCustomizing) return;
@@ -7353,10 +7447,10 @@ function renderCustomizerWorkspace() {
 
     if (isAlreadyInUse) {
       card.classList.add('in-use');
-      card.title = `${catalogItem.name} (Already in use)`;
+      card.title = t('toolbar_already_in_use', { name: catalogItem.name });
     } else {
       card.setAttribute('draggable', 'true');
-      card.title = `${catalogItem.desc || catalogItem.name} (Drag to toolbar/sidebar or click to add)`;
+      card.title = t('toolbar_palette_tip', { name: catalogItem.desc || catalogItem.name });
 
       card.addEventListener('dragstart', (e) => {
         draggedPaletteItem = catalogItem;
@@ -7391,7 +7485,7 @@ function renderCustomizerWorkspace() {
     if (!isAlreadyInUse) {
       const hintEl = document.createElement('div');
       hintEl.className = 'customizer-palette-add-hint';
-      hintEl.textContent = '+ Add';
+      hintEl.textContent = t('toolbar_add_hint');
       card.appendChild(hintEl);
     }
 
@@ -7811,7 +7905,7 @@ function renderSidebarBottom() {
 
     if (isToolbarCustomizing) {
       wrapper.setAttribute('draggable', 'true');
-      wrapper.title = 'Drag to reorder, drag to top bar, or drag to palette to remove';
+      wrapper.title = t('sidebar_drag_tip');
 
       wrapper.addEventListener('dragstart', (e) => {
         draggedSidebarIdx = index;
@@ -7849,7 +7943,7 @@ function renderSidebarBottom() {
     btn.setAttribute('aria-label', item.name || item.id);
 
     if (item.id === 'downloads-btn') {
-      btn.title = 'Recent Downloads';
+      btn.title = t('recent_downloads');
       btn.innerHTML = `
         <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -7863,7 +7957,7 @@ function renderSidebarBottom() {
         toggleOmnibarDownloadsPopup(btn);
       });
     } else if (item.id === 'history-btn') {
-      btn.title = 'Browsing History';
+      btn.title = t('history_title');
       btn.innerHTML = `
         <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="10"></circle>
@@ -7877,7 +7971,7 @@ function renderSidebarBottom() {
       });
     } else if (item.id === 'newtab-btn' || item.id === 'new-tab-btn') {
       btn.id = 'new-tab-btn';
-      btn.title = 'New Tab';
+      btn.title = t('new_tab');
       btn.innerHTML = `
         <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
           <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -7889,7 +7983,7 @@ function renderSidebarBottom() {
         if (typeof createTab === 'function') createTab('napture://welcome');
       });
     } else if (item.id === 'home-btn') {
-      btn.title = 'Home';
+      btn.title = t('toolbar_home');
       btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>`;
       btn.addEventListener('click', () => {
         if (isToolbarCustomizing) return;
@@ -7897,28 +7991,28 @@ function renderSidebarBottom() {
         if (window.naptureAPI && window.naptureAPI.navigate) window.naptureAPI.navigate(homeUrl);
       });
     } else if (item.id === 'back-btn') {
-      btn.title = 'Back';
+      btn.title = t('back');
       btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="15 18 9 12 15 6"></polyline></svg>`;
       btn.addEventListener('click', () => {
         if (isToolbarCustomizing) return;
         if (window.naptureAPI && window.naptureAPI.goBack) window.naptureAPI.goBack();
       });
     } else if (item.id === 'forward-btn') {
-      btn.title = 'Forward';
+      btn.title = t('forward');
       btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
       btn.addEventListener('click', () => {
         if (isToolbarCustomizing) return;
         if (window.naptureAPI && window.naptureAPI.goForward) window.naptureAPI.goForward();
       });
     } else if (item.id === 'reload-btn') {
-      btn.title = 'Reload';
+      btn.title = t('reload');
       btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path></svg>`;
       btn.addEventListener('click', () => {
         if (isToolbarCustomizing) return;
         if (window.naptureAPI && window.naptureAPI.reload) window.naptureAPI.reload();
       });
     } else if (item.id === 'bookmarks-btn') {
-      btn.title = 'Bookmarks';
+      btn.title = t('bookmarks');
       btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
       btn.addEventListener('click', () => {
         if (isToolbarCustomizing) return;
@@ -7926,7 +8020,7 @@ function renderSidebarBottom() {
         if (sidebar) sidebar.classList.toggle('collapsed');
       });
     } else if (item.type === 'link') {
-      btn.title = item.name || 'Link';
+      btn.title = item.name || t('link');
       const favUrl = item.favicon || getFaviconForUrl(item.url);
       if (favUrl) {
         btn.innerHTML = `<img src="${escapeHtml(favUrl)}" width="16" height="16" alt="" onerror="this.style.display='none';">`;
@@ -7961,7 +8055,7 @@ function renderSidebarBottom() {
     for (let i = 0; i < emptyCount; i++) {
       const slot = document.createElement('div');
       slot.className = 'sidebar-bottom-slot-empty';
-      slot.title = 'Available sidebar button slot (max 3 buttons)';
+      slot.title = t('sidebar_slot_tip');
       slot.innerHTML = '<span style="opacity: 0.5;">+</span>';
 
       slot.addEventListener('dragover', (e) => {
@@ -8040,7 +8134,7 @@ function renderOmnibarDownloadsList(items) {
   listEl.innerHTML = '';
 
   if (!items || items.length === 0) {
-    listEl.innerHTML = '<div style="padding: 24px; text-align: center; color: #9ca3af; font-size: 12.5px;">No recent downloads</div>';
+    listEl.innerHTML = `<div style="padding: 24px; text-align: center; color: #9ca3af; font-size: 12.5px;">${escapeHtml(t('no_recent_downloads'))}</div>`;
     return;
   }
 
@@ -8049,17 +8143,17 @@ function renderOmnibarDownloadsList(items) {
     const el = document.createElement('div');
     el.className = 'omnibar-download-item';
 
-    const safeName = escapeHtml(item.name || 'download');
+    const safeName = escapeHtml(item.name || t('download'));
 
     let metaText = '';
     let metaClass = 'omnibar-download-meta';
     if (!item.completed && !item.cancelled) {
-      metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : 'Downloading...');
+      metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : t('status_downloading_dots'));
     } else if (item.cancelled) {
-      metaText = 'File moved or missing';
+      metaText = t('file_moved_or_missing');
       metaClass += ' missing';
     } else {
-      metaText = item.sizeStr ? `Completed — ${item.sizeStr}` : 'Completed';
+      metaText = item.sizeStr ? t('download_completed_size', { size: item.sizeStr }) : t('download_completed');
     }
 
     let progressHtml = '';
@@ -8085,7 +8179,7 @@ function renderOmnibarDownloadsList(items) {
         <div class="${metaClass}">${escapeHtml(metaText)}</div>
         ${progressHtml}
       </div>
-      <button class="omnibar-download-action-btn" title="Show in folder" aria-label="Show in folder">
+      <button class="omnibar-download-action-btn" title="${t('show_in_folder')}" aria-label="${t('show_in_folder')}">
         <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
           <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
         </svg>
@@ -8178,7 +8272,7 @@ function renderOmnibarHistoryList(items) {
 
   const recents = (items || []).slice(0, 15);
   if (recents.length === 0) {
-    listEl.innerHTML = '<div style="padding: 24px; text-align: center; color: #9ca3af; font-size: 12.5px;">No browsing history</div>';
+    listEl.innerHTML = `<div style="padding: 24px; text-align: center; color: #9ca3af; font-size: 12.5px;">${escapeHtml(t('no_browsing_history'))}</div>`;
     return;
   }
 
@@ -8187,7 +8281,7 @@ function renderOmnibarHistoryList(items) {
     const el = document.createElement('div');
     el.className = 'omnibar-history-item';
 
-    const safeTitle = escapeHtml(item.title || item.url || 'Untitled');
+    const safeTitle = escapeHtml(item.title || item.url || t('untitled'));
     const safeUrl = escapeHtml(item.url || '');
     const favUrl = item.favicon || getFaviconForUrl(item.url);
 
@@ -8464,12 +8558,12 @@ if (typeof module !== 'undefined' && module.exports) {
               <path d="M8 4v5"></path>
             </svg>
           </div>
-          <div class="remote-title nb-empty__title">This tab is open in another window</div>
+          <div class="remote-title nb-empty__title">${t('remote_tab_open_elsewhere')}</div>
           <div class="remote-url nb-u-text-sm"></div>
-          <p class="remote-desc nb-empty__desc">This tab is focused on another window. Move it here to keep working in this window.</p>
+          <p class="remote-desc nb-empty__desc">${t('remote_tab_desc')}</p>
           <div class="remote-actions">
-            <button class="remote-focus-btn nb-btn nb-btn--primary nb-btn--sm">Focus here</button>
-            <button class="remote-dismiss-btn nb-btn nb-btn--sm">Stay here</button>
+            <button class="remote-focus-btn nb-btn nb-btn--primary nb-btn--sm">${t('remote_tab_focus')}</button>
+            <button class="remote-dismiss-btn nb-btn nb-btn--sm">${t('remote_tab_stay')}</button>
           </div>
         </div>
       </div>`;
@@ -8504,10 +8598,10 @@ if (typeof module !== 'undefined' && module.exports) {
     currentRemoteTabId = tabId;
     currentRemoteSourceId = (info && info.sourceTabId) || tabId;
     const tab = getTabById(tabId);
-    const title = (info && info.title) || (tab && tab.title) || 'Bookmarked tab';
+    const title = (info && info.title) || (tab && tab.title) || t('bookmarked_tab');
     const url = (info && info.url) || (tab && tab.url) || '';
     try {
-      overlayEl.querySelector('.remote-title').textContent = title ? (title.length > 60 ? title.slice(0, 57) + '...' : title) : 'This tab is open in another window';
+      overlayEl.querySelector('.remote-title').textContent = title ? (title.length > 60 ? title.slice(0, 57) + '...' : title) : t('remote_tab_open_elsewhere');
     } catch (e) {}
     if (urlEl) {
       try {
@@ -8610,7 +8704,7 @@ if (typeof module !== 'undefined' && module.exports) {
     const tab = getTabById(localId);
     const sourceId = currentRemoteSourceId || (tab && tab.remoteSourceId) || localId;
     try {
-      if (focusBtn) { focusBtn.disabled = true; focusBtn.textContent = 'Focusing...'; }
+      if (focusBtn) { focusBtn.disabled = true; focusBtn.textContent = t('remote_tab_focusing'); }
       if (window.naptureAPI && window.naptureAPI.adoptTabToWindow) {
         // If duplicate-URL case (different ids), close the duplicate first
         if (sourceId !== localId) {
@@ -8630,7 +8724,7 @@ if (typeof module !== 'undefined' && module.exports) {
           try {
             const exists = (window.tabs || []).some(x => x && x.id === sourceId);
             if (!exists) {
-              (window.tabs || []).push({ id: sourceId, url: (tab && tab.url) || '', title: (tab && tab.title) || 'Tab', favicon: (tab && tab.favicon) || null, isLoading: false, themeColor: (tab && tab.themeColor) || null });
+              (window.tabs || []).push({ id: sourceId, url: (tab && tab.url) || '', title: (tab && tab.title) || t('tab'), favicon: (tab && tab.favicon) || null, isLoading: false, themeColor: (tab && tab.themeColor) || null });
             }
           } catch (e) {}
           if (typeof switchTab === 'function') switchTab(sourceId);
@@ -8643,7 +8737,7 @@ if (typeof module !== 'undefined' && module.exports) {
       }
     } catch (e) {} finally {
       try { hideRemoteOverlay(); } catch (e) {}
-      if (focusBtn) { focusBtn.disabled = false; focusBtn.textContent = 'Focus here'; }
+      if (focusBtn) { focusBtn.disabled = false; focusBtn.textContent = t('remote_tab_focus'); }
       setTimeout(() => { try { checkAndShowRemote(window.activeTabId || (typeof activeTabId !== 'undefined' ? activeTabId : null)); } catch (e) {} }, 300);
     }
   }

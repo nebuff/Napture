@@ -9,6 +9,18 @@ const fs = require('fs');
 const AdmZip = require('adm-zip');
 const { SHIM_MARKER, SHIM_SOURCE } = require('./extension-api-shim');
 
+let i18n = null;
+try {
+  i18n = require('./i18n');
+} catch (e) {
+  i18n = null;
+}
+
+function t(key, params) {
+  if (!i18n) return key;
+  return typeof i18n.tr === 'function' ? i18n.tr(key, params) : i18n.t(key, 'en-US', params);
+}
+
 const STORE_ID_PATTERN = /^[a-p]{32}$/;
 const EXTENSIONS_DIR_NAME = 'extensions';
 
@@ -49,7 +61,7 @@ function fetchBuffer(url, redirectsLeft = 5) {
       res.on('end', () => resolve(Buffer.concat(chunks)));
       res.on('error', reject);
     });
-    request.on('timeout', () => request.destroy(new Error('Extension download timed out')));
+    request.on('timeout', () => request.destroy(new Error(t('ext_download_timeout'))));
     request.on('error', reject);
   });
 }
@@ -147,12 +159,12 @@ function unzipCrx(crxBuffer) {
   if (crxBuffer.slice(0, 4).toString('ascii') !== 'Cr24') {
     const body = crxBuffer.slice(0, 64).toString('utf8');
     if (body.trim().startsWith('<')) {
-      throw new Error('No extension with that ID was found on the Chrome Web Store');
+      throw new Error(t('ext_not_found'));
     }
     if (!crxBuffer.length) {
-      throw new Error('The Chrome Web Store returned no package for that ID (it may be unpublished, or still Manifest V2, which is no longer served)');
+      throw new Error(t('ext_no_package'));
     }
-    throw new Error('Downloaded file is not a CRX package');
+    throw new Error(t('ext_not_crx'));
   }
   const version = crxBuffer.readUInt32LE(4);
   const zipOffset = version === 3
@@ -305,7 +317,7 @@ function getDescriptor(id) {
 async function installFromStore(input) {
   const id = normalizeStoreId(input);
   if (!id) {
-    throw new Error('Enter a Chrome Web Store link or a 32-character extension ID');
+    throw new Error(t('ext_enter_id'));
   }
 
   const root = getExtensionsRoot();
@@ -321,7 +333,7 @@ async function installFromStore(input) {
   const zipBuffer = unzipCrx(crx);
   const signingKey = readCrxSigningKey(crx, id);
   if (signingKey.crxId && signingKey.crxId !== id) {
-    throw new Error('Chrome Web Store returned a different extension (' + signingKey.crxId + ')');
+    throw new Error(t('ext_id_mismatch', { id: signingKey.crxId }));
   }
 
   const tmpDir = targetDir + '.tmp';
@@ -332,7 +344,7 @@ async function installFromStore(input) {
     zip.extractAllTo(tmpDir, true);
     const manifestPath = path.join(tmpDir, 'manifest.json');
     if (!fs.existsSync(manifestPath)) {
-      throw new Error('Downloaded package has no manifest.json');
+      throw new Error(t('ext_no_manifest'));
     }
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     // Without "key" Chromium derives the extension ID from the folder path, which

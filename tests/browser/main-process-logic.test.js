@@ -152,8 +152,10 @@ describe('main.js isWelcomeUrl', () => {
 
 describe('main.js calculateRemainingTimeStr', () => {
   const NOW = 1000000000;
+  const i18n = require(path.resolve(__dirname, '../../napture/i18n'));
   const { calculateRemainingTimeStr } = loadFunctions(['calculateRemainingTimeStr'], {
-    Date: { now: () => NOW }
+    Date: { now: () => NOW },
+    t: (key, params) => i18n.t(key, 'en-US', params)
   });
 
   test('reports nothing usable as Calculating...', () => {

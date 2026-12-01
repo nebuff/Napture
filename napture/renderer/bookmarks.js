@@ -1,4 +1,22 @@
 
+// Localization for bookmark and tab menus, using the shared i18n module.
+let uiI18n = null;
+try {
+  if (typeof window !== 'undefined' && window.NaptureI18n) {
+    uiI18n = window.NaptureI18n;
+  } else if (typeof require === 'function') {
+    uiI18n = require('../i18n');
+  }
+} catch (e) {
+  uiI18n = null;
+}
+
+function t(key, params) {
+  if (!uiI18n) return key;
+  if (typeof uiI18n.tr === 'function') return uiI18n.tr(key, params);
+  return uiI18n.t(key, 'en-US', params);
+}
+
 // Escapes every character that can terminate an HTML attribute as well as
 // text, so the result is safe in both contexts.
 function escapeHtml(str) {
@@ -75,7 +93,7 @@ function deduplicateBookmarksTree(tree) {
         merged.push({
           ...item,
           type: 'link',
-          title: item.title || 'Bookmark',
+          title: item.title || t('bookmark'),
           url: item.url
         });
       }
@@ -782,7 +800,7 @@ function renderCustomBookmarks() {
               const revertBtn = document.createElement('div');
               revertBtn.className = 'bookmark-revert-btn';
               revertBtn.innerHTML = '—';
-              revertBtn.title = 'Revert to bookmarked page';
+              revertBtn.title = t('revert_to_bookmarked_page');
               revertBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 if (window.activeTabId !== item.tabId && typeof switchTab === 'function') {
@@ -800,9 +818,9 @@ function renderCustomBookmarks() {
         }
         
         btn.setAttribute('role', 'button');
-        btn.setAttribute('aria-label', item.title || 'Bookmark');
+        btn.setAttribute('aria-label', item.title || t('bookmark'));
         // Native tooltip keeps bookmarked tabs identifiable in the collapsed rail.
-        btn.title = item.title || item.url || 'Bookmark';
+        btn.title = item.title || item.url || t('bookmark');
         
         btn.addEventListener('click', (e) => {
           if (e && e.stopPropagation) e.stopPropagation();
@@ -976,24 +994,24 @@ function showTabContextMenu(e, targetType, targetId, tabData = null) {
   const menuItems = [];
   
   if (targetType === 'bookmark-folder') {
-    menuItems.push({ label: 'New Nested Folder...', action: 'new-nested-folder' });
-    menuItems.push({ label: 'Copy All Links', action: 'copy-all-links' });
-    menuItems.push({ label: 'Rename...', action: 'rename-folder' });
-    menuItems.push({ label: 'Duplicate', action: 'duplicate-folder' });
-    menuItems.push({ label: 'Delete', action: 'delete-bookmark' });
+    menuItems.push({ label: t('bookmark_new_nested_folder'), action: 'new-nested-folder' });
+    menuItems.push({ label: t('copy_all_links'), action: 'copy-all-links' });
+    menuItems.push({ label: t('rename_ellipsis'), action: 'rename-folder' });
+    menuItems.push({ label: t('duplicate'), action: 'duplicate-folder' });
+    menuItems.push({ label: t('delete'), action: 'delete-bookmark' });
   } else if (targetType === 'empty-bookmarks') {
-    menuItems.push({ label: 'New Folder', action: 'new-root-folder' });
-    menuItems.push({ label: 'Import Bookmarks...', action: 'import-bookmarks-file' });
+    menuItems.push({ label: t('new_folder'), action: 'new-root-folder' });
+    menuItems.push({ label: t('import_bookmarks_ellipsis'), action: 'import-bookmarks-file' });
   } else if (targetType === 'empty-tabs') {
-    menuItems.push({ label: 'New Tab', action: 'new-tab' });
+    menuItems.push({ label: t('new_tab'), action: 'new-tab' });
   } else {
     // Regular tab, pinned tab, or bookmark link
-    menuItems.push({ label: 'Copy Link', action: 'copy-link' });
+    menuItems.push({ label: t('copy_link'), action: 'copy-link' });
     if (targetType !== 'regular') {
-      menuItems.push({ label: 'Rename...', action: 'rename-tab' });
+      menuItems.push({ label: t('rename_ellipsis'), action: 'rename-tab' });
     }
-    menuItems.push({ label: 'Toggle Mute', action: 'mute' });
-    menuItems.push({ label: 'Duplicate', action: 'duplicate-tab' });
+    menuItems.push({ label: t('toggle_mute'), action: 'mute' });
+    menuItems.push({ label: t('duplicate'), action: 'duplicate-tab' });
 
     // Containers live in a nested panel instead of a separate popup. The
     // submenu reuses the same chooser rows as the container picker.
@@ -1009,29 +1027,29 @@ function showTabContextMenu(e, targetType, targetId, tabData = null) {
         payload: { containerId: container.id }
       }));
       containerSubmenu.push({ type: 'separator' });
-      containerSubmenu.push({ label: 'Manage Containers…', action: 'manage-containers' });
+      containerSubmenu.push({ label: t('manage_containers'), action: 'manage-containers' });
       menuItems.push({
-        label: targetType === 'regular' ? 'Reopen in Container' : 'Open in Container Tab',
+        label: targetType === 'regular' ? t('reopen_in_container') : t('open_in_container_tab'),
         submenu: containerSubmenu,
         enabled: canOpen
       });
     } else {
       menuItems.push({
-        label: targetType === 'regular' ? 'Reopen in Container…' : 'Open in Container Tab…',
+        label: targetType === 'regular' ? t('reopen_in_container_ellipsis') : t('open_in_container_tab_ellipsis'),
         action: targetType === 'regular' ? 'reopen-in-container' : 'open-in-container-tab',
         enabled: canOpen
       });
     }
 
     if (targetType === 'regular') {
-      menuItems.push({ label: 'Close Tab', action: 'close-tab' });
-      menuItems.push({ label: 'Close Other Tabs', action: 'close-other-tabs' });
+      menuItems.push({ label: t('close_tab_title'), action: 'close-tab' });
+      menuItems.push({ label: t('close_other_tabs'), action: 'close-other-tabs' });
     }
     if (targetType === 'pinned') {
-      menuItems.push({ label: 'Unpin', action: 'unpin' });
+      menuItems.push({ label: t('unpin'), action: 'unpin' });
     }
     if (targetType === 'bookmark-link') {
-      menuItems.push({ label: 'Delete', action: 'delete-bookmark' });
+      menuItems.push({ label: t('delete'), action: 'delete-bookmark' });
     }
 
     menuItems.push({ type: 'separator' });
@@ -1044,13 +1062,13 @@ function showTabContextMenu(e, targetType, targetId, tabData = null) {
     // One nested "Move to" panel instead of a flat wall of destinations.
     const moveItems = [];
     if (targetType !== 'pinned') {
-      moveItems.push({ label: 'Pinned', action: 'move-to-pinned' });
+      moveItems.push({ label: t('pinned'), action: 'move-to-pinned' });
     }
     if (!alreadyInBookmarksRoot) {
-      moveItems.push({ label: 'Bookmarks', action: 'move-to-bookmarks-root' });
+      moveItems.push({ label: t('bookmarks'), action: 'move-to-bookmarks-root' });
     }
     if (targetType !== 'regular') {
-      moveItems.push({ label: 'Tabs', action: 'move-to-tabs' });
+      moveItems.push({ label: t('tabs'), action: 'move-to-tabs' });
     }
 
     const folderMoves = [];
@@ -1068,7 +1086,7 @@ function showTabContextMenu(e, targetType, targetId, tabData = null) {
       moveItems.push(...folderMoves);
     }
     if (moveItems.length > 0) {
-      menuItems.push({ label: 'Move to', submenu: moveItems });
+      menuItems.push({ label: t('move_to'), submenu: moveItems });
     }
   }
 
@@ -1213,9 +1231,9 @@ function showMoveToSubmenu() {
   if (target.type !== 'pinned') {
     const pinBtn = document.createElement('button');
     pinBtn.className = 'menu-item';
-    pinBtn.innerHTML = '<span>Pinned</span>';
+    pinBtn.innerHTML = `<span>${t('pinned')}</span>`;
     pinBtn.addEventListener('click', () => {
-      const title = target.data.title || 'New Tab';
+      const title = target.data.title || t('new_tab');
       const url = target.data.url || 'napture://welcome';
       const favicon = target.data.favicon || null;
       const tabId = (target.type === 'regular') ? target.id : (target.type === 'bookmark-link' ? target.data.tabId : null);
@@ -1245,7 +1263,7 @@ function showMoveToSubmenu() {
   if (!alreadyInBookmarksRoot) {
     const bkmBtn = document.createElement('button');
     bkmBtn.className = 'menu-item';
-    bkmBtn.innerHTML = '<span>Bookmarks</span>';
+    bkmBtn.innerHTML = `<span>${t('bookmarks')}</span>`;
     bkmBtn.addEventListener('click', () => {
       executeMoveTo(null);
     });
@@ -1256,7 +1274,7 @@ function showMoveToSubmenu() {
   if (target.type !== 'regular') {
     const tabsBtn = document.createElement('button');
     tabsBtn.className = 'menu-item';
-    tabsBtn.innerHTML = '<span>Tabs</span>';
+    tabsBtn.innerHTML = `<span>${t('tabs')}</span>`;
     tabsBtn.addEventListener('click', () => {
       if (target.type === 'pinned') {
         // Unloaded pins are recreated as sleeping tabs so the site stays visible.
@@ -1298,7 +1316,7 @@ function showMoveToSubmenu() {
         const fBtn = document.createElement('button');
         fBtn.className = 'menu-item';
         fBtn.style.paddingLeft = `${10 + level * 12}px`;
-        fBtn.innerHTML = `<span>${escapeHtml(item.title || "Folder")}</span>`;
+        fBtn.innerHTML = `<span>${escapeHtml(item.title || t('folder'))}</span>`;
         fBtn.addEventListener('click', () => executeMoveTo(item.id));
         tabContextMenu.appendChild(fBtn);
         if (item.children) addFolders(item.children, level + 1);
@@ -1488,7 +1506,7 @@ function handleContextAction(action, payload) {
         renderCustomBookmarks();
       }
     } else {
-      const newName = prompt('Enter new name:', (target.data && target.data.title) || '');
+      const newName = prompt(t('enter_new_name'), (target.data && target.data.title) || '');
       if (newName && newName.trim()) {
         if (target.type === 'regular' || target.type === 'pinned') {
           const tabList = (window.tabs || (typeof tabs !== 'undefined' ? tabs : []));
@@ -1585,7 +1603,7 @@ function handleContextAction(action, payload) {
       unpinPinnedSite(target.data);
     }
   } else if (action === 'new-nested-folder' || action === 'new-root-folder') {
-    const newFolder = { id: 'b-' + Date.now(), type: 'folder', title: 'New Folder', isOpen: true, children: [], _pendingRename: true };
+    const newFolder = { id: 'b-' + Date.now(), type: 'folder', title: t('new_folder'), isOpen: true, children: [], _pendingRename: true };
     if (action === 'new-root-folder') {
       customBookmarks.push(newFolder);
     } else {
@@ -1621,7 +1639,7 @@ function handleContextAction(action, payload) {
     }
   } else if (action === 'move-to-pinned') {
     if (target.data) {
-      const title = target.data.title || 'New Tab';
+      const title = target.data.title || t('new_tab');
       const url = target.data.url || 'napture://welcome';
       const favicon = target.data.favicon || null;
       const tabId = (target.type === 'regular') ? target.id : (target.type === 'bookmark-link' ? target.data.tabId : null);
@@ -1768,7 +1786,7 @@ if (targetBookmarksContainer) {
               const newFolder = {
                 id: 'b-' + Date.now() + '-f',
                 type: 'folder',
-                title: 'New Folder',
+                title: t('new_folder'),
                 isOpen: true,
                 children: [existingItem, newBookmark],
                 _pendingRename: true
@@ -1863,7 +1881,7 @@ if (targetBookmarksContainer) {
                         const newFolder = {
                           id: 'b-' + Date.now() + '-f',
                           type: 'folder',
-                          title: 'New Folder',
+                          title: t('new_folder'),
                           isOpen: true,
                           children: [existingItem, itemToMove],
                           _pendingRename: true

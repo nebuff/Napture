@@ -69,7 +69,7 @@ describe('update cancellation', () => {
     expect(settings).toContain('result.cancelled');
     expect(settings).toContain('Update cancelled. Nothing was changed.');
     expect(renderer).toContain('result.cancelled');
-    expect(renderer).toContain("updateRestartBtn.textContent = 'Install and Update'");
+    expect(renderer).toContain("updateRestartBtn.textContent = t('install_and_update')");
   });
 
   test('cancelling never clears bookmarks, history or settings', () => {

@@ -75,10 +75,10 @@ describe('Popup menu redesign', () => {
     expect(bookmarks).toContain('reopen-in-container-choice');
     expect(bookmarks).toContain('open-in-container-tab-choice');
     expect(bookmarks).toContain('manage-containers');
-    expect(bookmarks).toContain("label: 'Move to'");
+    expect(bookmarks).toContain("label: t('move_to')");
 
-    expect(main).toContain("label: 'Open link in new tab'");
-    expect(main).toContain("label: 'Open link in container tab'");
+    expect(main).toContain("label: t('open_link_new_tab')");
+    expect(main).toContain("label: t('open_link_container_tab')");
     expect(main).toContain('submenu: containerMenuItems');
   });
 

@@ -9,6 +9,18 @@
 // settings UI and tests can require it without an Electron app, while the main
 // process passes its `session` module in when it actually needs a partition.
 
+let i18n = null;
+try {
+  i18n = require('./i18n');
+} catch (e) {
+  i18n = null;
+}
+
+function t(key, params) {
+  if (!i18n) return key;
+  return typeof i18n.tr === 'function' ? i18n.tr(key, params) : i18n.t(key, 'en-US', params);
+}
+
 const DEFAULT_CONTAINER_ID = 'none';
 
 const CONTAINER_COLORS = [
@@ -142,13 +154,13 @@ function makeContainerId(name) {
 function createContainer(data = {}) {
   const containers = getContainers();
   if (containers.length >= MAX_CONTAINERS) {
-    throw new Error(`Napture supports up to ${MAX_CONTAINERS} containers.`);
+    throw new Error(t('container_limit', { count: MAX_CONTAINERS }));
   }
 
   const name = normalizeName(data.name);
-  if (!name) throw new Error('A container needs a name.');
+  if (!name) throw new Error(t('container_needs_name'));
   const duplicate = containers.find((c) => c.name.toLowerCase() === name.toLowerCase());
-  if (duplicate) throw new Error(`A container named "${name}" already exists.`);
+  if (duplicate) throw new Error(t('container_name_exists', { name }));
 
   const container = {
     id: makeContainerId(name),
@@ -163,18 +175,18 @@ function createContainer(data = {}) {
 
 function updateContainer(containerId, patch = {}) {
   const id = normalizeContainerId(containerId);
-  if (id === DEFAULT_CONTAINER_ID) throw new Error('The default container cannot be edited.');
+  if (id === DEFAULT_CONTAINER_ID) throw new Error(t('container_default_readonly'));
 
   const containers = getContainers();
   const index = containers.findIndex((c) => c.id === id);
-  if (index === -1) throw new Error('Container not found.');
+  if (index === -1) throw new Error(t('container_not_found'));
 
   const current = containers[index];
   let name = current.name;
   if (patch.name !== undefined) {
     name = normalizeName(patch.name, current.name);
     const duplicate = containers.find((c) => c.id !== id && c.name.toLowerCase() === name.toLowerCase());
-    if (duplicate) throw new Error(`A container named "${name}" already exists.`);
+    if (duplicate) throw new Error(t('container_name_exists', { name }));
   }
 
   const updated = {
@@ -209,10 +221,10 @@ function saveSites(sites) {
 
 function deleteContainer(containerId) {
   const id = normalizeContainerId(containerId);
-  if (id === DEFAULT_CONTAINER_ID) throw new Error('The default container cannot be deleted.');
+  if (id === DEFAULT_CONTAINER_ID) throw new Error(t('container_default_delete'));
   const containers = getContainers();
   const next = containers.filter((c) => c.id !== id);
-  if (next.length === containers.length) throw new Error('Container not found.');
+  if (next.length === containers.length) throw new Error(t('container_not_found'));
   saveContainers(next);
 
   const sites = readSites();

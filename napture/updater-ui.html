@@ -217,6 +217,7 @@
       }
     }
   </style>
+  {{LOCALE_SCRIPT}}
 </head>
 <body>
   <div class="updater-shell" id="updater-shell">
@@ -227,26 +228,37 @@
     </header>
 
     <main class="updater-body">
-      <div class="status-title" id="status-title">Preparing update</div>
-      <div class="status-subtitle" id="status-subtitle">Getting the update package ready...</div>
+      <div class="status-title" id="status-title" data-i18n="updater_preparing_title">Preparing update</div>
+      <div class="status-subtitle" id="status-subtitle" data-i18n="updater_preparing_sub">Getting the update package ready...</div>
 
       <div class="progress-track">
         <div class="progress-fill indeterminate" id="progress-bar"></div>
       </div>
 
       <div class="metrics-row">
-        <span id="speed-val">Starting...</span>
+        <span id="speed-val" data-i18n="updater_starting">Starting...</span>
         <span id="time-val"></span>
       </div>
 
       <div class="actions-row">
-        <button type="button" class="cancel-btn" id="cancel-btn">Cancel</button>
+        <button type="button" class="cancel-btn" id="cancel-btn" data-i18n="cancel">Cancel</button>
       </div>
     </main>
   </div>
 
   <script>
+    const T = (key, params) => (window.NaptureI18n ? window.NaptureI18n.t(key, params) : key);
     const shell = document.getElementById('updater-shell');
+
+    function applyTranslations() {
+      document.querySelectorAll('[data-i18n]').forEach((el) => {
+        el.textContent = T(el.getAttribute('data-i18n'));
+      });
+      document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+        el.title = T(el.getAttribute('data-i18n-title'));
+      });
+    }
+    applyTranslations();
     const progressBar = document.getElementById('progress-bar');
     const statusTitle = document.getElementById('status-title');
     const statusSubtitle = document.getElementById('status-subtitle');
@@ -271,14 +283,14 @@
 
     function formatTime(seconds) {
       if (seconds === undefined || seconds === null || !Number.isFinite(Number(seconds)) || seconds < 0) {
-        return 'Estimating time...';
+        return T('updater_estimating');
       }
       const total = Math.round(Number(seconds));
-      if (total === 0) return 'Almost done';
-      if (total < 60) return '~' + total + 's left';
+      if (total === 0) return T('updater_almost_done');
+      if (total < 60) return T('updater_seconds_left', { seconds: total });
       const mins = Math.floor(total / 60);
       const secs = total % 60;
-      return '~' + mins + 'm ' + secs + 's left';
+      return T('updater_minutes_left', { minutes: mins, seconds: secs });
     }
 
     function showDownload(data) {
@@ -289,17 +301,17 @@
       progressBar.classList.remove('indeterminate');
       progressBar.style.width = percent + '%';
       statusTitle.textContent = percent >= 100
-        ? 'Download complete'
-        : (resumedFrom > 0 ? 'Resuming update' : 'Downloading update');
+        ? T('updater_download_complete')
+        : (resumedFrom > 0 ? T('updater_resuming') : T('updater_downloading'));
       statusSubtitle.textContent = percent >= 100
-        ? 'Applying the new version of Napture...'
+        ? T('updater_applying')
         : (resumedFrom > 0
-          ? 'Resuming from ' + formatBytes(resumedFrom) + ' already downloaded.'
-          : 'Downloading the Napture update package...');
+          ? T('updater_resuming_from', { size: formatBytes(resumedFrom) })
+          : T('updater_downloading_package'));
 
       if (percent >= 100) {
-        speedVal.textContent = 'Download complete';
-        timeVal.textContent = 'Finishing up...';
+        speedVal.textContent = T('updater_download_complete');
+        timeVal.textContent = T('updater_finishing_up_ellipsis');
       } else {
         speedVal.textContent = formatSpeed(data.speedBps) + ' \u00b7 ' + Math.round(percent) + '%';
         timeVal.textContent = formatTime(data.remainingSeconds);
@@ -307,26 +319,26 @@
     }
 
     function showInstalling(status) {
-      const text = status || 'Applying the update...';
+      const text = status || T('updater_applying_update');
       shell.classList.remove('is-error');
       if (cancelBtn) cancelBtn.hidden = true;
-      statusTitle.textContent = /^restarting\b/i.test(text) ? 'Restarting Napture' : 'Installing update';
+      statusTitle.textContent = /^restarting\b/i.test(text) ? T('updater_restarting') : T('updater_installing');
       statusSubtitle.textContent = text;
       progressBar.classList.add('indeterminate');
       progressBar.style.width = '';
-      speedVal.textContent = 'Finishing up';
-      timeVal.textContent = 'Please wait...';
+      speedVal.textContent = T('updater_finishing_up');
+      timeVal.textContent = T('updater_please_wait');
     }
 
     function showError(message) {
       shell.classList.add('is-error');
       if (cancelBtn) cancelBtn.hidden = true;
-      statusTitle.textContent = 'Update failed';
-      statusSubtitle.textContent = message || 'An error occurred during the update.';
+      statusTitle.textContent = T('updater_failed');
+      statusSubtitle.textContent = message || T('updater_error');
       progressBar.classList.remove('indeterminate');
       progressBar.style.width = '100%';
-      speedVal.textContent = 'Update stopped';
-      timeVal.textContent = 'Closing shortly...';
+      speedVal.textContent = T('updater_stopped');
+      timeVal.textContent = T('updater_closing_shortly');
     }
 
     function showCancelled() {
@@ -335,12 +347,12 @@
         cancelBtn.hidden = true;
         cancelBtn.disabled = true;
       }
-      statusTitle.textContent = 'Update cancelled';
-      statusSubtitle.textContent = 'Nothing was changed. Your download will resume when you try again.';
+      statusTitle.textContent = T('updater_cancelled');
+      statusSubtitle.textContent = T('updater_cancelled_sub');
       progressBar.classList.remove('indeterminate');
       progressBar.style.width = '0%';
       speedVal.textContent = '';
-      timeVal.textContent = 'Closing...';
+      timeVal.textContent = T('updater_closing');
     }
 
     if (cancelBtn) {
@@ -350,13 +362,13 @@
         cancelBtn.addEventListener('click', () => {
           if (cancelBtn.disabled) return;
           cancelBtn.disabled = true;
-          cancelBtn.textContent = 'Cancelling...';
+          cancelBtn.textContent = T('updater_cancelling');
           window.naptureAPI.cancelUpdate().then((result) => {
             // The install already started; there is nothing safe to abort.
             if (!result || !result.cancelled) cancelBtn.hidden = true;
           }).catch(() => {
             cancelBtn.disabled = false;
-            cancelBtn.textContent = 'Cancel';
+            cancelBtn.textContent = T('cancel');
           });
         });
       }

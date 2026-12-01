@@ -10,6 +10,16 @@ const { getSetting, searchHistory, getBookmarks } = require('./db/history');
 const { buildDomainSuggestions, mergeDomainSuggestions, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const i18n = require('./i18n');
 
+function t(key, params) {
+  let lang = 'en-US';
+  try {
+    lang = getSetting('language', 'en-US') || 'en-US';
+  } catch (e) {
+    lang = 'en-US';
+  }
+  return i18n.t(key, lang, params);
+}
+
 const { getLogoDataUrl, getAppVersions, isNeProtocolSupported } = require('./shared-utils');
 const { resolveNeDomain } = require('./ne-resolver');
 const http = require('http');
@@ -438,45 +448,45 @@ async function handleNeProtocolRequest(request) {
 }
 
 function buildWebErrorPage({ url: targetUrl, code, desc }) {
-  let domain = 'Unknown Target';
+  let domain = t('error_unknown_target');
   try {
     if (targetUrl) {
       const parsed = new URL(targetUrl);
       domain = parsed.hostname || targetUrl;
     }
   } catch (e) {
-    domain = targetUrl || 'Unknown Target';
+    domain = targetUrl || t('error_unknown_target');
   }
 
-  let title = 'Could not resolve server';
-  let message = 'Napture was unable to reach or resolve the server for this address.';
+  let title = t('error_could_not_resolve_server');
+  let message = t('error_unable_to_reach');
 
   const codeStr = String(code || '');
   const descStr = String(desc || '');
 
   if (codeStr === '-105' || descStr.includes('ERR_NAME_NOT_RESOLVED')) {
-    title = 'Could not resolve server';
-    message = 'The server IP address could not be found. Check your DNS configuration or internet connection.';
+    title = t('error_could_not_resolve_server');
+    message = t('error_dns_not_found');
   } else if (codeStr === '-102' || descStr.includes('ERR_CONNECTION_REFUSED')) {
-    title = 'Connection Refused';
-    message = 'The target server actively refused the connection. The server may be offline or unreachable on this port.';
+    title = t('error_connection_refused');
+    message = t('error_connection_refused_desc');
   } else if (codeStr === '-118' || codeStr === '-7' || descStr.includes('TIMED_OUT')) {
-    title = 'Connection Timed Out';
-    message = 'The server took too long to respond. The website might be experiencing issues or high traffic.';
+    title = t('error_connection_timed_out');
+    message = t('error_connection_timed_out_desc');
   } else if (codeStr === '-106' || descStr.includes('INTERNET_DISCONNECTED')) {
-    title = 'No Internet Connection';
-    message = 'Your computer appears to be offline. Verify your network cables, Wi-Fi, or router settings.';
+    title = t('error_no_internet');
+    message = t('error_no_internet_desc');
   } else if (codeStr === '-101' || descStr.includes('CONNECTION_RESET')) {
-    title = 'Connection Reset';
-    message = 'The connection was unexpectedly terminated by the remote host or intermediate gateway.';
+    title = t('error_connection_reset');
+    message = t('error_connection_reset_desc');
   } else if (codeStr === '-109' || descStr.includes('ADDRESS_UNREACHABLE')) {
-    title = 'Address Unreachable';
-    message = 'The network address is unreachable from your current routing path.';
+    title = t('error_address_unreachable');
+    message = t('error_address_unreachable_desc');
   } else if (codeStr.startsWith('-20') || descStr.includes('CERT_') || descStr.includes('SSL_')) {
-    title = 'Security Certificate Error';
-    message = 'A secure SSL/TLS connection could not be established with this server.';
+    title = t('error_security_certificate');
+    message = t('error_security_certificate_desc');
   } else if (descStr) {
-    message = `The connection failed: ${descStr}`;
+    message = t('error_connection_failed', { reason: descStr });
   }
 
   const safeTargetUrl = (targetUrl || '').replace(/"/g, '&quot;');
@@ -595,9 +605,9 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
     <p>${message}</p>
     <div class="reason-box">${safeCode}</div>
     <div class="btn-group">
-      <button class="btn btn-primary" onclick="retry()">Retry Connection</button>
-      <button class="btn btn-warning" onclick="continueAnyway()">Continue anyway</button>
-      <a href="napture://welcome" class="btn btn-secondary">Go to Home</a>
+      <button class="btn btn-primary" onclick="retry()">${t('error_retry_connection')}</button>
+      <button class="btn btn-warning" onclick="continueAnyway()">${t('error_continue_anyway')}</button>
+      <a href="napture://welcome" class="btn btn-secondary">${t('error_go_home')}</a>
     </div>
   </div>
   <script>
@@ -631,7 +641,7 @@ function buildNeErrorPage(domain, reason) {
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' ne: file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: ne: file:; connect-src 'self' http: https: ws: wss:;">
-  <title>ne://${domain} — Site Unreachable</title>
+  <title>ne://${domain} — ${t('error_site_unreachable')}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -720,12 +730,12 @@ function buildNeErrorPage(domain, reason) {
       <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
     </div>
     <div class="domain-badge">ne://${domain}</div>
-    <h1>Site Unreachable</h1>
-    <p>Napture was unable to resolve this domain across the authoritative Neweb (ne://) DNS cluster.</p>
+    <h1>${t('error_site_unreachable')}</h1>
+    <p>${t('error_ne_unreachable_desc')}</p>
     <div class="reason-box">${reason}</div>
     <div class="btn-group">
-      <button class="btn btn-primary" onclick="window.location.reload()">Retry Connection</button>
-      <a href="napture://welcome" class="btn btn-secondary">Go to Home</a>
+      <button class="btn btn-primary" onclick="window.location.reload()">${t('error_retry_connection')}</button>
+      <a href="napture://welcome" class="btn btn-secondary">${t('error_go_home')}</a>
     </div>
   </div>
 </body>
@@ -787,7 +797,7 @@ function buildWelcomePage() {
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
     '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' ne: file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: blob: http: https: ne: file:; connect-src \'self\' http: https: ws: wss:;">',
-    '<title>New Tab</title>',
+    '<title>' + t('new_tab') + '</title>',
     '<style>',
     '@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }',
     '@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }',
@@ -906,7 +916,7 @@ function buildWelcomePage() {
     '        <circle cx="11" cy="11" r="8"></circle>',
     '        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>',
     '      </svg>',
-    '      <input type="text" name="q" id="si" placeholder="Search or type a URL..." autofocus autocomplete="off" spellcheck="false">',
+    '      <input type="text" name="q" id="si" placeholder="' + t('welcome_search_placeholder') + '" autofocus autocomplete="off" spellcheck="false">',
     '    </form>',
     '    <div id="suggestions" class="suggestions-box hidden"></div>',
     '  </div>',
@@ -1108,7 +1118,7 @@ function buildAboutPage() {
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
     '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' ne: file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com; font-src \'self\' https://fonts.gstatic.com data:; img-src \'self\' data: blob: http: https: ne: file:; connect-src \'self\' http: https: ws: wss:;">',
-    '<title>About Napture</title>',
+    '<title>' + t('about_napture') + '</title>',
     '<link rel="preconnect" href="https://fonts.googleapis.com">',
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
     '<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">',
@@ -1229,12 +1239,12 @@ function buildAboutPage() {
     '</head>',
     '<body>',
     '<div class="about-card">',
-    '  <img src="' + logoImgSrc + '" alt="Napture Logo" class="app-logo">',
+    '  <img src="' + logoImgSrc + '" alt="' + t('napture_logo') + '" class="app-logo">',
     '  <h1 class="app-name">Napture</h1>',
     '  <p class="app-subtitle"></p>',
     '  <div class="version-list">',
     '    <div class="version-item">',
-    '      <span class="version-label">Napture Version</span>',
+    '      <span class="version-label">' + t('about_napture_version') + '</span>',
     '      <span class="version-value">v' + naptureVersion.replace(/^v/, '') + '</span>',
     '    </div>',
     '    <div class="version-item">',
@@ -1242,7 +1252,7 @@ function buildAboutPage() {
     '      <span class="version-value">' + newebChromiumVersion + '</span>',
     '    </div>',
     '  </div>',
-    '  <button class="btn-tech-details" onclick="window.location.href=\'napture://settings#about\'">Technical Details</button>',
+    '  <button class="btn-tech-details" onclick="window.location.href=\'napture://settings#about\'">' + t('about_technical_details') + '</button>',
     '  <p class="footer-text">&copy; Nebuff, Asumi Hoshino</p>',
     '</div>',
     '</body>',
@@ -1257,7 +1267,7 @@ function buildKeyboardPage() {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<title>Keyboard Shortcuts</title>',
+    '<title>' + t('keyboard_shortcuts_page_title') + '</title>',
     '<link rel="preconnect" href="https://fonts.googleapis.com">',
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
     '<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">',
@@ -1361,24 +1371,24 @@ function buildKeyboardPage() {
     '<body>',
     '<div class="shortcuts-card">',
     '  <div class="title-section">',
-    '    <h1 class="shortcuts-title">Keyboard Shortcuts</h1>',
-    '    <p class="shortcuts-subtitle">Napture navigation & control hotkeys</p>',
+    '    <h1 class="shortcuts-title">' + t('shortcuts') + '</h1>',
+    '    <p class="shortcuts-subtitle">' + t('shortcuts_subtitle') + '</p>',
     '  </div>',
     '  <div>',
-    '    <div class="section-header">Navigation</div>',
+    '    <div class="section-header">' + t('shortcuts_category_navigation') + '</div>',
     '    <div class="shortcut-list">',
-    '      <div class="shortcut-item"><span class="shortcut-label">Focus Address Bar</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>L</kbd></div></div>',
-    '      <div class="shortcut-item"><span class="shortcut-label">Reload Page</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>R</kbd></div></div>',
-    '      <div class="shortcut-item"><span class="shortcut-label">Go Back / Forward</span><div class="shortcut-keys"><kbd>Alt</kbd><span>+</span><kbd>←</kbd><span>/</span><kbd>→</kbd></div></div>',
+    '      <div class="shortcut-item"><span class="shortcut-label">' + t('shortcuts_focus_address_bar') + '</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>L</kbd></div></div>',
+    '      <div class="shortcut-item"><span class="shortcut-label">' + t('reload_page') + '</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>R</kbd></div></div>',
+    '      <div class="shortcut-item"><span class="shortcut-label">' + t('shortcuts_go_back_forward') + '</span><div class="shortcut-keys"><kbd>Alt</kbd><span>+</span><kbd>←</kbd><span>/</span><kbd>→</kbd></div></div>',
     '    </div>',
     '  </div>',
     '  <div>',
-    '    <div class="section-header">Tab Management</div>',
+    '    <div class="section-header">' + t('shortcuts_category_tabs') + '</div>',
     '    <div class="shortcut-list">',
-    '      <div class="shortcut-item"><span class="shortcut-label">New Tab</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>T</kbd></div></div>',
-    '      <div class="shortcut-item"><span class="shortcut-label">Close Active Tab</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>W</kbd></div></div>',
-    '      <div class="shortcut-item"><span class="shortcut-label">Reopen Closed Tab</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>T</kbd></div></div>',
-    '      <div class="shortcut-item"><span class="shortcut-label">Next / Previous Tab</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Tab</kbd></div></div>',
+    '      <div class="shortcut-item"><span class="shortcut-label">' + t('new_tab') + '</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>T</kbd></div></div>',
+    '      <div class="shortcut-item"><span class="shortcut-label">' + t('shortcuts_close_active_tab') + '</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>W</kbd></div></div>',
+    '      <div class="shortcut-item"><span class="shortcut-label">' + t('shortcuts_reopen_closed_tab') + '</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>T</kbd></div></div>',
+    '      <div class="shortcut-item"><span class="shortcut-label">' + t('shortcuts_next_previous_tab') + '</span><div class="shortcut-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Tab</kbd></div></div>',
     '    </div>',
     '  </div>',
     '</div>',
@@ -1394,7 +1404,7 @@ function buildForceUpdatePage() {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<title>Napture Force Update</title>',
+    '<title>' + t('force_update_title') + '</title>',
     '<style>',
     'body {',
     '  font-family: sans-serif;',
@@ -1410,31 +1420,31 @@ function buildForceUpdatePage() {
     '</style>',
     '</head>',
     '<body>',
-    '  <div id="status">Checking for updates...</div>',
+    '  <div id="status">' + t('force_update_checking') + '</div>',
     '  <script>',
     '    (function() {',
     '      const statusEl = document.getElementById("status");',
     '',
     '      async function runForceUpdate() {',
     '        if (!window.naptureAPI || !window.naptureAPI.checkForUpdates) {',
-    '          if (statusEl) statusEl.textContent = "Updater API not available.";',
+    '          if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_api_unavailable')) + ';',
     '          return;',
     '        }',
     '',
     '        try {',
     '          const res = await window.naptureAPI.checkForUpdates();',
     '          if (res && res.updateAvailable) {',
-    '            if (statusEl) statusEl.textContent = "Update found (v" + (res.version || "new") + "). Installing update...";',
+    '            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_found_prefix')) + ' + (res.version || ' + JSON.stringify(t('force_update_new_version')) + ') + ' + JSON.stringify(t('force_update_installing')) + ';',
     '            if (window.naptureAPI.installUpdate) {',
     '              await window.naptureAPI.installUpdate();',
     '            }',
     '          } else if (res && res.error) {',
-    '            if (statusEl) statusEl.textContent = "Unable to check for updates: " + res.error;',
+    '            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_check_failed')) + ' + res.error;',
     '          } else {',
-    '            if (statusEl) statusEl.textContent = "Napture is up to date";',
+    '            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_up_to_date')) + ';',
     '          }',
     '        } catch (err) {',
-    '          if (statusEl) statusEl.textContent = "Update error: " + (err && err.message ? err.message : "Unknown error");',
+    '          if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_error')) + ' + (err && err.message ? err.message : ' + JSON.stringify(t('force_update_unknown_error')) + ');',
     '        }',
     '      }',
     '',

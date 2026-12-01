@@ -125,30 +125,40 @@
   </style>
 </head>
 <body>
-  <canvas id="page-color-canvas" aria-label="Page screenshot. Click to sample a color."></canvas>
+  <canvas id="page-color-canvas" aria-label="Page screenshot. Click to sample a color." data-i18n-aria-label="color_picker_canvas_label"></canvas>
 
   <div class="bar" id="picker-head">
-    <span class="title">Pick a color off this page</span>
+    <span class="title" data-i18n="color_picker_title">Pick a color off this page</span>
     <span class="url" id="picker-url"></span>
-    <span class="esc">Esc to cancel</span>
+    <span class="esc" data-i18n="color_picker_esc">Esc to cancel</span>
   </div>
 
   <div class="bar" id="picker-foot">
-    <span class="hint" id="picker-hint">Click anywhere on the page to sample its color.</span>
+    <span class="hint" id="picker-hint" data-i18n="color_picker_hint">Click anywhere on the page to sample its color.</span>
     <div class="sample">
       <span id="sample-swatch"></span>
       <span id="sample-value">-</span>
     </div>
     <label class="subdomains">
       <input type="checkbox" id="include-subdomains">
-      <span>Include subdomains</span>
+      <span data-i18n="color_picker_include_subdomains">Include subdomains</span>
     </label>
-    <button type="button" id="btn-cancel">Cancel</button>
-    <button type="button" id="btn-apply" class="primary" disabled>Use color</button>
+    <button type="button" id="btn-cancel" data-i18n="cancel">Cancel</button>
+    <button type="button" id="btn-apply" class="primary" disabled data-i18n="use_color">Use color</button>
   </div>
 
+  <script src="../i18n.js"></script>
   <script>
     (function () {
+      const pickerLang = new URLSearchParams(window.location.search).get('lang');
+      if (window.NaptureI18n && pickerLang) window.NaptureI18n.setActiveLanguage(pickerLang);
+      const T = (key) => (window.NaptureI18n ? window.NaptureI18n.tr(key) : key);
+      document.querySelectorAll('[data-i18n]').forEach((el) => {
+        el.textContent = T(el.getAttribute('data-i18n'));
+      });
+      document.querySelectorAll('[data-i18n-aria-label]').forEach((el) => {
+        el.setAttribute('aria-label', T(el.getAttribute('data-i18n-aria-label')));
+      });
       const canvas = document.getElementById('page-color-canvas');
       const context = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
       const urlEl = document.getElementById('picker-url');
@@ -167,7 +177,7 @@
         if (valueEl) valueEl.textContent = '-';
         if (swatchEl) swatchEl.style.background = 'transparent';
         if (applyBtn) applyBtn.disabled = true;
-        if (hintEl) hintEl.textContent = 'Click anywhere on the page to sample its color.';
+        if (hintEl) hintEl.textContent = T('color_picker_hint');
       }
 
       function cancel() {
@@ -192,7 +202,7 @@
           document.body.style.opacity = '1';
         };
         image.onerror = function () {
-          if (hintEl) hintEl.textContent = 'The page image could not be loaded. Press Esc and try again.';
+          if (hintEl) hintEl.textContent = T('color_picker_image_error');
         };
         image.src = shot.dataUrl;
       };
@@ -218,7 +228,7 @@
         if (valueEl) valueEl.textContent = hex;
         if (swatchEl) swatchEl.style.background = hex;
         if (applyBtn) applyBtn.disabled = false;
-        if (hintEl) hintEl.textContent = 'Click again to adjust the sample, or use this color.';
+        if (hintEl) hintEl.textContent = T('color_picker_adjust');
       }
 
       if (canvas) canvas.addEventListener('click', sample);

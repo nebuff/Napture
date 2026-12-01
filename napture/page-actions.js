@@ -37,6 +37,24 @@
     }
   }
 
+  // Menu labels are built lazily, so they read the language the renderer set on
+  // the shared i18n module instead of baking English in at load time.
+  let i18n = null;
+  if (typeof module !== 'undefined' && typeof require === 'function') {
+    try {
+      i18n = require('./i18n');
+    } catch (e) {
+      i18n = null;
+    }
+  }
+
+  function translate(key, params) {
+    const api = i18n || (typeof window !== 'undefined' ? window.NaptureI18n : null);
+    if (!api) return key;
+    if (typeof api.tr === 'function') return api.tr(key, params);
+    return api.t(key, 'en-US', params);
+  }
+
   function getMediaDownloadOptions() {
     if (mediaDownloadOptions) return mediaDownloadOptions;
     if (typeof window !== 'undefined' && window.NaptureMediaDownloadOptions) {
@@ -71,10 +89,10 @@
       .map((container) => {
         const id = normalizeContainerId(container.id);
         return {
-          label: container.name || (id === DEFAULT_CONTAINER_ID ? 'No Container' : id),
+          label: container.name || (id === DEFAULT_CONTAINER_ID ? translate('no_container') : id),
           action: 'page-actions-move-container',
           payload: { containerId: id },
-          accelerator: id === current ? 'Current' : '',
+          accelerator: id === current ? translate('current') : '',
           icon: id === DEFAULT_CONTAINER_ID
             ? '<span class="container-swatch is-none"></span>'
             : `<span class="container-swatch" style="background:${String(container.color || 'transparent').replace(/"/g, '&quot;')}"></span>`
@@ -82,7 +100,7 @@
       });
 
     if (choices.length === 0) {
-      choices.push({ label: 'No Container', action: 'page-actions-move-container', payload: { containerId: DEFAULT_CONTAINER_ID } });
+      choices.push({ label: translate('no_container'), action: 'page-actions-move-container', payload: { containerId: DEFAULT_CONTAINER_ID } });
     }
     return choices;
   }
@@ -105,12 +123,12 @@
     const savedRule = ctx.savedRule && typeof ctx.savedRule === 'object' && ctx.savedRule.color
       ? ctx.savedRule
       : null;
-    const domainLabel = host || 'this page';
-    const pickLabel = `Pick a color for ${domainLabel}…`;
+    const domainLabel = host || translate('this_page');
+    const pickLabel = translate('pick_color_for', { domain: domainLabel });
 
     const dynamicItems = [
       {
-        label: dynamicEnabled ? 'Turn off Dynamic Background' : 'Turn on Dynamic Background',
+        label: dynamicEnabled ? translate('turn_off_dynamic_background') : translate('turn_on_dynamic_background'),
         action: 'page-actions-toggle-dynamic',
         icon: ICONS.sparkles
       },
@@ -119,7 +137,7 @@
     ];
     if (savedRule) {
       dynamicItems.push({
-        label: 'Use automatic color',
+        label: translate('use_automatic_color'),
         action: 'page-actions-clear-color',
         payload: { ruleId: savedRule.id || '' }
       });
@@ -127,14 +145,14 @@
 
     const items = [
       {
-        label: 'Dynamic Background',
+        label: translate('dynamic_background'),
         icon: ICONS.sparkles,
-        accelerator: dynamicEnabled ? 'On' : 'Off',
+        accelerator: dynamicEnabled ? translate('on') : translate('off'),
         submenu: dynamicItems
       },
       { type: 'separator' },
       {
-        label: 'Inspect Element',
+        label: translate('inspect_element'),
         action: 'page-actions-inspect',
         accelerator: 'Ctrl+Shift+I',
         icon: ICONS.inspect
@@ -143,21 +161,21 @@
 
     const containers = buildContainerSubmenu(ctx.containers, ctx.currentContainerId);
     items.push({
-      label: 'Move to Container',
+      label: translate('move_to_container'),
       icon: ICONS.container,
       submenu: containers.concat([
         { type: 'separator' },
-        { label: 'Manage Containers…', action: 'page-actions-manage-containers' }
+        { label: translate('manage_containers'), action: 'page-actions-manage-containers' }
       ])
     });
 
     items.push({ type: 'separator' });
-    items.push({ label: 'Mute / Unmute Tab', action: 'page-actions-mute' });
-    items.push({ label: 'Copy Page Address', action: 'page-actions-copy-url' });
-    items.push({ label: 'Reload Page', action: 'page-actions-reload' });
-    items.push({ label: 'Zoom In', action: 'page-actions-zoom-in' });
-    items.push({ label: 'Zoom Out', action: 'page-actions-zoom-out' });
-    items.push({ label: 'Reset Zoom', action: 'page-actions-zoom-reset' });
+    items.push({ label: translate('mute_unmute_tab'), action: 'page-actions-mute' });
+    items.push({ label: translate('copy_page_address'), action: 'page-actions-copy-url' });
+    items.push({ label: translate('reload_page'), action: 'page-actions-reload' });
+    items.push({ label: translate('zoom_in'), action: 'page-actions-zoom-in' });
+    items.push({ label: translate('zoom_out'), action: 'page-actions-zoom-out' });
+    items.push({ label: translate('reset_zoom'), action: 'page-actions-zoom-reset' });
     items.push({ type: 'separator' });
 
     // Only YouTube video pages get the downloader submenu; it lists every
@@ -169,8 +187,8 @@
       items.push({ type: 'separator' });
     }
 
-    items.push({ label: 'View Page Source', action: 'page-actions-view-source' });
-    items.push({ label: 'Save Page As…', action: 'page-actions-save-as' });
+    items.push({ label: translate('view_page_source_title'), action: 'page-actions-view-source' });
+    items.push({ label: translate('save_page_as'), action: 'page-actions-save-as' });
 
     return items;
   }

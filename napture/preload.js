@@ -3,7 +3,36 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Localization for the chrome UI. The i18n module has no dependencies, so the
+// preload can load it directly and hand the renderer synchronous translations.
+let i18n = null;
+try {
+  i18n = require('./i18n');
+} catch (e) {
+  i18n = null;
+}
+
+let currentLanguage = 'en-US';
+try {
+  currentLanguage = ipcRenderer.sendSync('get-language') || 'en-US';
+} catch (e) {
+  currentLanguage = 'en-US';
+}
+
 contextBridge.exposeInMainWorld('naptureAPI', {
+  getLanguage: () => currentLanguage,
+  translate: (key, params, lang) => (i18n
+    ? i18n.t(key, lang || currentLanguage, params)
+    : key),
+  getLocale: (lang) => (i18n ? i18n.getLocale(lang || currentLanguage) : {}),
+  onLanguageChanged: (callback) => {
+    const subscription = (event, data) => {
+      if (data && data.lang) currentLanguage = data.lang;
+      callback(data || {});
+    };
+    ipcRenderer.on('language-changed', subscription);
+    return () => ipcRenderer.removeListener('language-changed', subscription);
+  },
   // Renderer to Main Process calls
   createTab: (tabId, url, options) => ipcRenderer.send('create-tab', {
     tabId,
