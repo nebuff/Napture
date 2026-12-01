@@ -1,8 +1,7 @@
 name: Tests
 
 # The full Jest suite on every commit and every pull request. Packaging lives in
-# build.yml (push to main + manual) and release.yml (manual), so a PR only has to
-# prove the code works before it lands.
+# release.yml (manual), so a PR only has to prove the code works before it lands.
 on:
   push:
   pull_request:
