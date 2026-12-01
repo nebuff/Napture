@@ -65,6 +65,16 @@ describe('Video Multimedia Activity Widget', () => {
       expect(css).toMatch(/\.media-card\.has-video\s+\.media-source-icon\s*\{[^}]*display:\s*none/);
       expect(css).toMatch(/\.media-card\.has-video\s+\.media-controls\s*\{[^}]*justify-content:\s*center/);
     });
+
+    it('should hide the previous-track button before the volume control is clipped (issue #61)', () => {
+      // The compact row (source icon + four controls) needs 176px of container
+      // width; below that it overflows the card and pushes volume past its edge.
+      const narrowBlock = css.match(/@container sidebar-activity-cards \(max-width: 175px\)\s*\{([\s\S]*?)\n\}/);
+      expect(narrowBlock).not.toBeNull();
+      expect(narrowBlock[1]).toMatch(/\.media-card:not\(\.has-video\)[^{]*#media-btn-prev\s*\{[^}]*display:\s*none/);
+      // Video mode has no source icon and a tighter gap, so it keeps the button.
+      expect(narrowBlock[1]).not.toMatch(/\.has-video\s+#media-btn-prev/);
+    });
   });
 
   describe('Video Multimedia State & Interaction Logic', () => {
