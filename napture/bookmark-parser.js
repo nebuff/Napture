@@ -2,16 +2,30 @@
  * Netscape Bookmark HTML and JSON Parser for Napture
  */
 
+const NAMED_HTML_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"'
+};
+
+/**
+ * Decodes HTML entities in a single pass, so decoded characters are never
+ * re-scanned ("&amp;lt;" must become "&lt;", not "<").
+ */
 function decodeHTMLEntities(text) {
   if (!text) return '';
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/g, "'")
-    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(parseInt(code, 10)));
+  return String(text).replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(amp|lt|gt|quot));/g, (entity, dec, hex, name) => {
+    if (dec !== undefined) {
+      const code = parseInt(dec, 10);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+    }
+    if (hex !== undefined) {
+      const code = parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+    }
+    return NAMED_HTML_ENTITIES[name];
+  });
 }
 
 function generateId() {
