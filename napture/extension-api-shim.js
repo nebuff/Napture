@@ -129,35 +129,10 @@ function installExtensionApiShim() {
     onClosed: event()
   });
 
-  // chrome.privacy is a tree of setting objects, e.g.
-  // privacy.network.networkPredictionEnabled.get(...). Return the same inert
-  // setting for any property so extensions can walk the tree safely.
-  const privacySetting = () => {
-    const setting = {
-      get(details, callback) {
-        return callbackThen(callback, { value: false, levelOfControl: 'not_controllable' });
-      },
-      set(details, callback) {
-        return callbackThen(callback, undefined);
-      },
-      clear(details, callback) {
-        return callbackThen(callback, undefined);
-      },
-      onChange: event()
-    };
-    if (typeof Proxy !== 'function') return setting;
-    return new Proxy(setting, {
-      get(target, name) {
-        return name in target ? target[name] : setting;
-      }
-    });
-  };
-
-  provide('privacy', {
-    network: privacySetting(),
-    services: privacySetting(),
-    websites: privacySetting()
-  });
+  // chrome.privacy is installed by installNapturePrivacyShim below. It keeps
+  // the settings in the extension's storage and reports them as controlled by
+  // the extension once written, which is how extensions detect that they own
+  // the browser's built-in autofill settings.
 
   provide('sidePanel', {
     setPanelBehavior(options, callback) {
@@ -489,6 +464,153 @@ function installNapturePermissionsShim() {
       }, callback);
     });
   };
+
+  return true;
+}
+
+// chrome.privacy is missing in Electron ("Permission 'privacy' is unknown"),
+// yet extensions use it to take over the browser's own autofill behaviour.
+// Bitwarden's "make Bitwarden your default password manager" callout writes
+// privacy.services.*.set(...) and reads the values back to tell whether it owns
+// the setting, so without the API its Continue button rejected and nothing
+// happened. Settings live in the extension's own storage, which the popup, the
+// settings page and the worker all read, and report
+// controlled_by_this_extension once set, which is what extensions check for.
+function installNapturePrivacyShim() {
+  const api = typeof chrome !== 'undefined' ? chrome : null;
+  if (!api || !api.storage || !api.storage.local || typeof api.storage.local.get !== 'function') {
+    return false;
+  }
+
+  let privacy = null;
+  try { privacy = api.privacy || (api.privacy = {}); } catch (e) { return false; }
+  if (!privacy) return false;
+  if (privacy.__naptureShim) return true;
+  try { privacy.__naptureShim = true; } catch (e) { return false; }
+
+  const KEY = '__napture_privacy_settings_v1';
+  const local = () => (api.storage && api.storage.local && typeof api.storage.local.get === 'function')
+    ? api.storage.local
+    : null;
+  const values = {};
+
+  const readValues = () => new Promise((resolve) => {
+    const store = local();
+    if (!store) {
+      resolve(values);
+      return;
+    }
+    let settled = false;
+    const done = (data) => {
+      if (settled) return;
+      settled = true;
+      const stored = data && data[KEY];
+      if (stored && typeof stored === 'object') {
+        for (const name of Object.keys(stored)) values[name] = Boolean(stored[name]);
+      }
+      resolve(values);
+    };
+    try {
+      const pending = store.get(KEY, done);
+      if (pending && typeof pending.then === 'function') pending.then(done, () => done(null));
+      if (typeof setTimeout === 'function') setTimeout(() => done(null), 200);
+    } catch (e) {
+      done(null);
+    }
+  });
+
+  const writeValues = () => {
+    const store = local();
+    if (!store || typeof store.set !== 'function') return Promise.resolve();
+    try {
+      const pending = store.set({ [KEY]: Object.assign({}, values) });
+      if (pending && typeof pending.then === 'function') {
+        return pending.then(() => undefined, () => undefined);
+      }
+    } catch (e) {}
+    return Promise.resolve();
+  };
+
+  // Extensions walk the tree (privacy.network.networkPredictionEnabled.get) and
+  // only the leaves answer, so every node is a setting that also grows children
+  // on demand.
+  const nodes = {};
+  const nodeFor = (path) => {
+    if (nodes[path]) return nodes[path];
+    const listeners = [];
+    const notify = (value, levelOfControl) => {
+      listeners.slice().forEach((fn) => {
+        try { fn({ value, levelOfControl }); } catch (e) {}
+      });
+    };
+    const setting = {
+      get(details, callback) {
+        const done = typeof details === 'function' ? details : callback;
+        return readValues().then(() => {
+          const owned = Object.prototype.hasOwnProperty.call(values, path);
+          const result = {
+            value: owned ? values[path] : true,
+            levelOfControl: owned ? 'controlled_by_this_extension' : 'controllable_by_this_extension'
+          };
+          if (typeof done === 'function') {
+            try { done(result); } catch (e) {}
+          }
+          return result;
+        });
+      },
+      set(details, callback) {
+        const next = details && typeof details === 'object' && 'value' in details
+          ? Boolean(details.value)
+          : true;
+        values[path] = next;
+        return writeValues().then(() => {
+          notify(next, 'controlled_by_this_extension');
+          if (typeof callback === 'function') {
+            try { callback(); } catch (e) {}
+          }
+          return undefined;
+        });
+      },
+      clear(details, callback) {
+        const done = typeof details === 'function' ? details : callback;
+        delete values[path];
+        return writeValues().then(() => {
+          notify(true, 'controllable_by_this_extension');
+          if (typeof done === 'function') {
+            try { done(); } catch (e) {}
+          }
+          return undefined;
+        });
+      },
+      onChange: {
+        addListener(fn) {
+          if (typeof fn === 'function' && listeners.indexOf(fn) === -1) listeners.push(fn);
+        },
+        removeListener(fn) {
+          const index = listeners.indexOf(fn);
+          if (index !== -1) listeners.splice(index, 1);
+        },
+        hasListener(fn) {
+          return listeners.indexOf(fn) !== -1;
+        }
+      }
+    };
+    const node = typeof Proxy === 'function' ? new Proxy(setting, {
+      get(target, name) {
+        if (typeof name !== 'string' || name === 'then') return target[name];
+        if (Object.prototype.hasOwnProperty.call(target, name)) return target[name];
+        return nodeFor(path + '.' + name);
+      }
+    }) : setting;
+    nodes[path] = node;
+    return node;
+  };
+
+  ['network', 'services', 'websites'].forEach((name) => {
+    const node = nodeFor(name);
+    try { privacy[name] = node; } catch (e) {}
+  });
+  if (!privacy.services) return false;
 
   return true;
 }
@@ -856,13 +978,14 @@ function installNaptureTabsShim() {
 // The whole shim sits inside one IIFE: a previously shimmed worker copy may
 // still carry an older shim block above this one, and top-level function
 // declarations would otherwise collide (the later one wins).
-const SHIM_SOURCE = `${SHIM_MARKER}\n(function () {\n${installExtensionApiShim.toString()}\n${installNapturePermissionsShim.toString()}\n${installNaptureTabsShim.toString()}\n${installNaptureWindowsShim.toString()}\n${installNaptureContextMenusShim.toString()}\ntry { installExtensionApiShim(); } catch (e) {}\nvar permissionAttempts = 0;\n(function runPermissions() {\n  var ready = false;\n  try { ready = installNapturePermissionsShim(); } catch (e) {}\n  if (!ready && ++permissionAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPermissions, 100);\n})();\nvar tabAttempts = 0;\n(function runTabs() {\n  var ready = false;\n  try { ready = installNaptureTabsShim(); } catch (e) {}\n  if (!ready && ++tabAttempts < 100 && typeof setTimeout === 'function') setTimeout(runTabs, 150);\n})();\nvar windowAttempts = 0;\n(function runWindows() {\n  var ready = false;\n  try { ready = installNaptureWindowsShim(); } catch (e) {}\n  if (!ready && ++windowAttempts < 100 && typeof setTimeout === 'function') setTimeout(runWindows, 150);\n})();\nvar menuAttempts = 0;\n(function runMenus() {\n  var ready = false;\n  try { ready = installNaptureContextMenusShim(); } catch (e) {}\n  if (!ready && ++menuAttempts < 100 && typeof setTimeout === 'function') setTimeout(runMenus, 150);\n})();\n})();\n`;
+const SHIM_SOURCE = `${SHIM_MARKER}\n(function () {\n${installExtensionApiShim.toString()}\n${installNapturePermissionsShim.toString()}\n${installNapturePrivacyShim.toString()}\n${installNaptureTabsShim.toString()}\n${installNaptureWindowsShim.toString()}\n${installNaptureContextMenusShim.toString()}\ntry { installExtensionApiShim(); } catch (e) {}\nvar permissionAttempts = 0;\n(function runPermissions() {\n  var ready = false;\n  try { ready = installNapturePermissionsShim(); } catch (e) {}\n  if (!ready && ++permissionAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPermissions, 100);\n})();\nvar privacyAttempts = 0;\n(function runPrivacy() {\n  var ready = false;\n  try { ready = installNapturePrivacyShim(); } catch (e) {}\n  if (!ready && ++privacyAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPrivacy, 100);\n})();\nvar tabAttempts = 0;\n(function runTabs() {\n  var ready = false;\n  try { ready = installNaptureTabsShim(); } catch (e) {}\n  if (!ready && ++tabAttempts < 100 && typeof setTimeout === 'function') setTimeout(runTabs, 150);\n})();\nvar windowAttempts = 0;\n(function runWindows() {\n  var ready = false;\n  try { ready = installNaptureWindowsShim(); } catch (e) {}\n  if (!ready && ++windowAttempts < 100 && typeof setTimeout === 'function') setTimeout(runWindows, 150);\n})();\nvar menuAttempts = 0;\n(function runMenus() {\n  var ready = false;\n  try { ready = installNaptureContextMenusShim(); } catch (e) {}\n  if (!ready && ++menuAttempts < 100 && typeof setTimeout === 'function') setTimeout(runMenus, 150);\n})();\n})();\n`;
 
 module.exports = {
   SHIM_MARKER,
   SHIM_SOURCE,
   installExtensionApiShim,
   installNapturePermissionsShim,
+  installNapturePrivacyShim,
   installNaptureTabsShim,
   installNaptureWindowsShim,
   installNaptureContextMenusShim

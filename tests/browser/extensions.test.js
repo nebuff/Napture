@@ -255,7 +255,18 @@ describe('Chrome Extension Host', () => {
 
   describe('extension API shim', () => {
     function loadShim(chrome) {
-      vm.runInNewContext(SHIM_SOURCE, { chrome, Promise, Proxy });
+      const store = {};
+      chrome.storage = chrome.storage || {
+        local: {
+          get: (key, callback) => {
+            callback({ [key]: store[key] });
+          },
+          set: (value) => {
+            Object.assign(store, value);
+          }
+        }
+      };
+      vm.runInNewContext(SHIM_SOURCE, { chrome, Promise, Proxy, setTimeout });
       return chrome;
     }
 
@@ -267,7 +278,7 @@ describe('Chrome Extension Host', () => {
       await expect(chrome.sidePanel.open({ windowId: 1 })).resolves.toBeUndefined();
       await expect(chrome.notifications.create({ title: 'Copied' })).resolves.toEqual(expect.any(String));
       await expect(chrome.privacy.network.networkPredictionEnabled.get({}))
-        .resolves.toMatchObject({ value: false });
+        .resolves.toMatchObject({ value: true, levelOfControl: 'controllable_by_this_extension' });
     });
 
     it('keeps APIs Electron did implement', () => {

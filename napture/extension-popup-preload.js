@@ -630,14 +630,163 @@ function installNapturePermissionsShim() {
   return true;
 }
 
+// chrome.privacy is missing in Electron ("Permission 'privacy' is unknown"),
+// yet extensions use it to take over the browser's own autofill behaviour.
+// Bitwarden's "make Bitwarden your default password manager" callout writes
+// privacy.services.*.set(...) and reads the values back to tell whether it owns
+// the setting, so without the API its Continue button rejected and nothing
+// happened. Settings live in the extension's own storage, which the popup, the
+// settings page and the worker all read, and report
+// controlled_by_this_extension once set, which is what extensions check for.
+function installNapturePrivacyShim() {
+  const api = typeof chrome !== 'undefined' ? chrome : null;
+  if (!api || !api.storage || !api.storage.local || typeof api.storage.local.get !== 'function') {
+    return false;
+  }
+
+  let privacy = null;
+  try { privacy = api.privacy || (api.privacy = {}); } catch (e) { return false; }
+  if (!privacy) return false;
+  if (privacy.__naptureShim) return true;
+  try { privacy.__naptureShim = true; } catch (e) { return false; }
+
+  const KEY = '__napture_privacy_settings_v1';
+  const local = () => (api.storage && api.storage.local && typeof api.storage.local.get === 'function')
+    ? api.storage.local
+    : null;
+  const values = {};
+
+  const readValues = () => new Promise((resolve) => {
+    const store = local();
+    if (!store) {
+      resolve(values);
+      return;
+    }
+    let settled = false;
+    const done = (data) => {
+      if (settled) return;
+      settled = true;
+      const stored = data && data[KEY];
+      if (stored && typeof stored === 'object') {
+        for (const name of Object.keys(stored)) values[name] = Boolean(stored[name]);
+      }
+      resolve(values);
+    };
+    try {
+      const pending = store.get(KEY, done);
+      if (pending && typeof pending.then === 'function') pending.then(done, () => done(null));
+      if (typeof setTimeout === 'function') setTimeout(() => done(null), 200);
+    } catch (e) {
+      done(null);
+    }
+  });
+
+  const writeValues = () => {
+    const store = local();
+    if (!store || typeof store.set !== 'function') return Promise.resolve();
+    try {
+      const pending = store.set({ [KEY]: Object.assign({}, values) });
+      if (pending && typeof pending.then === 'function') {
+        return pending.then(() => undefined, () => undefined);
+      }
+    } catch (e) {}
+    return Promise.resolve();
+  };
+
+  // Extensions walk the tree (privacy.network.networkPredictionEnabled.get) and
+  // only the leaves answer, so every node is a setting that also grows children
+  // on demand.
+  const nodes = {};
+  const nodeFor = (path) => {
+    if (nodes[path]) return nodes[path];
+    const listeners = [];
+    const notify = (value, levelOfControl) => {
+      listeners.slice().forEach((fn) => {
+        try { fn({ value, levelOfControl }); } catch (e) {}
+      });
+    };
+    const setting = {
+      get(details, callback) {
+        const done = typeof details === 'function' ? details : callback;
+        return readValues().then(() => {
+          const owned = Object.prototype.hasOwnProperty.call(values, path);
+          const result = {
+            value: owned ? values[path] : true,
+            levelOfControl: owned ? 'controlled_by_this_extension' : 'controllable_by_this_extension'
+          };
+          if (typeof done === 'function') {
+            try { done(result); } catch (e) {}
+          }
+          return result;
+        });
+      },
+      set(details, callback) {
+        const next = details && typeof details === 'object' && 'value' in details
+          ? Boolean(details.value)
+          : true;
+        values[path] = next;
+        return writeValues().then(() => {
+          notify(next, 'controlled_by_this_extension');
+          if (typeof callback === 'function') {
+            try { callback(); } catch (e) {}
+          }
+          return undefined;
+        });
+      },
+      clear(details, callback) {
+        const done = typeof details === 'function' ? details : callback;
+        delete values[path];
+        return writeValues().then(() => {
+          notify(true, 'controllable_by_this_extension');
+          if (typeof done === 'function') {
+            try { done(); } catch (e) {}
+          }
+          return undefined;
+        });
+      },
+      onChange: {
+        addListener(fn) {
+          if (typeof fn === 'function' && listeners.indexOf(fn) === -1) listeners.push(fn);
+        },
+        removeListener(fn) {
+          const index = listeners.indexOf(fn);
+          if (index !== -1) listeners.splice(index, 1);
+        },
+        hasListener(fn) {
+          return listeners.indexOf(fn) !== -1;
+        }
+      }
+    };
+    const node = typeof Proxy === 'function' ? new Proxy(setting, {
+      get(target, name) {
+        if (typeof name !== 'string' || name === 'then') return target[name];
+        if (Object.prototype.hasOwnProperty.call(target, name)) return target[name];
+        return nodeFor(path + '.' + name);
+      }
+    }) : setting;
+    nodes[path] = node;
+    return node;
+  };
+
+  ['network', 'services', 'websites'].forEach((name) => {
+    const node = nodeFor(name);
+    try { privacy[name] = node; } catch (e) {}
+  });
+  if (!privacy.services) return false;
+
+  return true;
+}
+
 try {
   if (contextBridge.executeInMainWorld) {
     contextBridge.executeInMainWorld({ func: installChromeShim });
     contextBridge.executeInMainWorld({ func: installNapturePermissionsShim });
+    contextBridge.executeInMainWorld({ func: installNapturePrivacyShim });
     contextBridge.executeInMainWorld({ func: installNaptureExtensionApiShim });
   } else {
     webFrame.executeJavaScript('(' + installChromeShim.toString() + ')();');
     webFrame.executeJavaScript('(' + installNapturePermissionsShim.toString() + ')();');
+    webFrame.executeJavaScript('(' + installNapturePrivacyShim.toString() + ')();');
     webFrame.executeJavaScript('(' + installNaptureExtensionApiShim.toString() + ')();');
   }
 } catch (e) {
@@ -652,9 +801,11 @@ function refreshNapturePermissionsShim() {
   try {
     if (contextBridge.executeInMainWorld) {
       contextBridge.executeInMainWorld({ func: installNapturePermissionsShim });
+      contextBridge.executeInMainWorld({ func: installNapturePrivacyShim });
       contextBridge.executeInMainWorld({ func: installNaptureExtensionApiShim });
     } else {
       webFrame.executeJavaScript('(' + installNapturePermissionsShim.toString() + ')();').catch(() => {});
+      webFrame.executeJavaScript('(' + installNapturePrivacyShim.toString() + ')();').catch(() => {});
       webFrame.executeJavaScript('(' + installNaptureExtensionApiShim.toString() + ')();').catch(() => {});
     }
   } catch (e) {}
