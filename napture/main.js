@@ -3521,6 +3521,66 @@ let videoStreamInterval = null;
 // session the user asked for from page decoration that must not open the widget.
 const mediaSessionTabIds = new Set();
 
+// Shared page-side media classification, injected verbatim into every script
+// that detects media, mirrors the playing video, or drives its controls.
+// Chat apps and social sites render GIFs, stickers, avatar/profile animations
+// and nameplates as <video> elements that autoplay with no player controls and
+// no audio track. They are page decoration, not media the user asked to watch,
+// so they must not open the multimedia widget or reach its Video Playback
+// popup (issue #54).
+const PAGE_MEDIA_HELPERS = `
+  function hasAudioTrack(el) {
+    try {
+      if (typeof el.webkitAudioDecodedByteCount === 'number') return el.webkitAudioDecodedByteCount > 0;
+      if (typeof el.mozHasAudio === 'boolean') return el.mozHasAudio;
+    } catch (e) {}
+    return true; // Unknown: let the other signals decide.
+  }
+  // A muted element is how sites (and autoplay policy) silence decorative
+  // clips. Volume 0 is deliberately not treated as silenced: the widget's
+  // volume control can reach 0, and the same player must stay detected so it
+  // can be raised again.
+  function isSilenced(el) {
+    return !!el.muted;
+  }
+  // Discord wraps GIFs, avatar/profile animations and nameplates in an image
+  // role or hides them from assistive tech. A silent audio track in a GIF
+  // transcode defeats the audio probe, so the wrapper is the remaining tell.
+  function isMarkedAsImage(el) {
+    let node = el;
+    for (let depth = 0; node && node.getAttribute && depth < 3; depth++, node = node.parentElement) {
+      try {
+        const role = node.getAttribute('role') || '';
+        if (role === 'img' || role === 'presentation' || role === 'none') return true;
+        if (node.getAttribute('aria-hidden') === 'true') return true;
+        const label = node.getAttribute('aria-label') || '';
+        if (/(^|[^a-z])(gif|sticker|emoji|avatar|nameplate)([^a-z]|$)/i.test(label)) return true;
+      } catch (e) {}
+    }
+    return false;
+  }
+  // An animated picture, not a video: no controls to play it with and no audio
+  // to hear. A plain <audio> element is media even when its track is silent.
+  function isAnimatedPicture(el) {
+    const tag = el.tagName ? el.tagName.toUpperCase() : '';
+    if (el.controls) return false;
+    if (!hasAudioTrack(el)) return tag !== 'AUDIO' || !!el.loop;
+    return isMarkedAsImage(el);
+  }
+  function isDecorative(el) {
+    // The page's main video player is media even before its audio probe has
+    // reported (just started, or muted from the site's own controls).
+    const classes = el.classList;
+    if (classes && (classes.contains('html5-main-video') || classes.contains('video-stream'))) return false;
+    if (isAnimatedPicture(el)) return true;
+    if (!isSilenced(el)) return false;
+    // Muted with no audio track: a GIF-style loop or silent background ad.
+    if (!hasAudioTrack(el)) return true;
+    // Muted loop without controls: decorative motion, not a player.
+    return !!el.loop && !el.controls;
+  }
+`;
+
 function getMediaView(win) {
   const state = getWindowState(win);
   if (!state) return null;
@@ -3614,8 +3674,9 @@ ipcMain.on('control-media', async (event, { action, value }) => {
   if (action === 'play-pause') {
     wc.executeJavaScript(`
       (function() {
+${PAGE_MEDIA_HELPERS}
         function findMedia() {
-          const elements = Array.from(document.querySelectorAll('video, audio'));
+          const elements = Array.from(document.querySelectorAll('video, audio')).filter(el => !isDecorative(el));
           if (elements.length === 0) return null;
           return elements.find(el => !el.paused && el.currentTime > 0) ||
                  document.querySelector('.html5-main-video, video.video-stream') ||
@@ -3658,8 +3719,9 @@ ipcMain.on('control-media', async (event, { action, value }) => {
     const change = typeof value === 'number' ? value : 0.05;
     wc.executeJavaScript(`
       (function() {
+${PAGE_MEDIA_HELPERS}
         function findMedia() {
-          const elements = Array.from(document.querySelectorAll('video, audio'));
+          const elements = Array.from(document.querySelectorAll('video, audio')).filter(el => !isDecorative(el));
           if (elements.length === 0) return null;
           return elements.find(el => !el.paused && el.currentTime > 0) ||
                  document.querySelector('.html5-main-video, video.video-stream') ||
@@ -3800,30 +3862,7 @@ async function updateCachedMediaInfo(wc, tabId, isPlaying, winHint) {
   try {
     const info = await wc.executeJavaScript(`
       (function() {
-        // Muted, looping, audio-less clips are the signature of page decoration
-        // (autoplay video ads, animated-GIF replacements in chats, hover
-        // previews). They must never open the multimedia widget.
-        function hasAudioTrack(el) {
-          try {
-            if (typeof el.webkitAudioDecodedByteCount === 'number') return el.webkitAudioDecodedByteCount > 0;
-            if (typeof el.mozHasAudio === 'boolean') return el.mozHasAudio;
-          } catch (e) {}
-          return true; // Unknown: let the other signals decide.
-        }
-        // A muted element is how sites (and autoplay policy) silence decorative
-        // clips. Volume 0 is deliberately not treated as silenced: the widget's
-        // volume control can reach 0, and the same player must stay detected so
-        // it can be raised again.
-        function isSilenced(el) {
-          return !!el.muted;
-        }
-        function isDecorative(el) {
-          if (!isSilenced(el)) return false;
-          // Muted with no audio track: a GIF-style loop or silent background ad.
-          if (!hasAudioTrack(el)) return true;
-          // Muted loop without controls: decorative motion, not a player.
-          return !!el.loop && !el.controls;
-        }
+${PAGE_MEDIA_HELPERS}
 
         function findMedia() {
           const elements = Array.from(document.querySelectorAll('video, audio')).filter(el => !isDecorative(el));
@@ -4070,15 +4109,18 @@ function startMediaVideoStream(win, tabId) {
       const wc = vView.webContents;
       const res = await wc.executeJavaScript(`
         (function() {
+${PAGE_MEDIA_HELPERS}
+          // Mirror only the media the widget reported, never an autoplaying
+          // GIF or profile animation that happens to sit earlier in the DOM.
           function findVideo() {
-            const vids = Array.from(document.querySelectorAll('video'));
+            const vids = Array.from(document.querySelectorAll('video')).filter(v => !isDecorative(v));
             if (vids.length === 0) {
               const iframes = Array.from(document.querySelectorAll('iframe'));
               for (const f of iframes) {
                 try {
                   const doc = f.contentDocument || (f.contentWindow && f.contentWindow.document);
                   if (doc) {
-                    const iv = doc.querySelector('video');
+                    const iv = Array.from(doc.querySelectorAll('video')).find(v => !isDecorative(v));
                     if (iv) return iv;
                   }
                 } catch(e) {}

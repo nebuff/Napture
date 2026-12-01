@@ -12,16 +12,33 @@ const path = require('path');
 
 const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8');
 
-function extractMediaDetectionScript(source) {
-  const fnStart = source.indexOf('async function updateCachedMediaInfo');
+// The page-side helpers are defined once in main.js and interpolated into each
+// injected script; inline them so the extracted scripts can be evaluated.
+function extractPageMediaHelpers(source) {
+  const marker = 'const PAGE_MEDIA_HELPERS = `';
+  const start = source.indexOf(marker);
+  expect(start).toBeGreaterThan(-1);
+  const bodyStart = start + marker.length;
+  const bodyEnd = source.indexOf('`;', bodyStart);
+  expect(bodyEnd).toBeGreaterThan(bodyStart);
+  return source.slice(bodyStart, bodyEnd);
+}
+
+const pageMediaHelpers = extractPageMediaHelpers(mainSource);
+
+function extractInjectedScript(source, fnMarker, marker) {
+  const fnStart = source.indexOf(fnMarker);
   expect(fnStart).toBeGreaterThan(-1);
-  const marker = 'wc.executeJavaScript(`';
   const execStart = source.indexOf(marker, fnStart);
   expect(execStart).toBeGreaterThan(-1);
   const codeStart = execStart + marker.length;
   const codeEnd = source.indexOf('`);', codeStart);
   expect(codeEnd).toBeGreaterThan(codeStart);
-  return source.slice(codeStart, codeEnd);
+  return source.slice(codeStart, codeEnd).replace('${PAGE_MEDIA_HELPERS}', pageMediaHelpers);
+}
+
+function extractMediaDetectionScript(source) {
+  return extractInjectedScript(source, 'async function updateCachedMediaInfo', 'wc.executeJavaScript(`');
 }
 
 const detectionScript = extractMediaDetectionScript(mainSource);
@@ -41,12 +58,14 @@ function makeMedia(tagName, props = {}) {
     value: props.audioBytes === undefined ? 4096 : props.audioBytes,
     configurable: true
   });
+  Object.defineProperty(el, 'videoWidth', { value: props.videoWidth || 0, configurable: true });
+  Object.defineProperty(el, 'videoHeight', { value: props.videoHeight || 0, configurable: true });
   el.muted = !!props.muted;
   el.volume = props.volume === undefined ? 1 : props.volume;
   el.loop = !!props.loop;
   el.controls = !!props.controls;
   if (props.className) el.className = props.className;
-  document.body.appendChild(el);
+  (props.parent || document.body).appendChild(el);
   return el;
 }
 
@@ -144,5 +163,99 @@ describe('multimedia widget session gating in main.js', () => {
   test('drops a tab media session when the tab navigates, closes, or is destroyed', () => {
     const removals = mainSource.match(/mediaSessionTabIds\.delete\(tabId\)/g) || [];
     expect(removals.length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+// Regression tests for issue #54: Discord renders GIFs, avatar/profile
+// animations and nameplates as autoplaying <video> elements. Chat apps often
+// do not mute those elements at the DOM level (the files simply carry no audio
+// track), so the muted check that keeps autoplay ads out still reported them as
+// video media and mirrored them into the Video Playback popup.
+describe('animated profile assets are not videos (issue #54)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    document.head.innerHTML = '';
+  });
+
+  test('ignores a Discord GIF the page did not mark muted', () => {
+    video({ muted: false, paused: false, loop: true, audioBytes: 0 });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('ignores a GIF transcode with a silent audio track, exposed as an image', () => {
+    const anchor = document.createElement('a');
+    anchor.setAttribute('role', 'img');
+    anchor.setAttribute('aria-label', 'party parrot, gif');
+    document.body.appendChild(anchor);
+
+    video({ muted: false, paused: false, loop: true, audioBytes: 4096, parent: anchor });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('ignores profile animations and nameplates hidden from assistive tech', () => {
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(wrapper);
+
+    video({ muted: false, paused: false, loop: true, audioBytes: 4096, parent: wrapper });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('still reports paused media the user already watched next to a GIF', () => {
+    video({ muted: false, paused: false, loop: true, audioBytes: 0 });
+    video({ muted: false, paused: true, currentTime: 120, audioBytes: 8192 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(false);
+    expect(info.hasVideo).toBe(false);
+  });
+
+  test('still reports a silent video that exposes player controls', () => {
+    video({ muted: false, paused: false, currentTime: 15, audioBytes: 0, controls: true, videoWidth: 640, videoHeight: 360 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.hasVideo).toBe(true);
+  });
+});
+
+describe('video popup mirrors only actual video (issue #54)', () => {
+  const streamScript = extractInjectedScript(mainSource, 'function startMediaVideoStream', 'wc.executeJavaScript(`');
+
+  function detectMirroredVideo() {
+    return new Function(`return (${streamScript});`)();
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    document.head.innerHTML = '';
+    window.__naptureCanvas = null;
+    window.__naptureCtx = null;
+    // The pixel copy needs a real Chromium canvas; here the geometry fallback
+    // is enough to see which element was selected.
+    HTMLCanvasElement.prototype.getContext = () => null;
+  });
+
+  test('mirrors the real player instead of an autoplaying profile animation', () => {
+    video({ muted: false, paused: false, loop: true, audioBytes: 0, videoWidth: 100, videoHeight: 50 });
+    video({ muted: false, paused: false, currentTime: 20, audioBytes: 8192, videoWidth: 640, videoHeight: 360 });
+
+    const frame = detectMirroredVideo();
+
+    expect(frame).not.toBeNull();
+    expect(frame.width).toBe(640);
+    expect(frame.height).toBe(360);
+  });
+
+  test('has no frame to mirror when the page only has animated profile assets', () => {
+    video({ muted: false, paused: false, loop: true, audioBytes: 0, videoWidth: 100, videoHeight: 50 });
+
+    expect(detectMirroredVideo()).toBeNull();
   });
 });
