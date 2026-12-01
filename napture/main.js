@@ -20,6 +20,7 @@ const tabSleeper = require('./tab-sleeper');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
 const customBackgroundRules = require('./custom-background-rules');
+const faviconContrast = require('./favicon-contrast');
 const { getWidevineStatus, registerWidevineCdm, startWidevineComponents } = require('./widevine');
 // The global design system, inlined into standalone overlay documents that are
 // loaded from a data URL or a temp path where relative stylesheets cannot resolve.
@@ -3698,6 +3699,55 @@ ipcMain.on('control-media', async (event, { action, value }) => {
 });
 
 const themeColorCache = new Map();
+
+// Favicon contrast probes. The chrome renderer cannot read pixels from a
+// cross-origin favicon image, so it asks for the bytes and measures them in a
+// canvas. Chromium's HTTP cache usually serves the favicon the page already
+// loaded, so this rarely costs a network round trip.
+const faviconImageCache = new Map();
+const FAVICON_IMAGE_CACHE_LIMIT = 250;
+const FAVICON_IMAGE_TIMEOUT_MS = 6000;
+
+function loadFaviconImageDataUrl(url) {
+  if (!faviconContrast.isAnalyzableFaviconUrl(url)) return Promise.resolve(null);
+  // A favicon declared inline is already readable and needs no fetch.
+  if (/^data:image\//i.test(url)) return Promise.resolve(url);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FAVICON_IMAGE_TIMEOUT_MS);
+  return session.defaultSession.fetch(url, {
+    signal: controller.signal,
+    headers: { Accept: 'image/*,*/*;q=0.8' }
+  }).then((response) => {
+    if (!response || !response.ok) return null;
+    const declaredLength = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declaredLength) && declaredLength > faviconContrast.FAVICON_IMAGE_MAX_BYTES) {
+      return null;
+    }
+    return response.arrayBuffer().then((buffer) => {
+      const bytes = Buffer.from(buffer);
+      if (!bytes.length || bytes.length > faviconContrast.FAVICON_IMAGE_MAX_BYTES) return null;
+      return faviconContrast.buildFaviconDataUrl(
+        bytes.toString('base64'),
+        response.headers.get('content-type')
+      );
+    });
+  }).catch(() => null).finally(() => clearTimeout(timer));
+}
+
+ipcMain.handle('load-favicon-image', (event, faviconUrl) => {
+  const url = typeof faviconUrl === 'string' ? faviconUrl : '';
+  if (!url) return null;
+  if (faviconImageCache.has(url)) return faviconImageCache.get(url);
+
+  const probe = loadFaviconImageDataUrl(url);
+  if (faviconImageCache.size >= FAVICON_IMAGE_CACHE_LIMIT) {
+    const oldest = faviconImageCache.keys().next().value;
+    if (oldest !== undefined) faviconImageCache.delete(oldest);
+  }
+  faviconImageCache.set(url, probe);
+  return probe;
+});
 
 ipcMain.handle('get-active-media-info', async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);

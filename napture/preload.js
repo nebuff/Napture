@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   adoptTabToWindow: (data) => ipcRenderer.send('adopt-tab-to-window', data),
   getTabOwner: (tabId) => ipcRenderer.invoke('get-tab-owner', { tabId }),
   getTabPreview: (tabId) => ipcRenderer.invoke('get-tab-preview', { tabId }),
+  loadFaviconImage: (url) => ipcRenderer.invoke('load-favicon-image', url),
   getTabOwnerByUrl: (url) => ipcRenderer.invoke('get-tab-owner-by-url', { url }),
   warmupTab: (data) => ipcRenderer.send('warmup-tab', data),
   syncPinnedTabs: (ids) => ipcRenderer.send('sync-pinned-tabs', ids),
