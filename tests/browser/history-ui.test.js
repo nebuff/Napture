@@ -6,6 +6,7 @@ jest.mock('electron', () => ({
 
 const { buildHistoryPage } = require('../../napture/history-ui');
 const vm = require('vm');
+const { getFirstInlineScript } = require('./helpers/inline-script');
 
 describe('Full Screen History UI (buildHistoryPage)', () => {
   it('renders valid HTML document with CSP, fonts, and required UI components', () => {
@@ -34,10 +35,7 @@ describe('Full Screen History UI (buildHistoryPage)', () => {
 
   it('includes client-side script with zero syntax errors', () => {
     const html = buildHistoryPage();
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-
-    expect(scriptMatch).toBeTruthy();
-    const scriptCode = scriptMatch[1];
+    const scriptCode = getFirstInlineScript(html);
 
     expect(() => {
       new vm.Script(scriptCode);

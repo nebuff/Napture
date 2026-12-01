@@ -2,6 +2,7 @@ const path = require('path');
 const os = require('os');
 const vm = require('vm');
 const { JSDOM } = require('jsdom');
+const { getFirstInlineScript } = require('./helpers/inline-script');
 
 jest.mock('electron', () => ({
   app: { getPath: jest.fn(() => require('os').tmpdir()) }
@@ -403,10 +404,7 @@ describe('Settings UI Client Script Validation', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const html = buildSettingsPage();
 
-    const scriptMatches = html.match(/<script>([\s\S]*?)<\/script>/);
-    expect(scriptMatches).toBeTruthy();
-
-    const scriptCode = scriptMatches[1];
+    const scriptCode = getFirstInlineScript(html);
     expect(() => {
       new vm.Script(scriptCode);
     }).not.toThrow();
@@ -416,10 +414,7 @@ describe('Settings UI Client Script Validation', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const html = buildSettingsPage();
 
-    const scriptMatches = html.match(/<script>([\s\S]*?)<\/script>/);
-    expect(scriptMatches).toBeTruthy();
-
-    const scriptCode = scriptMatches[1];
+    const scriptCode = getFirstInlineScript(html);
     expect(scriptCode).not.toContain("t('snippet_label')");
     expect(scriptCode).not.toContain("t('description_label')");
     expect(scriptCode).not.toContain("t('url_label')");
@@ -431,7 +426,7 @@ describe('Settings UI Client Script Validation', () => {
       snippets: JSON.stringify([{ snippet: 'yt', description: 'youtube', url: 'https://youtube.com' }])
     });
 
-    const scriptCode = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const scriptCode = getFirstInlineScript(html);
     expect(() => new vm.Script(scriptCode)).not.toThrow();
     // The dot is part of the field value, not a separate decorative span.
     expect(scriptCode).toContain('snippetFieldValue(key)');
@@ -639,9 +634,7 @@ describe('Settings Software Updater UI & Invariants', () => {
   it('handles update checking when an update is available', async () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const html = buildSettingsPage();
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-    expect(scriptMatch).toBeTruthy();
-    const scriptCode = scriptMatch[1];
+    const scriptCode = getFirstInlineScript(html);
 
     const mockClasses = (initial = []) => {
       const set = new Set(initial);
@@ -755,8 +748,7 @@ describe('Settings Software Updater UI & Invariants', () => {
   it('handles update checking when Napture is already up to date', async () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const html = buildSettingsPage();
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-    const scriptCode = scriptMatch[1];
+    const scriptCode = getFirstInlineScript(html);
 
     const mockClasses = (initial = []) => {
       const set = new Set(initial);

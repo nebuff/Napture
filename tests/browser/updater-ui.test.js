@@ -2,6 +2,7 @@ const { getUpdaterHtml } = require('../../napture/updater-ui');
 const vm = require('vm');
 const fs = require('fs');
 const { JSDOM } = require('jsdom');
+const { getFirstInlineScript } = require('./helpers/inline-script');
 
 describe('Updater UI (getUpdaterHtml)', () => {
   afterEach(() => {
@@ -34,10 +35,7 @@ describe('Updater UI (getUpdaterHtml)', () => {
 
   it('contains embedded client script that parses syntax cleanly', () => {
     const html = getUpdaterHtml();
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-
-    expect(scriptMatch).toBeTruthy();
-    const scriptCode = scriptMatch[1];
+    const scriptCode = getFirstInlineScript(html);
 
     expect(() => {
       new vm.Script(scriptCode);
@@ -174,10 +172,7 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
 
   it('contains embedded client script that parses cleanly into vm.Script without syntax errors', () => {
     const html = buildForceUpdatePage();
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-
-    expect(scriptMatch).toBeTruthy();
-    const scriptCode = scriptMatch[1];
+    const scriptCode = getFirstInlineScript(html);
 
     expect(() => {
       new vm.Script(scriptCode);
@@ -186,8 +181,7 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
 
   it('automatically triggers installUpdate when an update is available', async () => {
     const html = buildForceUpdatePage();
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-    const scriptCode = scriptMatch[1];
+    const scriptCode = getFirstInlineScript(html);
 
     const mockStatusEl = { textContent: '' };
 
@@ -228,8 +222,7 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
 
   it('displays basic text "Napture is up to date" and does NOT call installUpdate when on latest version', async () => {
     const html = buildForceUpdatePage();
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-    const scriptCode = scriptMatch[1];
+    const scriptCode = getFirstInlineScript(html);
 
     const mockStatusEl = { textContent: '' };
 
@@ -269,8 +262,7 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
 
   it('displays basic error text when update check encounters an error', async () => {
     const html = buildForceUpdatePage();
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-    const scriptCode = scriptMatch[1];
+    const scriptCode = getFirstInlineScript(html);
 
     const mockStatusEl = { textContent: '' };
 
@@ -299,8 +291,7 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
 
   it('gracefully handles missing naptureAPI', async () => {
     const html = buildForceUpdatePage();
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-    const scriptCode = scriptMatch[1];
+    const scriptCode = getFirstInlineScript(html);
 
     const mockStatusEl = { textContent: '' };
 
