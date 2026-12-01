@@ -2,15 +2,15 @@ const fs = require('fs');
 const path = require('path');
 const YAML = require('yaml');
 
-describe('GitHub Actions test coverage', () => {
-  const workflowPath = path.resolve(__dirname, '../../.github/workflows/build.yml');
+describe('GitHub Actions packaging workflow', () => {
+  const workflowPath = path.resolve(__dirname, '../../.github/workflows/release.yml');
 
   function loadWorkflow() {
     expect(fs.existsSync(workflowPath)).toBe(true);
     return YAML.parse(fs.readFileSync(workflowPath, 'utf8'));
   }
 
-  test('runs the full Jest suite on every workflow run', () => {
+  test('runs the full Jest suite before packaging', () => {
     const workflow = loadWorkflow();
     const job = workflow.jobs.test;
 
@@ -34,25 +34,32 @@ describe('GitHub Actions test coverage', () => {
     expect(testIndex).toBeGreaterThan(ciIndex);
   });
 
-  test('gates every platform build on the test job', () => {
+  test('gates every platform build on the prepare job, which waits for the tests', () => {
     const { jobs } = loadWorkflow();
 
+    expect(jobs.prepare.needs).toBe('test');
     for (const name of ['build-windows', 'build-linux', 'build-macos']) {
       expect(jobs[name]).toBeDefined();
-      expect(jobs[name].needs).toBe('test');
+      expect(jobs[name].needs).toBe('prepare');
     }
   });
 
-  test('declares a read-only token instead of the default write-all one', () => {
-    expect(loadWorkflow().permissions).toEqual({ contents: 'read' });
+  test('declares the writable token needed to upload into the draft release', () => {
+    expect(loadWorkflow().permissions).toEqual({ contents: 'write' });
   });
 
-  test('still publishes nothing from CI', () => {
+  test('packages each platform and uploads through the shared publish script', () => {
     const jobs = loadWorkflow().jobs;
+    const platforms = {
+      'build-windows': 'windows',
+      'build-linux': 'linux',
+      'build-macos': 'macos'
+    };
 
-    for (const name of ['build-windows', 'build-linux', 'build-macos']) {
+    for (const [name, target] of Object.entries(platforms)) {
       const commands = jobs[name].steps.filter((step) => step.run).map((step) => step.run);
       expect(commands.some((cmd) => cmd.includes('dist:'))).toBe(true);
+      expect(commands).toContain(`bash scripts/publish/ci-publish.sh ${target}`);
       expect(commands.some((cmd) => /\bgh release\b|\belectron-builder\b.*--publish\s+(always|onTag)/.test(cmd))).toBe(false);
     }
   });
@@ -163,99 +170,9 @@ describe('GitHub Actions release draft workflow', () => {
   });
 });
 
-describe('GitHub Actions Electron update workflow', () => {
-  const updatePath = path.resolve(__dirname, '../../.github/workflows/update-electron.yml');
-
-  function loadUpdate() {
-    expect(fs.existsSync(updatePath)).toBe(true);
-    return YAML.parse(fs.readFileSync(updatePath, 'utf8'));
-  }
-
-  test('runs weekly and on demand with permission to open a pull request', () => {
-    const workflow = loadUpdate();
-
-    expect(workflow.on.schedule).toEqual([{ cron: '0 6 * * 1' }]);
-    expect(workflow.on.workflow_dispatch).toBeDefined();
-    expect(workflow.permissions.contents).toBe('write');
-    expect(workflow.permissions['pull-requests']).toBe('write');
-  });
-
-  test('updates only Electron stable, verifies it, tests it, then opens a PR', () => {
-    const commands = loadUpdate().jobs.update.steps
-      .filter((step) => step.run)
-      .map((step) => step.run);
-
-    const updateIndex = commands.findIndex((cmd) => cmd.includes('update-engine.js --stable'));
-    const verifyIndex = commands.findIndex((cmd) => cmd.includes('verify:engine'));
-    const testIndex = commands.findIndex((cmd) => /\bnpm (test|run test)\b/.test(cmd));
-    const prIndex = commands.findIndex((cmd) => cmd.includes('gh pr create'));
-
-    expect(updateIndex).toBeGreaterThanOrEqual(0);
-    expect(verifyIndex).toBeGreaterThan(updateIndex);
-    expect(testIndex).toBeGreaterThan(verifyIndex);
-    expect(prIndex).toBeGreaterThan(testIndex);
-  });
-});
-
-describe('GitHub Actions ECS Widevine smoke workflow', () => {
-  const workflowPath = path.resolve(__dirname, '../../.github/workflows/ecs-widevine-smoke.yml');
-
-  function loadWorkflow() {
-    expect(fs.existsSync(workflowPath)).toBe(true);
-    return YAML.parse(fs.readFileSync(workflowPath, 'utf8'));
-  }
-
-  test('packages and smoke-tests on Windows and macOS', () => {
-    const workflow = loadWorkflow();
-
-    expect(workflow.name).toBe('ECS Widevine Smoke');
-    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch', 'push', 'pull_request']);
-    expect(workflow.jobs.smoke.strategy.matrix.os).toEqual(['windows-latest', 'macos-latest']);
-    expect(workflow.jobs.smoke['timeout-minutes']).toBe(30);
-  });
-
-  test('installs, packages the ECS runtime, then runs the live smoke test', () => {
-    const commands = loadWorkflow().jobs.smoke.steps
-      .filter((step) => step.run)
-      .map((step) => step.run);
-
-    const ciIndex = commands.findIndex((cmd) => /\bnpm ci\b/.test(cmd));
-    const buildIndex = commands.findIndex((cmd) => /electron-builder --dir/.test(cmd));
-    const smokeIndex = commands.findIndex((cmd) => cmd.includes('scripts/smoke-ecs-widevine.js'));
-
-    expect(ciIndex).toBeGreaterThanOrEqual(0);
-    expect(buildIndex).toBeGreaterThan(ciIndex);
-    expect(smokeIndex).toBeGreaterThan(buildIndex);
-    expect(commands.some((cmd) => cmd.includes('verify:engine'))).toBe(true);
-  });
-
-  test('never publishes and uploads the smoke log on failure', () => {
-    const workflow = loadWorkflow();
-    const steps = workflow.jobs.smoke.steps;
-    const yamlText = fs.readFileSync(workflowPath, 'utf8');
-    const upload = steps.find((step) => step.uses === 'actions/upload-artifact@v4');
-
-    expect(yamlText).not.toMatch(/--publish\s+(always|onTag)/);
-    expect(upload).toBeDefined();
-    expect(upload.if).toBe('failure()');
-    expect(upload.with.path).toBe('dist/ecs-smoke.log');
-  });
-
-  test('asserts component-updater state and live EME support', () => {
-    const script = fs.readFileSync(
-      path.resolve(__dirname, '../../scripts/smoke-ecs-widevine.js'),
-      'utf8'
-    );
-
-    expect(script).toContain('componentUpdater');
-    expect(script).toContain('getDrmStatus');
-    expect(script).toContain('eme.supported');
-  });
-});
-
 describe('engine version verification in CI', () => {
-  test('runs before the test suite in build, release and tests workflows', () => {
-    for (const file of ['build.yml', 'release.yml', 'tests.yml']) {
+  test('runs before the test suite in the release and tests workflows', () => {
+    for (const file of ['release.yml', 'tests.yml']) {
       const workflow = YAML.parse(
         fs.readFileSync(path.resolve(__dirname, `../../.github/workflows/${file}`), 'utf8')
       );

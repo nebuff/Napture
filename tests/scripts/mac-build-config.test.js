@@ -6,9 +6,8 @@ describe('macOS Build Configuration & Entitlements', () => {
     const packageJsonPath = path.join(rootDir, 'package.json');
     const entitlementsPath = path.join(rootDir, 'napture/build/entitlements.mac.plist');
     const entitlementsInheritPath = path.join(rootDir, 'napture/build/entitlements.mac.inherit.plist');
-    const workflowPath = fs.existsSync(path.join(rootDir, '.github/workflows/build.yml'))
-        ? path.join(rootDir, '.github/workflows/build.yml')
-        : path.join(rootDir, '../.github/workflows/build.yml');
+    const workflowPath = path.join(rootDir, '.github/workflows/release.yml');
+    const publishScriptPath = path.join(rootDir, 'scripts/publish/ci-publish.sh');
 
     test('package.json specifies ad-hoc signing and entitlements for macOS', () => {
         const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
@@ -37,13 +36,16 @@ describe('macOS Build Configuration & Entitlements', () => {
         expect(inheritContent).toContain('com.apple.security.cs.disable-library-validation');
     });
 
-    test('GitHub Actions build.yml includes macOS artifacts and manifest uploads', () => {
+    test('release workflow packages macOS artifacts and uploads the update manifest', () => {
         expect(fs.existsSync(workflowPath)).toBe(true);
         const workflow = fs.readFileSync(workflowPath, 'utf8');
         expect(workflow).toContain('build-macos:');
         expect(workflow).toContain('runs-on: macos-latest');
-        expect(workflow).toContain('dist/*.dmg');
-        expect(workflow).toContain('dist/*.zip');
-        expect(workflow).toContain('dist/*.yml');
+        expect(workflow).toContain('npm run dist:mac');
+
+        const publishScript = fs.readFileSync(publishScriptPath, 'utf8');
+        expect(publishScript).toContain('napture-$VERSION-*-macos.dmg');
+        expect(publishScript).toContain('napture-$VERSION-*-macos.zip');
+        expect(publishScript).toContain('latest-mac.yml');
     });
 });
