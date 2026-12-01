@@ -457,15 +457,16 @@ function createDragGhost(data) {
 
   if (dragGhostFavicon) {
     dragGhostFavicon.innerHTML = '';
-    if (data.favicon) {
+    const faviconUrl = getSafeFaviconUrl(data.favicon);
+    if (faviconUrl) {
       const img = document.createElement('img');
-      img.src = data.favicon;
+      img.src = faviconUrl;
       img.onerror = () => {
         applyFaviconContrast(dragGhostFavicon, null);
         dragGhostFavicon.innerHTML = getDefaultFaviconIcon(data.url || '');
       };
       dragGhostFavicon.appendChild(img);
-      applyFaviconContrast(dragGhostFavicon, data.favicon);
+      applyFaviconContrast(dragGhostFavicon, faviconUrl);
     } else {
       dragGhostFavicon.innerHTML = getDefaultFaviconIcon(data.url || '');
     }
@@ -1116,7 +1117,7 @@ function renderPinnedSites() {
     const iconSpan = document.createElement('span');
     iconSpan.className = 'shortcut-icon';
 
-    const favUrl = p.favicon || getFaviconForUrl(p.url);
+    const favUrl = getSafeFaviconUrl(p.favicon) || getSafeFaviconUrl(getFaviconForUrl(p.url));
     if (favUrl) {
       const img = document.createElement('img');
       img.src = favUrl;
@@ -2558,18 +2559,19 @@ function renderTabIcon(tab, iconEl) {
     return;
   }
 
+  const faviconUrl = getSafeFaviconUrl(tab.favicon);
   if (tab.isLoading) {
     iconEl.innerHTML = '<div class="loading-spinner" style="width: 12px; height: 12px; border-width: 1.5px;"></div>';
-  } else if (tab.favicon) {
+  } else if (faviconUrl) {
     const img = document.createElement('img');
-    img.src = tab.favicon;
+    img.src = faviconUrl;
     img.onerror = () => {
       applyFaviconContrast(iconEl, null);
       iconEl.innerHTML = getDefaultFaviconIcon(tab.url);
     };
     iconEl.innerHTML = '';
     iconEl.appendChild(img);
-    applyFaviconContrast(iconEl, tab.favicon);
+    applyFaviconContrast(iconEl, faviconUrl);
   } else {
     iconEl.innerHTML = getDefaultFaviconIcon(tab.url);
   }
@@ -6241,6 +6243,24 @@ function isMultipleAllowed(item) {
   return false;
 }
 
+// Favicons come from page-controlled data, so never assign one to an element
+// without validating it. Markup metacharacters are stripped (a favicon URL never
+// needs them) and only http(s) URLs or base64 inline images are kept.
+function getSafeFaviconUrl(value) {
+  if (typeof value !== 'string') return '';
+  const raw = value.replace(/[<>"']/g, '').trim();
+  if (!raw) return '';
+  // Inline images must be base64, which cannot carry markup or quotes.
+  if (/^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=\s]+$/i.test(raw)) return raw;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch (e) {}
+  return '';
+}
+
 function getFaviconForUrl(url) {
   if (!url || typeof url !== 'string') return null;
   try {
@@ -8138,6 +8158,7 @@ if (typeof module !== 'undefined' && module.exports) {
     closeTab,
     applyFaviconContrast,
     escapeHtml,
+    getSafeFaviconUrl,
     updateNavButtons,
     closedTabsHistory,
     applyContainerState,
@@ -8290,8 +8311,8 @@ if (typeof module !== 'undefined' && module.exports) {
     // Show the page's own favicon in the icon tile; fall back to the generic
     // window glyph when the owner has not reported one (yet).
     if (iconEl) {
-      const favicon = (info && info.favicon) || (tab && tab.favicon) || '';
-      if (favicon && /^(https?:|data:image\/)/i.test(favicon)) {
+      const favicon = getSafeFaviconUrl((info && info.favicon) || (tab && tab.favicon) || '');
+      if (favicon) {
         iconEl.textContent = '';
         const img = document.createElement('img');
         img.alt = '';

@@ -222,9 +222,9 @@ describe('Favicon contrast in the chrome', () => {
 
   it('renders favicon surfaces through the shared helper', () => {
     const renderer = read('napture', 'renderer', 'renderer.js');
-    expect(renderer).toContain('applyFaviconContrast(iconEl, tab.favicon)');
+    expect(renderer).toContain('applyFaviconContrast(iconEl, faviconUrl)');
     expect(renderer).toContain('applyFaviconContrast(iconSpan, favUrl)');
-    expect(renderer).toContain('applyFaviconContrast(dragGhostFavicon, data.favicon)');
+    expect(renderer).toContain('applyFaviconContrast(dragGhostFavicon, faviconUrl)');
     expect(renderer).toContain('window.applyFaviconContrast = applyFaviconContrast');
 
     const bookmarks = read('napture', 'renderer', 'bookmarks.js');
@@ -235,5 +235,39 @@ describe('Favicon contrast in the chrome', () => {
     expect(read('napture', 'main.js')).toContain("ipcMain.handle('load-favicon-image'");
     expect(read('napture', 'preload.js')).toContain("ipcRenderer.invoke('load-favicon-image', url)");
     expect(read('napture', 'renderer', 'index.html')).toContain('<script src="../favicon-contrast.js"></script>');
+  });
+});
+
+describe('Favicon URL sanitization', () => {
+  let renderer;
+
+  beforeAll(() => {
+    renderer = require('./helpers/renderer-fixture').loadRendererFixture();
+  });
+
+  it('keeps http(s) favicons and base64 inline images', () => {
+    expect(renderer.getSafeFaviconUrl('https://example.com/favicon.ico')).toBe('https://example.com/favicon.ico');
+    expect(renderer.getSafeFaviconUrl('http://example.com/icon.png')).toBe('http://example.com/icon.png');
+    expect(renderer.getSafeFaviconUrl('data:image/png;base64,AAAA')).toBe('data:image/png;base64,AAAA');
+  });
+
+  it('rejects schemes and payloads an image element must not load', () => {
+    expect(renderer.getSafeFaviconUrl('javascript:alert(1)')).toBe('');
+    expect(renderer.getSafeFaviconUrl('data:text/html,<b>hi</b>')).toBe('');
+    expect(renderer.getSafeFaviconUrl('data:image/png,<svg onload=alert(1)>')).toBe('');
+    expect(renderer.getSafeFaviconUrl('file:///etc/passwd')).toBe('');
+    expect(renderer.getSafeFaviconUrl('napture://welcome')).toBe('');
+    expect(renderer.getSafeFaviconUrl('')).toBe('');
+    expect(renderer.getSafeFaviconUrl(null)).toBe('');
+    expect(renderer.getSafeFaviconUrl(42)).toBe('');
+  });
+
+  it('strips markup metacharacters before a favicon URL is used', () => {
+    const safe = renderer.getSafeFaviconUrl('https://example.com/"><img src=x onerror=alert(1)>/icon.png');
+
+    expect(safe).not.toContain('<');
+    expect(safe).not.toContain('>');
+    expect(safe).not.toContain('"');
+    expect(safe).not.toContain("'");
   });
 });
