@@ -9811,6 +9811,7 @@ const {
   consumeUpdateRestart,
   cleanupStaleUpdatePartials
 } = require('./update-session');
+const { flushBrowserData } = require('./update-flush');
 
 let getUpdaterHtml;
 try {
@@ -10061,6 +10062,25 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
   });
 }
 
+// Chromium writes cookies and DOM storage out lazily. Every automatic install
+// path below restarts Napture with app.exit() (or a detached helper that kills
+// the process), which skips the graceful shutdown that normally flushes them,
+// so the profile the new build opened was missing everything written since the
+// last periodic write. Flush every session first: containers included.
+async function flushBrowserDataForUpdate() {
+  try {
+    const result = await flushBrowserData(getAllBrowserSessions());
+    if (result.failed > 0) {
+      console.warn(`[Update] ${result.failed} of ${result.sessions} browser sessions did not flush before the restart${result.timedOut ? ' (timed out)' : ''}.`);
+    }
+    return result;
+  } catch (e) {
+    // A failed flush must never block the update from restarting.
+    console.error('[Update] Failed to flush browser data before the restart:', e);
+    return null;
+  }
+}
+
 // Saves the open tabs and leaves a one-shot marker so the relaunched app
 // restores them even when the startup preference is "new tab page".
 function prepareUpdateRestart() {
@@ -10089,7 +10109,8 @@ function replaceAppImage(newFilePath) {
     throw new Error(`No permission to replace ${target}. The new AppImage was downloaded to ${newFilePath}.`);
   }
 
-  // app.exit() below skips before-quit, so snapshot the tabs here.
+  // app.exit() below skips before-quit, so snapshot the tabs here; the profile
+  // is flushed in the exit timer, right before the process is replaced.
   prepareUpdateRestart();
   const scriptPath = path.join(app.getPath('temp'), 'napture-appimage-update.sh');
   const script = `#!/bin/bash
@@ -10106,7 +10127,12 @@ rm -f "$0"
   const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
   child.unref();
   prepareUpdaterInstallScreen(installingUpdateStatus());
-  setTimeout(() => app.exit(0), 1800);
+  setTimeout(async () => {
+    // app.exit() skips the graceful shutdown that writes Chromium's cookies
+    // and DOM storage out, so flush the profile right before it goes away.
+    await flushBrowserDataForUpdate();
+    app.exit(0);
+  }, 1800);
 }
 
 // The portable build runs from a temp copy; the file the user launches lives in
@@ -10128,7 +10154,12 @@ del /f /q "%~f0"
   const child = spawn('cmd.exe', ['/c', scriptPath], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
   prepareUpdaterInstallScreen(installingUpdateStatus());
-  setTimeout(() => app.exit(0), 1800);
+  setTimeout(async () => {
+    // app.exit() skips the graceful shutdown that writes Chromium's cookies
+    // and DOM storage out, so flush the profile right before it goes away.
+    await flushBrowserDataForUpdate();
+    app.exit(0);
+  }, 1800);
 }
 
 function runCommand(command, args) {
@@ -10230,6 +10261,7 @@ async function installLinuxPackage(installKind, filePath) {
     throw error;
   }
 
+  await flushBrowserDataForUpdate();
   prepareUpdateRestart();
   const version = latestUpdateInfo && latestUpdateInfo.version ? ` ${latestUpdateInfo.version}` : '';
   prepareUpdaterInstallScreen(`Restarting Napture${version}. Your tabs will reopen.`);
@@ -10252,7 +10284,12 @@ function installMacDmg(filePath) {
   const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
   child.unref();
   prepareUpdaterInstallScreen(installingUpdateStatus());
-  setTimeout(() => app.exit(0), 1800);
+  setTimeout(async () => {
+    // app.exit() skips the graceful shutdown that writes Chromium's cookies
+    // and DOM storage out, so flush the profile right before it goes away.
+    await flushBrowserDataForUpdate();
+    app.exit(0);
+  }, 1800);
 }
 
 // A detached cmd helper waits for Napture to exit, runs the NSIS installer with
@@ -10274,7 +10311,12 @@ function installWindowsNsis(filePath) {
   });
   child.unref();
   prepareUpdaterInstallScreen(installingUpdateStatus());
-  setTimeout(() => app.exit(0), 1800);
+  setTimeout(async () => {
+    // app.exit() skips the graceful shutdown that writes Chromium's cookies
+    // and DOM storage out, so flush the profile right before it goes away.
+    await flushBrowserDataForUpdate();
+    app.exit(0);
+  }, 1800);
 }
 
 ipcMain.handle('install-update', async () => {
@@ -10434,7 +10476,7 @@ ipcMain.handle('install-update', async () => {
 
     // Fetch through the resumable downloader so a cancelled update can keep
     // its partial zip and pick up with a Range request on the next try.
-    downloadUpdateToFile(url, zipPath, () => {
+    downloadUpdateToFile(url, zipPath, async () => {
       cancelActiveUpdateDownload = null;
       updateApplyStarted = true;
           try {
@@ -10457,7 +10499,10 @@ ipcMain.handle('install-update', async () => {
             zip.extractAllTo(extractDir, true);
 
             flushDownloadSpeed();
-            // Save active tab session before closing windows for update
+            // The zip flow destroys the browser windows and exits through
+            // app.exit(), so write cookies and DOM storage to the profile
+            // before the tabs go away, then save the session to restore.
+            await flushBrowserDataForUpdate();
             prepareUpdateRestart();
 
             // Close/destroy all other active browser and settings windows now that extraction is complete and verified
