@@ -21,7 +21,7 @@
 
 'use strict';
 
-const SHIM_MARKER = '/* napture-extension-api-shim:v6 */';
+const SHIM_MARKER = '/* napture-extension-api-shim:v7 */';
 
 function installExtensionApiShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
@@ -265,7 +265,7 @@ function installNaptureWindowsShim() {
     try { api.windows = windows = {}; } catch (e) { return false; }
     if (!windows) return false;
   }
-  if (windows.__naptureShimVersion === 6) return true;
+  if (windows.__naptureShimVersion === 7) return true;
 
   const storageLocal = api.storage && api.storage.local;
   if (!storageLocal || typeof storageLocal.get !== 'function') return false;
@@ -365,8 +365,8 @@ function installNaptureWindowsShim() {
   }
   windows.WINDOW_ID_NONE = -1;
   windows.WINDOW_ID_CURRENT = -2;
-  try { windows.__naptureShimVersion = 6; } catch (e) {}
-  return windows.__naptureShimVersion === 6;
+  try { windows.__naptureShimVersion = 7; } catch (e) {}
+  return windows.__naptureShimVersion === 7;
 }
 
 // Optional permissions (clipboardRead/clipboardWrite, extra origins, ...) are
@@ -493,6 +493,220 @@ function installNapturePermissionsShim() {
   return true;
 }
 
+// chrome.contextMenus is missing in Electron. Menus are registered by the
+// extension (usually in its worker) and need to reach Napture's right-click
+// menu in the main process, which a worker cannot call. Store the registry in
+// the extension's own storage so an extension page (or a hidden one opened by
+// the main process) can hand it over, and dispatch clicks from a runtime
+// message back into chrome.contextMenus.onClicked.
+function installNaptureContextMenusShim() {
+  const api = typeof chrome !== 'undefined' ? chrome : null;
+  if (!api || !api.runtime || !api.runtime.id) return false;
+  let menus = api.contextMenus;
+  if (!menus) {
+    try { api.contextMenus = menus = {}; } catch (e) { return false; }
+    if (!menus) return false;
+  }
+  if (menus.__naptureShimVersion === 7) return true;
+
+  // Registration often happens at the very top of the worker, before Electron
+  // exposes chrome.storage; keep the registry in memory and persist as soon as
+  // storage becomes readable.
+  const storageLocal = api.storage && api.storage.local;
+  const storage = () => (storageLocal && typeof storageLocal.get === 'function')
+    ? storageLocal
+    : (api.storage && api.storage.local && typeof api.storage.local.get === 'function' ? api.storage.local : null);
+
+  const KEY = '__napture_context_menus_v1';
+  const clickHandlers = new Map();
+  const clickListeners = [];
+  let items = null;
+  let queue = Promise.resolve();
+
+  const readItems = () => new Promise((resolve) => {
+    const local = storage();
+    if (!local) {
+      items = items || [];
+      resolve(items);
+      return;
+    }
+    let settled = false;
+    const done = (data) => {
+      if (settled) return;
+      settled = true;
+      const stored = data && Array.isArray(data[KEY]) ? data[KEY] : [];
+      if (!items) items = stored.slice();
+      else {
+        // Menus created synchronously at boot win over an older stored copy.
+        for (const entry of stored) {
+          if (!items.some((item) => String(item.id) === String(entry.id))) items.push(entry);
+        }
+      }
+      resolve(items);
+    };
+    try {
+      const pending = local.get(KEY, done);
+      if (pending && typeof pending.then === 'function') pending.then(done, () => done(null));
+      if (typeof setTimeout === 'function') setTimeout(() => done(null), 250);
+    } catch (e) {
+      done(null);
+    }
+  });
+  const persist = () => {
+    try {
+      const pending = storageLocal.set({ [KEY]: items });
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch (e) {}
+  };
+  const ensureItems = () => (items ? Promise.resolve(items) : readItems());
+  const mutate = (change) => {
+    if (!items) items = [];
+    try { change(); } catch (e) {}
+    queue = queue.then(() => { persist(); }).catch(() => {});
+    return queue;
+  };
+  const done = (callback, value) => {
+    if (typeof callback === 'function') {
+      try { callback(value); } catch (e) {}
+    }
+  };
+  const findItem = (id) => (items || []).find((item) => String(item.id) === String(id));
+  const nextId = () => 'napture-' + Math.random().toString(36).slice(2, 10);
+  const strings = (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry === 'string') : []);
+
+  menus.create = (props, callback) => {
+    const options = props || {};
+    const id = options.id !== undefined && options.id !== null && options.id !== '' ? options.id : nextId();
+    if (!items) items = [];
+    const entry = {
+      id,
+      parentId: options.parentId !== undefined && options.parentId !== null ? options.parentId : null,
+      title: typeof options.title === 'string' ? options.title : '',
+      contexts: options.contexts && options.contexts.length ? Array.from(options.contexts) : ['page'],
+      documentUrlPatterns: strings(options.documentUrlPatterns),
+      targetUrlPatterns: strings(options.targetUrlPatterns),
+      enabled: options.enabled !== false,
+      visible: options.visible !== false,
+      type: options.type === 'checkbox' || options.type === 'radio' ? options.type : 'normal',
+      checked: options.checked === true
+    };
+    const existing = items.findIndex((item) => String(item.id) === String(entry.id));
+    if (existing === -1) items.push(entry);
+    else items[existing] = entry;
+    if (typeof options.onclick === 'function') clickHandlers.set(String(entry.id), options.onclick);
+    mutate(() => {});
+    done(callback);
+    return id;
+  };
+
+  const applyUpdate = (id, props) => {
+    const options = props || {};
+    const item = findItem(id);
+    if (!item) return;
+    if (typeof options.title === 'string') item.title = options.title;
+    if (options.contexts && options.contexts.length) item.contexts = Array.from(options.contexts);
+    if (Array.isArray(options.documentUrlPatterns)) item.documentUrlPatterns = strings(options.documentUrlPatterns);
+    if (Array.isArray(options.targetUrlPatterns)) item.targetUrlPatterns = strings(options.targetUrlPatterns);
+    if (typeof options.enabled === 'boolean') item.enabled = options.enabled;
+    if (typeof options.visible === 'boolean') item.visible = options.visible;
+    if (typeof options.checked === 'boolean') item.checked = options.checked;
+    if (options.type === 'checkbox' || options.type === 'radio' || options.type === 'normal') item.type = options.type;
+    if (typeof options.onclick === 'function') clickHandlers.set(String(item.id), options.onclick);
+  };
+  menus.update = (id, props, callback) => {
+    mutate(() => applyUpdate(id, props));
+    done(callback);
+  };
+
+  menus.remove = (id, callback) => {
+    mutate(() => {
+      const target = findItem(id);
+      if (!target) return;
+      const doomed = new Set([String(target.id)]);
+      // Children of a removed submenu disappear with it, like Chrome.
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const item of items) {
+          if (item.parentId === null || item.parentId === undefined) continue;
+          if (doomed.has(String(item.parentId)) && !doomed.has(String(item.id))) {
+            doomed.add(String(item.id));
+            grew = true;
+          }
+        }
+      }
+      items = items.filter((item) => !doomed.has(String(item.id)));
+      for (const key of Array.from(clickHandlers.keys())) {
+        if (doomed.has(key)) clickHandlers.delete(key);
+      }
+    });
+    done(callback);
+  };
+
+  menus.removeAll = (callback) => {
+    mutate(() => {
+      items = [];
+      clickHandlers.clear();
+    });
+    done(callback);
+  };
+
+  menus.onClicked = {
+    addListener(listener) {
+      if (typeof listener === 'function' && clickListeners.indexOf(listener) === -1) clickListeners.push(listener);
+    },
+    removeListener(listener) {
+      const index = clickListeners.indexOf(listener);
+      if (index !== -1) clickListeners.splice(index, 1);
+    },
+    hasListener(listener) {
+      return clickListeners.indexOf(listener) !== -1;
+    }
+  };
+
+  const dispatchClick = (info, tab) => {
+    const item = findItem(info.menuItemId);
+    if (!item || !item.visible) return;
+    if (item.type === 'checkbox') {
+      item.checked = !item.checked;
+    } else if (item.type === 'radio') {
+      for (const sibling of items) {
+        if (sibling !== item && sibling.type === 'radio' && sibling.parentId === item.parentId) sibling.checked = false;
+      }
+      item.checked = true;
+    }
+    if (item.type === 'checkbox' || item.type === 'radio') persist();
+    const payload = Object.assign({}, info, {
+      menuItemId: item.id,
+      parentMenuItemId: item.parentId === null || item.parentId === undefined ? undefined : item.parentId,
+      wasChecked: typeof info.wasChecked === 'boolean' ? info.wasChecked : undefined,
+      checked: item.checked
+    });
+    const handler = clickHandlers.get(String(item.id));
+    if (typeof handler === 'function') {
+      try { handler(payload, tab); } catch (e) {}
+    }
+    for (const listener of clickListeners.slice()) {
+      try { listener(payload, tab); } catch (e) {}
+    }
+  };
+
+  try {
+    if (typeof api.runtime.onMessage.addListener === 'function') {
+      api.runtime.onMessage.addListener((message) => {
+        if (!message || typeof message !== 'object' || message.type !== '__napture_context_menu_clicked') return false;
+        ensureItems().then(() => dispatchClick(message.info || {}, message.tab || null)).catch(() => {});
+        return false;
+      });
+    }
+  } catch (e) {}
+
+  // Pick up menus left in storage by an earlier worker instance.
+  readItems().then(() => persist()).catch(() => {});
+  try { menus.__naptureShimVersion = 7; } catch (e) {}
+  return menus.__naptureShimVersion === 7;
+}
+
 // Electron's extension service worker sees only its own window contents as
 // tabs (the popup page itself), and without the "tabs" permission it does not
 // even report a url. Password managers ask their worker for the active tab
@@ -507,7 +721,7 @@ function installNaptureTabsShim() {
     try { api.tabs = tabs = {}; } catch (e) { return false; }
     if (!tabs) return false;
   }
-  if (tabs.__naptureShimVersion === 6) return true;
+  if (tabs.__naptureShimVersion === 7) return true;
 
   // Electron hands the worker a chrome object whose storage disappears again
   // shortly after startup, so keep the handle captured at install time.
@@ -634,15 +848,15 @@ function installNaptureTabsShim() {
       }
     }
     tabs.__naptureSnapshotShim = true;
-    tabs.__naptureShimVersion = 6;
+    tabs.__naptureShimVersion = 7;
   } catch (e) {}
-  return tabs.__naptureShimVersion === 6;
+  return tabs.__naptureShimVersion === 7;
 }
 
 // The whole shim sits inside one IIFE: a previously shimmed worker copy may
 // still carry an older shim block above this one, and top-level function
 // declarations would otherwise collide (the later one wins).
-const SHIM_SOURCE = `${SHIM_MARKER}\n(function () {\n${installExtensionApiShim.toString()}\n${installNapturePermissionsShim.toString()}\n${installNaptureTabsShim.toString()}\n${installNaptureWindowsShim.toString()}\ntry { installExtensionApiShim(); } catch (e) {}\nvar permissionAttempts = 0;\n(function runPermissions() {\n  var ready = false;\n  try { ready = installNapturePermissionsShim(); } catch (e) {}\n  if (!ready && ++permissionAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPermissions, 100);\n})();\nvar tabAttempts = 0;\n(function runTabs() {\n  var ready = false;\n  try { ready = installNaptureTabsShim(); } catch (e) {}\n  if (!ready && ++tabAttempts < 100 && typeof setTimeout === 'function') setTimeout(runTabs, 150);\n})();\nvar windowAttempts = 0;\n(function runWindows() {\n  var ready = false;\n  try { ready = installNaptureWindowsShim(); } catch (e) {}\n  if (!ready && ++windowAttempts < 100 && typeof setTimeout === 'function') setTimeout(runWindows, 150);\n})();\n})();\n`;
+const SHIM_SOURCE = `${SHIM_MARKER}\n(function () {\n${installExtensionApiShim.toString()}\n${installNapturePermissionsShim.toString()}\n${installNaptureTabsShim.toString()}\n${installNaptureWindowsShim.toString()}\n${installNaptureContextMenusShim.toString()}\ntry { installExtensionApiShim(); } catch (e) {}\nvar permissionAttempts = 0;\n(function runPermissions() {\n  var ready = false;\n  try { ready = installNapturePermissionsShim(); } catch (e) {}\n  if (!ready && ++permissionAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPermissions, 100);\n})();\nvar tabAttempts = 0;\n(function runTabs() {\n  var ready = false;\n  try { ready = installNaptureTabsShim(); } catch (e) {}\n  if (!ready && ++tabAttempts < 100 && typeof setTimeout === 'function') setTimeout(runTabs, 150);\n})();\nvar windowAttempts = 0;\n(function runWindows() {\n  var ready = false;\n  try { ready = installNaptureWindowsShim(); } catch (e) {}\n  if (!ready && ++windowAttempts < 100 && typeof setTimeout === 'function') setTimeout(runWindows, 150);\n})();\nvar menuAttempts = 0;\n(function runMenus() {\n  var ready = false;\n  try { ready = installNaptureContextMenusShim(); } catch (e) {}\n  if (!ready && ++menuAttempts < 100 && typeof setTimeout === 'function') setTimeout(runMenus, 150);\n})();\n})();\n`;
 
 module.exports = {
   SHIM_MARKER,
@@ -650,5 +864,6 @@ module.exports = {
   installExtensionApiShim,
   installNapturePermissionsShim,
   installNaptureTabsShim,
-  installNaptureWindowsShim
+  installNaptureWindowsShim,
+  installNaptureContextMenusShim
 };

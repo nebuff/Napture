@@ -253,6 +253,97 @@ describe('service worker tabs shim', () => {
   });
 });
 
+// chrome.contextMenus is missing in Electron. The worker keeps the registry,
+// persists it for the main process, and turns the bridged click back into an
+// onClicked event.
+describe('service worker context menus shim', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../napture/extension-api-shim.js'), 'utf8');
+  const code = extractFunction(source, 'installNaptureContextMenusShim');
+
+  function loadWorkerMenus() {
+    const store = {};
+    let onMessage = null;
+    const chrome = {
+      runtime: {
+        id: 'test-extension',
+        onMessage: { addListener: (listener) => { onMessage = listener; } }
+      },
+      storage: {
+        local: {
+          get: (key, callback) => {
+            callback({ [key]: store[key] });
+            return undefined;
+          },
+          set: (value) => {
+            Object.assign(store, value);
+            return undefined;
+          }
+        }
+      }
+    };
+    const context = vm.createContext({ chrome, Promise, Map, Set, Array, String, Object, Date, setTimeout, console });
+    vm.runInContext(`${code}\ninstallNaptureContextMenusShim();`, context);
+    return { chrome, store, fire: (message) => onMessage(message) };
+  }
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  test('persists registered menus and applies update, remove and removeAll', async () => {
+    const { chrome, store } = loadWorkerMenus();
+
+    expect(chrome.contextMenus.create({ id: 'fill', title: 'Autofill', contexts: ['page'] })).toBe('fill');
+    chrome.contextMenus.create({ id: 'parent', title: 'Password' });
+    chrome.contextMenus.create({ id: 'child', parentId: 'parent', title: 'Copy' });
+    chrome.contextMenus.update('fill', { enabled: false });
+    await settle();
+
+    expect(store.__napture_context_menus_v1).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'fill', title: 'Autofill', enabled: false })
+    ]));
+    expect(store.__napture_context_menus_v1.map((item) => item.id)).toEqual(expect.arrayContaining(['parent', 'child']));
+
+    chrome.contextMenus.remove('parent');
+    await settle();
+    expect(store.__napture_context_menus_v1.map((item) => item.id)).toEqual(['fill']);
+
+    chrome.contextMenus.removeAll();
+    await settle();
+    expect(store.__napture_context_menus_v1).toEqual([]);
+  });
+
+  test('dispatches onClicked from the bridged click message and toggles checkbox items', async () => {
+    const { chrome, store, fire } = loadWorkerMenus();
+    const listener = jest.fn();
+    chrome.contextMenus.onClicked.addListener(listener);
+    chrome.contextMenus.create({ id: 'check', title: 'Enabled', type: 'checkbox', checked: false });
+    await settle();
+
+    fire({
+      type: '__napture_context_menu_clicked',
+      info: { menuItemId: 'check', pageUrl: 'https://discord.com/' },
+      tab: { id: 7 }
+    });
+    await settle();
+
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ menuItemId: 'check', checked: true, pageUrl: 'https://discord.com/' }),
+      { id: 7 }
+    );
+    expect(store.__napture_context_menus_v1[0].checked).toBe(true);
+  });
+
+  test('ignores unrelated runtime messages', async () => {
+    const { chrome, fire } = loadWorkerMenus();
+    const listener = jest.fn();
+    chrome.contextMenus.onClicked.addListener(listener);
+
+    fire({ type: 'some-other-message' });
+    await settle();
+
+    expect(listener).not.toHaveBeenCalled();
+  });
+});
+
 // Password managers touch chrome.windows while their worker starts; Electron
 // exposes no such API at all, so windows come from the popup tab snapshot.
 describe('service worker windows shim', () => {
@@ -500,5 +591,55 @@ describe.each(['extension-popup-preload.js', 'tab-preload.js'])('%s page API shi
     expect(chrome.extension.getURL('/settings.html')).toBe('chrome-extension://test-extension/settings.html');
     await expect(chrome.idle.queryState(60)).resolves.toBe('active');
     await expect(chrome.offscreen.hasDocument()).resolves.toBe(false);
+  });
+
+  test('bridges context menus registered from the page', async () => {
+    const store = {};
+    let onMessage = null;
+    const chrome = {
+      runtime: {
+        id: 'test-extension',
+        getURL: (p) => 'chrome-extension://test-extension' + p,
+        onMessage: { addListener: (fn) => { onMessage = fn; } }
+      },
+      storage: {
+        local: {
+          get(key, callback) { callback({ [key]: store[key] }); },
+          set(value) { Object.assign(store, value); }
+        }
+      }
+    };
+    const changed = jest.fn();
+    const context = vm.createContext({
+      chrome,
+      Promise,
+      Object,
+      setTimeout,
+      window: { __naptureExtensionTabs: { contextMenusChanged: changed } }
+    });
+    vm.runInContext(`${code}\ninstallNaptureExtensionApiShim();`, context);
+    const menus = chrome.contextMenus;
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(menus.create({ id: 'fill', title: 'Autofill', contexts: ['page'] })).toBe('fill');
+    menus.create({ id: 'parent', title: 'Password' });
+    menus.create({ id: 'child', parentId: 'parent', title: 'Copy' });
+    await settle();
+
+    expect(store.__napture_context_menus_page_v1.map((item) => item.id)).toEqual(['fill', 'parent', 'child']);
+    expect(changed).toHaveBeenCalled();
+
+    const listener = jest.fn();
+    menus.onClicked.addListener(listener);
+    onMessage({ type: '__napture_context_menu_clicked', info: { menuItemId: 'fill' }, tab: { id: 4 } });
+    expect(listener).toHaveBeenCalledWith({ menuItemId: 'fill' }, { id: 4 });
+
+    menus.remove('parent');
+    await settle();
+    expect(store.__napture_context_menus_page_v1.map((item) => item.id)).toEqual(['fill']);
+
+    menus.removeAll();
+    await settle();
+    expect(store.__napture_context_menus_page_v1).toEqual([]);
   });
 });

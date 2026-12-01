@@ -1272,6 +1272,18 @@ const handleContextMenu = (e, params, targetWebContents) => {
     const template = [];
     const sourceContainerId = getContainerForWebContents(targetWebContents);
 
+    // Extension items sit at the top of the menu, like Chrome.
+    try {
+      const extensionEntries = buildExtensionContextMenuEntries(
+        params,
+        targetWebContents,
+        getWindowFromWebContents(targetWebContents) || getMainWindow()
+      );
+      if (extensionEntries.length) template.push(...extensionEntries, { type: 'separator' });
+    } catch (err) {
+      console.error('[ContextMenu] extension menu error:', err);
+    }
+
     // Right-click targets can be opened into any container without leaving the
     // menu: one parent row, the container list as a nested panel.
     let containerChoices = [];
@@ -6295,6 +6307,13 @@ function openExtensionPopup(event, payload) {
   const rect = (payload && payload.rect) || {};
   const popupUrl = extensionHost.getPopupUrl(extensionId);
   const parentWin = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
+  if (popupUrl) {
+    const now = Date.now();
+    if (now - (extensionMenuSyncAt.get(extensionId) || 0) > 4000) {
+      extensionMenuSyncAt.set(extensionId, now);
+      refreshExtensionContextMenus(extensionId).catch(() => {});
+    }
+  }
   if (!popupUrl || !parentWin || parentWin.isDestroyed()) return;
   const state = getWindowState(parentWin);
   if (!state) return;
@@ -6488,6 +6507,221 @@ function getWindowTabsSnapshot(win) {
   return tabs;
 }
 
+// chrome.contextMenus registration happens in the extension's worker, which
+// cannot reach the main process. Extension pages can, so a hidden page in the
+// extension's origin reads the registry the worker stored and hands it over.
+// Menus registered from an extension page (popup/options) live in their own
+// key, so neither registry overwrites the other; both are merged here.
+const EXTENSION_CONTEXT_MENU_KEY = '__napture_context_menus_v1';
+const EXTENSION_CONTEXT_MENU_PAGE_KEY = '__napture_context_menus_page_v1';
+const extensionContextMenus = new Map();
+const extensionMenuSyncAt = new Map();
+
+function withExtensionPage(extensionId, script, timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    if (!extensionId) return resolve(null);
+    let view = null;
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        if (view && view.webContents && !view.webContents.isDestroyed()) view.webContents.close();
+      } catch (e) {}
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    try {
+      view = new WebContentsView({
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+      });
+      view.setBounds({ x: 0, y: 0, width: 1, height: 1 });
+      view.webContents.loadURL('chrome-extension://' + extensionId + '/manifest.json')
+        .then(() => {
+          if (settled) return undefined;
+          return view.webContents.executeJavaScript(script, true).then(finish, () => finish(null));
+        })
+        .catch(() => finish(null));
+    } catch (e) {
+      finish(null);
+    }
+  });
+}
+
+function refreshExtensionContextMenus(extensionId) {
+  if (!extensionId) return Promise.resolve(null);
+  const workerKey = JSON.stringify(EXTENSION_CONTEXT_MENU_KEY);
+  const pageKey = JSON.stringify(EXTENSION_CONTEXT_MENU_PAGE_KEY);
+  const script = '(function(){return new Promise(function(resolve){try{' +
+    'var local = chrome.storage.local;' +
+    'function read(key, done){try{' +
+    'local.get(key, function(data){' +
+    'var items = data && data[key];' +
+    'done(Array.isArray(items) ? items : []);});' +
+    '}catch(e){done([]);}}' +
+    'read(' + workerKey + ', function(workerItems){' +
+    'read(' + pageKey + ', function(pageItems){' +
+    'resolve(workerItems.concat(pageItems));});});' +
+    '}catch(e){resolve([]);}});})()';
+  return withExtensionPage(extensionId, script, 3500).then((items) => {
+    if (Array.isArray(items)) extensionContextMenus.set(extensionId, items);
+    return Array.isArray(items) ? items : extensionContextMenus.get(extensionId) || null;
+  });
+}
+
+// An extension page that changes its menus asks for an immediate re-read. The
+// page URL carries the extension id, which is all the registry needs.
+function extensionIdFromWebContents(senderWebContents) {
+  let url = '';
+  try {
+    if (senderWebContents && !senderWebContents.isDestroyed()) url = senderWebContents.getURL() || '';
+  } catch (e) {}
+  const match = /^chrome-extension:\/\/([^/?#]+)/.exec(url);
+  if (match) return match[1];
+  try {
+    const frameUrl = senderWebContents && senderWebContents.mainFrame && senderWebContents.mainFrame.url;
+    const frameMatch = /^chrome-extension:\/\/([^/?#]+)/.exec(frameUrl || '');
+    if (frameMatch) return frameMatch[1];
+  } catch (e) {}
+  return '';
+}
+
+function refreshAllExtensionContextMenus() {
+  let list = [];
+  try { list = extensionHost.list(); } catch (e) {}
+  return Promise.all(list.map((ext) => refreshExtensionContextMenus(ext.id)));
+}
+
+// Called from a right-click; throttled so a menu that shows nothing yet only
+// costs one hidden page per extension every few seconds.
+function requestExtensionContextMenuRefresh() {
+  let list = [];
+  try { list = extensionHost.list(); } catch (e) {}
+  const now = Date.now();
+  for (const ext of list) {
+    if (now - (extensionMenuSyncAt.get(ext.id) || 0) < 4000) continue;
+    extensionMenuSyncAt.set(ext.id, now);
+    refreshExtensionContextMenus(ext.id).catch(() => {});
+  }
+}
+
+function extensionContextMenuInfo(params, targetWebContents) {
+  let pageUrl = '';
+  try {
+    if (targetWebContents && !targetWebContents.isDestroyed()) pageUrl = targetWebContents.getURL() || '';
+  } catch (e) {}
+  return {
+    pageUrl,
+    frameUrl: (params && params.frameURL) || pageUrl,
+    editable: !!(params && params.isEditable),
+    selectionText: params && typeof params.selectionText === 'string' ? params.selectionText : '',
+    linkUrl: params && params.linkURL ? params.linkURL : undefined,
+    srcUrl: params && params.srcURL ? params.srcURL : undefined,
+    mediaType: params && params.mediaType ? params.mediaType : 'none',
+    frameId: 0
+  };
+}
+
+function extensionContextMenuMatches(item, info) {
+  const contexts = Array.isArray(item.contexts) && item.contexts.length ? item.contexts : ['page'];
+  if (contexts.indexOf('all') === -1) {
+    const hit = contexts.some((context) => {
+      switch (context) {
+        case 'page': return !info.linkUrl && !info.selectionText && !info.editable && info.mediaType === 'none';
+        case 'frame': return true;
+        case 'selection': return !!info.selectionText;
+        case 'link': return !!info.linkUrl;
+        case 'editable': return !!info.editable;
+        case 'image': return info.mediaType === 'image';
+        case 'video': return info.mediaType === 'video';
+        case 'audio': return info.mediaType === 'audio';
+        default: return false;
+      }
+    });
+    if (!hit) return false;
+  }
+  if (Array.isArray(item.documentUrlPatterns) && item.documentUrlPatterns.length) {
+    if (!item.documentUrlPatterns.some((pattern) => tabUrlMatchesPattern(info.pageUrl, pattern))) return false;
+  }
+  if (Array.isArray(item.targetUrlPatterns) && item.targetUrlPatterns.length) {
+    const target = info.linkUrl || info.srcUrl;
+    if (!target || !item.targetUrlPatterns.some((pattern) => tabUrlMatchesPattern(target, pattern))) return false;
+  }
+  return true;
+}
+
+function extensionContextMenuLabel(item, info) {
+  let title = typeof item.title === 'string' ? item.title : '';
+  if (title.indexOf('%s') !== -1) {
+    const selected = info.selectionText.trim();
+    title = title.replace(/%s/g, selected.length > 24 ? selected.slice(0, 24) + '...' : selected);
+  }
+  if ((item.type === 'checkbox' || item.type === 'radio') && item.checked) title = '\u2713 ' + title;
+  return title;
+}
+
+function sendExtensionContextMenuClick(extensionId, item, info, win) {
+  let tab = null;
+  try {
+    const state = win && !win.isDestroyed() ? getWindowState(win) : null;
+    if (state && state.activeTabId) {
+      tab = getWindowTabsSnapshot(win).find((entry) => entry.id === state.activeTabId) || null;
+    }
+  } catch (e) {}
+  const payload = {
+    type: '__napture_context_menu_clicked',
+    info: Object.assign({}, info, {
+      menuItemId: item.id,
+      parentMenuItemId: item.parentId === null || item.parentId === undefined ? undefined : item.parentId,
+      wasChecked: item.type === 'checkbox' || item.type === 'radio' ? item.checked === true : undefined
+    }),
+    tab
+  };
+  const script = '(function(){return new Promise(function(resolve){try{' +
+    'chrome.runtime.sendMessage(' + JSON.stringify(payload) + ', function(){resolve(true);});' +
+    '}catch(e){resolve(false);}});})()';
+  withExtensionPage(extensionId, script, 3000);
+}
+
+function buildExtensionContextMenuEntries(params, targetWebContents, win) {
+  // Workers register menus asynchronously; make sure every installed extension
+  // has been asked for its registry at least once (throttled per extension).
+  let installed = [];
+  try { installed = extensionHost.list(); } catch (e) {}
+  if (!extensionContextMenus.size || installed.some((ext) => !extensionContextMenus.has(ext.id))) {
+    requestExtensionContextMenuRefresh();
+    if (!extensionContextMenus.size) return [];
+  }
+  const info = extensionContextMenuInfo(params, targetWebContents);
+  const entries = [];
+  for (const [extensionId, items] of extensionContextMenus) {
+    if (!Array.isArray(items) || !items.length) continue;
+    const visible = items.filter((item) => item && item.title && item.visible !== false);
+    if (!visible.length) continue;
+    const childrenOf = (parentId) => visible.filter((item) => {
+      const itemParent = item.parentId === null || item.parentId === undefined ? null : String(item.parentId);
+      return itemParent === parentId && extensionContextMenuMatches(item, info);
+    });
+    const build = (parentId) => childrenOf(parentId).map((item) => {
+      const entry = { label: extensionContextMenuLabel(item, info), enabled: item.enabled !== false };
+      const children = build(String(item.id));
+      if (children.length) entry.submenu = children;
+      else entry.click = () => sendExtensionContextMenuClick(extensionId, item, info, win);
+      return entry;
+    });
+    const roots = build(null);
+    if (!roots.length) continue;
+    if (roots.length === 1) {
+      entries.push(roots[0]);
+    } else {
+      const descriptor = extensionHost.getDescriptor(extensionId);
+      entries.push({ label: (descriptor && descriptor.name) || extensionId, submenu: roots });
+    }
+  }
+  return entries;
+}
+
 function collectExtensionTabs() {
   const tabs = [];
   for (const win of browserWindows) {
@@ -6658,6 +6892,12 @@ function openExtensionTab(props, senderWebContents) {
 
 ipcMain.handle('extensions:tabs-create', (event, props) => openExtensionTab(props, event.sender));
 
+ipcMain.on('extensions:context-menus-changed', (event) => {
+  const extensionId = extensionIdFromWebContents(event.sender);
+  if (!extensionId) return;
+  refreshExtensionContextMenus(extensionId).catch(() => {});
+});
+
 ipcMain.handle('extensions:tabs-update', (event, { id, props }) => {
   const request = props || {};
   const synthetic = extensionTabs.get(id);
@@ -6770,12 +7010,15 @@ ipcMain.handle('extensions:install', async (event, input) => {
   const ext = await extensionHost.installFromStore(input);
   addExtensionToolbarButton(ext);
   broadcastExtensionsChanged();
+  refreshExtensionContextMenus(ext.id).catch(() => {});
   return ext;
 });
 
 ipcMain.handle('extensions:remove', async (event, extensionId) => {
   const list = await extensionHost.remove(extensionId);
   removeExtensionToolbarButton(extensionId);
+  extensionContextMenus.delete(extensionId);
+  extensionMenuSyncAt.delete(extensionId);
   broadcastExtensionsChanged();
   return list;
 });
@@ -9248,6 +9491,9 @@ app.whenReady().then(async () => {
   // Load any installed Chrome extensions into the default session before tabs open
   try {
     await extensionHost.init();
+    // Extension right-click menus live in the worker's registry; pull them in
+    // now so they are available without opening the extension popup first.
+    refreshAllExtensionContextMenus().catch(() => {});
   } catch (e) {
     console.error('Failed to initialize extension host:', e && e.message);
   }

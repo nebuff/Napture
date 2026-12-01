@@ -499,6 +499,119 @@ describe('main.js extension tab helpers', () => {
     ]);
     expect(collectExtensionWindows(true)[0].tabs).toEqual([{ id: 10 }]);
   });
+
+  // Extension right-click items use Chrome's context and URL-pattern rules.
+  test('matches extension context menu items to the clicked target', () => {
+    const { extensionContextMenuMatches } = loadFunctions(
+      ['tabUrlMatchesPattern', 'extensionContextMenuMatches'],
+      { URL }
+    );
+    const page = {
+      pageUrl: 'https://discord.com/channels/1',
+      frameUrl: 'https://discord.com/channels/1',
+      linkUrl: undefined,
+      srcUrl: undefined,
+      selectionText: '',
+      editable: false,
+      mediaType: 'none'
+    };
+
+    expect(extensionContextMenuMatches({ contexts: ['page'] }, page)).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['link'] }, page)).toBe(false);
+    expect(extensionContextMenuMatches({ contexts: ['all'] }, page)).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['link'] }, { ...page, linkUrl: 'https://example.com/' })).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['selection'] }, { ...page, selectionText: 'hello' })).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['image'] }, { ...page, mediaType: 'image', srcUrl: 'https://cdn.example/a.png' })).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['page'], documentUrlPatterns: ['*://*.discord.com/*'] }, page)).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['page'], documentUrlPatterns: ['*://*.example.com/*'] }, page)).toBe(false);
+    expect(extensionContextMenuMatches({
+      contexts: ['image'],
+      targetUrlPatterns: ['https://cdn.example/*']
+    }, { ...page, mediaType: 'image', srcUrl: 'https://cdn.example/a.png' })).toBe(true);
+    expect(extensionContextMenuMatches({
+      contexts: ['image'],
+      targetUrlPatterns: ['https://other.example/*']
+    }, { ...page, mediaType: 'image', srcUrl: 'https://cdn.example/a.png' })).toBe(false);
+  });
+
+  test('formats extension menu titles with selection and check state', () => {
+    const { extensionContextMenuLabel } = loadFunctions(['extensionContextMenuLabel']);
+
+    expect(extensionContextMenuLabel({ title: 'Search for "%s"' }, { selectionText: 'discord' })).toBe('Search for "discord"');
+    expect(extensionContextMenuLabel({ title: 'Autofill', type: 'checkbox', checked: true }, { selectionText: '' }))
+      .toBe('\u2713 Autofill');
+    expect(extensionContextMenuLabel({ title: 'Autofill', type: 'checkbox', checked: false }, { selectionText: '' }))
+      .toBe('Autofill');
+  });
+
+  test('builds nested extension menu entries and routes clicks', () => {
+    const menus = new Map([
+      ['ext-1', [
+        { id: 'root', parentId: null, title: 'Bitwarden', contexts: ['page'], visible: true, enabled: true },
+        { id: 'autofill', parentId: 'root', title: 'Autofill', contexts: ['page'], visible: true, enabled: true },
+        { id: 'copy', parentId: 'root', title: 'Copy password', contexts: ['page'], visible: true, enabled: true },
+        { id: 'hidden', parentId: 'root', title: 'Hidden', contexts: ['page'], visible: false, enabled: true }
+      ]],
+      ['ext-2', [
+        { id: 'one', parentId: null, title: 'One', contexts: ['all'], visible: true, enabled: true },
+        { id: 'two', parentId: null, title: 'Two', contexts: ['all'], visible: true, enabled: true }
+      ]]
+    ]);
+    const clicks = [];
+    const { buildExtensionContextMenuEntries } = loadFunctions(
+      ['tabUrlMatchesPattern', 'extensionContextMenuMatches', 'extensionContextMenuLabel',
+        'extensionContextMenuInfo', 'buildExtensionContextMenuEntries'],
+      {
+        URL,
+        extensionContextMenus: menus,
+        requestExtensionContextMenuRefresh: () => {},
+        extensionHost: { getDescriptor: (id) => ({ name: id === 'ext-1' ? 'Bitwarden' : 'Second Extension' }) },
+        sendExtensionContextMenuClick: (extensionId, item) => clicks.push([extensionId, item.id])
+      }
+    );
+    const target = { isDestroyed: () => false, getURL: () => 'https://discord.com/channels/1' };
+
+    const entries = buildExtensionContextMenuEntries({}, target, null);
+
+    expect(entries).toEqual([
+      {
+        label: 'Bitwarden',
+        enabled: true,
+        submenu: [
+          { label: 'Autofill', enabled: true, click: expect.any(Function) },
+          { label: 'Copy password', enabled: true, click: expect.any(Function) }
+        ]
+      },
+      {
+        label: 'Second Extension',
+        submenu: [
+          { label: 'One', enabled: true, click: expect.any(Function) },
+          { label: 'Two', enabled: true, click: expect.any(Function) }
+        ]
+      }
+    ]);
+
+    entries[0].submenu[1].click();
+    expect(clicks).toEqual([['ext-1', 'copy']]);
+  });
+
+  test('asks for a menu refresh when nothing is cached yet', () => {
+    let refreshed = 0;
+    const { buildExtensionContextMenuEntries } = loadFunctions(
+      ['tabUrlMatchesPattern', 'extensionContextMenuMatches', 'extensionContextMenuLabel',
+        'extensionContextMenuInfo', 'buildExtensionContextMenuEntries'],
+      {
+        URL,
+        extensionContextMenus: new Map(),
+        requestExtensionContextMenuRefresh: () => { refreshed++; },
+        extensionHost: { getDescriptor: () => ({ name: 'x' }) },
+        sendExtensionContextMenuClick: () => {}
+      }
+    );
+
+    expect(buildExtensionContextMenuEntries({}, { isDestroyed: () => false, getURL: () => '' }, null)).toEqual([]);
+    expect(refreshed).toBe(1);
+  });
 });
 
 describe('main.js saveCurrentSessionFromMain', () => {

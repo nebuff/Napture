@@ -112,4 +112,24 @@ describe('Extension popup in-window overlay', () => {
     expect(apiShim).toContain('function installNaptureWindowsShim()');
     expect(apiShim).toContain('installNaptureWindowsShim()');
   });
+
+  // Worker-registered chrome.contextMenus items appear in Napture's own menu.
+  it('injects extension context menu items and routes clicks to the worker', () => {
+    const apiShim = fs.readFileSync(path.join(__dirname, '../../napture/extension-api-shim.js'), 'utf8');
+    const tabPreload = fs.readFileSync(path.join(__dirname, '../../napture/tab-preload.js'), 'utf8');
+
+    expect(mainJsContent).toContain('function buildExtensionContextMenuEntries(');
+    expect(mainJsContent).toMatch(/const extensionEntries = buildExtensionContextMenuEntries\(/);
+    expect(mainJsContent).toContain('function sendExtensionContextMenuClick(');
+    expect(mainJsContent).toContain('__napture_context_menu_clicked');
+    expect(mainJsContent).toContain("refreshAllExtensionContextMenus().catch");
+    expect(apiShim).toContain('function installNaptureContextMenusShim()');
+    expect(apiShim).toContain('__napture_context_menus_v1');
+    expect(popupPreloadJsContent).toContain('__napture_context_menus_page_v1');
+    expect(tabPreload).toContain('__napture_context_menus_page_v1');
+    expect(mainJsContent).toContain('__napture_context_menus_page_v1');
+    expect(mainJsContent).toContain("extensions:context-menus-changed");
+    expect(popupPreloadJsContent).toContain('contextMenusChanged:');
+    expect(tabPreload).toContain('contextMenusChanged:');
+  });
 });

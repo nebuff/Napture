@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('__naptureExtensionTabs', {
   query: (query) => ipcRenderer.invoke('extensions:tabs-query', query || {}),
   get: (id) => ipcRenderer.invoke('extensions:tabs-get', id),
   reload: (id) => ipcRenderer.invoke('extensions:tabs-reload', id),
+  contextMenusChanged: () => ipcRenderer.send('extensions:context-menus-changed'),
   updateWindow: (id, props) => ipcRenderer.invoke('extensions:window-update', { id, props: props || {} }),
   getAllWindows: (options) => ipcRenderer.invoke('extensions:windows-get-all', options || {}),
   getWindow: (id, options) => ipcRenderer.invoke('extensions:windows-get', { id, options: options || {} }),
@@ -264,8 +265,8 @@ function startTabsSnapshotPublisher() {
 function installNaptureExtensionApiShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
   if (!api || !api.runtime || !api.runtime.id) return false;
-  if (api.__naptureApiShimVersion === 6) return true;
-  try { api.__naptureApiShimVersion = 6; } catch (e) {}
+  if (api.__naptureApiShimVersion === 7) return true;
+  try { api.__naptureApiShimVersion = 7; } catch (e) {}
 
   const event = () => ({
     addListener() {},
@@ -349,6 +350,155 @@ function installNaptureExtensionApiShim() {
     },
     Reason: {}
   });
+  // Menus registered from an extension page (a popup, an options page) live in
+  // their own storage key so they never fight the worker's registry; the main
+  // process merges both. Mutations are queued, and every change asks the main
+  // process to re-read the registry so the next right-click shows the items.
+  const menus = api.contextMenus || (() => {
+    try { return (api.contextMenus = {}); } catch (e) { return null; }
+  })();
+  if (menus && !menus.__napturePageShim) {
+    try { menus.__napturePageShim = true; } catch (e) {}
+    const MENU_KEY = '__napture_context_menus_page_v1';
+    const menuStorage = () => (api.storage && api.storage.local && typeof api.storage.local.get === 'function')
+      ? api.storage.local
+      : null;
+    const clickListeners = new Set();
+    let seq = 0;
+    let queue = Promise.resolve();
+
+    const notifyChanged = () => {
+      try {
+        const bridge = window.__naptureExtensionTabs;
+        if (bridge && typeof bridge.contextMenusChanged === 'function') bridge.contextMenusChanged();
+      } catch (e) {}
+    };
+    const read = () => new Promise((resolve) => {
+      const local = menuStorage();
+      if (!local) return resolve([]);
+      let settled = false;
+      const done = (data) => {
+        if (settled) return;
+        settled = true;
+        const value = data && data[MENU_KEY];
+        resolve(Array.isArray(value) ? value.slice() : []);
+      };
+      try {
+        const pending = local.get(MENU_KEY, done);
+        if (pending && typeof pending.then === 'function') pending.then(done, () => done(null));
+        setTimeout(() => done(null), 250);
+      } catch (e) {
+        done(null);
+      }
+    });
+    const write = (items) => {
+      const local = menuStorage();
+      try {
+        if (local && typeof local.set === 'function') {
+          const pending = local.set({ [MENU_KEY]: items });
+          if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+        }
+      } catch (e) {}
+      notifyChanged();
+    };
+    // create() is synchronous in Chrome, so queue the read-modify-write and let
+    // the caller keep going with the id it got back.
+    const mutate = (fn) => {
+      const run = queue.then(read).then((items) => {
+        fn(items);
+        write(items);
+      }).catch(() => {});
+      queue = run;
+      return run;
+    };
+    const normalize = (details) => {
+      const id = details && details.id !== undefined && details.id !== null
+        ? String(details.id)
+        : 'napture-page-' + (++seq) + '-' + Math.random().toString(36).slice(2, 7);
+      return {
+        id,
+        title: details && typeof details.title === 'string' ? details.title : '',
+        parentId: details && details.parentId !== undefined && details.parentId !== null ? String(details.parentId) : null,
+        contexts: details && Array.isArray(details.contexts) && details.contexts.length ? details.contexts.slice() : ['page'],
+        type: details && details.type ? details.type : 'normal',
+        checked: !!(details && details.checked === true),
+        enabled: !(details && details.enabled === false),
+        visible: !(details && details.visible === false),
+        documentUrlPatterns: details && Array.isArray(details.documentUrlPatterns) ? details.documentUrlPatterns.slice() : [],
+        targetUrlPatterns: details && Array.isArray(details.targetUrlPatterns) ? details.targetUrlPatterns.slice() : []
+      };
+    };
+    const withoutTree = (items, id) => {
+      const doomed = [String(id)];
+      for (let i = 0; i < doomed.length; i++) {
+        for (const item of items) {
+          if (item && String(item.parentId) === doomed[i] && doomed.indexOf(String(item.id)) === -1) {
+            doomed.push(String(item.id));
+          }
+        }
+      }
+      return items.filter((item) => doomed.indexOf(String(item && item.id)) === -1);
+    };
+    const settle = (callback) => {
+      if (typeof callback !== 'function') return;
+      setTimeout(() => { try { callback(); } catch (e) {} }, 0);
+    };
+
+    menus.create = (details, callback) => {
+      const item = normalize(details || {});
+      mutate((items) => {
+        const index = items.findIndex((entry) => String(entry.id) === item.id);
+        if (index === -1) items.push(item);
+        else items[index] = Object.assign({}, items[index], item);
+      });
+      settle(callback);
+      return item.id;
+    };
+    menus.update = (id, props, callback) => {
+      const patch = props && typeof props === 'object' ? props : {};
+      mutate((items) => {
+        const entry = items.find((item) => String(item.id) === String(id));
+        if (!entry) return;
+        for (const key of Object.keys(patch)) {
+          if (key === 'id' || key === 'onclick') continue;
+          entry[key] = key === 'parentId' && patch[key] !== null ? String(patch[key]) : patch[key];
+        }
+      });
+      settle(callback);
+    };
+    menus.remove = (id, callback) => {
+      mutate((items) => {
+        const next = withoutTree(items, id);
+        items.length = 0;
+        for (const item of next) items.push(item);
+      });
+      settle(callback);
+    };
+    menus.removeAll = (callback) => {
+      mutate((items) => { items.length = 0; });
+      settle(callback);
+    };
+    menus.onClicked = {
+      addListener(fn) { if (typeof fn === 'function') clickListeners.add(fn); },
+      removeListener(fn) { clickListeners.delete(fn); },
+      hasListener(fn) { return clickListeners.has(fn); },
+      hasListeners() { return clickListeners.size > 0; }
+    };
+    // The main process dispatches clicks through chrome.runtime so a page that
+    // registered a menu also sees the click while it is still open.
+    try {
+      const onMessage = api.runtime && api.runtime.onMessage;
+      if (onMessage && typeof onMessage.addListener === 'function') {
+        onMessage.addListener((message) => {
+          if (!message || message.type !== '__napture_context_menu_clicked' || !message.info) return undefined;
+          for (const listener of Array.from(clickListeners)) {
+            try { listener(message.info, message.tab); } catch (e) {}
+          }
+          return undefined;
+        });
+      }
+    } catch (e) {}
+  }
   return true;
 }
 
