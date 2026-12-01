@@ -19,6 +19,7 @@ const {
 const tabSleeper = require('./tab-sleeper');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
+const customBackgroundRules = require('./custom-background-rules');
 const { getWidevineStatus, registerWidevineCdm, startWidevineComponents } = require('./widevine');
 // The global design system, inlined into standalone overlay documents that are
 // loaded from a data URL or a temp path where relative stylesheets cannot resolve.
@@ -1544,7 +1545,30 @@ function injectRoundingElements(webContents) {
 const tabViews = new Map(); // tabId -> WebContentsView
 const tabContainers = new Map(); // tabId -> container id (none = default session)
 const tabFavicons = new Map(); // tabId -> last favicon URL seen (for cross-window UI)
-const tabThemeColors = new Map(); // tabId -> last resolved dynamic-background colour (null = none)
+const tabThemeColors = new Map(); // tabId -> last auto-detected dynamic-background colour (null = none)
+
+// Custom per-domain rules override the automatically extracted tone. The parsed
+// list is cached against the raw stored value so navigation stays cheap.
+let customBackgroundRulesCache = { raw: '', rules: [] };
+
+function readCustomBackgroundRules() {
+  let raw = '';
+  try { raw = getSetting('customBackgroundRules', ''); } catch (e) { return []; }
+  if (raw == null) raw = '';
+  if (typeof raw !== 'string') {
+    try { raw = JSON.stringify(raw); } catch (e) { raw = ''; }
+  }
+  if (customBackgroundRulesCache.raw !== raw) {
+    customBackgroundRulesCache = { raw: raw, rules: customBackgroundRules.parseRules(raw) };
+  }
+  return customBackgroundRulesCache.rules;
+}
+
+function getCustomPageBackground(url) {
+  if (!url) return null;
+  const rule = customBackgroundRules.findRuleForUrl(readCustomBackgroundRules(), url);
+  return rule ? rule.color : null;
+}
 const configuredContainerSessions = new WeakSet();
 
 // Set inside app.whenReady() once the ad blocker and privacy handlers exist.
@@ -2576,16 +2600,22 @@ function setupTabView(view, tabId, win) {
         }
       } else {
         const cachedColor = themeColorCache.get(url);
-        if (cachedColor) {
-          setWebContentsMaskColor(cachedColor);
-          tabThemeColors.set(tabId, cachedColor === 'transparent' ? null : cachedColor);
-          if (activeWin && !activeWin.isDestroyed()) {
-            activeWin.webContents.send('theme-color-updated', { tabId, color: cachedColor === 'transparent' ? null : cachedColor });
-          }
+        const autoColor = cachedColor === undefined ? undefined : (cachedColor === 'transparent' ? null : cachedColor);
+        if (autoColor !== undefined) {
+          tabThemeColors.set(tabId, autoColor);
         } else {
           // Unknown destination: drop the previous page's tone instead of
           // carrying it over until the new page reports its own.
           tabThemeColors.delete(tabId);
+        }
+        // A custom rule applies immediately, even before the page reports its
+        // own tone.
+        const effectiveColor = getCustomPageBackground(url) || autoColor;
+        if (effectiveColor !== undefined) {
+          setWebContentsMaskColor(effectiveColor || 'transparent');
+          if (activeWin && !activeWin.isDestroyed()) {
+            activeWin.webContents.send('theme-color-updated', { tabId, color: effectiveColor || null });
+          }
         }
       }
       if (activeWin && !activeWin.isDestroyed()) {
@@ -2823,13 +2853,16 @@ function setupTabView(view, tabId, win) {
       if (isBlended && result.color === null) {
         themeColorCache.set(webContents.getURL(), 'transparent');
       }
-      const themeColor = isBlended ? result.color : 'transparent';
+      // Remember only the page's own tone per tab so the automatic colour is
+      // restored if a custom rule is later removed.
+      const autoThemeColor = isBlended ? (result.color || null) : null;
+      tabThemeColors.set(tabId, autoThemeColor);
+      // An explicit rule for this host wins over the detected tone.
+      const themeColor = getCustomPageBackground(webContents.getURL()) || autoThemeColor;
       setWebContentsMaskColor(themeColor);
-      // Remember per tab so the tone survives moving the tab to another window.
-      tabThemeColors.set(tabId, isBlended ? (result.color || null) : null);
 
       if (activeWin && !activeWin.isDestroyed()) {
-        activeWin.webContents.send('theme-color-updated', { tabId, color: isBlended ? (result.color || null) : null });
+        activeWin.webContents.send('theme-color-updated', { tabId, color: themeColor || null });
       }
     }).catch(() => {
       const activeWin = getTargetWin();
@@ -2840,9 +2873,10 @@ function setupTabView(view, tabId, win) {
           activeWin.webContents.send('theme-color-updated', { tabId, color: null });
         }
       } else {
-        setWebContentsMaskColor('#ffffff');
+        const fallbackColor = getCustomPageBackground(url) || '#ffffff';
+        setWebContentsMaskColor(fallbackColor);
         if (activeWin && !activeWin.isDestroyed()) {
-          activeWin.webContents.send('theme-color-updated', { tabId, color: '#ffffff' });
+          activeWin.webContents.send('theme-color-updated', { tabId, color: fallbackColor });
         }
       }
     });
@@ -4582,16 +4616,48 @@ ipcMain.handle('get-tab-preview', async (event, { tabId }) => {
 
 // Reads the tone a tab is already known to have. Returns undefined when the
 // page has not reported one yet (the load-time extractor will fill it in).
+function resolveCachedThemeColor(url) {
+  if (!url) return undefined;
+  const cached = themeColorCache.get(url);
+  if (cached === undefined) return undefined;
+  return cached === 'transparent' ? null : cached;
+}
+
 function resolveStoredThemeColor(tabId) {
-  if (tabThemeColors.has(tabId)) return tabThemeColors.get(tabId);
   const view = tabViews.get(tabId);
   if (view && view.webContents && !view.webContents.isDestroyed()) {
+    const customColor = getCustomPageBackground(view.webContents.getURL());
+    if (customColor) return customColor;
+  }
+  if (tabThemeColors.has(tabId)) return tabThemeColors.get(tabId);
+  if (view && view.webContents && !view.webContents.isDestroyed()) {
     try {
-      const cached = themeColorCache.get(view.webContents.getURL());
-      if (cached !== undefined) return cached === 'transparent' ? null : cached;
+      const cached = resolveCachedThemeColor(view.webContents.getURL());
+      if (cached !== undefined) return cached;
     } catch (e) {}
   }
   return undefined;
+}
+
+// Re-applies every tab's effective tone after the custom rule list changes, so
+// a saved, edited or removed rule shows up immediately in already open pages.
+function refreshAllTabBackgrounds() {
+  for (const [tabId, view] of tabViews) {
+    if (!view || !view.webContents || view.webContents.isDestroyed()) continue;
+    let url = '';
+    try { url = view.webContents.getURL(); } catch (e) {}
+    const cachedAutoColor = resolveCachedThemeColor(url);
+    const autoColor = tabThemeColors.has(tabId) ? tabThemeColors.get(tabId) : cachedAutoColor;
+    const customColor = getCustomPageBackground(url);
+    const effectiveColor = customColor || (autoColor === undefined ? null : autoColor);
+    if (typeof view._naptureSetMaskColor === 'function') {
+      try { view._naptureSetMaskColor(effectiveColor || 'transparent'); } catch (e) {}
+    }
+    const ownerWin = getWindowByTabId(tabId);
+    if (ownerWin && !ownerWin.isDestroyed()) {
+      try { ownerWin.webContents.send('theme-color-updated', { tabId, color: effectiveColor || null }); } catch (e) {}
+    }
+  }
 }
 
 // Applies a tab's stored dynamic-background tone to the window now displaying
@@ -5307,6 +5373,9 @@ ipcMain.on('open-about-window', () => {
 });
 
 let settingsWindow = null;
+// The browser window the settings window was opened from. The eyedropper uses
+// it to capture the page the user was looking at rather than the settings UI.
+let settingsAnchorWindow = null;
 let adblockCustomFilterReloader = null;
 
 function getSettingsHtml() {
@@ -5316,6 +5385,9 @@ function getSettingsHtml() {
 function openSettingsWindow(options) {
   closeSecondaryWindows(settingsWindow);
   const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
+  if (focusedWindow && !focusedWindow.isDestroyed() && browserWindows.has(focusedWindow)) {
+    settingsAnchorWindow = focusedWindow;
+  }
   if (focusedWindow && !focusedWindow.isDestroyed()) {
     // Hide in-page panels, but do not let the renderer close secondary windows:
     // that path would close the settings window we are about to open.
@@ -5367,6 +5439,75 @@ function openSettingsWindow(options) {
 
 ipcMain.on('open-settings-window', (event, options) => {
   openSettingsWindow(options);
+});
+
+// Picks the page the settings UI should offer to sample. When settings is its
+// own window, that is the active tab of the browser window it was opened from.
+// When settings is itself a tab, the most recently used other tab is used.
+function findColorPickSourceTab(sender) {
+  let win = null;
+  let senderTabId = null;
+
+  if (settingsWindow && !settingsWindow.isDestroyed() && sender === settingsWindow.webContents) {
+    win = settingsAnchorWindow && !settingsAnchorWindow.isDestroyed()
+      ? settingsAnchorWindow
+      : (Array.from(browserWindows)[0] || null);
+  } else {
+    win = BrowserWindow.fromWebContents(sender);
+    if (!win || win.isDestroyed() || !getWindowState(win)) {
+      win = getWindowFromWebContents(sender);
+    }
+    for (const [tabId, view] of tabViews) {
+      if (view && view.webContents === sender) { senderTabId = tabId; break; }
+    }
+  }
+
+  const state = getWindowState(win);
+  if (!state) return null;
+
+  const candidates = [];
+  if (state.activeTabId && state.activeTabId !== senderTabId) candidates.push(state.activeTabId);
+  for (const tabId of state.mruTabs) {
+    if (tabId && tabId !== senderTabId && !candidates.includes(tabId)) candidates.push(tabId);
+  }
+  for (const tabId of state.tabs) {
+    if (tabId && tabId !== senderTabId && !candidates.includes(tabId)) candidates.push(tabId);
+  }
+
+  for (const tabId of candidates) {
+    if (!state.tabs.has(tabId)) continue;
+    const view = tabViews.get(tabId);
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      return { tabId, view, win };
+    }
+  }
+  return null;
+}
+
+// Used by Settings > Page Colors > Pick from page. Returns a screenshot of the
+// page so the settings UI can sample any pixel from it, including images and
+// gradients the automatic extractor may not understand.
+ipcMain.handle('capture-page-for-color-pick', async (event) => {
+  try {
+    const source = findColorPickSourceTab(event.sender);
+    if (!source) return { error: 'Open a website tab first, then pick a color from it.' };
+
+    const targetContents = source.view.webContents;
+    const url = targetContents.getURL();
+    const lower = String(url || '').toLowerCase();
+    if (!lower || isWelcomeUrl(lower) || lower.startsWith('napture://') || lower.startsWith('ne://') || lower.startsWith('about:')) {
+      return { error: 'Open a website tab first, then pick a color from it.' };
+    }
+
+    const image = await targetContents.capturePage();
+    if (!image || image.isEmpty()) {
+      return { error: 'The page could not be captured. Open a website tab and try again.' };
+    }
+    const size = image.getSize();
+    return { dataUrl: image.toDataURL(), url, width: size.width, height: size.height };
+  } catch (e) {
+    return { error: 'The page could not be captured. Open a website tab and try again.' };
+  }
 });
 
 
@@ -5654,6 +5795,9 @@ ipcMain.handle('make-default-browser', async () => {
 });
 
 ipcMain.handle('save-setting', (event, { key, value }) => {
+  if (key === 'customBackgroundRules') {
+    value = customBackgroundRules.serializeRules(value);
+  }
   const res = setSetting(key, value);
   setSetting('settings_last_modified', Date.now());
   if (key === 'performanceMode') {
@@ -5692,6 +5836,9 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
     // Echo back to the sender only so its UI stays in sync without
     // affecting other windows.
     try { event.sender.send('setting-changed', { key, value }); } catch (e) {}
+  }
+  if (key === 'customBackgroundRules') {
+    refreshAllTabBackgrounds();
   }
   if (typeof scheduleDebouncedSyncPush === 'function') {
     scheduleDebouncedSyncPush();
@@ -6008,6 +6155,9 @@ ipcMain.on('extensions:open-popup', (event, payload) => {
 });
 
 ipcMain.handle('save-all-settings', (event, settings) => {
+  if (settings && settings.customBackgroundRules !== undefined) {
+    settings = { ...settings, customBackgroundRules: customBackgroundRules.serializeRules(settings.customBackgroundRules) };
+  }
   const res = saveAllSettings(settings);
   setSetting('settings_last_modified', Date.now());
   if (settings) {
@@ -6023,6 +6173,9 @@ ipcMain.handle('save-all-settings', (event, settings) => {
     }
   }
   broadcastSettingChanged('ALL', settings);
+  if (settings && settings.customBackgroundRules !== undefined) {
+    refreshAllTabBackgrounds();
+  }
   if (typeof scheduleDebouncedSyncPush === 'function') {
     scheduleDebouncedSyncPush();
   }
@@ -7124,6 +7277,7 @@ function getDefaultSettings() {
     profileName: 'Default User',
     theme: 'dark',
     dynamicBackground: true,
+    customBackgroundRules: '[]',
     roundedCorners: true,
     enableAnimations: true,
     showHomeBtn: true,
@@ -7187,6 +7341,7 @@ ipcMain.handle('reset-all-settings', () => {
     if (savedContainers !== null) setSetting('containers', savedContainers);
     if (savedContainerSites !== null) setSetting('containerSites', savedContainerSites);
   } catch (e) {}
+  refreshAllTabBackgrounds();
   const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
   if (focusedWindow && !focusedWindow.isDestroyed()) {
     getMainWindow().webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });

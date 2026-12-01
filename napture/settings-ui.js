@@ -41,6 +41,19 @@ function getReleaseNotesSource() {
   return _releaseNotesSource;
 }
 
+// The custom page-colour rules module is inlined into the settings page so the
+// form and the main process normalize and match rules the same way.
+let _customBackgroundRulesSource = null;
+function getCustomBackgroundRulesSource() {
+  if (_customBackgroundRulesSource !== null) return _customBackgroundRulesSource;
+  try {
+    _customBackgroundRulesSource = fs.readFileSync(path.join(__dirname, 'custom-background-rules.js'), 'utf8');
+  } catch (e) {
+    _customBackgroundRulesSource = '';
+  }
+  return _customBackgroundRulesSource;
+}
+
 const DEFAULT_TOOLBAR_LAYOUT = [
   { id: 'home-btn', type: 'system', name: 'Home Button', enabled: true },
   { id: 'sep-1', type: 'separator', name: 'Fixed Separator', enabled: true },
@@ -159,6 +172,7 @@ function getDefaultSettings() {
   return {
     // 1. Appearance & Features
     dynamicBackground: true,
+    customBackgroundRules: '[]',
     defaultZoom: '100',
     folderHoverOpen: false,
     switchToExistingTab: true,
@@ -1658,6 +1672,186 @@ function buildSettingsPage() {
       flex: 1;
     }
 
+    /* Custom Page Background Rules */
+    .page-color-swatch {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      flex-shrink: 0;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+    .page-color-rule-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .page-color-rule-info {
+      flex: 1;
+      min-width: 180px;
+    }
+    .page-color-rule-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-family: var(--font-mono, monospace);
+    }
+    .page-color-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      font-family: var(--font-sans, inherit);
+      background: rgba(127, 140, 255, 0.12);
+      color: var(--accent);
+    }
+    .page-color-badge.subdomains {
+      background: rgba(52, 211, 153, 0.12);
+      color: #34d399;
+    }
+    .page-color-form {
+      display: flex;
+      gap: 12px;
+      align-items: flex-end;
+      flex-wrap: wrap;
+    }
+    .page-color-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 130px;
+      flex: 1;
+    }
+    .page-color-field > span {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .page-color-field input[type="text"] {
+      width: 100%;
+    }
+    .page-color-color-input {
+      width: 44px;
+      height: 34px;
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-input);
+      cursor: pointer;
+    }
+    input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+    input[type="color"]::-webkit-color-swatch { border: none; border-radius: 5px; }
+    .page-color-hex {
+      width: 100px;
+      min-width: 100px;
+      flex: 0 0 auto;
+      font-family: var(--font-mono, monospace);
+    }
+    .page-color-actions,
+    .page-color-rule-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .page-color-empty {
+      color: var(--text-muted);
+      font-size: 12px;
+      padding: 20px;
+      text-align: center;
+    }
+    .page-color-picker-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(5, 6, 10, 0.78);
+      padding: 24px;
+    }
+    .page-color-picker-overlay.open { display: flex; }
+    .page-color-picker-panel {
+      width: min(960px, 96vw);
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .page-color-picker-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .page-color-picker-title {
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .page-color-picker-url {
+      font-size: 11px;
+      color: var(--text-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 55%;
+    }
+    .page-color-picker-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+      border-radius: 10px;
+      overflow: auto;
+    }
+    #page-color-picker-canvas {
+      display: block;
+      max-width: 100%;
+      max-height: 62vh;
+      cursor: crosshair;
+    }
+    .page-color-picker-foot {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .page-color-picker-preview {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .page-color-picker-preview-swatch {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: #000;
+    }
+    .page-color-picker-value {
+      font-family: var(--font-mono, monospace);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .page-color-picker-hint {
+      flex: 1;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
     /* Protocols & Resolver Cluster Styles */
     .resolver-item {
       display: flex;
@@ -1775,6 +1969,15 @@ function buildSettingsPage() {
           <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.92 0 1.7-.72 1.7-1.61 0-.43-.17-.83-.44-1.13-.27-.3-.44-.7-.44-1.13 0-.89.72-1.61 1.61-1.61h1.9c3.09 0 5.67-2.58 5.67-5.67 0-4.97-4.43-8.85-10-8.85z"></path>
         </svg>
         <span>${t('nav_appearance')}</span>
+      </li>
+      <li class="nav-item" data-target="page-colors">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22a10 10 0 1 1 10-10c0 2.21-1.79 4-4 4h-2a2 2 0 0 0-1.5 3.32A2 2 0 0 1 12 22z"></path>
+          <circle cx="7.5" cy="11.5" r="1"></circle>
+          <circle cx="12" cy="7.5" r="1"></circle>
+          <circle cx="16.5" cy="11.5" r="1"></circle>
+        </svg>
+        <span>${t('nav_page_colors')}</span>
       </li>
       <li class="nav-item" data-target="toolbar">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1946,6 +2149,52 @@ function buildSettingsPage() {
               </div>
               <label class="switch"><input type="checkbox" id="setting-switchToExistingTab" ${settings.switchToExistingTab !== false ? 'checked' : ''}><span class="slider"></span></label>
             </div>
+          </div>
+        </div>
+
+        <!-- SECTION: Custom Page Backgrounds -->
+        <div class="section" id="sec-page-colors">
+          <div class="section-header"><h2 class="section-title">${t('sec_page_colors')}</h2></div>
+          <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 16px; max-width: 780px;">
+            ${t('page_colors_desc')}
+          </div>
+          <div class="card-group">
+            <div class="card-row" style="padding: 18px 20px;">
+              <div class="row-info" style="width: 100%;">
+              <div class="row-label" id="page-color-form-title">${t('page_color_add_title')}</div>
+              <div class="row-desc" style="margin-bottom: 14px;">${t('page_color_add_desc')}</div>
+              <div class="page-color-form">
+                <label class="page-color-field" style="flex: 1.4;">
+                  <span>${t('page_color_domain_label')}</span>
+                  <input type="text" id="page-color-domain" placeholder="example.com" spellcheck="false">
+                </label>
+                <div class="page-color-field" style="flex: 0 0 auto; min-width: 0;">
+                  <span>${t('page_color_color_label')}</span>
+                  <div style="display: flex; gap: 8px; align-items: center;">
+                    <input type="color" id="page-color-input" class="page-color-color-input" value="#1e3a5f" aria-label="${t('page_color_color_label')}">
+                    <input type="text" id="page-color-hex" class="page-color-hex" value="#1e3a5f" maxlength="7" spellcheck="false" aria-label="${t('page_color_color_label')}">
+                  </div>
+                </div>
+                <div class="page-color-field" style="flex: 0 0 auto; min-width: 0;">
+                  <span>${t('page_color_subdomains_label')}</span>
+                  <label class="switch"><input type="checkbox" id="page-color-subdomains"><span class="slider"></span></label>
+                </div>
+                <div class="page-color-actions">
+                  <button class="btn btn-primary" id="btn-save-page-color">${t('page_color_add_btn')}</button>
+                  <button class="btn" id="btn-pick-page-color">${t('page_color_pick_btn')}</button>
+                  <button class="btn" id="btn-cancel-page-color" style="display: none;">${t('page_color_cancel_btn')}</button>
+                </div>
+              </div>
+              <div id="page-color-rule-status" style="font-size: 11.5px; min-height: 16px; margin-top: 8px; color: var(--text-muted);"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-header" style="margin-top: 26px;">
+            <h2 class="section-title" style="font-size: 15px;">${t('page_color_saved_title')}</h2>
+          </div>
+          <div class="card-group" id="page-color-rules-container">
+            <!-- Saved color rules are rendered by the settings script -->
           </div>
         </div>
 
@@ -2581,11 +2830,34 @@ function buildSettingsPage() {
     </div>
   </div>
 
+  <!-- Page color picker (eyedropper) -->
+  <div class="page-color-picker-overlay" id="page-color-picker-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-label="${t('page_color_picker_title')}">
+    <div class="page-color-picker-panel">
+      <div class="page-color-picker-head">
+        <div class="page-color-picker-title">${t('page_color_picker_title')}</div>
+        <div class="page-color-picker-url" id="page-color-picker-url"></div>
+      </div>
+      <div class="page-color-picker-stage">
+        <canvas id="page-color-picker-canvas"></canvas>
+      </div>
+      <div class="page-color-picker-foot">
+        <div class="page-color-picker-preview">
+          <span class="page-color-picker-preview-swatch" id="page-color-picker-swatch"></span>
+          <span class="page-color-picker-value" id="page-color-picker-value">-</span>
+        </div>
+        <div class="page-color-picker-hint" id="page-color-picker-hint">${t('page_color_picker_hint')}</div>
+        <button class="btn" id="btn-page-color-picker-cancel">${t('page_color_picker_cancel')}</button>
+        <button class="btn btn-primary" id="btn-page-color-picker-use" disabled>${t('page_color_picker_use')}</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification container -->
   <div id="toast-bar" style="display: none;"></div>
 
   <script>
 ${getReleaseNotesSource()}
+${getCustomBackgroundRulesSource()}
     const navItems = document.querySelectorAll('.nav-item');
     const sections = document.querySelectorAll('.section');
     const searchInput = document.getElementById('search-filter');
@@ -5280,6 +5552,346 @@ ${getReleaseNotesSource()}
         window.naptureAPI.onContainersChanged(applyContainerSettingsState);
       }
     }
+
+    // --- Custom Page Background Rules ---
+    const pageColorRulesApi = window.NaptureCustomBackgroundRules || null;
+    const pageColorDomainInput = document.getElementById('page-color-domain');
+    const pageColorInput = document.getElementById('page-color-input');
+    const pageColorHexInput = document.getElementById('page-color-hex');
+    const pageColorSubdomainsInput = document.getElementById('page-color-subdomains');
+    const pageColorStatus = document.getElementById('page-color-rule-status');
+    const pageColorRulesContainer = document.getElementById('page-color-rules-container');
+    const pageColorSaveBtn = document.getElementById('btn-save-page-color');
+    const pageColorCancelBtn = document.getElementById('btn-cancel-page-color');
+    const pageColorPickBtn = document.getElementById('btn-pick-page-color');
+    const pageColorFormTitle = document.getElementById('page-color-form-title');
+    const pageColorPickerOverlay = document.getElementById('page-color-picker-overlay');
+    const pageColorPickerCanvas = document.getElementById('page-color-picker-canvas');
+    const pageColorPickerUrl = document.getElementById('page-color-picker-url');
+    const pageColorPickerHint = document.getElementById('page-color-picker-hint');
+    const pageColorPickerValue = document.getElementById('page-color-picker-value');
+    const pageColorPickerSwatch = document.getElementById('page-color-picker-swatch');
+    const pageColorPickerUseBtn = document.getElementById('btn-page-color-picker-use');
+    const pageColorPickerCancelBtn = document.getElementById('btn-page-color-picker-cancel');
+
+    const PAGE_COLOR_DEFAULT = '#1e3a5f';
+    let pageColorRules = [];
+    let editingPageColorRuleId = null;
+    let pageColorPickedColor = null;
+    let pageColorPickerContext = null;
+
+    function normalizePageColor(value) {
+      if (pageColorRulesApi) return pageColorRulesApi.normalizeColor(value);
+      const trimmed = String(value == null ? '' : value).trim().toLowerCase();
+      return /^#([0-9a-f]{3}|[0-9a-f]{6})$/.test(trimmed) ? trimmed : null;
+    }
+
+    function normalizePageColorDomain(value) {
+      if (pageColorRulesApi) return pageColorRulesApi.normalizeDomain(value);
+      const trimmed = String(value == null ? '' : value).trim().toLowerCase();
+      return trimmed || null;
+    }
+
+    function createPageColorRuleId() {
+      if (pageColorRulesApi) return pageColorRulesApi.createRuleId();
+      return 'cbr-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+    }
+
+    function readPageColorRulesValue(rawRules) {
+      if (pageColorRulesApi) return pageColorRulesApi.parseRules(rawRules);
+      try {
+        const parsed = typeof rawRules === 'string' ? JSON.parse(rawRules) : rawRules;
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function loadPageColorRules() {
+      pageColorRules = readPageColorRulesValue(${JSON.stringify(settings.customBackgroundRules || '[]')});
+    }
+
+    function savePageColorRules() {
+      const value = pageColorRulesApi ? pageColorRulesApi.serializeRules(pageColorRules) : JSON.stringify(pageColorRules);
+      persistSetting('customBackgroundRules', value);
+    }
+
+    function setPageColorStatus(message, isError) {
+      if (!pageColorStatus) return;
+      pageColorStatus.textContent = message || '';
+      pageColorStatus.style.color = isError ? '#f87171' : 'var(--text-muted)';
+    }
+
+    function setPageColorValue(value) {
+      const normalized = normalizePageColor(value);
+      if (!normalized) return false;
+      if (pageColorInput) pageColorInput.value = normalized;
+      if (pageColorHexInput) pageColorHexInput.value = normalized;
+      return true;
+    }
+
+    function renderPageColorRules() {
+      if (!pageColorRulesContainer) return;
+      if (!pageColorRules.length) {
+        pageColorRulesContainer.innerHTML = '<div class="page-color-empty">' + ${JSON.stringify(t('page_color_empty'))} + '</div>';
+        return;
+      }
+
+      let html = '';
+      pageColorRules.forEach(function (rule) {
+        const domain = escapeHtml(rule.domain);
+        const color = escapeHtml(rule.color);
+        const id = escapeHtml(rule.id);
+        const badge = rule.includeSubdomains
+          ? '<span class="page-color-badge subdomains">' + ${JSON.stringify(t('page_color_with_subdomains'))} + '</span>'
+          : '<span class="page-color-badge">' + ${JSON.stringify(t('page_color_domain_only'))} + '</span>';
+        html += '<div class="card-row page-color-rule-row" data-rule-id="' + id + '">' +
+          '<span class="page-color-swatch" style="background-color: ' + color + ';"></span>' +
+          '<div class="page-color-rule-info">' +
+            '<div class="row-label">' + domain + '</div>' +
+            '<div class="page-color-rule-meta"><span>' + color + '</span>' + badge + '</div>' +
+          '</div>' +
+          '<div class="page-color-rule-actions">' +
+            '<button class="btn btn-edit-page-color" data-rule-id="' + id + '">' + ${JSON.stringify(t('page_color_edit_btn'))} + '</button>' +
+            '<button class="btn btn-danger btn-delete-page-color" data-rule-id="' + id + '">' + ${JSON.stringify(t('page_color_delete_btn'))} + '</button>' +
+          '</div>' +
+        '</div>';
+      });
+      pageColorRulesContainer.innerHTML = html;
+
+      pageColorRulesContainer.querySelectorAll('.btn-edit-page-color').forEach(function (btn) {
+        btn.addEventListener('click', function () { startEditingPageColorRule(btn.getAttribute('data-rule-id')); });
+      });
+      pageColorRulesContainer.querySelectorAll('.btn-delete-page-color').forEach(function (btn) {
+        btn.addEventListener('click', function () { deletePageColorRule(btn.getAttribute('data-rule-id')); });
+      });
+    }
+
+    function startEditingPageColorRule(id) {
+      const rule = pageColorRules.find(function (item) { return item.id === id; });
+      if (!rule) return;
+      editingPageColorRuleId = rule.id;
+      if (pageColorDomainInput) pageColorDomainInput.value = rule.domain;
+      setPageColorValue(rule.color);
+      if (pageColorSubdomainsInput) pageColorSubdomainsInput.checked = !!rule.includeSubdomains;
+      if (pageColorSaveBtn) pageColorSaveBtn.textContent = ${JSON.stringify(t('page_color_update_btn'))};
+      if (pageColorCancelBtn) pageColorCancelBtn.style.display = '';
+      if (pageColorFormTitle) pageColorFormTitle.textContent = ${JSON.stringify(t('page_color_edit_title'))};
+      setPageColorStatus('');
+      if (pageColorDomainInput) pageColorDomainInput.focus();
+    }
+
+    function resetPageColorForm() {
+      editingPageColorRuleId = null;
+      if (pageColorDomainInput) pageColorDomainInput.value = '';
+      setPageColorValue(PAGE_COLOR_DEFAULT);
+      if (pageColorSubdomainsInput) pageColorSubdomainsInput.checked = false;
+      if (pageColorSaveBtn) pageColorSaveBtn.textContent = ${JSON.stringify(t('page_color_add_btn'))};
+      if (pageColorCancelBtn) pageColorCancelBtn.style.display = 'none';
+      if (pageColorFormTitle) pageColorFormTitle.textContent = ${JSON.stringify(t('page_color_add_title'))};
+      setPageColorStatus('');
+    }
+
+    function savePageColorRule() {
+      if (!pageColorRulesApi) {
+        setPageColorStatus(${JSON.stringify(t('page_color_unavailable'))}, true);
+        return;
+      }
+      const domain = normalizePageColorDomain(pageColorDomainInput ? pageColorDomainInput.value : '');
+      if (!domain) {
+        setPageColorStatus(${JSON.stringify(t('page_color_invalid_domain'))}, true);
+        return;
+      }
+      const color = normalizePageColor(pageColorHexInput ? pageColorHexInput.value : (pageColorInput ? pageColorInput.value : ''));
+      if (!color) {
+        setPageColorStatus(${JSON.stringify(t('page_color_invalid_color'))}, true);
+        return;
+      }
+      const includeSubdomains = !!(pageColorSubdomainsInput && pageColorSubdomainsInput.checked);
+      const duplicate = pageColorRules.find(function (item) {
+        return item.domain === domain && item.id !== editingPageColorRuleId;
+      });
+      if (duplicate) {
+        setPageColorStatus(${JSON.stringify(t('page_color_duplicate'))}, true);
+        return;
+      }
+
+      if (editingPageColorRuleId) {
+        const index = pageColorRules.findIndex(function (item) { return item.id === editingPageColorRuleId; });
+        if (index !== -1) {
+          pageColorRules[index] = { id: editingPageColorRuleId, domain: domain, color: color, includeSubdomains: includeSubdomains };
+        }
+      } else {
+        pageColorRules.push({ id: createPageColorRuleId(), domain: domain, color: color, includeSubdomains: includeSubdomains });
+      }
+
+      savePageColorRules();
+      renderPageColorRules();
+      resetPageColorForm();
+      setPageColorStatus(${JSON.stringify(t('page_color_saved'))}, false);
+      showToast(${JSON.stringify(t('page_color_saved'))});
+    }
+
+    function deletePageColorRule(id) {
+      pageColorRules = pageColorRules.filter(function (item) { return item.id !== id; });
+      savePageColorRules();
+      if (editingPageColorRuleId === id) resetPageColorForm();
+      renderPageColorRules();
+      showToast(${JSON.stringify(t('page_color_deleted'))});
+    }
+
+    function closePageColorPicker() {
+      if (!pageColorPickerOverlay) return;
+      pageColorPickerOverlay.classList.remove('open');
+      pageColorPickerOverlay.setAttribute('aria-hidden', 'true');
+      pageColorPickedColor = null;
+      if (pageColorPickerValue) pageColorPickerValue.textContent = '-';
+      if (pageColorPickerSwatch) pageColorPickerSwatch.style.backgroundColor = '#000000';
+      if (pageColorPickerUseBtn) pageColorPickerUseBtn.disabled = true;
+    }
+
+    async function openPageColorPicker() {
+      if (!window.naptureAPI || typeof window.naptureAPI.capturePageForColorPick !== 'function') {
+        showToast(${JSON.stringify(t('page_color_capture_failed'))});
+        return;
+      }
+      if (pageColorPickBtn) pageColorPickBtn.disabled = true;
+      try {
+        const shot = await window.naptureAPI.capturePageForColorPick();
+        if (!shot || shot.error) {
+          showToast((shot && shot.error) || ${JSON.stringify(t('page_color_capture_failed'))});
+          return;
+        }
+        const image = new Image();
+        image.onload = function () {
+          if (!pageColorPickerCanvas) return;
+          pageColorPickerCanvas.width = image.naturalWidth || shot.width || 1;
+          pageColorPickerCanvas.height = image.naturalHeight || shot.height || 1;
+          pageColorPickerContext = pageColorPickerCanvas.getContext('2d', { willReadFrequently: true });
+          if (pageColorPickerContext) {
+            pageColorPickerContext.drawImage(image, 0, 0);
+          }
+          if (pageColorPickerUrl) pageColorPickerUrl.textContent = shot.url || '';
+          if (pageColorPickerHint) pageColorPickerHint.textContent = ${JSON.stringify(t('page_color_picker_hint'))};
+          if (pageColorPickerOverlay) {
+            pageColorPickerOverlay.classList.add('open');
+            pageColorPickerOverlay.setAttribute('aria-hidden', 'false');
+          }
+          if (pageColorDomainInput && !pageColorDomainInput.value.trim()) {
+            try {
+              const host = new URL(shot.url).hostname.toLowerCase();
+              if (host) pageColorDomainInput.value = host;
+            } catch (e) {}
+          }
+        };
+        image.onerror = function () {
+          showToast(${JSON.stringify(t('page_color_capture_failed'))});
+        };
+        image.src = shot.dataUrl;
+      } catch (e) {
+        showToast(${JSON.stringify(t('page_color_capture_failed'))});
+      } finally {
+        if (pageColorPickBtn) pageColorPickBtn.disabled = false;
+      }
+    }
+
+    function samplePageColor(event) {
+      if (!pageColorPickerCanvas || !pageColorPickerContext) return;
+      const rect = pageColorPickerCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = Math.floor((event.clientX - rect.left) * (pageColorPickerCanvas.width / rect.width));
+      const y = Math.floor((event.clientY - rect.top) * (pageColorPickerCanvas.height / rect.height));
+      if (x < 0 || y < 0 || x >= pageColorPickerCanvas.width || y >= pageColorPickerCanvas.height) return;
+
+      let data;
+      try {
+        data = pageColorPickerContext.getImageData(x, y, 1, 1).data;
+      } catch (e) {
+        return;
+      }
+      const hex = '#' + [data[0], data[1], data[2]]
+        .map(function (channel) { return channel.toString(16).padStart(2, '0'); })
+        .join('');
+      pageColorPickedColor = hex;
+      if (pageColorPickerValue) pageColorPickerValue.textContent = hex;
+      if (pageColorPickerSwatch) pageColorPickerSwatch.style.backgroundColor = hex;
+      if (pageColorPickerUseBtn) pageColorPickerUseBtn.disabled = false;
+    }
+
+    loadPageColorRules();
+    renderPageColorRules();
+
+    // The page is generated when the settings window opens, so re-read the
+    // saved list. A reload (for example after a language change) or a synced
+    // update must never leave the form editing a stale snapshot.
+    if (window.naptureAPI && typeof window.naptureAPI.getSettings === 'function') {
+      window.naptureAPI.getSettings().then(function (allSettings) {
+        if (!allSettings || allSettings.customBackgroundRules === undefined) return;
+        if (editingPageColorRuleId) return;
+        pageColorRules = readPageColorRulesValue(allSettings.customBackgroundRules);
+        renderPageColorRules();
+      }).catch(function () {});
+    }
+    if (window.naptureAPI && typeof window.naptureAPI.onSettingChanged === 'function') {
+      window.naptureAPI.onSettingChanged(function (data) {
+        if (!data || data.key !== 'customBackgroundRules') return;
+        if (editingPageColorRuleId) return;
+        pageColorRules = readPageColorRulesValue(data.value);
+        renderPageColorRules();
+      });
+    }
+
+    if (pageColorSaveBtn) pageColorSaveBtn.addEventListener('click', savePageColorRule);
+    if (pageColorCancelBtn) pageColorCancelBtn.addEventListener('click', resetPageColorForm);
+    if (pageColorPickBtn) pageColorPickBtn.addEventListener('click', openPageColorPicker);
+    if (pageColorDomainInput) {
+      pageColorDomainInput.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          savePageColorRule();
+        }
+      });
+    }
+    if (pageColorInput) {
+      pageColorInput.addEventListener('input', function () {
+        if (pageColorHexInput) pageColorHexInput.value = pageColorInput.value;
+      });
+    }
+    if (pageColorHexInput) {
+      pageColorHexInput.addEventListener('input', function () {
+        const normalized = normalizePageColor(pageColorHexInput.value);
+        if (normalized && pageColorInput) pageColorInput.value = normalized;
+      });
+      pageColorHexInput.addEventListener('blur', function () {
+        const normalized = normalizePageColor(pageColorHexInput.value);
+        if (normalized) {
+          setPageColorValue(normalized);
+        } else {
+          setPageColorValue(pageColorInput ? pageColorInput.value : PAGE_COLOR_DEFAULT);
+          setPageColorStatus(${JSON.stringify(t('page_color_invalid_color'))}, true);
+        }
+      });
+    }
+    if (pageColorPickerCanvas) pageColorPickerCanvas.addEventListener('click', samplePageColor);
+    if (pageColorPickerUseBtn) {
+      pageColorPickerUseBtn.addEventListener('click', function () {
+        if (!pageColorPickedColor) return;
+        setPageColorValue(pageColorPickedColor);
+        setPageColorStatus(${JSON.stringify(t('page_color_sampled'))} + ' ' + pageColorPickedColor, false);
+        closePageColorPicker();
+      });
+    }
+    if (pageColorPickerCancelBtn) pageColorPickerCancelBtn.addEventListener('click', closePageColorPicker);
+    if (pageColorPickerOverlay) {
+      pageColorPickerOverlay.addEventListener('click', function (event) {
+        if (event.target === pageColorPickerOverlay) closePageColorPicker();
+      });
+    }
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && pageColorPickerOverlay && pageColorPickerOverlay.classList.contains('open')) {
+        closePageColorPicker();
+      }
+    });
 
     initContainerSettings();
 

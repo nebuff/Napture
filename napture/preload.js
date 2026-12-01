@@ -208,6 +208,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return status;
   },
   saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
+  capturePageForColorPick: () => ipcRenderer.invoke('capture-page-for-color-pick'),
   getContainers: () => ipcRenderer.invoke('containers:get-state'),
   createContainer: (data) => ipcRenderer.invoke('containers:create', data),
   updateContainer: (id, patch) => ipcRenderer.invoke('containers:update', { id, patch }),
