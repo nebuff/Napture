@@ -471,6 +471,7 @@ const EXCLUDED_SETTINGS_KEYS = new Set([
 function getChangedUserSettings() {
   const defaults = {
     dynamicBackground: true,
+    customBackgroundRules: '[]',
     defaultZoom: '100',
     folderHoverOpen: false,
     switchToExistingTab: true,

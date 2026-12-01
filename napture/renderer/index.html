@@ -139,6 +139,13 @@
           <div id="address-display" class="address-display"></div>
           <input type="text" id="address-input" class="hidden" placeholder="Search or type URL..." autocomplete="off">
           <div id="loading-indicator" class="loading-spinner hidden"></div>
+          <button id="page-actions-btn" class="page-actions-btn hidden" type="button" title="Page actions" aria-label="Page actions" aria-haspopup="menu">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <circle cx="12" cy="5" r="1.7"></circle>
+              <circle cx="12" cy="12" r="1.7"></circle>
+              <circle cx="12" cy="19" r="1.7"></circle>
+            </svg>
+          </button>
           <div id="address-suggestions" class="address-suggestions-box hidden"></div>
           <div id="address-loading-bar" class="address-loading-bar"></div>
         </div>
@@ -488,6 +495,8 @@
   </div>
 
   <script src="../site-palette.js"></script>
+  <script src="../custom-background-rules.js"></script>
+  <script src="../page-actions.js"></script>
   <script src="../favicon-contrast.js"></script>
   <script src="snippets-core.js"></script>
   <script src="bookmarks.js"></script>

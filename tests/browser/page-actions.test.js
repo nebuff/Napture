@@ -1,0 +1,304 @@
+/**
+ * @jest-environment jsdom
+ */
+const fs = require('fs');
+const path = require('path');
+const {
+  loadRendererFixture,
+  setRendererSetting,
+  sendTabContextMenuAction,
+  sendPageColorPicked
+} = require('./helpers/renderer-fixture');
+
+const root = path.join(__dirname, '..', '..');
+const pageActions = require(path.join(root, 'napture', 'page-actions.js'));
+// The UMD modules attach themselves to jsdom's window, matching the order the
+// real index.html loads them in before renderer.js.
+require(path.join(root, 'napture', 'custom-background-rules.js'));
+
+function read(relPath) {
+  return fs.readFileSync(path.join(root, relPath), 'utf8');
+}
+
+function flattenLabels(items) {
+  const labels = [];
+  (items || []).forEach((item) => {
+    if (!item) return;
+    if (item.label) labels.push(item.label);
+    if (Array.isArray(item.submenu)) labels.push(...flattenLabels(item.submenu));
+  });
+  return labels;
+}
+
+function findTopLevel(items, label) {
+  return (items || []).find((item) => item && item.label === label);
+}
+
+describe('page-actions menu model', () => {
+  const containers = [
+    { id: 'none', name: 'No Container', color: null },
+    { id: 'work', name: 'Work', color: '#e05252' },
+    { id: 'personal', name: 'Personal', color: '#4caf50' }
+  ];
+
+  it('extracts a clean hostname from http(s) URLs', () => {
+    expect(pageActions.hostFromUrl('https://www.Example.com/path?q=1')).toBe('www.example.com');
+    expect(pageActions.hostFromUrl('http://localhost:3000/')).toBe('localhost');
+    expect(pageActions.hostFromUrl('napture://welcome')).toBe('');
+    expect(pageActions.hostFromUrl('not a url')).toBe('');
+    expect(pageActions.hostFromUrl('')).toBe('');
+  });
+
+  it('builds a link-bar menu with nested page color and dynamic background panels', () => {
+    const items = pageActions.buildPageActionsMenu({
+      url: 'https://docs.example.com/guide',
+      dynamicBackground: true,
+      containers,
+      currentContainerId: 'work'
+    });
+
+    const labels = flattenLabels(items);
+    expect(labels).toEqual(expect.arrayContaining([
+      'Pick a color for docs.example.com…',
+      'Dynamic Background',
+      'Turn off Dynamic Background',
+      'Inspect Element',
+      'Move to Container',
+      'Mute / Unmute Tab',
+      'Copy Page Address',
+      'Reload Page',
+      'View Page Source',
+      'Save Page As…'
+    ]));
+    expect(labels).not.toContain('Page Colors');
+
+    const dynamic = findTopLevel(items, 'Dynamic Background');
+    expect(dynamic).toBeTruthy();
+    expect(dynamic.accelerator).toBe('On');
+    expect(dynamic.submenu[0]).toMatchObject({
+      label: 'Turn off Dynamic Background',
+      action: 'page-actions-toggle-dynamic'
+    });
+    expect(dynamic.submenu.some((item) => item.action === 'page-actions-pick-color')).toBe(true);
+    expect(dynamic.submenu.some((item) => item.action === 'page-actions-manage-colors')).toBe(false);
+  });
+
+  it('offers a clear-color action and an automatic-color action when a rule exists', () => {
+    const items = pageActions.buildPageActionsMenu({
+      url: 'https://example.com/',
+      dynamicBackground: false,
+      savedRule: { id: 'cbr-1', domain: 'example.com', color: '#123456', includeSubdomains: true },
+      containers,
+      currentContainerId: 'none'
+    });
+
+    const dynamic = findTopLevel(items, 'Dynamic Background');
+    expect(dynamic.accelerator).toBe('Off');
+    expect(dynamic.submenu[0].label).toBe('Turn on Dynamic Background');
+
+    const clear = dynamic.submenu.find((item) => item.action === 'page-actions-clear-color');
+    expect(clear).toEqual(expect.objectContaining({
+      label: 'Use automatic color',
+      payload: { ruleId: 'cbr-1' }
+    }));
+  });
+
+  it('marks the current container and offers every other container', () => {
+    const items = pageActions.buildPageActionsMenu({
+      url: 'https://example.com/',
+      containers,
+      currentContainerId: 'work'
+    });
+
+    const move = findTopLevel(items, 'Move to Container');
+    expect(move).toBeTruthy();
+    const choices = move.submenu.filter((item) => item.action === 'page-actions-move-container');
+    expect(choices).toHaveLength(3);
+    expect(choices.find((item) => item.payload.containerId === 'work').accelerator).toBe('Current');
+    expect(choices.find((item) => item.payload.containerId === 'personal').accelerator).toBe('');
+    expect(move.submenu.some((item) => item.action === 'page-actions-manage-containers')).toBe(true);
+  });
+
+  it('falls back to the default container and a generic pick label without a host', () => {
+    const items = pageActions.buildPageActionsMenu({ url: '', containers: [] });
+    const dynamic = findTopLevel(items, 'Dynamic Background');
+    const pick = dynamic.submenu.find((item) => item.action === 'page-actions-pick-color');
+    expect(pick.label).toBe('Pick a color for this page…');
+
+    const move = findTopLevel(items, 'Move to Container');
+    const choices = move.submenu.filter((item) => item.action === 'page-actions-move-container');
+    expect(choices).toHaveLength(1);
+    expect(choices[0].payload).toEqual({ containerId: 'none' });
+  });
+});
+
+describe('link-bar page actions integration', () => {
+  let renderer;
+  let button;
+  let showContextMenu;
+
+  beforeAll(async () => {
+    jest.useFakeTimers();
+    renderer = loadRendererFixture();
+    await Promise.resolve();
+    await Promise.resolve();
+    button = document.getElementById('page-actions-btn');
+  });
+
+  afterAll(() => {
+    jest.useRealTimers();
+  });
+
+  beforeEach(() => {
+    window.tabs = [];
+    window.activeTabId = null;
+    setRendererSetting('switchToExistingTab', false);
+    setRendererSetting('customBackgroundRules', '[]');
+    setRendererSetting('dynamicBackground', true);
+    window.naptureAPI.createTab = jest.fn();
+    window.naptureAPI.switchTab = jest.fn();
+    window.naptureAPI.saveSetting = jest.fn();
+    window.naptureAPI.startPageColorPick = jest.fn(() => Promise.resolve({ ok: true }));
+    window.naptureAPI.inspectActiveTab = jest.fn();
+    showContextMenu = jest.fn();
+    window.naptureAPI.showTabContextMenu = showContextMenu;
+  });
+
+  it('shows the three-dot button only for real pages', () => {
+    renderer.createTab('napture://welcome', true);
+    expect(button.classList.contains('hidden')).toBe(true);
+
+    renderer.createTab('https://docs.example.com/guide', true);
+    expect(button.classList.contains('hidden')).toBe(false);
+  });
+
+  it('opens the nested page actions menu from the button', () => {
+    renderer.createTab('https://docs.example.com/guide', true);
+    button.click();
+
+    expect(showContextMenu).toHaveBeenCalledTimes(1);
+    const [items, coords] = showContextMenu.mock.calls[0];
+    expect(items.some((item) => item.label === 'Page Colors')).toBe(false);
+    const dynamic = items.find((item) => item.label === 'Dynamic Background');
+    expect(dynamic.submenu.some((item) => item.action === 'page-actions-pick-color')).toBe(true);
+    expect(coords).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+  });
+
+  it('toggles Dynamic Background from the nested menu', () => {
+    renderer.createTab('https://docs.example.com/guide', true);
+    sendTabContextMenuAction('page-actions-toggle-dynamic');
+
+    expect(window.naptureAPI.saveSetting).toHaveBeenCalledWith('dynamicBackground', false);
+  });
+
+  it('starts the eyedropper for the active tab', () => {
+    renderer.createTab('https://docs.example.com/guide', true);
+    sendTabContextMenuAction('page-actions-pick-color');
+
+    expect(window.naptureAPI.startPageColorPick).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores a sampled color as a domain rule', () => {
+    renderer.createTab('https://docs.example.com/guide', true);
+    sendPageColorPicked({
+      url: 'https://docs.example.com/guide',
+      color: '#A1B2C3',
+      includeSubdomains: true
+    });
+
+    const call = window.naptureAPI.saveSetting.mock.calls.find(([key]) => key === 'customBackgroundRules');
+    expect(call).toBeTruthy();
+    const rules = JSON.parse(call[1]);
+    expect(rules).toEqual([
+      expect.objectContaining({
+        domain: 'docs.example.com',
+        color: '#a1b2c3',
+        includeSubdomains: true
+      })
+    ]);
+  });
+
+  it('clears the saved rule for the current domain', () => {
+    renderer.createTab('https://docs.example.com/guide', true);
+    setRendererSetting('customBackgroundRules', JSON.stringify([
+      { id: 'cbr-docs', domain: 'docs.example.com', color: '#123456', includeSubdomains: false }
+    ]));
+
+    sendTabContextMenuAction('page-actions-clear-color', { ruleId: 'cbr-docs' });
+
+    const call = window.naptureAPI.saveSetting.mock.calls.find(([key]) => key === 'customBackgroundRules');
+    expect(call).toBeTruthy();
+    expect(JSON.parse(call[1])).toEqual([]);
+  });
+});
+
+describe('link-bar page actions wiring', () => {
+  const shell = read('napture/renderer/index.html');
+  const renderer = read('napture/renderer/renderer.js');
+  const main = read('napture/main.js');
+  const preload = read('napture/preload.js');
+  const css = read('napture/newebx/chrome/userChrome.css');
+  const picker = read('napture/renderer/page-color-picker.html');
+
+  it('places a three-dot button at the right edge of the address container', () => {
+    const addressStart = shell.indexOf('id="address-container"');
+    const addressEnd = shell.indexOf('id="address-suggestions"');
+    const buttonAt = shell.indexOf('id="page-actions-btn"');
+    expect(addressStart).toBeGreaterThan(-1);
+    expect(buttonAt).toBeGreaterThan(addressStart);
+    expect(buttonAt).toBeLessThan(addressEnd);
+    expect(shell).toContain('aria-label="Page actions"');
+    expect(shell).toContain('<script src="../page-actions.js"></script>');
+    expect(shell).toContain('<script src="../custom-background-rules.js"></script>');
+    expect(css).toContain('#page-actions-btn');
+  });
+
+  it('builds and dispatches the menu from the renderer', () => {
+    expect(renderer).toContain('function buildPageActionsMenuItems()');
+    expect(renderer).toContain('function openPageActionsMenu()');
+    expect(renderer).toContain('function handlePageAction(action, payload)');
+    expect(renderer).toContain("action.indexOf('page-actions-') === 0");
+    expect(renderer).toContain('NapturePageActions.buildPageActionsMenu');
+    expect(renderer).toContain('onPageColorPicked');
+  });
+
+  it('saves picked colors as domain rules and can clear them', () => {
+    expect(renderer).toContain('api.upsertRule(rules');
+    expect(renderer).toContain("saveSetting('customBackgroundRules'");
+    expect(renderer).toContain('api.removeRule(readCustomBackgroundRules()');
+    expect(renderer).toContain("saveSetting('dynamicBackground'");
+    expect(renderer).not.toContain('page-actions-manage-colors');
+  });
+
+  it('captures the active page and hosts the eyedropper in a top-level overlay view', () => {
+    expect(main).toContain("ipcMain.handle('start-page-color-pick'");
+    expect(main).toContain('capturePage()');
+    expect(main).toContain("win.webContents.send('page-color-picked'");
+    expect(main).toContain("ipcMain.on('finish-page-color-pick'");
+    expect(main).toContain("ipcMain.on('cancel-page-color-pick'");
+    expect(main).toContain('page-color-picker.html');
+    expect(main).toContain("'inspect-active-tab'");
+    expect(main).toContain("'page-actions-view-source'");
+    expect(main).toContain("'page-actions-save-as'");
+  });
+
+  it('exposes the page action APIs through the chrome preload bridge', () => {
+    expect(preload).toContain('startPageColorPick');
+    expect(preload).toContain('finishPageColorPick');
+    expect(preload).toContain('cancelPageColorPick');
+    expect(preload).toContain('onPageColorPicked');
+    expect(preload).toContain('inspectActiveTab');
+    expect(preload).toContain('viewPageSource');
+    expect(preload).toContain('savePageAs');
+  });
+
+  it('renders a full-page screenshot picker with scope and apply controls', () => {
+    expect(picker).toContain('id="page-color-canvas"');
+    expect(picker).toContain('window.showShot');
+    expect(picker).toContain('getImageData');
+    expect(picker).toContain('id="include-subdomains"');
+    expect(picker).toContain('id="btn-apply"');
+    expect(picker).toContain('finishPageColorPick');
+    expect(picker).toContain('cancelPageColorPick');
+  });
+});

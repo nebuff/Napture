@@ -159,6 +159,7 @@ function getDefaultSettings() {
   return {
     // 1. Appearance & Features
     dynamicBackground: true,
+    customBackgroundRules: '[]',
     defaultZoom: '100',
     folderHoverOpen: false,
     switchToExistingTab: true,

@@ -19,6 +19,7 @@ const {
 const tabSleeper = require('./tab-sleeper');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
+const customBackgroundRules = require('./custom-background-rules');
 const faviconContrast = require('./favicon-contrast');
 const { getWidevineStatus, registerWidevineCdm, startWidevineComponents } = require('./widevine');
 // The global design system, inlined into standalone overlay documents that are
@@ -171,9 +172,12 @@ function scheduleOverlayTeardown(win, state, key, delayMs = 60000) {
       ? state.omnibarPopupView
       : key === 'suggestions'
         ? state.suggestionsView
-        : state.contextMenuView;
+        : key === 'pageColor'
+          ? state.pageColorPickerView
+          : state.contextMenuView;
     if (!view) return;
     if (key === 'omnibar' && state.isOmnibarPopupVisible) return;
+    if (key === 'pageColor' && state.isPageColorPickerVisible) return;
 
     try {
       if (win.contentView && win.contentView.children && win.contentView.children.includes(view)) {
@@ -191,6 +195,10 @@ function scheduleOverlayTeardown(win, state, key, delayMs = 60000) {
     } else if (key === 'suggestions') {
       state.suggestionsView = null;
       state.isSuggestionsViewLoaded = false;
+    } else if (key === 'pageColor') {
+      state.pageColorPickerView = null;
+      state.isPageColorPickerLoaded = false;
+      state.pendingPageColorPicker = null;
     } else {
       state.contextMenuView = null;
       state.isContextMenuViewLoaded = false;
@@ -922,10 +930,239 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
   }
 }
 
+// ---- Link-bar page actions: screenshot eyedropper overlay ----
+// Settings has its own eyedropper, but the Page Actions menu lives in the chrome
+// above the native page view. This overlay is a WebContentsView that sits in the
+// tab's exact bounds, shows a frozen screenshot of the page, and reports the
+// clicked pixel. That keeps sampling working regardless of page CSP, canvas
+// tainting or cross-origin restrictions.
+function initPageColorPickerOverlay(win, state) {
+  if (state.pageColorPickerView && state.pageColorPickerView.webContents && !state.pageColorPickerView.webContents.isDestroyed()) return;
+  state.pageColorPickerView = null;
+  state.isPageColorPickerVisible = false;
+  state.isPageColorPickerLoaded = false;
+  state.pendingPageColorPicker = null;
+  state.pageColorPickerUrl = '';
+}
+
+function ensurePageColorPickerOverlay(win, state) {
+  if (state.pageColorPickerView && state.pageColorPickerView.webContents && !state.pageColorPickerView.webContents.isDestroyed()) {
+    return state.pageColorPickerView;
+  }
+  clearOverlayTeardown(state, 'pageColor');
+  state.isPageColorPickerLoaded = false;
+
+  state.pageColorPickerView = new WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  state.pageColorPickerView.setBackgroundColor('#00000000');
+  if (typeof state.pageColorPickerView.setIgnoreMouseEvents === 'function') {
+    state.pageColorPickerView.setIgnoreMouseEvents(true, { forward: true });
+  }
+  state.pageColorPickerView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+  if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.pageColorPickerView)) {
+    win.contentView.addChildView(state.pageColorPickerView);
+  }
+
+  state.pageColorPickerView.webContents.loadFile(path.join(__dirname, 'renderer', 'page-color-picker.html'))
+    .then(() => {
+      state.isPageColorPickerLoaded = true;
+      if (state.pendingPageColorPicker) {
+        const pending = state.pendingPageColorPicker;
+        state.pendingPageColorPicker = null;
+        showPageColorPicker(win, state, pending.view, pending.shot);
+      }
+    })
+    .catch((err) => {
+      console.error('[PageColorPicker] Failed to load overlay:', err);
+      state.pageColorPickerView = null;
+      state.isPageColorPickerVisible = false;
+    });
+
+  return state.pageColorPickerView;
+}
+
+function showPageColorPicker(win, state, view, shot) {
+  if (!win || win.isDestroyed() || !state || !view) return;
+  clearOverlayTeardown(state, 'pageColor');
+  const overlay = ensurePageColorPickerOverlay(win, state);
+  if (!overlay) return;
+  if (!state.isPageColorPickerLoaded) {
+    state.pendingPageColorPicker = { view, shot };
+    return;
+  }
+
+  let bounds;
+  try { bounds = view.getBounds(); } catch (e) { bounds = null; }
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+    try { bounds = state.lastViewportBounds; } catch (e) { bounds = null; }
+  }
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+
+  if (win.contentView && win.contentView.children) {
+    if (!win.contentView.children.includes(overlay)) {
+      win.contentView.addChildView(overlay);
+    } else {
+      const idx = win.contentView.children.indexOf(overlay);
+      if (idx !== win.contentView.children.length - 1) {
+        win.contentView.addChildView(overlay);
+      }
+    }
+  }
+  if (typeof overlay.setIgnoreMouseEvents === 'function') {
+    overlay.setIgnoreMouseEvents(false);
+  }
+  overlay.setBounds(bounds);
+  state.isPageColorPickerVisible = true;
+  state.pageColorPickerUrl = shot && shot.url ? shot.url : '';
+
+  const payload = JSON.stringify(shot || {});
+  // Build the call without a template literal: a URL containing a backtick must
+  // not be able to terminate the injected script.
+  overlay.webContents.executeJavaScript('window.showShot && window.showShot(' + payload + ');').catch((err) => {
+    console.error('[PageColorPicker] Failed to show screenshot:', err);
+  });
+}
+
+function hidePageColorPicker(win, state) {
+  if (!win || win.isDestroyed() || !state || !state.pageColorPickerView) return;
+  const wasVisible = !!state.isPageColorPickerVisible;
+  state.isPageColorPickerVisible = false;
+  state.pageColorPickerUrl = '';
+  state.pendingPageColorPicker = null;
+  try {
+    state.pageColorPickerView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    if (typeof state.pageColorPickerView.setIgnoreMouseEvents === 'function') {
+      state.pageColorPickerView.setIgnoreMouseEvents(true, { forward: true });
+    }
+  } catch (e) {}
+  if (wasVisible) {
+    const activeView = getActiveView(win);
+    if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
+      try { activeView.webContents.focus(); } catch (e) {}
+    }
+  }
+  scheduleOverlayTeardown(win, state, 'pageColor');
+}
+
+function getPageActionTarget(event) {
+  const win = getWindowFromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return null;
+  const state = getWindowState(win);
+  const view = getActiveView(win);
+  if (!state || !view || !view.webContents || view.webContents.isDestroyed()) return null;
+  let url = '';
+  try { url = view.webContents.getURL(); } catch (e) {}
+  if (!url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:')) return null;
+  return { win, state, view, url };
+}
+
+ipcMain.handle('start-page-color-pick', async (event) => {
+  const target = getPageActionTarget(event);
+  if (!target) return { error: 'Open a website tab first, then pick a color from it.' };
+  const { win, state, view, url } = target;
+  try {
+    hideContextMenu(win);
+    hideOmnibarPopup(win);
+    const image = await view.webContents.capturePage();
+    if (!image || image.isEmpty()) {
+      return { error: 'The page could not be captured. Open a website tab and try again.' };
+    }
+    const size = image.getSize();
+    const existingRule = customBackgroundRules.findRuleForUrl(readCustomBackgroundRules(), url);
+    showPageColorPicker(win, state, view, {
+      dataUrl: image.toDataURL(),
+      url,
+      width: size.width,
+      height: size.height,
+      includeSubdomains: !!(existingRule && existingRule.includeSubdomains)
+    });
+    return { ok: true };
+  } catch (e) {
+    return { error: 'The page could not be captured. Open a website tab and try again.' };
+  }
+});
+
+ipcMain.on('finish-page-color-pick', (event, payload) => {
+  const win = getWindowFromWebContents(event.sender);
+  const state = getWindowState(win);
+  if (!win || !state || !state.pageColorPickerView) return;
+  if (event.sender !== state.pageColorPickerView.webContents) return;
+  const color = customBackgroundRules.normalizeColor(payload && payload.color);
+  if (!color) return;
+  const url = state.pageColorPickerUrl || '';
+  if (!url) return;
+  hidePageColorPicker(win, state);
+  try {
+    win.webContents.send('page-color-picked', {
+      url,
+      color,
+      includeSubdomains: !!(payload && payload.includeSubdomains)
+    });
+  } catch (e) {}
+});
+
+ipcMain.on('cancel-page-color-pick', (event) => {
+  const win = getWindowFromWebContents(event.sender);
+  const state = getWindowState(win);
+  if (!win || !state || !state.pageColorPickerView) return;
+  if (event.sender !== state.pageColorPickerView.webContents) return;
+  hidePageColorPicker(win, state);
+});
+
+ipcMain.handle('inspect-active-tab', (event) => {
+  const target = getPageActionTarget(event);
+  if (!target) return false;
+  try {
+    const contents = target.view.webContents;
+    if (typeof contents.isDevToolsOpened === 'function' && contents.isDevToolsOpened()) {
+      contents.focus();
+      return true;
+    }
+    contents.openDevTools({ mode: 'detach' });
+    return true;
+  } catch (e) {
+    return false;
+  }
+});
+
+ipcMain.handle('page-actions-view-source', (event) => {
+  const target = getPageActionTarget(event);
+  if (!target) return false;
+  try {
+    const sourceUrl = /^(https?|file):/i.test(target.url) ? `view-source:${target.url}` : target.url;
+    target.win.webContents.send('open-url-in-new-tab', {
+      url: sourceUrl,
+      containerId: getTabContainerId(target.state.activeTabId)
+    });
+    return true;
+  } catch (e) {
+    return false;
+  }
+});
+
+ipcMain.handle('page-actions-save-as', (event) => {
+  const target = getPageActionTarget(event);
+  if (!target) return false;
+  try {
+    target.view.webContents.downloadURL(target.url);
+    return true;
+  } catch (e) {
+    return false;
+  }
+});
+
 ipcMain.on('show-tab-context-menu', (event, items, coords) => {
   try {
     const win = getWindowFromWebContents(event.sender) || getMainWindow();
     if (!win || win.isDestroyed() || !Array.isArray(items)) return;
+    const menuState = getWindowState(win);
+    if (menuState && menuState.isPageColorPickerVisible) hidePageColorPicker(win, menuState);
 
     const buildTemplate = (menuItems) => menuItems.map(item => {
       if (!item) return null;
@@ -1312,6 +1549,7 @@ function getWindowFromWebContents(webContents) {
       if (state.suggestionsView && !state.suggestionsView.webContents.isDestroyed() && state.suggestionsView.webContents === webContents) return w;
       if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === webContents) return w;
       if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === webContents) return w;
+      if (state.pageColorPickerView && !state.pageColorPickerView.webContents.isDestroyed() && state.pageColorPickerView.webContents === webContents) return w;
       if (state.tabs) {
         for (const tabId of state.tabs) {
           const view = tabViews.get(tabId);
@@ -1545,7 +1783,30 @@ function injectRoundingElements(webContents) {
 const tabViews = new Map(); // tabId -> WebContentsView
 const tabContainers = new Map(); // tabId -> container id (none = default session)
 const tabFavicons = new Map(); // tabId -> last favicon URL seen (for cross-window UI)
-const tabThemeColors = new Map(); // tabId -> last resolved dynamic-background colour (null = none)
+const tabThemeColors = new Map(); // tabId -> last auto-detected dynamic-background colour (null = none)
+
+// Custom per-domain rules override the automatically extracted tone. The parsed
+// list is cached against the raw stored value so navigation stays cheap.
+let customBackgroundRulesCache = { raw: '', rules: [] };
+
+function readCustomBackgroundRules() {
+  let raw = '';
+  try { raw = getSetting('customBackgroundRules', ''); } catch (e) { return []; }
+  if (raw == null) raw = '';
+  if (typeof raw !== 'string') {
+    try { raw = JSON.stringify(raw); } catch (e) { raw = ''; }
+  }
+  if (customBackgroundRulesCache.raw !== raw) {
+    customBackgroundRulesCache = { raw: raw, rules: customBackgroundRules.parseRules(raw) };
+  }
+  return customBackgroundRulesCache.rules;
+}
+
+function getCustomPageBackground(url) {
+  if (!url) return null;
+  const rule = customBackgroundRules.findRuleForUrl(readCustomBackgroundRules(), url);
+  return rule ? rule.color : null;
+}
 const configuredContainerSessions = new WeakSet();
 
 // Set inside app.whenReady() once the ad blocker and privacy handlers exist.
@@ -1867,6 +2128,7 @@ function createWarmWindow() {
   windowStates.set(win, state);
   initContextMenuOverlay(win, state);
   initOmnibarPopupOverlay(win, state);
+  initPageColorPickerOverlay(win, state);
   // Note: do NOT add to browserWindows yet – it's not a real window until claimed
 
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -2026,6 +2288,7 @@ function createBrowserWindow(options = {}) {
   browserWindows.add(win);
   initContextMenuOverlay(win, state);
   initOmnibarPopupOverlay(win, state);
+  initPageColorPickerOverlay(win, state);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   setupKeyboardShortcuts(win.webContents);
 
@@ -2128,6 +2391,10 @@ function createBrowserWindow(options = {}) {
         if (state.omnibarPopupView) {
           try { state.omnibarPopupView.webContents.destroy(); } catch(e) {}
           state.omnibarPopupView = null;
+        }
+        if (state.pageColorPickerView) {
+          try { state.pageColorPickerView.webContents.destroy(); } catch(e) {}
+          state.pageColorPickerView = null;
         }
       }
       if (browserWindows.size === 0 && !isUpdating && !isImporting) {
@@ -2577,16 +2844,22 @@ function setupTabView(view, tabId, win) {
         }
       } else {
         const cachedColor = themeColorCache.get(url);
-        if (cachedColor) {
-          setWebContentsMaskColor(cachedColor);
-          tabThemeColors.set(tabId, cachedColor === 'transparent' ? null : cachedColor);
-          if (activeWin && !activeWin.isDestroyed()) {
-            activeWin.webContents.send('theme-color-updated', { tabId, color: cachedColor === 'transparent' ? null : cachedColor });
-          }
+        const autoColor = cachedColor === undefined ? undefined : (cachedColor === 'transparent' ? null : cachedColor);
+        if (autoColor !== undefined) {
+          tabThemeColors.set(tabId, autoColor);
         } else {
           // Unknown destination: drop the previous page's tone instead of
           // carrying it over until the new page reports its own.
           tabThemeColors.delete(tabId);
+        }
+        // A custom rule applies immediately, even before the page reports its
+        // own tone.
+        const effectiveColor = getCustomPageBackground(url) || autoColor;
+        if (effectiveColor !== undefined) {
+          setWebContentsMaskColor(effectiveColor || 'transparent');
+          if (activeWin && !activeWin.isDestroyed()) {
+            activeWin.webContents.send('theme-color-updated', { tabId, color: effectiveColor || null });
+          }
         }
       }
       if (activeWin && !activeWin.isDestroyed()) {
@@ -2824,13 +3097,16 @@ function setupTabView(view, tabId, win) {
       if (isBlended && result.color === null) {
         themeColorCache.set(webContents.getURL(), 'transparent');
       }
-      const themeColor = isBlended ? result.color : 'transparent';
+      // Remember only the page's own tone per tab so the automatic colour is
+      // restored if a custom rule is later removed.
+      const autoThemeColor = isBlended ? (result.color || null) : null;
+      tabThemeColors.set(tabId, autoThemeColor);
+      // An explicit rule for this host wins over the detected tone.
+      const themeColor = getCustomPageBackground(webContents.getURL()) || autoThemeColor;
       setWebContentsMaskColor(themeColor);
-      // Remember per tab so the tone survives moving the tab to another window.
-      tabThemeColors.set(tabId, isBlended ? (result.color || null) : null);
 
       if (activeWin && !activeWin.isDestroyed()) {
-        activeWin.webContents.send('theme-color-updated', { tabId, color: isBlended ? (result.color || null) : null });
+        activeWin.webContents.send('theme-color-updated', { tabId, color: themeColor || null });
       }
     }).catch(() => {
       const activeWin = getTargetWin();
@@ -2841,9 +3117,10 @@ function setupTabView(view, tabId, win) {
           activeWin.webContents.send('theme-color-updated', { tabId, color: null });
         }
       } else {
-        setWebContentsMaskColor('#ffffff');
+        const fallbackColor = getCustomPageBackground(url) || '#ffffff';
+        setWebContentsMaskColor(fallbackColor);
         if (activeWin && !activeWin.isDestroyed()) {
-          activeWin.webContents.send('theme-color-updated', { tabId, color: '#ffffff' });
+          activeWin.webContents.send('theme-color-updated', { tabId, color: fallbackColor });
         }
       }
     });
@@ -3894,11 +4171,12 @@ ipcMain.on('stop-media-video-stream', (event, { tabId }) => {
 
 ipcMain.on('switch-tab', (event, { tabId, url }) => {
   const win = BrowserWindow.fromWebContents(event.sender);
+  const state = getWindowState(win);
   if (win && !win.isDestroyed()) {
     hideContextMenu(win);
     hideOmnibarPopup(win);
+    if (state && state.isPageColorPickerVisible) hidePageColorPicker(win, state);
   }
-  const state = getWindowState(win);
   if (!win || !state) return;
   if (!getMainWindow()) return;
 
@@ -4191,6 +4469,12 @@ ipcMain.on('resize-view-contents', (event, bounds) => {
   // (which deliberately drop the cached viewport bounds).
   if (Number.isFinite(bounds.x)) state.sidebarWidth = Math.round(bounds.x);
   resizeActiveView(win);
+  if (state.isPageColorPickerVisible && state.pageColorPickerView) {
+    const activeView = getActiveView(win);
+    if (activeView) {
+      try { state.pageColorPickerView.setBounds(activeView.getBounds()); } catch (e) {}
+    }
+  }
 });
 
 ipcMain.on('address-bar-focused', (event) => {
@@ -4632,16 +4916,48 @@ ipcMain.handle('get-tab-preview', async (event, { tabId }) => {
 
 // Reads the tone a tab is already known to have. Returns undefined when the
 // page has not reported one yet (the load-time extractor will fill it in).
+function resolveCachedThemeColor(url) {
+  if (!url) return undefined;
+  const cached = themeColorCache.get(url);
+  if (cached === undefined) return undefined;
+  return cached === 'transparent' ? null : cached;
+}
+
 function resolveStoredThemeColor(tabId) {
-  if (tabThemeColors.has(tabId)) return tabThemeColors.get(tabId);
   const view = tabViews.get(tabId);
   if (view && view.webContents && !view.webContents.isDestroyed()) {
+    const customColor = getCustomPageBackground(view.webContents.getURL());
+    if (customColor) return customColor;
+  }
+  if (tabThemeColors.has(tabId)) return tabThemeColors.get(tabId);
+  if (view && view.webContents && !view.webContents.isDestroyed()) {
     try {
-      const cached = themeColorCache.get(view.webContents.getURL());
-      if (cached !== undefined) return cached === 'transparent' ? null : cached;
+      const cached = resolveCachedThemeColor(view.webContents.getURL());
+      if (cached !== undefined) return cached;
     } catch (e) {}
   }
   return undefined;
+}
+
+// Re-applies every tab's effective tone after the custom rule list changes, so
+// a saved, edited or removed rule shows up immediately in already open pages.
+function refreshAllTabBackgrounds() {
+  for (const [tabId, view] of tabViews) {
+    if (!view || !view.webContents || view.webContents.isDestroyed()) continue;
+    let url = '';
+    try { url = view.webContents.getURL(); } catch (e) {}
+    const cachedAutoColor = resolveCachedThemeColor(url);
+    const autoColor = tabThemeColors.has(tabId) ? tabThemeColors.get(tabId) : cachedAutoColor;
+    const customColor = getCustomPageBackground(url);
+    const effectiveColor = customColor || (autoColor === undefined ? null : autoColor);
+    if (typeof view._naptureSetMaskColor === 'function') {
+      try { view._naptureSetMaskColor(effectiveColor || 'transparent'); } catch (e) {}
+    }
+    const ownerWin = getWindowByTabId(tabId);
+    if (ownerWin && !ownerWin.isDestroyed()) {
+      try { ownerWin.webContents.send('theme-color-updated', { tabId, color: effectiveColor || null }); } catch (e) {}
+    }
+  }
 }
 
 // Applies a tab's stored dynamic-background tone to the window now displaying
@@ -5419,7 +5735,6 @@ ipcMain.on('open-settings-window', (event, options) => {
   openSettingsWindow(options);
 });
 
-
 // Opens http(s) links from the settings window (manual update downloads) in the
 // user's real browser instead of navigating the settings page away.
 ipcMain.handle('open-external', async (event, url) => {
@@ -5704,6 +6019,9 @@ ipcMain.handle('make-default-browser', async () => {
 });
 
 ipcMain.handle('save-setting', (event, { key, value }) => {
+  if (key === 'customBackgroundRules') {
+    value = customBackgroundRules.serializeRules(value);
+  }
   const res = setSetting(key, value);
   setSetting('settings_last_modified', Date.now());
   if (key === 'performanceMode') {
@@ -5742,6 +6060,9 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
     // Echo back to the sender only so its UI stays in sync without
     // affecting other windows.
     try { event.sender.send('setting-changed', { key, value }); } catch (e) {}
+  }
+  if (key === 'customBackgroundRules') {
+    refreshAllTabBackgrounds();
   }
   if (typeof scheduleDebouncedSyncPush === 'function') {
     scheduleDebouncedSyncPush();
@@ -6058,6 +6379,9 @@ ipcMain.on('extensions:open-popup', (event, payload) => {
 });
 
 ipcMain.handle('save-all-settings', (event, settings) => {
+  if (settings && settings.customBackgroundRules !== undefined) {
+    settings = { ...settings, customBackgroundRules: customBackgroundRules.serializeRules(settings.customBackgroundRules) };
+  }
   const res = saveAllSettings(settings);
   setSetting('settings_last_modified', Date.now());
   if (settings) {
@@ -6073,6 +6397,9 @@ ipcMain.handle('save-all-settings', (event, settings) => {
     }
   }
   broadcastSettingChanged('ALL', settings);
+  if (settings && settings.customBackgroundRules !== undefined) {
+    refreshAllTabBackgrounds();
+  }
   if (typeof scheduleDebouncedSyncPush === 'function') {
     scheduleDebouncedSyncPush();
   }
@@ -7174,6 +7501,7 @@ function getDefaultSettings() {
     profileName: 'Default User',
     theme: 'dark',
     dynamicBackground: true,
+    customBackgroundRules: '[]',
     roundedCorners: true,
     enableAnimations: true,
     showHomeBtn: true,
@@ -7237,6 +7565,7 @@ ipcMain.handle('reset-all-settings', () => {
     if (savedContainers !== null) setSetting('containers', savedContainers);
     if (savedContainerSites !== null) setSetting('containerSites', savedContainerSites);
   } catch (e) {}
+  refreshAllTabBackgrounds();
   const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
   if (focusedWindow && !focusedWindow.isDestroyed()) {
     getMainWindow().webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
