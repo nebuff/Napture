@@ -3168,8 +3168,15 @@ function renderAddressSuggestions() {
   }
 }
 
+// Escapes every character that can terminate an HTML attribute as well as
+// text, so the result is safe in both contexts.
 function escapeHtml(str) {
-  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return String(str == null ? '' : str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
 }
 
 const welcomeSearch = document.getElementById('welcome-search');
@@ -8130,6 +8137,7 @@ if (typeof module !== 'undefined' && module.exports) {
     switchTab,
     closeTab,
     applyFaviconContrast,
+    escapeHtml,
     updateNavButtons,
     closedTabsHistory,
     applyContainerState,
