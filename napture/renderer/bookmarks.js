@@ -706,9 +706,11 @@ function renderCustomBookmarks() {
           const img = document.createElement('img');
           img.src = liveFavicon;
           img.onerror = () => {
+            if (typeof window.applyFaviconContrast === 'function') window.applyFaviconContrast(iconEl, null);
             iconEl.innerHTML = typeof getDefaultFaviconIcon === 'function' ? getDefaultFaviconIcon(item.url || '') : '';
           };
           iconEl.appendChild(img);
+          if (typeof window.applyFaviconContrast === 'function') window.applyFaviconContrast(iconEl, liveFavicon);
         } else {
           iconEl.innerHTML = typeof getDefaultFaviconIcon === 'function' ? getDefaultFaviconIcon(item.url || '') : '';
         }

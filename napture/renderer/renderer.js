@@ -459,9 +459,11 @@ function createDragGhost(data) {
       const img = document.createElement('img');
       img.src = data.favicon;
       img.onerror = () => {
+        applyFaviconContrast(dragGhostFavicon, null);
         dragGhostFavicon.innerHTML = getDefaultFaviconIcon(data.url || '');
       };
       dragGhostFavicon.appendChild(img);
+      applyFaviconContrast(dragGhostFavicon, data.favicon);
     } else {
       dragGhostFavicon.innerHTML = getDefaultFaviconIcon(data.url || '');
     }
@@ -1120,9 +1122,11 @@ function renderPinnedSites() {
       img.style.height = '16px';
       img.style.objectFit = 'contain';
       img.onerror = () => {
+        applyFaviconContrast(iconSpan, null);
         iconSpan.textContent = getEmojiOrFallbackForUrl(p.url, p.title);
       };
       iconSpan.appendChild(img);
+      applyFaviconContrast(iconSpan, favUrl);
     } else {
       iconSpan.textContent = getEmojiOrFallbackForUrl(p.url, p.title);
     }
@@ -1666,6 +1670,35 @@ function applyThemeColor(colorStr) {
     root.style.setProperty('--text-muted', `hsl(${h}, ${Math.min(15, s)}%, 48%)`);
     root.style.setProperty('--border-overlay', `rgba(255, 255, 255, 0.08)`);
   }
+}
+
+// ----------------------------------------------------
+// Favicon contrast on light page tints
+// ----------------------------------------------------
+// The chrome is tinted with the page's own tone, so a light favicon can
+// disappear on a light tint. Favicons are measured once (via the main process,
+// because a cross-origin image would taint the canvas) and light ones get a
+// class whose dark plate is only painted while body.has-light-theme is set.
+const faviconContrastController = (typeof window !== 'undefined' && window.NaptureFaviconContrast)
+  ? window.NaptureFaviconContrast.createFaviconContrastController({
+    loadImage: (url) => {
+      if (!url) return Promise.resolve(null);
+      if (!window.naptureAPI || typeof window.naptureAPI.loadFaviconImage !== 'function') {
+        return Promise.resolve(null);
+      }
+      return window.naptureAPI.loadFaviconImage(url);
+    }
+  })
+  : null;
+
+// `url` of null clears a stale plate, e.g. when a favicon falls back to the
+// default glyph.
+function applyFaviconContrast(container, url) {
+  if (faviconContrastController) faviconContrastController.apply(container, url);
+}
+
+if (typeof window !== 'undefined') {
+  window.applyFaviconContrast = applyFaviconContrast;
 }
 
 function getInitialTabTitle(url) {
@@ -2329,6 +2362,7 @@ const SLEEP_TAB_ICON = '<svg class="tab-sleep-icon" viewBox="0 0 24 24" width="1
 
 function renderTabIcon(tab, iconEl) {
   if (!iconEl) return;
+  applyFaviconContrast(iconEl, null);
 
   if (tab.isSleeping) {
     iconEl.innerHTML = SLEEP_TAB_ICON;
@@ -2340,9 +2374,13 @@ function renderTabIcon(tab, iconEl) {
   } else if (tab.favicon) {
     const img = document.createElement('img');
     img.src = tab.favicon;
-    img.onerror = () => { iconEl.innerHTML = getDefaultFaviconIcon(tab.url); };
+    img.onerror = () => {
+      applyFaviconContrast(iconEl, null);
+      iconEl.innerHTML = getDefaultFaviconIcon(tab.url);
+    };
     iconEl.innerHTML = '';
     iconEl.appendChild(img);
+    applyFaviconContrast(iconEl, tab.favicon);
   } else {
     iconEl.innerHTML = getDefaultFaviconIcon(tab.url);
   }
@@ -7838,6 +7876,7 @@ if (typeof module !== 'undefined' && module.exports) {
     createTab,
     switchTab,
     closeTab,
+    applyFaviconContrast,
     updateNavButtons,
     closedTabsHistory,
     applyContainerState,
