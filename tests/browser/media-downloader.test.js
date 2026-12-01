@@ -306,8 +306,8 @@ describe('media downloader wiring', () => {
 
   it('reports a tool failure as Failed rather than Cancelled', () => {
     expect(main).toContain('record.failed = true');
-    expect(downloadsUi).toContain("'Failed'");
-    expect(omnibar).toContain("metaText = 'Failed'");
+    expect(downloadsUi).toContain("T('status_failed')");
+    expect(omnibar).toContain("t('status_failed')");
   });
 });
 
