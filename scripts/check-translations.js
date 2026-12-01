@@ -59,11 +59,17 @@ function percent(part, total) {
 
 // Markdown table cells break on pipes, newlines and backticks, and several
 // English strings contain all three (adblock rules, DNT headers, quotes).
+// Backslashes are escaped too, in the same pass, so an existing `\|` or `\n`
+// in a string cannot swallow the backslash and leave a live pipe or newline.
 function cell(value) {
   return String(value)
-    .replace(/\r?\n/g, '\\n')
-    .replace(/`/g, "'")
-    .replace(/\|/g, '\\|');
+    .replace(/\r\n/g, '\n')
+    .replace(/[\\|`\n]/g, (char) => {
+      if (char === '\\') return '\\\\';
+      if (char === '|') return '\\|';
+      if (char === '`') return "'";
+      return '\\n';
+    });
 }
 
 function render(reports, usages, registration) {
