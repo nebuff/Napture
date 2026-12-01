@@ -7080,6 +7080,25 @@ function openExtensionTab(props, senderWebContents) {
 
 ipcMain.handle('extensions:tabs-create', (event, props) => openExtensionTab(props, event.sender));
 
+// chrome.windows.create is how extensions open a persistent popout: Bitwarden
+// routes its import page through one, so a missing method left the menu item
+// looking dead. Napture opens that page in a tab, the same mapping used for
+// extension sign-in and settings links; the page outlives the toolbar popup
+// closing itself and the extension gets back the window descriptor it asked for.
+ipcMain.handle('extensions:windows-create', (event, options) => {
+  const request = options && typeof options === 'object' ? options : {};
+  const win = getExtensionTargetWindow(event.sender) || BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return null;
+  const tab = openExtensionTab(
+    { url: typeof request.url === 'string' ? request.url : '' },
+    event.sender
+  );
+  const windowInfo = collectExtensionWindows(false).find((entry) => entry.id === win.id) || null;
+  if (!windowInfo) return null;
+  windowInfo.tabs = getWindowTabsSnapshot(win).concat(tab ? [tab] : []);
+  return windowInfo;
+});
+
 ipcMain.on('extensions:context-menus-changed', (event) => {
   const extensionId = extensionIdFromWebContents(event.sender);
   if (!extensionId) return;

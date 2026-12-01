@@ -113,6 +113,22 @@ describe('Extension popup in-window overlay', () => {
   });
 
   // Password managers call chrome.windows on startup; Electron has no such API.
+  // Bitwarden's import route opens a popout via chrome.windows.create before it
+  // can render the import form; without the method the click threw and looked
+  // unresponsive. Napture opens that page in a tab so it outlives the popup.
+  it('opens extension popouts requested with chrome.windows.create', () => {
+    const tabPreload = fs.readFileSync(path.join(__dirname, '../../napture/tab-preload.js'), 'utf8');
+
+    expect(mainJsContent).toContain("ipcMain.handle('extensions:windows-create'");
+    expect(mainJsContent).toMatch(/ipcMain\.handle\('extensions:windows-create'[\s\S]*?openExtensionTab\(/);
+    expect(popupPreloadJsContent).toContain('createWindow:');
+    expect(tabPreload).toContain('createWindow:');
+    expect(popupPreloadJsContent).toContain("windows.create = mark((options) => callBridge('createWindow'");
+    expect(tabPreload).toContain("windows.create = mark((options) => callBridge('createWindow'");
+    expect(popupPreloadJsContent).toMatch(/create: mark\(\(options, callback\) => [\s\S]*?bridged\('createWindow'/);
+    expect(tabPreload).toMatch(/create: mark\(\(options, callback\) => [\s\S]*?bridged\('createWindow'/);
+  });
+
   it('bridges chrome.windows to Napture windows', () => {
     const tabPreload = fs.readFileSync(path.join(__dirname, '../../napture/tab-preload.js'), 'utf8');
     const apiShim = fs.readFileSync(path.join(__dirname, '../../napture/extension-api-shim.js'), 'utf8');

@@ -72,6 +72,7 @@ function loadInstaller(file, name) {
     reload: jest.fn(() => Promise.resolve(true)),
     getCurrent: jest.fn(() => Promise.resolve({ id: 12, windowId: 3 })),
     updateWindow: jest.fn(() => Promise.resolve({ id: 3, focused: true })),
+    createWindow: jest.fn((options) => Promise.resolve({ id: 3, focused: true, tabs: [{ id: 11, url: options.url }] })),
     getAllWindows: jest.fn(() => Promise.resolve([{ id: 3, focused: true }])),
     getWindow: jest.fn((id, options) => Promise.resolve({ id, focused: true, options })),
     getLastFocusedWindow: jest.fn(() => Promise.resolve({ id: 3, focused: true }))
@@ -113,7 +114,8 @@ function loadEarlyInstaller(file, { bridgeAvailable = true } = {}) {
     get: jest.fn((id) => Promise.resolve({ id })),
     reload: jest.fn(() => Promise.resolve(true)),
     getCurrent: jest.fn(() => Promise.resolve({ id: 12 })),
-    updateWindow: jest.fn(() => Promise.resolve({ id: 3, focused: true }))
+    updateWindow: jest.fn(() => Promise.resolve({ id: 3, focused: true })),
+    createWindow: jest.fn((options) => Promise.resolve({ id: 3, focused: true, tabs: [{ id: 11, url: options.url }] }))
   };
   const chrome = createChrome();
   delete chrome.tabs.create;
@@ -146,10 +148,24 @@ describe.each(installers)('%s early extension tabs bootstrap', (file) => {
     // a tab; the early skeleton follows the same rule.
     await expect(chrome.tabs.getCurrent()).resolves.toEqual(file === 'extension-popup-preload.js' ? undefined : { id: 12 });
     expect(typeof chrome.windows.update).toBe('function');
+    expect(typeof chrome.windows.create).toBe('function');
 
     await expect(chrome.tabs.create({ url: 'chrome-extension://test-extension/settings.html#/' }))
       .resolves.toMatchObject({ id: 11 });
     expect(bridge.create).toHaveBeenCalledWith({ url: 'chrome-extension://test-extension/settings.html#/' });
+
+    await expect(chrome.windows.create({
+      url: 'chrome-extension://test-extension/popup/index.html?uilocation=popout#/import',
+      type: 'popup',
+      width: 400,
+      height: 630
+    })).resolves.toMatchObject({ id: 3 });
+    expect(bridge.createWindow).toHaveBeenCalledWith({
+      url: 'chrome-extension://test-extension/popup/index.html?uilocation=popout#/import',
+      type: 'popup',
+      width: 400,
+      height: 630
+    });
   });
 
   test('waits for the context bridge instead of dropping an early call', async () => {
@@ -484,10 +500,22 @@ describe.each(installers)('%s extension chrome shim', (file, name) => {
     await expect(tabs.getCurrent()).resolves.toEqual(file === 'extension-popup-preload.js' ? undefined : { id: 12, windowId: 3 });
     expect(typeof window.chrome.windows.update).toBe('function');
     expect(typeof window.chrome.windows.getCurrent).toBe('function');
+    expect(typeof window.chrome.windows.create).toBe('function');
 
     await expect(tabs.create({ url: 'chrome-extension://test-extension/settings.html#/' }))
       .resolves.toMatchObject({ id: 11 });
     expect(bridge.create).toHaveBeenCalledWith({ url: 'chrome-extension://test-extension/settings.html#/' });
+
+    // Bitwarden opens its import page through chrome.windows.create; a missing
+    // method made the menu item throw and look unresponsive.
+    await expect(window.chrome.windows.create({
+      url: 'chrome-extension://test-extension/popup/index.html?uilocation=popout#/import',
+      type: 'popup'
+    })).resolves.toMatchObject({ id: 3 });
+    expect(bridge.createWindow).toHaveBeenCalledWith({
+      url: 'chrome-extension://test-extension/popup/index.html?uilocation=popout#/import',
+      type: 'popup'
+    });
 
     bridge.query.mockResolvedValueOnce([{ id: 11 }]);
     await expect(tabs.query({ url: 'chrome-extension://test-extension/settings.html' }))
@@ -555,6 +583,7 @@ describe.each(installers)('%s extension chrome shim', (file, name) => {
 
     expect(typeof window.chrome.tabs.create).toBe('function');
     expect(typeof window.chrome.windows.update).toBe('function');
+    expect(typeof window.chrome.windows.create).toBe('function');
   });
 
   test('leaves a healthy wrapper untouched', () => {
@@ -566,6 +595,70 @@ describe.each(installers)('%s extension chrome shim', (file, name) => {
     expect(window.chrome).toBe(wrapped);
   });
 });
+
+// chrome.privacy is missing in Electron, so Bitwarden's "make Bitwarden your
+// default password manager" callout rejected while writing the browser's
+// autofill settings and the button looked dead.
+describe.each(['extension-api-shim.js', 'extension-popup-preload.js', 'tab-preload.js'])(
+  '%s privacy shim',
+  (file) => {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../napture', file), 'utf8');
+    const code = extractFunction(source, 'installNapturePrivacyShim');
+
+    function loadPrivacy(stored) {
+      const store = Object.assign({}, stored);
+      const chrome = {
+        storage: {
+          local: {
+            get: (key, callback) => {
+              callback({ [key]: store[key] });
+            },
+            set: (value) => {
+              Object.assign(store, value);
+            }
+          }
+        }
+      };
+      const context = vm.createContext({ chrome, Promise, Object, Proxy, setTimeout, console });
+      vm.runInContext(`${code}\ninstallNapturePrivacyShim();`, context);
+      return { chrome, store };
+    }
+
+    test('reports unowned settings as controllable and remembers writes', async () => {
+      const { chrome, store } = loadPrivacy();
+
+      await expect(chrome.privacy.services.passwordSavingEnabled.get({}))
+        .resolves.toEqual({ value: true, levelOfControl: 'controllable_by_this_extension' });
+
+      await chrome.privacy.services.autofillAddressEnabled.set({ value: false });
+      await chrome.privacy.services.autofillCreditCardEnabled.set({ value: false });
+      await chrome.privacy.services.passwordSavingEnabled.set({ value: false });
+
+      expect(store.__napture_privacy_settings_v1).toMatchObject({
+        'services.passwordSavingEnabled': false,
+        'services.autofillAddressEnabled': false,
+        'services.autofillCreditCardEnabled': false
+      });
+      // Bitwarden only counts the override as applied when the setting names
+      // this extension as its controller.
+      await expect(chrome.privacy.services.passwordSavingEnabled.get({}))
+        .resolves.toEqual({ value: false, levelOfControl: 'controlled_by_this_extension' });
+    });
+
+    test('reads settings another context persisted', async () => {
+      const { chrome } = loadPrivacy({
+        __napture_privacy_settings_v1: { 'services.passwordSavingEnabled': false }
+      });
+
+      const result = await new Promise((resolve) =>
+        chrome.privacy.services.passwordSavingEnabled.get({}, resolve));
+
+      expect(result).toEqual({ value: false, levelOfControl: 'controlled_by_this_extension' });
+      // Nodes stay plain objects so awaiting one never stalls on a thenable.
+      expect(chrome.privacy.network.networkPredictionEnabled.then).toBeUndefined();
+    });
+  }
+);
 
 // Extension pages (settings, dashboards) also boot code that reads APIs
 // Electron leaves undefined. Both preloads install the same small shim.
