@@ -6,7 +6,8 @@
 //   node scripts/check-translations.js
 //
 // The report is written even when strings are missing, and the process then
-// exits 1 so the Translations workflow (and its README badge) shows the gap.
+// exits 1 so a local run shows the gap; the Translations workflow reports it as
+// a warning instead of failing.
 const fs = require('fs');
 const path = require('path');
 

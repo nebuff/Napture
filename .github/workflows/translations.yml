@@ -3,7 +3,7 @@ name: Translations
 # Manual only. Run it from Actions -> Translations -> Run workflow after editing
 # napture/i18n.js or adding a language. It refreshes INFORMATION/to-translate.md
 # (committed back when the branch allows it, so translators can just open the file
-# on GitHub) and fails the run while a language is missing strings.
+# on GitHub) and reports, without failing, while a language is missing strings.
 on:
   workflow_dispatch:
 
@@ -26,10 +26,19 @@ jobs:
         with:
           node-version: 22
       # The checker writes the report and then exits non-zero while a language is
-      # behind, so continue on and commit the refreshed file before failing.
+      # behind. Record that instead of failing the step, so the run stays green
+      # and the refreshed report below still gets published.
       - id: check
-        continue-on-error: true
-        run: node scripts/check-translations.js
+        run: |
+          if node scripts/check-translations.js; then
+            echo 'behind=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'behind=true' >> "$GITHUB_OUTPUT"
+          fi
+      # The run page shows the refreshed report even when the commit-back push is
+      # blocked by a protected branch or a read-only token.
+      - name: Show the refreshed report on the run page
+        run: cat INFORMATION/to-translate.md >> "$GITHUB_STEP_SUMMARY"
       - name: Commit the refreshed report
         run: |
           git config user.name 'github-actions[bot]'
@@ -40,24 +49,25 @@ jobs:
             exit 0
           fi
           git commit -m 'Refresh the translation report'
-          # The report is committed back so translators can open it on GitHub. A
-          # protected branch, a read-only token, or a commit that landed while
-          # this run was going can reject the push: retry once on top of the new
-          # head, then warn instead of failing. The run should only fail when a
-          # language is actually behind English.
+          # The report is committed back so the file on GitHub matches the
+          # strings. A protected branch, a read-only token, or a commit that
+          # landed while this run was going can reject the push: retry once on
+          # top of the new head, then warn. The run page still shows the report.
           branch="${GITHUB_REF_NAME:-$(git rev-parse --abbrev-ref HEAD)}"
-          if git push origin "HEAD:$branch"; then
+          if git push origin "HEAD:$branch" > /tmp/push.log 2>&1; then
             echo 'Committed the refreshed report.'
             exit 0
           fi
           git pull --rebase --autostash origin "$branch" || true
-          if git push origin "HEAD:$branch"; then
+          if git push origin "HEAD:$branch" > /tmp/push.log 2>&1; then
             echo 'Committed the refreshed report.'
-          else
-            echo '::warning::Could not push the refreshed report. Allow GitHub Actions to write to this branch to keep INFORMATION/to-translate.md current.'
+            exit 0
           fi
-      - name: Fail while a language is behind English
-        if: steps.check.outcome == 'failure'
-        run: |
-          echo '::error::A language is missing strings. See INFORMATION/to-translate.md.'
-          exit 1
+          cat /tmp/push.log
+          reason=$(grep -m1 -E '^remote:|^error:|^fatal:|rejected' /tmp/push.log | tr -d '\r' || true)
+          echo "::warning::Could not push the refreshed report${reason:+ ($reason)}. Set Settings -> Actions -> General -> Workflow permissions to \"Read and write permissions\", and let github-actions[bot] push to this branch, so INFORMATION/to-translate.md updates automatically."
+      # A language being behind is reported, not fatal: the report and this
+      # warning show what is missing without turning main red.
+      - name: Report languages behind English
+        if: steps.check.outputs.behind == 'true'
+        run: echo '::warning::A language is missing strings. See INFORMATION/to-translate.md.'
