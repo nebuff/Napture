@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('__naptureExtensionTabs', {
   reload: (id) => ipcRenderer.invoke('extensions:tabs-reload', id),
   contextMenusChanged: () => ipcRenderer.send('extensions:context-menus-changed'),
   updateWindow: (id, props) => ipcRenderer.invoke('extensions:window-update', { id, props: props || {} }),
+  createWindow: (options) => ipcRenderer.invoke('extensions:windows-create', options || {}),
   getAllWindows: (options) => ipcRenderer.invoke('extensions:windows-get-all', options || {}),
   getWindow: (id, options) => ipcRenderer.invoke('extensions:windows-get', { id, options: options || {} }),
   getLastFocusedWindow: (options) => ipcRenderer.invoke('extensions:windows-get-last-focused', options || {})
@@ -62,6 +63,7 @@ function installEarlyExtensionTabs() {
       const windows = window.chrome.windows || (window.chrome.windows = {});
       const windowOptions = (options) => (options && typeof options === 'object' ? options : {});
       windows.update = mark((id, props) => callBridge('updateWindow', [id, props || {}]));
+      windows.create = mark((options) => callBridge('createWindow', [windowOptions(options)]));
       windows.getAll = mark((options) => callBridge('getAllWindows', [windowOptions(options)]));
       windows.get = mark((id, options) => callBridge('getWindow', [id, windowOptions(options)]));
       windows.getCurrent = mark((options) => callBridge('getWindow', [-2, windowOptions(options)]));
@@ -142,6 +144,12 @@ function installChromeShim() {
     });
     const windows = {
       update: mark((id, props, callback) => bridged('updateWindow', [id, props || {}], callback)),
+      // Extensions open persistent popouts (Bitwarden's import page) through
+      // chrome.windows.create; without it the click throws and nothing happens.
+      create: mark((options, callback) => {
+        const args = windowArgs(options, callback);
+        return bridged('createWindow', [args.options], args.callback);
+      }),
       getAll: mark((options, callback) => {
         const args = windowArgs(options, callback);
         return bridged('getAllWindows', [args.options], args.callback);
@@ -180,7 +188,8 @@ function installChromeShim() {
           previous.tabs && previous.tabs.create && previous.tabs.create.__naptureShim &&
           previous.tabs.query && previous.tabs.query.__naptureShim &&
           previous.tabs.update && previous.tabs.update.__naptureShim &&
-          previous.windows && previous.windows.update) {
+          previous.windows && previous.windows.update &&
+          previous.windows.create && previous.windows.create.__naptureShim) {
         return true;
       }
 
