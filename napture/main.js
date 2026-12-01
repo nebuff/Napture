@@ -4029,6 +4029,12 @@ function stopMediaVideoStream(tabId, winHint) {
   if (winHint && !winHint.isDestroyed()) {
     const ms = getMediaState(winHint);
     const targetTabId = tabId || ms.activeStreamingTabId;
+    // Only restore the page when this window was actually mirroring a video.
+    // Renderers report a stop on every media-info refresh, and restoring the
+    // page runs its recovery hooks (the YouTube wakeUpControls call and a
+    // repaint nudge), which flashed the player UI of a video that was simply
+    // playing in another window (issue #58).
+    const wasStreaming = !!ms.videoStreamInterval || !!ms.activeStreamingTabId;
     if (ms.videoStreamInterval) {
       clearInterval(ms.videoStreamInterval);
       ms.videoStreamInterval = null;
@@ -4041,11 +4047,12 @@ function stopMediaVideoStream(tabId, winHint) {
       activeStreamingTabId = null;
       videoStreamInterval = null;
     }
-    if (targetTabId) restoreTabVideoDisplay(targetTabId);
+    if (wasStreaming && targetTabId) restoreTabVideoDisplay(targetTabId);
     return;
   }
   // No window hint: stop matching stream in every window (tab may have moved).
   let stoppedTab = tabId;
+  let didStop = false;
   for (const w of browserWindows) {
     if (!w || w.isDestroyed()) continue;
     const ms = getMediaState(w);
@@ -4053,18 +4060,22 @@ function stopMediaVideoStream(tabId, winHint) {
       if (ms.videoStreamInterval) {
         clearInterval(ms.videoStreamInterval);
         ms.videoStreamInterval = null;
+        didStop = true;
       }
-      if (!stoppedTab) stoppedTab = ms.activeStreamingTabId;
+      if (ms.activeStreamingTabId) {
+        didStop = true;
+        if (!stoppedTab) stoppedTab = ms.activeStreamingTabId;
+      }
       ms.activeStreamingTabId = null;
     }
   }
   if (videoStreamInterval) {
     try { clearInterval(videoStreamInterval); } catch (e) {}
     videoStreamInterval = null;
+    didStop = true;
   }
   activeStreamingTabId = null;
-  if (stoppedTab) restoreTabVideoDisplay(stoppedTab);
-  else if (tabId) restoreTabVideoDisplay(tabId);
+  if (didStop && stoppedTab) restoreTabVideoDisplay(stoppedTab);
 }
 
 function startMediaVideoStream(win, tabId) {
