@@ -264,14 +264,58 @@ describe('macOS dmg installs', () => {
 });
 
 describe('Windows NSIS installs', () => {
-  test('waits for Napture, runs a silent update that relaunches once', () => {
+  test('waits a bounded time for Napture to exit before installing', () => {
     const script = buildWindowsInstallerScript();
 
-    expect(script).toContain('Wait-Process -Id %NAPTURE_UPDATE_PID%');
-    expect(script).toContain('/S --updated --force-run');
-    expect(script).toContain('%NAPTURE_UPDATE_INSTALLER%');
-    // --force-run is the only launch; starting the exe again would open twice.
-    expect(script).not.toContain('NAPTURE_UPDATE_TARGET');
+    expect(script).toContain('%NAPTURE_UPDATE_PID%');
+    // A process that will not exit must not block the update forever.
+    expect(script).toMatch(/WaitForExit\(\d+\)/);
+    expect(script.indexOf('WaitForExit('))
+      .toBeLessThan(script.indexOf('/S --updated --force-run'));
+  });
+
+  test('runs one silent update that relaunches the app in its own folder', () => {
+    const script = buildWindowsInstallerScript();
+    const lines = script.split('\r\n');
+    const installLine = lines.find((line) => line.includes('/S --updated --force-run'));
+
+    expect(installLine).toBeDefined();
+    // /D= is unquoted and last: NSIS reads the rest of the line as the folder.
+    expect(installLine.trim()).toMatch(/"%INSTALLER%" \/S --updated --force-run \/D=%NAPTURE_UPDATE_INSTALL_DIR%$/);
+    // The installer runs to completion here so its exit code is known.
+    expect(installLine.trim().startsWith('start ')).toBe(false);
+  });
+
+  test('reopens the installed copy only when the update did not happen', () => {
+    const script = buildWindowsInstallerScript();
+    const reopenAt = script.indexOf(':napture_reopen');
+
+    // --force-run is the single launch of a successful update.
+    expect(reopenAt).toBeGreaterThan(script.indexOf('--force-run'));
+    expect(script.slice(reopenAt)).toContain('start "" "%TARGET%"');
+    // Reached when the package is gone, the install failed, or the new app never
+    // came up after the installer reported success.
+    expect(script).toContain('if not exist "%INSTALLER%" goto napture_reopen');
+    expect(script).toContain('if not "%ERRORLEVEL%"=="0" goto napture_reopen');
+    expect(script).toContain('if not errorlevel 1 goto napture_done');
+  });
+
+  test('only deletes its own batch file', () => {
+    const script = buildWindowsInstallerScript();
+    const deletes = script.split('\r\n').filter((line) => /\bdel \/[fq]/.test(line));
+
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]).toContain('%~f0');
+  });
+
+  test('the main process hands the installer the folder this copy runs from', () => {
+    const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const start = mainSource.indexOf('function installWindowsNsis(');
+    const body = mainSource.slice(start, mainSource.indexOf('\nipcMain.handle(', start));
+
+    // Only a real NSIS install has a folder worth keeping.
+    expect(body).toContain("detectInstallKind() === 'nsis' ? path.dirname(process.execPath) : ''");
+    expect(body).toContain('NAPTURE_UPDATE_INSTALL_DIR: installDir');
   });
 });
 

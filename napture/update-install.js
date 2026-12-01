@@ -302,18 +302,57 @@ rm -f "$DMG" "$0"
 }
 
 /**
- * NSIS updates check whether the app is running, so a detached cmd helper waits
- * for this PID, then runs the installer silently. `--force-run` is what makes a
- * silent electron-builder install start the new app; it is the only launch, so
- * tabs are restored once rather than twice.
+ * The NSIS installer replaces files in the installation folder, so a detached
+ * cmd helper waits for this PID, then runs the installer silently.
+ *
+ * `--updated` marks the run as an in-place upgrade (the installer then skips its
+ * "Napture is running" prompt and keeps the saved session), and `--force-run`
+ * is what makes a silent electron-builder install start the new app again. It is
+ * the only launch on success, so tabs are restored once rather than twice.
+ *
+ * `/D=` has to be the very last argument and cannot be quoted: NSIS reads the
+ * rest of the command line as the folder, which is what keeps a silent update in
+ * the directory the user picked instead of falling back to the default one. An
+ * empty value is ignored by the installer, so the helper is safe to run even
+ * when the folder is unknown (a portable copy, for instance).
+ *
+ * When the install does not happen (elevation declined, package corrupt, files
+ * still in use) Napture has already exited, so the helper reopens the installed
+ * copy rather than leaving the user without a browser.
  */
 function buildWindowsInstallerScript() {
   return [
     '@echo off',
-    'setlocal',
-    'powershell -NoProfile -WindowStyle Hidden -Command "Wait-Process -Id %NAPTURE_UPDATE_PID% -ErrorAction SilentlyContinue"',
-    'start "" "%NAPTURE_UPDATE_INSTALLER%" /S --updated --force-run',
-    'del /f /q "%~f0"',
+    'setlocal DisableDelayedExpansion',
+    'set "INSTALLER=%NAPTURE_UPDATE_INSTALLER%"',
+    'set "TARGET=%NAPTURE_UPDATE_TARGET%"',
+    '',
+    'rem Wait for Napture to exit, but never forever: a process that will not go',
+    'rem away must not hang the update. If PowerShell cannot run at all, the',
+    'rem installer still closes the old app itself on an --updated run.',
+    'powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "$p = Get-Process -Id %NAPTURE_UPDATE_PID% -ErrorAction SilentlyContinue; if ($p) { try { [void]$p.WaitForExit(20000) } catch {} }"',
+    'ping -n 2 127.0.0.1 >nul 2>&1',
+    '',
+    'if not exist "%INSTALLER%" goto napture_reopen',
+    '',
+    'rem One relaunch of the new build, and /D= last so the folder is kept.',
+    '"%INSTALLER%" /S --updated --force-run /D=%NAPTURE_UPDATE_INSTALL_DIR%',
+    'if not "%ERRORLEVEL%"=="0" goto napture_reopen',
+    '',
+    'rem The installer succeeded: leave quietly once the new Napture is up.',
+    'ping -n 3 127.0.0.1 >nul 2>&1',
+    'for %%F in ("%TARGET%") do set "EXENAME=%%~nxF"',
+    'if not defined EXENAME goto napture_done',
+    'tasklist /FI "IMAGENAME eq %EXENAME%" /NH 2>nul | find /I "%EXENAME%" >nul',
+    'if not errorlevel 1 goto napture_done',
+    '',
+    ':napture_reopen',
+    'rem Nothing was installed, so reopen the version that is still there.',
+    'if exist "%TARGET%" start "" "%TARGET%"',
+    '',
+    ':napture_done',
+    'rem (goto) releases the batch file handle before it deletes itself.',
+    '(goto) 2>nul & del /f /q "%~f0"',
     ''
   ].join('\r\n');
 }

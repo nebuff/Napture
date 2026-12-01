@@ -10915,9 +10915,13 @@ function installMacDmg(filePath) {
 }
 
 // A detached cmd helper waits for Napture to exit, runs the NSIS installer with
-// /S --force-run (silent install plus one relaunch) and disappears.
+// /S --force-run (silent install plus one relaunch) and disappears. The install
+// folder comes from this executable's path: left to itself, a silent assisted
+// install falls back to its default directory instead of the one the user chose.
+// A portable copy runs unpacked from a temp folder, so it must never be passed.
 function installWindowsNsis(filePath) {
   prepareUpdateRestart();
+  const installDir = detectInstallKind() === 'nsis' ? path.dirname(process.execPath) : '';
   const scriptPath = path.join(app.getPath('temp'), 'napture-nsis-update.cmd');
   fs.writeFileSync(scriptPath, buildWindowsInstallerScript(), 'utf8');
   const child = spawn('cmd.exe', ['/c', scriptPath], {
@@ -10928,7 +10932,8 @@ function installWindowsNsis(filePath) {
       ...process.env,
       NAPTURE_UPDATE_PID: String(process.pid),
       NAPTURE_UPDATE_INSTALLER: filePath,
-      NAPTURE_UPDATE_TARGET: process.execPath
+      NAPTURE_UPDATE_TARGET: process.execPath,
+      NAPTURE_UPDATE_INSTALL_DIR: installDir
     }
   });
   child.unref();
