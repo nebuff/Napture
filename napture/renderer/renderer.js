@@ -983,6 +983,34 @@ function normalizePinnedUrl(url) {
   return String(url || '').trim().toLowerCase().replace(/\/+$/, '');
 }
 
+function getPinnedSiteLiveTab(pinnedSite) {
+  if (!pinnedSite || pinnedSite.tabId == null) return null;
+  return tabs.find(tab => tab.id === pinnedSite.tabId) || null;
+}
+
+// A pin has drifted once its tab navigates away from the pinned page. It then
+// offers the same return control a bookmarked tab shows.
+function isPinnedSiteDrifted(pinnedSite) {
+  const liveTab = getPinnedSiteLiveTab(pinnedSite);
+  if (!liveTab || !liveTab.url) return false;
+  return normalizePinnedUrl(liveTab.url) !== normalizePinnedUrl(pinnedSite.url);
+}
+
+function returnPinnedSiteToPinnedPage(pinnedSite) {
+  if (!pinnedSite || !pinnedSite.url) return;
+  const liveTab = getPinnedSiteLiveTab(pinnedSite);
+  if (!liveTab) {
+    openPinnedSite(pinnedSite);
+    return;
+  }
+  if (liveTab.id !== activeTabId) switchTab(liveTab.id);
+  setTimeout(() => {
+    if (window.naptureAPI && window.naptureAPI.navigate) {
+      window.naptureAPI.navigate(pinnedSite.url);
+    }
+  }, 50);
+}
+
 // Opens the tab that belongs to a pinned shortcut. Pinned sites persist only
 // their URL, so after a restart tabId is empty; adopt an already-open tab for
 // the same URL instead of opening a duplicate. Rendering the strip after the
@@ -1135,6 +1163,27 @@ function renderPinnedSites() {
     }
 
     btn.appendChild(iconSpan);
+
+    // Mirrors the bookmarked tab's minus: it only appears while the tab sits
+    // somewhere other than its pinned page.
+    if (isPinnedSiteDrifted(p)) {
+      const returnBtn = document.createElement('div');
+      returnBtn.className = 'shortcut-return-btn';
+      returnBtn.innerHTML = '&minus;';
+      returnBtn.title = 'Return to pinned page';
+      returnBtn.setAttribute('role', 'button');
+      returnBtn.setAttribute('aria-label', 'Return to pinned page');
+      returnBtn.draggable = false;
+      returnBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+      returnBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (isToolbarCustomizing) return;
+        returnPinnedSiteToPinnedPage(p);
+      });
+      btn.appendChild(returnBtn);
+    }
+
     fragment.appendChild(btn);
   });
   shortcutsGrid.appendChild(fragment);
@@ -3489,6 +3538,12 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward }
       if (isWelcomeUrl(tab.url)) {
         applyThemeColor(null);
       }
+    }
+
+    // A pinned tab that navigated away gains the return control; one back on
+    // its pinned page loses it.
+    if (pinnedSites.some(p => p.tabId === tabId)) {
+      renderPinnedSites();
     }
 
     scheduleSessionSave();
@@ -8169,7 +8224,9 @@ if (typeof module !== 'undefined' && module.exports) {
     openPinnedSite,
     addPinnedSite,
     unpinPinnedSite,
-    movePinnedSiteToTabs
+    movePinnedSiteToTabs,
+    renderPinnedSites,
+    returnPinnedSiteToPinnedPage
   };
 }
 
