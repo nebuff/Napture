@@ -19,6 +19,31 @@ function generateId() {
 }
 
 /**
+ * Removes HTML comment blocks from an exported bookmark file.
+ *
+ * A single `replace(/<!--[\s\S]*?-->/g, '')` pass is incomplete: deleting one
+ * comment can splice the surrounding text into a brand-new comment. Repeating
+ * the replacement until the string stops changing guarantees that no comment
+ * marker survives in the sanitized output. The malformed `--!>` terminator is
+ * honored too, since HTML parsers accept it as the end of a comment. The
+ * abrupt empty comments `<!-->` and `<!--->` are recognized so they do not
+ * swallow the rest of the file. An unterminated `<!--` runs to the end of the
+ * input, so a truncated or corrupted export cannot smuggle bookmarks out of an
+ * unclosed comment.
+ *
+ * @param {string} html - Raw HTML string.
+ * @returns {string} The HTML with comment blocks removed.
+ */
+function removeHtmlComments(html) {
+  let previous;
+  do {
+    previous = html;
+    html = html.replace(/<!--(?:>|->|[\s\S]*?(?:-->|--!>|$))/g, '');
+  } while (html !== previous);
+  return html;
+}
+
+/**
  * Parses Netscape Bookmark HTML file format (Chrome, Firefox, Safari, Edge, Brave, Opera, Vivaldi, Arc).
  * @param {string} htmlContent - Raw HTML string of exported bookmarks.
  * @returns {Array} List of bookmark nodes (links & folders).
@@ -28,9 +53,8 @@ function parseBookmarkHtml(htmlContent) {
     return [];
   }
 
-  // Remove DOCTYPE, META tags, comment blocks to simplify regex processing
-  const cleanHtml = htmlContent
-    .replace(/<!--[\s\S]*?-->/g, '')
+  // Remove comment blocks and META tags to simplify regex processing
+  const cleanHtml = removeHtmlComments(htmlContent)
     .replace(/<meta[\s\S]*?>/gi, '');
 
   const rootNodes = [];
