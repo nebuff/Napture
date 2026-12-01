@@ -7460,9 +7460,33 @@ function decryptChromiumCookieValue(encryptedValue, hostKey) {
   }
 }
 
+// Depth-bounded search for directories that hold a given browser database file.
+function findDirsWithFile(rootDir, fileName, maxDepth = 4) {
+  const dirs = [];
+  const walk = (dir, depth) => {
+    try {
+      if (fs.existsSync(path.join(dir, fileName))) {
+        dirs.push(dir);
+        return;
+      }
+    } catch (e) {
+      return;
+    }
+    if (depth >= maxDepth) return;
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    for (const entry of entries) {
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), depth + 1);
+    }
+  };
+  walk(rootDir, 0);
+  return dirs;
+}
+
 ipcMain.handle('import-browser-data', async (event, browserName, options) => {
   const os = require('os');
   const Database = require('better-sqlite3');
+  const { copySqliteWithWal, removeSqliteCopy } = require('./sqlite-copy');
   const winAppData = process.env.LOCALAPPDATA || '';
   const appData = process.env.APPDATA || '';
   const homeDir = os.homedir();
@@ -7623,8 +7647,8 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
       if (fs.existsSync(hPath)) {
         const tmpFile = path.join(osTemp, `napture_import_hist_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.db`);
         try {
-          fs.copyFileSync(hPath, tmpFile);
-          const tempDb = new Database(tmpFile, { readonly: true });
+          copySqliteWithWal(hPath, tmpFile);
+          const tempDb = new Database(tmpFile);
           const rows = tempDb.prepare(`
             SELECT url, title, visit_count
             FROM urls
@@ -7646,7 +7670,7 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
         } catch (e) {
           console.error('Failed reading chromium history db:', e);
         } finally {
-          try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (e) {}
+          removeSqliteCopy(tmpFile);
         }
         if (importedHistoryCount > 0) break;
       }
@@ -7660,6 +7684,12 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
     } else if (platform === 'darwin') {
       ffSearchRoots.push(path.join(homeDir, 'Library', 'Application Support', 'Firefox'));
       ffSearchRoots.push(path.join(homeDir, 'Library', 'Mozilla', 'Firefox'));
+      // Sandboxed Firefox builds keep their profile inside the app container.
+      for (const containerId of ['org.mozilla.firefox', 'org.mozilla.firefox.esr', 'org.mozilla.firefoxdeveloperedition']) {
+        const containerLibrary = path.join(homeDir, 'Library', 'Containers', containerId, 'Data', 'Library');
+        ffSearchRoots.push(path.join(containerLibrary, 'Application Support', 'Firefox'));
+        ffSearchRoots.push(path.join(containerLibrary, 'Mozilla', 'Firefox'));
+      }
     } else {
       // Linux: Modern XDG standard (~/.config) + legacy (~/.mozilla) + Flatpak + Snap
       ffSearchRoots.push(path.join(homeDir, '.config', 'mozilla', 'firefox'));
@@ -7740,18 +7770,32 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
       }
     }
 
+    // Some installations (notably sandboxed Firefox inside the macOS app
+    // container) keep profiles where profiles.ini does not point, so fall back
+    // to a bounded walk for places.sqlite before giving up.
+    if (!candidateProfiles.some(dir => fs.existsSync(path.join(dir, 'places.sqlite')))) {
+      for (const rootDir of ffSearchRoots) {
+        if (!fs.existsSync(rootDir)) continue;
+        for (const dir of findDirsWithFile(rootDir, 'places.sqlite')) {
+          if (!candidateProfiles.includes(dir)) candidateProfiles.push(dir);
+        }
+      }
+    }
+
     const { parseFirefoxPlacesTree } = require('./bookmark-parser');
 
     for (const profDir of candidateProfiles) {
       const placesPath = path.join(profDir, 'places.sqlite');
       if (fs.existsSync(placesPath)) {
         const tmpFile = path.join(osTemp, `napture_import_ff_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.db`);
+        let tempDb = null;
         try {
-          fs.copyFileSync(placesPath, tmpFile);
-          const tempDb = new Database(tmpFile, { readonly: true });
+          // Firefox keeps uncheckpointed places.sqlite pages in its -wal file,
+          // so the copy has to bring that journal along or it reads as empty.
+          copySqliteWithWal(placesPath, tmpFile);
+          tempDb = new Database(tmpFile);
 
           const { bookmarkNodes, historyRows } = parseFirefoxPlacesTree(tempDb);
-          tempDb.close();
 
           if (wantHistory && historyRows && historyRows.length > 0) {
             for (const h of historyRows) {
@@ -7768,13 +7812,18 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
         } catch (e) {
           console.error('Failed reading firefox places.sqlite:', e);
         } finally {
-          try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (e) {}
+          try { if (tempDb) tempDb.close(); } catch (e) {}
+          removeSqliteCopy(tmpFile);
         }
 
         if (importedBookmarksCount > 0 || importedHistoryCount > 0) {
           break;
         }
       }
+    }
+
+    if (importedBookmarksCount === 0 && importedHistoryCount === 0) {
+      console.warn('[Import] No Firefox bookmarks or history found. Profiles checked:', candidateProfiles.length ? candidateProfiles : ffSearchRoots);
     }
 
     if (wantCookies) {
@@ -7806,8 +7855,8 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
     for (const cPath of cookiePaths) {
       const tmpFile = path.join(osTemp, `napture_import_cookies_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.db`);
       try {
-        fs.copyFileSync(cPath, tmpFile);
-        const tempDb = new Database(tmpFile, { readonly: true });
+        copySqliteWithWal(cPath, tmpFile);
+        const tempDb = new Database(tmpFile);
         const rows = tempDb.prepare('SELECT * FROM cookies').all();
         tempDb.close();
 
@@ -7841,15 +7890,15 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
       } catch (e) {
         console.error('Failed reading chromium cookies db:', e);
       } finally {
-        try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (e) {}
+        removeSqliteCopy(tmpFile);
       }
     }
 
     for (const cPath of firefoxCookiePaths) {
       const tmpFile = path.join(osTemp, `napture_import_ff_cookies_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.db`);
       try {
-        fs.copyFileSync(cPath, tmpFile);
-        const tempDb = new Database(tmpFile, { readonly: true });
+        copySqliteWithWal(cPath, tmpFile);
+        const tempDb = new Database(tmpFile);
         const rows = tempDb.prepare('SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite FROM cookies').all();
         tempDb.close();
 
@@ -7874,7 +7923,7 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
       } catch (e) {
         console.error('Failed reading firefox cookies db:', e);
       } finally {
-        try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (e) {}
+        removeSqliteCopy(tmpFile);
       }
     }
   }
