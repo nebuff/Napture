@@ -3669,7 +3669,7 @@ const mediaSessionTabIds = new Set();
 // and nameplates as <video> elements that autoplay with no player controls and
 // no audio track. They are page decoration, not media the user asked to watch,
 // so they must not open the multimedia widget or reach its Video Playback
-// popup (issue #54).
+// popup (issues #54 and #71).
 const PAGE_MEDIA_HELPERS = `
   function hasAudioTrack(el) {
     try {
@@ -3685,19 +3685,60 @@ const PAGE_MEDIA_HELPERS = `
   function isSilenced(el) {
     return !!el.muted;
   }
-  // Discord wraps GIFs, avatar/profile animations and nameplates in an image
-  // role or hides them from assistive tech. A silent audio track in a GIF
-  // transcode defeats the audio probe, so the wrapper is the remaining tell.
+  // Discord and other chat apps wrap GIFs, avatar/profile animations and
+  // nameplates in an image role or hide them from assistive tech. A silent
+  // audio track in a GIF transcode defeats the audio probe, so the wrapper is
+  // the remaining tell. Wrappers can sit several levels above the <video> and
+  // label the asset through alt/title/test-id or a gif/sticker class instead
+  // of aria-label (issue #71).
   function isMarkedAsImage(el) {
     let node = el;
-    for (let depth = 0; node && node.getAttribute && depth < 3; depth++, node = node.parentElement) {
+    for (let depth = 0; node && node.getAttribute && depth < 5; depth++, node = node.parentElement) {
       try {
         const role = node.getAttribute('role') || '';
         if (role === 'img' || role === 'presentation' || role === 'none') return true;
         if (node.getAttribute('aria-hidden') === 'true') return true;
-        const label = node.getAttribute('aria-label') || '';
-        if (/(^|[^a-z])(gif|sticker|emoji|avatar|nameplate)([^a-z]|$)/i.test(label)) return true;
+        const labels = [
+          node.getAttribute('aria-label'),
+          node.getAttribute('alt'),
+          node.getAttribute('title'),
+          node.getAttribute('data-testid')
+        ];
+        for (const label of labels) {
+          if (label && /(^|[^a-z])(gif|gifs|sticker|emoji|avatar|nameplate)([^a-z]|$)/i.test(label)) return true;
+        }
+        const classes = node.className;
+        if (typeof classes === 'string' && /(^|[^a-z])(gif|sticker|emoji)([^a-z]|$)/i.test(classes)) return true;
       } catch (e) {}
+    }
+    return false;
+  }
+  // GIFs are animated pictures, never playable media. Some pages serve a GIF
+  // straight from a .gif resource, and the GIF hosts/chat apps transcode them
+  // to MP4 while keeping the GIF in the URL (X/Twitter /tweet_video/, Tenor
+  // tenor.mp4, Giphy giphy.mp4), so neither can be a real video.
+  function isGifSource(el) {
+    const urls = [];
+    try {
+      if (el.currentSrc) urls.push(String(el.currentSrc));
+      if (el.getAttribute) {
+        const src = el.getAttribute('src');
+        if (src) urls.push(String(src));
+      }
+      const children = el.querySelectorAll ? el.querySelectorAll('source') : [];
+      for (const child of children) {
+        if (!child.getAttribute) continue;
+        const childSrc = child.getAttribute('src');
+        if (childSrc) urls.push(String(childSrc));
+        // A source declared with the GIF MIME type is still a GIF.
+        if (/image\/gif/i.test(child.getAttribute('type') || '')) return true;
+      }
+    } catch (e) {}
+    for (const url of urls) {
+      if (/^data:image\/gif/i.test(url)) return true;
+      if (/\.gif(?:\.(?:mp4|webm|mov))?(?:$|[?#])/i.test(url)) return true;
+      if (/\/tweet_video\//i.test(url)) return true;
+      if (/\/(?:giphy|tenor)\.mp4(?:$|[?#])/i.test(url)) return true;
     }
     return false;
   }
@@ -3705,9 +3746,12 @@ const PAGE_MEDIA_HELPERS = `
   // to hear. A plain <audio> element is media even when its track is silent.
   function isAnimatedPicture(el) {
     const tag = el.tagName ? el.tagName.toUpperCase() : '';
+    // A GIF stays an animated picture even when the page gives it player
+    // controls or a silent audio track to get past the audio probe.
+    if (tag !== 'AUDIO' && (isGifSource(el) || isMarkedAsImage(el))) return true;
     if (el.controls) return false;
     if (!hasAudioTrack(el)) return tag !== 'AUDIO' || !!el.loop;
-    return isMarkedAsImage(el);
+    return false;
   }
   // YouTube's thumbnail hover previews are real <video> elements that reuse the
   // main player's classes ('video-stream html5-main-video') inside their own

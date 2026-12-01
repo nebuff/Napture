@@ -65,6 +65,13 @@ function makeMedia(tagName, props = {}) {
   el.loop = !!props.loop;
   el.controls = !!props.controls;
   if (props.className) el.className = props.className;
+  if (props.src) el.setAttribute('src', props.src);
+  if (props.poster) el.setAttribute('poster', props.poster);
+  for (const source of props.sources || []) {
+    const child = document.createElement('source');
+    for (const [name, value] of Object.entries(source)) child.setAttribute(name, value);
+    el.appendChild(child);
+  }
   (props.parent || document.body).appendChild(el);
   return el;
 }
@@ -257,5 +264,111 @@ describe('video popup mirrors only actual video (issue #54)', () => {
     video({ muted: false, paused: false, loop: true, audioBytes: 0, videoWidth: 100, videoHeight: 50 });
 
     expect(detectMirroredVideo()).toBeNull();
+  });
+});
+
+// Regression tests for issue #71: GIFs kept showing up as playable media. A
+// GIF is never a video, whatever container the page uses: some serve the .gif
+// resource from a <video>, and the GIF hosts/chat apps transcode it to MP4
+// (X/Twitter /tweet_video/, Tenor tenor.mp4, Giphy giphy.mp4) with a silent
+// audio track and sometimes player controls. None of them may open the widget.
+describe('GIFs are not playable media (issue #71)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    document.head.innerHTML = '';
+  });
+
+  test('ignores a GIF the page serves straight from a .gif resource', () => {
+    video({ src: 'https://chat.example/media/party-parrot.gif', muted: false, paused: false, loop: true });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('ignores a Tenor GIF transcode', () => {
+    video({ src: 'https://media.tenor.com/abc123/tenor.mp4', muted: false, paused: false, loop: true });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('ignores a Giphy GIF transcode', () => {
+    video({ src: 'https://media.giphy.com/media/abc123/giphy.mp4', muted: false, paused: false, loop: true });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('ignores an X/Twitter GIF transcode', () => {
+    video({ src: 'https://video.twimg.com/tweet_video/abc123.mp4', muted: false, paused: false, loop: true });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('ignores a GIF transcode that carries a silent audio track and player controls', () => {
+    video({
+      src: 'https://media.tenor.com/abc123/tenor.mp4',
+      muted: false,
+      paused: false,
+      loop: true,
+      audioBytes: 4096,
+      controls: true,
+      videoWidth: 480,
+      videoHeight: 270
+    });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('ignores a source declared with the GIF MIME type', () => {
+    video({ muted: false, paused: false, loop: true, audioBytes: 4096, sources: [{ src: 'blob:abc123', type: 'image/gif' }] });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('ignores a GIF labelled four wrappers above the video element', () => {
+    const outer = document.createElement('div');
+    outer.setAttribute('title', 'party parrot gif');
+    document.body.appendChild(outer);
+    let node = outer;
+    for (let i = 0; i < 3; i++) {
+      const inner = document.createElement('div');
+      node.appendChild(inner);
+      node = inner;
+    }
+
+    video({ muted: false, paused: false, loop: true, audioBytes: 4096, parent: node });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('still reports a real video next to a page full of GIFs', () => {
+    video({ src: 'https://media.tenor.com/abc123/tenor.mp4', muted: false, paused: false, loop: true });
+    video({ src: 'https://video.twimg.com/tweet_video/abc123.mp4', muted: false, paused: false, loop: true });
+    video({ src: 'https://example.com/clip.mp4', muted: false, paused: false, currentTime: 20, videoWidth: 1280, videoHeight: 720 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+    expect(info.hasVideo).toBe(true);
+  });
+
+  test('still reports a real paused video next to a page full of GIFs', () => {
+    video({ src: 'https://media.tenor.com/abc123/tenor.mp4', muted: false, paused: false, loop: true });
+    video({ src: 'https://example.com/clip.mp4', muted: false, paused: true, currentTime: 90 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(false);
+  });
+
+  test('never mirrors a GIF into the Video Playback popup', () => {
+    const streamScript = extractInjectedScript(mainSource, 'function startMediaVideoStream', 'wc.executeJavaScript(`');
+    window.__naptureCanvas = null;
+    window.__naptureCtx = null;
+    HTMLCanvasElement.prototype.getContext = () => null;
+
+    video({ src: 'https://media.giphy.com/media/abc123/giphy.mp4', muted: false, paused: false, loop: true, videoWidth: 480, videoHeight: 270 });
+
+    expect(new Function(`return (${streamScript});`)()).toBeNull();
   });
 });
