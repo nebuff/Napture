@@ -172,7 +172,8 @@ describe('Address bar submit decisions', () => {
 
       expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
         expect.any(String),
-        'napture://settings/'
+        'napture://settings/',
+        { activate: true }
       );
       expect(window.tabs.map((tab) => tab.url).sort()).toEqual([
         'https://example.com',

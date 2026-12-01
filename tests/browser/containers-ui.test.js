@@ -45,7 +45,7 @@ describe('container tabs in the renderer', () => {
     expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
       tabId,
       'https://private.example/',
-      { containerId: 'work' }
+      { activate: true, containerId: 'work' }
     );
 
     const tabEl = document.querySelector(`.tab[data-tab-id="${tabId}"]`);
@@ -65,7 +65,7 @@ describe('container tabs in the renderer', () => {
     expect(window.naptureAPI.createTab).toHaveBeenLastCalledWith(
       newId,
       'napture://welcome',
-      { containerId: 'work' }
+      { activate: true, containerId: 'work' }
     );
   });
 
@@ -95,7 +95,7 @@ describe('container tabs in the renderer', () => {
     expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
       window.tabs[0].id,
       'https://picked.example/',
-      { containerId: 'work' }
+      { activate: true, containerId: 'work' }
     );
   });
 
@@ -107,7 +107,7 @@ describe('container tabs in the renderer', () => {
     expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
       tabId,
       'https://accounts.example.com/login',
-      { containerId: 'work' }
+      { activate: true, containerId: 'work' }
     );
   });
 
@@ -141,7 +141,8 @@ describe('container tabs in the renderer', () => {
     expect(window.naptureAPI.openSettingsWindow).not.toHaveBeenCalled();
     expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
       expect.any(String),
-      'napture://settings/#containers'
+      'napture://settings/#containers',
+      { activate: true }
     );
   });
 

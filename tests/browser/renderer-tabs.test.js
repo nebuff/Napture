@@ -55,7 +55,7 @@ describe('Renderer tab management', () => {
         canGoBack: false,
         canGoForward: false
       });
-      expect(window.naptureAPI.createTab).toHaveBeenCalledWith(id, 'https://example.com/docs');
+      expect(window.naptureAPI.createTab).toHaveBeenCalledWith(id, 'https://example.com/docs', { activate: true });
     });
 
     it('defaults to the welcome page without a loading state', () => {
