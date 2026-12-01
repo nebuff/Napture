@@ -5,7 +5,7 @@ process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
 
 // `components` only exists in castlabs' Electron for Content Security builds;
 // it installs and updates the Widevine CDM that packaged releases use.
-const { app, BrowserWindow, WebContentsView, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, nativeTheme, powerMonitor, components } = require('electron');
+const { app, BrowserWindow, WebContentsView, View, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, nativeTheme, powerMonitor, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -754,6 +754,7 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
     const state = getWindowState(win);
     if (!state) return;
 
+    hideExtensionPopup(win);
     clearOverlayTeardown(state, 'contextMenu');
     if (!state.contextMenuView || !state.contextMenuView.webContents || state.contextMenuView.webContents.isDestroyed()) {
       state.contextMenuView = null;
@@ -1271,6 +1272,18 @@ const handleContextMenu = (e, params, targetWebContents) => {
     const template = [];
     const sourceContainerId = getContainerForWebContents(targetWebContents);
 
+    // Extension items sit at the top of the menu, like Chrome.
+    try {
+      const extensionEntries = buildExtensionContextMenuEntries(
+        params,
+        targetWebContents,
+        getWindowFromWebContents(targetWebContents) || getMainWindow()
+      );
+      if (extensionEntries.length) template.push(...extensionEntries, { type: 'separator' });
+    } catch (err) {
+      console.error('[ContextMenu] extension menu error:', err);
+    }
+
     // Right-click targets can be opened into any container without leaving the
     // menu: one parent row, the container list as a nested panel.
     let containerChoices = [];
@@ -1550,6 +1563,7 @@ function getWindowFromWebContents(webContents) {
       if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === webContents) return w;
       if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === webContents) return w;
       if (state.pageColorPickerView && !state.pageColorPickerView.webContents.isDestroyed() && state.pageColorPickerView.webContents === webContents) return w;
+      if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === webContents) return w;
       if (state.tabs) {
         for (const tabId of state.tabs) {
           const view = tabViews.get(tabId);
@@ -2196,6 +2210,7 @@ function claimWarmWindow(x, y, width, height) {
   win.on('blur', () => {
     applyPerformanceModeToWindow(win, false);
     notifyWindowFocusChange(win, false);
+    hideExtensionPopup(win);
   });
   win.on('close', () => {
     saveCurrentSessionFromMain();
@@ -2364,6 +2379,7 @@ function createBrowserWindow(options = {}) {
   win.on('blur', () => {
     applyPerformanceModeToWindow(win, false);
     notifyWindowFocusChange(win, false);
+    hideExtensionPopup(win);
   });
 
   win.on('close', () => {
@@ -4175,6 +4191,7 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   if (win && !win.isDestroyed()) {
     hideContextMenu(win);
     hideOmnibarPopup(win);
+    hideExtensionPopup(win);
     if (state && state.isPageColorPickerVisible) hidePageColorPicker(win, state);
   }
   if (!win || !state) return;
@@ -4693,6 +4710,7 @@ ipcMain.on('navigate', (event, url) => {
   if (win && !win.isDestroyed()) {
     hideContextMenu(win);
     hideOmnibarPopup(win);
+    hideExtensionPopup(win);
   }
   const state = getWindowState(win);
   if (!win || !state) return;
@@ -6115,18 +6133,28 @@ function broadcastExtensionsChanged() {
   }
 }
 
-let extensionPopupWindow = null;
+let extensionPopupView = null;
+let extensionPopupFrame = null;
 let extensionPopupId = null;
 let extensionPopupParent = null;
 let extensionPopupAnchorRect = null;
 let extensionPopupZoomFactor = 1;
 let extensionPopupAppliedSize = null;
+let extensionPopupVisible = false;
+let extensionPopupShowTimer = null;
 
 // Chrome sizes extension popups to their content, capped at 800x600.
 const EXTENSION_POPUP_MIN_HEIGHT = 80;
 const EXTENSION_POPUP_MAX_WIDTH = 800;
 const EXTENSION_POPUP_MAX_HEIGHT = 600;
 const EXTENSION_POPUP_DEFAULT_WIDTH = 400;
+// Popups paint their own background; this shows through for pages that do not.
+const EXTENSION_POPUP_BACKGROUND = '#171720';
+// Menus use a 10px radius with a 1px outline, so extension popups match them.
+const EXTENSION_POPUP_RADIUS = 10;
+const EXTENSION_POPUP_BORDER_WIDTH = 1;
+// A neutral hairline stays visible over both light and dark extension UI.
+const EXTENSION_POPUP_BORDER_COLOR = 'rgba(128, 128, 128, 0.35)';
 
 // Extension popups follow the browser's Default zoom so their UI is scaled like
 // the pages next to them (zoom already accounts for the display scale factor).
@@ -6138,34 +6166,57 @@ function getExtensionPopupZoom() {
   return 1;
 }
 
-function positionExtensionPopup(popup, parentWin, rect, width, height) {
-  if (!popup || popup.isDestroyed() || !parentWin || parentWin.isDestroyed()) return;
-  const anchor = rect || { left: 0, bottom: 0 };
+// The popup is an in-window WebContentsView anchored to the toolbar button that
+// was clicked, like the Downloads and History menus, so it opens as a menu
+// attached to the browser chrome instead of a floating OS window in the middle
+// of the screen. Positions are in the window's content-view space.
+function positionExtensionPopup(view, parentWin, rect, contentWidth, contentHeight) {
+  const frame = extensionPopupFrame;
+  if (!view || !frame || !parentWin || parentWin.isDestroyed()) return;
+  const border = EXTENSION_POPUP_BORDER_WIDTH;
+  const width = contentWidth + border * 2;
+  const height = contentHeight + border * 2;
   const bounds = parentWin.getContentBounds();
-  const maxX = bounds.x + Math.max(0, bounds.width - width - 12);
-  const maxY = bounds.y + Math.max(0, bounds.height - height - 12);
-  const x = Math.round(Math.min(Math.max(bounds.x + 8, bounds.x + (anchor.left || 0)), maxX));
-  const y = Math.round(Math.min(bounds.y + (anchor.bottom || 0) + 6, maxY));
-  popup.setBounds({ x, y, width, height });
-}
-
-function resizeExtensionPopup(width, height) {
-  const popup = extensionPopupWindow;
-  if (!popup || popup.isDestroyed()) return;
-  const next = { width: Math.round(width), height: Math.round(height) };
-  if (extensionPopupAppliedSize &&
-      extensionPopupAppliedSize.width === next.width &&
-      extensionPopupAppliedSize.height === next.height) {
-    return;
+  const anchor = rect || {};
+  let x = typeof anchor.left === 'number' ? Math.round(anchor.left) : 8;
+  // Buttons near the right edge would push the popup off-screen; align its
+  // right edge to the button so it still reads as attached.
+  if (typeof anchor.right === 'number' && x + width > bounds.width - 8) {
+    x = Math.round(anchor.right) - width;
   }
-  extensionPopupAppliedSize = next;
-  positionExtensionPopup(popup, extensionPopupParent, extensionPopupAnchorRect, next.width, next.height);
+  let y = Math.round((anchor.bottom || 0) + 6);
+  if (y + height > bounds.height - 8) {
+    const above = typeof anchor.top === 'number' ? Math.round(anchor.top) - height - 6 : -1;
+    y = above >= 8 ? above : Math.max(8, bounds.height - height - 8);
+  }
+  const left = Math.min(Math.max(8, x), Math.max(8, bounds.width - width - 8));
+  // The frame paints the 1px border; the page view sits inside it with matching
+  // rounded corners.
+  frame.setBounds({ x: left, y, width, height });
+  view.setBounds({ x: border, y: border, width: contentWidth, height: contentHeight });
 }
 
-// The popup preload reports its laid-out size in unscaled CSS pixels. The window
+function revealExtensionPopup() {
+  const view = extensionPopupView;
+  const frame = extensionPopupFrame;
+  if (!view || !frame || extensionPopupVisible) return;
+  if (extensionPopupShowTimer) {
+    clearTimeout(extensionPopupShowTimer);
+    extensionPopupShowTimer = null;
+  }
+  extensionPopupVisible = true;
+  if (typeof frame.setVisible === 'function') frame.setVisible(true);
+  if (typeof view.setVisible === 'function') view.setVisible(true);
+  try { view.webContents.focus(); } catch (e) {}
+}
+
+// The popup preload reports its laid-out size in unscaled CSS pixels. The view
 // keeps the popup's design width (growing only when the content is wider) and
-// shrinks in height so short popups do not leave a large empty window.
+// shrinks in height so short popups do not leave a large empty panel.
 function fitExtensionPopupToContent(measurement) {
+  const view = extensionPopupView;
+  const parentWin = extensionPopupParent;
+  if (!view || !parentWin || parentWin.isDestroyed()) return;
   const cssWidth = Number(measurement && measurement.width) || 0;
   const cssHeight = Number(measurement && measurement.height) || 0;
   if (!(cssWidth > 0) || !(cssHeight > 0)) return;
@@ -6179,57 +6230,116 @@ function fitExtensionPopupToContent(measurement) {
   );
   const width = Math.round(cssTargetWidth * zoom);
   const height = Math.min(Math.max(Math.round(cssHeight * zoom), minHeight), maxHeight);
-  resizeExtensionPopup(width, height);
+  if (extensionPopupAppliedSize &&
+      extensionPopupAppliedSize.width === width &&
+      extensionPopupAppliedSize.height === height) {
+    revealExtensionPopup();
+    return;
+  }
+  extensionPopupAppliedSize = { width, height };
+  positionExtensionPopup(view, parentWin, extensionPopupAnchorRect, width, height);
+  revealExtensionPopup();
+}
+
+// Closes the popup and destroys its view, like Chrome closes an extension popup
+// when focus moves somewhere else.
+function hideExtensionPopup(win) {
+  if (extensionPopupShowTimer) {
+    clearTimeout(extensionPopupShowTimer);
+    extensionPopupShowTimer = null;
+  }
+  const view = extensionPopupView;
+  const frame = extensionPopupFrame;
+  const wasVisible = extensionPopupVisible;
+  const parentWin = win && !win.isDestroyed() ? win : extensionPopupParent;
+  extensionPopupView = null;
+  extensionPopupFrame = null;
+  extensionPopupId = null;
+  extensionPopupParent = null;
+  extensionPopupAnchorRect = null;
+  extensionPopupZoomFactor = 1;
+  extensionPopupAppliedSize = null;
+  extensionPopupVisible = false;
+  try {
+    if (frame && parentWin && !parentWin.isDestroyed() && parentWin.contentView &&
+        parentWin.contentView.children.includes(frame)) {
+      parentWin.contentView.removeChildView(frame);
+    }
+  } catch (e) {}
+  if (view) {
+    try {
+      if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
+    } catch (e) {}
+  }
+  if (parentWin && !parentWin.isDestroyed()) {
+    const state = getWindowState(parentWin);
+    if (state) {
+      state.extensionPopupView = null;
+      state.extensionPopupId = null;
+    }
+    if (wasVisible) {
+      const activeView = getActiveView(parentWin);
+      if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
+        try { activeView.webContents.focus(); } catch (e) {}
+      }
+    }
+  }
 }
 
 ipcMain.on('extensions:popup-resize', (event, measurement) => {
-  const popup = extensionPopupWindow;
-  if (!popup || popup.isDestroyed()) return;
-  if (popup.webContents !== event.sender) return;
+  if (!extensionPopupView || extensionPopupView.webContents !== event.sender) return;
   fitExtensionPopupToContent(measurement);
 });
 
 ipcMain.on('extensions:popup-zoom', (event) => {
-  const popup = extensionPopupWindow;
-  event.returnValue = popup && !popup.isDestroyed() && popup.webContents === event.sender
+  event.returnValue = extensionPopupView && extensionPopupView.webContents === event.sender
     ? extensionPopupZoomFactor
     : 1;
 });
 
+ipcMain.on('hide-extension-popup', (event) => {
+  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
+  if (win && !win.isDestroyed()) hideExtensionPopup(win);
+});
+
 function openExtensionPopup(event, payload) {
   const extensionId = payload && payload.extensionId;
-  const rect = (payload && payload.rect) || { left: 0, bottom: 0 };
+  const rect = (payload && payload.rect) || {};
   const popupUrl = extensionHost.getPopupUrl(extensionId);
-  const parentWin = BrowserWindow.fromWebContents(event.sender);
-  if (!popupUrl || !parentWin || parentWin.isDestroyed()) return;
-
-  if (extensionPopupWindow && !extensionPopupWindow.isDestroyed()) {
-    const wasSame = extensionPopupId === extensionId;
-    extensionPopupWindow.close();
-    if (wasSame) return;
+  const parentWin = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
+  if (popupUrl) {
+    const now = Date.now();
+    if (now - (extensionMenuSyncAt.get(extensionId) || 0) > 4000) {
+      extensionMenuSyncAt.set(extensionId, now);
+      refreshExtensionContextMenus(extensionId).catch(() => {});
+    }
   }
+  if (!popupUrl || !parentWin || parentWin.isDestroyed()) return;
+  const state = getWindowState(parentWin);
+  if (!state) return;
+
+  // Clicking the same toolbar button again closes the popup; a different button
+  // replaces it, the way Chrome's extension menu behaves.
+  if (extensionPopupView && extensionPopupId === extensionId && extensionPopupParent === parentWin) {
+    hideExtensionPopup(parentWin);
+    return;
+  }
+  if (extensionPopupView) hideExtensionPopup(extensionPopupParent || parentWin);
+
+  hideContextMenu(parentWin);
+  hideOmnibarPopup(parentWin);
+  if (state.isPageColorPickerVisible) hidePageColorPicker(parentWin, state);
 
   const zoom = getExtensionPopupZoom();
-  const width = Math.round(EXTENSION_POPUP_DEFAULT_WIDTH * zoom);
-  const height = Math.round(EXTENSION_POPUP_MAX_HEIGHT * zoom);
-  const bounds = parentWin.getContentBounds();
-  const maxX = bounds.x + Math.max(0, bounds.width - width - 12);
-  const maxY = bounds.y + Math.max(0, bounds.height - height - 12);
-  const x = Math.round(Math.min(Math.max(bounds.x + 8, bounds.x + rect.left), maxX));
-  const y = Math.round(Math.min(bounds.y + (rect.bottom || 0) + 6, maxY));
+  // A plain frame view paints the 1px outline behind the popup; the popup page
+  // itself is inset by that width and has matching rounded corners.
+  const frame = new View();
+  frame.setBackgroundColor(EXTENSION_POPUP_BORDER_COLOR);
+  if (typeof frame.setBorderRadius === 'function') frame.setBorderRadius(EXTENSION_POPUP_RADIUS);
+  if (typeof frame.setVisible === 'function') frame.setVisible(false);
+  frame.setBounds({ x: 0, y: 0, width: 0, height: 0 });
 
-  const popup = new BrowserWindow({
-    parent: parentWin,
-    frame: false,
-    resizable: false,
-    show: false,
-    skipTaskbar: true,
-    useContentSize: true,
-    x,
-    y,
-    width,
-    height,
-    backgroundColor: '#171720',
+  const view = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, 'extension-popup-preload.js'),
       sandbox: true,
@@ -6237,37 +6347,94 @@ function openExtensionPopup(event, payload) {
       contextIsolation: true
     }
   });
+  view.setBackgroundColor(EXTENSION_POPUP_BACKGROUND);
+  if (typeof view.setBorderRadius === 'function') {
+    view.setBorderRadius(Math.max(0, EXTENSION_POPUP_RADIUS - EXTENSION_POPUP_BORDER_WIDTH));
+  }
+  // Stay hidden until the page reports its size so the panel never flashes at
+  // the wrong size.
+  if (typeof view.setVisible === 'function') view.setVisible(false);
+  view.setBounds({
+    x: EXTENSION_POPUP_BORDER_WIDTH,
+    y: EXTENSION_POPUP_BORDER_WIDTH,
+    width: 0,
+    height: 0
+  });
+  frame.addChildView(view);
 
-  extensionPopupWindow = popup;
+  extensionPopupView = view;
+  extensionPopupFrame = frame;
   extensionPopupId = extensionId;
   extensionPopupParent = parentWin;
   extensionPopupAnchorRect = rect;
   extensionPopupZoomFactor = zoom;
-  extensionPopupAppliedSize = { width, height };
+  extensionPopupAppliedSize = null;
+  extensionPopupVisible = false;
+  state.extensionPopupView = view;
+  state.extensionPopupId = extensionId;
+
+  // Escape closes the popup like an extension menu in Chrome. Listening on the
+  // webContents also catches keys pressed inside the popup's iframes.
+  view.webContents.on('before-input-event', (event, input) => {
+    if (input && input.type === 'keyDown' && input.key === 'Escape') {
+      hideExtensionPopup(parentWin);
+    }
+  });
+
+  // Extensions may close their own popup with window.close(); drop the overlay
+  // bookkeeping so the next open starts clean.
+  view.webContents.on('destroyed', () => {
+    if (extensionPopupView !== view) return;
+    const frameToRemove = extensionPopupFrame;
+    extensionPopupView = null;
+    extensionPopupFrame = null;
+    extensionPopupId = null;
+    extensionPopupParent = null;
+    extensionPopupAnchorRect = null;
+    extensionPopupZoomFactor = 1;
+    extensionPopupAppliedSize = null;
+    extensionPopupVisible = false;
+    if (state.extensionPopupView === view) {
+      state.extensionPopupView = null;
+      state.extensionPopupId = null;
+    }
+    try {
+      if (frameToRemove && parentWin && !parentWin.isDestroyed() && parentWin.contentView &&
+          parentWin.contentView.children.includes(frameToRemove)) {
+        parentWin.contentView.removeChildView(frameToRemove);
+      }
+    } catch (e) {}
+  });
 
   // target="_blank" links and window.open() inside an extension popup behave
   // like they do in Chrome: the page opens in a normal Napture tab.
-  popup.webContents.setWindowOpenHandler((details) => {
+  view.webContents.setWindowOpenHandler((details) => {
     const targetUrl = details && details.url;
-    if (targetUrl && targetUrl !== 'about:blank') openExtensionTab({ url: targetUrl });
+    if (targetUrl && targetUrl !== 'about:blank') openExtensionTab({ url: targetUrl }, view.webContents);
     return { action: 'deny' };
   });
 
-  popup.loadURL(popupUrl);
-  popup.once('ready-to-show', () => {
-    if (!popup.isDestroyed()) popup.show();
-  });
-  popup.on('blur', () => { if (!popup.isDestroyed()) popup.close(); });
-  popup.on('closed', () => {
-    try { if (popup.webContents && popup.webContents.debugger.isAttached()) popup.webContents.debugger.detach(); } catch (e) {}
-    if (extensionPopupWindow === popup) {
-      extensionPopupWindow = null;
-      extensionPopupId = null;
-      extensionPopupParent = null;
-      extensionPopupAnchorRect = null;
-      extensionPopupZoomFactor = 1;
-      extensionPopupAppliedSize = null;
-    }
+  if (parentWin.contentView && parentWin.contentView.children && !parentWin.contentView.children.includes(frame)) {
+    parentWin.contentView.addChildView(frame);
+  }
+
+  view.webContents.loadURL(popupUrl).then(() => {
+    if (extensionPopupView !== view || extensionPopupVisible) return;
+    // The page normally reports its size before this; if it does not, fall back
+    // to a menu-sized panel rather than staying invisible.
+    extensionPopupShowTimer = setTimeout(() => {
+      extensionPopupShowTimer = null;
+      if (extensionPopupView !== view || extensionPopupVisible) return;
+      const width = Math.round(EXTENSION_POPUP_DEFAULT_WIDTH * zoom);
+      const height = Math.round(300 * zoom);
+      extensionPopupAppliedSize = { width, height };
+      positionExtensionPopup(view, parentWin, rect, width, height);
+      revealExtensionPopup();
+    }, 400);
+    if (extensionPopupShowTimer.unref) extensionPopupShowTimer.unref();
+  }).catch((err) => {
+    console.error('[Extensions] Failed to load popup:', err);
+    if (extensionPopupView === view) hideExtensionPopup(parentWin);
   });
 }
 
@@ -6276,6 +6443,400 @@ function openExtensionPopup(event, payload) {
 // keep a synthetic chrome.tabs entry so the extension can query/focus it.
 const extensionTabs = new Map();
 let nextExtensionTabId = 100000;
+
+// Electron's own tabs API has no knowledge of the WebContentsViews Napture uses
+// for tabs, so extension pages get a Chrome-shaped view of the browser's real
+// tabs (plus the synthetic tabs extensions created themselves).
+function getTabViewUrl(view) {
+  try {
+    return view && view.webContents && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function getTabViewTitle(view) {
+  try {
+    return view && view.webContents && !view.webContents.isDestroyed() ? view.webContents.getTitle() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function getWindowTabsSnapshot(win) {
+  const tabs = [];
+  if (!win || win.isDestroyed()) return tabs;
+  const state = getWindowState(win);
+  if (!state) return tabs;
+  let index = 0;
+  for (const tabId of state.tabs) {
+    const view = tabViews.get(tabId);
+    let url = getTabViewUrl(view);
+    let title = getTabViewTitle(view);
+    let status = 'complete';
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      try { if (view.webContents.isLoading()) status = 'loading'; } catch (e) {}
+    } else if (state.sleptTabs && state.sleptTabs.has(tabId)) {
+      const info = state.sleepingTabInfo && state.sleepingTabInfo.get(tabId);
+      if (info) {
+        url = info.url || url;
+        title = info.title || title;
+      }
+      status = 'unloaded';
+    }
+    const active = state.activeTabId === tabId;
+    tabs.push({
+      id: tabId,
+      windowId: win.id,
+      index: index++,
+      active,
+      highlighted: active,
+      selected: active,
+      pinned: !!(state.pinnedTabs && state.pinnedTabs.has(tabId)),
+      incognito: false,
+      url,
+      title,
+      status,
+      audible: false,
+      mutedInfo: { muted: false },
+      discarded: status === 'unloaded',
+      autoDiscardable: true,
+      groupId: -1
+    });
+  }
+  return tabs;
+}
+
+// chrome.contextMenus registration happens in the extension's worker, which
+// cannot reach the main process. Extension pages can, so a hidden page in the
+// extension's origin reads the registry the worker stored and hands it over.
+// Menus registered from an extension page (popup/options) live in their own
+// key, so neither registry overwrites the other; both are merged here.
+const EXTENSION_CONTEXT_MENU_KEY = '__napture_context_menus_v1';
+const EXTENSION_CONTEXT_MENU_PAGE_KEY = '__napture_context_menus_page_v1';
+const extensionContextMenus = new Map();
+const extensionMenuSyncAt = new Map();
+
+function withExtensionPage(extensionId, script, timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    if (!extensionId) return resolve(null);
+    let view = null;
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        if (view && view.webContents && !view.webContents.isDestroyed()) view.webContents.close();
+      } catch (e) {}
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    try {
+      view = new WebContentsView({
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+      });
+      view.setBounds({ x: 0, y: 0, width: 1, height: 1 });
+      view.webContents.loadURL('chrome-extension://' + extensionId + '/manifest.json')
+        .then(() => {
+          if (settled) return undefined;
+          return view.webContents.executeJavaScript(script, true).then(finish, () => finish(null));
+        })
+        .catch(() => finish(null));
+    } catch (e) {
+      finish(null);
+    }
+  });
+}
+
+function refreshExtensionContextMenus(extensionId) {
+  if (!extensionId) return Promise.resolve(null);
+  const workerKey = JSON.stringify(EXTENSION_CONTEXT_MENU_KEY);
+  const pageKey = JSON.stringify(EXTENSION_CONTEXT_MENU_PAGE_KEY);
+  const script = '(function(){return new Promise(function(resolve){try{' +
+    'var local = chrome.storage.local;' +
+    'function read(key, done){try{' +
+    'local.get(key, function(data){' +
+    'var items = data && data[key];' +
+    'done(Array.isArray(items) ? items : []);});' +
+    '}catch(e){done([]);}}' +
+    'read(' + workerKey + ', function(workerItems){' +
+    'read(' + pageKey + ', function(pageItems){' +
+    'resolve(workerItems.concat(pageItems));});});' +
+    '}catch(e){resolve([]);}});})()';
+  return withExtensionPage(extensionId, script, 3500).then((items) => {
+    if (Array.isArray(items)) extensionContextMenus.set(extensionId, items);
+    return Array.isArray(items) ? items : extensionContextMenus.get(extensionId) || null;
+  });
+}
+
+// An extension page that changes its menus asks for an immediate re-read. The
+// page URL carries the extension id, which is all the registry needs.
+function extensionIdFromWebContents(senderWebContents) {
+  let url = '';
+  try {
+    if (senderWebContents && !senderWebContents.isDestroyed()) url = senderWebContents.getURL() || '';
+  } catch (e) {}
+  const match = /^chrome-extension:\/\/([^/?#]+)/.exec(url);
+  if (match) return match[1];
+  try {
+    const frameUrl = senderWebContents && senderWebContents.mainFrame && senderWebContents.mainFrame.url;
+    const frameMatch = /^chrome-extension:\/\/([^/?#]+)/.exec(frameUrl || '');
+    if (frameMatch) return frameMatch[1];
+  } catch (e) {}
+  return '';
+}
+
+function refreshAllExtensionContextMenus() {
+  let list = [];
+  try { list = extensionHost.list(); } catch (e) {}
+  return Promise.all(list.map((ext) => refreshExtensionContextMenus(ext.id)));
+}
+
+// Called from a right-click; throttled so a menu that shows nothing yet only
+// costs one hidden page per extension every few seconds.
+function requestExtensionContextMenuRefresh() {
+  let list = [];
+  try { list = extensionHost.list(); } catch (e) {}
+  const now = Date.now();
+  for (const ext of list) {
+    if (now - (extensionMenuSyncAt.get(ext.id) || 0) < 4000) continue;
+    extensionMenuSyncAt.set(ext.id, now);
+    refreshExtensionContextMenus(ext.id).catch(() => {});
+  }
+}
+
+function extensionContextMenuInfo(params, targetWebContents) {
+  let pageUrl = '';
+  try {
+    if (targetWebContents && !targetWebContents.isDestroyed()) pageUrl = targetWebContents.getURL() || '';
+  } catch (e) {}
+  return {
+    pageUrl,
+    frameUrl: (params && params.frameURL) || pageUrl,
+    editable: !!(params && params.isEditable),
+    selectionText: params && typeof params.selectionText === 'string' ? params.selectionText : '',
+    linkUrl: params && params.linkURL ? params.linkURL : undefined,
+    srcUrl: params && params.srcURL ? params.srcURL : undefined,
+    mediaType: params && params.mediaType ? params.mediaType : 'none',
+    frameId: 0
+  };
+}
+
+function extensionContextMenuMatches(item, info) {
+  const contexts = Array.isArray(item.contexts) && item.contexts.length ? item.contexts : ['page'];
+  if (contexts.indexOf('all') === -1) {
+    const hit = contexts.some((context) => {
+      switch (context) {
+        case 'page': return !info.linkUrl && !info.selectionText && !info.editable && info.mediaType === 'none';
+        case 'frame': return true;
+        case 'selection': return !!info.selectionText;
+        case 'link': return !!info.linkUrl;
+        case 'editable': return !!info.editable;
+        case 'image': return info.mediaType === 'image';
+        case 'video': return info.mediaType === 'video';
+        case 'audio': return info.mediaType === 'audio';
+        default: return false;
+      }
+    });
+    if (!hit) return false;
+  }
+  if (Array.isArray(item.documentUrlPatterns) && item.documentUrlPatterns.length) {
+    if (!item.documentUrlPatterns.some((pattern) => tabUrlMatchesPattern(info.pageUrl, pattern))) return false;
+  }
+  if (Array.isArray(item.targetUrlPatterns) && item.targetUrlPatterns.length) {
+    const target = info.linkUrl || info.srcUrl;
+    if (!target || !item.targetUrlPatterns.some((pattern) => tabUrlMatchesPattern(target, pattern))) return false;
+  }
+  return true;
+}
+
+function extensionContextMenuLabel(item, info) {
+  let title = typeof item.title === 'string' ? item.title : '';
+  if (title.indexOf('%s') !== -1) {
+    const selected = info.selectionText.trim();
+    title = title.replace(/%s/g, selected.length > 24 ? selected.slice(0, 24) + '...' : selected);
+  }
+  if ((item.type === 'checkbox' || item.type === 'radio') && item.checked) title = '\u2713 ' + title;
+  return title;
+}
+
+function sendExtensionContextMenuClick(extensionId, item, info, win) {
+  let tab = null;
+  try {
+    const state = win && !win.isDestroyed() ? getWindowState(win) : null;
+    if (state && state.activeTabId) {
+      tab = getWindowTabsSnapshot(win).find((entry) => entry.id === state.activeTabId) || null;
+    }
+  } catch (e) {}
+  const payload = {
+    type: '__napture_context_menu_clicked',
+    info: Object.assign({}, info, {
+      menuItemId: item.id,
+      parentMenuItemId: item.parentId === null || item.parentId === undefined ? undefined : item.parentId,
+      wasChecked: item.type === 'checkbox' || item.type === 'radio' ? item.checked === true : undefined
+    }),
+    tab
+  };
+  const script = '(function(){return new Promise(function(resolve){try{' +
+    'chrome.runtime.sendMessage(' + JSON.stringify(payload) + ', function(){resolve(true);});' +
+    '}catch(e){resolve(false);}});})()';
+  withExtensionPage(extensionId, script, 3000);
+}
+
+function buildExtensionContextMenuEntries(params, targetWebContents, win) {
+  // Workers register menus asynchronously; make sure every installed extension
+  // has been asked for its registry at least once (throttled per extension).
+  let installed = [];
+  try { installed = extensionHost.list(); } catch (e) {}
+  if (!extensionContextMenus.size || installed.some((ext) => !extensionContextMenus.has(ext.id))) {
+    requestExtensionContextMenuRefresh();
+    if (!extensionContextMenus.size) return [];
+  }
+  const info = extensionContextMenuInfo(params, targetWebContents);
+  const entries = [];
+  for (const [extensionId, items] of extensionContextMenus) {
+    if (!Array.isArray(items) || !items.length) continue;
+    const visible = items.filter((item) => item && item.title && item.visible !== false);
+    if (!visible.length) continue;
+    const childrenOf = (parentId) => visible.filter((item) => {
+      const itemParent = item.parentId === null || item.parentId === undefined ? null : String(item.parentId);
+      return itemParent === parentId && extensionContextMenuMatches(item, info);
+    });
+    const build = (parentId) => childrenOf(parentId).map((item) => {
+      const entry = { label: extensionContextMenuLabel(item, info), enabled: item.enabled !== false };
+      const children = build(String(item.id));
+      if (children.length) entry.submenu = children;
+      else entry.click = () => sendExtensionContextMenuClick(extensionId, item, info, win);
+      return entry;
+    });
+    const roots = build(null);
+    if (!roots.length) continue;
+    if (roots.length === 1) {
+      entries.push(roots[0]);
+    } else {
+      const descriptor = extensionHost.getDescriptor(extensionId);
+      entries.push({ label: (descriptor && descriptor.name) || extensionId, submenu: roots });
+    }
+  }
+  return entries;
+}
+
+function collectExtensionTabs() {
+  const tabs = [];
+  for (const win of browserWindows) {
+    if (!win || win.isDestroyed()) continue;
+    for (const tab of getWindowTabsSnapshot(win)) tabs.push(tab);
+  }
+  for (const tab of extensionTabs.values()) tabs.push({ ...tab });
+  return tabs;
+}
+
+// Electron exposes no chrome.windows API, but password managers read it while
+// they start (1Password needs WINDOW_ID_NONE, LastPass watches onFocusChanged).
+// Describe Napture's real windows the way Chrome describes its own.
+function collectExtensionWindows(populate) {
+  const windows = [];
+  let focused = null;
+  try { focused = BrowserWindow.getFocusedWindow(); } catch (e) {}
+  for (const win of browserWindows) {
+    if (!win || win.isDestroyed()) continue;
+    let state = 'normal';
+    try {
+      if (win.isMinimized()) state = 'minimized';
+      else if (win.isFullScreen()) state = 'fullscreen';
+      else if (win.isMaximized()) state = 'maximized';
+    } catch (e) {}
+    let bounds = {};
+    try { bounds = win.getBounds() || {}; } catch (e) {}
+    const descriptor = {
+      id: win.id,
+      focused: !!focused && !focused.isDestroyed() && focused.id === win.id,
+      alwaysOnTop: false,
+      incognito: false,
+      type: 'normal',
+      state,
+      left: bounds.x || 0,
+      top: bounds.y || 0,
+      width: bounds.width || 0,
+      height: bounds.height || 0
+    };
+    if (populate) descriptor.tabs = getWindowTabsSnapshot(win);
+    windows.push(descriptor);
+  }
+  return windows;
+}
+
+// Chrome match patterns (e.g. *://*.example.com/*) used by tabs.query({url}).
+function tabUrlMatchesPattern(url, pattern) {
+  if (!url || !pattern) return false;
+  if (pattern === '<all_urls>') return true;
+  const match = String(pattern).match(/^(\*|https?|file|ftp):\/\/([^/]*)(\/.*)?$/i);
+  if (!match) return String(url).startsWith(String(pattern).replace(/\*/g, ''));
+  let parsed;
+  try { parsed = new URL(url); } catch (e) { return false; }
+  const scheme = match[1].toLowerCase();
+  if (scheme === '*') {
+    // Chrome's * scheme only covers web schemes, not chrome-extension://.
+    if (!/^(https?|wss?):$/.test(parsed.protocol)) return false;
+  } else if (parsed.protocol.replace(':', '').toLowerCase() !== scheme) {
+    return false;
+  }
+  const host = match[2].toLowerCase();
+  const urlHost = parsed.hostname.toLowerCase();
+  if (host !== '*') {
+    if (host.startsWith('*.')) {
+      const base = host.slice(2);
+      if (urlHost !== base && !urlHost.endsWith('.' + base)) return false;
+    } else if (urlHost !== host) {
+      return false;
+    }
+  }
+  const path = match[3] || '/*';
+  const pathSource = path.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  try {
+    return new RegExp('^' + pathSource + '$').test(parsed.pathname + parsed.search);
+  } catch (e) {
+    return false;
+  }
+}
+
+function tabMatchesQuery(tab, query, context) {
+  if (!query) return true;
+  if (typeof query.active === 'boolean' && tab.active !== query.active) return false;
+  if (typeof query.highlighted === 'boolean' && tab.highlighted !== query.highlighted) return false;
+  if (typeof query.pinned === 'boolean' && tab.pinned !== query.pinned) return false;
+  if (typeof query.discarded === 'boolean' && tab.discarded !== query.discarded) return false;
+  if (typeof query.index === 'number' && tab.index !== query.index) return false;
+  if (typeof query.windowId === 'number' && tab.windowId !== query.windowId) return false;
+  if (typeof query.status === 'string' && tab.status !== query.status) return false;
+  if (query.currentWindow === true && tab.windowId !== context.currentWindowId) return false;
+  if (query.lastFocusedWindow === true && tab.windowId !== context.lastFocusedWindowId) return false;
+  if (typeof query.title === 'string') {
+    const titleSource = query.title.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    try {
+      if (!new RegExp('^' + titleSource + '$').test(tab.title || '')) return false;
+    } catch (e) {
+      if (!(tab.title || '').includes(query.title)) return false;
+    }
+  }
+  if (query.url) {
+    const patterns = Array.isArray(query.url) ? query.url : [query.url];
+    if (!patterns.some((p) => tabUrlMatchesPattern(tab.url, p))) return false;
+  }
+  if (typeof query.audible === 'boolean' && tab.audible !== query.audible) return false;
+  if (typeof query.muted === 'boolean' && (tab.mutedInfo ? tab.mutedInfo.muted : false) !== query.muted) return false;
+  return true;
+}
+
+function findRealTabLocation(tabId) {
+  for (const win of browserWindows) {
+    if (!win || win.isDestroyed()) continue;
+    const state = getWindowState(win);
+    if (state && state.tabs.has(tabId)) return { win, state, view: tabViews.get(tabId) || null };
+  }
+  return null;
+}
 
 // Extensions act while their popup has focus, so the focused window is the popup
 // itself (which ignores open-url-in-new-tab). Target the popup's parent app
@@ -6302,12 +6863,20 @@ function openExtensionTab(props, senderWebContents) {
   const tab = {
     id,
     windowId: win && !win.isDestroyed() ? win.id : -1,
+    index: 0,
     active: true,
     highlighted: true,
+    selected: true,
     pinned: false,
     incognito: false,
     url,
-    title: ''
+    title: '',
+    status: 'complete',
+    audible: false,
+    mutedInfo: { muted: false },
+    discarded: false,
+    autoDiscardable: true,
+    groupId: -1
   };
   extensionTabs.set(id, tab);
 
@@ -6323,32 +6892,92 @@ function openExtensionTab(props, senderWebContents) {
 
 ipcMain.handle('extensions:tabs-create', (event, props) => openExtensionTab(props, event.sender));
 
+ipcMain.on('extensions:context-menus-changed', (event) => {
+  const extensionId = extensionIdFromWebContents(event.sender);
+  if (!extensionId) return;
+  refreshExtensionContextMenus(extensionId).catch(() => {});
+});
+
 ipcMain.handle('extensions:tabs-update', (event, { id, props }) => {
-  const tab = extensionTabs.get(id);
-  if (!tab) return null;
-  const nextUrl = props && typeof props.url === 'string' ? props.url : '';
-  if (nextUrl && nextUrl !== tab.url) {
-    tab.url = nextUrl;
-    const win = getExtensionTargetWindow(event.sender);
-    if (win && !win.isDestroyed()) {
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
-      win.webContents.send('open-url-in-new-tab', { url: nextUrl });
+  const request = props || {};
+  const synthetic = extensionTabs.get(id);
+  if (synthetic) {
+    const nextUrl = typeof request.url === 'string' ? request.url : '';
+    if (nextUrl && nextUrl !== synthetic.url) {
+      synthetic.url = nextUrl;
+      const win = getExtensionTargetWindow(event.sender);
+      if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+        win.webContents.send('open-url-in-new-tab', { url: nextUrl });
+      }
+    }
+    return synthetic;
+  }
+
+  const location = findRealTabLocation(id);
+  if (!location) return null;
+  if (typeof request.url === 'string' && request.url && location.view) {
+    try { location.view.webContents.loadURL(request.url); } catch (e) {}
+  }
+  if (request.active === true) {
+    try {
+      if (location.win.isMinimized()) location.win.restore();
+      location.win.show();
+      location.win.focus();
+      location.win.webContents.send('activate-tab', { tabId: id });
+    } catch (e) {}
+  }
+  return collectExtensionTabs().find((tab) => tab.id === id) || null;
+});
+
+ipcMain.handle('extensions:tabs-get', (event, id) => {
+  return collectExtensionTabs().find((tab) => tab.id === id) || null;
+});
+
+// Chrome returns undefined from tabs.getCurrent() outside a tab (popup) and the
+// calling tab itself when the extension page runs in a normal tab.
+ipcMain.handle('extensions:tabs-get-current', (event) => {
+  const win = getWindowFromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return null;
+  const state = getWindowState(win);
+  if (!state) return null;
+  for (const tabId of state.tabs) {
+    const view = tabViews.get(tabId);
+    if (view && view.webContents === event.sender) {
+      return getWindowTabsSnapshot(win).find((tab) => tab.id === tabId) || null;
     }
   }
-  return tab;
+  return null;
+});
+
+ipcMain.handle('extensions:tabs-reload', (event, id) => {
+  const location = findRealTabLocation(id);
+  if (!location || !location.view || !location.view.webContents || location.view.webContents.isDestroyed()) return false;
+  try { location.view.webContents.reload(); } catch (e) { return false; }
+  return true;
 });
 
 ipcMain.handle('extensions:tabs-query', (event, query) => {
-  const pattern = query && typeof query.url === 'string' ? query.url : null;
-  const normalized = pattern ? pattern.replace(/\*/g, '') : null;
-  const list = [];
-  for (const tab of extensionTabs.values()) {
-    if (normalized && (!tab.url || !tab.url.startsWith(normalized))) continue;
-    list.push(tab);
-  }
-  return list;
+  const senderWin = getWindowFromWebContents(event.sender);
+  const focusedWin = BrowserWindow.getFocusedWindow();
+  const context = {
+    currentWindowId: senderWin && !senderWin.isDestroyed() ? senderWin.id : -1,
+    lastFocusedWindowId: focusedWin && !focusedWin.isDestroyed() ? focusedWin.id : -1
+  };
+  return collectExtensionTabs().filter((tab) => tabMatchesQuery(tab, query || {}, context));
+});
+
+// Service workers cannot reach the tab bridge. Extension popups publish this
+// snapshot into the extension's own storage while they are open, which lets the
+// worker's chrome.tabs shim answer background queries (Proton Pass asks its
+// worker about the active tab when the popup opens).
+ipcMain.on('extensions:tabs-snapshot', (event) => {
+  const win = getWindowFromWebContents(event.sender);
+  event.returnValue = win && !win.isDestroyed()
+    ? { windowId: win.id, updatedAt: Date.now(), tabs: getWindowTabsSnapshot(win) }
+    : { windowId: null, updatedAt: Date.now(), tabs: [] };
 });
 
 ipcMain.handle('extensions:window-update', (event, { id, props }) => {
@@ -6358,18 +6987,38 @@ ipcMain.handle('extensions:window-update', (event, { id, props }) => {
   return { id: win.id, focused: true };
 });
 
+ipcMain.handle('extensions:windows-get-all', (event, options) => {
+  return collectExtensionWindows(!!(options && options.populate));
+});
+
+ipcMain.handle('extensions:windows-get', (event, request) => {
+  const id = request && typeof request === 'object' ? request.id : request;
+  const options = request && typeof request === 'object' ? request.options : null;
+  const windows = collectExtensionWindows(!!(options && options.populate));
+  if (id === -2) return windows.find((win) => win.focused) || windows[0] || null;
+  return windows.find((win) => win.id === id) || null;
+});
+
+ipcMain.handle('extensions:windows-get-last-focused', (event, options) => {
+  const windows = collectExtensionWindows(!!(options && options.populate));
+  return windows.find((win) => win.focused) || windows[0] || null;
+});
+
 ipcMain.handle('extensions:list', () => extensionHost.list());
 
 ipcMain.handle('extensions:install', async (event, input) => {
   const ext = await extensionHost.installFromStore(input);
   addExtensionToolbarButton(ext);
   broadcastExtensionsChanged();
+  refreshExtensionContextMenus(ext.id).catch(() => {});
   return ext;
 });
 
 ipcMain.handle('extensions:remove', async (event, extensionId) => {
   const list = await extensionHost.remove(extensionId);
   removeExtensionToolbarButton(extensionId);
+  extensionContextMenus.delete(extensionId);
+  extensionMenuSyncAt.delete(extensionId);
   broadcastExtensionsChanged();
   return list;
 });
@@ -8132,6 +8781,7 @@ ipcMain.on('page-clicked', (event) => {
   if (win && !win.isDestroyed()) {
     hideContextMenu(win);
     hideOmnibarPopup(win);
+    hideExtensionPopup(win);
     win.webContents.send('close-all-popups');
   }
 });
@@ -8153,6 +8803,7 @@ app.on('web-contents-created', (event, contents) => {
         if (state.suggestionsView && !state.suggestionsView.webContents.isDestroyed() && state.suggestionsView.webContents === contents) return true;
         if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === contents) return true;
         if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === contents) return true;
+        if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === contents) return true;
       }
     }
     return false;
@@ -8165,6 +8816,7 @@ app.on('web-contents-created', (event, contents) => {
       if (focusedWindow && !focusedWindow.isDestroyed()) {
         hideContextMenu(focusedWindow);
         hideOmnibarPopup(focusedWindow);
+        hideExtensionPopup(focusedWindow);
         focusedWindow.webContents.send('close-all-popups');
       }
     }
@@ -8839,6 +9491,9 @@ app.whenReady().then(async () => {
   // Load any installed Chrome extensions into the default session before tabs open
   try {
     await extensionHost.init();
+    // Extension right-click menus live in the worker's registry; pull them in
+    // now so they are available without opening the extension popup first.
+    refreshAllExtensionContextMenus().catch(() => {});
   } catch (e) {
     console.error('Failed to initialize extension host:', e && e.message);
   }

@@ -7,6 +7,7 @@ const https = require('https');
 const path = require('path');
 const fs = require('fs');
 const AdmZip = require('adm-zip');
+const { SHIM_MARKER, SHIM_SOURCE } = require('./extension-api-shim');
 
 const STORE_ID_PATTERN = /^[a-p]{32}$/;
 const EXTENSIONS_DIR_NAME = 'extensions';
@@ -208,7 +209,58 @@ function describe(extension, dir) {
   };
 }
 
+function readManifest(dir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  } catch (e) {
+    return null;
+  }
+}
+
+function getBackgroundScript(manifest) {
+  const background = manifest && manifest.background;
+  if (!background || typeof background !== 'object') return null;
+  if (typeof background.service_worker === 'string' && background.service_worker) {
+    return background.service_worker;
+  }
+  // Manifest V2 background pages load their scripts in order, so only the
+  // first one needs the shim.
+  if (Array.isArray(background.scripts) && typeof background.scripts[0] === 'string') {
+    return background.scripts[0];
+  }
+  return null;
+}
+
+// Electron leaves the APIs behind permissions it does not implement undefined
+// (see extension-api-shim.js), and an extension that reads one while its
+// service worker starts never registers. Patch the unpacked worker before
+// Chromium loads it; re-running is a no-op thanks to the marker.
+function shimBackgroundScript(dir, manifest) {
+  const script = getBackgroundScript(manifest);
+  if (!script) return false;
+
+  const root = path.resolve(dir);
+  const scriptPath = path.resolve(root, script);
+  if (scriptPath === root || !scriptPath.startsWith(root + path.sep)) return false;
+
+  let source;
+  try {
+    source = fs.readFileSync(scriptPath, 'utf8');
+  } catch (e) {
+    return false;
+  }
+  if (source.includes(SHIM_MARKER)) return false;
+
+  try {
+    fs.writeFileSync(scriptPath, SHIM_SOURCE + '\n' + source);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 async function loadFromDir(dir, expectedId) {
+  shimBackgroundScript(dir, readManifest(dir));
   const ext = await session.defaultSession.extensions.loadExtension(dir, { allowFileAccess: false });
   const descriptor = describe(ext, dir);
   if (expectedId && descriptor.id !== expectedId) {
@@ -328,5 +380,6 @@ module.exports = {
   getDescriptor,
   getPopupUrl,
   normalizeStoreId,
-  getExtensionsRoot
+  getExtensionsRoot,
+  shimBackgroundScript
 };

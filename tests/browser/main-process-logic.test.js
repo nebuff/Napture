@@ -402,6 +402,218 @@ describe('main.js resolveDownloadItemPath', () => {
   });
 });
 
+describe('main.js extension tab helpers', () => {
+  test('matches Chrome tab URL patterns', () => {
+    const { tabUrlMatchesPattern } = loadFunctions(['tabUrlMatchesPattern'], { URL });
+
+    expect(tabUrlMatchesPattern('https://app.example.com/login', '*://*/*')).toBe(true);
+    expect(tabUrlMatchesPattern('http://example.com/', 'https://*/*')).toBe(false);
+    expect(tabUrlMatchesPattern('https://app.example.com/login', 'https://*.example.com/*')).toBe(true);
+    expect(tabUrlMatchesPattern('https://example.com/login', 'https://*.example.com/*')).toBe(true);
+    expect(tabUrlMatchesPattern('https://example.com.evil.test/login', 'https://*.example.com/*')).toBe(false);
+    expect(tabUrlMatchesPattern('https://example.com/settings', 'https://example.com/settings')).toBe(true);
+    expect(tabUrlMatchesPattern('chrome-extension://abc/popup.html', '*://*/*')).toBe(false);
+    expect(tabUrlMatchesPattern('https://example.com/anything', '<all_urls>')).toBe(true);
+  });
+
+  test('filters tabs like chrome.tabs.query', () => {
+    const { tabMatchesQuery } = loadFunctions(['tabUrlMatchesPattern', 'tabMatchesQuery'], { URL });
+    const context = { currentWindowId: 1, lastFocusedWindowId: 2 };
+    const tab = {
+      id: 10,
+      windowId: 1,
+      index: 0,
+      active: true,
+      highlighted: true,
+      pinned: false,
+      discarded: false,
+      status: 'complete',
+      title: 'Discord',
+      url: 'https://discord.com/app',
+      audible: false,
+      mutedInfo: { muted: false }
+    };
+
+    expect(tabMatchesQuery(tab, { active: true, currentWindow: true }, context)).toBe(true);
+    expect(tabMatchesQuery(tab, { active: true, lastFocusedWindow: true }, context)).toBe(false);
+    expect(tabMatchesQuery(tab, { url: '*://*.discord.com/*' }, context)).toBe(true);
+    expect(tabMatchesQuery(tab, { url: 'https://example.com/*' }, context)).toBe(false);
+    expect(tabMatchesQuery(tab, { pinned: true }, context)).toBe(false);
+    expect(tabMatchesQuery(tab, { title: 'Disc*' }, context)).toBe(true);
+  });
+
+  test('snapshots real window tabs with URL, title, index and active state', () => {
+    const { getWindowTabsSnapshot } = loadFunctions(['getTabViewUrl', 'getTabViewTitle', 'getWindowTabsSnapshot'], {
+      getWindowState: (win) => win.state,
+      tabViews: new Map([
+        [1, { webContents: { isDestroyed: () => false, getURL: () => 'https://one.example/', getTitle: () => 'One', isLoading: () => false } }]
+      ])
+    });
+    const win = {
+      id: 7,
+      isDestroyed: () => false,
+      state: {
+        tabs: new Set([1, 2]),
+        activeTabId: 2,
+        pinnedTabs: new Set([1]),
+        sleptTabs: new Set([2]),
+        sleepingTabInfo: new Map([[2, { url: 'https://two.example/', title: 'Two' }]])
+      }
+    };
+
+    expect(getWindowTabsSnapshot(win)).toEqual([
+      expect.objectContaining({ id: 1, windowId: 7, index: 0, active: false, pinned: true, url: 'https://one.example/', title: 'One', status: 'complete' }),
+      expect.objectContaining({ id: 2, windowId: 7, index: 1, active: true, pinned: false, url: 'https://two.example/', title: 'Two', status: 'unloaded', discarded: true })
+    ]);
+  });
+
+  // Electron has no chrome.windows API, so extensions get Napture's real
+  // windows through the tab bridge instead.
+  test('describes real windows for chrome.windows', () => {
+    const { collectExtensionWindows } = loadFunctions(['collectExtensionWindows'], {
+      BrowserWindow: { getFocusedWindow: () => ({ id: 2, isDestroyed: () => false }) },
+      browserWindows: new Set([
+        {
+          id: 1,
+          isDestroyed: () => false,
+          isMinimized: () => false,
+          isFullScreen: () => false,
+          isMaximized: () => true,
+          getBounds: () => ({ x: 10, y: 20, width: 800, height: 600 })
+        },
+        {
+          id: 2,
+          isDestroyed: () => false,
+          isMinimized: () => true,
+          isFullScreen: () => false,
+          isMaximized: () => false,
+          getBounds: () => ({ x: 0, y: 0, width: 1024, height: 768 })
+        }
+      ]),
+      getWindowTabsSnapshot: (win) => [{ id: win.id * 10 }]
+    });
+
+    expect(collectExtensionWindows(false)).toEqual([
+      expect.objectContaining({ id: 1, focused: false, state: 'maximized', left: 10, top: 20, width: 800, height: 600 }),
+      expect.objectContaining({ id: 2, focused: true, state: 'minimized', width: 1024, height: 768 })
+    ]);
+    expect(collectExtensionWindows(true)[0].tabs).toEqual([{ id: 10 }]);
+  });
+
+  // Extension right-click items use Chrome's context and URL-pattern rules.
+  test('matches extension context menu items to the clicked target', () => {
+    const { extensionContextMenuMatches } = loadFunctions(
+      ['tabUrlMatchesPattern', 'extensionContextMenuMatches'],
+      { URL }
+    );
+    const page = {
+      pageUrl: 'https://discord.com/channels/1',
+      frameUrl: 'https://discord.com/channels/1',
+      linkUrl: undefined,
+      srcUrl: undefined,
+      selectionText: '',
+      editable: false,
+      mediaType: 'none'
+    };
+
+    expect(extensionContextMenuMatches({ contexts: ['page'] }, page)).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['link'] }, page)).toBe(false);
+    expect(extensionContextMenuMatches({ contexts: ['all'] }, page)).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['link'] }, { ...page, linkUrl: 'https://example.com/' })).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['selection'] }, { ...page, selectionText: 'hello' })).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['image'] }, { ...page, mediaType: 'image', srcUrl: 'https://cdn.example/a.png' })).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['page'], documentUrlPatterns: ['*://*.discord.com/*'] }, page)).toBe(true);
+    expect(extensionContextMenuMatches({ contexts: ['page'], documentUrlPatterns: ['*://*.example.com/*'] }, page)).toBe(false);
+    expect(extensionContextMenuMatches({
+      contexts: ['image'],
+      targetUrlPatterns: ['https://cdn.example/*']
+    }, { ...page, mediaType: 'image', srcUrl: 'https://cdn.example/a.png' })).toBe(true);
+    expect(extensionContextMenuMatches({
+      contexts: ['image'],
+      targetUrlPatterns: ['https://other.example/*']
+    }, { ...page, mediaType: 'image', srcUrl: 'https://cdn.example/a.png' })).toBe(false);
+  });
+
+  test('formats extension menu titles with selection and check state', () => {
+    const { extensionContextMenuLabel } = loadFunctions(['extensionContextMenuLabel']);
+
+    expect(extensionContextMenuLabel({ title: 'Search for "%s"' }, { selectionText: 'discord' })).toBe('Search for "discord"');
+    expect(extensionContextMenuLabel({ title: 'Autofill', type: 'checkbox', checked: true }, { selectionText: '' }))
+      .toBe('\u2713 Autofill');
+    expect(extensionContextMenuLabel({ title: 'Autofill', type: 'checkbox', checked: false }, { selectionText: '' }))
+      .toBe('Autofill');
+  });
+
+  test('builds nested extension menu entries and routes clicks', () => {
+    const menus = new Map([
+      ['ext-1', [
+        { id: 'root', parentId: null, title: 'Bitwarden', contexts: ['page'], visible: true, enabled: true },
+        { id: 'autofill', parentId: 'root', title: 'Autofill', contexts: ['page'], visible: true, enabled: true },
+        { id: 'copy', parentId: 'root', title: 'Copy password', contexts: ['page'], visible: true, enabled: true },
+        { id: 'hidden', parentId: 'root', title: 'Hidden', contexts: ['page'], visible: false, enabled: true }
+      ]],
+      ['ext-2', [
+        { id: 'one', parentId: null, title: 'One', contexts: ['all'], visible: true, enabled: true },
+        { id: 'two', parentId: null, title: 'Two', contexts: ['all'], visible: true, enabled: true }
+      ]]
+    ]);
+    const clicks = [];
+    const { buildExtensionContextMenuEntries } = loadFunctions(
+      ['tabUrlMatchesPattern', 'extensionContextMenuMatches', 'extensionContextMenuLabel',
+        'extensionContextMenuInfo', 'buildExtensionContextMenuEntries'],
+      {
+        URL,
+        extensionContextMenus: menus,
+        requestExtensionContextMenuRefresh: () => {},
+        extensionHost: { getDescriptor: (id) => ({ name: id === 'ext-1' ? 'Bitwarden' : 'Second Extension' }) },
+        sendExtensionContextMenuClick: (extensionId, item) => clicks.push([extensionId, item.id])
+      }
+    );
+    const target = { isDestroyed: () => false, getURL: () => 'https://discord.com/channels/1' };
+
+    const entries = buildExtensionContextMenuEntries({}, target, null);
+
+    expect(entries).toEqual([
+      {
+        label: 'Bitwarden',
+        enabled: true,
+        submenu: [
+          { label: 'Autofill', enabled: true, click: expect.any(Function) },
+          { label: 'Copy password', enabled: true, click: expect.any(Function) }
+        ]
+      },
+      {
+        label: 'Second Extension',
+        submenu: [
+          { label: 'One', enabled: true, click: expect.any(Function) },
+          { label: 'Two', enabled: true, click: expect.any(Function) }
+        ]
+      }
+    ]);
+
+    entries[0].submenu[1].click();
+    expect(clicks).toEqual([['ext-1', 'copy']]);
+  });
+
+  test('asks for a menu refresh when nothing is cached yet', () => {
+    let refreshed = 0;
+    const { buildExtensionContextMenuEntries } = loadFunctions(
+      ['tabUrlMatchesPattern', 'extensionContextMenuMatches', 'extensionContextMenuLabel',
+        'extensionContextMenuInfo', 'buildExtensionContextMenuEntries'],
+      {
+        URL,
+        extensionContextMenus: new Map(),
+        requestExtensionContextMenuRefresh: () => { refreshed++; },
+        extensionHost: { getDescriptor: () => ({ name: 'x' }) },
+        sendExtensionContextMenuClick: () => {}
+      }
+    );
+
+    expect(buildExtensionContextMenuEntries({}, { isDestroyed: () => false, getURL: () => '' }, null)).toEqual([]);
+    expect(refreshed).toBe(1);
+  });
+});
+
 describe('main.js saveCurrentSessionFromMain', () => {
   test('marks pinned tabs so a restart does not restore them as regular tabs', () => {
     const saveSession = jest.fn();

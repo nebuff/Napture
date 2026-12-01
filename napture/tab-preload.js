@@ -15,6 +15,370 @@ const isExtensionPage = () => {
   }
 };
 
+// Keep in sync with napture/extension-api-shim.js and
+// napture/extension-popup-preload.js. Extension pages (settings, dashboards)
+// read these APIs too, and Electron leaves several of them undefined.
+function installNaptureExtensionApiShim() {
+  const api = typeof chrome !== 'undefined' ? chrome : null;
+  if (!api || !api.runtime || !api.runtime.id) return false;
+  if (api.__naptureApiShimVersion === 7) return true;
+  try { api.__naptureApiShimVersion = 7; } catch (e) {}
+
+  const event = () => ({
+    addListener() {},
+    removeListener() {},
+    hasListener() {
+      return false;
+    }
+  });
+  const callbackThen = (callback, value) => {
+    if (typeof callback === 'function') {
+      try { callback(value); } catch (e) {}
+    }
+    return Promise.resolve(value);
+  };
+  const provide = (name, value) => {
+    if (api[name]) return api[name];
+    try { api[name] = value; } catch (e) {}
+    return api[name];
+  };
+  // Electron implements a few namespaces only partially; add missing members
+  // without replacing the working ones.
+  const ensure = (name, defaults) => {
+    let target = api[name];
+    if (!target) {
+      try { api[name] = target = {}; } catch (e) { return null; }
+    }
+    if (!target) return null;
+    for (const key of Object.keys(defaults)) {
+      if (target[key] !== undefined) continue;
+      try { target[key] = defaults[key]; } catch (e) {}
+    }
+    return target;
+  };
+
+  if (!api.browserAction && api.action) {
+    try { api.browserAction = api.action; } catch (e) {}
+  }
+  ensure('extension', {
+    inIncognitoContext: false,
+    lastError: undefined,
+    getURL(path) {
+      try { return api.runtime.getURL(path); } catch (e) { return ''; }
+    },
+    getViews() {
+      return [];
+    },
+    getBackgroundPage() {
+      return undefined;
+    },
+    isAllowedFileSchemeAccess(callback) {
+      return callbackThen(callback, false);
+    },
+    isAllowedIncognitoAccess(callback) {
+      return callbackThen(callback, false);
+    }
+  });
+  ensure('commands', {
+    getAll(callback) {
+      return callbackThen(callback, []);
+    },
+    onCommand: event()
+  });
+  ensure('idle', {
+    queryState(detectionIntervalInSeconds, callback) {
+      const done = typeof detectionIntervalInSeconds === 'function' ? detectionIntervalInSeconds : callback;
+      return callbackThen(done, 'active');
+    },
+    setDetectionInterval() {},
+    onStateChanged: event()
+  });
+  ensure('offscreen', {
+    createDocument(options, callback) {
+      return callbackThen(callback, undefined);
+    },
+    closeDocument(callback) {
+      return callbackThen(callback, undefined);
+    },
+    hasDocument(callback) {
+      return callbackThen(callback, false);
+    },
+    Reason: {}
+  });
+  // Menus registered from an extension page (a popup, an options page) live in
+  // their own storage key so they never fight the worker's registry; the main
+  // process merges both. Mutations are queued, and every change asks the main
+  // process to re-read the registry so the next right-click shows the items.
+  const menus = api.contextMenus || (() => {
+    try { return (api.contextMenus = {}); } catch (e) { return null; }
+  })();
+  if (menus && !menus.__napturePageShim) {
+    try { menus.__napturePageShim = true; } catch (e) {}
+    const MENU_KEY = '__napture_context_menus_page_v1';
+    const menuStorage = () => (api.storage && api.storage.local && typeof api.storage.local.get === 'function')
+      ? api.storage.local
+      : null;
+    const clickListeners = new Set();
+    let seq = 0;
+    let queue = Promise.resolve();
+
+    const notifyChanged = () => {
+      try {
+        const bridge = window.__naptureExtensionTabs;
+        if (bridge && typeof bridge.contextMenusChanged === 'function') bridge.contextMenusChanged();
+      } catch (e) {}
+    };
+    const read = () => new Promise((resolve) => {
+      const local = menuStorage();
+      if (!local) return resolve([]);
+      let settled = false;
+      const done = (data) => {
+        if (settled) return;
+        settled = true;
+        const value = data && data[MENU_KEY];
+        resolve(Array.isArray(value) ? value.slice() : []);
+      };
+      try {
+        const pending = local.get(MENU_KEY, done);
+        if (pending && typeof pending.then === 'function') pending.then(done, () => done(null));
+        setTimeout(() => done(null), 250);
+      } catch (e) {
+        done(null);
+      }
+    });
+    const write = (items) => {
+      const local = menuStorage();
+      try {
+        if (local && typeof local.set === 'function') {
+          const pending = local.set({ [MENU_KEY]: items });
+          if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+        }
+      } catch (e) {}
+      notifyChanged();
+    };
+    // create() is synchronous in Chrome, so queue the read-modify-write and let
+    // the caller keep going with the id it got back.
+    const mutate = (fn) => {
+      const run = queue.then(read).then((items) => {
+        fn(items);
+        write(items);
+      }).catch(() => {});
+      queue = run;
+      return run;
+    };
+    const normalize = (details) => {
+      const id = details && details.id !== undefined && details.id !== null
+        ? String(details.id)
+        : 'napture-page-' + (++seq) + '-' + Math.random().toString(36).slice(2, 7);
+      return {
+        id,
+        title: details && typeof details.title === 'string' ? details.title : '',
+        parentId: details && details.parentId !== undefined && details.parentId !== null ? String(details.parentId) : null,
+        contexts: details && Array.isArray(details.contexts) && details.contexts.length ? details.contexts.slice() : ['page'],
+        type: details && details.type ? details.type : 'normal',
+        checked: !!(details && details.checked === true),
+        enabled: !(details && details.enabled === false),
+        visible: !(details && details.visible === false),
+        documentUrlPatterns: details && Array.isArray(details.documentUrlPatterns) ? details.documentUrlPatterns.slice() : [],
+        targetUrlPatterns: details && Array.isArray(details.targetUrlPatterns) ? details.targetUrlPatterns.slice() : []
+      };
+    };
+    const withoutTree = (items, id) => {
+      const doomed = [String(id)];
+      for (let i = 0; i < doomed.length; i++) {
+        for (const item of items) {
+          if (item && String(item.parentId) === doomed[i] && doomed.indexOf(String(item.id)) === -1) {
+            doomed.push(String(item.id));
+          }
+        }
+      }
+      return items.filter((item) => doomed.indexOf(String(item && item.id)) === -1);
+    };
+    const settle = (callback) => {
+      if (typeof callback !== 'function') return;
+      setTimeout(() => { try { callback(); } catch (e) {} }, 0);
+    };
+
+    menus.create = (details, callback) => {
+      const item = normalize(details || {});
+      mutate((items) => {
+        const index = items.findIndex((entry) => String(entry.id) === item.id);
+        if (index === -1) items.push(item);
+        else items[index] = Object.assign({}, items[index], item);
+      });
+      settle(callback);
+      return item.id;
+    };
+    menus.update = (id, props, callback) => {
+      const patch = props && typeof props === 'object' ? props : {};
+      mutate((items) => {
+        const entry = items.find((item) => String(item.id) === String(id));
+        if (!entry) return;
+        for (const key of Object.keys(patch)) {
+          if (key === 'id' || key === 'onclick') continue;
+          entry[key] = key === 'parentId' && patch[key] !== null ? String(patch[key]) : patch[key];
+        }
+      });
+      settle(callback);
+    };
+    menus.remove = (id, callback) => {
+      mutate((items) => {
+        const next = withoutTree(items, id);
+        items.length = 0;
+        for (const item of next) items.push(item);
+      });
+      settle(callback);
+    };
+    menus.removeAll = (callback) => {
+      mutate((items) => { items.length = 0; });
+      settle(callback);
+    };
+    menus.onClicked = {
+      addListener(fn) { if (typeof fn === 'function') clickListeners.add(fn); },
+      removeListener(fn) { clickListeners.delete(fn); },
+      hasListener(fn) { return clickListeners.has(fn); },
+      hasListeners() { return clickListeners.size > 0; }
+    };
+    // The main process dispatches clicks through chrome.runtime so a page that
+    // registered a menu also sees the click while it is still open.
+    try {
+      const onMessage = api.runtime && api.runtime.onMessage;
+      if (onMessage && typeof onMessage.addListener === 'function') {
+        onMessage.addListener((message) => {
+          if (!message || message.type !== '__napture_context_menu_clicked' || !message.info) return undefined;
+          for (const listener of Array.from(clickListeners)) {
+            try { listener(message.info, message.tab); } catch (e) {}
+          }
+          return undefined;
+        });
+      }
+    } catch (e) {}
+  }
+  return true;
+}
+
+// Keep in sync with napture/extension-popup-preload.js. Electron's
+// permissions.request rejects inside Napture's views ("Could not find an active
+// window"), so optional permissions the manifest declares are granted here and
+// remembered in the extension's own storage.
+function installNapturePermissionsShim() {
+  const api = typeof chrome !== 'undefined' ? chrome : null;
+  if (!api || !api.permissions || !api.storage || !api.storage.local ||
+      !api.runtime || typeof api.runtime.getManifest !== 'function' || !api.runtime.id) {
+    return false;
+  }
+  const permissions = api.permissions;
+  if (permissions.__naptureShim) return true;
+  try { permissions.__naptureShim = true; } catch (e) { return false; }
+
+  const KEY = '__napture_granted_permissions_v1';
+  let manifest = {};
+  try { manifest = api.runtime.getManifest() || {}; } catch (e) {}
+  const required = Array.isArray(manifest.permissions) ? manifest.permissions.slice() : [];
+  const optional = Array.isArray(manifest.optional_permissions) ? manifest.optional_permissions.slice() : [];
+  const hosts = Array.isArray(manifest.host_permissions) ? manifest.host_permissions.slice() : [];
+  const optionalHosts = Array.isArray(manifest.optional_host_permissions) ? manifest.optional_host_permissions.slice() : [];
+
+  const readGrants = () => new Promise((resolve) => {
+    let settled = false;
+    const done = (data) => {
+      if (settled) return;
+      settled = true;
+      const value = data && data[KEY];
+      resolve(value && typeof value === 'object' ? {
+        permissions: Array.isArray(value.permissions) ? value.permissions : [],
+        origins: Array.isArray(value.origins) ? value.origins : []
+      } : { permissions: [], origins: [] });
+    };
+    try {
+      const pending = api.storage.local.get(KEY, done);
+      if (pending && typeof pending.then === 'function') pending.then(done, () => done(null));
+      setTimeout(() => done(null), 200);
+    } catch (e) {
+      done(null);
+    }
+  });
+
+  const writeGrants = (grants) => {
+    try {
+      const pending = api.storage.local.set({ [KEY]: grants });
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch (e) {}
+  };
+
+  const wanted = (details) => ({
+    permissions: details && Array.isArray(details.permissions) ? details.permissions.slice() : [],
+    origins: details && Array.isArray(details.origins) ? details.origins.slice() : []
+  });
+
+  const covered = (grants, details) => {
+    const want = wanted(details);
+    return want.permissions.every((p) => required.indexOf(p) !== -1 || grants.permissions.indexOf(p) !== -1) &&
+      want.origins.every((o) => hosts.indexOf(o) !== -1 || grants.origins.indexOf(o) !== -1);
+  };
+
+  const settle = (value, callback) => {
+    if (typeof callback === 'function') {
+      setTimeout(() => { try { callback(value); } catch (e) {} }, 0);
+    }
+    return Promise.resolve(value);
+  };
+
+  const nativeContains = typeof permissions.contains === 'function' ? permissions.contains.bind(permissions) : null;
+  const nativeRemove = typeof permissions.remove === 'function' ? permissions.remove.bind(permissions) : null;
+  const nativeGetAll = typeof permissions.getAll === 'function' ? permissions.getAll.bind(permissions) : null;
+
+  permissions.contains = (details, callback) => {
+    let nativeResult = Promise.resolve(false);
+    try { if (nativeContains) nativeResult = Promise.resolve(nativeContains(details)); } catch (e) {}
+    return nativeResult.catch(() => false)
+      .then((ok) => (ok ? true : readGrants().then((grants) => covered(grants, details))))
+      .then((ok) => settle(ok, callback));
+  };
+
+  permissions.request = (details, callback) => {
+    const want = wanted(details);
+    const allowed = want.permissions.every((p) => required.indexOf(p) !== -1 || optional.indexOf(p) !== -1) &&
+      want.origins.every((o) => hosts.indexOf(o) !== -1 || optionalHosts.indexOf(o) !== -1 || o === '<all_urls>');
+    if (!allowed) return settle(false, callback);
+    return readGrants().then((grants) => {
+      const next = { permissions: grants.permissions.slice(), origins: grants.origins.slice() };
+      want.permissions.forEach((p) => { if (next.permissions.indexOf(p) === -1) next.permissions.push(p); });
+      want.origins.forEach((o) => { if (next.origins.indexOf(o) === -1) next.origins.push(o); });
+      writeGrants(next);
+      return true;
+    }).then((ok) => settle(ok, callback));
+  };
+
+  permissions.remove = (details, callback) => {
+    const want = wanted(details);
+    let nativeDone = Promise.resolve(true);
+    try { if (nativeRemove) nativeDone = Promise.resolve(nativeRemove(details)).catch(() => true); } catch (e) {}
+    return readGrants().then((grants) => {
+      writeGrants({
+        permissions: grants.permissions.filter((p) => want.permissions.indexOf(p) === -1),
+        origins: grants.origins.filter((o) => want.origins.indexOf(o) === -1)
+      });
+      return nativeDone.then(() => true);
+    }).then((ok) => settle(ok, callback));
+  };
+
+  permissions.getAll = (callback) => {
+    let nativeResult = Promise.resolve(null);
+    try { if (nativeGetAll) nativeResult = Promise.resolve(nativeGetAll()).catch(() => null); } catch (e) {}
+    return Promise.all([nativeResult, readGrants()]).then(([nativeGrants, grants]) => {
+      const nativePerms = nativeGrants && Array.isArray(nativeGrants.permissions) ? nativeGrants.permissions : [];
+      const nativeOrigins = nativeGrants && Array.isArray(nativeGrants.origins) ? nativeGrants.origins : [];
+      return settle({
+        permissions: Array.from(new Set(required.concat(nativePerms, grants.permissions))),
+        origins: Array.from(new Set(hosts.concat(nativeOrigins, grants.origins)))
+      }, callback);
+    });
+  };
+
+  return true;
+}
+
 // Extension pages opened in normal Napture tabs need the same chrome.tabs
 // bridge as extension popup windows. Keep this installer in sync with
 // napture/extension-popup-preload.js.
@@ -35,26 +399,73 @@ function installExtensionChromeShim() {
     }
   };
 
+  const noopEvent = () => ({
+    addListener() {},
+    removeListener() {},
+    hasListener() {
+      return false;
+    }
+  });
+  const bridged = (method, args, callback) => {
+    const promise = bridge[method].apply(bridge, args);
+    if (typeof callback === 'function') promise.then(callback, () => callback(undefined));
+    return promise;
+  };
   const buildTabs = (source, fallback) => {
     const tabs = {
-      create: mark((props) => bridge.create(props || {})),
-      query: mark((query) => bridge.query(query || {})),
-      update: mark((id, props) => bridge.update(id, props || {}))
+      create: mark((props, callback) => bridged('create', [props || {}], callback)),
+      query: mark((query, callback) => bridged('query', [query || {}], callback)),
+      update: mark((id, props, callback) => bridged('update', [id, props || {}], callback)),
+      get: mark((id, callback) => bridged('get', [id], callback)),
+      reload: mark((id, callback) => bridged('reload', [id], callback)),
+      getCurrent: mark((callback) => bridged('getCurrent', [], callback))
     };
     // Keep the events and constants Electron did implement (onUpdated, ...),
     // including any captured before Electron replaced window.chrome.
     copyMissing(tabs, fallback);
     copyMissing(tabs, source);
+    // Tab events are not forwarded by Electron's extension bridge yet; keep
+    // listener registration working so password managers do not crash.
+    for (const eventName of ['onActivated', 'onActiveChanged', 'onCreated', 'onUpdated', 'onRemoved',
+      'onHighlighted', 'onMoved', 'onReplaced', 'onAttached', 'onDetached', 'onZoomChange']) {
+      if (!tabs[eventName]) tabs[eventName] = noopEvent();
+    }
     return tabs;
   };
 
   const buildWindows = (source, fallback) => {
+    const windowArgs = (options, callback) => ({
+      options: options && typeof options === 'object' ? options : {},
+      callback: typeof options === 'function' ? options : callback
+    });
     const windows = {
-      update: mark((id, props) => bridge.updateWindow(id, props || {})),
-      getCurrent: mark(() => Promise.resolve({ id: -1, focused: true }))
+      update: mark((id, props, callback) => bridged('updateWindow', [id, props || {}], callback)),
+      getAll: mark((options, callback) => {
+        const args = windowArgs(options, callback);
+        return bridged('getAllWindows', [args.options], args.callback);
+      }),
+      get: mark((id, options, callback) => {
+        const args = windowArgs(options, callback);
+        return bridged('getWindow', [id, args.options], args.callback);
+      }),
+      getCurrent: mark((options, callback) => {
+        const args = windowArgs(options, callback);
+        return bridged('getWindow', [-2, args.options], args.callback);
+      }),
+      getLastFocused: mark((options, callback) => {
+        const args = windowArgs(options, callback);
+        return bridged('getLastFocusedWindow', [args.options], args.callback);
+      })
     };
     copyMissing(windows, fallback);
     copyMissing(windows, source);
+    windows.WINDOW_ID_NONE = -1;
+    windows.WINDOW_ID_CURRENT = -2;
+    for (const eventName of ['onFocusChanged', 'onCreated', 'onRemoved', 'onBoundsChanged']) {
+      if (!windows[eventName]) {
+        windows[eventName] = { addListener() {}, removeListener() {}, hasListener() { return false; } };
+      }
+    }
     return windows;
   };
 
@@ -129,7 +540,14 @@ if (isExtensionPage()) {
       create: (props) => ipcRenderer.invoke('extensions:tabs-create', props || {}),
       update: (id, props) => ipcRenderer.invoke('extensions:tabs-update', { id, props: props || {} }),
       query: (query) => ipcRenderer.invoke('extensions:tabs-query', query || {}),
-      updateWindow: (id, props) => ipcRenderer.invoke('extensions:window-update', { id, props: props || {} })
+      get: (id) => ipcRenderer.invoke('extensions:tabs-get', id),
+      reload: (id) => ipcRenderer.invoke('extensions:tabs-reload', id),
+      getCurrent: () => ipcRenderer.invoke('extensions:tabs-get-current'),
+      contextMenusChanged: () => ipcRenderer.send('extensions:context-menus-changed'),
+      updateWindow: (id, props) => ipcRenderer.invoke('extensions:window-update', { id, props: props || {} }),
+      getAllWindows: (options) => ipcRenderer.invoke('extensions:windows-get-all', options || {}),
+      getWindow: (id, options) => ipcRenderer.invoke('extensions:windows-get', { id, options: options || {} }),
+      getLastFocusedWindow: (options) => ipcRenderer.invoke('extensions:windows-get-last-focused', options || {})
     });
   } catch (e) {
     console.error('Failed to expose extension tab bridge:', e && e.message);
@@ -168,9 +586,23 @@ if (isExtensionPage()) {
         tabs.create = mark((props) => callBridge('create', [props || {}]));
         tabs.query = mark((query) => callBridge('query', [query || {}]));
         tabs.update = mark((id, props) => callBridge('update', [id, props || {}]));
+        tabs.get = mark((id) => callBridge('get', [id]));
+        tabs.reload = mark((id) => callBridge('reload', [id]));
+        // Chrome returns undefined when the caller is not a tab (popup), which
+        // extensions such as Bitwarden use to tell a popup apart from a tab.
+        tabs.getCurrent = mark(() => callBridge('getCurrent', []));
         const windows = window.chrome.windows || (window.chrome.windows = {});
+        const windowOptions = (options) => (options && typeof options === 'object' ? options : {});
         windows.update = mark((id, props) => callBridge('updateWindow', [id, props || {}]));
-        windows.getCurrent = mark(() => Promise.resolve({ id: -1, focused: true }));
+        windows.getAll = mark((options) => callBridge('getAllWindows', [windowOptions(options)]));
+        windows.get = mark((id, options) => callBridge('getWindow', [id, windowOptions(options)]));
+        windows.getCurrent = mark((options) => callBridge('getWindow', [-2, windowOptions(options)]));
+        windows.getLastFocused = mark((options) => callBridge('getLastFocusedWindow', [windowOptions(options)]));
+        windows.WINDOW_ID_NONE = -1;
+        windows.WINDOW_ID_CURRENT = -2;
+        for (const eventName of ['onFocusChanged', 'onCreated', 'onRemoved', 'onBoundsChanged']) {
+          if (!windows[eventName]) windows[eventName] = { addListener() {}, removeListener() {}, hasListener() { return false; } };
+        }
       }
     } catch (e) {}
   }
@@ -181,10 +613,25 @@ if (isExtensionPage()) {
   try {
     if (contextBridge.executeInMainWorld) {
       contextBridge.executeInMainWorld({ func: installExtensionChromeShim });
+      contextBridge.executeInMainWorld({ func: installNapturePermissionsShim });
+      contextBridge.executeInMainWorld({ func: installNaptureExtensionApiShim });
     }
   } catch (e) {
     console.error('Failed to install extension chrome shim:', e && e.message);
   }
+
+  // Electron swaps window.chrome while an extension starts; re-apply the
+  // permission shim so the patched methods stay on the live object.
+  const refreshPermissionsShim = () => {
+    try {
+      if (contextBridge.executeInMainWorld) {
+        contextBridge.executeInMainWorld({ func: installNapturePermissionsShim });
+        contextBridge.executeInMainWorld({ func: installNaptureExtensionApiShim });
+      }
+    } catch (e) {}
+  };
+  setTimeout(refreshPermissionsShim, 400);
+  setInterval(refreshPermissionsShim, 2000);
 }
 
 const isInternalPage = () => {
