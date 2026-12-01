@@ -3872,7 +3872,6 @@ function resetNaptureMainMenuPosition() {
 
 function openNaptureMainMenu(options = {}) {
   if (!naptureMainMenu) return;
-  if (sidebarCollapsed) setSidebarCollapsed(false);
 
   if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
     if (options.toggle && naptureMenuOpen) {
@@ -3902,14 +3901,25 @@ function openNaptureMainMenu(options = {}) {
   resetNaptureMainMenuPosition();
   showPanel(naptureMainMenu);
 
-  if (Number.isFinite(options.x) && Number.isFinite(options.y)) {
+  // The dropdown is sized from the expanded sidebar width. In the collapsed
+  // rail, open it as a floating menu beside the mark so it stays readable
+  // instead of being squeezed into the 52px rail.
+  let x = Number.isFinite(options.x) ? options.x : null;
+  let y = Number.isFinite(options.y) ? options.y : null;
+  if (sidebarCollapsed && (x === null || y === null) && brandMenuBtn && brandMenuBtn.getBoundingClientRect) {
+    const rect = brandMenuBtn.getBoundingClientRect();
+    x = x === null ? rect.left : x;
+    y = y === null ? rect.bottom : y;
+  }
+
+  if (x !== null && y !== null) {
     naptureMainMenu.classList.add('is-context-menu');
     const sidebarWidth = Math.max(getChromeSidebarWidth(), currentSidebarWidth);
     const menuWidth = naptureMainMenu.offsetWidth || 216;
     const menuHeight = naptureMainMenu.offsetHeight || 320;
     const maxLeft = Math.max(8, sidebarWidth - menuWidth - 8);
-    const left = Math.max(8, Math.min(options.x, maxLeft));
-    const top = Math.max(8, Math.min(options.y, window.innerHeight - menuHeight - 8));
+    const left = Math.max(8, Math.min(x, maxLeft));
+    const top = Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8));
     naptureMainMenu.style.left = `${left}px`;
     naptureMainMenu.style.top = `${top}px`;
     naptureMainMenu.style.maxHeight = `${Math.max(120, window.innerHeight - top - 8)}px`;
@@ -3950,9 +3960,8 @@ if (brandMenuBtn && naptureMainMenu) {
     if (isToolbarCustomizing) return;
     e.preventDefault();
     e.stopPropagation();
-    // The menu is part of the chrome, so it is only visible inside the
-    // expanded sidebar. Restore the rail before opening it.
-    if (sidebarCollapsed) setSidebarCollapsed(false);
+    // The menu is an overlay, so it opens from the collapsed rail too; opening
+    // it must not expand the sidebar the user deliberately collapsed.
 
     if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
       const rect = brandMenuBtn.getBoundingClientRect();

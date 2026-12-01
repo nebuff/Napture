@@ -217,7 +217,7 @@ describe('Sidebar width persistence', () => {
     setRendererSetting('sidebarCollapsed', true);
     expect(sidebarWidthVariable()).toBe('52px');
 
-    brandBtn.click();
+    doubleClickResizer();
 
     expect(isCollapsed()).toBe(false);
     expect(sidebarWidthVariable()).toBe('360px');
@@ -233,7 +233,7 @@ describe('Sidebar width persistence', () => {
 });
 
 describe('Rail logo click', () => {
-  it('expands the rail and opens the native Napture menu at the pointer, then toggles it closed', () => {
+  it('opens the native Napture menu at the pointer without expanding the rail, then toggles it closed', () => {
     setRendererSetting('sidebarCollapsed', true);
     expect(isCollapsed()).toBe(true);
     expect(mainMenu.classList.contains('hidden')).toBe(true);
@@ -246,9 +246,10 @@ describe('Rail logo click', () => {
       clientY: 18
     }));
 
-    expect(isCollapsed()).toBe(false);
-    expect(sidebar.classList.contains('is-collapsed')).toBe(false);
-    expect(sidebarWidthVariable()).toBe('240px');
+    expect(isCollapsed()).toBe(true);
+    expect(sidebar.classList.contains('is-collapsed')).toBe(true);
+    expect(sidebarWidthVariable()).toBe('52px');
+    expect(saveSetting).not.toHaveBeenCalledWith('sidebarCollapsed', false);
     expect(showTabContextMenu).toHaveBeenCalledTimes(1);
     const [items, point] = showTabContextMenu.mock.calls[0];
     expect(point).toEqual({ x: 64, y: 18 });
@@ -294,6 +295,25 @@ describe('Rail logo click', () => {
 });
 
 describe('Sidebar context menu', () => {
+  it('opens the native Napture menu from the collapsed rail without expanding it', () => {
+    setRendererSetting('sidebarCollapsed', true);
+    saveSetting.mockClear();
+
+    sidebar.dispatchEvent(new window.MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: 120,
+      clientY: 240
+    }));
+
+    expect(isCollapsed()).toBe(true);
+    expect(sidebarWidthVariable()).toBe('52px');
+    expect(saveSetting).not.toHaveBeenCalledWith('sidebarCollapsed', false);
+    expect(showTabContextMenu).toHaveBeenCalledTimes(1);
+    expect(showTabContextMenu.mock.calls[0][1]).toEqual({ x: 120, y: 240 });
+  });
+
   it('opens the native Napture menu at the pointer on an empty-sidebar right-click', () => {
     const event = new window.MouseEvent('contextmenu', {
       bubbles: true,
