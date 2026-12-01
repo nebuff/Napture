@@ -2041,49 +2041,49 @@ function buildSettingsPage() {
           <div class="card-group">
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">What to import</div>
-                <div class="row-desc">Pick which data the browser import buttons below copy over. Importing a bookmark file always imports bookmarks only.</div>
+                <div class="row-label">${t('import_what_label')}</div>
+                <div class="row-desc">${t('import_what_desc')}</div>
               </div>
               <div class="import-type-options">
-                <label class="import-type-option"><input type="checkbox" id="import-type-bookmarks" checked> Bookmarks</label>
-                <label class="import-type-option"><input type="checkbox" id="import-type-history" checked> History</label>
-                <label class="import-type-option"><input type="checkbox" id="import-type-cookies" checked> Cookies</label>
+                <label class="import-type-option"><input type="checkbox" id="import-type-bookmarks" checked> ${t('data_bookmarks')}</label>
+                <label class="import-type-option"><input type="checkbox" id="import-type-history" checked> ${t('data_history')}</label>
+                <label class="import-type-option"><input type="checkbox" id="import-type-cookies" checked> ${t('data_cookies')}</label>
               </div>
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('import_bookmarks_btn')}</div>
-                <div class="row-desc">Import exported HTML or JSON bookmark files from Chrome, Firefox, Safari, Edge, or Brave</div>
+                <div class="row-desc">${t('import_file_desc')}</div>
               </div>
-              <button class="btn btn-primary" id="btn-import-file">Choose File...</button>
+              <button class="btn btn-primary" id="btn-import-file">${t('choose_file')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">Auto-Detect & Import Installed Browsers</div>
-                <div class="row-desc">Automatically scan and import the selected data types from all installed browsers on this machine</div>
+                <div class="row-label">${t('auto_import_label')}</div>
+                <div class="row-desc">${t('auto_import_desc')}</div>
               </div>
-              <button class="btn btn-primary btn-import-target" data-browser="all">Auto-Import All</button>
+              <button class="btn btn-primary btn-import-target" data-browser="all">${t('auto_import_all')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">Google Chrome</div>
-                <div class="row-desc">Import the selected data from Google Chrome & Chromium profiles</div>
+                <div class="row-label">${t('browser_chrome')}</div>
+                <div class="row-desc">${t('browser_chrome_desc')}</div>
               </div>
-              <button class="btn btn-primary btn-import-target" data-browser="chrome">Import from Chrome</button>
+              <button class="btn btn-primary btn-import-target" data-browser="chrome">${t('import_from_chrome')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">Microsoft Edge</div>
-                <div class="row-desc">Import the selected data from Edge</div>
+                <div class="row-label">${t('browser_edge')}</div>
+                <div class="row-desc">${t('browser_edge_desc')}</div>
               </div>
-              <button class="btn btn-primary btn-import-target" data-browser="edge">Import from Edge</button>
+              <button class="btn btn-primary btn-import-target" data-browser="edge">${t('import_from_edge')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">Mozilla Firefox</div>
-                <div class="row-desc">Import the selected data from Firefox</div>
+                <div class="row-label">${t('browser_firefox')}</div>
+                <div class="row-desc">${t('browser_firefox_desc')}</div>
               </div>
-              <button class="btn btn-primary btn-import-target" data-browser="firefox">Import from Firefox</button>
+              <button class="btn btn-primary btn-import-target" data-browser="firefox">${t('import_from_firefox')}</button>
             </div>
           </div>
         </div>
@@ -2098,11 +2098,11 @@ function buildSettingsPage() {
                 <div class="row-desc">${t('search_engine_desc')}</div>
               </div>
               <select id="setting-searchEngine">
-                <option value="google" ${settings.searchEngine === 'google' ? 'selected' : ''}>Google</option>
-                <option value="duckduckgo" ${settings.searchEngine === 'duckduckgo' ? 'selected' : ''}>DuckDuckGo</option>
-                <option value="bing" ${settings.searchEngine === 'bing' ? 'selected' : ''}>Microsoft Bing</option>
-                <option value="brave" ${settings.searchEngine === 'brave' ? 'selected' : ''}>Brave Search</option>
-                <option value="ecosia" ${settings.searchEngine === 'ecosia' ? 'selected' : ''}>Ecosia</option>
+                <option value="google" ${settings.searchEngine === 'google' ? 'selected' : ''}>${t('search_engine_google')}</option>
+                <option value="duckduckgo" ${settings.searchEngine === 'duckduckgo' ? 'selected' : ''}>${t('search_engine_duckduckgo')}</option>
+                <option value="bing" ${settings.searchEngine === 'bing' ? 'selected' : ''}>${t('search_engine_bing')}</option>
+                <option value="brave" ${settings.searchEngine === 'brave' ? 'selected' : ''}>${t('search_engine_brave')}</option>
+                <option value="ecosia" ${settings.searchEngine === 'ecosia' ? 'selected' : ''}>${t('search_engine_ecosia')}</option>
               </select>
             </div>
           </div>
@@ -2139,13 +2139,13 @@ function buildSettingsPage() {
           <div class="card-group">
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">Third-Party Cookies & Storage</div>
-                <div class="row-desc">Control how websites store site identifiers across cross-origin frames</div>
+                <div class="row-label">${t('third_party_cookies_label')}</div>
+                <div class="row-desc">${t('third_party_cookies_desc')}</div>
               </div>
               <select id="setting-blockCookies">
-                <option value="incognito" ${settings.blockCookies === 'incognito' ? 'selected' : ''}>Block in Incognito only</option>
-                <option value="all" ${settings.blockCookies === 'all' ? 'selected' : ''}>Block all third-party cookies</option>
-                <option value="allow" ${settings.blockCookies === 'allow' ? 'selected' : ''}>Allow all cookies</option>
+                <option value="incognito" ${settings.blockCookies === 'incognito' ? 'selected' : ''}>${t('cookies_incognito')}</option>
+                <option value="all" ${settings.blockCookies === 'all' ? 'selected' : ''}>${t('cookies_block_all')}</option>
+                <option value="allow" ${settings.blockCookies === 'allow' ? 'selected' : ''}>${t('cookies_allow_all')}</option>
               </select>
             </div>
             <div class="card-row">
@@ -2187,13 +2187,13 @@ function buildSettingsPage() {
             </div>
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">Secure DNS over HTTPS (DoH)</div>
-                <div class="row-desc">Encrypt domain naming resolution through verified resolvers</div>
+                <div class="row-label">${t('secure_dns_label')}</div>
+                <div class="row-desc">${t('secure_dns_desc')}</div>
               </div>
               <select id="setting-secureDns">
-                <option value="cloudflare" ${settings.secureDns === 'cloudflare' ? 'selected' : ''}>Cloudflare (1.1.1.1)</option>
-                <option value="google" ${settings.secureDns === 'google' ? 'selected' : ''}>Google Public DNS (8.8.8.8)</option>
-                <option value="os" ${settings.secureDns === 'os' ? 'selected' : ''}>Operating System Default</option>
+                <option value="cloudflare" ${settings.secureDns === 'cloudflare' ? 'selected' : ''}>${t('dns_cloudflare')}</option>
+                <option value="google" ${settings.secureDns === 'google' ? 'selected' : ''}>${t('dns_google')}</option>
+                <option value="os" ${settings.secureDns === 'os' ? 'selected' : ''}>${t('dns_os')}</option>
               </select>
             </div>
           </div>
@@ -2222,12 +2222,12 @@ function buildSettingsPage() {
             <div id="container-sites-settings-list"></div>
             <div class="card-row container-site-assign-row">
               <div class="row-info">
-                <label class="row-label" for="container-settings-site-input">Open a site in a container</label>
-                <div class="row-desc">This site will open in that container every time.</div>
+                <label class="row-label" for="container-settings-site-input">${t('containers_site_open_label')}</label>
+                <div class="row-desc">${t('containers_site_open_desc')}</div>
               </div>
               <div class="control-group container-site-add-controls">
                 <input type="text" id="container-settings-site-input" placeholder="${t('containers_site_placeholder')}" autocomplete="off">
-                <select id="container-settings-site-container" aria-label="Container for this site"></select>
+                <select id="container-settings-site-container" aria-label="${t('container_for_site')}"></select>
                 <button class="btn" id="btn-assign-container-site">${t('containers_site_assign_btn')}</button>
               </div>
             </div>
@@ -2241,7 +2241,7 @@ function buildSettingsPage() {
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('download_location_label')}</div>
-                <div class="row-desc" id="display-download-path">${settings.downloadPath || 'Default OS Downloads directory'}</div>
+                <div class="row-desc" id="display-download-path">${settings.downloadPath || t('default_download_dir')}</div>
               </div>
               <button class="btn" id="btn-change-download">${t('change_folder')}</button>
             </div>
@@ -2302,15 +2302,15 @@ function buildSettingsPage() {
           <div class="card-group">
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">Memory Saver <span class="alpha-badge">Alpha</span></div>
-                <div class="row-desc">Sleep unused background tabs and free their memory. Tabs stay awake while you are using them, when pinned, or while playing audio, and restore with their back/forward history and scroll position.</div>
+                <div class="row-label">${t('memory_saver_label')} <span class="alpha-badge">${t('alpha_badge')}</span></div>
+                <div class="row-desc">${t('memory_saver_desc')}</div>
               </div>
               <label class="switch"><input type="checkbox" id="setting-memorySaver" ${settings.memorySaver ? 'checked' : ''}><span class="slider"></span></label>
             </div>
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">Target Memory Usage (MB)</div>
-                <div class="row-desc">Sleep tabs sooner when Napture is using more than this much memory</div>
+                <div class="row-label">${t('target_memory_label')}</div>
+                <div class="row-desc">${t('target_memory_desc')}</div>
               </div>
               <div style="display: flex; align-items: center; gap: 12px; flex: 1;">
                 <input type="range" id="setting-memoryTarget" min="500" max="5000" step="100" value="${settings.memoryTarget || 1500}" ${!settings.memorySaver ? 'disabled' : ''} style="flex: 1;">
@@ -2347,7 +2347,7 @@ function buildSettingsPage() {
               </div>
               <div style="display: flex; gap: 8px;">
                 <button class="btn" id="btn-flush-ne-dns">${t('flush_dns_cache')}</button>
-                <button class="btn" id="btn-test-resolvers">Test All</button>
+                <button class="btn" id="btn-test-resolvers">${t('test_all')}</button>
               </div>
             </div>
           </div>
@@ -2355,8 +2355,8 @@ function buildSettingsPage() {
           <div class="card-group">
             <div class="card-row" style="border-bottom: 1px solid var(--border-color);">
               <div class="row-info">
-                <div class="row-label">Neweb DNS Resolvers</div>
-                <div class="row-desc">Prioritized resolution cluster. Queries the top node and fails over sequentially if unreachable.</div>
+                <div class="row-label">${t('neweb_dns_resolvers')}</div>
+                <div class="row-desc">${t('neweb_dns_resolvers_desc')}</div>
               </div>
               <button class="btn" id="btn-reset-resolvers">${t('reset_factory_nodes')}</button>
             </div>
@@ -2368,12 +2368,12 @@ function buildSettingsPage() {
             <div class="card-row" style="border-top: 1px solid var(--border-color); background: rgba(255, 255, 255, 0.015); gap: 10px; flex-wrap: wrap;">
               <div class="row-info" style="min-width: 140px; flex: 1;">
                 <div class="row-label" style="font-size: 12px; margin-bottom: 2px;">${t('add_node')}</div>
-                <div class="row-desc" style="font-size: 11px;">Configure additional DNS responder nodes</div>
+                <div class="row-desc" style="font-size: 11px;">${t('dns_add_nodes_desc')}</div>
               </div>
               <div style="display: flex; gap: 8px; flex: 2; min-width: 280px; align-items: center; justify-content: flex-end; flex-wrap: wrap;">
-                <input type="text" id="new-resolver-name" placeholder="Name (optional)" style="flex: 1; min-width: 100px; padding: 6px 10px; font-size: 12px;">
-                <input type="text" id="new-resolver-host" placeholder="IP / Host" style="flex: 1.2; min-width: 110px; padding: 6px 10px; font-size: 12px;">
-                <input type="number" id="new-resolver-port" placeholder="Port" value="53" style="width: 64px; padding: 6px 8px; font-size: 12px;">
+                <input type="text" id="new-resolver-name" placeholder="${t('resolver_name_placeholder')}" style="flex: 1; min-width: 100px; padding: 6px 10px; font-size: 12px;">
+                <input type="text" id="new-resolver-host" placeholder="${t('resolver_host_placeholder')}" style="flex: 1.2; min-width: 110px; padding: 6px 10px; font-size: 12px;">
+                <input type="number" id="new-resolver-port" placeholder="${t('resolver_port_placeholder')}" value="53" style="width: 64px; padding: 6px 8px; font-size: 12px;">
                 <button class="btn btn-primary" id="btn-add-resolver" style="padding: 6px 14px;">${t('add_node')}</button>
               </div>
               <div id="add-resolver-error" style="width: 100%; color: var(--danger); font-size: 11.5px; margin-top: 2px; display: none;"></div>
@@ -2391,7 +2391,7 @@ function buildSettingsPage() {
                 <div class="row-desc" id="default-browser-status">${t('default_browser_desc')}</div>
               </div>
               <button class="btn btn-primary" id="btn-make-default" style="display: none;">${t('make_default_btn')}</button>
-              <div id="badge-default-browser" class="update-status-badge success" style="display: none; padding: 6px 12px; border-radius: 4px; background: rgba(52, 211, 153, 0.1); font-weight: 600; font-size: 13px;">Default Browser</div>
+              <div id="badge-default-browser" class="update-status-badge success" style="display: none; padding: 6px 12px; border-radius: 4px; background: rgba(52, 211, 153, 0.1); font-weight: 600; font-size: 13px;">${t('default_browser_badge')}</div>
             </div>
           </div>
         </div>
@@ -2426,7 +2426,7 @@ function buildSettingsPage() {
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label" style="display: flex; align-items: center; gap: 10px;">
-                  Napture Browser
+                  ${t('napture_browser_product')}
                   <span class="update-version-badge">v${naptureVersion.replace(/^v/, '')}</span>
                 </div>
                 <div class="row-desc" id="update-card-status">${t('about_desc')}</div>
@@ -2441,7 +2441,7 @@ function buildSettingsPage() {
             <div class="update-release-notes" id="update-card-notes" style="display: none;"></div>
             <div class="update-progress-container" id="update-card-progress" style="display: none; margin-top: 12px; width: 100%;">
               <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px; color: var(--text-secondary);">
-                <span id="update-progress-status">Preparing download...</span>
+                <span id="update-progress-status">${t('update_preparing')}</span>
                 <span id="update-progress-percent">0%</span>
               </div>
               <div style="width: 100%; height: 6px; background: rgba(255, 255, 255, 0.05); border-radius: 3px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.08);">
@@ -2454,8 +2454,8 @@ function buildSettingsPage() {
                 <div class="row-desc" id="update-channel-desc">${t('update_channel_desc')}</div>
               </div>
               <select id="setting-updateChannel">
-                <option value="stable" ${settings.updateChannel === 'beta' ? '' : 'selected'}>Stable</option>
-                <option value="beta" ${settings.updateChannel === 'beta' ? 'selected' : ''}>Beta</option>
+                <option value="stable" ${settings.updateChannel === 'beta' ? '' : 'selected'}>${t('update_channel_stable')}</option>
+                <option value="beta" ${settings.updateChannel === 'beta' ? 'selected' : ''}>${t('update_channel_beta')}</option>
               </select>
             </div>
           </div>
@@ -2471,7 +2471,7 @@ function buildSettingsPage() {
             </div>
             <details class="widevine-help" id="widevine-help" style="display: none;">
               <summary class="widevine-help-summary">
-                <span id="widevine-help-title">How to fix this</span>
+                <span id="widevine-help-title">${t('widevine_help_toggle')}</span>
                 <svg class="widevine-help-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
               </summary>
               <div class="widevine-help-body" id="widevine-help-body"></div>
@@ -2481,13 +2481,13 @@ function buildSettingsPage() {
           <!-- Technical Metrics Table -->
           <div class="card-group">
             <table class="metrics-table">
-              <tr><td>Napture Browser Version</td><td>v${naptureVersion.replace(/^v/, '')}</td></tr>
-              <tr><td>Neweb-Chromium Engine</td><td>${newebChromiumVersion}</td></tr>
-              <tr><td>Embedded Chromium Engine</td><td>v${versions.chrome}</td></tr>
-              <tr><td>Electron Framework Runtime</td><td>v${versions.electron}</td></tr>
-              <tr><td>Node.js Core Runtime</td><td>v${versions.node}</td></tr>
-              <tr><td>V8 JavaScript Engine</td><td>v${versions.v8}</td></tr>
-              <tr><td>SQLite Database Engine</td><td>better-sqlite3 (v13.0.1)</td></tr>
+              <tr><td>${t('metric_napture_version')}</td><td>v${naptureVersion.replace(/^v/, '')}</td></tr>
+              <tr><td>${t('metric_neweb_engine')}</td><td>${newebChromiumVersion}</td></tr>
+              <tr><td>${t('metric_embedded_chromium')}</td><td>v${versions.chrome}</td></tr>
+              <tr><td>${t('metric_electron')}</td><td>v${versions.electron}</td></tr>
+              <tr><td>${t('metric_node')}</td><td>v${versions.node}</td></tr>
+              <tr><td>${t('metric_v8')}</td><td>v${versions.v8}</td></tr>
+              <tr><td>${t('metric_sqlite')}</td><td>better-sqlite3 (v13.0.1)</td></tr>
             </table>
           </div>
         </div>
@@ -2499,15 +2499,15 @@ function buildSettingsPage() {
   <!-- Clear Browsing Data Modal -->
   <div class="modal-overlay" id="modal-clear">
     <div class="modal-box">
-      <h3 class="modal-title">Clear Browsing Data</h3>
-      <p class="modal-desc">Select which records to delete from the local SQLite database and Chromium storage cache:</p>
-      <label class="checkbox-row"><input type="checkbox" id="chk-history" checked><span>Browsing History (SQLite table)</span></label>
-      <label class="checkbox-row"><input type="checkbox" id="chk-cookies" checked><span>Cookies & Site Storage</span></label>
-      <label class="checkbox-row"><input type="checkbox" id="chk-cache" checked><span>Cached Web Images and Files</span></label>
-      <label class="checkbox-row"><input type="checkbox" id="chk-downloads"><span>Recent Downloads History List</span></label>
+      <h3 class="modal-title">${t('clear_browsing_data')}</h3>
+      <p class="modal-desc">${t('settings_clear_desc')}</p>
+      <label class="checkbox-row"><input type="checkbox" id="chk-history" checked><span>${t('settings_clear_history_option')}</span></label>
+      <label class="checkbox-row"><input type="checkbox" id="chk-cookies" checked><span>${t('settings_clear_cookies_option')}</span></label>
+      <label class="checkbox-row"><input type="checkbox" id="chk-cache" checked><span>${t('settings_clear_cache_option')}</span></label>
+      <label class="checkbox-row"><input type="checkbox" id="chk-downloads"><span>${t('settings_clear_downloads_option')}</span></label>
       <div class="modal-actions">
-        <button class="btn" id="btn-close-modal">Cancel</button>
-        <button class="btn btn-danger" id="btn-confirm-clear">Clear Data</button>
+        <button class="btn" id="btn-close-modal">${t('cancel')}</button>
+        <button class="btn btn-danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
       </div>
     </div>
   </div>
@@ -2517,7 +2517,7 @@ function buildSettingsPage() {
     <div class="modal-box toolbar-customizer-modal-box">
       <div class="modal-header-custom">
         <h3 class="modal-title" style="margin-bottom: 4px;">${t('customize_toolbar_label') || 'Customize Toolbar'}</h3>
-        <p class="modal-desc" style="margin-bottom: 0;">Customize your top browser toolbar layout. Drag slots to reorder, add items from the tray, or configure custom links and spacers.</p>
+        <p class="modal-desc" style="margin-bottom: 0;">${t('toolbar_customizer_intro')}</p>
       </div>
 
       <div style="display: flex; gap: 8px; margin: 12px 0 14px 0; border-bottom: 1px solid var(--border-color); padding-bottom: 8px;">

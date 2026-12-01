@@ -253,7 +253,7 @@ function ensureOmnibarPopupOverlay(win, state) {
   if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.omnibarPopupView)) {
     win.contentView.addChildView(state.omnibarPopupView);
   }
-  state.omnibarPopupView.webContents.loadFile(path.join(__dirname, 'renderer', 'omnibar-popup.html'))
+  state.omnibarPopupView.webContents.loadFile(path.join(__dirname, 'renderer', 'omnibar-popup.html'), { query: { lang: appLang } })
     .then(() => {
       state.isOmnibarPopupViewLoaded = true;
       if (state.pendingOmnibarPopup) {
@@ -298,18 +298,18 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
   if (type === 'downloads') {
     const recent = (downloadHistory || []).slice(0, 5);
     if (recent.length === 0) {
-      htmlItems += '<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">No recent downloads</span></button>';
+      htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_downloads'))}</span></button>`;
       menuItemCount++;
     } else {
       recent.forEach((item) => {
-        const safeName = escapeHtml(item.name || 'Download');
-        let metaText = 'Done';
+        const safeName = escapeHtml(item.name || t('download'));
+        let metaText = t('status_done');
         if (item.failed) {
-          metaText = 'Failed';
+          metaText = t('status_failed');
         } else if (!item.completed && !item.cancelled) {
-          metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : 'Downloading');
+          metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : t('status_downloading'));
         } else if (item.cancelled) {
-          metaText = 'Cancelled';
+          metaText = t('status_cancelled');
         } else if (item.sizeStr) {
           metaText = item.sizeStr;
         }
@@ -345,7 +345,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
             <line x1="12" y1="15" x2="12" y2="3"></line>
           </svg>
         </span>
-        <span class="nb-menu__label">Show all downloads</span>
+        <span class="nb-menu__label">${escapeHtml(t('show_all_downloads'))}</span>
         <span class="nb-menu__meta">Ctrl+J</span>
       </button>
     `;
@@ -354,11 +354,11 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
     const historyList = (typeof searchHistory === 'function' ? searchHistory('') : []) || [];
     const recent = historyList.slice(0, 5);
     if (recent.length === 0) {
-      htmlItems += '<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">No recent history</span></button>';
+      htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_history'))}</span></button>`;
       menuItemCount++;
     } else {
       recent.forEach((item) => {
-        const safeTitle = escapeHtml(item.title || item.url || 'History Item');
+        const safeTitle = escapeHtml(item.title || item.url || t('history_item'));
         let domain = '';
         try {
           if (item.url) domain = new URL(item.url).hostname;
@@ -401,7 +401,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
             <polyline points="12 6 12 12 16 14"></polyline>
           </svg>
         </span>
-        <span class="nb-menu__label">Show all history</span>
+        <span class="nb-menu__label">${escapeHtml(t('show_all_history'))}</span>
         <span class="nb-menu__meta">Ctrl+H</span>
       </button>
       <button class="nb-menu__item" role="menuitem" data-action="clear-history">
@@ -411,7 +411,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
             <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
           </svg>
         </span>
-        <span class="nb-menu__label">Clear recent history</span>
+        <span class="nb-menu__label">${escapeHtml(t('clear_recent_history'))}</span>
       </button>
     `;
     menuItemCount += 2;
@@ -424,8 +424,8 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
     const containerChoice = (id, name, color) => {
       const payload = encodeURIComponent(JSON.stringify({ containerId: id }));
       const hint = isAssign
-        ? (assignedId === id ? 'Assigned' : '')
-        : (currentId === id ? 'Current' : '');
+        ? (assignedId === id ? t('assigned') : '')
+        : (currentId === id ? t('current') : '');
       const swatch = id === 'none'
         ? '<span class="container-swatch is-none"></span>'
         : `<span class="container-swatch" style="background:${escapeHtml(color || 'transparent')}"></span>`;
@@ -439,7 +439,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
       menuItemCount++;
     };
 
-    containerChoice('none', 'No Container', null);
+    containerChoice('none', t('no_container'), null);
     containers.forEach((container) => {
       containerChoice(String(container.id), container.name || container.id, container.color);
     });
@@ -448,7 +448,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
     menuDividerCount++;
     htmlItems += `
       <button class="nb-menu__item" role="menuitem" data-action="container-manage">
-        <span class="nb-menu__label">Manage Containers…</span>
+        <span class="nb-menu__label">${escapeHtml(t('manage_containers'))}</span>
       </button>
     `;
     menuItemCount++;
@@ -1045,7 +1045,7 @@ function ensurePageColorPickerOverlay(win, state) {
     win.contentView.addChildView(state.pageColorPickerView);
   }
 
-  state.pageColorPickerView.webContents.loadFile(path.join(__dirname, 'renderer', 'page-color-picker.html'))
+  state.pageColorPickerView.webContents.loadFile(path.join(__dirname, 'renderer', 'page-color-picker.html'), { query: { lang: appLang } })
     .then(() => {
       state.isPageColorPickerLoaded = true;
       if (state.pendingPageColorPicker) {
@@ -1282,7 +1282,7 @@ ipcMain.on('show-toolbar-folder-menu', (event, data) => {
       if (!child) return null;
       if (child.type === 'separator') return { type: 'separator' };
       return {
-        label: child.name || child.id || 'Item',
+        label: child.name || child.id || t('item'),
         click: () => {
           try {
             if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
@@ -1377,7 +1377,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
       }
     };
     const containerMenuItems = (url) => {
-      const items = [{ label: 'No Container', click: () => openUrlInNewTab(url, 'none', true) }];
+      const items = [{ label: t('no_container'), click: () => openUrlInNewTab(url, 'none', true) }];
       if (containerChoices.length > 0) {
         items.push({ type: 'separator' });
         containerChoices.forEach((container) => {
@@ -1405,7 +1405,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
       const selectedText = params.selectionText.trim();
       const shortText = selectedText.length > 25 ? selectedText.substring(0, 25) + '...' : selectedText;
       template.push({
-        label: `Search Google for "${shortText}"`,
+        label: t('search_google_for', { query: shortText }),
         click: () => {
           try {
             const mw = getMainWindow();
@@ -1435,15 +1435,15 @@ const handleContextMenu = (e, params, targetWebContents) => {
     if (params && params.linkURL) {
       template.push(
         {
-          label: 'Open link in new tab',
+          label: t('open_link_new_tab'),
           click: () => openUrlInNewTab(params.linkURL, sourceContainerId)
         },
         {
-          label: 'Open link in container tab',
+          label: t('open_link_container_tab'),
           submenu: containerMenuItems(params.linkURL)
         },
         {
-          label: 'Copy link address',
+          label: t('copy_link_address'),
           click: () => {
             try {
               clipboard.writeText(params.linkURL);
@@ -1459,15 +1459,15 @@ const handleContextMenu = (e, params, targetWebContents) => {
     if (params && params.mediaType === 'image') {
       template.push(
         {
-          label: 'Open image in new tab',
+          label: t('open_image_new_tab'),
           click: () => openUrlInNewTab(params.srcURL, sourceContainerId)
         },
         {
-          label: 'Open image in container tab',
+          label: t('open_image_container_tab'),
           submenu: containerMenuItems(params.srcURL)
         },
         {
-          label: 'Save image as...',
+          label: t('save_image_as'),
           click: () => {
             if (targetWebContents && !targetWebContents.isDestroyed()) {
               try {
@@ -1479,7 +1479,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
           }
         },
         {
-          label: 'Copy image address',
+          label: t('copy_image_address'),
           click: () => {
             try {
               clipboard.writeText(params.srcURL);
@@ -1495,7 +1495,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
     if (params && !params.linkURL && params.mediaType === 'none' && (!params.selectionText || params.selectionText.trim().length === 0)) {
       template.push(
         {
-          label: 'Back',
+          label: t('back'),
           accelerator: 'Alt+Left',
           enabled: (targetWebContents && !targetWebContents.isDestroyed() && targetWebContents.navigationHistory) ? targetWebContents.navigationHistory.canGoBack() : false,
           click: () => {
@@ -1505,7 +1505,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
           }
         },
         {
-          label: 'Forward',
+          label: t('forward'),
           accelerator: 'Alt+Right',
           enabled: (targetWebContents && !targetWebContents.isDestroyed() && targetWebContents.navigationHistory) ? targetWebContents.navigationHistory.canGoForward() : false,
           click: () => {
@@ -1515,7 +1515,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
           }
         },
         {
-          label: 'Reload',
+          label: t('reload'),
           accelerator: 'Ctrl+R',
           click: () => {
             if (targetWebContents && !targetWebContents.isDestroyed()) {
@@ -1525,7 +1525,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
         },
         { type: 'separator' },
         {
-          label: 'Save as...',
+          label: t('save_as'),
           accelerator: 'Ctrl+S',
           click: () => {
             if (targetWebContents && !targetWebContents.isDestroyed()) {
@@ -1537,7 +1537,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
           }
         },
         {
-          label: 'Print...',
+          label: t('print'),
           accelerator: 'Ctrl+P',
           click: () => {
             if (targetWebContents && !targetWebContents.isDestroyed()) {
@@ -1551,7 +1551,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
 
     template.push(
       {
-        label: 'View page source',
+        label: t('view_page_source'),
         accelerator: 'Ctrl+U',
         click: () => {
           try {
@@ -1565,7 +1565,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
         }
       },
       {
-        label: 'Inspect',
+        label: t('inspect_element'),
         accelerator: 'Ctrl+Shift+I',
         click: () => {
           if (targetWebContents && !targetWebContents.isDestroyed()) {
@@ -1727,6 +1727,11 @@ if (!gotTheLock) {
 }
 
 const { registerCustomProtocols, setupProtocolHandlers } = require('./protocol-handler');
+const i18n = require('./i18n');
+// String lookup for menus and dialogs built by the main process.
+function t(key, params) {
+  return i18n.tr(key, params);
+}
 const { buildSettingsPage, DEFAULT_TOOLBAR_LAYOUT } = require('./settings-ui');
 const extensionHost = require('./extensions');
 const syncEngine = require('./db/sync-engine');
@@ -1750,6 +1755,7 @@ app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 // Apply configured language before app is ready
 initDB();
 const appLang = getSetting('language', 'en-US');
+i18n.setActiveLanguage(appLang);
 app.commandLine.appendSwitch('lang', appLang);
 if (process.platform !== 'linux') {
   app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -2908,7 +2914,7 @@ function setupTabView(view, tabId, win) {
       view._crashReloadTimes = crashHistory;
       if (crashHistory.length > 3) {
         try {
-          webContents.loadURL(`napture://error/network?url=${encodeURIComponent(webContents.getURL() || '')}&code=-1&desc=${encodeURIComponent('The page kept crashing')}`).catch(() => {});
+          webContents.loadURL(`napture://error/network?url=${encodeURIComponent(webContents.getURL() || '')}&code=-1&desc=${encodeURIComponent(t('page_kept_crashing'))}`).catch(() => {});
         } catch (e) {}
       } else {
         webContents.reload();
@@ -5591,7 +5597,7 @@ function getShortcutsHtml() {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Napture Keyboard Shortcuts</title>
+  <title>${t('keyboard_shortcuts_title')}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -5679,28 +5685,28 @@ function getShortcutsHtml() {
 </head>
 <body>
   <div class="header">
-    <h1>Keyboard Shortcuts</h1>
+    <h1>${t('shortcuts')}</h1>
   </div>
 
   <div class="category">
     <div class="category-title">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"></polygon></svg>
-      Navigation
+      ${t('shortcuts_category_navigation')}
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Focus Address Bar</span>
-      <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>L</kbd> <span style="margin: 0 4px; color: #565f89;">or</span> <kbd>Alt</kbd><span>+</span><kbd>D</kbd></div>
+      <span class="shortcut-label">${t('shortcuts_focus_address_bar')}</span>
+      <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>L</kbd> <span style="margin: 0 4px; color: #565f89;">${t('or')}</span> <kbd>Alt</kbd><span>+</span><kbd>D</kbd></div>
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Reload Page</span>
-      <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>R</kbd> <span style="margin: 0 4px; color: #565f89;">or</span> <kbd>F5</kbd></div>
+      <span class="shortcut-label">${t('reload_page')}</span>
+      <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>R</kbd> <span style="margin: 0 4px; color: #565f89;">${t('or')}</span> <kbd>F5</kbd></div>
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Hard Reload</span>
+      <span class="shortcut-label">${t('shortcuts_hard_reload')}</span>
       <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>R</kbd></div>
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Go Back / Forward</span>
+      <span class="shortcut-label">${t('shortcuts_go_back_forward')}</span>
       <div class="keys"><kbd>Alt</kbd><span>+</span><kbd>←</kbd> <span style="margin: 0 4px; color: #565f89;">/</span> <kbd>Alt</kbd><span>+</span><kbd>→</kbd></div>
     </div>
   </div>
@@ -5708,30 +5714,30 @@ function getShortcutsHtml() {
   <div class="category">
     <div class="category-title">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line></svg>
-      Tab Management
+      ${t('shortcuts_category_tabs')}
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">New Tab</span>
+      <span class="shortcut-label">${t('new_tab')}</span>
       <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>T</kbd></div>
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Close Active Tab</span>
+      <span class="shortcut-label">${t('shortcuts_close_active_tab')}</span>
       <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>W</kbd></div>
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Reopen Closed Tab</span>
+      <span class="shortcut-label">${t('shortcuts_reopen_closed_tab')}</span>
       <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>T</kbd></div>
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Next / Previous Tab</span>
+      <span class="shortcut-label">${t('shortcuts_next_previous_tab')}</span>
       <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>Tab</kbd> <span style="margin: 0 4px; color: #565f89;">/</span> <kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>Tab</kbd></div>
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Jump to Tab 1 – 8</span>
+      <span class="shortcut-label">${t('shortcuts_jump_to_tab')}</span>
       <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>1</kbd> ... <kbd>8</kbd></div>
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Jump to Last Tab</span>
+      <span class="shortcut-label">${t('shortcuts_jump_to_last_tab')}</span>
       <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>9</kbd></div>
     </div>
   </div>
@@ -5739,14 +5745,14 @@ function getShortcutsHtml() {
   <div class="category">
     <div class="category-title">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-      View Controls
+      ${t('shortcuts_category_view')}
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Zoom In / Out</span>
+      <span class="shortcut-label">${t('shortcuts_zoom_in_out')}</span>
       <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>+</kbd> <span style="margin: 0 4px; color: #565f89;">/</span> <kbd>Ctrl</kbd><span>+</span><kbd>-</kbd></div>
     </div>
     <div class="shortcut-row">
-      <span class="shortcut-label">Reset Zoom</span>
+      <span class="shortcut-label">${t('reset_zoom')}</span>
       <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>0</kbd></div>
     </div>
   </div>
@@ -5787,7 +5793,7 @@ function openShortcutsWindow() {
   shortcutsWindow = new BrowserWindow({
     width: 540,
     height: 660,
-    title: 'Napture Keyboard Shortcuts',
+    title: t('keyboard_shortcuts_title'),
     icon: path.join(__dirname, 'logo.png'),
     resizable: true,
     autoHideMenuBar: true,
@@ -5826,7 +5832,7 @@ function getAboutHtml() {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>About Napture</title>
+  <title>${t('about_napture')}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -5917,31 +5923,31 @@ function getAboutHtml() {
 </head>
 <body>
   <div class="logo-container">
-    <img src="logo.png" alt="Napture Logo">
+    <img src="logo.png" alt="${t('napture_logo')}">
   </div>
-  <h1>Napture Browser</h1>
-  <div class="version-badge">v1.0.0 (Developer Build)</div>
+  <h1>${t('napture_browser')}</h1>
+  <div class="version-badge">${t('about_version_developer', { version: '1.0.0' })}</div>
 
   <div class="desc-card">
-    A next-generation vertical tab browser built for modern fluid web navigation, high performance, and customized desktop workflow.
+    ${t('about_browser_description')}
   </div>
 
   <div class="tech-grid">
     <div class="tech-item">
-      <div class="tech-label">Runtime Engine</div>
+      <div class="tech-label">${t('about_runtime_engine')}</div>
       <div class="tech-val">Electron ${activeElectronVersion} / Chromium ${activeChromiumVersion}</div>
     </div>
     <div class="tech-item">
-      <div class="tech-label">Architecture</div>
+      <div class="tech-label">${t('about_architecture')}</div>
       <div class="tech-val">WebContentsView</div>
     </div>
     <div class="tech-item">
-      <div class="tech-label">Platform</div>
+      <div class="tech-label">${t('about_platform')}</div>
       <div class="tech-val">${platformName} ${archName}</div>
     </div>
     <div class="tech-item">
-      <div class="tech-label">Custom Protocols</div>
-      <div class="tech-val">napture:// Registered</div>
+      <div class="tech-label">${t('about_custom_protocols')}</div>
+      <div class="tech-val">${t('about_protocols_registered')}</div>
     </div>
   </div>
 </body>
@@ -5962,7 +5968,7 @@ function openAboutWindow() {
   aboutWindow = new BrowserWindow({
     width: 440,
     height: 520,
-    title: 'About Napture',
+    title: t('about_napture'),
     icon: path.join(__dirname, 'logo.png'),
     resizable: false,
     autoHideMenuBar: true,
@@ -6011,7 +6017,7 @@ function openSettingsWindow(options) {
   settingsWindow = new BrowserWindow({
     width: 1100,
     height: 760,
-    title: 'Napture Settings',
+    title: t('settings_title'),
     icon: path.join(__dirname, 'logo.png'),
     resizable: true,
     autoHideMenuBar: true,
@@ -6058,6 +6064,29 @@ ipcMain.handle('open-external', async (event, url) => {
   await shell.openExternal(target);
   return true;
 });
+
+// The chrome renderer asks for the saved language while its preload boots, so
+// its first paint is already translated instead of flashing English.
+ipcMain.on('get-language', (event) => {
+  let language = 'en-US';
+  try {
+    language = getSetting('language', 'en-US') || 'en-US';
+  } catch (e) {
+    language = 'en-US';
+  }
+  event.returnValue = language;
+});
+
+// Chrome windows re-render their strings in place, so a language change does
+// not need a reload of every open window.
+function broadcastLanguageChanged(lang) {
+  const payload = { lang, locale: i18n.getLocale(lang) };
+  for (const win of browserWindows) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('language-changed', payload);
+    }
+  }
+}
 
 function broadcastSettingChanged(key, value) {
   for (const win of browserWindows) {
@@ -6373,6 +6402,10 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
     // Echo back to the sender only so its UI stays in sync without
     // affecting other windows.
     try { event.sender.send('setting-changed', { key, value }); } catch (e) {}
+  }
+  if (key === 'language') {
+    i18n.setActiveLanguage(value);
+    broadcastLanguageChanged(value);
   }
   if (key === 'customBackgroundRules') {
     refreshAllTabBackgrounds();
@@ -7559,7 +7592,7 @@ ipcMain.handle('save-all-settings', (event, settings) => {
 ipcMain.handle('select-download-directory', async () => {
   const res = await dialog.showOpenDialog(settingsWindow || (BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0]), {
     properties: ['openDirectory', 'createDirectory'],
-    title: 'Select Download Location'
+    title: t('select_download_location')
   });
   if (!res.canceled && res.filePaths.length > 0) {
     const pathSelected = res.filePaths[0];
@@ -7848,13 +7881,13 @@ ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
   if (!filePath) {
     const focusedWindow = BrowserWindow.getFocusedWindow() || (typeof getMainWindow === 'function' ? getMainWindow() : null);
     const res = await dialog.showOpenDialog(focusedWindow || undefined, {
-      title: 'Import Bookmarks File',
+      title: t('import_bookmarks_file'),
       properties: ['openFile'],
       filters: [
-        { name: 'Bookmark Files (*.html, *.htm, *.json)', extensions: ['html', 'htm', 'json'] },
-        { name: 'HTML Files (*.html, *.htm)', extensions: ['html', 'htm'] },
-        { name: 'JSON Files (*.json)', extensions: ['json'] },
-        { name: 'All Files (*.*)', extensions: ['*'] }
+        { name: t('filter_bookmark_files'), extensions: ['html', 'htm', 'json'] },
+        { name: t('filter_html_files'), extensions: ['html', 'htm'] },
+        { name: t('filter_json_files'), extensions: ['json'] },
+        { name: t('filter_all_files'), extensions: ['*'] }
       ]
     });
     if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
@@ -7864,7 +7897,7 @@ ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
   }
 
   if (!fs.existsSync(filePath)) {
-    return { success: false, error: 'File does not exist', importedBookmarksCount: 0 };
+    return { success: false, error: t('file_does_not_exist'), importedBookmarksCount: 0 };
   }
 
   // 1. Open importer window first and wait until completely loaded and painted
@@ -7885,7 +7918,7 @@ ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
       if (impWin && !impWin.isDestroyed()) impWin.close();
       isImporting = false;
       createBrowserWindow();
-      return { success: false, error: 'No valid bookmarks found in specified file', importedBookmarksCount: 0 };
+      return { success: false, error: t('no_valid_bookmarks'), importedBookmarksCount: 0 };
     }
 
     const { addBookmarksBatch, setSetting } = require('./db/history');
@@ -7894,8 +7927,8 @@ ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
 
     if (impWin && !impWin.isDestroyed()) {
       impWin.webContents.send('import-progress', {
-        title: 'Import Completed',
-        subtitle: `Successfully imported ${importedCount} bookmarks from file!`,
+        title: t('import_completed'),
+        subtitle: t('import_bookmarks_summary', { count: importedCount }),
         count: importedCount,
         isComplete: true
       });
@@ -8434,14 +8467,14 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
   // 3. Show completion status on importer window
   if (impWin && !impWin.isDestroyed()) {
     const subtitleParts = [];
-    if (importedBookmarksCount > 0) subtitleParts.push(`${importedBookmarksCount} bookmarks`);
-    if (importedHistoryCount > 0) subtitleParts.push(`${importedHistoryCount} history items`);
-    if (importedCookiesCount > 0) subtitleParts.push(`${importedCookiesCount} cookies`);
+    if (importedBookmarksCount > 0) subtitleParts.push(t('import_count_bookmarks', { count: importedBookmarksCount }));
+    if (importedHistoryCount > 0) subtitleParts.push(t('import_count_history', { count: importedHistoryCount }));
+    if (importedCookiesCount > 0) subtitleParts.push(t('import_count_cookies', { count: importedCookiesCount }));
     const subtitleMsg = totalCount > 0
-      ? `Successfully imported ${subtitleParts.join(', ')}!`
-      : `No matching data found to import.`;
+      ? t('import_summary', { items: subtitleParts.join(', ') })
+      : t('import_no_data');
     impWin.webContents.send('import-progress', {
-      title: totalCount > 0 ? 'Import Completed' : 'Import Finished',
+      title: totalCount > 0 ? t('import_completed') : t('import_finished'),
       subtitle: subtitleMsg,
       count: totalCount,
       isComplete: true
@@ -8862,14 +8895,14 @@ ipcMain.handle('optimize-database', () => {
 
 function calculateRemainingTimeStr(receivedBytes, totalBytes, startTime) {
   const elapsedSeconds = (Date.now() - startTime) / 1000;
-  if (elapsedSeconds <= 0 || receivedBytes <= 0 || totalBytes <= 0) return 'Calculating...';
+  if (elapsedSeconds <= 0 || receivedBytes <= 0 || totalBytes <= 0) return t('status_calculating');
   const speed = receivedBytes / elapsedSeconds;
   const remainingBytes = totalBytes - receivedBytes;
-  if (remainingBytes <= 0) return 'Finishing...';
+  if (remainingBytes <= 0) return t('status_finishing');
   const remainingSeconds = Math.ceil(remainingBytes / speed);
-  if (remainingSeconds < 60) return `${remainingSeconds}s left`;
-  if (remainingSeconds < 3600) return `${Math.floor(remainingSeconds / 60)}m ${remainingSeconds % 60}s left`;
-  return `${Math.floor(remainingSeconds / 3600)}h ${Math.floor((remainingSeconds % 3600) / 60)}m left`;
+  if (remainingSeconds < 60) return t('remaining_seconds', { seconds: remainingSeconds });
+  if (remainingSeconds < 3600) return t('remaining_minutes_seconds', { minutes: Math.floor(remainingSeconds / 60), seconds: remainingSeconds % 60 });
+  return t('remaining_hours_minutes', { hours: Math.floor(remainingSeconds / 3600), minutes: Math.floor((remainingSeconds % 3600) / 60) });
 }
 
 function loadDownloadHistory() {
@@ -8932,7 +8965,7 @@ ipcMain.handle('pause-download', (event, id) => {
     const record = downloadHistory.find(i => i.id === id);
     if (record) {
       record.paused = true;
-      record.timeStr = 'Paused';
+      record.timeStr = t('status_paused');
     }
     broadcastDownloadUpdated();
     return true;
@@ -8947,7 +8980,7 @@ ipcMain.handle('resume-download', (event, id) => {
     const record = downloadHistory.find(i => i.id === id);
     if (record) {
       record.paused = false;
-      record.timeStr = 'Resuming...';
+      record.timeStr = t('status_resuming');
     }
     broadcastDownloadUpdated();
     return true;
@@ -8967,7 +9000,7 @@ ipcMain.handle('cancel-download', (event, id) => {
       mediaRecord.failed = false;
       mediaRecord.completed = false;
       mediaRecord.paused = false;
-      mediaRecord.timeStr = 'Cancelled';
+      mediaRecord.timeStr = t('status_cancelled');
     }
     saveDownloadHistory();
     broadcastDownloadUpdated();
@@ -8984,7 +9017,7 @@ ipcMain.handle('cancel-download', (event, id) => {
     record.cancelled = true;
     record.completed = false;
     record.paused = false;
-    record.timeStr = 'Cancelled';
+    record.timeStr = t('status_cancelled');
   }
   saveDownloadHistory();
   broadcastDownloadUpdated();
@@ -9129,15 +9162,15 @@ ipcMain.handle('start-media-download', (event, payload) => {
     // yt-dlp accepts a directory and looks for ffmpeg/ffprobe inside it.
     ffmpegPath: ffmpeg.found ? path.dirname(ffmpeg.path) : ''
   });
-  if (!args) return { ok: false, error: 'That audio or video format is not available.' };
+  if (!args) return { ok: false, error: t('media_format_unavailable') };
 
   const id = Date.now().toString() + '_' + Math.random().toString(36).substring(2, 7);
   const record = {
     id,
     name: mediaDownloader.describeDownload(requested.kind, requested.quality),
     path: '',
-    sizeStr: 'Unknown size',
-    timeStr: 'Starting…',
+    sizeStr: t('unknown_size'),
+    timeStr: t('status_starting'),
     type: 'media',
     completed: false,
     paused: false,
@@ -9161,12 +9194,12 @@ ipcMain.handle('start-media-download', (event, payload) => {
   } catch (e) {
     record.cancelled = true;
     record.failed = true;
-    record.timeStr = 'Failed';
-    record.error = 'Could not start yt-dlp.';
+    record.timeStr = t('status_failed');
+    record.error = t('ytdlp_start_failed');
     saveDownloadHistory();
     broadcastDownloadUpdated();
-    broadcastToOpenWindows('media-download-error', { id, message: 'Could not start yt-dlp.' });
-    return { ok: false, error: 'Could not start yt-dlp. Install yt-dlp and make sure it is on your PATH.' };
+    broadcastToOpenWindows('media-download-error', { id, message: t('ytdlp_start_failed') });
+    return { ok: false, error: t('ytdlp_missing') };
   }
 
   const task = { child, record, cancelled: false, finished: false, stderr: '', lastBroadcastAt: 0, outputPath: '' };
@@ -9182,7 +9215,7 @@ ipcMain.handle('start-media-download', (event, payload) => {
       record.completed = true;
       record.cancelled = false;
       record.progress = 100;
-      record.timeStr = 'Just now';
+      record.timeStr = t('status_just_now');
       const filePath = task.outputPath || record.path;
       if (filePath) {
         record.path = filePath;
@@ -9203,15 +9236,15 @@ ipcMain.handle('start-media-download', (event, payload) => {
     } else if (outcome === 'cancelled' || task.cancelled) {
       record.cancelled = true;
       record.completed = false;
-      record.timeStr = 'Cancelled';
+      record.timeStr = t('status_cancelled');
     } else {
       // Failures still sit in the cancelled bucket, but the UI labels them
       // "Failed" so a broken tool is never reported as a user cancel.
       record.cancelled = true;
       record.failed = true;
       record.completed = false;
-      record.timeStr = 'Failed';
-      const message = detail || 'The download failed.';
+      record.timeStr = t('status_failed');
+      const message = detail || t('download_failed');
       record.error = message;
       broadcastToOpenWindows('media-download-error', { id, name: record.name, message });
     }
@@ -9226,7 +9259,7 @@ ipcMain.handle('start-media-download', (event, payload) => {
       record.progress = Math.round(progress.percent);
       if (progress.totalSize) record.sizeStr = progress.totalSize;
       record.timeStr = progress.eta
-        ? `${record.progress}% • ${progress.eta} left`
+        ? t('download_progress_eta', { progress: record.progress, eta: progress.eta })
         : `${record.progress}%`;
       const now = Date.now();
       if (now - task.lastBroadcastAt >= 300) {
@@ -9846,7 +9879,7 @@ app.whenReady().then(async () => {
         ]
       },
       {
-        label: 'Edit',
+        label: t('menu_edit'),
         submenu: [
           { role: 'undo' },
           { role: 'redo' },
@@ -9860,7 +9893,7 @@ app.whenReady().then(async () => {
         ]
       },
       {
-        label: 'View',
+        label: t('menu_view'),
         submenu: [
           { role: 'reload' },
           { role: 'forceReload' },
@@ -9874,7 +9907,7 @@ app.whenReady().then(async () => {
         ]
       },
       {
-        label: 'Window',
+        label: t('menu_window'),
         submenu: [
           { role: 'minimize' },
           { role: 'zoom' },
@@ -10205,7 +10238,7 @@ app.whenReady().then(async () => {
     }
 
     const totalBytes = item.getTotalBytes();
-    const sizeStr = totalBytes > 0 ? (totalBytes / (1024 * 1024)).toFixed(1) + ' MB' : 'Unknown size';
+    const sizeStr = totalBytes > 0 ? (totalBytes / (1024 * 1024)).toFixed(1) + ' MB' : t('unknown_size');
     const ext = name.split('.').pop().toLowerCase();
     let type = 'document';
     if (['exe', 'msi', 'bat'].includes(ext)) type = 'exe';
@@ -10235,7 +10268,7 @@ app.whenReady().then(async () => {
       name: name,
       path: savePath,
       sizeStr: sizeStr,
-      timeStr: 'Downloading...',
+      timeStr: t('status_downloading_dots'),
       type: type,
       completed: false,
       paused: false,
@@ -10258,7 +10291,7 @@ app.whenReady().then(async () => {
       if (state === 'progressing') {
         if (item.isPaused()) {
           newItem.paused = true;
-          newItem.timeStr = 'Paused';
+          newItem.timeStr = t('status_paused');
         } else {
           newItem.paused = false;
           const received = item.getReceivedBytes();
@@ -10277,7 +10310,7 @@ app.whenReady().then(async () => {
       if (state === 'completed') {
         newItem.completed = true;
         newItem.paused = false;
-        newItem.timeStr = 'Just now';
+        newItem.timeStr = t('status_just_now');
         try {
           if (app && typeof app.getFileIcon === 'function' && fs.existsSync(newItem.path)) {
             const icon = await app.getFileIcon(newItem.path, { size: 'normal' });
@@ -10290,12 +10323,12 @@ app.whenReady().then(async () => {
         newItem.cancelled = true;
         newItem.completed = false;
         newItem.paused = false;
-        newItem.timeStr = 'Cancelled';
+        newItem.timeStr = t('status_cancelled');
       } else {
         newItem.cancelled = true;
         newItem.completed = false;
         newItem.paused = false;
-        newItem.timeStr = 'Interrupted';
+        newItem.timeStr = t('status_interrupted');
       }
       saveDownloadHistory();
       broadcastDownloadUpdated();
@@ -10552,7 +10585,7 @@ function openUpdaterWindow() {
   const updaterHtmlPath = path.join(app.getPath('userData'), 'updater.html');
   try {
     const version = latestUpdateInfo && latestUpdateInfo.version;
-    fs.writeFileSync(updaterHtmlPath, getUpdaterHtml(logoBase64, version), 'utf8');
+    fs.writeFileSync(updaterHtmlPath, getUpdaterHtml(logoBase64, version, appLang), 'utf8');
     win.loadFile(updaterHtmlPath);
   } catch (e) {
     console.error('Failed to write/load updater HTML:', e);
@@ -10777,10 +10810,10 @@ async function showManualInstallDialog(err) {
 
   const options = {
     type: 'error',
-    title: 'Napture update',
-    message: 'Napture could not install the update automatically.',
-    detail: `Run this command in a terminal, then open Napture again:\n\n${manualCommand}`,
-    buttons: ['Copy command', 'Close'],
+    title: t('update_dialog_title'),
+    message: t('update_manual_message'),
+    detail: t('update_manual_detail', { command: manualCommand }),
+    buttons: [t('copy_command'), t('close')],
     defaultId: 0,
     cancelId: 1,
     noLink: true

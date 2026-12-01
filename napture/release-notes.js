@@ -56,7 +56,7 @@
     const text = String(markdown == null ? '' : markdown)
       .replace(/\r\n?/g, '\n')
       .trim();
-    if (!text) return '<p>Performance improvements and bug fixes.</p>';
+    if (!text) return '<p>' + (typeof t === 'function' ? t('release_notes_fallback') : 'Performance improvements and bug fixes.') + '</p>';
 
     const lines = text.split('\n');
     const output = [];

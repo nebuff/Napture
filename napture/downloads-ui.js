@@ -33,7 +33,8 @@ function buildDownloadsPage() {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' ne: file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: ne: file:; connect-src 'self' http: https: ws: wss:;">
-  <title>Downloads - Napture</title>
+  <title>${t('downloads_page_title')}</title>
+  ${i18n && i18n.clientLocaleScript ? i18n.clientLocaleScript(lang) : ''}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -674,7 +675,7 @@ function buildDownloadsPage() {
         <polyline points="7 10 12 15 17 10"></polyline>
         <line x1="12" y1="15" x2="12" y2="3"></line>
       </svg>
-      <span class="sidebar-title">${t('sec_downloads') || 'Downloads'}</span>
+      <span class="sidebar-title">${t('sec_downloads')}</span>
     </div>
 
     <ul class="nav-list">
@@ -684,7 +685,7 @@ function buildDownloadsPage() {
           <polyline points="7 10 12 15 17 10"></polyline>
           <line x1="12" y1="15" x2="12" y2="3"></line>
         </svg>
-        <span>All Downloads</span>
+        <span>${t('downloads_all')}</span>
         <span class="nav-badge" id="badge-all">0</span>
       </li>
 
@@ -693,7 +694,7 @@ function buildDownloadsPage() {
           <circle cx="12" cy="12" r="10"></circle>
           <polyline points="12 6 12 12 16 14"></polyline>
         </svg>
-        <span>In Progress</span>
+        <span>${t('downloads_in_progress')}</span>
         <span class="nav-badge" id="badge-active">0</span>
       </li>
 
@@ -701,7 +702,7 @@ function buildDownloadsPage() {
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="20 6 9 17 4 12"></polyline>
         </svg>
-        <span>Completed</span>
+        <span>${t('downloads_completed')}</span>
         <span class="nav-badge" id="badge-completed">0</span>
       </li>
 
@@ -711,14 +712,14 @@ function buildDownloadsPage() {
           <line x1="15" y1="9" x2="9" y2="15"></line>
           <line x1="9" y1="9" x2="15" y2="15"></line>
         </svg>
-        <span>Cancelled</span>
+        <span>${t('downloads_cancelled')}</span>
       </li>
 
       <li class="nav-item" id="btn-open-folder">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
         </svg>
-        <span>Open Downloads Folder</span>
+        <span>${t('open_downloads_folder')}</span>
       </li>
 
       <li class="nav-item" id="btn-clear-completed">
@@ -726,12 +727,12 @@ function buildDownloadsPage() {
           <polyline points="3 6 5 6 21 6"></polyline>
           <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
         </svg>
-        <span>${t('clear_browsing_data') || 'Clear Browsing Data'}</span>
+        <span>${t('clear_browsing_data')}</span>
       </li>
     </ul>
 
     <div class="sidebar-footer">
-      Your downloaded files are stored locally on this device.
+      ${t('downloads_local_note')}
     </div>
   </aside>
 
@@ -743,7 +744,7 @@ function buildDownloadsPage() {
           <circle cx="11" cy="11" r="8"></circle>
           <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
-        <input type="text" class="search-input" id="search-downloads" placeholder="Search downloads...">
+        <input type="text" class="search-input" id="search-downloads" placeholder="${t('search_downloads_placeholder')}">
       </div>
     </div>
 
@@ -753,19 +754,19 @@ function buildDownloadsPage() {
         <!-- Tabs Header -->
         <div class="view-tabs-header">
           <div class="tabs-group">
-            <button class="tab-btn active" id="tab-by-date">By date</button>
-            <button class="tab-btn" id="tab-by-group">By type</button>
+            <button class="tab-btn active" id="tab-by-date">${t('view_by_date')}</button>
+            <button class="tab-btn" id="tab-by-group">${t('view_by_type')}</button>
           </div>
         </div>
 
         <!-- Batch Bar -->
         <div class="batch-bar" id="batch-bar">
           <div class="batch-info">
-            <span id="selected-count">0 items selected</span>
+            <span id="selected-count">${t('items_selected', { count: 0 })}</span>
           </div>
           <div class="batch-actions">
-            <button class="btn" id="btn-deselect">Cancel</button>
-            <button class="btn btn-danger" id="btn-delete-selected">Delete Selected</button>
+            <button class="btn" id="btn-deselect">${t('cancel')}</button>
+            <button class="btn btn-danger" id="btn-delete-selected">${t('delete_selected')}</button>
           </div>
         </div>
 
@@ -781,8 +782,8 @@ function buildDownloadsPage() {
             <polyline points="7 10 12 15 17 10"></polyline>
             <line x1="12" y1="15" x2="12" y2="3"></line>
           </svg>
-          <div class="empty-title">No downloads found</div>
-          <div>Files you download in Napture will appear here.</div>
+          <div class="empty-title">${t('no_downloads_title')}</div>
+          <div>${t('no_downloads_desc')}</div>
         </div>
 
       </div>
@@ -790,39 +791,41 @@ function buildDownloadsPage() {
   </main>
 
   <!-- Toast Notification -->
-  <div id="toast-bar">Downloads updated.</div>
+  <div id="toast-bar">${t('downloads_updated')}</div>
 
   <!-- Reused Clear Browsing Data Modal matching Settings and History pages -->
   <div class="modal-overlay" id="modal-clear">
     <div class="modal-box">
-      <h3 class="modal-title">${t('clear_browsing_data') || 'Clear Browsing Data'}</h3>
-      <p class="modal-desc">${t('clear_browsing_desc') || 'Select which records to delete from local storage:'}</p>
+      <h3 class="modal-title">${t('clear_browsing_data')}</h3>
+      <p class="modal-desc">${t('clear_browsing_desc')}</p>
 
       <label class="checkbox-row">
         <input type="checkbox" id="chk-history">
-        <span>Browsing History (URLs, titles, timestamps)</span>
+        <span>${t('clear_history_option')}</span>
       </label>
       <label class="checkbox-row">
         <input type="checkbox" id="chk-cookies">
-        <span>Cookies and Site Storage Data</span>
+        <span>${t('clear_cookies_option')}</span>
       </label>
       <label class="checkbox-row">
         <input type="checkbox" id="chk-cache">
-        <span>Cached Images and Files</span>
+        <span>${t('clear_cache_option')}</span>
       </label>
       <label class="checkbox-row">
         <input type="checkbox" id="chk-downloads" checked>
-        <span>Download Records</span>
+        <span>${t('clear_downloads_option')}</span>
       </label>
 
       <div class="modal-actions">
-        <button class="btn" id="btn-close-modal">${t('cancel') || 'Cancel'}</button>
-        <button class="btn btn-danger" id="btn-confirm-clear">${t('clear_data_btn') || 'Clear Data'}</button>
+        <button class="btn" id="btn-close-modal">${t('cancel')}</button>
+        <button class="btn btn-danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
       </div>
     </div>
   </div>
 
   <script>
+    // Translations for text created after the page is built.
+    const T = (k, p) => (window.NaptureI18n ? window.NaptureI18n.t(k, p) : k);
     let allDownloads = [];
     let selectedIds = new Set();
     let currentFilter = 'all';
@@ -862,7 +865,7 @@ function buildDownloadsPage() {
     }
 
     function formatDateGroup(timestamp) {
-      if (!timestamp) return 'Recent';
+      if (!timestamp) return T('history_recent');
       const date = new Date(timestamp);
       const now = new Date();
       const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -871,11 +874,11 @@ function buildDownloadsPage() {
       const options = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' };
 
       if (timestamp >= todayStart) {
-        return 'Today - ' + date.toLocaleDateString('en-US', options);
+        return T('history_today_date', { date: date.toLocaleDateString(undefined, options) });
       } else if (timestamp >= yesterdayStart) {
-        return 'Yesterday - ' + date.toLocaleDateString('en-US', options);
+        return T('history_yesterday_date', { date: date.toLocaleDateString(undefined, options) });
       } else {
-        return date.toLocaleDateString('en-US', options);
+        return date.toLocaleDateString(undefined, options);
       }
     }
 
@@ -889,11 +892,11 @@ function buildDownloadsPage() {
     }
 
     function getFileCategoryLabel(typeClass) {
-      if (typeClass === 'archive') return 'Archives & Compressed';
-      if (typeClass === 'executable') return 'Applications & Installers';
-      if (typeClass === 'media') return 'Media & Images';
-      if (typeClass === 'document') return 'Documents';
-      return 'Other Files';
+      if (typeClass === 'archive') return T('downloads_category_archive');
+      if (typeClass === 'executable') return T('downloads_category_executable');
+      if (typeClass === 'media') return T('downloads_category_media');
+      if (typeClass === 'document') return T('downloads_category_document');
+      return T('downloads_category_other');
     }
 
     function getFileTypeIconSvg(typeClass) {
@@ -935,7 +938,7 @@ function buildDownloadsPage() {
       if (selectedIds.size > 0) {
         batchBar.classList.add('active');
         if (selectedCountEl) {
-          selectedCountEl.textContent = selectedIds.size + (selectedIds.size === 1 ? ' item selected' : ' items selected');
+          selectedCountEl.textContent = T('items_selected', { count: selectedIds.size });
         }
       } else {
         batchBar.classList.remove('active');
@@ -1060,18 +1063,18 @@ function buildDownloadsPage() {
 
       const isDownloading = !item.completed && !item.cancelled;
       const typeClass = getFileTypeClass(item.name);
-      const safeTitle = escapeHtml(item.name || 'Downloaded File');
+      const safeTitle = escapeHtml(item.name || T('downloaded_file'));
       const domain = escapeHtml(getDomain(item.url));
       const timeStr = escapeHtml(formatTime(item.timestamp || item.receivedBytesTime || Date.now()));
 
       let subtext = '';
       if (isDownloading) {
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + 'Downloading' + (item.progress !== undefined ? ' (' + Math.round(item.progress) + '%)' : '') + (domain ? ' • ' + domain : '');
+        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + T('status_downloading') + (item.progress !== undefined ? ' (' + Math.round(item.progress) + '%)' : '') + (domain ? ' • ' + domain : '');
       } else if (item.failed) {
         // A tool failure is not a user cancel; say so.
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + 'Failed' + (domain ? ' • ' + domain : '');
+        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + T('status_failed') + (domain ? ' • ' + domain : '');
       } else if (item.cancelled) {
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + 'Cancelled' + (domain ? ' • ' + domain : '');
+        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + T('status_cancelled') + (domain ? ' • ' + domain : '');
       } else {
         subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + domain;
       }
@@ -1090,8 +1093,8 @@ function buildDownloadsPage() {
 
       const isChecked = selectedIds.has(item.id) ? 'checked' : '';
       const actionItemHtml = isDownloading
-        ? '<button class="popover-item danger btn-cancel-dl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>Cancel download</span></button>'
-        : '<button class="popover-item danger btn-delete-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>Remove from list</span></button>';
+        ? '<button class="popover-item danger btn-cancel-dl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>' + escapeHtml(T('cancel_download')) + '</span></button>'
+        : '<button class="popover-item danger btn-delete-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>' + escapeHtml(T('remove_from_list')) + '</span></button>';
 
       row.innerHTML = \`
         <div class="checkbox-cell">
@@ -1106,12 +1109,12 @@ function buildDownloadsPage() {
           <span class="row-domain">\${subtext}</span>
         </div>
         <div class="actions-cell">
-          <button class="icon-btn btn-show-folder" title="Show in folder" data-action="open-folder">
+          <button class="icon-btn btn-show-folder" title="\${T('show_in_folder')}" data-action="open-folder">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
             </svg>
           </button>
-          <button class="icon-btn action-menu-btn" title="More options">
+          <button class="icon-btn action-menu-btn" title="\${T('more_options')}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="5" r="1.5"></circle>
               <circle cx="12" cy="12" r="1.5"></circle>
@@ -1121,15 +1124,15 @@ function buildDownloadsPage() {
           <div class="popover-menu">
             <button class="popover-item btn-open-file">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-              <span>Open file</span>
+              <span>\${T('open_file')}</span>
             </button>
             <button class="popover-item btn-pop-folder">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-              <span>Show in folder</span>
+              <span>\${T('show_in_folder')}</span>
             </button>
             <button class="popover-item btn-copy-url">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-              <span>Copy download link</span>
+              <span>\${T('copy_download_link')}</span>
             </button>
             \${actionItemHtml}
           </div>
@@ -1183,7 +1186,7 @@ function buildDownloadsPage() {
           e.stopPropagation();
           if (window.naptureAPI && window.naptureAPI.showDownloadedFileInFolder) {
             window.naptureAPI.showDownloadedFileInFolder(item);
-            showToast('Opened file in folder');
+            showToast(T('opened_file_in_folder'));
           }
         });
       }
@@ -1230,7 +1233,7 @@ function buildDownloadsPage() {
           row.classList.remove('popover-open');
           if (window.naptureAPI && window.naptureAPI.showDownloadedFileInFolder) {
             window.naptureAPI.showDownloadedFileInFolder(item);
-            showToast('Opened file in folder');
+            showToast(T('opened_file_in_folder'));
           }
         });
       }
@@ -1243,7 +1246,7 @@ function buildDownloadsPage() {
           row.classList.remove('popover-open');
           if (item.url) {
             navigator.clipboard.writeText(item.url);
-            showToast('Download URL copied to clipboard');
+            showToast(T('download_url_copied'));
           }
         });
       }
@@ -1256,7 +1259,7 @@ function buildDownloadsPage() {
           row.classList.remove('popover-open');
           if (window.naptureAPI && window.naptureAPI.cancelDownload) {
             window.naptureAPI.cancelDownload(item.id);
-            showToast('Download cancelled');
+            showToast(T('download_cancelled'));
           }
         });
       }
@@ -1271,7 +1274,7 @@ function buildDownloadsPage() {
             window.naptureAPI.deleteDownloadItem(item.id);
             allDownloads = allDownloads.filter(d => d.id !== item.id);
             renderDownloads();
-            showToast('Download removed from list');
+            showToast(T('download_removed'));
           }
         });
       }
@@ -1302,7 +1305,7 @@ function buildDownloadsPage() {
             selectedIds.clear();
             updateBatchBar();
             renderDownloads();
-            showToast(ids.length + ' downloads removed.');
+            showToast(T('downloads_removed', { count: ids.length }));
           });
         }
       });
@@ -1372,10 +1375,10 @@ function buildDownloadsPage() {
     const openFolderHandler = () => {
       if (window.naptureAPI && window.naptureAPI.openDownloadsFolder) {
         window.naptureAPI.openDownloadsFolder();
-        showToast('Opened downloads folder');
+        showToast(T('opened_downloads_folder'));
       } else if (window.naptureAPI && window.naptureAPI.showDownloadedFileInFolder) {
         window.naptureAPI.showDownloadedFileInFolder({});
-        showToast('Opened downloads folder');
+        showToast(T('opened_downloads_folder'));
       }
     };
 
@@ -1408,12 +1411,12 @@ function buildDownloadsPage() {
           cache: !!(document.getElementById('chk-cache') && document.getElementById('chk-cache').checked),
           downloads: !!(document.getElementById('chk-downloads') && document.getElementById('chk-downloads').checked)
         };
-        btnConfirmClear.textContent = 'Clearing...';
+        btnConfirmClear.textContent = T('clearing');
         btnConfirmClear.disabled = true;
 
         const onClearSuccess = () => {
           modalClear.style.display = 'none';
-          btnConfirmClear.textContent = 'Clear Data';
+          btnConfirmClear.textContent = T('clear_data_btn');
           btnConfirmClear.disabled = false;
           if (options.downloads) {
             allDownloads = allDownloads.filter(d => !d.completed && !d.cancelled);
@@ -1421,12 +1424,12 @@ function buildDownloadsPage() {
             updateBatchBar();
             renderDownloads();
           }
-          showToast('Browsing data cleared.');
+          showToast(T('browsing_data_cleared'));
         };
 
         const onClearFail = () => {
           modalClear.style.display = 'none';
-          btnConfirmClear.textContent = 'Clear Data';
+          btnConfirmClear.textContent = T('clear_data_btn');
           btnConfirmClear.disabled = false;
           loadDownloads();
         };
@@ -1437,7 +1440,7 @@ function buildDownloadsPage() {
           window.naptureAPI.clearDownloadsHistory().then(onClearSuccess).catch(onClearFail);
         } else {
           modalClear.style.display = 'none';
-          btnConfirmClear.textContent = 'Clear Data';
+          btnConfirmClear.textContent = T('clear_data_btn');
           btnConfirmClear.disabled = false;
         }
       });

@@ -241,7 +241,7 @@ function buildVersionChip(version) {
   return `<span class="version-chip">v${escapeHtml(clean)}</span>`;
 }
 
-function getUpdaterHtml(logoBase64, version) {
+function getUpdaterHtml(logoBase64, version, lang = 'en-US') {
   let html = FALLBACK_HTML;
   try {
     const templatePath = path.join(__dirname, 'updater-ui.html');
@@ -258,8 +258,16 @@ function getUpdaterHtml(logoBase64, version) {
 
   // The document is written to userData, away from styles/, so tokens are
   // inlined; design-tokens.js keeps them in sync with design-system.css.
+  let localeScript = '';
+  try {
+    localeScript = require('./i18n').clientLocaleScript(lang);
+  } catch (e) {
+    localeScript = '';
+  }
+
   return html
     .replace('{{TOKENS}}', toCssRootBlock())
+    .replace('{{LOCALE_SCRIPT}}', localeScript)
     .replace('{{LOGO_PLACEHOLDER}}', logoHtml)
     .replace('{{VERSION_PLACEHOLDER}}', buildVersionChip(version));
 }

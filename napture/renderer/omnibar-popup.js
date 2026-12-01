@@ -4,6 +4,21 @@
 // Markup is built from the design system's .nb-menu components defined in
 // napture/styles/design-system.css. Only content and theme are supplied here.
 
+let popupI18n = null;
+try {
+  if (window.NaptureI18n) popupI18n = window.NaptureI18n;
+  else if (typeof require === 'function') popupI18n = require('../i18n');
+} catch (e) {
+  popupI18n = null;
+}
+const popupLang = new URLSearchParams(window.location.search).get('lang');
+if (popupI18n && popupLang && typeof popupI18n.setActiveLanguage === 'function') {
+  popupI18n.setActiveLanguage(popupLang);
+}
+const t = (key) => {
+  if (!popupI18n) return key;
+  return typeof popupI18n.tr === 'function' ? popupI18n.tr(key) : popupI18n.t(key, 'en-US');
+};
 let currentPopupType = null;
 let allHistoryItems = [];
 
@@ -146,14 +161,14 @@ async function renderDownloadsView() {
 
   container.innerHTML = `
     <div id="omnibar-downloads-list" class="nb-list">
-      ${emptyItem('Loading downloads...')}
+      ${emptyItem(      t('loading_downloads'))}
     </div>
     <div class="nb-menu__divider" role="separator"></div>
     ${menuItem({
       id: 'omnibar-downloads-show-all',
-      title: 'Show all downloads',
+      title:       t('show_all_downloads'),
       icon: DOWNLOAD_ICON,
-      label: 'Show all downloads',
+      label:       t('show_all_downloads'),
       meta: 'Ctrl+J'
     })}
   `;
@@ -179,7 +194,7 @@ async function refreshDownloadsList() {
   listEl.innerHTML = '';
 
   if (!items || items.length === 0) {
-    listEl.innerHTML = emptyItem('No recent downloads');
+    listEl.innerHTML = emptyItem(      t('no_recent_downloads'));
     reportHeight();
     return;
   }
@@ -190,14 +205,14 @@ async function refreshDownloadsList() {
     el.className = 'nb-menu__item';
     el.setAttribute('role', 'menuitem');
 
-    const safeName = escapeHtml(item.name || 'Download');
-    let metaText = 'Done';
+    const safeName = escapeHtml(item.name ||       t('download'));
+    let metaText = t('status_done');
     if (item.failed) {
-      metaText = 'Failed';
+      metaText = t('status_failed');
     } else if (!item.completed && !item.cancelled) {
-      metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : 'Downloading');
+      metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : t('status_downloading'));
     } else if (item.cancelled) {
-      metaText = 'Cancelled';
+      metaText = t('status_cancelled');
     } else if (item.sizeStr) {
       metaText = item.sizeStr;
     }
@@ -228,19 +243,19 @@ async function renderHistoryView() {
 
   container.innerHTML = `
     <div id="omnibar-history-list" class="nb-list">
-      ${emptyItem('Loading history...')}
+      ${emptyItem(      t('loading_history'))}
     </div>
     <div class="nb-menu__divider" role="separator"></div>
     ${menuItem({
       id: 'omnibar-history-show-all',
-      title: 'Show all history',
+      title:       t('show_all_history'),
       icon: HISTORY_ICON,
-      label: 'Show all history',
+      label:       t('show_all_history'),
       meta: 'Ctrl+H'
     })}
     ${menuItem({
       id: 'omnibar-history-clear',
-      title: 'Clear recent history',
+      title:       t('clear_recent_history'),
       icon: TRASH_ICON,
       label: 'Clear recent history'
     })}
@@ -281,7 +296,7 @@ function renderHistoryItems(items) {
 
   const recents = (items || []).slice(0, 5);
   if (recents.length === 0) {
-    listEl.innerHTML = emptyItem('No recent history');
+    listEl.innerHTML = emptyItem(      t('no_recent_history'));
     reportHeight();
     return;
   }
@@ -292,7 +307,7 @@ function renderHistoryItems(items) {
     el.className = 'nb-menu__item';
     el.setAttribute('role', 'menuitem');
 
-    const safeTitle = escapeHtml(item.title || item.url || 'History Item');
+    const safeTitle = escapeHtml(item.title || item.url ||       t('history_item'));
     const faviconUrl = getFaviconForUrl(item.url);
     const icon = faviconUrl
       ? `<img src="${faviconUrl}" width="15" height="15" alt="" onerror="this.style.display='none'" />`

@@ -16,23 +16,41 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const MEDIA_DOWNLOAD_ACTION = 'page-actions-download-media';
 
+  // The renderer and main process share this module, so labels are translated
+  // when the menu or download record is built rather than at load time.
+  let i18n = null;
+  if (typeof module !== 'undefined' && typeof require === 'function') {
+    try {
+      i18n = require('./i18n');
+    } catch (e) {
+      i18n = null;
+    }
+  }
+
+  function translate(key, params) {
+    const api = i18n || (typeof window !== 'undefined' ? window.NaptureI18n : null);
+    if (!api) return key;
+    if (typeof api.tr === 'function') return api.tr(key, params);
+    return api.t(key, 'en-US', params);
+  }
+
   const DOWNLOAD_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
 
   // Audio is re-encoded to MP3; the bitrate is the file-size trade-off.
   const AUDIO_OPTIONS = [
-    { quality: '128', label: '128 kbps — smallest file', bitrate: '128K' },
-    { quality: '192', label: '192 kbps — balanced', bitrate: '192K' },
-    { quality: '320', label: '320 kbps — best quality', bitrate: '320K' }
+    { quality: '128', labelKey: 'media_audio_128', bitrate: '128K' },
+    { quality: '192', labelKey: 'media_audio_192', bitrate: '192K' },
+    { quality: '320', labelKey: 'media_audio_320', bitrate: '320K' }
   ];
 
   // Video is merged into MP4 at or below the chosen height.
   const VIDEO_OPTIONS = [
-    { quality: '360', label: '360p — smallest file', height: 360 },
-    { quality: '480', label: '480p', height: 480 },
-    { quality: '720', label: '720p — HD', height: 720 },
-    { quality: '1080', label: '1080p — Full HD', height: 1080 },
-    { quality: '1440', label: '1440p — 2K, large file', height: 1440 },
-    { quality: '2160', label: '2160p — 4K, largest file', height: 2160 }
+    { quality: '360', labelKey: 'media_video_360', height: 360 },
+    { quality: '480', labelKey: 'media_video_480', height: 480 },
+    { quality: '720', labelKey: 'media_video_720', height: 720 },
+    { quality: '1080', labelKey: 'media_video_1080', height: 1080 },
+    { quality: '1440', labelKey: 'media_video_1440', height: 1440 },
+    { quality: '2160', labelKey: 'media_video_2160', height: 2160 }
   ];
 
   const YOUTUBE_HOSTS = new Set([
@@ -103,18 +121,18 @@
   function buildDownloadMediaMenu(url) {
     if (!isYouTubeVideoUrl(url)) return null;
     const itemsFor = (kind) => (kind === 'audio' ? AUDIO_OPTIONS : VIDEO_OPTIONS).map((option) => ({
-      label: option.label,
+      label: translate(option.labelKey),
       action: MEDIA_DOWNLOAD_ACTION,
       payload: { kind, quality: option.quality }
     }));
     // Format level (MP3/MP4) sits between the media kind and the qualities,
     // so the menu reads Download Media › Audio › MP3 › 192 kbps.
     return {
-      label: 'Download Media',
+      label: translate('download_media'),
       icon: DOWNLOAD_ICON,
       submenu: [
-        { label: 'Audio', submenu: [{ label: 'MP3', submenu: itemsFor('audio') }] },
-        { label: 'Video', submenu: [{ label: 'MP4', submenu: itemsFor('video') }] }
+        { label: translate('media_audio'), submenu: [{ label: translate('media_mp3'), submenu: itemsFor('audio') }] },
+        { label: translate('media_video'), submenu: [{ label: translate('media_mp4'), submenu: itemsFor('video') }] }
       ]
     };
   }
@@ -123,10 +141,14 @@
   function describeDownload(kind, quality) {
     if (kind === 'audio') {
       const option = findAudioOption(quality);
-      return option ? `Audio (MP3 ${option.quality} kbps)` : 'Audio (MP3)';
+      return option
+        ? translate('media_download_audio_bitrate', { bitrate: option.quality })
+        : translate('media_download_audio');
     }
     const option = findVideoOption(quality);
-    return option ? `Video (MP4 ${option.quality}p)` : 'Video (MP4)';
+    return option
+      ? translate('media_download_video_height', { height: option.quality })
+      : translate('media_download_video');
   }
 
   /**

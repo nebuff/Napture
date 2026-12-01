@@ -33,6 +33,7 @@ function buildHistoryPage() {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' ne: file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: ne: file:; connect-src 'self' http: https: ws: wss:;">
   <title>${t('history_title')}</title>
+  ${i18n && i18n.clientLocaleScript ? i18n.clientLocaleScript(lang) : ''}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -754,7 +755,7 @@ function buildHistoryPage() {
       </li>
     </ul>
     <div class="sidebar-footer">
-      Your browsing history is stored locally on this device.
+      ${t('history_local_note')}
     </div>
   </aside>
 
@@ -776,15 +777,15 @@ function buildHistoryPage() {
         <!-- Tabs Header -->
         <div class="view-tabs-header">
           <div class="tabs-group">
-            <button class="tab-btn active" id="tab-by-date">By date</button>
-            <button class="tab-btn" id="tab-by-group">By group</button>
+            <button class="tab-btn active" id="tab-by-date">${t('view_by_date')}</button>
+            <button class="tab-btn" id="tab-by-group">${t('view_by_group')}</button>
           </div>
         </div>
 
         <!-- Batch Bar -->
         <div class="batch-bar" id="batch-bar">
           <div class="batch-info">
-            <span id="selected-count">0 items selected</span>
+            <span id="selected-count">${t('items_selected', { count: 0 })}</span>
           </div>
           <div class="batch-actions">
             <button class="btn" id="btn-deselect">${t('cancel')}</button>
@@ -812,7 +813,7 @@ function buildHistoryPage() {
   </main>
 
   <!-- Toast Notification -->
-  <div id="toast-bar">History updated.</div>
+  <div id="toast-bar">${t('history_updated')}</div>
 
   <!-- Clear Browsing Data Modal -->
   <div class="modal-overlay" id="modal-clear">
@@ -822,19 +823,19 @@ function buildHistoryPage() {
       
       <label class="checkbox-row">
         <input type="checkbox" id="chk-history" checked>
-        <span>Browsing History (URLs, titles, timestamps)</span>
+        <span>${t('clear_history_option')}</span>
       </label>
       <label class="checkbox-row">
         <input type="checkbox" id="chk-cookies" checked>
-        <span>Cookies and Site Storage Data</span>
+        <span>${t('clear_cookies_option')}</span>
       </label>
       <label class="checkbox-row">
         <input type="checkbox" id="chk-cache" checked>
-        <span>Cached Images and Files</span>
+        <span>${t('clear_cache_option')}</span>
       </label>
       <label class="checkbox-row">
         <input type="checkbox" id="chk-downloads">
-        <span>Download Records</span>
+        <span>${t('clear_downloads_option')}</span>
       </label>
 
       <div class="modal-actions">
@@ -845,6 +846,8 @@ function buildHistoryPage() {
   </div>
 
   <script>
+    // Translations for text created after the page is built.
+    const T = (k, p) => (window.NaptureI18n ? window.NaptureI18n.t(k, p) : k);
     let historyRecords = [];
     let selectedIds = new Set();
     let currentFilter = '';
@@ -882,7 +885,7 @@ function buildHistoryPage() {
     }
 
     function formatDateGroup(timestamp) {
-      if (!timestamp) return 'Older';
+      if (!timestamp) return T('history_older');
       const date = new Date(timestamp);
       const now = new Date();
       const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -891,11 +894,11 @@ function buildHistoryPage() {
       const options = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' };
 
       if (timestamp >= todayStart) {
-        return 'Today - ' + date.toLocaleDateString('en-US', options);
+        return T('history_today_date', { date: date.toLocaleDateString(undefined, options) });
       } else if (timestamp >= yesterdayStart) {
-        return 'Yesterday - ' + date.toLocaleDateString('en-US', options);
+        return T('history_yesterday_date', { date: date.toLocaleDateString(undefined, options) });
       } else {
-        return date.toLocaleDateString('en-US', options);
+        return date.toLocaleDateString(undefined, options);
       }
     }
 
@@ -1026,7 +1029,7 @@ function buildHistoryPage() {
           <span class="row-domain">\${domain}</span>
         </div>
         <div class="actions-cell">
-          <button class="icon-btn action-menu-btn" title="More options">
+          <button class="icon-btn action-menu-btn" title="\${T('more_options')}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="5" r="1.5"></circle>
               <circle cx="12" cy="12" r="1.5"></circle>
@@ -1036,15 +1039,15 @@ function buildHistoryPage() {
           <div class="popover-menu">
             <button class="popover-item btn-open-url">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-              <span>Open in browser</span>
+              <span>\${T('open_in_browser')}</span>
             </button>
             <button class="popover-item btn-copy-url">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-              <span>Copy URL</span>
+              <span>\${T('copy_url')}</span>
             </button>
             <button class="popover-item danger btn-delete-item">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-              <span>Remove from history</span>
+              <span>\${T('remove_from_history')}</span>
             </button>
           </div>
         </div>
@@ -1102,7 +1105,7 @@ function buildHistoryPage() {
         popover.classList.remove('active');
         row.classList.remove('popover-open');
         navigator.clipboard.writeText(item.url);
-        showToast('URL copied to clipboard.');
+        showToast(T('url_copied'));
       });
 
       row.querySelector('.btn-delete-item').addEventListener('click', (e) => {
@@ -1112,7 +1115,7 @@ function buildHistoryPage() {
         if (window.naptureAPI && window.naptureAPI.deleteHistoryItem) {
           window.naptureAPI.deleteHistoryItem(item.id).then(() => {
             loadHistory();
-            showToast('Entry removed from history.');
+            showToast(T('history_entry_removed'));
           });
         }
       });
@@ -1123,7 +1126,7 @@ function buildHistoryPage() {
     function updateBatchBar() {
       if (selectedIds.size > 0) {
         batchBar.classList.add('active');
-        selectedCountEl.textContent = selectedIds.size + (selectedIds.size === 1 ? ' item selected' : ' items selected');
+        selectedCountEl.textContent = T('items_selected', { count: selectedIds.size });
       } else {
         batchBar.classList.remove('active');
       }
@@ -1144,7 +1147,7 @@ function buildHistoryPage() {
       if (window.naptureAPI && window.naptureAPI.deleteHistoryItems) {
         window.naptureAPI.deleteHistoryItems(ids).then(() => {
           loadHistory();
-          showToast(ids.length + ' entries deleted.');
+          showToast(T('history_entries_deleted', { count: ids.length }));
         });
       }
     });
@@ -1205,15 +1208,15 @@ function buildHistoryPage() {
           cache: document.getElementById('chk-cache').checked,
           downloads: document.getElementById('chk-downloads').checked
         };
-        btnConfirmClear.textContent = 'Clearing...';
+        btnConfirmClear.textContent = T('clearing');
         btnConfirmClear.disabled = true;
         if (window.naptureAPI && window.naptureAPI.clearBrowsingData) {
           window.naptureAPI.clearBrowsingData(options).then(() => {
             modalClear.style.display = 'none';
-            btnConfirmClear.textContent = 'Clear Data';
+            btnConfirmClear.textContent = T('clear_data_btn');
             btnConfirmClear.disabled = false;
             loadHistory();
-            showToast('Browsing data cleared.');
+            showToast(T('browsing_data_cleared'));
           });
         }
       });

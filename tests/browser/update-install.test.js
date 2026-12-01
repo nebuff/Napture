@@ -209,7 +209,7 @@ describe('Linux elevation that survives no_new_privs', () => {
     const body = mainSource.slice(start, end);
 
     expect(body).toContain('err.manualCommand');
-    expect(body).toContain("buttons: ['Copy command', 'Close']");
+    expect(body).toContain("buttons: [t('copy_command'), t('close')]");
     expect(body).toContain('clipboard.writeText(manualCommand)');
     expect(mainSource).toContain('await showManualInstallDialog(err)');
   });
