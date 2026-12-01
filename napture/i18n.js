@@ -4,10 +4,12 @@
 // - en-CA: English (Canadian)
 // - cute: Cute Engwish (UwU / OwO style matching user specifications)
 
+// Names and order only. Completeness is measured against en-US in
+// completenessFor(), so it can never drift from the strings that exist.
 const LANGUAGES = {
-  'en-US': { code: 'en-US', name: 'English (United States)', completeness: '100.0%' },
-  'en-CA': { code: 'en-CA', name: 'English (Canadian)', completeness: '100.0%' },
-  'cute': { code: 'cute', name: 'Cute Engwish', completeness: '100.0%' }
+  'en-US': { code: 'en-US', name: 'English (United States)' },
+  'en-CA': { code: 'en-CA', name: 'English (Canadian)' },
+  'cute': { code: 'cute', name: 'Cute Engwish' }
 };
 
 const TRANSLATIONS = {
@@ -724,12 +726,24 @@ function getLocale(lang = 'en-US') {
   return TRANSLATIONS[code] || TRANSLATIONS['en-US'];
 }
 
+// Share of the English strings a language has a translation for, so a locale that
+// is added or falls behind reports its real number instead of a fixed 100.0%.
+function completenessFor(code) {
+  const english = TRANSLATIONS['en-US'] || {};
+  const locale = TRANSLATIONS[code];
+  const total = Object.keys(english).length;
+  if (!locale) return '0.0%';
+  if (!total) return '100.0%';
+  const translated = Object.keys(english).filter((key) => locale[key] !== undefined).length;
+  return `${((translated / total) * 100).toFixed(1)}%`;
+}
+
 function getLanguages() {
-  return [
-    { code: 'en-US', name: 'English (United States)', completeness: '100.0%' },
-    { code: 'en-CA', name: 'English (Canadian)', completeness: '100.0%' },
-    { code: 'cute', name: 'Cute Engwish', completeness: '100.0%' }
-  ];
+  return Object.keys(LANGUAGES).map((code) => ({
+    code,
+    name: LANGUAGES[code].name,
+    completeness: completenessFor(code)
+  }));
 }
 
 module.exports = {
@@ -738,5 +752,6 @@ module.exports = {
   normalizeLang,
   t,
   getLocale,
+  completenessFor,
   getLanguages
 };

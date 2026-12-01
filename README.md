@@ -9,6 +9,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Release](https://github.com/nebuff/Napture/actions/workflows/release.yml/badge.svg)](https://github.com/nebuff/Napture/actions/workflows/release.yml)
 [![Tests](https://github.com/nebuff/Napture/actions/workflows/tests.yml/badge.svg)](https://github.com/nebuff/Napture/actions/workflows/tests.yml)
+[![Translations](https://github.com/nebuff/Napture/actions/workflows/translations.yml/badge.svg)](https://github.com/nebuff/Napture/actions/workflows/translations.yml)
 
 </div>
 
