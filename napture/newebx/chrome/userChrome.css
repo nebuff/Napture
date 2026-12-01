@@ -2527,6 +2527,19 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   gap: 16px;
 }
 
+/* Compact row: source icon + previous/play/next/volume. The icon and the four
+   controls need 176px of container width; below that the row is wider than the
+   card and the volume control is pushed out past the card edge. Drop the
+   previous-track button first so the icon, play, next and volume keep their
+   space, and restore it automatically when the sidebar is widened again.
+   Video mode hides the source icon and tightens the gap, so it keeps all four
+   controls at every supported width. */
+@container sidebar-activity-cards (max-width: 175px) {
+  .media-card:not(.has-video) #media-btn-prev {
+    display: none !important;
+  }
+}
+
 .media-btn {
   background: transparent;
   border: none;
