@@ -3777,8 +3777,14 @@ body.sidebar-collapsed .brand-badge .brand-text-group {
   margin-left: -8px;
 }
 
+/* Section dividers stay in the rail so pinned shortcuts, bookmarks and
+   regular tabs read as separate groups, just like the expanded sidebar. */
+body.sidebar-collapsed .pinned-divider,
 body.sidebar-collapsed .bookmarks-divider {
-  display: none !important;
+  display: block;
+  height: 1px;
+  margin: 4px 4px 8px;
+  flex-shrink: 0;
 }
 
 /* Bookmarked tabs stay reachable in the rail: the favicon replaces the label,

@@ -399,6 +399,26 @@ describe('Collapsed rail tab affordances', () => {
     expect(cssContent).toContain('body.sidebar-collapsed #bookmarks-container');
   });
 
+  it('keeps dividers between pinned, bookmarks, and regular tabs in the rail', () => {
+    expect(cssContent).not.toMatch(/body\.sidebar-collapsed \.bookmarks-divider[^{]*\{[^}]*display:\s*none/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.pinned-divider,\s*body\.sidebar-collapsed \.bookmarks-divider\s*\{[^}]*height:\s*1px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.pinned-divider,\s*body\.sidebar-collapsed \.bookmarks-divider\s*\{[^}]*margin:/s);
+  });
+
+  it('places a divider after the pinned section and after the bookmarks section', () => {
+    const pinned = htmlContent.indexOf('id="pinned-shortcuts"');
+    const pinnedDivider = htmlContent.indexOf('class="pinned-divider"');
+    const bookmarks = htmlContent.indexOf('class="bookmarks-section');
+    const bookmarksDivider = htmlContent.indexOf('class="bookmarks-divider"');
+    const tabs = htmlContent.indexOf('class="tabs-section"');
+
+    expect(pinned).toBeGreaterThan(-1);
+    expect(pinnedDivider).toBeGreaterThan(pinned);
+    expect(bookmarks).toBeGreaterThan(pinnedDivider);
+    expect(bookmarksDivider).toBeGreaterThan(bookmarks);
+    expect(tabs).toBeGreaterThan(bookmarksDivider);
+  });
+
   it('pins the close button to the tab top-right corner on hover', () => {
     expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*position:\s*absolute/s);
     expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*top:\s*1px/s);
