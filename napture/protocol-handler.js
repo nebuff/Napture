@@ -6,7 +6,8 @@ const path = require('path');
 const { buildSettingsPage } = require('./settings-ui');
 const { buildHistoryPage } = require('./history-ui');
 const { buildDownloadsPage } = require('./downloads-ui');
-const { getSetting } = require('./db/history');
+const { getSetting, searchHistory, getBookmarks } = require('./db/history');
+const { buildDomainSuggestions, mergeDomainSuggestions, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const i18n = require('./i18n');
 
 const { getLogoDataUrl, getAppVersions, isNeProtocolSupported } = require('./shared-utils');
@@ -78,6 +79,42 @@ function getRouteFromUrl(requestUrl) {
   } catch (e) {}
 
   return 'welcome';
+}
+
+// The new-tab search box asks napture://suggest for inline completions. History
+// and bookmark domains are ranked locally; provider completions are optional and
+// only used when nothing local matches, so typing stays responsive.
+async function buildSuggestResponse(rawQuery) {
+  const query = String(rawQuery || '').trim();
+  if (!query) {
+    return new Response(JSON.stringify(['', []]), {
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
+
+  let local = [];
+  try {
+    local = buildDomainSuggestions(query, {
+      history: searchHistory(query, 200) || [],
+      bookmarks: getBookmarks() || []
+    }, 5);
+  } catch (e) {
+    local = [];
+  }
+
+  let suggestions = mergeDomainSuggestions(local, [], query, 5);
+  if (suggestions.length === 0 && query.length >= 2) {
+    try {
+      if (isProviderSuggestionsEnabled(getSetting('addressSuggestions', false))) {
+        const remote = await fetchProviderSuggestions(query, { timeoutMs: 800 });
+        suggestions = mergeDomainSuggestions(local, remote, query, 5);
+      }
+    } catch (e) {}
+  }
+
+  return new Response(JSON.stringify([query, suggestions]), {
+    headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+  });
 }
 
 function handleCustomProtocolRequest(request) {
@@ -177,18 +214,7 @@ function handleCustomProtocolRequest(request) {
     }
 
     if (route === 'suggest') {
-      const query = url.searchParams.get('q') || '';
-      if (!query) {
-        return new Response(JSON.stringify(['', []]), { headers: { 'Content-Type': 'application/json' } });
-      }
-      return fetch(`https://suggestqueries.google.com/complete/search?client=firefox&q=${encodeURIComponent(query)}`)
-        .then(res => res.json())
-        .then(data => new Response(JSON.stringify(data), {
-          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
-        }))
-        .catch(() => new Response(JSON.stringify([query, []]), {
-          headers: { 'Content-Type': 'application/json' }
-        }));
+      return buildSuggestResponse(url.searchParams.get('q') || '');
     }
 
     if (route === 'about') {
@@ -932,31 +958,49 @@ function buildWelcomePage() {
     '  }',
     '});',
     'var debounceTimer;',
-    'input.addEventListener("input", function() {',
+    'var inlinePrefix = "";',
+    'function clearInlineCompletion() {',
+    '  inlinePrefix = "";',
+    '  if (sugBox) sugBox.innerHTML = "";',
+    '  if (sugBox) sugBox.classList.add("hidden");',
+    '  currentSuggestions = [];',
+    '  selectedIndex = -1;',
+    '}',
+    'function applyInlineCompletion(typed, suggestion) {',
+    '  if (typeof suggestion !== "string") return;',
+    '  var domain = suggestion.trim();',
+    '  if (!domain || domain.length <= typed.length) return;',
+    '  if (domain.slice(0, typed.length).toLowerCase() !== typed.toLowerCase()) return;',
+    '  inlinePrefix = typed;',
+    '  input.value = typed + domain.slice(typed.length);',
+    '  try { input.setSelectionRange(typed.length, input.value.length); } catch (e) {}',
+    '}',
+    'input.addEventListener("input", function(e) {',
     '  clearTimeout(debounceTimer);',
-    '  var val = input.value.trim();',
-    '  if (!val || val.indexOf("://") !== -1 || val.indexOf("napture://") === 0 || val.indexOf("http://") === 0 || val.indexOf("https://") === 0 || /^(about|settings|keyboard|shortcuts|welcome|start|newtab)$/i.test(val)) {',
-    '    sugBox.innerHTML = "";',
-    '    sugBox.classList.add("hidden");',
-    '    currentSuggestions = [];',
-    '    selectedIndex = -1;',
+    '  var typed = input.value;',
+    '  var val = typed.trim();',
+    '  if (!val || val.indexOf("://") !== -1 || val.indexOf("/") !== -1 || val.indexOf(" ") !== -1 || /^(about|settings|keyboard|shortcuts|welcome|start|newtab|history)$/i.test(val)) {',
+    '    clearInlineCompletion();',
     '    return;',
     '  }',
     '  var snippetMatches = (val.charAt(0) === "." && window.NaptureSnippets) ? window.NaptureSnippets.suggestions(val, snippetList) : [];',
     '  if (snippetMatches.length > 0) {',
+    '    inlinePrefix = "";',
     '    currentSuggestions = snippetMatches;',
     '    renderSuggestions();',
     '    return;',
     '  }',
+    '  clearInlineCompletion();',
+    '  if (e && e.inputType && e.inputType.indexOf("delete") === 0) return;',
     '  debounceTimer = setTimeout(function() {',
     '    fetch("napture://suggest?q=" + encodeURIComponent(val))',
     '      .then(function(res) { return res.json(); })',
     '      .then(function(data) {',
-    '        currentSuggestions = (data && data[1]) ? data[1].slice(0, 7) : [];',
-    '        renderSuggestions();',
+    '        if (input.value !== typed) return;',
+    '        applyInlineCompletion(typed, (data && data[1]) ? data[1][0] : null);',
     '      })',
     '      .catch(function() {});',
-    '  }, 120);',
+    '  }, 60);',
     '});',
     'function renderSuggestions() {',
     '  if (currentSuggestions.length === 0) {',
@@ -998,7 +1042,14 @@ function buildWelcomePage() {
     '      renderSuggestions();',
     '    }',
     '  } else if (e.key === "Escape") {',
-    '    sugBox.classList.add("hidden");',
+    '    if (inlinePrefix) {',
+    '      var prefix = inlinePrefix;',
+    '      clearInlineCompletion();',
+    '      input.value = prefix;',
+    '      try { input.setSelectionRange(prefix.length, prefix.length); } catch (err) {}',
+    '    } else {',
+    '      sugBox.classList.add("hidden");',
+    '    }',
     '  }',
     '});',
     'document.addEventListener("click", function(e) {',
@@ -1008,6 +1059,7 @@ function buildWelcomePage() {
     '});',
     'window.addEventListener("pageshow", function(e) {',
     '  isSubmitting = false;',
+    '  inlinePrefix = "";',
     '  if (sc) sc.classList.remove("fly-up");',
     '  if (page) page.classList.remove("exiting");',
     '  if (input) {',

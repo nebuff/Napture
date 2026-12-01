@@ -147,4 +147,21 @@ describe('Protocol Handler Security and Asset Routing', () => {
     expect(response.headers.get('content-type')).toBe('application/json');
     expect(await response.json()).toEqual(['', []]);
   });
+
+  it('should serve local-only suggestions without contacting a provider by default', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(() => Promise.reject(new Error('network disabled')));
+    try {
+      const response = await handleCustomProtocolRequest({
+        url: 'napture://suggest?q=you',
+        method: 'GET',
+        headers: new Headers()
+      });
+
+      expect(response.headers.get('content-type')).toBe('application/json');
+      expect(await response.json()).toEqual(['you', []]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

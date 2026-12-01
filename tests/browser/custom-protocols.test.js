@@ -111,6 +111,17 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
       expect(text).toContain('New Tab');
     });
 
+    it('compiles every inline script on the new tab page', async () => {
+      const res = handleCustomProtocolRequest({ url: 'napture://welcome' });
+      const text = await res.text();
+      const scripts = Array.from(text.matchAll(/<script>([\s\S]*?)<\/script>/g)).map((match) => match[1]);
+
+      expect(scripts.length).toBeGreaterThan(0);
+      scripts.forEach((source) => {
+        expect(() => new Function(source)).not.toThrow();
+      });
+    });
+
     it('wires Quick Site Snippets into the new tab page search box', async () => {
       const res = handleCustomProtocolRequest({ url: 'napture://welcome' });
       const text = await res.text();
