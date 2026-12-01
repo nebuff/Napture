@@ -402,6 +402,72 @@ describe('main.js resolveDownloadItemPath', () => {
   });
 });
 
+describe('main.js extension tab helpers', () => {
+  test('matches Chrome tab URL patterns', () => {
+    const { tabUrlMatchesPattern } = loadFunctions(['tabUrlMatchesPattern'], { URL });
+
+    expect(tabUrlMatchesPattern('https://app.example.com/login', '*://*/*')).toBe(true);
+    expect(tabUrlMatchesPattern('http://example.com/', 'https://*/*')).toBe(false);
+    expect(tabUrlMatchesPattern('https://app.example.com/login', 'https://*.example.com/*')).toBe(true);
+    expect(tabUrlMatchesPattern('https://example.com/login', 'https://*.example.com/*')).toBe(true);
+    expect(tabUrlMatchesPattern('https://example.com.evil.test/login', 'https://*.example.com/*')).toBe(false);
+    expect(tabUrlMatchesPattern('https://example.com/settings', 'https://example.com/settings')).toBe(true);
+    expect(tabUrlMatchesPattern('chrome-extension://abc/popup.html', '*://*/*')).toBe(false);
+    expect(tabUrlMatchesPattern('https://example.com/anything', '<all_urls>')).toBe(true);
+  });
+
+  test('filters tabs like chrome.tabs.query', () => {
+    const { tabMatchesQuery } = loadFunctions(['tabMatchesQuery'], { URL });
+    const context = { currentWindowId: 1, lastFocusedWindowId: 2 };
+    const tab = {
+      id: 10,
+      windowId: 1,
+      index: 0,
+      active: true,
+      highlighted: true,
+      pinned: false,
+      discarded: false,
+      status: 'complete',
+      title: 'Discord',
+      url: 'https://discord.com/app',
+      audible: false,
+      mutedInfo: { muted: false }
+    };
+
+    expect(tabMatchesQuery(tab, { active: true, currentWindow: true }, context)).toBe(true);
+    expect(tabMatchesQuery(tab, { active: true, lastFocusedWindow: true }, context)).toBe(false);
+    expect(tabMatchesQuery(tab, { url: '*://*.discord.com/*' }, context)).toBe(true);
+    expect(tabMatchesQuery(tab, { url: 'https://example.com/*' }, context)).toBe(false);
+    expect(tabMatchesQuery(tab, { pinned: true }, context)).toBe(false);
+    expect(tabMatchesQuery(tab, { title: 'Disc*' }, context)).toBe(true);
+  });
+
+  test('snapshots real window tabs with URL, title, index and active state', () => {
+    const { getWindowTabsSnapshot } = loadFunctions(['getWindowTabsSnapshot'], {
+      getWindowState: (win) => win.state,
+      tabViews: new Map([
+        [1, { webContents: { isDestroyed: () => false, getURL: () => 'https://one.example/', getTitle: () => 'One', isLoading: () => false } }]
+      ])
+    });
+    const win = {
+      id: 7,
+      isDestroyed: () => false,
+      state: {
+        tabs: new Set([1, 2]),
+        activeTabId: 2,
+        pinnedTabs: new Set([1]),
+        sleptTabs: new Set([2]),
+        sleepingTabInfo: new Map([[2, { url: 'https://two.example/', title: 'Two' }]])
+      }
+    };
+
+    expect(getWindowTabsSnapshot(win)).toEqual([
+      expect.objectContaining({ id: 1, windowId: 7, index: 0, active: false, pinned: true, url: 'https://one.example/', title: 'One', status: 'complete' }),
+      expect.objectContaining({ id: 2, windowId: 7, index: 1, active: true, pinned: false, url: 'https://two.example/', title: 'Two', status: 'unloaded', discarded: true })
+    ]);
+  });
+});
+
 describe('main.js saveCurrentSessionFromMain', () => {
   test('marks pinned tabs so a restart does not restore them as regular tabs', () => {
     const saveSession = jest.fn();

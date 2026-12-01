@@ -65,7 +65,35 @@ describe('Extension popup in-window overlay', () => {
   it('registers the popup IPC channels and preload bridge', () => {
     expect(mainJsContent).toContain("ipcMain.on('hide-extension-popup'");
     expect(preloadJsContent).toContain('hideExtensionPopup:');
+    expect(preloadJsContent).toContain('onActivateTab:');
+    expect(rendererJsContent).toMatch(/onActivateTab[\s\S]*?switchTab\(tabId\)/);
     expect(mainJsContent).toMatch(/state\.extensionPopupView[\s\S]*?=== webContents/);
     expect(mainJsContent).toMatch(/state\.extensionPopupView[\s\S]*?=== contents/);
+  });
+
+  it('gives extensions a Chrome-shaped view of real browser tabs', () => {
+    expect(mainJsContent).toContain('function getWindowTabsSnapshot(');
+    expect(mainJsContent).toContain('function collectExtensionTabs(');
+    expect(mainJsContent).toContain('function tabUrlMatchesPattern(');
+    expect(mainJsContent).toContain('function tabMatchesQuery(');
+    expect(mainJsContent).toMatch(/ipcMain\.handle\('extensions:tabs-query'[\s\S]*?collectExtensionTabs\(\)\.filter/);
+    expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-get'");
+    expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-get-current'");
+    expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-reload'");
+    expect(popupPreloadJsContent).toContain("extensions:tabs-get");
+    expect(popupPreloadJsContent).toContain('onActivated:');
+    expect(popupPreloadJsContent).toContain('onUpdated:');
+  });
+
+  it('persists optional permissions so clipboard prompts do not repeat', () => {
+    const apiShim = fs.readFileSync(path.join(__dirname, '../../napture/extension-api-shim.js'), 'utf8');
+    const tabPreload = fs.readFileSync(path.join(__dirname, '../../napture/tab-preload.js'), 'utf8');
+
+    expect(popupPreloadJsContent).toContain('function installNapturePermissionsShim()');
+    expect(popupPreloadJsContent).toContain("__napture_granted_permissions_v1");
+    expect(tabPreload).toContain('function installNapturePermissionsShim()');
+    expect(tabPreload).toContain("extensions:tabs-get-current");
+    expect(apiShim).toContain('function installNapturePermissionsShim()');
+    expect(apiShim).toContain('installNapturePermissionsShim.toString()');
   });
 });

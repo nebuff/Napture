@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('__naptureExtensionTabs', {
   create: (props) => ipcRenderer.invoke('extensions:tabs-create', props || {}),
   update: (id, props) => ipcRenderer.invoke('extensions:tabs-update', { id, props: props || {} }),
   query: (query) => ipcRenderer.invoke('extensions:tabs-query', query || {}),
+  get: (id) => ipcRenderer.invoke('extensions:tabs-get', id),
+  reload: (id) => ipcRenderer.invoke('extensions:tabs-reload', id),
   updateWindow: (id, props) => ipcRenderer.invoke('extensions:window-update', { id, props: props || {} })
 });
 
@@ -44,9 +46,11 @@ function installEarlyExtensionTabs() {
         return fn;
       };
       const tabs = window.chrome.tabs;
-      tabs.create = mark((props) => callBridge('create', [props || {}]));
-      tabs.query = mark((query) => callBridge('query', [query || {}]));
-      tabs.update = mark((id, props) => callBridge('update', [id, props || {}]));
+              tabs.create = mark((props) => callBridge('create', [props || {}]));
+        tabs.query = mark((query) => callBridge('query', [query || {}]));
+        tabs.update = mark((id, props) => callBridge('update', [id, props || {}]));
+        tabs.get = mark((id) => callBridge('get', [id]));
+        tabs.reload = mark((id) => callBridge('reload', [id]));
       // Electron does not expose getCurrent to extension pages. Chrome returns
       // undefined for popup windows, which is what extensions such as Bitwarden
       // check to tell a popup apart from a tab.
@@ -84,12 +88,39 @@ function installChromeShim() {
     }
   };
 
+  const noopEvent = () => ({
+    addListener() {},
+    removeListener() {},
+    hasListener() {
+      return false;
+    }
+  });
+  const bridged = (method, args, callback) => {
+    const promise = bridge[method].apply(bridge, args);
+    if (typeof callback === 'function') promise.then(callback, () => callback(undefined));
+    return promise;
+  };
   const buildTabs = (source, fallback) => {
     const tabs = {
-      create: mark((props) => bridge.create(props || {})),
-      query: mark((query) => bridge.query(query || {})),
-      update: mark((id, props) => bridge.update(id, props || {})),
-      getCurrent: mark(() => Promise.resolve(undefined))
+      create: mark((props, callback) => bridged('create', [props || {}], callback)),
+      query: mark((query, callback) => bridged('query', [query || {}], callback)),
+      update: mark((id, props, callback) => bridged('update', [id, props || {}], callback)),
+      get: mark((id, callback) => bridged('get', [id], callback)),
+      reload: mark((id, callback) => bridged('reload', [id], callback)),
+      getCurrent: mark(() => Promise.resolve(undefined)),
+      // Tab events are not forwarded by Electron's extension bridge yet; keep
+      // listener registration working so password managers do not crash.
+      onActivated: noopEvent(),
+      onActiveChanged: noopEvent(),
+      onCreated: noopEvent(),
+      onUpdated: noopEvent(),
+      onRemoved: noopEvent(),
+      onHighlighted: noopEvent(),
+      onMoved: noopEvent(),
+      onReplaced: noopEvent(),
+      onAttached: noopEvent(),
+      onDetached: noopEvent(),
+      onZoomChange: noopEvent()
     };
     // Keep the events and constants Electron did implement (onUpdated, ...),
     // including any captured before Electron replaced window.chrome.
@@ -173,15 +204,155 @@ function installChromeShim() {
   return true;
 }
 
+// Optional permissions (clipboardRead/clipboardWrite, additional origins, ...)
+// are normally granted through a browser prompt. Electron's
+// permissions.request rejects inside a WebContentsView ("Could not find an
+// active window"), so the extension asked every time its popup opened. Grant
+// what the manifest already declares as optional and remember it in the
+// extension's own storage, which extension pages can read without a bridge.
+function installNapturePermissionsShim() {
+  const api = typeof chrome !== 'undefined' ? chrome : null;
+  if (!api || !api.permissions || !api.storage || !api.storage.local ||
+      !api.runtime || typeof api.runtime.getManifest !== 'function' || !api.runtime.id) {
+    return false;
+  }
+  const permissions = api.permissions;
+  if (permissions.__naptureShim) return true;
+  try { permissions.__naptureShim = true; } catch (e) { return false; }
+
+  const KEY = '__napture_granted_permissions_v1';
+  let manifest = {};
+  try { manifest = api.runtime.getManifest() || {}; } catch (e) {}
+  const required = Array.isArray(manifest.permissions) ? manifest.permissions.slice() : [];
+  const optional = Array.isArray(manifest.optional_permissions) ? manifest.optional_permissions.slice() : [];
+  const hosts = Array.isArray(manifest.host_permissions) ? manifest.host_permissions.slice() : [];
+  const optionalHosts = Array.isArray(manifest.optional_host_permissions) ? manifest.optional_host_permissions.slice() : [];
+
+  const readGrants = () => new Promise((resolve) => {
+    let settled = false;
+    const done = (data) => {
+      if (settled) return;
+      settled = true;
+      const value = data && data[KEY];
+      resolve(value && typeof value === 'object' ? {
+        permissions: Array.isArray(value.permissions) ? value.permissions : [],
+        origins: Array.isArray(value.origins) ? value.origins : []
+      } : { permissions: [], origins: [] });
+    };
+    try {
+      const pending = api.storage.local.get(KEY, done);
+      if (pending && typeof pending.then === 'function') pending.then(done, () => done(null));
+      setTimeout(() => done(null), 200);
+    } catch (e) {
+      done(null);
+    }
+  });
+
+  const writeGrants = (grants) => {
+    try {
+      const pending = api.storage.local.set({ [KEY]: grants });
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch (e) {}
+  };
+
+  const wanted = (details) => ({
+    permissions: details && Array.isArray(details.permissions) ? details.permissions.slice() : [],
+    origins: details && Array.isArray(details.origins) ? details.origins.slice() : []
+  });
+
+  const covered = (grants, details) => {
+    const want = wanted(details);
+    return want.permissions.every((p) => required.indexOf(p) !== -1 || grants.permissions.indexOf(p) !== -1) &&
+      want.origins.every((o) => hosts.indexOf(o) !== -1 || grants.origins.indexOf(o) !== -1);
+  };
+
+  const settle = (value, callback) => {
+    if (typeof callback === 'function') {
+      setTimeout(() => { try { callback(value); } catch (e) {} }, 0);
+    }
+    return Promise.resolve(value);
+  };
+
+  const nativeContains = typeof permissions.contains === 'function' ? permissions.contains.bind(permissions) : null;
+  const nativeRemove = typeof permissions.remove === 'function' ? permissions.remove.bind(permissions) : null;
+  const nativeGetAll = typeof permissions.getAll === 'function' ? permissions.getAll.bind(permissions) : null;
+
+  permissions.contains = (details, callback) => {
+    let nativeResult = Promise.resolve(false);
+    try { if (nativeContains) nativeResult = Promise.resolve(nativeContains(details)); } catch (e) {}
+    return nativeResult.catch(() => false)
+      .then((ok) => (ok ? true : readGrants().then((grants) => covered(grants, details))))
+      .then((ok) => settle(ok, callback));
+  };
+
+  permissions.request = (details, callback) => {
+    const want = wanted(details);
+    const allowed = want.permissions.every((p) => required.indexOf(p) !== -1 || optional.indexOf(p) !== -1) &&
+      want.origins.every((o) => hosts.indexOf(o) !== -1 || optionalHosts.indexOf(o) !== -1 || o === '<all_urls>');
+    if (!allowed) return settle(false, callback);
+    return readGrants().then((grants) => {
+      const next = { permissions: grants.permissions.slice(), origins: grants.origins.slice() };
+      want.permissions.forEach((p) => { if (next.permissions.indexOf(p) === -1) next.permissions.push(p); });
+      want.origins.forEach((o) => { if (next.origins.indexOf(o) === -1) next.origins.push(o); });
+      writeGrants(next);
+      return true;
+    }).then((ok) => settle(ok, callback));
+  };
+
+  permissions.remove = (details, callback) => {
+    const want = wanted(details);
+    let nativeDone = Promise.resolve(true);
+    try { if (nativeRemove) nativeDone = Promise.resolve(nativeRemove(details)).catch(() => true); } catch (e) {}
+    return readGrants().then((grants) => {
+      writeGrants({
+        permissions: grants.permissions.filter((p) => want.permissions.indexOf(p) === -1),
+        origins: grants.origins.filter((o) => want.origins.indexOf(o) === -1)
+      });
+      return nativeDone.then(() => true);
+    }).then((ok) => settle(ok, callback));
+  };
+
+  permissions.getAll = (callback) => {
+    let nativeResult = Promise.resolve(null);
+    try { if (nativeGetAll) nativeResult = Promise.resolve(nativeGetAll()).catch(() => null); } catch (e) {}
+    return Promise.all([nativeResult, readGrants()]).then(([nativeGrants, grants]) => {
+      const nativePerms = nativeGrants && Array.isArray(nativeGrants.permissions) ? nativeGrants.permissions : [];
+      const nativeOrigins = nativeGrants && Array.isArray(nativeGrants.origins) ? nativeGrants.origins : [];
+      return settle({
+        permissions: Array.from(new Set(required.concat(nativePerms, grants.permissions))),
+        origins: Array.from(new Set(hosts.concat(nativeOrigins, grants.origins)))
+      }, callback);
+    });
+  };
+
+  return true;
+}
+
 try {
   if (contextBridge.executeInMainWorld) {
     contextBridge.executeInMainWorld({ func: installChromeShim });
+    contextBridge.executeInMainWorld({ func: installNapturePermissionsShim });
   } else {
     webFrame.executeJavaScript('(' + installChromeShim.toString() + ')();');
+    webFrame.executeJavaScript('(' + installNapturePermissionsShim.toString() + ')();');
   }
 } catch (e) {
   console.error('Failed to install extension popup chrome shim:', e && e.message);
 }
+
+// Electron swaps window.chrome while an extension starts; re-apply the
+// permission shim so the patched methods stay on the live object.
+function refreshNapturePermissionsShim() {
+  try {
+    if (contextBridge.executeInMainWorld) {
+      contextBridge.executeInMainWorld({ func: installNapturePermissionsShim });
+    } else {
+      webFrame.executeJavaScript('(' + installNapturePermissionsShim.toString() + ')();').catch(() => {});
+    }
+  } catch (e) {}
+}
+setTimeout(refreshNapturePermissionsShim, 400);
+setInterval(refreshNapturePermissionsShim, 2000);
 
 // Extension popups follow the browser's Default zoom setting. Chromium restores
 // the extension origin's previous page zoom on every navigation, which overrides

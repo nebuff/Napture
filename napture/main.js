@@ -6425,6 +6425,150 @@ function openExtensionPopup(event, payload) {
 const extensionTabs = new Map();
 let nextExtensionTabId = 100000;
 
+// Electron's own tabs API has no knowledge of the WebContentsViews Napture uses
+// for tabs, so extension pages get a Chrome-shaped view of the browser's real
+// tabs (plus the synthetic tabs extensions created themselves).
+function getTabViewUrl(view) {
+  try {
+    return view && view.webContents && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function getTabViewTitle(view) {
+  try {
+    return view && view.webContents && !view.webContents.isDestroyed() ? view.webContents.getTitle() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function getWindowTabsSnapshot(win) {
+  const tabs = [];
+  if (!win || win.isDestroyed()) return tabs;
+  const state = getWindowState(win);
+  if (!state) return tabs;
+  let index = 0;
+  for (const tabId of state.tabs) {
+    const view = tabViews.get(tabId);
+    let url = getTabViewUrl(view);
+    let title = getTabViewTitle(view);
+    let status = 'complete';
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      try { if (view.webContents.isLoading()) status = 'loading'; } catch (e) {}
+    } else if (state.sleptTabs && state.sleptTabs.has(tabId)) {
+      const info = state.sleepingTabInfo && state.sleepingTabInfo.get(tabId);
+      if (info) {
+        url = info.url || url;
+        title = info.title || title;
+      }
+      status = 'unloaded';
+    }
+    const active = state.activeTabId === tabId;
+    tabs.push({
+      id: tabId,
+      windowId: win.id,
+      index: index++,
+      active,
+      highlighted: active,
+      selected: active,
+      pinned: !!(state.pinnedTabs && state.pinnedTabs.has(tabId)),
+      incognito: false,
+      url,
+      title,
+      status,
+      audible: false,
+      mutedInfo: { muted: false },
+      discarded: status === 'unloaded',
+      autoDiscardable: true,
+      groupId: -1
+    });
+  }
+  return tabs;
+}
+
+function collectExtensionTabs() {
+  const tabs = [];
+  for (const win of browserWindows) {
+    if (!win || win.isDestroyed()) continue;
+    for (const tab of getWindowTabsSnapshot(win)) tabs.push(tab);
+  }
+  for (const tab of extensionTabs.values()) tabs.push({ ...tab });
+  return tabs;
+}
+
+// Chrome match patterns (e.g. *://*.example.com/*) used by tabs.query({url}).
+function tabUrlMatchesPattern(url, pattern) {
+  if (!url || !pattern) return false;
+  if (pattern === '<all_urls>') return true;
+  const match = String(pattern).match(/^(\*|https?|file|ftp):\/\/([^/]*)(\/.*)?$/i);
+  if (!match) return String(url).startsWith(String(pattern).replace(/\*/g, ''));
+  let parsed;
+  try { parsed = new URL(url); } catch (e) { return false; }
+  const scheme = match[1].toLowerCase();
+  if (scheme === '*') {
+    // Chrome's * scheme only covers web schemes, not chrome-extension://.
+    if (!/^(https?|wss?):$/.test(parsed.protocol)) return false;
+  } else if (parsed.protocol.replace(':', '').toLowerCase() !== scheme) {
+    return false;
+  }
+  const host = match[2].toLowerCase();
+  const urlHost = parsed.hostname.toLowerCase();
+  if (host !== '*') {
+    if (host.startsWith('*.')) {
+      const base = host.slice(2);
+      if (urlHost !== base && !urlHost.endsWith('.' + base)) return false;
+    } else if (urlHost !== host) {
+      return false;
+    }
+  }
+  const path = match[3] || '/*';
+  const pathSource = path.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  try {
+    return new RegExp('^' + pathSource + '$').test(parsed.pathname + parsed.search);
+  } catch (e) {
+    return false;
+  }
+}
+
+function tabMatchesQuery(tab, query, context) {
+  if (!query) return true;
+  if (typeof query.active === 'boolean' && tab.active !== query.active) return false;
+  if (typeof query.highlighted === 'boolean' && tab.highlighted !== query.highlighted) return false;
+  if (typeof query.pinned === 'boolean' && tab.pinned !== query.pinned) return false;
+  if (typeof query.discarded === 'boolean' && tab.discarded !== query.discarded) return false;
+  if (typeof query.index === 'number' && tab.index !== query.index) return false;
+  if (typeof query.windowId === 'number' && tab.windowId !== query.windowId) return false;
+  if (typeof query.status === 'string' && tab.status !== query.status) return false;
+  if (query.currentWindow === true && tab.windowId !== context.currentWindowId) return false;
+  if (query.lastFocusedWindow === true && tab.windowId !== context.lastFocusedWindowId) return false;
+  if (typeof query.title === 'string') {
+    const titleSource = query.title.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    try {
+      if (!new RegExp('^' + titleSource + '$').test(tab.title || '')) return false;
+    } catch (e) {
+      if (!(tab.title || '').includes(query.title)) return false;
+    }
+  }
+  if (query.url) {
+    const patterns = Array.isArray(query.url) ? query.url : [query.url];
+    if (!patterns.some((p) => tabUrlMatchesPattern(tab.url, p))) return false;
+  }
+  if (typeof query.audible === 'boolean' && tab.audible !== query.audible) return false;
+  if (typeof query.muted === 'boolean' && (tab.mutedInfo ? tab.mutedInfo.muted : false) !== query.muted) return false;
+  return true;
+}
+
+function findRealTabLocation(tabId) {
+  for (const win of browserWindows) {
+    if (!win || win.isDestroyed()) continue;
+    const state = getWindowState(win);
+    if (state && state.tabs.has(tabId)) return { win, state, view: tabViews.get(tabId) || null };
+  }
+  return null;
+}
+
 // Extensions act while their popup has focus, so the focused window is the popup
 // itself (which ignores open-url-in-new-tab). Target the popup's parent app
 // window, or the browser window that owns the extension page that asked (a
@@ -6450,12 +6594,20 @@ function openExtensionTab(props, senderWebContents) {
   const tab = {
     id,
     windowId: win && !win.isDestroyed() ? win.id : -1,
+    index: 0,
     active: true,
     highlighted: true,
+    selected: true,
     pinned: false,
     incognito: false,
     url,
-    title: ''
+    title: '',
+    status: 'complete',
+    audible: false,
+    mutedInfo: { muted: false },
+    discarded: false,
+    autoDiscardable: true,
+    groupId: -1
   };
   extensionTabs.set(id, tab);
 
@@ -6472,31 +6624,74 @@ function openExtensionTab(props, senderWebContents) {
 ipcMain.handle('extensions:tabs-create', (event, props) => openExtensionTab(props, event.sender));
 
 ipcMain.handle('extensions:tabs-update', (event, { id, props }) => {
-  const tab = extensionTabs.get(id);
-  if (!tab) return null;
-  const nextUrl = props && typeof props.url === 'string' ? props.url : '';
-  if (nextUrl && nextUrl !== tab.url) {
-    tab.url = nextUrl;
-    const win = getExtensionTargetWindow(event.sender);
-    if (win && !win.isDestroyed()) {
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
-      win.webContents.send('open-url-in-new-tab', { url: nextUrl });
+  const request = props || {};
+  const synthetic = extensionTabs.get(id);
+  if (synthetic) {
+    const nextUrl = typeof request.url === 'string' ? request.url : '';
+    if (nextUrl && nextUrl !== synthetic.url) {
+      synthetic.url = nextUrl;
+      const win = getExtensionTargetWindow(event.sender);
+      if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+        win.webContents.send('open-url-in-new-tab', { url: nextUrl });
+      }
+    }
+    return synthetic;
+  }
+
+  const location = findRealTabLocation(id);
+  if (!location) return null;
+  if (typeof request.url === 'string' && request.url && location.view) {
+    try { location.view.webContents.loadURL(request.url); } catch (e) {}
+  }
+  if (request.active === true) {
+    try {
+      if (location.win.isMinimized()) location.win.restore();
+      location.win.show();
+      location.win.focus();
+      location.win.webContents.send('activate-tab', { tabId: id });
+    } catch (e) {}
+  }
+  return collectExtensionTabs().find((tab) => tab.id === id) || null;
+});
+
+ipcMain.handle('extensions:tabs-get', (event, id) => {
+  return collectExtensionTabs().find((tab) => tab.id === id) || null;
+});
+
+// Chrome returns undefined from tabs.getCurrent() outside a tab (popup) and the
+// calling tab itself when the extension page runs in a normal tab.
+ipcMain.handle('extensions:tabs-get-current', (event) => {
+  const win = getWindowFromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return null;
+  const state = getWindowState(win);
+  if (!state) return null;
+  for (const tabId of state.tabs) {
+    const view = tabViews.get(tabId);
+    if (view && view.webContents === event.sender) {
+      return getWindowTabsSnapshot(win).find((tab) => tab.id === tabId) || null;
     }
   }
-  return tab;
+  return null;
+});
+
+ipcMain.handle('extensions:tabs-reload', (event, id) => {
+  const location = findRealTabLocation(id);
+  if (!location || !location.view || !location.view.webContents || location.view.webContents.isDestroyed()) return false;
+  try { location.view.webContents.reload(); } catch (e) { return false; }
+  return true;
 });
 
 ipcMain.handle('extensions:tabs-query', (event, query) => {
-  const pattern = query && typeof query.url === 'string' ? query.url : null;
-  const normalized = pattern ? pattern.replace(/\*/g, '') : null;
-  const list = [];
-  for (const tab of extensionTabs.values()) {
-    if (normalized && (!tab.url || !tab.url.startsWith(normalized))) continue;
-    list.push(tab);
-  }
-  return list;
+  const senderWin = getWindowFromWebContents(event.sender);
+  const focusedWin = BrowserWindow.getFocusedWindow();
+  const context = {
+    currentWindowId: senderWin && !senderWin.isDestroyed() ? senderWin.id : -1,
+    lastFocusedWindowId: focusedWin && !focusedWin.isDestroyed() ? focusedWin.id : -1
+  };
+  return collectExtensionTabs().filter((tab) => tabMatchesQuery(tab, query || {}, context));
 });
 
 ipcMain.handle('extensions:window-update', (event, { id, props }) => {

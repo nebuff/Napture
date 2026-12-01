@@ -6116,6 +6116,16 @@ if (window.naptureAPI && window.naptureAPI.onClosePopups) {
   });
 }
 
+// chrome.tabs.update({ active: true }) from an extension asks the browser to
+// switch tabs; the renderer owns the tab strip, so the main process forwards it.
+if (window.naptureAPI && window.naptureAPI.onActivateTab) {
+  window.naptureAPI.onActivateTab((payload) => {
+    const tabId = payload && payload.tabId;
+    if (!tabId || typeof switchTab !== 'function') return;
+    if (Array.isArray(tabs) && tabs.some((tab) => tab.id === tabId)) switchTab(tabId);
+  });
+}
+
 // ==========================================================================
 // ==========================================================================
 // Highly Customizable Toolbar Engine: Visual Customizer Sync, Clean Spacers, & Invariants
