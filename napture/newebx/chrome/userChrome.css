@@ -3777,19 +3777,48 @@ body.sidebar-collapsed .brand-badge .brand-text-group {
   margin-left: -8px;
 }
 
-body.sidebar-collapsed .bookmarks-section,
+/* Section dividers stay in the rail so pinned shortcuts, bookmarks and
+   regular tabs read as separate groups, just like the expanded sidebar. */
+body.sidebar-collapsed .pinned-divider,
 body.sidebar-collapsed .bookmarks-divider {
-  display: none !important;
+  display: block;
+  height: 1px;
+  margin: 4px;
+  flex-shrink: 0;
+}
+
+/* Bookmarked tabs stay reachable in the rail: the favicon replaces the label,
+   matching the tab list directly below. */
+body.sidebar-collapsed .bookmarks-section {
+  flex-shrink: 0;
 }
 
 body.sidebar-collapsed .shortcuts-grid {
   grid-template-columns: 1fr;
+  gap: 4px;
+  min-height: 0;
   padding: 4px 0;
 }
 
-body.sidebar-collapsed #tabs-container {
+body.sidebar-collapsed .pinned-shortcuts {
+  margin-bottom: 0;
+}
+
+body.sidebar-collapsed #tabs-container,
+body.sidebar-collapsed #bookmarks-container {
   padding: 4px 0;
-  padding-bottom: 12px;
+}
+
+/* Every rail entry is the same 32px square. The list borders plus the auto
+   margins center it over the 4px-inset section dividers. */
+body.sidebar-collapsed .shortcut-btn,
+body.sidebar-collapsed .tab,
+body.sidebar-collapsed .bookmark-item {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 body.sidebar-collapsed .tab {
@@ -3798,15 +3827,49 @@ body.sidebar-collapsed .tab {
   gap: 0;
 }
 
-body.sidebar-collapsed .tab-title,
-body.sidebar-collapsed .tab-close {
+/* Nested bookmarks keep their order but lose the expanded indent. */
+body.sidebar-collapsed .bookmark-item {
+  padding-left: 0 !important;
+}
+
+body.sidebar-collapsed .tab-title {
+  display: none !important;
+}
+
+/* Regular tabs get a compact close button pinned to the top-right corner.
+   Bookmarked and pinned entries never render a close button. */
+body.sidebar-collapsed #tabs-container .tab .tab-close {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  background-color: var(--bg-active);
+  opacity: 0;
+  z-index: 2;
+}
+
+body.sidebar-collapsed #tabs-container .tab:hover .tab-close {
+  opacity: 1;
+}
+
+body.sidebar-collapsed .bookmark-item .tab-close,
+body.sidebar-collapsed .shortcut-btn .tab-close {
   display: none !important;
 }
 
 body.sidebar-collapsed .tabs-empty {
   justify-content: center;
-  margin: 4px 0;
-  padding: 6px 0;
+  width: 32px;
+  height: 32px;
+  margin: 4px auto;
+  padding: 0;
 }
 
 body.sidebar-collapsed .tabs-empty span {
@@ -3830,7 +3893,7 @@ body.sidebar-collapsed .sidebar-bottom {
   width: 100%;
   min-height: 0;
   margin: 0;
-  padding: 8px 0 0;
+  padding: 4px 0 0;
   box-sizing: border-box;
 }
 
@@ -3855,8 +3918,13 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
   min-width: 0 !important;
 }
 
+/* Keep the divider above the rail's bottom action buttons, inset to match
+   the section dividers in the tab list. */
 body.sidebar-collapsed .sidebar-bottom-container::before {
-  display: none;
+  display: block;
+  top: 0;
+  left: 4px;
+  right: 4px;
 }
 
 /* ---- Multi-account container tabs (Napture design system) ---- */

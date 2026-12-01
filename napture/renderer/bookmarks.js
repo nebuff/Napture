@@ -792,6 +792,8 @@ function renderCustomBookmarks() {
         
         btn.setAttribute('role', 'button');
         btn.setAttribute('aria-label', item.title || 'Bookmark');
+        // Native tooltip keeps bookmarked tabs identifiable in the collapsed rail.
+        btn.title = item.title || item.url || 'Bookmark';
         
         btn.addEventListener('click', (e) => {
           if (e && e.stopPropagation) e.stopPropagation();

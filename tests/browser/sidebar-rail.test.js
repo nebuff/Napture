@@ -21,6 +21,7 @@ let htmlContent;
 let saveSetting;
 let showTabContextMenu;
 let contextMenuAction;
+let tabsContainer;
 let renderer;
 
 function pressResizerKey(key) {
@@ -74,6 +75,7 @@ beforeAll(async () => {
   brandBtn = document.getElementById('brand-menu-btn');
   mainMenu = document.getElementById('napture-main-menu');
   sidebar = document.getElementById('sidebar');
+  tabsContainer = document.getElementById('tabs-container');
   cssContent = fs.readFileSync(CSS_PATH, 'utf8');
   htmlContent = fs.readFileSync(INDEX_PATH, 'utf8');
 });
@@ -371,6 +373,80 @@ describe('Sidebar context menu', () => {
     sendTabContextMenuAction('napture-menu-history');
 
     expect(navigate).toHaveBeenCalledWith('napture://history');
+  });
+});
+
+describe('Collapsed rail tab affordances', () => {
+  it('shows the tab name as a tooltip only while the rail is collapsed', () => {
+    setRendererSetting('sidebarCollapsed', false);
+    const id = renderer.createTab('https://tooltip.example', true);
+    const tabEl = tabsContainer.querySelector(`.tab[data-tab-id="${id}"]`);
+    expect(tabEl).not.toBeNull();
+    expect(tabEl.title).toBe('');
+
+    setRendererSetting('sidebarCollapsed', true);
+
+    expect(tabEl.title).toBe('tooltip.example');
+
+    setRendererSetting('sidebarCollapsed', false);
+
+    expect(tabEl.title).toBe('');
+  });
+
+  it('keeps bookmarked tabs visible while the rail is collapsed', () => {
+    expect(cssContent).not.toMatch(/body\.sidebar-collapsed \.bookmarks-section[^{]*\{[^}]*display:\s*none/s);
+    expect(cssContent).toContain('body.sidebar-collapsed .bookmarks-section');
+    expect(cssContent).toContain('body.sidebar-collapsed #bookmarks-container');
+  });
+
+  it('gives every rail entry the same square size', () => {
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.shortcut-btn,\s*body\.sidebar-collapsed \.tab,\s*body\.sidebar-collapsed \.bookmark-item\s*\{[^}]*width:\s*32px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.shortcut-btn,\s*body\.sidebar-collapsed \.tab,\s*body\.sidebar-collapsed \.bookmark-item\s*\{[^}]*height:\s*32px/s);
+  });
+
+  it('gives the rail bookmark list equal top and bottom padding', () => {
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container,\s*body\.sidebar-collapsed #bookmarks-container\s*\{\s*padding:\s*4px 0;/s);
+  });
+
+  it('shows a divider above the rail bottom action buttons', () => {
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom-container::before\s*\{[^}]*display:\s*block/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom-container::before\s*\{[^}]*top:\s*0/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom-container::before\s*\{[^}]*left:\s*4px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom\s*\{[^}]*padding:\s*4px 0 0/s);
+  });
+
+  it('keeps dividers between pinned, bookmarks, and regular tabs in the rail', () => {
+    expect(cssContent).not.toMatch(/body\.sidebar-collapsed \.bookmarks-divider[^{]*\{[^}]*display:\s*none/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.pinned-divider,\s*body\.sidebar-collapsed \.bookmarks-divider\s*\{[^}]*height:\s*1px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.pinned-divider,\s*body\.sidebar-collapsed \.bookmarks-divider\s*\{[^}]*margin:/s);
+  });
+
+  it('places a divider after the pinned section and after the bookmarks section', () => {
+    const pinned = htmlContent.indexOf('id="pinned-shortcuts"');
+    const pinnedDivider = htmlContent.indexOf('class="pinned-divider"');
+    const bookmarks = htmlContent.indexOf('class="bookmarks-section');
+    const bookmarksDivider = htmlContent.indexOf('class="bookmarks-divider"');
+    const tabs = htmlContent.indexOf('class="tabs-section"');
+
+    expect(pinned).toBeGreaterThan(-1);
+    expect(pinnedDivider).toBeGreaterThan(pinned);
+    expect(bookmarks).toBeGreaterThan(pinnedDivider);
+    expect(bookmarksDivider).toBeGreaterThan(bookmarks);
+    expect(tabs).toBeGreaterThan(bookmarksDivider);
+  });
+
+  it('pins the close button to the tab top-right corner on hover', () => {
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*position:\s*absolute/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*top:\s*1px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*right:\s*1px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab:hover \.tab-close\s*\{[^}]*opacity:\s*1/s);
+  });
+
+  it('never shows the close button on bookmarked or pinned entries', () => {
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.bookmark-item \.tab-close[^{]*\{[^}]*display:\s*none/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.shortcut-btn \.tab-close[^{]*\{[^}]*display:\s*none/s);
+    expect(tabsContainer.querySelectorAll('.bookmark-item .tab-close')).toHaveLength(0);
+    expect(tabsContainer.querySelectorAll('.shortcut-btn .tab-close')).toHaveLength(0);
   });
 });
 
