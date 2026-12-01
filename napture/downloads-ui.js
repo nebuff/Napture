@@ -1067,6 +1067,9 @@ function buildDownloadsPage() {
       let subtext = '';
       if (isDownloading) {
         subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + 'Downloading' + (item.progress !== undefined ? ' (' + Math.round(item.progress) + '%)' : '') + (domain ? ' • ' + domain : '');
+      } else if (item.failed) {
+        // A tool failure is not a user cancel; say so.
+        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + 'Failed' + (domain ? ' • ' + domain : '');
       } else if (item.cancelled) {
         subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + 'Cancelled' + (domain ? ' • ' + domain : '');
       } else {

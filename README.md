@@ -26,6 +26,7 @@
 - **Built-in Privacy & Content Blocking** – Automatic blocking of third-party tracking scripts, ads, and telemetry requests.
 - **Tab & Session Management** – Multi-tab workspace with session restore, tab previews, and memory-saving hibernation.
 - **Cross-Platform Compatibility** – Native packaging support for Linux (AppImage, Deb, Rpm, Flatpak, Snap), Windows (Installer & Portable), and macOS (Apple Silicon & Intel).
+- **Built-in Media Downloads** – Download YouTube audio (MP3) and video (MP4) in several qualities from the link bar's three-dot menu (Download Media › Audio › MP3 or Video › MP4). The downloader is powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg, both bundled at build time by `npm run fetch:media-tools` into `napture/bin` (shipped as `resources/bin`), so no system install is needed.
 
 ---
 

@@ -17,10 +17,11 @@ const {
   rankTabsForDiscard
 } = require('./memory-manager');
 const tabSleeper = require('./tab-sleeper');
-const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth } = require('./styles/design-tokens');
+const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
 const customBackgroundRules = require('./custom-background-rules');
 const faviconContrast = require('./favicon-contrast');
+const mediaDownloader = require('./media-download-options');
 const { getWidevineStatus, registerWidevineCdm, startWidevineComponents } = require('./widevine');
 // The global design system, inlined into standalone overlay documents that are
 // loaded from a data URL or a temp path where relative stylesheets cannot resolve.
@@ -69,6 +70,9 @@ containerStore.setSessionModule(session);
 
 let downloadHistory = [];
 const activeDownloadItems = new Map();
+// Media downloads run through yt-dlp, not Chromium's DownloadItem, so they need
+// their own process map for progress, cancellation and shutdown cleanup.
+const activeMediaDownloads = new Map();
 const downloadHistoryPath = () => path.join(app.getPath('userData'), 'downloads.json');
 
 const browserWindows = new Set();
@@ -299,7 +303,9 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
       recent.forEach((item) => {
         const safeName = escapeHtml(item.name || 'Download');
         let metaText = 'Done';
-        if (!item.completed && !item.cancelled) {
+        if (item.failed) {
+          metaText = 'Failed';
+        } else if (!item.completed && !item.cancelled) {
           metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : 'Downloading');
         } else if (item.cancelled) {
           metaText = 'Cancelled';
@@ -620,35 +626,79 @@ function ensureContextMenuOverlay(win, state) {
   </div>
   <script>
     const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
+    const MENU_STEP = ${MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width};
+    let menuDepthLevels = 0;
 
     function triggerAction(index) {
       if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
         window.naptureAPI.contextMenuAction(index);
       }
     }
-    function submenuElement() {
-      return document.getElementById('submenuContainer');
+    // Every nesting level gets its own panel, so Download Media › Audio › MP3 ›
+    // 192 kbps works. Panels are created on demand and positioned from the
+    // depth the main process reserved room for.
+    function rootMenu() {
+      return document.getElementById('menuContainer');
     }
-    function closeSubmenu() {
-      const submenu = submenuElement();
-      if (!submenu) return;
-      submenu.classList.add('is-hidden');
-      submenu.innerHTML = '';
+    function panelForLevel(level) {
+      if (level <= 0) return rootMenu();
+      return document.getElementById(level === 1 ? 'submenuContainer' : 'submenuContainer' + level);
+    }
+    function panelFor(level) {
+      const existing = panelForLevel(level);
+      if (existing) return existing;
+      const host = document.getElementById('menuRoot');
+      if (!host) return null;
+      const panel = document.createElement('div');
+      panel.className = 'nb-menu nb-menu--submenu is-hidden';
+      panel.id = 'submenuContainer' + level;
+      panel.setAttribute('role', 'menu');
+      host.appendChild(panel);
+      return panel;
+    }
+    function placePanel(panel, level) {
+      if (!panel) return;
+      panel.dataset.level = String(level);
+      const side = document.body.getAttribute('data-submenu-side') === 'left' ? 'left' : 'right';
+      const left = side === 'left' ? (menuDepthLevels - level) * MENU_STEP : level * MENU_STEP;
+      panel.style.left = left + 'px';
+    }
+    function levelOf(item) {
+      const panel = item ? item.closest('.nb-menu') : null;
+      return panel && panel.dataset.level ? Number(panel.dataset.level) : 0;
+    }
+    function clearExpanded() {
       document.querySelectorAll('.nb-menu__item[aria-expanded="true"]').forEach(function(el) {
         el.setAttribute('aria-expanded', 'false');
       });
+    }
+    function closeFrom(level) {
+      for (let l = Math.max(1, level); l <= menuDepthLevels; l++) {
+        const panel = panelForLevel(l);
+        if (!panel) continue;
+        panel.classList.add('is-hidden');
+        panel.innerHTML = '';
+      }
+      clearExpanded();
+    }
+    function closeSubmenu() {
+      closeFrom(1);
     }
     function openSubmenu(index, item) {
       const data = (window.__submenus || [])[index];
-      const submenu = submenuElement();
-      if (!data || !submenu) return;
-      submenu.innerHTML = data.html;
-      submenu.classList.remove('is-hidden');
-      const maxTop = Math.max(0, window.innerHeight - submenu.offsetHeight);
-      submenu.style.top = Math.max(0, Math.min(item.offsetTop, maxTop)) + 'px';
-      document.querySelectorAll('.nb-menu__item[aria-expanded="true"]').forEach(function(el) {
-        el.setAttribute('aria-expanded', 'false');
-      });
+      const level = levelOf(item);
+      const panel = panelFor(level + 1);
+      if (!data || !panel) return;
+      if (item.getAttribute('aria-expanded') === 'true') return;
+      closeFrom(level + 2);
+      panel.innerHTML = data.html;
+      placePanel(panel, level + 1);
+      panel.classList.remove('is-hidden');
+      // Line the panel up with the row that opened it, inside this overlay.
+      const parentTop = level > 0 ? panelForLevel(level).offsetTop : 0;
+      const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight);
+      panel.style.top = Math.max(0, Math.min(parentTop + item.offsetTop, maxTop)) + 'px';
+      clearExpanded();
       item.setAttribute('aria-expanded', 'true');
     }
     window.hideContent = function() {
@@ -659,7 +709,7 @@ function ensureContextMenuOverlay(win, state) {
     window.__submenus = [];
     window.pendingUpdate = null;
     // The design system owns the skin; the palette carries the page tone.
-    window.updateContent = function(html, isLight, palette, submenus, submenuSide) {
+    window.updateContent = function(html, isLight, palette, submenus, submenuSide, depth) {
       window.pendingUpdate = null;
       const container = document.getElementById('menuContainer');
       if (!container) return;
@@ -676,35 +726,45 @@ function ensureContextMenuOverlay(win, state) {
       }
 
       window.__submenus = Array.isArray(submenus) ? submenus : [];
+      menuDepthLevels = Number(depth) > 0 ? Number(depth) : (window.__submenus.length ? 1 : 0);
+      // Panels left over from a deeper previous menu must not resurface.
+      for (let l = menuDepthLevels + 1; l <= 8; l++) {
+        const stale = panelForLevel(l);
+        if (!stale) continue;
+        stale.classList.add('is-hidden');
+        stale.innerHTML = '';
+      }
       closeSubmenu();
       container.innerHTML = html;
       container.classList.remove('is-hidden');
+      placePanel(container, 0);
     };
     if (window.pendingUpdate) {
       window.updateContent.apply(null, window.pendingUpdate);
     }
 
-    const menuContainer = document.getElementById('menuContainer');
-    if (menuContainer) {
-      menuContainer.addEventListener('pointerover', function(event) {
+    // One listener covers the parent menu and every nested panel.
+    const menuRoot = document.getElementById('menuRoot');
+    if (menuRoot) {
+      menuRoot.addEventListener('pointerover', function(event) {
         const item = event.target.closest('.nb-menu__item');
         if (!item) return;
         if (item.classList.contains('is-disabled')) {
-          closeSubmenu();
+          closeFrom(levelOf(item) + 1);
           return;
         }
         if (item.dataset.submenu !== undefined) {
           openSubmenu(Number(item.dataset.submenu), item);
         } else {
-          closeSubmenu();
+          closeFrom(levelOf(item) + 1);
         }
       });
-      menuContainer.addEventListener('click', function(event) {
+      menuRoot.addEventListener('click', function(event) {
         const item = event.target.closest('.nb-menu__item.has-submenu');
         if (!item) return;
         event.preventDefault();
         if (item.getAttribute('aria-expanded') === 'true') {
-          closeSubmenu();
+          closeFrom(levelOf(item) + 1);
         } else {
           openSubmenu(Number(item.dataset.submenu), item);
         }
@@ -713,8 +773,15 @@ function ensureContextMenuOverlay(win, state) {
 
     document.addEventListener('keydown', function(e) {
       if (e.key !== 'Escape') return;
-      const submenu = submenuElement();
-      if (submenu && !submenu.classList.contains('is-hidden')) closeSubmenu();
+      let deepest = 0;
+      for (let l = menuDepthLevels; l >= 1; l--) {
+        const panel = panelForLevel(l);
+        if (panel && !panel.classList.contains('is-hidden')) {
+          deepest = l;
+          break;
+        }
+      }
+      if (deepest > 0) closeFrom(deepest);
       else triggerAction(-1);
     });
     document.addEventListener('pointerdown', function(e) {
@@ -800,9 +867,13 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
           : '';
 
         if (children.length > 0) {
+          // Reserve this panel's slot before rendering its rows: deeper panels
+          // claim their own slots first, so capturing the index afterwards would
+          // point every level at the same (deepest) panel.
           const submenuIndex = submenus.length;
+          submenus.push({ html: '', height: 0 });
           const submenu = renderItems(children);
-          submenus.push({ html: submenu.html, height: submenu.height });
+          submenus[submenuIndex] = { html: submenu.html, height: submenu.height };
           html += `
             <button type="button" class="nb-menu__item has-submenu${isDisabled ? ' is-disabled' : ''}" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-submenu="${submenuIndex}"${isDisabled ? ' aria-disabled="true"' : ''}>
               ${iconHtml}
@@ -837,8 +908,10 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
     };
 
     const parentMenu = renderItems(template);
-    const hasSubmenus = submenus.length > 0;
-    const menuWidth = menuOuterWidth(hasSubmenus);
+    const menuDepthCount = menuDepth(template);
+    const hasSubmenus = menuDepthCount > 0;
+    const menuStep = MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width;
+    const menuWidth = menuDepthCount > 1 ? menuChainWidth(menuDepthCount) : menuOuterWidth(hasSubmenus);
     const menuHeight = Math.max(
       parentMenu.height,
       ...submenus.map((submenu) => submenu.height)
@@ -859,7 +932,7 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
     // the right edge, reserve its width on the left instead.
     finalX = Math.max(8, Math.min(finalX, winContentBounds.width - parentWidth - 8));
     if (hasSubmenus && finalX + menuWidth > winContentBounds.width - 8) {
-      const leftViewX = finalX - (parentWidth + MENU_GEOMETRY.submenuGap);
+      const leftViewX = finalX - menuDepthCount * menuStep;
       if (leftViewX >= 8) {
         submenuSide = 'left';
         finalX = leftViewX;
@@ -895,7 +968,8 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
       isLight,
       paletteTokens,
       submenus.map((submenu) => ({ html: submenu.html })),
-      submenuSide
+      submenuSide,
+      menuDepthCount
     ];
 
     const updateScript = `(function() {
@@ -8704,6 +8778,24 @@ ipcMain.handle('resume-download', (event, id) => {
 });
 
 ipcMain.handle('cancel-download', (event, id) => {
+  // yt-dlp media downloads are processes, not DownloadItems.
+  const mediaTask = activeMediaDownloads.get(id);
+  if (mediaTask) {
+    mediaTask.cancelled = true;
+    try { mediaTask.child.kill(); } catch (e) {}
+    const mediaRecord = mediaTask.record;
+    if (mediaRecord) {
+      mediaRecord.cancelled = true;
+      mediaRecord.failed = false;
+      mediaRecord.completed = false;
+      mediaRecord.paused = false;
+      mediaRecord.timeStr = 'Cancelled';
+    }
+    saveDownloadHistory();
+    broadcastDownloadUpdated();
+    return true;
+  }
+
   const item = activeDownloadItems.get(id);
   if (item) {
     try { item.cancel(); } catch (e) {}
@@ -8729,6 +8821,12 @@ ipcMain.handle('clear-downloads-history', () => {
 });
 
 ipcMain.handle('delete-download-item', (event, id) => {
+  const mediaTask = activeMediaDownloads.get(id);
+  if (mediaTask) {
+    mediaTask.cancelled = true;
+    try { mediaTask.child.kill(); } catch (e) {}
+    activeMediaDownloads.delete(id);
+  }
   downloadHistory = downloadHistory.filter(i => i.id !== id);
   saveDownloadHistory();
   broadcastDownloadUpdated();
@@ -8740,6 +8838,277 @@ ipcMain.handle('open-downloads-folder', () => {
   const targetDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
   shell.openPath(targetDir);
   return true;
+});
+
+// --- Built-in media downloader (yt-dlp backend, issue #36) ---
+
+// Media tools ship inside the app (napture/bin, copied to resources/bin), so a
+// packaged Napture downloads without extra setup; PATH is the fallback.
+function toolExecutableName(baseName) {
+  return process.platform === 'win32' ? `${baseName}.exe` : baseName;
+}
+
+function findToolOnPath(exe) {
+  const dirs = String(process.env.PATH || process.env.Path || '').split(path.delimiter);
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const candidate = path.join(dir, exe);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch (e) {}
+  }
+  return '';
+}
+
+function findBundledTool(baseName) {
+  const exe = toolExecutableName(baseName);
+  const candidates = [
+    path.join(__dirname, 'bin', exe),
+    path.join(__dirname, 'build', 'bin', exe),
+    process.resourcesPath ? path.join(process.resourcesPath, 'bin', exe) : ''
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (candidate && fs.existsSync(candidate)) return candidate;
+    } catch (e) {}
+  }
+  return '';
+}
+
+// `configured` may be a path or a bare command name (then it is looked up on
+// PATH). Returns { path, found } so callers can fail before spawning.
+function resolveMediaTool(baseName, configured) {
+  const exe = toolExecutableName(baseName);
+  const explicit = String(configured || '').trim();
+  if (explicit) {
+    if (explicit.indexOf('/') === -1 && explicit.indexOf('\\') === -1) {
+      const onPath = findToolOnPath(explicit);
+      return { path: onPath || explicit, found: Boolean(onPath) };
+    }
+    return { path: explicit, found: fs.existsSync(explicit) };
+  }
+  const bundled = findBundledTool(baseName);
+  if (bundled) return { path: bundled, found: true };
+  const onPath = findToolOnPath(exe);
+  if (onPath) return { path: onPath, found: true };
+  return { path: exe, found: false };
+}
+
+function ytDlpBinary() {
+  const fallback = process.env.NAPURE_YTDLP || process.env.YTDLP_PATH || '';
+  return resolveMediaTool('yt-dlp', getSetting('ytdlpPath', fallback));
+}
+
+function ffmpegBinary() {
+  return resolveMediaTool('ffmpeg', getSetting('ffmpegPath', ''));
+}
+
+function broadcastToOpenWindows(channel, payload) {
+  for (const w of browserWindows) {
+    try {
+      if (w && !w.isDestroyed() && w.webContents && !w.webContents.isDestroyed()) {
+        w.webContents.send(channel, payload);
+      }
+    } catch (e) {}
+  }
+}
+
+// Turn yt-dlp's noisy stderr into one short, user-facing line.
+function cleanDownloaderError(text) {
+  const withoutAnsi = String(text || '').replace(/\u001b\[[0-9;]*m/g, '');
+  const lines = withoutAnsi.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const last = lines.length ? lines[lines.length - 1] : '';
+  return last.replace(/^ERROR:\s*/i, '').slice(0, 240);
+}
+
+ipcMain.handle('start-media-download', (event, payload) => {
+  const requested = payload && typeof payload === 'object' ? payload : {};
+  const url = typeof requested.url === 'string' ? requested.url.trim() : '';
+  if (!mediaDownloader.isYouTubeVideoUrl(url)) {
+    return { ok: false, error: 'Download Media is only available on YouTube video pages.' };
+  }
+
+  // Check the tools up front: failing here shows a single toast instead of
+  // leaving a cancelled-looking entry in the downloads list.
+  const ytdlp = ytDlpBinary();
+  if (!ytdlp.found) {
+    return { ok: false, error: 'YouTube downloads need yt-dlp, which Napture could not find. Reinstall Napture or set the NAPURE_YTDLP path.' };
+  }
+  const ffmpeg = ffmpegBinary();
+  if (requested.kind === 'audio' && !ffmpeg.found) {
+    return { ok: false, error: 'Saving MP3 needs FFmpeg. Install FFmpeg or drop an ffmpeg binary into Napture\'s bin folder.' };
+  }
+
+  const configuredDir = getSetting('downloadPath', app.getPath('downloads'));
+  const downloadsDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
+  const outputTemplate = path.join(downloadsDir, '%(title).120B [%(id)s].%(ext)s');
+  const args = mediaDownloader.buildYtDlpArgs({
+    url,
+    kind: requested.kind,
+    quality: requested.quality,
+    outputTemplate,
+    // yt-dlp accepts a directory and looks for ffmpeg/ffprobe inside it.
+    ffmpegPath: ffmpeg.found ? path.dirname(ffmpeg.path) : ''
+  });
+  if (!args) return { ok: false, error: 'That audio or video format is not available.' };
+
+  const id = Date.now().toString() + '_' + Math.random().toString(36).substring(2, 7);
+  const record = {
+    id,
+    name: mediaDownloader.describeDownload(requested.kind, requested.quality),
+    path: '',
+    sizeStr: 'Unknown size',
+    timeStr: 'Starting…',
+    type: 'media',
+    completed: false,
+    paused: false,
+    // yt-dlp cannot pause mid-transfer, so the UI offers cancel only.
+    pausable: false,
+    cancelled: false,
+    failed: false,
+    progress: 0,
+    startX: null,
+    startY: null,
+    url,
+    media: { kind: requested.kind, quality: String(requested.quality), url }
+  };
+  downloadHistory.unshift(record);
+  broadcastDownloadUpdated();
+  broadcastToOpenWindows('download-started', record);
+
+  let child;
+  try {
+    child = spawn(ytdlp.path, args, { windowsHide: true });
+  } catch (e) {
+    record.cancelled = true;
+    record.failed = true;
+    record.timeStr = 'Failed';
+    record.error = 'Could not start yt-dlp.';
+    saveDownloadHistory();
+    broadcastDownloadUpdated();
+    broadcastToOpenWindows('media-download-error', { id, message: 'Could not start yt-dlp.' });
+    return { ok: false, error: 'Could not start yt-dlp. Install yt-dlp and make sure it is on your PATH.' };
+  }
+
+  const task = { child, record, cancelled: false, finished: false, stderr: '', lastBroadcastAt: 0, outputPath: '' };
+  activeMediaDownloads.set(id, task);
+
+  const finalize = (outcome, detail) => {
+    if (task.finished) return;
+    task.finished = true;
+    activeMediaDownloads.delete(id);
+    record.paused = false;
+
+    if (outcome === 'completed') {
+      record.completed = true;
+      record.cancelled = false;
+      record.progress = 100;
+      record.timeStr = 'Just now';
+      const filePath = task.outputPath || record.path;
+      if (filePath) {
+        record.path = filePath;
+        try { record.name = path.basename(filePath); } catch (e) {}
+        try { record.sizeStr = (fs.statSync(filePath).size / (1024 * 1024)).toFixed(1) + ' MB'; } catch (e) {}
+        try {
+          if (app && typeof app.getFileIcon === 'function') {
+            app.getFileIcon(filePath, { size: 'normal' }).then((icon) => {
+              if (icon && !icon.isEmpty()) {
+                record.iconUrl = icon.toDataURL();
+                broadcastDownloadUpdated();
+              }
+            }).catch(() => {});
+          }
+        } catch (e) {}
+      }
+      broadcastToOpenWindows('media-download-finished', { id, name: record.name, path: record.path });
+    } else if (outcome === 'cancelled' || task.cancelled) {
+      record.cancelled = true;
+      record.completed = false;
+      record.timeStr = 'Cancelled';
+    } else {
+      // Failures still sit in the cancelled bucket, but the UI labels them
+      // "Failed" so a broken tool is never reported as a user cancel.
+      record.cancelled = true;
+      record.failed = true;
+      record.completed = false;
+      record.timeStr = 'Failed';
+      const message = detail || 'The download failed.';
+      record.error = message;
+      broadcastToOpenWindows('media-download-error', { id, name: record.name, message });
+    }
+
+    saveDownloadHistory();
+    broadcastDownloadUpdated();
+  };
+
+  const handleLine = (line) => {
+    const progress = mediaDownloader.parseProgressLine(line);
+    if (progress) {
+      record.progress = Math.round(progress.percent);
+      if (progress.totalSize) record.sizeStr = progress.totalSize;
+      record.timeStr = progress.eta
+        ? `${record.progress}% • ${progress.eta} left`
+        : `${record.progress}%`;
+      const now = Date.now();
+      if (now - task.lastBroadcastAt >= 300) {
+        task.lastBroadcastAt = now;
+        broadcastDownloadUpdated();
+      }
+      return;
+    }
+    const outputPath = mediaDownloader.extractOutputPath(line);
+    if (outputPath) {
+      task.outputPath = outputPath;
+      record.path = outputPath;
+      try { record.name = path.basename(outputPath); } catch (e) {}
+    }
+  };
+
+  const consume = (stream, isError) => {
+    if (!stream) return;
+    stream.setEncoding('utf8');
+    let buffer = '';
+    stream.on('data', (chunk) => {
+      buffer += chunk;
+      let index = buffer.indexOf('\n');
+      while (index !== -1) {
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        if (isError) task.stderr = task.stderr + '\n' + line;
+        handleLine(line);
+        index = buffer.indexOf('\n');
+      }
+    });
+    stream.on('end', () => {
+      if (!buffer.trim()) return;
+      if (isError) task.stderr = task.stderr + '\n' + buffer;
+      handleLine(buffer);
+    });
+  };
+  consume(child.stdout, false);
+  consume(child.stderr, true);
+
+  child.on('error', (err) => {
+    const missing = err && err.code === 'ENOENT';
+    finalize('failed', missing
+      ? 'yt-dlp was not found. Install yt-dlp and make sure it is on your PATH.'
+      : cleanDownloaderError(err && err.message) || 'Could not start yt-dlp.');
+  });
+
+  child.on('close', (code) => {
+    if (task.cancelled) {
+      finalize('cancelled');
+      return;
+    }
+    if (code === 0) {
+      finalize('completed');
+      return;
+    }
+    finalize('failed', cleanDownloaderError(task.stderr) || `yt-dlp stopped with exit code ${code}.`);
+  });
+
+  return { ok: true, id, name: record.name };
 });
 
 ipcMain.handle('get-history', (event, query) => {
@@ -10789,6 +11158,11 @@ app.on('child-process-gone', (event, details) => {
 
 app.on('before-quit', () => {
   saveCurrentSessionFromMain();
+  // Do not leave orphaned yt-dlp processes writing into Downloads.
+  for (const task of activeMediaDownloads.values()) {
+    try { task.child.kill(); } catch (e) {}
+  }
+  activeMediaDownloads.clear();
   destroyViewPool();
   if (warmWindow && !warmWindow.isDestroyed()) {
     try { warmWindow.destroy(); } catch (e) {}
