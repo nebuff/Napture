@@ -97,6 +97,38 @@ describe('Address bar inline domain autocomplete', () => {
     expect(addressInput.selectionEnd).toBe(3);
   });
 
+  it.each(['Tab', 'ArrowRight'])('accepts the completion with %s', async (key) => {
+    getSuggestions.mockResolvedValue(['you', ['youtube.com']]);
+    dispatchInput('you');
+    await flushCompletion();
+
+    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    addressInput.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(addressInput.value).toBe('youtube.com');
+    expect(addressInput.selectionStart).toBe(11);
+    expect(addressInput.selectionEnd).toBe(11);
+
+    // Once accepted, Escape must not undo the value.
+    addressInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(addressInput.value).toBe('youtube.com');
+  });
+
+  it('leaves Shift+Tab alone while a completion is pending', async () => {
+    getSuggestions.mockResolvedValue(['you', ['youtube.com']]);
+    dispatchInput('you');
+    await flushCompletion();
+
+    const event = new window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    addressInput.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(addressInput.value).toBe('youtube.com');
+    expect(addressInput.selectionStart).toBe(3);
+    expect(addressInput.selectionEnd).toBe(11);
+  });
+
   it('ignores a slow response for older typed text', async () => {
     let resolveFirst;
     getSuggestions

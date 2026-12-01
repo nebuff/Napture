@@ -130,6 +130,8 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
       expect(text).toContain('var snippetList');
       expect(text).toContain('NaptureSnippets.resolve(q, snippetList)');
       expect(text).toContain('NaptureSnippets.suggestions(val, snippetList)');
+      expect(text).toContain('acceptInlineCompletion()');
+      expect(text).toContain('e.key === "Tab" || e.key === "ArrowRight"');
       // Snippets must win before the search/domain fallbacks.
       const submitIndex = text.indexOf('NaptureSnippets.resolve(q, snippetList)');
       const searchFallbackIndex = text.indexOf('targetUrl = searchBaseUrl');

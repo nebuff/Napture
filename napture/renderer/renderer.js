@@ -3253,6 +3253,17 @@ function revertInlineCompletion() {
   }
 }
 
+// Tab/ArrowRight keep the completed value and drop the selection, so a later
+// Escape no longer treats it as a pending suggestion.
+function acceptInlineCompletion() {
+  if (!addressInput || !inlinePrefix) return;
+  inlinePrefix = '';
+  try {
+    const end = addressInput.value.length;
+    addressInput.setSelectionRange(end, end);
+  } catch (e) {}
+}
+
 function renderAddressSuggestions() {
   if (!addressSuggestions) return;
   if (currentAddressSuggestions.length === 0) {
@@ -3362,6 +3373,11 @@ if (addressInput && addressSuggestions) {
     if (e.key === 'Escape' && inlinePrefix) {
       e.preventDefault();
       revertInlineCompletion();
+      return;
+    }
+    if (inlinePrefix && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'Tab' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      acceptInlineCompletion();
       return;
     }
     if (isAddressSuggestionsActive) {
