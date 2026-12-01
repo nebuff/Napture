@@ -408,6 +408,13 @@ describe('Collapsed rail tab affordances', () => {
     expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container,\s*body\.sidebar-collapsed #bookmarks-container\s*\{\s*padding:\s*4px 0;/s);
   });
 
+  it('shows a divider above the rail bottom action buttons', () => {
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom-container::before\s*\{[^}]*display:\s*block/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom-container::before\s*\{[^}]*top:\s*0/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom-container::before\s*\{[^}]*left:\s*4px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom\s*\{[^}]*padding:\s*4px 0 0/s);
+  });
+
   it('keeps dividers between pinned, bookmarks, and regular tabs in the rail', () => {
     expect(cssContent).not.toMatch(/body\.sidebar-collapsed \.bookmarks-divider[^{]*\{[^}]*display:\s*none/s);
     expect(cssContent).toMatch(/body\.sidebar-collapsed \.pinned-divider,\s*body\.sidebar-collapsed \.bookmarks-divider\s*\{[^}]*height:\s*1px/s);

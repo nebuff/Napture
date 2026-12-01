@@ -3893,7 +3893,7 @@ body.sidebar-collapsed .sidebar-bottom {
   width: 100%;
   min-height: 0;
   margin: 0;
-  padding: 8px 0 0;
+  padding: 4px 0 0;
   box-sizing: border-box;
 }
 
@@ -3918,8 +3918,13 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
   min-width: 0 !important;
 }
 
+/* Keep the divider above the rail's bottom action buttons, inset to match
+   the section dividers in the tab list. */
 body.sidebar-collapsed .sidebar-bottom-container::before {
-  display: none;
+  display: block;
+  top: 0;
+  left: 4px;
+  right: 4px;
 }
 
 /* ---- Multi-account container tabs (Napture design system) ---- */
