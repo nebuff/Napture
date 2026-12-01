@@ -3,6 +3,6 @@
   "newebxEngine": "v0.9b15265",
   "enableNeProtocol": false,
   "enableBlurBackground": false,
-  "electronVersion": "46.0.0-alpha.13",
+  "electronVersion": "46.0.0-alpha.14",
   "chromiumVersion": "160.0.8168.0"
 }
