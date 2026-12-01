@@ -15,6 +15,99 @@ const isExtensionPage = () => {
   }
 };
 
+// Keep in sync with napture/extension-api-shim.js and
+// napture/extension-popup-preload.js. Extension pages (settings, dashboards)
+// read these APIs too, and Electron leaves several of them undefined.
+function installNaptureExtensionApiShim() {
+  const api = typeof chrome !== 'undefined' ? chrome : null;
+  if (!api || !api.runtime || !api.runtime.id) return false;
+  if (api.__naptureApiShimVersion === 6) return true;
+  try { api.__naptureApiShimVersion = 6; } catch (e) {}
+
+  const event = () => ({
+    addListener() {},
+    removeListener() {},
+    hasListener() {
+      return false;
+    }
+  });
+  const callbackThen = (callback, value) => {
+    if (typeof callback === 'function') {
+      try { callback(value); } catch (e) {}
+    }
+    return Promise.resolve(value);
+  };
+  const provide = (name, value) => {
+    if (api[name]) return api[name];
+    try { api[name] = value; } catch (e) {}
+    return api[name];
+  };
+  // Electron implements a few namespaces only partially; add missing members
+  // without replacing the working ones.
+  const ensure = (name, defaults) => {
+    let target = api[name];
+    if (!target) {
+      try { api[name] = target = {}; } catch (e) { return null; }
+    }
+    if (!target) return null;
+    for (const key of Object.keys(defaults)) {
+      if (target[key] !== undefined) continue;
+      try { target[key] = defaults[key]; } catch (e) {}
+    }
+    return target;
+  };
+
+  if (!api.browserAction && api.action) {
+    try { api.browserAction = api.action; } catch (e) {}
+  }
+  ensure('extension', {
+    inIncognitoContext: false,
+    lastError: undefined,
+    getURL(path) {
+      try { return api.runtime.getURL(path); } catch (e) { return ''; }
+    },
+    getViews() {
+      return [];
+    },
+    getBackgroundPage() {
+      return undefined;
+    },
+    isAllowedFileSchemeAccess(callback) {
+      return callbackThen(callback, false);
+    },
+    isAllowedIncognitoAccess(callback) {
+      return callbackThen(callback, false);
+    }
+  });
+  ensure('commands', {
+    getAll(callback) {
+      return callbackThen(callback, []);
+    },
+    onCommand: event()
+  });
+  ensure('idle', {
+    queryState(detectionIntervalInSeconds, callback) {
+      const done = typeof detectionIntervalInSeconds === 'function' ? detectionIntervalInSeconds : callback;
+      return callbackThen(done, 'active');
+    },
+    setDetectionInterval() {},
+    onStateChanged: event()
+  });
+  ensure('offscreen', {
+    createDocument(options, callback) {
+      return callbackThen(callback, undefined);
+    },
+    closeDocument(callback) {
+      return callbackThen(callback, undefined);
+    },
+    hasDocument(callback) {
+      return callbackThen(callback, false);
+    },
+    Reason: {}
+  });
+  return true;
+}
+
 // Keep in sync with napture/extension-popup-preload.js. Electron's
 // permissions.request rejects inside Napture's views ("Could not find an active
 // window"), so optional permissions the manifest declares are granted here and
@@ -192,12 +285,38 @@ function installExtensionChromeShim() {
   };
 
   const buildWindows = (source, fallback) => {
+    const windowArgs = (options, callback) => ({
+      options: options && typeof options === 'object' ? options : {},
+      callback: typeof options === 'function' ? options : callback
+    });
     const windows = {
-      update: mark((id, props) => bridge.updateWindow(id, props || {})),
-      getCurrent: mark(() => Promise.resolve({ id: -1, focused: true }))
+      update: mark((id, props, callback) => bridged('updateWindow', [id, props || {}], callback)),
+      getAll: mark((options, callback) => {
+        const args = windowArgs(options, callback);
+        return bridged('getAllWindows', [args.options], args.callback);
+      }),
+      get: mark((id, options, callback) => {
+        const args = windowArgs(options, callback);
+        return bridged('getWindow', [id, args.options], args.callback);
+      }),
+      getCurrent: mark((options, callback) => {
+        const args = windowArgs(options, callback);
+        return bridged('getWindow', [-2, args.options], args.callback);
+      }),
+      getLastFocused: mark((options, callback) => {
+        const args = windowArgs(options, callback);
+        return bridged('getLastFocusedWindow', [args.options], args.callback);
+      })
     };
     copyMissing(windows, fallback);
     copyMissing(windows, source);
+    windows.WINDOW_ID_NONE = -1;
+    windows.WINDOW_ID_CURRENT = -2;
+    for (const eventName of ['onFocusChanged', 'onCreated', 'onRemoved', 'onBoundsChanged']) {
+      if (!windows[eventName]) {
+        windows[eventName] = { addListener() {}, removeListener() {}, hasListener() { return false; } };
+      }
+    }
     return windows;
   };
 
@@ -275,7 +394,10 @@ if (isExtensionPage()) {
       get: (id) => ipcRenderer.invoke('extensions:tabs-get', id),
       reload: (id) => ipcRenderer.invoke('extensions:tabs-reload', id),
       getCurrent: () => ipcRenderer.invoke('extensions:tabs-get-current'),
-      updateWindow: (id, props) => ipcRenderer.invoke('extensions:window-update', { id, props: props || {} })
+      updateWindow: (id, props) => ipcRenderer.invoke('extensions:window-update', { id, props: props || {} }),
+      getAllWindows: (options) => ipcRenderer.invoke('extensions:windows-get-all', options || {}),
+      getWindow: (id, options) => ipcRenderer.invoke('extensions:windows-get', { id, options: options || {} }),
+      getLastFocusedWindow: (options) => ipcRenderer.invoke('extensions:windows-get-last-focused', options || {})
     });
   } catch (e) {
     console.error('Failed to expose extension tab bridge:', e && e.message);
@@ -320,8 +442,17 @@ if (isExtensionPage()) {
         // extensions such as Bitwarden use to tell a popup apart from a tab.
         tabs.getCurrent = mark(() => callBridge('getCurrent', []));
         const windows = window.chrome.windows || (window.chrome.windows = {});
+        const windowOptions = (options) => (options && typeof options === 'object' ? options : {});
         windows.update = mark((id, props) => callBridge('updateWindow', [id, props || {}]));
-        windows.getCurrent = mark(() => Promise.resolve({ id: -1, focused: true }));
+        windows.getAll = mark((options) => callBridge('getAllWindows', [windowOptions(options)]));
+        windows.get = mark((id, options) => callBridge('getWindow', [id, windowOptions(options)]));
+        windows.getCurrent = mark((options) => callBridge('getWindow', [-2, windowOptions(options)]));
+        windows.getLastFocused = mark((options) => callBridge('getLastFocusedWindow', [windowOptions(options)]));
+        windows.WINDOW_ID_NONE = -1;
+        windows.WINDOW_ID_CURRENT = -2;
+        for (const eventName of ['onFocusChanged', 'onCreated', 'onRemoved', 'onBoundsChanged']) {
+          if (!windows[eventName]) windows[eventName] = { addListener() {}, removeListener() {}, hasListener() { return false; } };
+        }
       }
     } catch (e) {}
   }
@@ -333,6 +464,7 @@ if (isExtensionPage()) {
     if (contextBridge.executeInMainWorld) {
       contextBridge.executeInMainWorld({ func: installExtensionChromeShim });
       contextBridge.executeInMainWorld({ func: installNapturePermissionsShim });
+      contextBridge.executeInMainWorld({ func: installNaptureExtensionApiShim });
     }
   } catch (e) {
     console.error('Failed to install extension chrome shim:', e && e.message);
@@ -344,6 +476,7 @@ if (isExtensionPage()) {
     try {
       if (contextBridge.executeInMainWorld) {
         contextBridge.executeInMainWorld({ func: installNapturePermissionsShim });
+        contextBridge.executeInMainWorld({ func: installNaptureExtensionApiShim });
       }
     } catch (e) {}
   };

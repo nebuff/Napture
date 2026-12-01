@@ -21,7 +21,7 @@
 
 'use strict';
 
-const SHIM_MARKER = '/* napture-extension-api-shim:v4 */';
+const SHIM_MARKER = '/* napture-extension-api-shim:v6 */';
 
 function installExtensionApiShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
@@ -42,6 +42,22 @@ function installExtensionApiShim() {
       api[name] = value;
     } catch (e) {}
     return api[name];
+  };
+
+  // Electron implements a few namespaces only partially (chrome.extension,
+  // chrome.windows in some contexts). Add the missing members without
+  // replacing the working ones.
+  const ensure = (name, defaults) => {
+    let target = api[name];
+    if (!target) {
+      try { api[name] = target = {}; } catch (e) { return null; }
+    }
+    if (!target) return null;
+    for (const key of Object.keys(defaults)) {
+      if (target[key] !== undefined) continue;
+      try { target[key] = defaults[key]; } catch (e) {}
+    }
+    return target;
   };
 
   const callbackThen = (callback, value, returned) => {
@@ -163,6 +179,194 @@ function installExtensionApiShim() {
       return callbackThen(callback, undefined);
     }
   });
+
+  // MV2 extensions and some MV3 bundles still read chrome.browserAction.
+  if (!api.browserAction && api.action) {
+    try { api.browserAction = api.action; } catch (e) {}
+  }
+
+  // Dark Reader and other extensions probe these at startup and abort their
+  // background script when chrome.extension is missing.
+  ensure('extension', {
+    inIncognitoContext: false,
+    lastError: undefined,
+    getURL(path) {
+      try { return api.runtime.getURL(path); } catch (e) { return ''; }
+    },
+    getViews() {
+      return [];
+    },
+    getBackgroundPage() {
+      return undefined;
+    },
+    isAllowedFileSchemeAccess(callback) {
+      return callbackThen(callback, false);
+    },
+    isAllowedIncognitoAccess(callback) {
+      return callbackThen(callback, false);
+    }
+  });
+
+  // uBlock Origin Lite reads chrome.commands.onCommand while it starts.
+  ensure('commands', {
+    getAll(callback) {
+      return callbackThen(callback, []);
+    },
+    onCommand: event()
+  });
+
+  // Bitwarden and 1Password watch chrome.idle to lock their vaults.
+  ensure('idle', {
+    queryState(detectionIntervalInSeconds, callback) {
+      const done = typeof detectionIntervalInSeconds === 'function' ? detectionIntervalInSeconds : callback;
+      return callbackThen(done, 'active');
+    },
+    setDetectionInterval() {},
+    onStateChanged: event()
+  });
+
+  // Clipboard and DOM work that Chromium would run in an offscreen document has
+  // no Electron equivalent; keep calls callable so extensions do not stall.
+  ensure('offscreen', {
+    createDocument(options, callback) {
+      return callbackThen(callback, undefined);
+    },
+    closeDocument(callback) {
+      return callbackThen(callback, undefined);
+    },
+    hasDocument(callback) {
+      return callbackThen(callback, false);
+    },
+    Reason: {}
+  });
+
+  // 1Password reads windows.WINDOW_ID_NONE and LastPass registers
+  // windows.onFocusChanged during startup, before any data is available, so
+  // the constants and event stubs must exist synchronously.
+  ensure('windows', {
+    WINDOW_ID_NONE: -1,
+    WINDOW_ID_CURRENT: -2,
+    onFocusChanged: event(),
+    onCreated: event(),
+    onRemoved: event(),
+    onBoundsChanged: event()
+  });
+}
+
+// chrome.windows does not exist in Electron at all, and password managers use
+// it on startup (1Password reads windows.WINDOW_ID_NONE, LastPass registers
+// windows.onFocusChanged). The worker cannot reach Napture's window bridge, so
+// windows are derived from the same tab snapshot the popup publishes.
+function installNaptureWindowsShim() {
+  const api = typeof chrome !== 'undefined' ? chrome : null;
+  if (!api || !api.runtime || !api.runtime.id) return false;
+  let windows = api.windows;
+  if (!windows) {
+    try { api.windows = windows = {}; } catch (e) { return false; }
+    if (!windows) return false;
+  }
+  if (windows.__naptureShimVersion === 6) return true;
+
+  const storageLocal = api.storage && api.storage.local;
+  if (!storageLocal || typeof storageLocal.get !== 'function') return false;
+
+  const KEY = '__napture_tabs_snapshot_v1';
+  let cachedSnapshot = null;
+  const readSnapshot = () => new Promise((resolve) => {
+    let settled = false;
+    const done = (data) => {
+      if (settled) return;
+      settled = true;
+      const value = data && data[KEY];
+      if (value && typeof value === 'object') cachedSnapshot = value;
+      resolve(value && typeof value === 'object' ? value : cachedSnapshot);
+    };
+    try {
+      const pending = storageLocal.get(KEY, done);
+      if (pending && typeof pending.then === 'function') pending.then(done, () => done(null));
+      if (typeof setTimeout === 'function') setTimeout(() => done(null), 250);
+    } catch (e) {
+      done(null);
+    }
+  });
+  const waitSnapshot = (deadline) => readSnapshot().then((snap) => {
+    if (snap || typeof setTimeout !== 'function' || Date.now() >= deadline) return snap || { tabs: [] };
+    return new Promise((resolve) => setTimeout(resolve, 100)).then(() => waitSnapshot(deadline));
+  });
+
+  const buildWindows = (snap, populate) => {
+    const tabs = snap && Array.isArray(snap.tabs) ? snap.tabs : [];
+    const byWindow = new Map();
+    if (snap && snap.windowId !== null && snap.windowId !== undefined) byWindow.set(snap.windowId, []);
+    for (const tab of tabs) {
+      const id = tab.windowId === undefined ? -1 : tab.windowId;
+      if (!byWindow.has(id)) byWindow.set(id, []);
+      byWindow.get(id).push(tab);
+    }
+    if (!byWindow.size) byWindow.set(-1, []);
+    const focusedId = snap && snap.windowId !== null && snap.windowId !== undefined
+      ? snap.windowId
+      : byWindow.keys().next().value;
+    return Array.from(byWindow.entries()).map(([id, windowTabs]) => {
+      const win = {
+        id,
+        focused: id === focusedId,
+        alwaysOnTop: false,
+        incognito: false,
+        type: 'normal',
+        state: 'normal',
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0
+      };
+      if (populate) win.tabs = windowTabs.slice();
+      return win;
+    });
+  };
+
+  const settle = (value, callback) => {
+    if (typeof callback === 'function' && typeof setTimeout === 'function') {
+      setTimeout(() => { try { callback(value); } catch (e) {} }, 0);
+    }
+    return Promise.resolve(value);
+  };
+  const finish = (value, args) => {
+    const callback = Array.prototype.slice.call(args).reverse().find((arg) => typeof arg === 'function');
+    return settle(value, callback);
+  };
+
+  windows.getAll = function () {
+    const options = arguments[0] && typeof arguments[0] === 'object' ? arguments[0] : {};
+    return waitSnapshot(Date.now() + 1500)
+      .then((snap) => buildWindows(snap, options.populate))
+      .then((list) => finish(list, arguments));
+  };
+  windows.getCurrent = function () {
+    const options = arguments[0] && typeof arguments[0] === 'object' ? arguments[0] : {};
+    return waitSnapshot(Date.now() + 1500)
+      .then((snap) => buildWindows(snap, options.populate).find((win) => win.focused) || buildWindows(snap, options.populate)[0])
+      .then((win) => finish(win, arguments));
+  };
+  windows.getLastFocused = windows.getCurrent;
+  windows.get = function (id) {
+    const options = arguments[1] && typeof arguments[1] === 'object' ? arguments[1] : {};
+    const args = arguments;
+    return waitSnapshot(Date.now() + 1500).then((snap) => {
+      const list = buildWindows(snap, options.populate);
+      if (id === -2) return list.find((win) => win.focused) || list[0];
+      return list.find((win) => win.id === id) || list[0];
+    }).then((win) => finish(win, args));
+  };
+  for (const name of ['onFocusChanged', 'onCreated', 'onRemoved', 'onBoundsChanged']) {
+    if (!windows[name]) {
+      windows[name] = { addListener() {}, removeListener() {}, hasListener() { return false; } };
+    }
+  }
+  windows.WINDOW_ID_NONE = -1;
+  windows.WINDOW_ID_CURRENT = -2;
+  try { windows.__naptureShimVersion = 6; } catch (e) {}
+  return windows.__naptureShimVersion === 6;
 }
 
 // Optional permissions (clipboardRead/clipboardWrite, extra origins, ...) are
@@ -303,7 +507,7 @@ function installNaptureTabsShim() {
     try { api.tabs = tabs = {}; } catch (e) { return false; }
     if (!tabs) return false;
   }
-  if (tabs.__naptureShimVersion === 4) return true;
+  if (tabs.__naptureShimVersion === 6) return true;
 
   // Electron hands the worker a chrome object whose storage disappears again
   // shortly after startup, so keep the handle captured at install time.
@@ -430,20 +634,21 @@ function installNaptureTabsShim() {
       }
     }
     tabs.__naptureSnapshotShim = true;
-    tabs.__naptureShimVersion = 4;
+    tabs.__naptureShimVersion = 6;
   } catch (e) {}
-  return tabs.__naptureShimVersion === 4;
+  return tabs.__naptureShimVersion === 6;
 }
 
 // The whole shim sits inside one IIFE: a previously shimmed worker copy may
 // still carry an older shim block above this one, and top-level function
 // declarations would otherwise collide (the later one wins).
-const SHIM_SOURCE = `${SHIM_MARKER}\n(function () {\n${installExtensionApiShim.toString()}\n${installNapturePermissionsShim.toString()}\n${installNaptureTabsShim.toString()}\ntry { installExtensionApiShim(); } catch (e) {}\nvar permissionAttempts = 0;\n(function runPermissions() {\n  var ready = false;\n  try { ready = installNapturePermissionsShim(); } catch (e) {}\n  if (!ready && ++permissionAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPermissions, 100);\n})();\nvar tabAttempts = 0;\n(function runTabs() {\n  var ready = false;\n  try { ready = installNaptureTabsShim(); } catch (e) {}\n  if (!ready && ++tabAttempts < 100 && typeof setTimeout === 'function') setTimeout(runTabs, 150);\n})();\n})();\n`;
+const SHIM_SOURCE = `${SHIM_MARKER}\n(function () {\n${installExtensionApiShim.toString()}\n${installNapturePermissionsShim.toString()}\n${installNaptureTabsShim.toString()}\n${installNaptureWindowsShim.toString()}\ntry { installExtensionApiShim(); } catch (e) {}\nvar permissionAttempts = 0;\n(function runPermissions() {\n  var ready = false;\n  try { ready = installNapturePermissionsShim(); } catch (e) {}\n  if (!ready && ++permissionAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPermissions, 100);\n})();\nvar tabAttempts = 0;\n(function runTabs() {\n  var ready = false;\n  try { ready = installNaptureTabsShim(); } catch (e) {}\n  if (!ready && ++tabAttempts < 100 && typeof setTimeout === 'function') setTimeout(runTabs, 150);\n})();\nvar windowAttempts = 0;\n(function runWindows() {\n  var ready = false;\n  try { ready = installNaptureWindowsShim(); } catch (e) {}\n  if (!ready && ++windowAttempts < 100 && typeof setTimeout === 'function') setTimeout(runWindows, 150);\n})();\n})();\n`;
 
 module.exports = {
   SHIM_MARKER,
   SHIM_SOURCE,
   installExtensionApiShim,
   installNapturePermissionsShim,
-  installNaptureTabsShim
+  installNaptureTabsShim,
+  installNaptureWindowsShim
 };

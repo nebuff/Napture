@@ -466,6 +466,39 @@ describe('main.js extension tab helpers', () => {
       expect.objectContaining({ id: 2, windowId: 7, index: 1, active: true, pinned: false, url: 'https://two.example/', title: 'Two', status: 'unloaded', discarded: true })
     ]);
   });
+
+  // Electron has no chrome.windows API, so extensions get Napture's real
+  // windows through the tab bridge instead.
+  test('describes real windows for chrome.windows', () => {
+    const { collectExtensionWindows } = loadFunctions(['collectExtensionWindows'], {
+      BrowserWindow: { getFocusedWindow: () => ({ id: 2, isDestroyed: () => false }) },
+      browserWindows: new Set([
+        {
+          id: 1,
+          isDestroyed: () => false,
+          isMinimized: () => false,
+          isFullScreen: () => false,
+          isMaximized: () => true,
+          getBounds: () => ({ x: 10, y: 20, width: 800, height: 600 })
+        },
+        {
+          id: 2,
+          isDestroyed: () => false,
+          isMinimized: () => true,
+          isFullScreen: () => false,
+          isMaximized: () => false,
+          getBounds: () => ({ x: 0, y: 0, width: 1024, height: 768 })
+        }
+      ]),
+      getWindowTabsSnapshot: (win) => [{ id: win.id * 10 }]
+    });
+
+    expect(collectExtensionWindows(false)).toEqual([
+      expect.objectContaining({ id: 1, focused: false, state: 'maximized', left: 10, top: 20, width: 800, height: 600 }),
+      expect.objectContaining({ id: 2, focused: true, state: 'minimized', width: 1024, height: 768 })
+    ]);
+    expect(collectExtensionWindows(true)[0].tabs).toEqual([{ id: 10 }]);
+  });
 });
 
 describe('main.js saveCurrentSessionFromMain', () => {

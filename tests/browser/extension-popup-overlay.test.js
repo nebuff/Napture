@@ -96,4 +96,20 @@ describe('Extension popup in-window overlay', () => {
     expect(apiShim).toContain('function installNapturePermissionsShim()');
     expect(apiShim).toContain('installNapturePermissionsShim()');
   });
+
+  // Password managers call chrome.windows on startup; Electron has no such API.
+  it('bridges chrome.windows to Napture windows', () => {
+    const tabPreload = fs.readFileSync(path.join(__dirname, '../../napture/tab-preload.js'), 'utf8');
+    const apiShim = fs.readFileSync(path.join(__dirname, '../../napture/extension-api-shim.js'), 'utf8');
+
+    expect(mainJsContent).toContain('function collectExtensionWindows(');
+    expect(mainJsContent).toContain("ipcMain.handle('extensions:windows-get-all'");
+    expect(mainJsContent).toContain("ipcMain.handle('extensions:windows-get'");
+    expect(mainJsContent).toContain("ipcMain.handle('extensions:windows-get-last-focused'");
+    expect(popupPreloadJsContent).toContain('getAllWindows:');
+    expect(popupPreloadJsContent).toContain('WINDOW_ID_CURRENT = -2');
+    expect(tabPreload).toContain('getAllWindows:');
+    expect(apiShim).toContain('function installNaptureWindowsShim()');
+    expect(apiShim).toContain('installNaptureWindowsShim()');
+  });
 });

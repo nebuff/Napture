@@ -71,7 +71,10 @@ function loadInstaller(file, name) {
     get: jest.fn((id) => Promise.resolve({ id })),
     reload: jest.fn(() => Promise.resolve(true)),
     getCurrent: jest.fn(() => Promise.resolve({ id: 12, windowId: 3 })),
-    updateWindow: jest.fn(() => Promise.resolve({ id: 3, focused: true }))
+    updateWindow: jest.fn(() => Promise.resolve({ id: 3, focused: true })),
+    getAllWindows: jest.fn(() => Promise.resolve([{ id: 3, focused: true }])),
+    getWindow: jest.fn((id, options) => Promise.resolve({ id, focused: true, options })),
+    getLastFocusedWindow: jest.fn(() => Promise.resolve({ id: 3, focused: true }))
   };
   const chrome = createChrome();
   const listeners = {};
@@ -250,6 +253,132 @@ describe('service worker tabs shim', () => {
   });
 });
 
+// Password managers touch chrome.windows while their worker starts; Electron
+// exposes no such API at all, so windows come from the popup tab snapshot.
+describe('service worker windows shim', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../napture/extension-api-shim.js'), 'utf8');
+  const code = extractFunction(source, 'installNaptureWindowsShim');
+
+  function loadWorkerWindows(windows) {
+    const snapshot = {
+      windowId: 7,
+      tabs: [
+        { id: 1, windowId: 7, index: 0, active: true, url: 'https://discord.com/channels/1', title: 'Discord' },
+        { id: 2, windowId: 7, index: 1, active: false, url: 'https://example.com/', title: 'Example' },
+        { id: 3, windowId: 8, index: 0, active: true, url: 'https://second.example/', title: 'Second' }
+      ]
+    };
+    const chrome = {
+      runtime: { id: 'test-extension' },
+      storage: {
+        local: {
+          get: (key, callback) => {
+            callback({ [key]: snapshot });
+            return undefined;
+          }
+        }
+      },
+      windows
+    };
+    const context = vm.createContext({
+      chrome, Promise, Date, Array, Object, String, Map,
+      setTimeout,
+      console
+    });
+    vm.runInContext(`${code}\ninstallNaptureWindowsShim();`, context);
+    return { chrome };
+  }
+
+  test('describes real windows from the popup tab snapshot', async () => {
+    const { chrome } = loadWorkerWindows();
+
+    const windows = await chrome.windows.getAll({ populate: true });
+    expect(windows).toEqual([
+      expect.objectContaining({ id: 7, focused: true, type: 'normal', state: 'normal' }),
+      expect.objectContaining({ id: 8, focused: false })
+    ]);
+    expect(windows[0].tabs.map((tab) => tab.id)).toEqual([1, 2]);
+    expect(windows[1].tabs.map((tab) => tab.id)).toEqual([3]);
+
+    await expect(chrome.windows.getCurrent()).resolves.toMatchObject({ id: 7, focused: true });
+    await expect(chrome.windows.getLastFocused()).resolves.toMatchObject({ id: 7 });
+    await expect(chrome.windows.get(8)).resolves.toMatchObject({ id: 8 });
+    await expect(chrome.windows.get(chrome.windows.WINDOW_ID_CURRENT)).resolves.toMatchObject({ id: 7 });
+    // Unknown ids resolve to the current window instead of throwing.
+    await expect(chrome.windows.get(999)).resolves.toMatchObject({ id: 7 });
+
+    expect(chrome.windows.WINDOW_ID_NONE).toBe(-1);
+    expect(chrome.windows.WINDOW_ID_CURRENT).toBe(-2);
+    expect(typeof chrome.windows.onFocusChanged.addListener).toBe('function');
+  });
+
+  test('supports callback-style window getters', async () => {
+    const { chrome } = loadWorkerWindows();
+
+    const result = await new Promise((resolve) => chrome.windows.getAll({ populate: false }, resolve));
+    expect(result.map((win) => win.id)).toEqual([7, 8]);
+  });
+});
+
+describe('extension API shim for omitted APIs', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../napture/extension-api-shim.js'), 'utf8');
+  const code = extractFunction(source, 'installExtensionApiShim');
+
+  function loadApi() {
+    const chrome = {
+      runtime: { id: 'test-extension', getURL: (p) => 'chrome-extension://test-extension' + p },
+      tabs: { onUpdated: { addListener: jest.fn() } },
+      action: { onClicked: { addListener: jest.fn() } }
+    };
+    const context = vm.createContext({ chrome, Promise, Object, Proxy });
+    vm.runInContext(`${code}\ninstallExtensionApiShim();`, context);
+    return chrome;
+  }
+
+  test('provides commands, extension, idle, offscreen and the MV2 alias', async () => {
+    const chrome = loadApi();
+
+    expect(chrome.browserAction).toBe(chrome.action);
+    await expect(chrome.commands.getAll()).resolves.toEqual([]);
+    expect(typeof chrome.commands.onCommand.addListener).toBe('function');
+    await expect(new Promise((resolve) => chrome.extension.isAllowedFileSchemeAccess(resolve))).resolves.toBe(false);
+    await expect(new Promise((resolve) => chrome.extension.isAllowedIncognitoAccess(resolve))).resolves.toBe(false);
+    expect(chrome.extension.getURL('/popup.html')).toBe('chrome-extension://test-extension/popup.html');
+    await expect(chrome.idle.queryState(60)).resolves.toBe('active');
+    expect(typeof chrome.idle.onStateChanged.addListener).toBe('function');
+    await expect(chrome.offscreen.createDocument({})).resolves.toBeUndefined();
+    expect(typeof chrome.webNavigation.onCommitted.addListener).toBe('function');
+  });
+
+  test('never replaces APIs Electron implements', async () => {
+    const chrome = {
+      runtime: { id: 'test-extension', getURL: (p) => 'chrome-extension://test-extension' + p },
+      action: { onClicked: { addListener: jest.fn() } },
+      commands: { getAll: () => Promise.resolve(['native']), onCommand: { addListener: jest.fn() } }
+    };
+
+    vm.runInContext(`${code}\ninstallExtensionApiShim();`, vm.createContext({ chrome, Promise, Object, Proxy }));
+
+    await expect(chrome.commands.getAll()).resolves.toEqual(['native']);
+    expect(chrome.browserAction).toBe(chrome.action);
+  });
+
+  // Electron ships a partial chrome.extension in workers; Dark Reader aborts
+  // when isAllowedFileSchemeAccess is missing from it.
+  test('completes a partially implemented chrome.extension', async () => {
+    const chrome = {
+      runtime: { id: 'test-extension', getURL: (p) => 'chrome-extension://test-extension' + p },
+      extension: { getURL: (p) => 'native' + p },
+      action: { onClicked: { addListener: jest.fn() } }
+    };
+
+    vm.runInContext(`${code}\ninstallExtensionApiShim();`, vm.createContext({ chrome, Promise, Object, Proxy }));
+
+    await expect(new Promise((resolve) => chrome.extension.isAllowedFileSchemeAccess(resolve))).resolves.toBe(false);
+    expect(chrome.extension.getURL('/x')).toBe('native/x');
+  });
+});
+
 describe.each(installers)('%s extension chrome shim', (file, name) => {
   test('adds chrome.tabs and chrome.windows methods backed by the tab bridge', async () => {
     const { window, bridge } = loadInstaller(file, name);
@@ -283,6 +412,20 @@ describe.each(installers)('%s extension chrome shim', (file, name) => {
     await expect(window.chrome.windows.update(3, { focused: true }))
       .resolves.toMatchObject({ id: 3, focused: true });
     expect(bridge.updateWindow).toHaveBeenCalledWith(3, { focused: true });
+
+    // chrome.windows is missing in Electron; password managers use it at boot.
+    await expect(window.chrome.windows.getAll({ populate: true }))
+      .resolves.toEqual([{ id: 3, focused: true }]);
+    expect(bridge.getAllWindows).toHaveBeenCalledWith({ populate: true });
+    await expect(window.chrome.windows.get(3, { populate: true }))
+      .resolves.toMatchObject({ id: 3 });
+    expect(bridge.getWindow).toHaveBeenCalledWith(3, { populate: true });
+    await expect(window.chrome.windows.getLastFocused())
+      .resolves.toMatchObject({ id: 3, focused: true });
+    expect(bridge.getLastFocusedWindow).toHaveBeenCalledWith({});
+    expect(window.chrome.windows.WINDOW_ID_NONE).toBe(-1);
+    expect(window.chrome.windows.WINDOW_ID_CURRENT).toBe(-2);
+    expect(typeof window.chrome.windows.onFocusChanged.addListener).toBe('function');
   });
 
   test('keeps the extension APIs and tab events Electron already exposed', () => {
@@ -330,5 +473,32 @@ describe.each(installers)('%s extension chrome shim', (file, name) => {
     timers[0]();
 
     expect(window.chrome).toBe(wrapped);
+  });
+});
+
+// Extension pages (settings, dashboards) also boot code that reads APIs
+// Electron leaves undefined. Both preloads install the same small shim.
+describe.each(['extension-popup-preload.js', 'tab-preload.js'])('%s page API shim', (file) => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../napture', file), 'utf8');
+  const code = extractFunction(source, 'installNaptureExtensionApiShim');
+
+  function loadPageApi() {
+    const chrome = {
+      runtime: { id: 'test-extension', getURL: (p) => 'chrome-extension://test-extension' + p },
+      action: { onClicked: { addListener: jest.fn() } }
+    };
+    vm.runInContext(`${code}\ninstallNaptureExtensionApiShim();`, vm.createContext({ chrome, Promise, Object }));
+    return chrome;
+  }
+
+  test('provides the APIs extensions probe on load', async () => {
+    const chrome = loadPageApi();
+
+    expect(chrome.browserAction).toBe(chrome.action);
+    await expect(chrome.commands.getAll()).resolves.toEqual([]);
+    await expect(new Promise((resolve) => chrome.extension.isAllowedFileSchemeAccess(resolve))).resolves.toBe(false);
+    expect(chrome.extension.getURL('/settings.html')).toBe('chrome-extension://test-extension/settings.html');
+    await expect(chrome.idle.queryState(60)).resolves.toBe('active');
+    await expect(chrome.offscreen.hasDocument()).resolves.toBe(false);
   });
 });

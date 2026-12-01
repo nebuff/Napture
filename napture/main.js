@@ -6498,6 +6498,41 @@ function collectExtensionTabs() {
   return tabs;
 }
 
+// Electron exposes no chrome.windows API, but password managers read it while
+// they start (1Password needs WINDOW_ID_NONE, LastPass watches onFocusChanged).
+// Describe Napture's real windows the way Chrome describes its own.
+function collectExtensionWindows(populate) {
+  const windows = [];
+  let focused = null;
+  try { focused = BrowserWindow.getFocusedWindow(); } catch (e) {}
+  for (const win of browserWindows) {
+    if (!win || win.isDestroyed()) continue;
+    let state = 'normal';
+    try {
+      if (win.isMinimized()) state = 'minimized';
+      else if (win.isFullScreen()) state = 'fullscreen';
+      else if (win.isMaximized()) state = 'maximized';
+    } catch (e) {}
+    let bounds = {};
+    try { bounds = win.getBounds() || {}; } catch (e) {}
+    const descriptor = {
+      id: win.id,
+      focused: !!focused && !focused.isDestroyed() && focused.id === win.id,
+      alwaysOnTop: false,
+      incognito: false,
+      type: 'normal',
+      state,
+      left: bounds.x || 0,
+      top: bounds.y || 0,
+      width: bounds.width || 0,
+      height: bounds.height || 0
+    };
+    if (populate) descriptor.tabs = getWindowTabsSnapshot(win);
+    windows.push(descriptor);
+  }
+  return windows;
+}
+
 // Chrome match patterns (e.g. *://*.example.com/*) used by tabs.query({url}).
 function tabUrlMatchesPattern(url, pattern) {
   if (!url || !pattern) return false;
@@ -6710,6 +6745,23 @@ ipcMain.handle('extensions:window-update', (event, { id, props }) => {
   if (!win || win.isDestroyed()) return null;
   if (!props || props.focused !== false) win.focus();
   return { id: win.id, focused: true };
+});
+
+ipcMain.handle('extensions:windows-get-all', (event, options) => {
+  return collectExtensionWindows(!!(options && options.populate));
+});
+
+ipcMain.handle('extensions:windows-get', (event, request) => {
+  const id = request && typeof request === 'object' ? request.id : request;
+  const options = request && typeof request === 'object' ? request.options : null;
+  const windows = collectExtensionWindows(!!(options && options.populate));
+  if (id === -2) return windows.find((win) => win.focused) || windows[0] || null;
+  return windows.find((win) => win.id === id) || null;
+});
+
+ipcMain.handle('extensions:windows-get-last-focused', (event, options) => {
+  const windows = collectExtensionWindows(!!(options && options.populate));
+  return windows.find((win) => win.focused) || windows[0] || null;
 });
 
 ipcMain.handle('extensions:list', () => extensionHost.list());
