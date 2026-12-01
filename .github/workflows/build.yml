@@ -9,6 +9,11 @@ on:
       - main
   workflow_dispatch:
 
+# Read-only token: these jobs only check out the repository. Packaging output is
+# uploaded as workflow artifacts, so no write access is needed.
+permissions:
+  contents: read
+
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
