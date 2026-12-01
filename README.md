@@ -24,8 +24,6 @@
 
 - **Modern & Minimalist UI** – Sleek, streamlined interface with customizable omnibar, sidebar widgets, and glassmorphism accents.
 - **Built-in Privacy & Content Blocking** – Automatic blocking of third-party tracking scripts, ads, and telemetry requests.
-- **Custom Protocol Handlers** – Internal scheme routing for `napture://` (settings, history, downloads, bookmarks) and `ne://` namespaces.
-- **End-to-End Encrypted Sync** – Secure synchronization of preferences, bookmarks, and pinned sites.
 - **Tab & Session Management** – Multi-tab workspace with session restore, tab previews, and memory-saving hibernation.
 - **Cross-Platform Compatibility** – Native packaging support for Linux (AppImage, Deb, Rpm, Flatpak, Snap), Windows (Installer & Portable), and macOS (Apple Silicon & Intel).
 
