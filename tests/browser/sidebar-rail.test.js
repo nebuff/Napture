@@ -399,6 +399,10 @@ describe('Collapsed rail tab affordances', () => {
     expect(cssContent).toContain('body.sidebar-collapsed #bookmarks-container');
   });
 
+  it('insets the rail tab list slightly from the left edge', () => {
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container\s*\{[^}]*padding-left:\s*4px/s);
+  });
+
   it('keeps dividers between pinned, bookmarks, and regular tabs in the rail', () => {
     expect(cssContent).not.toMatch(/body\.sidebar-collapsed \.bookmarks-divider[^{]*\{[^}]*display:\s*none/s);
     expect(cssContent).toMatch(/body\.sidebar-collapsed \.pinned-divider,\s*body\.sidebar-collapsed \.bookmarks-divider\s*\{[^}]*height:\s*1px/s);

@@ -3804,6 +3804,12 @@ body.sidebar-collapsed #bookmarks-container {
   padding-bottom: 12px;
 }
 
+/* Small left inset so the rail's tab rows line up with the section dividers
+   instead of sitting flush against the sidebar edge. */
+body.sidebar-collapsed #tabs-container {
+  padding-left: 4px;
+}
+
 body.sidebar-collapsed .tab {
   justify-content: center;
   padding: 0;
