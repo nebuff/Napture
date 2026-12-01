@@ -68,6 +68,92 @@ describe('Bookmark Parser', () => {
       expect(nodes[0].url).toBe('https://napture.app');
     });
 
+    it('should not import bookmarks from a comment re-formed by comment removal', () => {
+      const sampleHtml = `
+        <DL><p>
+          <<!-- -->!-- <DT><A HREF="https://hidden.example">Hidden</A> -->
+          <DT><A HREF="https://safe.example">Safe</A>
+        </DL><p>
+      `;
+      const nodes = parseBookmarkHtml(sampleHtml);
+      expect(nodes.map(n => n.url)).toEqual(['https://safe.example']);
+    });
+
+    it('should keep bookmarks around an empty comment', () => {
+      const sampleHtml = `
+        <DL><p>
+          <DT><A HREF="https://before.example">Before</A>
+          <!---->
+          <DT><A HREF="https://after.example">After</A>
+        </DL><p>
+      `;
+      const nodes = parseBookmarkHtml(sampleHtml);
+      expect(nodes.map(n => n.url)).toEqual([
+        'https://before.example',
+        'https://after.example'
+      ]);
+    });
+
+    it('should ignore bookmarks inside a comment with extra dashes', () => {
+      const sampleHtml = `
+        <DL><p>
+          <!-- - <DT><A HREF="https://hidden.example">Hidden</A> - --->
+          <DT><A HREF="https://safe.example">Safe</A>
+        </DL><p>
+      `;
+      const nodes = parseBookmarkHtml(sampleHtml);
+      expect(nodes.map(n => n.url)).toEqual(['https://safe.example']);
+    });
+
+    it('should end a comment at its first terminator instead of nesting', () => {
+      const sampleHtml = `
+        <DL><p>
+          <!-- outer <!-- <DT><A HREF="https://hidden.example">Hidden</A> -->
+          <DT><A HREF="https://after.example">After</A>
+        </DL><p>
+      `;
+      const nodes = parseBookmarkHtml(sampleHtml);
+      expect(nodes.map(n => n.url)).toEqual(['https://after.example']);
+    });
+
+    it('should ignore bookmarks inside a comment closed with the malformed --!> terminator', () => {
+      const sampleHtml = `
+        <DL><p>
+          <!-- <DT><A HREF="https://hidden.example">Hidden</A> --!>
+          <DT><A HREF="https://safe.example">Safe</A>
+        </DL><p>
+      `;
+      const nodes = parseBookmarkHtml(sampleHtml);
+      expect(nodes.map(n => n.url)).toEqual(['https://safe.example']);
+    });
+
+    it('should not let abrupt empty comments swallow following bookmarks', () => {
+      const sampleHtml = `
+        <DL><p>
+          <!-->
+          <DT><A HREF="https://after-abrupt.example">After</A>
+          <!--->
+          <DT><A HREF="https://after-dash.example">AfterDash</A>
+        </DL><p>
+      `;
+      const nodes = parseBookmarkHtml(sampleHtml);
+      expect(nodes.map(n => n.url)).toEqual([
+        'https://after-abrupt.example',
+        'https://after-dash.example'
+      ]);
+    });
+
+    it('should drop bookmarks after an unterminated comment', () => {
+      const sampleHtml = `
+        <DL><p>
+          <DT><A HREF="https://safe.example">Safe</A>
+          <!-- <DT><A HREF="https://later.example">Later</A>
+        </DL><p>
+      `;
+      const nodes = parseBookmarkHtml(sampleHtml);
+      expect(nodes.map(n => n.url)).toEqual(['https://safe.example']);
+    });
+
     it('should handle invalid/empty HTML gracefully', () => {
       expect(parseBookmarkHtml('')).toEqual([]);
       expect(parseBookmarkHtml(null)).toEqual([]);
