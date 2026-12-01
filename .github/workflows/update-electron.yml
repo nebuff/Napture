@@ -1,0 +1,73 @@
+name: Update Electron stable
+
+# Tracks Electron's stable channel. Chromium ships inside Electron, so updating
+# Electron and syncing versions.json is what updates both engine versions. The
+# updater never moves to an older release than the one already pinned, so the
+# current alpha with a newer Chromium is kept until stable catches up.
+#
+# It opens (or refreshes) a pull request instead of pushing to main, so the
+# full test suite can be reviewed before a release picks up the new engine.
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-electron-stable
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+
+      - name: Update Electron and Chromium
+        run: node scripts/update-engine.js --stable
+
+      - run: npm run verify:engine
+      - run: npm test
+
+      - name: Check for changes
+        id: changes
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or refresh the update pull request
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          branch="automation/electron-stable"
+          electron_version="$(node -p "require('./package.json').devDependencies.electron")"
+          chromium_version="$(node -p "require('./versions.json').chromiumVersion")"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add package.json package-lock.json versions.json napture/versions.json
+          git commit -m "Update Electron stable to ${electron_version} (Chromium ${chromium_version})"
+          git push --force origin "$branch"
+
+          pr_number="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ -z "$pr_number" ]; then
+            gh pr create \
+              --base "$DEFAULT_BRANCH" \
+              --head "$branch" \
+              --title "Update Electron stable to ${electron_version}" \
+              --body "Automated update to the newest stable Electron release. Electron ${electron_version} bundles Chromium ${chromium_version}; both versions.json files are synced to the running engine. npm test and npm run verify:engine passed before this pull request was opened."
+          fi
