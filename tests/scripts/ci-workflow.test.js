@@ -43,6 +43,10 @@ describe('GitHub Actions test coverage', () => {
     }
   });
 
+  test('declares a read-only token instead of the default write-all one', () => {
+    expect(loadWorkflow().permissions).toEqual({ contents: 'read' });
+  });
+
   test('still publishes nothing from CI', () => {
     const jobs = loadWorkflow().jobs;
 
@@ -61,6 +65,10 @@ describe('GitHub Actions tests workflow', () => {
     expect(fs.existsSync(testsPath)).toBe(true);
     return YAML.parse(fs.readFileSync(testsPath, 'utf8'));
   }
+
+  test('declares a read-only token instead of the default write-all one', () => {
+    expect(loadTests().permissions).toEqual({ contents: 'read' });
+  });
 
   test('is named Tests and runs automatically on commits and pull requests', () => {
     const workflow = loadTests();

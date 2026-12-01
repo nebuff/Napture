@@ -8,6 +8,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only token: the jobs only check out the repository and run the suite.
+permissions:
+  contents: read
+
 # A new commit supersedes the run for the previous one on the same branch/PR.
 concurrency:
   group: tests-${{ github.workflow }}-${{ github.ref }}
