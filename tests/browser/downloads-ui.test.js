@@ -10,6 +10,7 @@ jest.mock('electron', () => ({
 }));
 
 const { buildDownloadsPage } = require('../../napture/downloads-ui');
+const { getFirstInlineScript } = require('./helpers/inline-script');
 
 describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
   it('renders valid HTML document with CSP, fonts, and required UI components', () => {
@@ -41,10 +42,7 @@ describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
 
   it('includes client-side script with zero syntax errors', () => {
     const html = buildDownloadsPage();
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-
-    expect(scriptMatch).toBeTruthy();
-    const scriptCode = scriptMatch[1];
+    const scriptCode = getFirstInlineScript(html);
 
     expect(() => {
       new vm.Script(scriptCode);
