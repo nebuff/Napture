@@ -5570,8 +5570,12 @@ function startVideoStream(tabId) {
 }
 
 function stopVideoStream() {
-  if (window.naptureAPI && window.naptureAPI.stopMediaVideoStream) {
-    window.naptureAPI.stopMediaVideoStream(activeVideoStreamTabId || lastMediaSourceTabId);
+  // Only tell main to stop a preview stream that is actually running. Main runs
+  // page-side recovery for every stop request, and refreshMediaInfo calls this
+  // on each update, so a bare request flashed the player UI of a video that was
+  // playing in another window (issue #58).
+  if (activeVideoStreamTabId && window.naptureAPI && window.naptureAPI.stopMediaVideoStream) {
+    window.naptureAPI.stopMediaVideoStream(activeVideoStreamTabId);
   }
   activeVideoStreamTabId = null;
   if (mediaVideoPlayer) {
