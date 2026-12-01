@@ -5,7 +5,7 @@ process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
 
 // `components` only exists in castlabs' Electron for Content Security builds;
 // it installs and updates the Widevine CDM that packaged releases use.
-const { app, BrowserWindow, WebContentsView, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, nativeTheme, powerMonitor, components } = require('electron');
+const { app, BrowserWindow, WebContentsView, View, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, nativeTheme, powerMonitor, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -754,6 +754,7 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
     const state = getWindowState(win);
     if (!state) return;
 
+    hideExtensionPopup(win);
     clearOverlayTeardown(state, 'contextMenu');
     if (!state.contextMenuView || !state.contextMenuView.webContents || state.contextMenuView.webContents.isDestroyed()) {
       state.contextMenuView = null;
@@ -1550,6 +1551,7 @@ function getWindowFromWebContents(webContents) {
       if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === webContents) return w;
       if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === webContents) return w;
       if (state.pageColorPickerView && !state.pageColorPickerView.webContents.isDestroyed() && state.pageColorPickerView.webContents === webContents) return w;
+      if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === webContents) return w;
       if (state.tabs) {
         for (const tabId of state.tabs) {
           const view = tabViews.get(tabId);
@@ -2196,6 +2198,7 @@ function claimWarmWindow(x, y, width, height) {
   win.on('blur', () => {
     applyPerformanceModeToWindow(win, false);
     notifyWindowFocusChange(win, false);
+    hideExtensionPopup(win);
   });
   win.on('close', () => {
     saveCurrentSessionFromMain();
@@ -2364,6 +2367,7 @@ function createBrowserWindow(options = {}) {
   win.on('blur', () => {
     applyPerformanceModeToWindow(win, false);
     notifyWindowFocusChange(win, false);
+    hideExtensionPopup(win);
   });
 
   win.on('close', () => {
@@ -4175,6 +4179,7 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   if (win && !win.isDestroyed()) {
     hideContextMenu(win);
     hideOmnibarPopup(win);
+    hideExtensionPopup(win);
     if (state && state.isPageColorPickerVisible) hidePageColorPicker(win, state);
   }
   if (!win || !state) return;
@@ -4693,6 +4698,7 @@ ipcMain.on('navigate', (event, url) => {
   if (win && !win.isDestroyed()) {
     hideContextMenu(win);
     hideOmnibarPopup(win);
+    hideExtensionPopup(win);
   }
   const state = getWindowState(win);
   if (!win || !state) return;
@@ -6115,18 +6121,28 @@ function broadcastExtensionsChanged() {
   }
 }
 
-let extensionPopupWindow = null;
+let extensionPopupView = null;
+let extensionPopupFrame = null;
 let extensionPopupId = null;
 let extensionPopupParent = null;
 let extensionPopupAnchorRect = null;
 let extensionPopupZoomFactor = 1;
 let extensionPopupAppliedSize = null;
+let extensionPopupVisible = false;
+let extensionPopupShowTimer = null;
 
 // Chrome sizes extension popups to their content, capped at 800x600.
 const EXTENSION_POPUP_MIN_HEIGHT = 80;
 const EXTENSION_POPUP_MAX_WIDTH = 800;
 const EXTENSION_POPUP_MAX_HEIGHT = 600;
 const EXTENSION_POPUP_DEFAULT_WIDTH = 400;
+// Popups paint their own background; this shows through for pages that do not.
+const EXTENSION_POPUP_BACKGROUND = '#171720';
+// Menus use a 10px radius with a 1px outline, so extension popups match them.
+const EXTENSION_POPUP_RADIUS = 10;
+const EXTENSION_POPUP_BORDER_WIDTH = 1;
+// A neutral hairline stays visible over both light and dark extension UI.
+const EXTENSION_POPUP_BORDER_COLOR = 'rgba(128, 128, 128, 0.35)';
 
 // Extension popups follow the browser's Default zoom so their UI is scaled like
 // the pages next to them (zoom already accounts for the display scale factor).
@@ -6138,34 +6154,57 @@ function getExtensionPopupZoom() {
   return 1;
 }
 
-function positionExtensionPopup(popup, parentWin, rect, width, height) {
-  if (!popup || popup.isDestroyed() || !parentWin || parentWin.isDestroyed()) return;
-  const anchor = rect || { left: 0, bottom: 0 };
+// The popup is an in-window WebContentsView anchored to the toolbar button that
+// was clicked, like the Downloads and History menus, so it opens as a menu
+// attached to the browser chrome instead of a floating OS window in the middle
+// of the screen. Positions are in the window's content-view space.
+function positionExtensionPopup(view, parentWin, rect, contentWidth, contentHeight) {
+  const frame = extensionPopupFrame;
+  if (!view || !frame || !parentWin || parentWin.isDestroyed()) return;
+  const border = EXTENSION_POPUP_BORDER_WIDTH;
+  const width = contentWidth + border * 2;
+  const height = contentHeight + border * 2;
   const bounds = parentWin.getContentBounds();
-  const maxX = bounds.x + Math.max(0, bounds.width - width - 12);
-  const maxY = bounds.y + Math.max(0, bounds.height - height - 12);
-  const x = Math.round(Math.min(Math.max(bounds.x + 8, bounds.x + (anchor.left || 0)), maxX));
-  const y = Math.round(Math.min(bounds.y + (anchor.bottom || 0) + 6, maxY));
-  popup.setBounds({ x, y, width, height });
-}
-
-function resizeExtensionPopup(width, height) {
-  const popup = extensionPopupWindow;
-  if (!popup || popup.isDestroyed()) return;
-  const next = { width: Math.round(width), height: Math.round(height) };
-  if (extensionPopupAppliedSize &&
-      extensionPopupAppliedSize.width === next.width &&
-      extensionPopupAppliedSize.height === next.height) {
-    return;
+  const anchor = rect || {};
+  let x = typeof anchor.left === 'number' ? Math.round(anchor.left) : 8;
+  // Buttons near the right edge would push the popup off-screen; align its
+  // right edge to the button so it still reads as attached.
+  if (typeof anchor.right === 'number' && x + width > bounds.width - 8) {
+    x = Math.round(anchor.right) - width;
   }
-  extensionPopupAppliedSize = next;
-  positionExtensionPopup(popup, extensionPopupParent, extensionPopupAnchorRect, next.width, next.height);
+  let y = Math.round((anchor.bottom || 0) + 6);
+  if (y + height > bounds.height - 8) {
+    const above = typeof anchor.top === 'number' ? Math.round(anchor.top) - height - 6 : -1;
+    y = above >= 8 ? above : Math.max(8, bounds.height - height - 8);
+  }
+  const left = Math.min(Math.max(8, x), Math.max(8, bounds.width - width - 8));
+  // The frame paints the 1px border; the page view sits inside it with matching
+  // rounded corners.
+  frame.setBounds({ x: left, y, width, height });
+  view.setBounds({ x: border, y: border, width: contentWidth, height: contentHeight });
 }
 
-// The popup preload reports its laid-out size in unscaled CSS pixels. The window
+function revealExtensionPopup() {
+  const view = extensionPopupView;
+  const frame = extensionPopupFrame;
+  if (!view || !frame || extensionPopupVisible) return;
+  if (extensionPopupShowTimer) {
+    clearTimeout(extensionPopupShowTimer);
+    extensionPopupShowTimer = null;
+  }
+  extensionPopupVisible = true;
+  if (typeof frame.setVisible === 'function') frame.setVisible(true);
+  if (typeof view.setVisible === 'function') view.setVisible(true);
+  try { view.webContents.focus(); } catch (e) {}
+}
+
+// The popup preload reports its laid-out size in unscaled CSS pixels. The view
 // keeps the popup's design width (growing only when the content is wider) and
-// shrinks in height so short popups do not leave a large empty window.
+// shrinks in height so short popups do not leave a large empty panel.
 function fitExtensionPopupToContent(measurement) {
+  const view = extensionPopupView;
+  const parentWin = extensionPopupParent;
+  if (!view || !parentWin || parentWin.isDestroyed()) return;
   const cssWidth = Number(measurement && measurement.width) || 0;
   const cssHeight = Number(measurement && measurement.height) || 0;
   if (!(cssWidth > 0) || !(cssHeight > 0)) return;
@@ -6179,57 +6218,109 @@ function fitExtensionPopupToContent(measurement) {
   );
   const width = Math.round(cssTargetWidth * zoom);
   const height = Math.min(Math.max(Math.round(cssHeight * zoom), minHeight), maxHeight);
-  resizeExtensionPopup(width, height);
+  if (extensionPopupAppliedSize &&
+      extensionPopupAppliedSize.width === width &&
+      extensionPopupAppliedSize.height === height) {
+    revealExtensionPopup();
+    return;
+  }
+  extensionPopupAppliedSize = { width, height };
+  positionExtensionPopup(view, parentWin, extensionPopupAnchorRect, width, height);
+  revealExtensionPopup();
+}
+
+// Closes the popup and destroys its view, like Chrome closes an extension popup
+// when focus moves somewhere else.
+function hideExtensionPopup(win) {
+  if (extensionPopupShowTimer) {
+    clearTimeout(extensionPopupShowTimer);
+    extensionPopupShowTimer = null;
+  }
+  const view = extensionPopupView;
+  const frame = extensionPopupFrame;
+  const wasVisible = extensionPopupVisible;
+  const parentWin = win && !win.isDestroyed() ? win : extensionPopupParent;
+  extensionPopupView = null;
+  extensionPopupFrame = null;
+  extensionPopupId = null;
+  extensionPopupParent = null;
+  extensionPopupAnchorRect = null;
+  extensionPopupZoomFactor = 1;
+  extensionPopupAppliedSize = null;
+  extensionPopupVisible = false;
+  try {
+    if (frame && parentWin && !parentWin.isDestroyed() && parentWin.contentView &&
+        parentWin.contentView.children.includes(frame)) {
+      parentWin.contentView.removeChildView(frame);
+    }
+  } catch (e) {}
+  if (view) {
+    try {
+      if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
+    } catch (e) {}
+  }
+  if (parentWin && !parentWin.isDestroyed()) {
+    const state = getWindowState(parentWin);
+    if (state) {
+      state.extensionPopupView = null;
+      state.extensionPopupId = null;
+    }
+    if (wasVisible) {
+      const activeView = getActiveView(parentWin);
+      if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
+        try { activeView.webContents.focus(); } catch (e) {}
+      }
+    }
+  }
 }
 
 ipcMain.on('extensions:popup-resize', (event, measurement) => {
-  const popup = extensionPopupWindow;
-  if (!popup || popup.isDestroyed()) return;
-  if (popup.webContents !== event.sender) return;
+  if (!extensionPopupView || extensionPopupView.webContents !== event.sender) return;
   fitExtensionPopupToContent(measurement);
 });
 
 ipcMain.on('extensions:popup-zoom', (event) => {
-  const popup = extensionPopupWindow;
-  event.returnValue = popup && !popup.isDestroyed() && popup.webContents === event.sender
+  event.returnValue = extensionPopupView && extensionPopupView.webContents === event.sender
     ? extensionPopupZoomFactor
     : 1;
 });
 
+ipcMain.on('hide-extension-popup', (event) => {
+  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
+  if (win && !win.isDestroyed()) hideExtensionPopup(win);
+});
+
 function openExtensionPopup(event, payload) {
   const extensionId = payload && payload.extensionId;
-  const rect = (payload && payload.rect) || { left: 0, bottom: 0 };
+  const rect = (payload && payload.rect) || {};
   const popupUrl = extensionHost.getPopupUrl(extensionId);
-  const parentWin = BrowserWindow.fromWebContents(event.sender);
+  const parentWin = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
   if (!popupUrl || !parentWin || parentWin.isDestroyed()) return;
+  const state = getWindowState(parentWin);
+  if (!state) return;
 
-  if (extensionPopupWindow && !extensionPopupWindow.isDestroyed()) {
-    const wasSame = extensionPopupId === extensionId;
-    extensionPopupWindow.close();
-    if (wasSame) return;
+  // Clicking the same toolbar button again closes the popup; a different button
+  // replaces it, the way Chrome's extension menu behaves.
+  if (extensionPopupView && extensionPopupId === extensionId && extensionPopupParent === parentWin) {
+    hideExtensionPopup(parentWin);
+    return;
   }
+  if (extensionPopupView) hideExtensionPopup(extensionPopupParent || parentWin);
+
+  hideContextMenu(parentWin);
+  hideOmnibarPopup(parentWin);
+  if (state.isPageColorPickerVisible) hidePageColorPicker(parentWin, state);
 
   const zoom = getExtensionPopupZoom();
-  const width = Math.round(EXTENSION_POPUP_DEFAULT_WIDTH * zoom);
-  const height = Math.round(EXTENSION_POPUP_MAX_HEIGHT * zoom);
-  const bounds = parentWin.getContentBounds();
-  const maxX = bounds.x + Math.max(0, bounds.width - width - 12);
-  const maxY = bounds.y + Math.max(0, bounds.height - height - 12);
-  const x = Math.round(Math.min(Math.max(bounds.x + 8, bounds.x + rect.left), maxX));
-  const y = Math.round(Math.min(bounds.y + (rect.bottom || 0) + 6, maxY));
+  // A plain frame view paints the 1px outline behind the popup; the popup page
+  // itself is inset by that width and has matching rounded corners.
+  const frame = new View();
+  frame.setBackgroundColor(EXTENSION_POPUP_BORDER_COLOR);
+  if (typeof frame.setBorderRadius === 'function') frame.setBorderRadius(EXTENSION_POPUP_RADIUS);
+  if (typeof frame.setVisible === 'function') frame.setVisible(false);
+  frame.setBounds({ x: 0, y: 0, width: 0, height: 0 });
 
-  const popup = new BrowserWindow({
-    parent: parentWin,
-    frame: false,
-    resizable: false,
-    show: false,
-    skipTaskbar: true,
-    useContentSize: true,
-    x,
-    y,
-    width,
-    height,
-    backgroundColor: '#171720',
+  const view = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, 'extension-popup-preload.js'),
       sandbox: true,
@@ -6237,37 +6328,94 @@ function openExtensionPopup(event, payload) {
       contextIsolation: true
     }
   });
+  view.setBackgroundColor(EXTENSION_POPUP_BACKGROUND);
+  if (typeof view.setBorderRadius === 'function') {
+    view.setBorderRadius(Math.max(0, EXTENSION_POPUP_RADIUS - EXTENSION_POPUP_BORDER_WIDTH));
+  }
+  // Stay hidden until the page reports its size so the panel never flashes at
+  // the wrong size.
+  if (typeof view.setVisible === 'function') view.setVisible(false);
+  view.setBounds({
+    x: EXTENSION_POPUP_BORDER_WIDTH,
+    y: EXTENSION_POPUP_BORDER_WIDTH,
+    width: 0,
+    height: 0
+  });
+  frame.addChildView(view);
 
-  extensionPopupWindow = popup;
+  extensionPopupView = view;
+  extensionPopupFrame = frame;
   extensionPopupId = extensionId;
   extensionPopupParent = parentWin;
   extensionPopupAnchorRect = rect;
   extensionPopupZoomFactor = zoom;
-  extensionPopupAppliedSize = { width, height };
+  extensionPopupAppliedSize = null;
+  extensionPopupVisible = false;
+  state.extensionPopupView = view;
+  state.extensionPopupId = extensionId;
+
+  // Escape closes the popup like an extension menu in Chrome. Listening on the
+  // webContents also catches keys pressed inside the popup's iframes.
+  view.webContents.on('before-input-event', (event, input) => {
+    if (input && input.type === 'keyDown' && input.key === 'Escape') {
+      hideExtensionPopup(parentWin);
+    }
+  });
+
+  // Extensions may close their own popup with window.close(); drop the overlay
+  // bookkeeping so the next open starts clean.
+  view.webContents.on('destroyed', () => {
+    if (extensionPopupView !== view) return;
+    const frameToRemove = extensionPopupFrame;
+    extensionPopupView = null;
+    extensionPopupFrame = null;
+    extensionPopupId = null;
+    extensionPopupParent = null;
+    extensionPopupAnchorRect = null;
+    extensionPopupZoomFactor = 1;
+    extensionPopupAppliedSize = null;
+    extensionPopupVisible = false;
+    if (state.extensionPopupView === view) {
+      state.extensionPopupView = null;
+      state.extensionPopupId = null;
+    }
+    try {
+      if (frameToRemove && parentWin && !parentWin.isDestroyed() && parentWin.contentView &&
+          parentWin.contentView.children.includes(frameToRemove)) {
+        parentWin.contentView.removeChildView(frameToRemove);
+      }
+    } catch (e) {}
+  });
 
   // target="_blank" links and window.open() inside an extension popup behave
   // like they do in Chrome: the page opens in a normal Napture tab.
-  popup.webContents.setWindowOpenHandler((details) => {
+  view.webContents.setWindowOpenHandler((details) => {
     const targetUrl = details && details.url;
-    if (targetUrl && targetUrl !== 'about:blank') openExtensionTab({ url: targetUrl });
+    if (targetUrl && targetUrl !== 'about:blank') openExtensionTab({ url: targetUrl }, view.webContents);
     return { action: 'deny' };
   });
 
-  popup.loadURL(popupUrl);
-  popup.once('ready-to-show', () => {
-    if (!popup.isDestroyed()) popup.show();
-  });
-  popup.on('blur', () => { if (!popup.isDestroyed()) popup.close(); });
-  popup.on('closed', () => {
-    try { if (popup.webContents && popup.webContents.debugger.isAttached()) popup.webContents.debugger.detach(); } catch (e) {}
-    if (extensionPopupWindow === popup) {
-      extensionPopupWindow = null;
-      extensionPopupId = null;
-      extensionPopupParent = null;
-      extensionPopupAnchorRect = null;
-      extensionPopupZoomFactor = 1;
-      extensionPopupAppliedSize = null;
-    }
+  if (parentWin.contentView && parentWin.contentView.children && !parentWin.contentView.children.includes(frame)) {
+    parentWin.contentView.addChildView(frame);
+  }
+
+  view.webContents.loadURL(popupUrl).then(() => {
+    if (extensionPopupView !== view || extensionPopupVisible) return;
+    // The page normally reports its size before this; if it does not, fall back
+    // to a menu-sized panel rather than staying invisible.
+    extensionPopupShowTimer = setTimeout(() => {
+      extensionPopupShowTimer = null;
+      if (extensionPopupView !== view || extensionPopupVisible) return;
+      const width = Math.round(EXTENSION_POPUP_DEFAULT_WIDTH * zoom);
+      const height = Math.round(300 * zoom);
+      extensionPopupAppliedSize = { width, height };
+      positionExtensionPopup(view, parentWin, rect, width, height);
+      revealExtensionPopup();
+    }, 400);
+    if (extensionPopupShowTimer.unref) extensionPopupShowTimer.unref();
+  }).catch((err) => {
+    console.error('[Extensions] Failed to load popup:', err);
+    if (extensionPopupView === view) hideExtensionPopup(parentWin);
   });
 }
 
@@ -8132,6 +8280,7 @@ ipcMain.on('page-clicked', (event) => {
   if (win && !win.isDestroyed()) {
     hideContextMenu(win);
     hideOmnibarPopup(win);
+    hideExtensionPopup(win);
     win.webContents.send('close-all-popups');
   }
 });
@@ -8153,6 +8302,7 @@ app.on('web-contents-created', (event, contents) => {
         if (state.suggestionsView && !state.suggestionsView.webContents.isDestroyed() && state.suggestionsView.webContents === contents) return true;
         if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === contents) return true;
         if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === contents) return true;
+        if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === contents) return true;
       }
     }
     return false;
@@ -8165,6 +8315,7 @@ app.on('web-contents-created', (event, contents) => {
       if (focusedWindow && !focusedWindow.isDestroyed()) {
         hideContextMenu(focusedWindow);
         hideOmnibarPopup(focusedWindow);
+        hideExtensionPopup(focusedWindow);
         focusedWindow.webContents.send('close-all-popups');
       }
     }

@@ -4361,6 +4361,9 @@ function closeAllPopups(exceptPanel = null) {
   if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
     window.naptureAPI.hideOmnibarPopup();
   }
+  if (window.naptureAPI && window.naptureAPI.hideExtensionPopup) {
+    window.naptureAPI.hideExtensionPopup();
+  }
   if (naptureMenuOpen) {
     naptureMenuOpen = false;
     if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
@@ -6971,7 +6974,12 @@ function renderToolbarCustomizable() {
         if (window.naptureAPI && window.naptureAPI.openExtensionPopup) {
           window.naptureAPI.openExtensionPopup({
             extensionId: item.extensionId || String(item.id).replace(/^ext:/, ''),
-            rect: { left: Math.round(rect.left), bottom: Math.round(rect.bottom) }
+            rect: {
+              left: Math.round(rect.left),
+              right: Math.round(rect.right),
+              top: Math.round(rect.top),
+              bottom: Math.round(rect.bottom)
+            }
           });
         }
       });
@@ -8015,6 +8023,14 @@ document.addEventListener('click', (e) => {
   if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
     if (!e.target.closest('#toolbar-downloads-btn') && !e.target.closest('#downloads-btn') && !e.target.closest('#toolbar-history-btn') && !e.target.closest('#history-btn')) {
       window.naptureAPI.hideOmnibarPopup();
+    }
+  }
+
+  // The extension popup is an in-window overlay, so it cannot see clicks in the
+  // chrome or page to dismiss itself; close it on any click outside its button.
+  if (window.naptureAPI && window.naptureAPI.hideExtensionPopup) {
+    if (!e.target.closest('.toolbar-extension-btn')) {
+      window.naptureAPI.hideExtensionPopup();
     }
   }
 

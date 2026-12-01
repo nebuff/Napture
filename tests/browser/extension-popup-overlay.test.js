@@ -1,0 +1,71 @@
+// Extension popups open as an in-window overlay anchored to their toolbar
+// button, like the Downloads/History menus, instead of a separate OS window.
+const fs = require('fs');
+const path = require('path');
+
+describe('Extension popup in-window overlay', () => {
+  let mainJsContent;
+  let preloadJsContent;
+  let popupPreloadJsContent;
+  let rendererJsContent;
+
+  beforeAll(() => {
+    mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    preloadJsContent = fs.readFileSync(path.join(__dirname, '../../napture/preload.js'), 'utf8');
+    popupPreloadJsContent = fs.readFileSync(path.join(__dirname, '../../napture/extension-popup-preload.js'), 'utf8');
+    rendererJsContent = fs.readFileSync(path.join(__dirname, '../../napture/renderer/renderer.js'), 'utf8');
+  });
+
+  it('renders extension popups as a WebContentsView inside the browser window', () => {
+    expect(mainJsContent).toMatch(/function openExtensionPopup\([\s\S]*?new WebContentsView\(/);
+    expect(mainJsContent).toMatch(/function openExtensionPopup\([\s\S]*?parentWin\.contentView\.addChildView\(frame\)/);
+    expect(mainJsContent).toMatch(/function openExtensionPopup\([\s\S]*?extension-popup-preload\.js/);
+  });
+
+  it('draws a rounded 1px border around the popup frame', () => {
+    expect(mainJsContent).toContain('const EXTENSION_POPUP_RADIUS = 10;');
+    expect(mainJsContent).toContain('const EXTENSION_POPUP_BORDER_WIDTH = 1;');
+    expect(mainJsContent).toMatch(/const frame = new View\(\);[\s\S]*?frame\.setBorderRadius\(EXTENSION_POPUP_RADIUS\)/);
+    expect(mainJsContent).toMatch(/view\.setBorderRadius\(Math\.max\(0, EXTENSION_POPUP_RADIUS - EXTENSION_POPUP_BORDER_WIDTH\)\)/);
+    expect(mainJsContent).toMatch(/function positionExtensionPopup\([\s\S]*?frame\.setBounds\([\s\S]*?view\.setBounds\(/);
+    expect(mainJsContent).toMatch(/function hideExtensionPopup\([\s\S]*?removeChildView\(frame\)/);
+  });
+
+  it('anchors the popup to the clicked toolbar button and keeps it on screen', () => {
+    expect(mainJsContent).toContain('function positionExtensionPopup(view, parentWin, rect, contentWidth, contentHeight)');
+    expect(mainJsContent).toMatch(/function positionExtensionPopup\([\s\S]*?anchor\.right[\s\S]*?x = Math\.round\(anchor\.right\) - width/);
+    expect(mainJsContent).toMatch(/function positionExtensionPopup\([\s\S]*?anchor\.bottom[\s\S]*?\+ 6/);
+    expect(rendererJsContent).toMatch(/openExtensionPopup\(\{[\s\S]*?right: Math\.round\(rect\.right\)[\s\S]*?top: Math\.round\(rect\.top\)/);
+  });
+
+  it('toggles the popup when its toolbar button is clicked again', () => {
+    expect(mainJsContent).toMatch(/extensionPopupId === extensionId[\s\S]*?hideExtensionPopup\(parentWin\)/);
+  });
+
+  it('sizes the view to the popup content instead of a fixed window', () => {
+    expect(mainJsContent).toMatch(/function fitExtensionPopupToContent\([\s\S]*?positionExtensionPopup\(view, parentWin, extensionPopupAnchorRect, width, height\)/);
+    expect(mainJsContent).toContain("ipcMain.on('extensions:popup-resize'");
+    expect(mainJsContent).toContain("ipcMain.on('extensions:popup-zoom'");
+  });
+
+  it('dismisses on outside click, page click, tab switch, Escape, and window blur', () => {
+    expect(rendererJsContent).toMatch(/hideExtensionPopup[\s\S]*?toolbar-extension-btn/);
+    expect(mainJsContent).toMatch(/ipcMain\.on\('page-clicked'[\s\S]*?hideExtensionPopup\(win\)/);
+    expect(mainJsContent).toMatch(/ipcMain\.on\('switch-tab'[\s\S]*?hideExtensionPopup\(win\)/);
+    expect(mainJsContent).toMatch(/ipcMain\.on\('navigate'[\s\S]*?hideExtensionPopup\(win\)/);
+    expect(mainJsContent).toMatch(/key === 'Escape'[\s\S]*?hideExtensionPopup\(focusedWindow\)/);
+    expect(mainJsContent).toMatch(/win\.on\('blur'[\s\S]*?hideExtensionPopup\(win\)/);
+    expect(rendererJsContent).toMatch(/function closeAllPopups\([\s\S]*?hideExtensionPopup\(\)/);
+  });
+
+  it('closes the popup on Escape, including keys pressed in its iframes', () => {
+    expect(mainJsContent).toMatch(/function openExtensionPopup\([\s\S]*?before-input-event[\s\S]*?hideExtensionPopup\(parentWin\)/);
+  });
+
+  it('registers the popup IPC channels and preload bridge', () => {
+    expect(mainJsContent).toContain("ipcMain.on('hide-extension-popup'");
+    expect(preloadJsContent).toContain('hideExtensionPopup:');
+    expect(mainJsContent).toMatch(/state\.extensionPopupView[\s\S]*?=== webContents/);
+    expect(mainJsContent).toMatch(/state\.extensionPopupView[\s\S]*?=== contents/);
+  });
+});

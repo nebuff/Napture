@@ -236,6 +236,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   extensionsInstall: (input) => ipcRenderer.invoke('extensions:install', input),
   extensionsRemove: (extensionId) => ipcRenderer.invoke('extensions:remove', extensionId),
   openExtensionPopup: (payload) => ipcRenderer.send('extensions:open-popup', payload),
+  hideExtensionPopup: () => ipcRenderer.send('hide-extension-popup'),
   onExtensionsChanged: (callback) => {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('extensions-changed', subscription);
