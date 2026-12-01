@@ -2216,6 +2216,7 @@ function claimWarmWindow(x, y, width, height) {
     saveCurrentSessionFromMain();
   });
   win.on('closed', () => {
+    destroySuspendedExtensionPopupsForWindow(win);
     browserWindows.delete(win);
     const state = getWindowState(win);
     if (state) {
@@ -2387,6 +2388,7 @@ function createBrowserWindow(options = {}) {
   });
 
   win.on('closed', () => {
+      destroySuspendedExtensionPopupsForWindow(win);
       browserWindows.delete(win);
       const state = getWindowState(win);
       if (state) {
@@ -6143,6 +6145,20 @@ let extensionPopupAppliedSize = null;
 let extensionPopupVisible = false;
 let extensionPopupShowTimer = null;
 
+// Dismissed popups are kept alive instead of being destroyed: extensions run
+// their login flow inside the popup page, so reloading it would send someone
+// who hid the popup to look up a password back to the email step. Each entry
+// holds a detached, hidden view that is reattached on the next open.
+const suspendedExtensionPopups = new Map();
+// A suspended popup still owns a renderer process, so keep only a few around
+// and drop the ones nobody comes back to.
+const EXTENSION_POPUP_SUSPEND_LIMIT = 4;
+const EXTENSION_POPUP_SUSPEND_TTL_MS = 10 * 60 * 1000;
+
+function extensionPopupKey(win, extensionId) {
+  return (win && !win.isDestroyed() ? win.id : -1) + ':' + extensionId;
+}
+
 // Chrome sizes extension popups to their content, capped at 800x600.
 const EXTENSION_POPUP_MIN_HEIGHT = 80;
 const EXTENSION_POPUP_MAX_WIDTH = 800;
@@ -6210,17 +6226,14 @@ function revealExtensionPopup() {
   try { view.webContents.focus(); } catch (e) {}
 }
 
-// The popup preload reports its laid-out size in unscaled CSS pixels. The view
-// keeps the popup's design width (growing only when the content is wider) and
-// shrinks in height so short popups do not leave a large empty panel.
-function fitExtensionPopupToContent(measurement) {
-  const view = extensionPopupView;
-  const parentWin = extensionPopupParent;
-  if (!view || !parentWin || parentWin.isDestroyed()) return;
+// Turns the size the popup preload reports (unscaled CSS pixels) into the size
+// the view should get: the popup's design width, grown only when the content is
+// wider, and a height that shrinks so short popups do not leave an empty panel.
+function extensionPopupSizeFor(measurement, zoomFactor) {
   const cssWidth = Number(measurement && measurement.width) || 0;
   const cssHeight = Number(measurement && measurement.height) || 0;
-  if (!(cssWidth > 0) || !(cssHeight > 0)) return;
-  const zoom = extensionPopupZoomFactor || 1;
+  if (!(cssWidth > 0) || !(cssHeight > 0)) return null;
+  const zoom = zoomFactor || 1;
   const maxWidth = Math.round(EXTENSION_POPUP_MAX_WIDTH * zoom);
   const maxHeight = Math.round(EXTENSION_POPUP_MAX_HEIGHT * zoom);
   const minHeight = Math.min(Math.round(EXTENSION_POPUP_MIN_HEIGHT * zoom), maxHeight);
@@ -6228,8 +6241,20 @@ function fitExtensionPopupToContent(measurement) {
     Math.max(cssWidth, EXTENSION_POPUP_DEFAULT_WIDTH),
     EXTENSION_POPUP_MAX_WIDTH
   );
-  const width = Math.round(cssTargetWidth * zoom);
-  const height = Math.min(Math.max(Math.round(cssHeight * zoom), minHeight), maxHeight);
+  return {
+    width: Math.round(cssTargetWidth * zoom),
+    height: Math.min(Math.max(Math.round(cssHeight * zoom), minHeight), maxHeight)
+  };
+}
+
+function fitExtensionPopupToContent(measurement) {
+  const view = extensionPopupView;
+  const parentWin = extensionPopupParent;
+  if (!view || !parentWin || parentWin.isDestroyed()) return;
+  const size = extensionPopupSizeFor(measurement, extensionPopupZoomFactor);
+  if (!size) return;
+  const width = size.width;
+  const height = size.height;
   if (extensionPopupAppliedSize &&
       extensionPopupAppliedSize.width === width &&
       extensionPopupAppliedSize.height === height) {
@@ -6241,15 +6266,20 @@ function fitExtensionPopupToContent(measurement) {
   revealExtensionPopup();
 }
 
-// Closes the popup and destroys its view, like Chrome closes an extension popup
-// when focus moves somewhere else.
-function hideExtensionPopup(win) {
+// Hides the popup and keeps its page alive, hidden and detached, so the
+// extension's own state survives: a password manager stays on its password step
+// while the user looks the password up somewhere else. Pass { destroy: true }
+// when the popup can never come back (extension removed, window closed).
+function hideExtensionPopup(win, options) {
   if (extensionPopupShowTimer) {
     clearTimeout(extensionPopupShowTimer);
     extensionPopupShowTimer = null;
   }
   const view = extensionPopupView;
   const frame = extensionPopupFrame;
+  const extensionId = extensionPopupId;
+  const zoom = extensionPopupZoomFactor;
+  const appliedSize = extensionPopupAppliedSize;
   const wasVisible = extensionPopupVisible;
   const parentWin = win && !win.isDestroyed() ? win : extensionPopupParent;
   extensionPopupView = null;
@@ -6266,7 +6296,9 @@ function hideExtensionPopup(win) {
       parentWin.contentView.removeChildView(frame);
     }
   } catch (e) {}
-  if (view) {
+  const suspended = !!(view && extensionId && !(options && options.destroy) &&
+    suspendExtensionPopup(parentWin, { view, frame, extensionId, zoom, size: appliedSize }));
+  if (view && !suspended) {
     try {
       if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
     } catch (e) {}
@@ -6286,9 +6318,157 @@ function hideExtensionPopup(win) {
   }
 }
 
+// Parks a dismissed popup: the renderer keeps running (and keeps its page
+// state) with the view hidden, ready to be reattached by resumeExtensionPopup.
+function suspendExtensionPopup(parentWin, popup) {
+  if (!parentWin || parentWin.isDestroyed() || !popup || !popup.view || !popup.extensionId) return false;
+  const contents = popup.view.webContents;
+  if (!contents || contents.isDestroyed()) return false;
+  const key = extensionPopupKey(parentWin, popup.extensionId);
+  destroySuspendedExtensionPopup(key);
+  const record = {
+    view: popup.view,
+    frame: popup.frame || null,
+    extensionId: popup.extensionId,
+    parentWin,
+    zoom: popup.zoom || 1,
+    size: popup.size || null,
+    suspendedAt: Date.now(),
+    timer: null
+  };
+  try {
+    if (record.frame && typeof record.frame.setVisible === 'function') record.frame.setVisible(false);
+  } catch (e) {}
+  try {
+    if (typeof record.view.setVisible === 'function') record.view.setVisible(false);
+  } catch (e) {}
+  suspendedExtensionPopups.set(key, record);
+  evictSuspendedExtensionPopups(key);
+  record.timer = setTimeout(() => {
+    if (suspendedExtensionPopups.get(key) !== record) return;
+    destroySuspendedExtensionPopup(key);
+  }, EXTENSION_POPUP_SUSPEND_TTL_MS);
+  if (record.timer.unref) record.timer.unref();
+  return true;
+}
+
+function destroySuspendedExtensionPopup(key) {
+  const record = suspendedExtensionPopups.get(key);
+  if (!record) return;
+  suspendedExtensionPopups.delete(key);
+  if (record.timer) {
+    clearTimeout(record.timer);
+    record.timer = null;
+  }
+  try {
+    if (record.frame && record.parentWin && !record.parentWin.isDestroyed() &&
+        record.parentWin.contentView && record.parentWin.contentView.children.includes(record.frame)) {
+      record.parentWin.contentView.removeChildView(record.frame);
+    }
+  } catch (e) {}
+  try {
+    if (record.view && record.view.webContents && !record.view.webContents.isDestroyed()) {
+      record.view.webContents.destroy();
+    }
+  } catch (e) {}
+}
+
+function evictSuspendedExtensionPopups(keepKey) {
+  if (suspendedExtensionPopups.size <= EXTENSION_POPUP_SUSPEND_LIMIT) return;
+  const oldest = Array.from(suspendedExtensionPopups.entries())
+    .filter(([key]) => key !== keepKey)
+    .sort((a, b) => (a[1].suspendedAt || 0) - (b[1].suspendedAt || 0));
+  while (suspendedExtensionPopups.size > EXTENSION_POPUP_SUSPEND_LIMIT && oldest.length) {
+    destroySuspendedExtensionPopup(oldest.shift()[0]);
+  }
+}
+
+function destroySuspendedExtensionPopupsForWindow(win) {
+  if (!win) return;
+  const keys = [];
+  for (const [key, record] of suspendedExtensionPopups) {
+    if (!record || record.parentWin === win) keys.push(key);
+  }
+  for (const key of keys) destroySuspendedExtensionPopup(key);
+}
+
+function destroyExtensionPopupsForExtension(extensionId) {
+  if (!extensionId) return;
+  if (extensionPopupId === extensionId) {
+    hideExtensionPopup(extensionPopupParent, { destroy: true });
+  }
+  const keys = [];
+  for (const [key, record] of suspendedExtensionPopups) {
+    if (record && record.extensionId === extensionId) keys.push(key);
+  }
+  for (const key of keys) destroySuspendedExtensionPopup(key);
+}
+
+// Reattaches a suspended popup instead of loading the extension page again, so
+// the user comes back to the screen and values they left behind.
+function resumeExtensionPopup(parentWin, extensionId, rect) {
+  if (!parentWin || parentWin.isDestroyed() || !extensionId) return false;
+  const key = extensionPopupKey(parentWin, extensionId);
+  const record = suspendedExtensionPopups.get(key);
+  if (!record) return false;
+  suspendedExtensionPopups.delete(key);
+  if (record.timer) {
+    clearTimeout(record.timer);
+    record.timer = null;
+  }
+  const view = record.view;
+  const frame = record.frame;
+  if (!view || !frame || !view.webContents || view.webContents.isDestroyed()) return false;
+
+  extensionPopupView = view;
+  extensionPopupFrame = frame;
+  extensionPopupId = extensionId;
+  extensionPopupParent = parentWin;
+  extensionPopupAnchorRect = rect;
+  extensionPopupZoomFactor = record.zoom || 1;
+  extensionPopupAppliedSize = record.size || null;
+  extensionPopupVisible = false;
+
+  // Restore the view so the popup's own IPC still resolves to this window.
+  const state = getWindowState(parentWin);
+  if (state) {
+    state.extensionPopupView = view;
+    state.extensionPopupId = extensionId;
+  }
+
+  try {
+    if (parentWin.contentView && parentWin.contentView.children &&
+        !parentWin.contentView.children.includes(frame)) {
+      parentWin.contentView.addChildView(frame);
+    }
+  } catch (e) {}
+
+  const size = record.size || {
+    width: Math.round(EXTENSION_POPUP_DEFAULT_WIDTH * extensionPopupZoomFactor),
+    height: Math.round(300 * extensionPopupZoomFactor)
+  };
+  positionExtensionPopup(view, parentWin, rect, size.width, size.height);
+  extensionPopupAppliedSize = size;
+  revealExtensionPopup();
+  // The popup may have moved to another screen while it was hidden (email step
+  // to password step); measure again so it does not reopen at a stale height.
+  try { view.webContents.send('extensions:popup-measure'); } catch (e) {}
+  return true;
+}
+
 ipcMain.on('extensions:popup-resize', (event, measurement) => {
-  if (!extensionPopupView || extensionPopupView.webContents !== event.sender) return;
-  fitExtensionPopupToContent(measurement);
+  if (extensionPopupView && extensionPopupView.webContents === event.sender) {
+    fitExtensionPopupToContent(measurement);
+    return;
+  }
+  // A suspended popup may still move to a different screen while hidden;
+  // remember the new size so it reopens at the right height.
+  for (const record of suspendedExtensionPopups.values()) {
+    if (record.view && record.view.webContents === event.sender) {
+      record.size = extensionPopupSizeFor(measurement, record.zoom) || record.size;
+      return;
+    }
+  }
 });
 
 ipcMain.on('extensions:popup-zoom', (event) => {
@@ -6329,6 +6509,10 @@ function openExtensionPopup(event, payload) {
   hideContextMenu(parentWin);
   hideOmnibarPopup(parentWin);
   if (state.isPageColorPickerVisible) hidePageColorPicker(parentWin, state);
+
+  // A dismissed popup keeps its page alive, so reopening the same extension
+  // returns to the login step the user left instead of reloading the popup.
+  if (resumeExtensionPopup(parentWin, extensionId, rect)) return;
 
   const zoom = getExtensionPopupZoom();
   // A plain frame view paints the 1px outline behind the popup; the popup page
@@ -6384,6 +6568,10 @@ function openExtensionPopup(event, payload) {
   // Extensions may close their own popup with window.close(); drop the overlay
   // bookkeeping so the next open starts clean.
   view.webContents.on('destroyed', () => {
+    // The page may have been suspended (hidden but kept alive); forget that
+    // record too so the next open starts from a clean popup.
+    const suspendedKey = extensionPopupKey(parentWin, extensionId);
+    if (suspendedExtensionPopups.has(suspendedKey)) destroySuspendedExtensionPopup(suspendedKey);
     if (extensionPopupView !== view) return;
     const frameToRemove = extensionPopupFrame;
     extensionPopupView = null;
@@ -7016,6 +7204,7 @@ ipcMain.handle('extensions:install', async (event, input) => {
 
 ipcMain.handle('extensions:remove', async (event, extensionId) => {
   const list = await extensionHost.remove(extensionId);
+  destroyExtensionPopupsForExtension(extensionId);
   removeExtensionToolbarButton(extensionId);
   extensionContextMenus.delete(extensionId);
   extensionMenuSyncAt.delete(extensionId);

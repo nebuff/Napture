@@ -62,6 +62,21 @@ describe('Extension popup in-window overlay', () => {
     expect(mainJsContent).toMatch(/function openExtensionPopup\([\s\S]*?before-input-event[\s\S]*?hideExtensionPopup\(parentWin\)/);
   });
 
+  // A password manager runs its login flow inside the popup page. Hiding the
+  // popup to look a password up elsewhere must not reload it, or the user has to
+  // re-enter their email before reaching the password screen again.
+  it('keeps a hidden popup alive so its login flow resumes where it left off', () => {
+    expect(mainJsContent).toContain('const suspendedExtensionPopups = new Map();');
+    expect(mainJsContent).toMatch(/function suspendExtensionPopup\([\s\S]*?suspendedExtensionPopups\.set\(key, record\)/);
+    expect(mainJsContent).toMatch(/function hideExtensionPopup\(win, options\)[\s\S]*?suspendExtensionPopup\(parentWin, \{ view, frame, extensionId, zoom, size: appliedSize \}\)/);
+    expect(mainJsContent).toMatch(/function resumeExtensionPopup\([\s\S]*?revealExtensionPopup\(\)/);
+    expect(mainJsContent).toMatch(/resumeExtensionPopup\(parentWin, extensionId, rect\)\) return;/);
+    expect(mainJsContent).toMatch(/ipcMain\.on\('extensions:popup-resize'[\s\S]*?suspendedExtensionPopups\.values\(\)/);
+    expect(mainJsContent).toContain('destroySuspendedExtensionPopupsForWindow(win);');
+    expect(mainJsContent).toContain('destroyExtensionPopupsForExtension(extensionId);');
+    expect(popupPreloadJsContent).toContain("ipcRenderer.on('extensions:popup-measure'");
+  });
+
   it('registers the popup IPC channels and preload bridge', () => {
     expect(mainJsContent).toContain("ipcMain.on('hide-extension-popup'");
     expect(preloadJsContent).toContain('hideExtensionPopup:');

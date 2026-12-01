@@ -694,6 +694,14 @@ function reportPopupSize() {
   } catch (e) {}
 }
 
+// A popup that was hidden and is being restored may have changed screens while
+// it was out of sight (email step to password step), so the main process asks
+// for a fresh layout size before it repositions the popup.
+ipcRenderer.on('extensions:popup-measure', () => {
+  lastReportedPopupSize = null;
+  reportPopupSize();
+});
+
 function watchPopupSize() {
   applyPopupZoom();
   reportPopupSize();
