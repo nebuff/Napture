@@ -1,6 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const vm = require('vm');
+
+const { SHIM_MARKER, SHIM_SOURCE } = require('../../napture/extension-api-shim');
 
 let mockUserDataPath = path.join(os.tmpdir(), 'napture-ext-test-' + process.pid);
 
@@ -179,6 +182,99 @@ describe('Chrome Extension Host', () => {
         expect.stringContaining('Failed to load extension from'),
         expect.stringContaining('Extension ID mismatch')
       );
+    });
+  });
+
+  describe('service worker API shim', () => {
+    const WORKER_SOURCE = 'chrome.webNavigation.onCommitted.addListener(function () {});';
+
+    function storeExtension(background) {
+      const dir = path.join(mockUserDataPath, 'extensions', STORE_ID);
+      writeManifest(dir, {
+        name: 'Bitwarden Password Manager',
+        version: '2026.11.0',
+        background
+      });
+      fs.writeFileSync(path.join(dir, 'background.js'), WORKER_SOURCE);
+      loadExtension.mockResolvedValue({
+        id: STORE_ID,
+        name: 'Bitwarden Password Manager',
+        version: '2026.11.0',
+        manifest: { name: 'Bitwarden Password Manager', version: '2026.11.0' }
+      });
+      return path.join(dir, 'background.js');
+    }
+
+    it('prepends inert APIs so a worker that reads webNavigation can register', async () => {
+      const workerPath = storeExtension({ service_worker: 'background.js' });
+
+      await extensions.init();
+
+      const patched = fs.readFileSync(workerPath, 'utf8');
+      expect(patched.startsWith(SHIM_MARKER)).toBe(true);
+      expect(patched.endsWith(WORKER_SOURCE)).toBe(true);
+    });
+
+    it('does not duplicate the shim when the extension is loaded again', async () => {
+      const workerPath = storeExtension({ service_worker: 'background.js' });
+
+      await extensions.init();
+      await extensions.init();
+
+      const patched = fs.readFileSync(workerPath, 'utf8');
+      expect(patched.split(SHIM_MARKER)).toHaveLength(2);
+    });
+
+    it('shims Manifest V2 background scripts too', async () => {
+      const workerPath = storeExtension({ scripts: ['background.js'] });
+
+      await extensions.init();
+
+      expect(fs.readFileSync(workerPath, 'utf8')).toContain(SHIM_MARKER);
+    });
+
+    it('leaves extensions without a background script alone', async () => {
+      const workerPath = storeExtension(undefined);
+
+      await extensions.init();
+
+      expect(fs.readFileSync(workerPath, 'utf8')).toBe(WORKER_SOURCE);
+    });
+
+    it('ignores a worker path that escapes the extension directory', () => {
+      const outside = path.join(mockUserDataPath, 'outside.js');
+      fs.writeFileSync(outside, WORKER_SOURCE);
+      const dir = path.join(mockUserDataPath, 'extensions', STORE_ID);
+
+      const applied = extensions.shimBackgroundScript(dir, { background: { service_worker: '../outside.js' } });
+
+      expect(applied).toBe(false);
+      expect(fs.readFileSync(outside, 'utf8')).toBe(WORKER_SOURCE);
+    });
+  });
+
+  describe('extension API shim', () => {
+    function loadShim(chrome) {
+      vm.runInNewContext(SHIM_SOURCE, { chrome, Promise, Proxy });
+      return chrome;
+    }
+
+    it('fills in the APIs Electron leaves undefined', async () => {
+      const chrome = loadShim({});
+
+      expect(() => chrome.webNavigation.onCommitted.addListener(() => {})).not.toThrow();
+      expect(chrome.contextMenus.create({ title: 'Fill' })).toEqual(expect.any(String));
+      await expect(chrome.sidePanel.open({ windowId: 1 })).resolves.toBeUndefined();
+      await expect(chrome.notifications.create({ title: 'Copied' })).resolves.toEqual(expect.any(String));
+      await expect(chrome.privacy.network.networkPredictionEnabled.get({}))
+        .resolves.toMatchObject({ value: false });
+    });
+
+    it('keeps APIs Electron did implement', () => {
+      const existing = { onCommitted: { addListener: jest.fn() } };
+      const chrome = loadShim({ webNavigation: existing });
+
+      expect(chrome.webNavigation).toBe(existing);
     });
   });
 

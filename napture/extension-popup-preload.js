@@ -47,6 +47,10 @@ function installEarlyExtensionTabs() {
       tabs.create = mark((props) => callBridge('create', [props || {}]));
       tabs.query = mark((query) => callBridge('query', [query || {}]));
       tabs.update = mark((id, props) => callBridge('update', [id, props || {}]));
+      // Electron does not expose getCurrent to extension pages. Chrome returns
+      // undefined for popup windows, which is what extensions such as Bitwarden
+      // check to tell a popup apart from a tab.
+      tabs.getCurrent = mark(() => Promise.resolve(undefined));
       const windows = window.chrome.windows || (window.chrome.windows = {});
       windows.update = mark((id, props) => callBridge('updateWindow', [id, props || {}]));
       windows.getCurrent = mark(() => Promise.resolve({ id: -1, focused: true }));
@@ -84,7 +88,8 @@ function installChromeShim() {
     const tabs = {
       create: mark((props) => bridge.create(props || {})),
       query: mark((query) => bridge.query(query || {})),
-      update: mark((id, props) => bridge.update(id, props || {}))
+      update: mark((id, props) => bridge.update(id, props || {})),
+      getCurrent: mark(() => Promise.resolve(undefined))
     };
     // Keep the events and constants Electron did implement (onUpdated, ...),
     // including any captured before Electron replaced window.chrome.

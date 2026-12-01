@@ -132,6 +132,8 @@ describe.each(installers)('%s early extension tabs bootstrap', (file) => {
     expect(typeof chrome.tabs.create).toBe('function');
     expect(typeof chrome.tabs.query).toBe('function');
     expect(typeof chrome.tabs.update).toBe('function');
+    expect(typeof chrome.tabs.getCurrent).toBe('function');
+    await expect(chrome.tabs.getCurrent()).resolves.toBeUndefined();
     expect(typeof chrome.windows.update).toBe('function');
 
     await expect(chrome.tabs.create({ url: 'chrome-extension://test-extension/settings.html#/' }))
@@ -160,6 +162,10 @@ describe.each(installers)('%s extension chrome shim', (file, name) => {
     expect(typeof tabs.create).toBe('function');
     expect(typeof tabs.query).toBe('function');
     expect(typeof tabs.update).toBe('function');
+    // Bitwarden reads chrome.tabs.getCurrent while its popup boots; Electron
+    // does not implement it.
+    expect(typeof tabs.getCurrent).toBe('function');
+    await expect(tabs.getCurrent()).resolves.toBeUndefined();
     expect(typeof window.chrome.windows.update).toBe('function');
     expect(typeof window.chrome.windows.getCurrent).toBe('function');
 
