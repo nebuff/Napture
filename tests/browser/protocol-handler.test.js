@@ -1,4 +1,17 @@
-jest.mock('better-sqlite3', () => function() { return { exec: jest.fn(), prepare: () => ({ get: jest.fn(), all: jest.fn(() => []), run: jest.fn() }) }; }, { virtual: true });
+let mockSettings = {};
+let mockRows = [];
+jest.mock('better-sqlite3', () => function() {
+  return {
+    exec: jest.fn(),
+    prepare: () => ({
+      get: (key) => (key && Object.prototype.hasOwnProperty.call(mockSettings, key))
+        ? { value: JSON.stringify(mockSettings[key]) }
+        : undefined,
+      all: () => mockRows,
+      run: jest.fn()
+    })
+  };
+}, { virtual: true });
 jest.mock('electron', () => ({ app: { getPath: jest.fn(() => require('os').tmpdir()) }, protocol: { registerStringProtocol: jest.fn() } }));
 const { getRouteFromUrl, handleCustomProtocolRequest } = require('../../napture/protocol-handler');
 
@@ -146,5 +159,54 @@ describe('Protocol Handler Security and Asset Routing', () => {
 
     expect(response.headers.get('content-type')).toBe('application/json');
     expect(await response.json()).toEqual(['', []]);
+  });
+
+  it('should complete domains from history when inline autocomplete is enabled', async () => {
+    mockRows = [{ url: 'https://youtube.com/', title: 'YouTube', visit_count: 10, last_visited_timestamp: Date.now() }];
+    try {
+      const response = await handleCustomProtocolRequest({
+        url: 'napture://suggest?q=you',
+        method: 'GET',
+        headers: new Headers()
+      });
+
+      expect(await response.json()).toEqual(['you', ['youtube.com']]);
+    } finally {
+      mockRows = [];
+    }
+  });
+
+  it('should serve no domain completions when inline autocomplete is disabled', async () => {
+    mockRows = [{ url: 'https://youtube.com/', title: 'YouTube', visit_count: 10, last_visited_timestamp: Date.now() }];
+    mockSettings.inlineAutocomplete = false;
+    try {
+      const response = await handleCustomProtocolRequest({
+        url: 'napture://suggest?q=you',
+        method: 'GET',
+        headers: new Headers()
+      });
+
+      expect(await response.json()).toEqual(['you', []]);
+    } finally {
+      mockRows = [];
+      delete mockSettings.inlineAutocomplete;
+    }
+  });
+
+  it('should serve local-only suggestions without contacting a provider by default', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(() => Promise.reject(new Error('network disabled')));
+    try {
+      const response = await handleCustomProtocolRequest({
+        url: 'napture://suggest?q=you',
+        method: 'GET',
+        headers: new Headers()
+      });
+
+      expect(response.headers.get('content-type')).toBe('application/json');
+      expect(await response.json()).toEqual(['you', []]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

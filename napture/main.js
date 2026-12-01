@@ -64,7 +64,8 @@ function isWindows11() {
 }
 
 let db = null;
-const { initDB, searchHistory, addHistory, getSetting, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, clearAllSessions, optimizeDatabase, setHistoryChangeListener } = require('./db/history');
+const { initDB, searchHistory, addHistory, getSetting, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, clearAllSessions, optimizeDatabase, setHistoryChangeListener, getBookmarks } = require('./db/history');
+const { buildDomainSuggestions, mergeDomainSuggestions, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const containerStore = require('./containers');
 containerStore.setSessionModule(session);
 
@@ -5021,23 +5022,39 @@ ipcMain.on('reload', (event) => {
 });
 
 ipcMain.handle('get-suggestions', async (event, query) => {
-  if (!query) return ['', []];
+  const value = String(query == null ? '' : query).trim();
+  if (!value) return ['', []];
+  if (getSetting('inlineAutocomplete', true) === false) return [value, []];
 
-  // 1. Search suggestions from Google's public suggestion endpoint
+  // Local history and bookmarks always rank first and never leave the device.
+  // The address bar only fills in bare domains, so every result is a host name
+  // that starts with what the user typed. Wrap the DB reads so a locked
+  // database cannot break the bar while the user is typing.
+  let local = [];
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1000);
-    const res = await fetch(`https://suggestqueries.google.com/complete/search?client=firefox&q=${encodeURIComponent(query)}`, {
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-    if (res.ok) {
-      const data = await res.json();
-      return data;
-    }
-  } catch (e) {}
+    local = buildDomainSuggestions(value, {
+      history: searchHistory(value, 200) || [],
+      bookmarks: getBookmarks() || []
+    }, 5);
+  } catch (e) {
+    local = [];
+  }
 
-  return [query, []];
+  let suggestions = mergeDomainSuggestions(local, [], value, 5);
+
+  // Provider completions are optional, only requested when the user enabled
+  // search-engine suggestions, and only used when history has no match so
+  // inline completion stays instant.
+  if (suggestions.length === 0 && value.length >= 2) {
+    try {
+      if (isProviderSuggestionsEnabled(getSetting('addressSuggestions', false))) {
+        const remote = await fetchProviderSuggestions(value, { timeoutMs: 400 });
+        suggestions = mergeDomainSuggestions(local, remote, value, 5);
+      }
+    } catch (e) {}
+  }
+
+  return [value, suggestions];
 });
 
 ipcMain.on('select-suggestion', (event, sug) => {
@@ -8666,7 +8683,8 @@ function getDefaultSettings() {
     fontFamily: 'Inter, Outfit, sans-serif',
     fontSize: 'medium',
     searchEngine: 'duckduckgo',
-    addressSuggestions: true,
+    addressSuggestions: false,
+    inlineAutocomplete: true,
     showFullUrl: false,
     safeBrowsing: 'standard',
     blockCookies: 'incognito',

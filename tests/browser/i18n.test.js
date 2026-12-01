@@ -32,6 +32,12 @@ describe('i18n Localization Engine', () => {
     expect(i18n.t('folder_hover_label', 'cute')).toBe('Huvvew to Open Fowdews');
   });
 
+  it('exposes the inline autocomplete setting in every language', () => {
+    expect(i18n.t('inline_autocomplete_label', 'en-US')).toBe('Inline Domain Autocomplete');
+    expect(i18n.t('inline_autocomplete_label', 'en-CA')).toBe('Inline Domain Autocomplete');
+    expect(i18n.t('inline_autocomplete_label', 'cute')).toBe('Inwine Domain AutoCompwete');
+  });
+
   it('normalizes language aliases properly', () => {
     expect(i18n.normalizeLang('en-UWU')).toBe('cute');
     expect(i18n.normalizeLang('cute-en')).toBe('cute');

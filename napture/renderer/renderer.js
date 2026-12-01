@@ -87,7 +87,8 @@ const DEFAULT_SIDEBAR_BOTTOM_LAYOUT = [
 
 let currentSettings = {
   searchEngine: 'duckduckgo',
-  addressSuggestions: true,
+  addressSuggestions: false,
+  inlineAutocomplete: true,
   showFullUrl: false,
   showHomeBtn: true,
   homeUrl: 'napture://welcome',
@@ -123,6 +124,9 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.getS
         }
         window.currentSettings = currentSettings;
         applySettingsToUI();
+        if (currentSettings.inlineAutocomplete === false) {
+          clearInlineCompletion();
+        }
         if (data.key === 'toolbarLayout' || data.key === 'ALL' || data.key === 'ALL_RESET') {
           if (!isToolbarCustomizing) {
             if (typeof loadToolbarState === 'function') loadToolbarState();
@@ -3186,25 +3190,82 @@ if (newTabBtn) {
   });
 }
 
-// Address Bar Suggestions Controller
+// Address bar autocomplete: domains are filled into the bar inline, with the
+// part the user has not typed selected. The dropdown is only used for Quick
+// Site Snippets, which are commands rather than domain completions.
 const addressSuggestions = document.getElementById('address-suggestions');
 const addressContainer = document.getElementById('address-container');
 let addressSugIndex = -1;
 let currentAddressSuggestions = [];
 let addressDebounce = null;
+let addressSuggestionRequest = 0;
 let isAddressSuggestionsActive = false;
+let inlinePrefix = '';
 
 function hideAddressSuggestions() {
+  // Invalidate any in-flight lookup so a slow response cannot reopen the list.
+  addressSuggestionRequest++;
+  const wasActive = isAddressSuggestionsActive;
   isAddressSuggestionsActive = false;
+  inlinePrefix = '';
   if (addressSuggestions) {
     addressSuggestions.innerHTML = '';
     addressSuggestions.classList.add('hidden');
   }
   addressSugIndex = -1;
   currentAddressSuggestions = [];
-  if (window.naptureAPI && window.naptureAPI.updateSuggestionsOverlay) {
+  if (wasActive && window.naptureAPI && window.naptureAPI.updateSuggestionsOverlay) {
     window.naptureAPI.updateSuggestionsOverlay({ suggestions: [], bounds: { x: 0, y: 0, width: 0 } });
   }
+}
+
+function clearInlineCompletion() {
+  addressSuggestionRequest++;
+  clearTimeout(addressDebounce);
+  addressDebounce = null;
+  inlinePrefix = '';
+}
+
+function canInlineComplete(value) {
+  if (!value) return false;
+  if (value.includes('/') || value.includes(' ') || value.includes('://')) return false;
+  return !/^(about|settings|keyboard|shortcuts|welcome|start|newtab|history)$/i.test(value);
+}
+
+// The suffix stays selected so the next keystroke replaces it and Enter accepts
+// it, matching the inline completion shown in the browser's own address bar.
+function applyInlineCompletion(typed, suggestion) {
+  if (!addressInput || typeof suggestion !== 'string') return;
+  const domain = suggestion.trim();
+  if (!domain || domain.length <= typed.length) return;
+  if (!domain.includes('.') || /[\s/]/.test(domain) || domain.includes('://')) return;
+  if (domain.slice(0, typed.length).toLowerCase() !== typed.toLowerCase()) return;
+  inlinePrefix = typed;
+  addressInput.value = typed + domain.slice(typed.length);
+  try {
+    addressInput.setSelectionRange(typed.length, addressInput.value.length);
+  } catch (e) {}
+}
+
+function revertInlineCompletion() {
+  if (!addressInput) return;
+  const prefix = inlinePrefix;
+  clearInlineCompletion();
+  if (prefix) {
+    addressInput.value = prefix;
+    try { addressInput.setSelectionRange(prefix.length, prefix.length); } catch (e) {}
+  }
+}
+
+// Tab/ArrowRight keep the completed value and drop the selection, so a later
+// Escape no longer treats it as a pending suggestion.
+function acceptInlineCompletion() {
+  if (!addressInput || !inlinePrefix) return;
+  inlinePrefix = '';
+  try {
+    const end = addressInput.value.length;
+    addressInput.setSelectionRange(end, end);
+  } catch (e) {}
 }
 
 function renderAddressSuggestions() {
@@ -3267,40 +3328,68 @@ if (addressDisplay) {
 }
 
 if (addressInput && addressSuggestions) {
-  addressInput.addEventListener('input', () => {
+  addressInput.addEventListener('input', (event) => {
     clearTimeout(addressDebounce);
-    const val = addressInput.value.trim();
-    if (!val || val.startsWith('http://') || val.startsWith('https://') || val.startsWith('napture://') || val.startsWith('ne://') || val.includes('://') || /^(about|settings|keyboard|shortcuts|welcome|start|newtab)$/i.test(val)) {
-      hideAddressSuggestions();
-      return;
-    }
-    closeAllPopups('address-suggestions');
+    const inputType = event && typeof event.inputType === 'string' ? event.inputType : '';
+    const typed = addressInput.value;
+    const val = typed.trim();
 
-    // Check for matching Quick Site Snippets
+    // Quick Site Snippets keep the command list; they are not domains.
     if (val.charAt(0) === '.') {
       const snippetMatches = getSnippetSuggestions(val);
       if (snippetMatches.length > 0) {
+        addressSuggestionRequest++;
+        inlinePrefix = '';
         currentAddressSuggestions = snippetMatches;
+        addressSugIndex = -1;
         renderAddressSuggestions();
         return;
       }
     }
 
+    hideAddressSuggestions();
+
+    // Inline autocomplete can be disabled without affecting Quick Site
+    // Snippets, which are handled above.
+    if (currentSettings && currentSettings.inlineAutocomplete === false) {
+      return;
+    }
+
+    // Only bare domains are completed inline; paths, spaces, schemes and
+    // internal pages are left exactly as typed.
+    if (!canInlineComplete(val) || inputType.startsWith('delete') || (event && event.isComposing)) {
+      return;
+    }
+
+    closeAllPopups('address-suggestions');
+
+    const requestId = addressSuggestionRequest;
     addressDebounce = setTimeout(() => {
-      if (window.naptureAPI && window.naptureAPI.getSuggestions) {
-        window.naptureAPI.getSuggestions(val)
-          .then(data => {
-            currentAddressSuggestions = (data && data[1]) ? data[1].slice(0, 6) : [];
-            renderAddressSuggestions();
-          })
-          .catch(() => hideAddressSuggestions());
-      } else {
-        hideAddressSuggestions();
-      }
-    }, 120);
+      if (!window.naptureAPI || !window.naptureAPI.getSuggestions) return;
+      window.naptureAPI.getSuggestions(val)
+        .then(data => {
+          // A newer keystroke, a hidden list, or an edited value always wins.
+          if (requestId !== addressSuggestionRequest) return;
+          if (!addressInput || document.activeElement !== addressInput) return;
+          if (addressInput.value !== typed) return;
+          const suggestion = data && Array.isArray(data[1]) ? data[1][0] : null;
+          applyInlineCompletion(typed, suggestion);
+        })
+        .catch(() => {});
+    }, 60);
   });
 
   addressInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && inlinePrefix) {
+      e.preventDefault();
+      revertInlineCompletion();
+      return;
+    }
+    if (inlinePrefix && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'Tab' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      acceptInlineCompletion();
+      return;
+    }
     if (isAddressSuggestionsActive) {
       if (e.key === 'ArrowDown') {
         if (currentAddressSuggestions.length > 0) {
@@ -3345,6 +3434,7 @@ if (addressInput && addressSuggestions) {
 
   addressInput.addEventListener('focus', () => {
     isSelectingAddress = true;
+    clearInlineCompletion();
     requestAnimationFrame(() => {
       addressInput.select();
       saveInputSelection();
@@ -3377,6 +3467,7 @@ if (addressInput && addressSuggestions) {
     setTimeout(() => {
       if (document.activeElement === addressInput) return;
       if (isAddressSuggestionsActive) return;
+      clearInlineCompletion();
       hideAddressInput();
     }, 100);
   });
@@ -3384,6 +3475,7 @@ if (addressInput && addressSuggestions) {
   window.addEventListener('blur', () => {
     isSelectingAddress = false;
     if (!isAddressSuggestionsActive) {
+      clearInlineCompletion();
       hideAddressInput();
     }
   });
@@ -3391,6 +3483,7 @@ if (addressInput && addressSuggestions) {
   document.addEventListener('click', (e) => {
     if (addressContainer && !addressContainer.contains(e.target)) {
       hideAddressSuggestions();
+      clearInlineCompletion();
       hideAddressInput(true);
     }
   });

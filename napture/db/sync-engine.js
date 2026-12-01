@@ -486,7 +486,8 @@ function getChangedUserSettings() {
       { id: 'margin-1', type: 'margin', name: 'Flexible Space', enabled: true },
       { id: 'address-container', type: 'system', name: 'Address Bar & Search', enabled: true }
     ]),
-    addressSuggestions: true,
+    addressSuggestions: false,
+    inlineAutocomplete: true,
     showFullUrl: false,
     searchEngine: 'duckduckgo',
     safeBrowsing: 'standard',

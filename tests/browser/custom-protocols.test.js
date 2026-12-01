@@ -15,6 +15,7 @@ const {
   handleCustomProtocolRequest,
   setupProtocolHandlers
 } = require('../../napture/protocol-handler');
+const { getInlineScripts } = require('./helpers/inline-script');
 
 describe('Custom Protocol Handlers & Route Resolution', () => {
   describe('getRouteFromUrl', () => {
@@ -111,6 +112,17 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
       expect(text).toContain('New Tab');
     });
 
+    it('compiles every inline script on the new tab page', async () => {
+      const res = handleCustomProtocolRequest({ url: 'napture://welcome' });
+      const text = await res.text();
+      const scripts = getInlineScripts(text);
+
+      expect(scripts.length).toBeGreaterThan(0);
+      scripts.forEach((source) => {
+        expect(() => new Function(source)).not.toThrow();
+      });
+    });
+
     it('wires Quick Site Snippets into the new tab page search box', async () => {
       const res = handleCustomProtocolRequest({ url: 'napture://welcome' });
       const text = await res.text();
@@ -119,6 +131,8 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
       expect(text).toContain('var snippetList');
       expect(text).toContain('NaptureSnippets.resolve(q, snippetList)');
       expect(text).toContain('NaptureSnippets.suggestions(val, snippetList)');
+      expect(text).toContain('acceptInlineCompletion()');
+      expect(text).toContain('e.key === "Tab" || e.key === "ArrowRight"');
       // Snippets must win before the search/domain fallbacks.
       const submitIndex = text.indexOf('NaptureSnippets.resolve(q, snippetList)');
       const searchFallbackIndex = text.indexOf('targetUrl = searchBaseUrl');

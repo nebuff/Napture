@@ -1,222 +1,167 @@
-// Test suite for omnibar search suggestion fetching and caching
+/**
+ * @jest-environment jsdom
+ */
+const { loadRendererFixture, setRendererSetting } = require('./helpers/renderer-fixture');
 
-describe('Address Bar Suggestions Controller', () => {
-  let addressInput;
-  let addressSuggestions;
-  let addressContainer;
-  let addressSugIndex;
-  let currentAddressSuggestions;
-  let addressOriginalQuery;
-  let isAddressSuggestionsActive;
-  let updateOverlayMock;
-  let handleAddressSubmitMock;
+let addressInput;
+let getSuggestions;
 
-  beforeEach(() => {
-    addressInput = { value: '', blur: jest.fn() };
-    addressSuggestions = {
-      innerHTML: '',
-      children: [],
-      classList: {
-        classes: new Set(['hidden']),
-        add: function(c) { this.classes.add(c); },
-        remove: function(c) { this.classes.delete(c); },
-        contains: function(c) { return this.classes.has(c); }
-      },
-      appendChild: function(child) { this.children.push(child); }
-    };
-    addressContainer = {
-      getBoundingClientRect: () => ({ left: 100, bottom: 40, width: 500 })
-    };
-    addressSugIndex = -1;
-    currentAddressSuggestions = [];
-    addressOriginalQuery = '';
-    isAddressSuggestionsActive = false;
-    updateOverlayMock = jest.fn();
-    handleAddressSubmitMock = jest.fn();
+function dispatchInput(value, inputType = 'insertText') {
+  addressInput.value = value;
+  const event = new window.Event('input', { bubbles: true });
+  event.inputType = inputType;
+  addressInput.dispatchEvent(event);
+}
+
+async function flushCompletion() {
+  jest.advanceTimersByTime(60);
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+beforeAll(() => {
+  jest.useFakeTimers();
+  loadRendererFixture();
+  addressInput = document.getElementById('address-input');
+  getSuggestions = jest.fn();
+  window.naptureAPI.getSuggestions = getSuggestions;
+});
+
+afterAll(() => {
+  jest.useRealTimers();
+});
+
+beforeEach(() => {
+  setRendererSetting('inlineAutocomplete', true);
+  getSuggestions.mockReset();
+  addressInput.classList.remove('hidden');
+  addressInput.value = '';
+  addressInput.focus();
+});
+
+afterEach(() => {
+  setRendererSetting('inlineAutocomplete', true);
+});
+
+describe('Address bar inline domain autocomplete', () => {
+  it('fills the bar with the domain and selects only the untyped suffix', async () => {
+    getSuggestions.mockResolvedValue(['you', ['youtube.com']]);
+
+    dispatchInput('you');
+    await flushCompletion();
+
+    expect(getSuggestions).toHaveBeenCalledWith('you');
+    expect(addressInput.value).toBe('youtube.com');
+    expect(addressInput.selectionStart).toBe(3);
+    expect(addressInput.selectionEnd).toBe(11);
   });
 
-  function hideAddressSuggestions() {
-    isAddressSuggestionsActive = false;
-    addressSugIndex = -1;
-    currentAddressSuggestions = [];
-    addressOriginalQuery = '';
-    if (addressSuggestions) {
-      addressSuggestions.innerHTML = '';
-      addressSuggestions.classList.add('hidden');
-    }
-    updateOverlayMock({ suggestions: [], bounds: { x: 0, y: 0, width: 0 }, selectedIndex: -1 });
-  }
+  it('keeps the original text when there is no domain match', async () => {
+    getSuggestions.mockResolvedValue(['zzz', []]);
 
-  function renderAddressSuggestions(selectedIndex = addressSugIndex) {
-    if (currentAddressSuggestions.length === 0) {
-      hideAddressSuggestions();
-      return;
-    }
-    isAddressSuggestionsActive = true;
-    const rect = addressContainer.getBoundingClientRect();
-    updateOverlayMock({
-      suggestions: currentAddressSuggestions,
-      bounds: { x: rect.left, y: rect.bottom, width: rect.width },
-      isLight: false,
-      selectedIndex: selectedIndex
-    });
-  }
+    dispatchInput('zzz');
+    await flushCompletion();
 
-  function handleKeydown(key) {
-    if (key === 'ArrowDown') {
-      if (isAddressSuggestionsActive && currentAddressSuggestions.length > 0) {
-        addressSugIndex++;
-        if (addressSugIndex >= currentAddressSuggestions.length) {
-          addressSugIndex = -1;
-          addressInput.value = addressOriginalQuery;
-        } else {
-          addressInput.value = currentAddressSuggestions[addressSugIndex];
-        }
-        renderAddressSuggestions(addressSugIndex);
-      }
-    } else if (key === 'ArrowUp') {
-      if (isAddressSuggestionsActive && currentAddressSuggestions.length > 0) {
-        addressSugIndex--;
-        if (addressSugIndex < -1) {
-          addressSugIndex = currentAddressSuggestions.length - 1;
-        }
-        if (addressSugIndex === -1) {
-          addressInput.value = addressOriginalQuery;
-        } else {
-          addressInput.value = currentAddressSuggestions[addressSugIndex];
-        }
-        renderAddressSuggestions(addressSugIndex);
-      }
-    } else if (key === 'Enter') {
-      if (addressSugIndex >= 0 && currentAddressSuggestions[addressSugIndex]) {
-        addressInput.value = currentAddressSuggestions[addressSugIndex];
-      }
-      hideAddressSuggestions();
-      handleAddressSubmitMock();
-      addressInput.blur();
-    } else if (key === 'Escape') {
-      if (isAddressSuggestionsActive) {
-        if (addressOriginalQuery) {
-          addressInput.value = addressOriginalQuery;
-        }
-        hideAddressSuggestions();
-      }
-    }
-  }
-
-  it('should initialize with suggestions hidden and index -1', () => {
-    expect(addressSugIndex).toBe(-1);
-    expect(isAddressSuggestionsActive).toBe(false);
+    expect(addressInput.value).toBe('zzz');
   });
 
-  it('should correctly render suggestions and send bounds + selectedIndex to overlay', () => {
-    currentAddressSuggestions = ['github', 'github copilot', 'github status'];
-    renderAddressSuggestions(-1);
+  it('stops completing domains when the setting is turned off', async () => {
+    setRendererSetting('inlineAutocomplete', false);
 
-    expect(isAddressSuggestionsActive).toBe(true);
-    expect(updateOverlayMock).toHaveBeenCalledWith(expect.objectContaining({
-      suggestions: ['github', 'github copilot', 'github status'],
-      bounds: { x: 100, y: 40, width: 500 },
-      selectedIndex: -1
-    }));
+    dispatchInput('you');
+    await flushCompletion();
+
+    expect(getSuggestions).not.toHaveBeenCalled();
+    expect(addressInput.value).toBe('you');
   });
 
-  it('should navigate down through suggestions on ArrowDown and cycle back to original query', () => {
-    addressOriginalQuery = 'git';
-    addressInput.value = 'git';
-    currentAddressSuggestions = ['github', 'github desktop', 'gitlab'];
-    isAddressSuggestionsActive = true;
+  it('does not request completions for paths, schemes or internal pages', async () => {
+    dispatchInput('youtube.com/watch');
+    await flushCompletion();
+    dispatchInput('https://youtube');
+    await flushCompletion();
+    dispatchInput('settings');
+    await flushCompletion();
 
-    // ArrowDown 1 -> first suggestion 'github'
-    handleKeydown('ArrowDown');
-    expect(addressSugIndex).toBe(0);
-    expect(addressInput.value).toBe('github');
-    expect(updateOverlayMock).toHaveBeenLastCalledWith(expect.objectContaining({ selectedIndex: 0 }));
-
-    // ArrowDown 2 -> second suggestion 'github desktop'
-    handleKeydown('ArrowDown');
-    expect(addressSugIndex).toBe(1);
-    expect(addressInput.value).toBe('github desktop');
-    expect(updateOverlayMock).toHaveBeenLastCalledWith(expect.objectContaining({ selectedIndex: 1 }));
-
-    // ArrowDown 3 -> third suggestion 'gitlab'
-    handleKeydown('ArrowDown');
-    expect(addressSugIndex).toBe(2);
-    expect(addressInput.value).toBe('gitlab');
-    expect(updateOverlayMock).toHaveBeenLastCalledWith(expect.objectContaining({ selectedIndex: 2 }));
-
-    // ArrowDown 4 -> cycles back to original typed query 'git' (index -1)
-    handleKeydown('ArrowDown');
-    expect(addressSugIndex).toBe(-1);
-    expect(addressInput.value).toBe('git');
-    expect(updateOverlayMock).toHaveBeenLastCalledWith(expect.objectContaining({ selectedIndex: -1 }));
+    expect(getSuggestions).not.toHaveBeenCalled();
   });
 
-  it('should navigate up through suggestions on ArrowUp and wrap to end', () => {
-    addressOriginalQuery = 'git';
-    addressInput.value = 'git';
-    currentAddressSuggestions = ['github', 'github desktop', 'gitlab'];
-    isAddressSuggestionsActive = true;
+  it('does not refill the completion after Backspace', async () => {
+    getSuggestions.mockResolvedValue(['you', ['youtube.com']]);
+    dispatchInput('you');
+    await flushCompletion();
+    expect(addressInput.value).toBe('youtube.com');
 
-    // ArrowUp from -1 -> wraps to last suggestion 'gitlab' (index 2)
-    handleKeydown('ArrowUp');
-    expect(addressSugIndex).toBe(2);
-    expect(addressInput.value).toBe('gitlab');
-    expect(updateOverlayMock).toHaveBeenLastCalledWith(expect.objectContaining({ selectedIndex: 2 }));
+    getSuggestions.mockClear();
+    dispatchInput('you', 'deleteContentBackward');
+    await flushCompletion();
 
-    // ArrowUp -> second suggestion 'github desktop' (index 1)
-    handleKeydown('ArrowUp');
-    expect(addressSugIndex).toBe(1);
-    expect(addressInput.value).toBe('github desktop');
-
-    // ArrowUp -> first suggestion 'github' (index 0)
-    handleKeydown('ArrowUp');
-    expect(addressSugIndex).toBe(0);
-    expect(addressInput.value).toBe('github');
-
-    // ArrowUp -> returns to original query 'git' (index -1)
-    handleKeydown('ArrowUp');
-    expect(addressSugIndex).toBe(-1);
-    expect(addressInput.value).toBe('git');
+    expect(getSuggestions).not.toHaveBeenCalled();
+    expect(addressInput.value).toBe('you');
   });
 
-  it('should submit on Enter, hide suggestions, and blur input', () => {
-    currentAddressSuggestions = ['github'];
-    isAddressSuggestionsActive = true;
-    addressInput.value = 'github';
+  it('reverts to the typed text on Escape', async () => {
+    getSuggestions.mockResolvedValue(['you', ['youtube.com']]);
+    dispatchInput('you');
+    await flushCompletion();
 
-    handleKeydown('Enter');
-    expect(handleAddressSubmitMock).toHaveBeenCalled();
-    expect(isAddressSuggestionsActive).toBe(false);
-    expect(addressInput.blur).toHaveBeenCalled();
+    addressInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    expect(addressInput.value).toBe('you');
+    expect(addressInput.selectionStart).toBe(3);
+    expect(addressInput.selectionEnd).toBe(3);
   });
 
-  it('should submit the highlighted suggestion when pressing Enter during arrow navigation', () => {
-    addressOriginalQuery = 'lol';
-    addressInput.value = 'lol';
-    currentAddressSuggestions = ['lol', 'lola blankets', 'loldle'];
-    isAddressSuggestionsActive = true;
+  it.each(['Tab', 'ArrowRight'])('accepts the completion with %s', async (key) => {
+    getSuggestions.mockResolvedValue(['you', ['youtube.com']]);
+    dispatchInput('you');
+    await flushCompletion();
 
-    // Navigate to 'loldle' (index 2)
-    handleKeydown('ArrowDown'); // index 0 ('lol')
-    handleKeydown('ArrowDown'); // index 1 ('lola blankets')
-    handleKeydown('ArrowDown'); // index 2 ('loldle')
-    expect(addressSugIndex).toBe(2);
+    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    addressInput.dispatchEvent(event);
 
-    handleKeydown('Enter');
-    expect(addressInput.value).toBe('loldle');
-    expect(handleAddressSubmitMock).toHaveBeenCalled();
-    expect(isAddressSuggestionsActive).toBe(false);
+    expect(event.defaultPrevented).toBe(true);
+    expect(addressInput.value).toBe('youtube.com');
+    expect(addressInput.selectionStart).toBe(11);
+    expect(addressInput.selectionEnd).toBe(11);
+
+    // Once accepted, Escape must not undo the value.
+    addressInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(addressInput.value).toBe('youtube.com');
   });
 
-  it('should restore original query and hide suggestions on Escape', () => {
-    addressOriginalQuery = 'my search';
-    addressInput.value = 'my search suggestion';
-    currentAddressSuggestions = ['my search suggestion'];
-    isAddressSuggestionsActive = true;
+  it('leaves Shift+Tab alone while a completion is pending', async () => {
+    getSuggestions.mockResolvedValue(['you', ['youtube.com']]);
+    dispatchInput('you');
+    await flushCompletion();
 
-    handleKeydown('Escape');
-    expect(addressInput.value).toBe('my search');
-    expect(isAddressSuggestionsActive).toBe(false);
+    const event = new window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    addressInput.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(addressInput.value).toBe('youtube.com');
+    expect(addressInput.selectionStart).toBe(3);
+    expect(addressInput.selectionEnd).toBe(11);
+  });
+
+  it('ignores a slow response for older typed text', async () => {
+    let resolveFirst;
+    getSuggestions
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce(['yout', ['youtube.com']]);
+
+    dispatchInput('you');
+    jest.advanceTimersByTime(60);
+    dispatchInput('yout');
+    await flushCompletion();
+    expect(addressInput.value).toBe('youtube.com');
+    expect(addressInput.selectionStart).toBe(4);
+
+    resolveFirst(['you', ['youtube.com']]);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(addressInput.value).toBe('youtube.com');
+    expect(addressInput.selectionStart).toBe(4);
   });
 });

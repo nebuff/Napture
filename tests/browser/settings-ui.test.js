@@ -74,6 +74,21 @@ describe('Settings UI Protocol Tab Visibility', () => {
   });
 });
 
+describe('Inline autocomplete setting', () => {
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  it('is enabled by default and rendered as a toggle', () => {
+    const { buildSettingsPage, getDefaultSettings } = require('../../napture/settings-ui');
+
+    expect(getDefaultSettings().inlineAutocomplete).toBe(true);
+    const html = buildSettingsPage();
+    expect(html).toContain('id="setting-inlineAutocomplete"');
+    expect(html).toContain('Inline Domain Autocomplete');
+  });
+});
+
 describe('Settings UI Languages and Options', () => {
   const versionsPath = path.resolve(__dirname, '../../napture/versions.json');
   const originalEnv = { ...process.env };
