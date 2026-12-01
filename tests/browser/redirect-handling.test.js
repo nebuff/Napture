@@ -24,6 +24,21 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
       expect(unwrapRedirectUrl(input)).toBe('https://duckduckgo.com/about');
     });
 
+    it('unwraps DuckDuckGo redirects from DuckDuckGo subdomains', () => {
+      const input = 'https://html.duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fpage';
+      expect(unwrapRedirectUrl(input)).toBe('https://example.com/page');
+    });
+
+    it('ignores look-alike hosts that only contain duckduckgo.com as a substring', () => {
+      const target = 'https://evil.example/';
+      const build = (host) => `https://${host}/l/?uddg=${encodeURIComponent(target)}`;
+
+      for (const host of ['duckduckgo.com.evil.example', 'evilduckduckgo.com', 'notduckduckgo.com.evil.example']) {
+        const input = build(host);
+        expect(unwrapRedirectUrl(input)).toBe(input);
+      }
+    });
+
     it('preserves normal Google search and homepage URLs unchanged', () => {
       expect(unwrapRedirectUrl('https://www.google.com/search?q=test+query')).toBe('https://www.google.com/search?q=test+query');
       expect(unwrapRedirectUrl('https://www.google.com/')).toBe('https://www.google.com/');

@@ -97,7 +97,10 @@ function unwrapRedirectUrl(rawUrl) {
     }
 
     // DuckDuckGo redirect: duckduckgo.com/l/?uddg=...
-    if (host.includes('duckduckgo.com') && parsed.pathname === '/l/') {
+    // Match the parsed host exactly (or a real subdomain of it) so look-alike
+    // hosts such as duckduckgo.com.evil.example are not treated as DuckDuckGo.
+    const isDuckDuckGoHost = host === 'duckduckgo.com' || host.endsWith('.duckduckgo.com');
+    if (isDuckDuckGoHost && parsed.pathname === '/l/') {
       const target = parsed.searchParams.get('uddg');
       if (target && (target.startsWith('http://') || target.startsWith('https://'))) {
         return target;
