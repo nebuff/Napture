@@ -1,0 +1,17 @@
+version: 2
+
+# One batch of npm updates a week instead of a stream of daily PRs. Runtime and
+# tooling dependencies are grouped separately so a major bump in the build chain
+# cannot land in the same pull request as a runtime change.
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      npm-production:
+        dependency-type: production
+      npm-development:
+        dependency-type: development
