@@ -176,25 +176,18 @@ function installExtensionChromeShim() {
       update: mark((id, props, callback) => bridged('update', [id, props || {}], callback)),
       get: mark((id, callback) => bridged('get', [id], callback)),
       reload: mark((id, callback) => bridged('reload', [id], callback)),
-      getCurrent: mark((callback) => bridged('getCurrent', [], callback)),
-      // Tab events are not forwarded by Electron's extension bridge yet; keep
-      // listener registration working so password managers do not crash.
-      onActivated: noopEvent(),
-      onActiveChanged: noopEvent(),
-      onCreated: noopEvent(),
-      onUpdated: noopEvent(),
-      onRemoved: noopEvent(),
-      onHighlighted: noopEvent(),
-      onMoved: noopEvent(),
-      onReplaced: noopEvent(),
-      onAttached: noopEvent(),
-      onDetached: noopEvent(),
-      onZoomChange: noopEvent()
+      getCurrent: mark((callback) => bridged('getCurrent', [], callback))
     };
     // Keep the events and constants Electron did implement (onUpdated, ...),
     // including any captured before Electron replaced window.chrome.
     copyMissing(tabs, fallback);
     copyMissing(tabs, source);
+    // Tab events are not forwarded by Electron's extension bridge yet; keep
+    // listener registration working so password managers do not crash.
+    for (const eventName of ['onActivated', 'onActiveChanged', 'onCreated', 'onUpdated', 'onRemoved',
+      'onHighlighted', 'onMoved', 'onReplaced', 'onAttached', 'onDetached', 'onZoomChange']) {
+      if (!tabs[eventName]) tabs[eventName] = noopEvent();
+    }
     return tabs;
   };
 

@@ -81,8 +81,8 @@ describe('Extension popup in-window overlay', () => {
     expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-get-current'");
     expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-reload'");
     expect(popupPreloadJsContent).toContain("extensions:tabs-get");
-    expect(popupPreloadJsContent).toContain('onActivated:');
-    expect(popupPreloadJsContent).toContain('onUpdated:');
+    expect(popupPreloadJsContent).toContain("'onActivated'");
+    expect(popupPreloadJsContent).toContain("'onUpdated'");
   });
 
   it('persists optional permissions so clipboard prompts do not repeat', () => {
@@ -94,6 +94,6 @@ describe('Extension popup in-window overlay', () => {
     expect(tabPreload).toContain('function installNapturePermissionsShim()');
     expect(tabPreload).toContain("extensions:tabs-get-current");
     expect(apiShim).toContain('function installNapturePermissionsShim()');
-    expect(apiShim).toContain('installNapturePermissionsShim.toString()');
+    expect(apiShim).toContain('installNapturePermissionsShim()');
   });
 });

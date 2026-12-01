@@ -6694,6 +6694,17 @@ ipcMain.handle('extensions:tabs-query', (event, query) => {
   return collectExtensionTabs().filter((tab) => tabMatchesQuery(tab, query || {}, context));
 });
 
+// Service workers cannot reach the tab bridge. Extension popups publish this
+// snapshot into the extension's own storage while they are open, which lets the
+// worker's chrome.tabs shim answer background queries (Proton Pass asks its
+// worker about the active tab when the popup opens).
+ipcMain.on('extensions:tabs-snapshot', (event) => {
+  const win = getWindowFromWebContents(event.sender);
+  event.returnValue = win && !win.isDestroyed()
+    ? { windowId: win.id, updatedAt: Date.now(), tabs: getWindowTabsSnapshot(win) }
+    : { windowId: null, updatedAt: Date.now(), tabs: [] };
+});
+
 ipcMain.handle('extensions:window-update', (event, { id, props }) => {
   const win = BrowserWindow.fromId(id);
   if (!win || win.isDestroyed()) return null;

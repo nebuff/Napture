@@ -68,6 +68,9 @@ function loadInstaller(file, name) {
     create: jest.fn((props) => Promise.resolve({ id: 11, windowId: 3, url: props.url })),
     update: jest.fn((id, props) => Promise.resolve({ id, windowId: 3, url: props.url })),
     query: jest.fn(() => Promise.resolve([])),
+    get: jest.fn((id) => Promise.resolve({ id })),
+    reload: jest.fn(() => Promise.resolve(true)),
+    getCurrent: jest.fn(() => Promise.resolve({ id: 12, windowId: 3 })),
     updateWindow: jest.fn(() => Promise.resolve({ id: 3, focused: true }))
   };
   const chrome = createChrome();
@@ -104,6 +107,9 @@ function loadEarlyInstaller(file, { bridgeAvailable = true } = {}) {
     create: jest.fn((props) => Promise.resolve({ id: 11, url: props.url })),
     update: jest.fn((id, props) => Promise.resolve({ id, url: props.url })),
     query: jest.fn(() => Promise.resolve([{ id: 11 }])),
+    get: jest.fn((id) => Promise.resolve({ id })),
+    reload: jest.fn(() => Promise.resolve(true)),
+    getCurrent: jest.fn(() => Promise.resolve({ id: 12 })),
     updateWindow: jest.fn(() => Promise.resolve({ id: 3, focused: true }))
   };
   const chrome = createChrome();
@@ -133,7 +139,9 @@ describe.each(installers)('%s early extension tabs bootstrap', (file) => {
     expect(typeof chrome.tabs.query).toBe('function');
     expect(typeof chrome.tabs.update).toBe('function');
     expect(typeof chrome.tabs.getCurrent).toBe('function');
-    await expect(chrome.tabs.getCurrent()).resolves.toBeUndefined();
+    // Chrome returns undefined outside a tab (popup) and the calling tab inside
+    // a tab; the early skeleton follows the same rule.
+    await expect(chrome.tabs.getCurrent()).resolves.toEqual(file === 'extension-popup-preload.js' ? undefined : { id: 12 });
     expect(typeof chrome.windows.update).toBe('function');
 
     await expect(chrome.tabs.create({ url: 'chrome-extension://test-extension/settings.html#/' }))
@@ -154,6 +162,70 @@ describe.each(installers)('%s early extension tabs bootstrap', (file) => {
   });
 });
 
+describe('service worker tabs shim', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../napture/extension-api-shim.js'), 'utf8');
+  const code = extractFunction(source, 'installNaptureTabsShim');
+
+  function loadWorkerTabs(tabs) {
+    const snapshot = {
+      windowId: 7,
+      tabs: [
+        { id: 1, windowId: 7, index: 0, active: true, highlighted: true, url: 'https://discord.com/channels/1', title: 'Discord | General', status: 'complete', pinned: false, audible: false, discarded: false },
+        { id: 2, windowId: 7, index: 1, active: false, highlighted: false, url: 'https://example.com/', title: 'Example', status: 'complete', pinned: true, audible: false, discarded: false }
+      ]
+    };
+    const chrome = {
+      runtime: { id: 'test-extension' },
+      storage: {
+        local: {
+          get: (key, callback) => {
+            const value = { [key]: snapshot };
+            if (callback) {
+              callback(value);
+              return undefined;
+            }
+            return Promise.resolve(value);
+          }
+        }
+      },
+      tabs: tabs || {}
+    };
+    const context = vm.createContext({
+      chrome, Promise, Date, Array, Object, String, RegExp,
+      setTimeout,
+      console
+    });
+    vm.runInContext(`${code}\ninstallNaptureTabsShim();`, context);
+    return { chrome, snapshot };
+  }
+
+  test('answers background queries from the popup tab snapshot', async () => {
+    const { chrome, snapshot } = loadWorkerTabs();
+
+    await expect(chrome.tabs.query({ active: true, currentWindow: true })).resolves.toEqual([snapshot.tabs[0]]);
+    await expect(chrome.tabs.query({ url: 'https://example.com/' })).resolves.toEqual([snapshot.tabs[1]]);
+    await expect(chrome.tabs.query({ url: 'https://*.com/*', currentWindow: true })).resolves.toEqual(snapshot.tabs);
+    await expect(chrome.tabs.get(2)).resolves.toEqual(snapshot.tabs[1]);
+
+    const callbackResult = await new Promise((resolve) => chrome.tabs.query({ active: true }, resolve));
+    expect(callbackResult).toEqual([snapshot.tabs[0]]);
+    await expect(chrome.tabs.getCurrent()).resolves.toBeUndefined();
+  });
+
+  test('keeps native worker tabs results and events', async () => {
+    const nativeEvent = { addListener: jest.fn() };
+    const { chrome } = loadWorkerTabs({
+      query: jest.fn(() => Promise.resolve([{ id: 9 }])),
+      get: jest.fn(() => Promise.resolve({ id: 9 })),
+      onUpdated: nativeEvent
+    });
+
+    await expect(chrome.tabs.query({ active: true })).resolves.toEqual([{ id: 9 }]);
+    await expect(chrome.tabs.get(9)).resolves.toEqual({ id: 9 });
+    expect(chrome.tabs.onUpdated).toBe(nativeEvent);
+  });
+});
+
 describe.each(installers)('%s extension chrome shim', (file, name) => {
   test('adds chrome.tabs and chrome.windows methods backed by the tab bridge', async () => {
     const { window, bridge } = loadInstaller(file, name);
@@ -165,7 +237,7 @@ describe.each(installers)('%s extension chrome shim', (file, name) => {
     // Bitwarden reads chrome.tabs.getCurrent while its popup boots; Electron
     // does not implement it.
     expect(typeof tabs.getCurrent).toBe('function');
-    await expect(tabs.getCurrent()).resolves.toBeUndefined();
+    await expect(tabs.getCurrent()).resolves.toEqual(file === 'extension-popup-preload.js' ? undefined : { id: 12, windowId: 3 });
     expect(typeof window.chrome.windows.update).toBe('function');
     expect(typeof window.chrome.windows.getCurrent).toBe('function');
 

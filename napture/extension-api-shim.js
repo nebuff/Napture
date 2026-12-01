@@ -21,7 +21,7 @@
 
 'use strict';
 
-const SHIM_MARKER = '/* napture-extension-api-shim:v2 */';
+const SHIM_MARKER = '/* napture-extension-api-shim:v3 */';
 
 function installExtensionApiShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
@@ -289,11 +289,133 @@ function installNapturePermissionsShim() {
   return true;
 }
 
-const SHIM_SOURCE = `${SHIM_MARKER}\n(${installExtensionApiShim.toString()})();\n(${installNapturePermissionsShim.toString()})();\n`;
+// Electron's extension service worker can end up with no usable chrome.tabs
+// object. Extension popups publish a snapshot of Napture's real tabs into the
+// extension's own storage, so background queries (Proton Pass asks its worker
+// for the active tab when the popup opens) can still be answered.
+function installNaptureTabsShim() {
+  const api = typeof chrome !== 'undefined' ? chrome : null;
+  if (!api || !api.runtime || !api.runtime.id || !api.storage || !api.storage.local) return false;
+  let tabs = api.tabs;
+  if (!tabs) {
+    try { api.tabs = tabs = {}; } catch (e) { return false; }
+    if (!tabs) return false;
+  }
+  if (tabs.__naptureSnapshotShim) return true;
+
+  const KEY = '__napture_tabs_snapshot_v1';
+  const readSnapshot = () => new Promise((resolve) => {
+    let settled = false;
+    const done = (data) => {
+      if (settled) return;
+      settled = true;
+      const value = data && data[KEY];
+      resolve(value && typeof value === 'object' ? value : null);
+    };
+    try {
+      const pending = api.storage.local.get(KEY, done);
+      if (pending && typeof pending.then === 'function') pending.then(done, () => done(null));
+      if (typeof setTimeout === 'function') setTimeout(() => done(null), 250);
+    } catch (e) {
+      done(null);
+    }
+  });
+  // The popup writes the snapshot while it boots, which can be a moment after
+  // the worker starts handling the open-popup message; wait briefly for it.
+  const waitSnapshot = (deadline) => readSnapshot().then((snap) => {
+    if (snap || typeof setTimeout !== 'function' || Date.now() >= deadline) return snap || { tabs: [] };
+    return new Promise((resolve) => setTimeout(resolve, 100)).then(() => waitSnapshot(deadline));
+  });
+
+  const escapePattern = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const urlMatches = (url, match) => {
+    const target = String(url || '');
+    const wanted = String(match || '');
+    if (wanted === '<all_urls>') return /^(https?|file|ftp):/i.test(target);
+    if (wanted.indexOf('*') === -1) return target === wanted;
+    return new RegExp('^' + wanted.split('*').map(escapePattern).join('.*') + '$').test(target);
+  };
+
+  const matches = (tab, query) => {
+    const q = query || {};
+    if (!tab || typeof tab !== 'object') return false;
+    if (q.active !== undefined && !!tab.active !== !!q.active) return false;
+    if (q.highlighted !== undefined && !!tab.highlighted !== !!q.highlighted) return false;
+    if (q.pinned !== undefined && !!tab.pinned !== !!q.pinned) return false;
+    if (q.audible !== undefined && !!tab.audible !== !!q.audible) return false;
+    if (q.discarded !== undefined && !!tab.discarded !== !!q.discarded) return false;
+    if (q.index !== undefined && tab.index !== q.index) return false;
+    if (q.windowId !== undefined && tab.windowId !== q.windowId) return false;
+    if (q.status && tab.status !== q.status) return false;
+    if (q.title && !urlMatches(tab.title, q.title)) return false;
+    if (q.url) {
+      const patterns = Array.isArray(q.url) ? q.url : [q.url];
+      if (!patterns.some((pattern) => urlMatches(tab.url, pattern))) return false;
+    }
+    return true;
+  };
+  const fromSnapshot = (snap, query) => {
+    const q = query || {};
+    const windowId = snap && snap.windowId;
+    const tabsInSnapshot = snap && Array.isArray(snap.tabs) ? snap.tabs : [];
+    return tabsInSnapshot.filter((tab) => {
+      if ((q.currentWindow === true || q.lastFocusedWindow === true) &&
+          q.windowId === undefined && windowId !== null && windowId !== undefined &&
+          tab.windowId !== windowId) return false;
+      return matches(tab, q);
+    });
+  };
+
+  const settle = (value, callback) => {
+    if (typeof callback === 'function' && typeof setTimeout === 'function') {
+      setTimeout(() => { try { callback(value); } catch (e) {} }, 0);
+    }
+    return Promise.resolve(value);
+  };
+
+  const nativeQuery = typeof tabs.query === 'function' ? tabs.query.bind(tabs) : null;
+  const shimQuery = (query, callback) => {
+    const q = query || {};
+    let nativeResult = Promise.resolve(null);
+    try { if (nativeQuery) nativeResult = Promise.resolve(nativeQuery(q)).catch(() => null); } catch (e) {}
+    return nativeResult.then((nativeTabs) => {
+      if (Array.isArray(nativeTabs) && nativeTabs.length) return nativeTabs;
+      return waitSnapshot(Date.now() + 500).then((snap) => fromSnapshot(snap, q));
+    }).then((result) => settle(result, callback));
+  };
+  const nativeGet = typeof tabs.get === 'function' ? tabs.get.bind(tabs) : null;
+  const shimGet = (id, callback) => {
+    let nativeResult = Promise.resolve(null);
+    try { if (nativeGet) nativeResult = Promise.resolve(nativeGet(id)).catch(() => null); } catch (e) {}
+    return nativeResult.then((tab) => {
+      if (tab) return tab;
+      return waitSnapshot(Date.now() + 500).then((snap) => (snap.tabs || []).find((item) => item.id === id) || undefined);
+    }).then((result) => settle(result, callback));
+  };
+
+  try {
+    tabs.query = shimQuery;
+    tabs.get = shimGet;
+    if (typeof tabs.getCurrent !== 'function') tabs.getCurrent = (callback) => settle(undefined, callback);
+    if (typeof tabs.sendMessage !== 'function') tabs.sendMessage = () => Promise.resolve();
+    const eventNames = ['onActivated', 'onActiveChanged', 'onCreated', 'onUpdated', 'onRemoved',
+      'onHighlighted', 'onMoved', 'onReplaced', 'onAttached', 'onDetached', 'onZoomChange'];
+    for (const name of eventNames) {
+      if (!tabs[name]) {
+        tabs[name] = { addListener() {}, removeListener() {}, hasListener() { return false; } };
+      }
+    }
+    tabs.__naptureSnapshotShim = true;
+  } catch (e) {}
+  return tabs.__naptureSnapshotShim === true;
+}
+
+const SHIM_SOURCE = `${SHIM_MARKER}\n(${installExtensionApiShim.toString()})();\n${installNapturePermissionsShim.toString()}\n${installNaptureTabsShim.toString()}\n(function () {\n  var permissionAttempts = 0;\n  (function runPermissions() {\n    var ready = false;\n    try { ready = installNapturePermissionsShim(); } catch (e) {}\n    if (!ready && ++permissionAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPermissions, 100);\n  })();\n  var tabAttempts = 0;\n  (function runTabs() {\n    var ready = false;\n    try { ready = installNaptureTabsShim(); } catch (e) {}\n    if (!ready && ++tabAttempts < 100 && typeof setTimeout === 'function') setTimeout(runTabs, 150);\n  })();\n})();\n`;
 
 module.exports = {
   SHIM_MARKER,
   SHIM_SOURCE,
   installExtensionApiShim,
-  installNapturePermissionsShim
+  installNapturePermissionsShim,
+  installNaptureTabsShim
 };

@@ -107,25 +107,18 @@ function installChromeShim() {
       update: mark((id, props, callback) => bridged('update', [id, props || {}], callback)),
       get: mark((id, callback) => bridged('get', [id], callback)),
       reload: mark((id, callback) => bridged('reload', [id], callback)),
-      getCurrent: mark(() => Promise.resolve(undefined)),
-      // Tab events are not forwarded by Electron's extension bridge yet; keep
-      // listener registration working so password managers do not crash.
-      onActivated: noopEvent(),
-      onActiveChanged: noopEvent(),
-      onCreated: noopEvent(),
-      onUpdated: noopEvent(),
-      onRemoved: noopEvent(),
-      onHighlighted: noopEvent(),
-      onMoved: noopEvent(),
-      onReplaced: noopEvent(),
-      onAttached: noopEvent(),
-      onDetached: noopEvent(),
-      onZoomChange: noopEvent()
+      getCurrent: mark(() => Promise.resolve(undefined))
     };
     // Keep the events and constants Electron did implement (onUpdated, ...),
     // including any captured before Electron replaced window.chrome.
     copyMissing(tabs, fallback);
     copyMissing(tabs, source);
+    // Tab events are not forwarded by Electron's extension bridge yet; keep
+    // listener registration working so password managers do not crash.
+    for (const eventName of ['onActivated', 'onActiveChanged', 'onCreated', 'onUpdated', 'onRemoved',
+      'onHighlighted', 'onMoved', 'onReplaced', 'onAttached', 'onDetached', 'onZoomChange']) {
+      if (!tabs[eventName]) tabs[eventName] = noopEvent();
+    }
     return tabs;
   };
 
@@ -202,6 +195,26 @@ function installChromeShim() {
     }
   } catch (e) {}
   return true;
+}
+
+// The extension service worker cannot call the tab bridge. Publish the real
+// Napture tabs into the extension's storage while the popup is open so the
+// worker's chrome.tabs shim can answer its background queries.
+const TABS_SNAPSHOT_KEY = '__napture_tabs_snapshot_v1';
+let tabsSnapshotTimer = null;
+function publishTabsSnapshot() {
+  try {
+    const snapshot = ipcRenderer.sendSync('extensions:tabs-snapshot');
+    if (!snapshot || !Array.isArray(snapshot.tabs)) return;
+    const code = '(function(){try{var c=window.chrome;if(c&&c.storage&&c.storage.local){' +
+      'c.storage.local.set({' + JSON.stringify(TABS_SNAPSHOT_KEY) + ':' + JSON.stringify(snapshot) + '});}}catch(e){}})();';
+    webFrame.executeJavaScript(code).catch(() => {});
+  } catch (e) {}
+}
+function startTabsSnapshotPublisher() {
+  if (tabsSnapshotTimer) return;
+  publishTabsSnapshot();
+  tabsSnapshotTimer = setInterval(publishTabsSnapshot, 1500);
 }
 
 // Optional permissions (clipboardRead/clipboardWrite, additional origins, ...)
@@ -339,6 +352,8 @@ try {
 } catch (e) {
   console.error('Failed to install extension popup chrome shim:', e && e.message);
 }
+
+try { startTabsSnapshotPublisher(); } catch (e) {}
 
 // Electron swaps window.chrome while an extension starts; re-apply the
 // permission shim so the patched methods stay on the live object.

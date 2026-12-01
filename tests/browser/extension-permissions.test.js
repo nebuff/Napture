@@ -8,7 +8,8 @@ const { installNapturePermissionsShim } = require('../../napture/extension-api-s
 const MANIFEST = {
   permissions: ['storage', 'alarms'],
   optional_permissions: ['clipboardRead', 'clipboardWrite', 'nativeMessaging'],
-  host_permissions: ['https://*/*', 'http://*/*']
+  host_permissions: ['https://*/*', 'http://*/*'],
+  optional_host_permissions: ['https://*.example.com/*']
 };
 
 function makeChrome(manifest, storage) {
@@ -102,14 +103,14 @@ describe('optional permission persistence', () => {
     });
   });
 
-  test('leaves non-extension pages alone', () => {
+  test('leaves non-extension pages alone', async () => {
     const pageChrome = {
       runtime: { getManifest: () => MANIFEST },
       permissions: { contains: () => Promise.resolve(false) }
     };
     install(pageChrome);
 
-    expect(pageChrome.permissions.contains({ permissions: ['clipboardRead'] })).toBe(false);
+    await expect(pageChrome.permissions.contains({ permissions: ['clipboardRead'] })).resolves.toBe(false);
     expect(pageChrome.permissions.__naptureShim).toBeUndefined();
   });
 });

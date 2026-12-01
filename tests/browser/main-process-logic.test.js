@@ -417,7 +417,7 @@ describe('main.js extension tab helpers', () => {
   });
 
   test('filters tabs like chrome.tabs.query', () => {
-    const { tabMatchesQuery } = loadFunctions(['tabMatchesQuery'], { URL });
+    const { tabMatchesQuery } = loadFunctions(['tabUrlMatchesPattern', 'tabMatchesQuery'], { URL });
     const context = { currentWindowId: 1, lastFocusedWindowId: 2 };
     const tab = {
       id: 10,
@@ -443,7 +443,7 @@ describe('main.js extension tab helpers', () => {
   });
 
   test('snapshots real window tabs with URL, title, index and active state', () => {
-    const { getWindowTabsSnapshot } = loadFunctions(['getWindowTabsSnapshot'], {
+    const { getWindowTabsSnapshot } = loadFunctions(['getTabViewUrl', 'getTabViewTitle', 'getWindowTabsSnapshot'], {
       getWindowState: (win) => win.state,
       tabViews: new Map([
         [1, { webContents: { isDestroyed: () => false, getURL: () => 'https://one.example/', getTitle: () => 'One', isLoading: () => false } }]
