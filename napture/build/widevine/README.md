@@ -6,13 +6,9 @@ directory below is only needed when the CDM must be bundled with the app, for
 example to support offline installs.
 
 Chromium loads a bundled CDM from a `WidevineCdm` directory beside the
-executable:
-
-- Windows / Linux: `WidevineCdm/` next to the Napture executable
-- macOS: `Napture.app/Contents/MacOS/WidevineCdm/`
-
-`electron-builder` copies this directory there during packaging. Put the
-licensed CDM files here before building:
+executable, so `electron-builder` copies this directory to `WidevineCdm/` next
+to the Napture executable on Windows and Linux. Put the licensed CDM files here
+before building:
 
 ```
 napture/build/widevine/
@@ -20,11 +16,15 @@ napture/build/widevine/
   _platform_specific/
     linux_x64/libwidevinecdm.so
     win_x64/widevinecdm.dll
-    mac_x64/libwidevinecdm.dylib
-    mac_arm64/libwidevinecdm.dylib
 ```
 
 Only the directory for the build's platform and architecture is needed.
+
+macOS builds do not bundle the CDM. Chromium looks for it inside
+`Napture.app/Contents/MacOS/`, and codesign treats everything in that directory
+as nested code, so the CDM's `manifest.json` fails the ad-hoc signature with
+`code object is not signed at all`. macOS builds rely on the ECS component
+updater, which downloads the CDM on first launch.
 
 CDM files are covered by Widevine's licence. Napture does not redistribute
 them: obtain the files and the required licence from Widevine (or an authorised

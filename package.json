@@ -112,12 +112,6 @@
         "dmg",
         "zip"
       ],
-      "extraFiles": [
-        {
-          "from": "napture/build/widevine",
-          "to": "MacOS/WidevineCdm"
-        }
-      ],
       "category": "public.app-category.productivity",
       "identity": "-",
       "hardenedRuntime": false,

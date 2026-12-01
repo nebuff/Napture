@@ -251,12 +251,16 @@ describe('Widevine CDM support', () => {
     expect(logger.warn.mock.calls[0][0]).toContain('No Widevine CDM found');
   });
 
-  test('packaging places the CDM beside the executable on every platform', () => {
+  test('packaging places the CDM beside the executable where it can be signed', () => {
     const pkg = require('../../package.json');
 
     expect(pkg.build.win.extraFiles).toEqual([{ from: 'napture/build/widevine', to: 'WidevineCdm' }]);
     expect(pkg.build.linux.extraFiles).toEqual([{ from: 'napture/build/widevine', to: 'WidevineCdm' }]);
-    expect(pkg.build.mac.extraFiles).toEqual([{ from: 'napture/build/widevine', to: 'MacOS/WidevineCdm' }]);
+    // macOS cannot bundle the CDM: codesign treats everything inside
+    // Contents/MacOS as nested code, so the CDM's manifest.json fails the
+    // ad-hoc signature ("code object is not signed at all"). macOS builds get
+    // the CDM from the ECS component updater instead.
+    expect(pkg.build.mac.extraFiles).toBeUndefined();
   });
 
   test('packaging uses the Content Security runtime that installs the CDM', () => {
