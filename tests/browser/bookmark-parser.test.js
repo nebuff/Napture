@@ -11,6 +11,10 @@ describe('Bookmark Parser', () => {
       expect(decodeHTMLEntities('&amp; &lt; &gt; &quot; &#39;')).toBe('& < > " \'');
     });
 
+    it('should not double-unescape already escaped entities', () => {
+      expect(decodeHTMLEntities('&amp;lt; &amp;quot; &amp;amp;')).toBe('&lt; &quot; &amp;');
+    });
+
     it('should handle empty or falsy text', () => {
       expect(decodeHTMLEntities('')).toBe('');
       expect(decodeHTMLEntities(null)).toBe('');
