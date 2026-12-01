@@ -19,6 +19,7 @@ const BODY_CONTENT = readIndexBody();
 const settingHandlers = [];
 const shortcutHandlers = [];
 const tabContextMenuHandlers = [];
+const tabNavigatedHandlers = [];
 const contextMenuClosedHandlers = [];
 const tabSleptHandlers = [];
 const themeColorHandlers = [];
@@ -73,6 +74,7 @@ function installApiMock(options = {}) {
   settingHandlers.length = 0;
   shortcutHandlers.length = 0;
   tabContextMenuHandlers.length = 0;
+  tabNavigatedHandlers.length = 0;
   contextMenuClosedHandlers.length = 0;
   tabSleptHandlers.length = 0;
   themeColorHandlers.length = 0;
@@ -82,6 +84,7 @@ function installApiMock(options = {}) {
     onSettingChanged: (cb) => { settingHandlers.push(cb); return () => {}; },
     onShortcutAction: (cb) => { shortcutHandlers.push(cb); return () => {}; },
     onTabContextMenuAction: (cb) => { tabContextMenuHandlers.push(cb); return () => {}; },
+    onTabNavigated: (cb) => { tabNavigatedHandlers.push(cb); return () => {}; },
     onContextMenuClosed: (cb) => { contextMenuClosedHandlers.push(cb); return () => {}; },
     onTabSlept: (cb) => { tabSleptHandlers.push(cb); return () => {}; },
     onThemeColorUpdated: (cb) => { themeColorHandlers.push(cb); return () => {}; },
@@ -145,6 +148,12 @@ function sendContextMenuClosed() {
   for (const handler of contextMenuClosedHandlers) handler();
 }
 
+// Pushes the navigation notification the main process emits once a view loads
+// a new URL.
+function sendTabNavigated(data) {
+  for (const handler of tabNavigatedHandlers) handler(data);
+}
+
 // Pushes the sleep notification the main-process memory saver emits after it
 // writes a tab archive.
 function sendTabSlept(data) {
@@ -168,6 +177,7 @@ module.exports = {
   setRendererSetting,
   sendShortcutAction,
   sendTabContextMenuAction,
+  sendTabNavigated,
   sendContextMenuClosed,
   sendTabSlept,
   sendThemeColor,

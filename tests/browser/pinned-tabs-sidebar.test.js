@@ -3,7 +3,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { loadRendererFixture, sendTabContextMenuAction } = require('./helpers/renderer-fixture');
+const { loadRendererFixture, sendTabContextMenuAction, sendTabNavigated } = require('./helpers/renderer-fixture');
 
 const BOOKMARKS_PATH = path.join(__dirname, '..', '..', 'napture', 'renderer', 'bookmarks.js');
 const USER_CHROME_PATH = path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'userChrome.css');
@@ -61,6 +61,7 @@ beforeEach(() => {
   window.naptureAPI.closeTab = jest.fn();
   window.naptureAPI.syncPinnedTabs = jest.fn();
   window.naptureAPI.savePinnedSites = jest.fn();
+  window.naptureAPI.navigate = jest.fn();
   clearPinnedSites();
 });
 
@@ -197,6 +198,78 @@ describe('Moving between Bookmarks and Pinned', () => {
     expect(window.customBookmarks).toHaveLength(1);
     expect(window.customBookmarks[0].url).toBe(PIN_URL);
     expect(document.querySelectorAll('.shortcut-btn')).toHaveLength(0);
+  });
+});
+
+describe('Pinned return control', () => {
+  const css = fs.readFileSync(USER_CHROME_PATH, 'utf8');
+
+  // Opens the seeded pin so the runtime tab association exists.
+  function openSeededPin() {
+    seedPin().click();
+    return window.tabs.find((tab) => tab.url === PIN_URL);
+  }
+
+  it('shows no return control while the pinned tab is on its pinned page', () => {
+    openSeededPin();
+    expect(document.querySelector('.shortcut-btn .shortcut-return-btn')).toBeNull();
+
+    // A trailing slash is not drift.
+    window.tabs[0].url = 'https://pinned.example';
+    renderer.renderPinnedSites();
+    expect(document.querySelector('.shortcut-btn .shortcut-return-btn')).toBeNull();
+  });
+
+  it('shows a return control when the pinned tab navigated away', () => {
+    openSeededPin();
+    window.tabs[0].url = 'https://elsewhere.example/page';
+    renderer.renderPinnedSites();
+
+    const returnBtn = document.querySelector('.shortcut-btn .shortcut-return-btn');
+    expect(returnBtn).not.toBeNull();
+    expect(returnBtn.getAttribute('role')).toBe('button');
+    expect(returnBtn.getAttribute('aria-label')).toBe('Return to pinned page');
+  });
+
+  it('does not open the pin when the return control is selected', () => {
+    openSeededPin();
+    window.tabs[0].url = 'https://elsewhere.example/page';
+    renderer.renderPinnedSites();
+
+    document.querySelector('.shortcut-btn .shortcut-return-btn').click();
+    jest.advanceTimersByTime(60);
+
+    expect(window.naptureAPI.navigate).toHaveBeenCalledWith(PIN_URL);
+    expect(window.tabs).toHaveLength(1);
+  });
+
+  it('adds the return control as soon as the pinned tab navigates away', () => {
+    const tab = openSeededPin();
+
+    sendTabNavigated({ tabId: tab.id, url: 'https://elsewhere.example/page', title: 'Elsewhere' });
+
+    expect(document.querySelector('.shortcut-btn .shortcut-return-btn')).not.toBeNull();
+
+    sendTabNavigated({ tabId: tab.id, url: PIN_URL, title: 'Pinned Site' });
+
+    expect(document.querySelector('.shortcut-btn .shortcut-return-btn')).toBeNull();
+  });
+
+  it('positions the pinned return control like a tab close button', () => {
+    expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*position:\s*absolute/s);
+    expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*top:\s*1px/s);
+    expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*right:\s*1px/s);
+    expect(css).toMatch(/\.shortcut-btn:hover \.shortcut-return-btn\s*\{[^}]*opacity:\s*1/s);
+  });
+
+  it('gives bookmarked and pinned returns the same compact rail presentation', () => {
+    const match = css.match(/body\.sidebar-collapsed \.shortcut-btn \.shortcut-return-btn,\s*body\.sidebar-collapsed \.bookmark-item \.bookmark-revert-btn\s*\{([^}]*)\}/s);
+    expect(match).not.toBeNull();
+    expect(match[1]).toMatch(/position:\s*absolute/);
+    expect(match[1]).toMatch(/top:\s*1px/);
+    expect(match[1]).toMatch(/right:\s*1px/);
+    expect(match[1]).toMatch(/width:\s*14px/);
+    expect(match[1]).toMatch(/height:\s*14px/);
   });
 });
 

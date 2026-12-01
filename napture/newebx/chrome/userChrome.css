@@ -1030,6 +1030,36 @@ body.dragging-tab .shortcuts-grid {
   justify-content: center;
 }
 
+/* Return control for a pinned tab that navigated away from its pinned page.
+   Same circle and hover treatment as the close button on a regular tab. */
+.shortcut-return-btn {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0;
+  z-index: 2;
+  cursor: pointer;
+  transition: opacity 0.15s, background-color 0.15s, color 0.15s;
+}
+
+.shortcut-btn:hover .shortcut-return-btn {
+  opacity: 1;
+}
+
+.shortcut-return-btn:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+}
+
 /* Vertical Tab List Container */
 .sidebar-bottom-container {
   display: flex;
@@ -3888,6 +3918,29 @@ body.sidebar-collapsed #tabs-container .tab:hover .tab-close {
 body.sidebar-collapsed .bookmark-item .tab-close,
 body.sidebar-collapsed .shortcut-btn .tab-close {
   display: none !important;
+}
+
+/* The rail has room for only the corner control, so bookmarked and pinned
+   entries share the tab close button's compact presentation. */
+body.sidebar-collapsed .shortcut-btn .shortcut-return-btn,
+body.sidebar-collapsed .bookmark-item .bookmark-revert-btn {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  background-color: var(--bg-active);
+  opacity: 0;
+  z-index: 2;
+}
+
+body.sidebar-collapsed .shortcut-btn:hover .shortcut-return-btn,
+body.sidebar-collapsed .bookmark-item:hover .bookmark-revert-btn {
+  opacity: 1;
 }
 
 body.sidebar-collapsed .tabs-empty {
