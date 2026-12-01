@@ -5623,9 +5623,6 @@ ipcMain.on('open-about-window', () => {
 });
 
 let settingsWindow = null;
-// The browser window the settings window was opened from. The eyedropper uses
-// it to capture the page the user was looking at rather than the settings UI.
-let settingsAnchorWindow = null;
 let adblockCustomFilterReloader = null;
 
 function getSettingsHtml() {
@@ -5635,9 +5632,6 @@ function getSettingsHtml() {
 function openSettingsWindow(options) {
   closeSecondaryWindows(settingsWindow);
   const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (focusedWindow && !focusedWindow.isDestroyed() && browserWindows.has(focusedWindow)) {
-    settingsAnchorWindow = focusedWindow;
-  }
   if (focusedWindow && !focusedWindow.isDestroyed()) {
     // Hide in-page panels, but do not let the renderer close secondary windows:
     // that path would close the settings window we are about to open.
@@ -5690,76 +5684,6 @@ function openSettingsWindow(options) {
 ipcMain.on('open-settings-window', (event, options) => {
   openSettingsWindow(options);
 });
-
-// Picks the page the settings UI should offer to sample. When settings is its
-// own window, that is the active tab of the browser window it was opened from.
-// When settings is itself a tab, the most recently used other tab is used.
-function findColorPickSourceTab(sender) {
-  let win = null;
-  let senderTabId = null;
-
-  if (settingsWindow && !settingsWindow.isDestroyed() && sender === settingsWindow.webContents) {
-    win = settingsAnchorWindow && !settingsAnchorWindow.isDestroyed()
-      ? settingsAnchorWindow
-      : (Array.from(browserWindows)[0] || null);
-  } else {
-    win = BrowserWindow.fromWebContents(sender);
-    if (!win || win.isDestroyed() || !getWindowState(win)) {
-      win = getWindowFromWebContents(sender);
-    }
-    for (const [tabId, view] of tabViews) {
-      if (view && view.webContents === sender) { senderTabId = tabId; break; }
-    }
-  }
-
-  const state = getWindowState(win);
-  if (!state) return null;
-
-  const candidates = [];
-  if (state.activeTabId && state.activeTabId !== senderTabId) candidates.push(state.activeTabId);
-  for (const tabId of state.mruTabs) {
-    if (tabId && tabId !== senderTabId && !candidates.includes(tabId)) candidates.push(tabId);
-  }
-  for (const tabId of state.tabs) {
-    if (tabId && tabId !== senderTabId && !candidates.includes(tabId)) candidates.push(tabId);
-  }
-
-  for (const tabId of candidates) {
-    if (!state.tabs.has(tabId)) continue;
-    const view = tabViews.get(tabId);
-    if (view && view.webContents && !view.webContents.isDestroyed()) {
-      return { tabId, view, win };
-    }
-  }
-  return null;
-}
-
-// Used by Settings > Page Colors > Pick from page. Returns a screenshot of the
-// page so the settings UI can sample any pixel from it, including images and
-// gradients the automatic extractor may not understand.
-ipcMain.handle('capture-page-for-color-pick', async (event) => {
-  try {
-    const source = findColorPickSourceTab(event.sender);
-    if (!source) return { error: 'Open a website tab first, then pick a color from it.' };
-
-    const targetContents = source.view.webContents;
-    const url = targetContents.getURL();
-    const lower = String(url || '').toLowerCase();
-    if (!lower || isWelcomeUrl(lower) || lower.startsWith('napture://') || lower.startsWith('ne://') || lower.startsWith('about:')) {
-      return { error: 'Open a website tab first, then pick a color from it.' };
-    }
-
-    const image = await targetContents.capturePage();
-    if (!image || image.isEmpty()) {
-      return { error: 'The page could not be captured. Open a website tab and try again.' };
-    }
-    const size = image.getSize();
-    return { dataUrl: image.toDataURL(), url, width: size.width, height: size.height };
-  } catch (e) {
-    return { error: 'The page could not be captured. Open a website tab and try again.' };
-  }
-});
-
 
 // Opens http(s) links from the settings window (manual update downloads) in the
 // user's real browser instead of navigating the settings page away.

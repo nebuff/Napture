@@ -208,7 +208,6 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return status;
   },
   saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
-  capturePageForColorPick: () => ipcRenderer.invoke('capture-page-for-color-pick'),
   // Link-bar page actions (three-dot menu).
   startPageColorPick: () => ipcRenderer.invoke('start-page-color-pick'),
   finishPageColorPick: (payload) => ipcRenderer.send('finish-page-color-pick', payload),

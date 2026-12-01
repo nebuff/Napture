@@ -59,7 +59,6 @@ describe('page-actions menu model', () => {
 
     const labels = flattenLabels(items);
     expect(labels).toEqual(expect.arrayContaining([
-      'Page Colors',
       'Pick a color for docs.example.com…',
       'Dynamic Background',
       'Turn off Dynamic Background',
@@ -71,11 +70,7 @@ describe('page-actions menu model', () => {
       'View Page Source',
       'Save Page As…'
     ]));
-
-    const colors = findTopLevel(items, 'Page Colors');
-    expect(colors).toBeTruthy();
-    expect(colors.submenu.some((item) => item.action === 'page-actions-pick-color')).toBe(true);
-    expect(colors.submenu.some((item) => item.action === 'page-actions-manage-colors')).toBe(true);
+    expect(labels).not.toContain('Page Colors');
 
     const dynamic = findTopLevel(items, 'Dynamic Background');
     expect(dynamic).toBeTruthy();
@@ -85,6 +80,7 @@ describe('page-actions menu model', () => {
       action: 'page-actions-toggle-dynamic'
     });
     expect(dynamic.submenu.some((item) => item.action === 'page-actions-pick-color')).toBe(true);
+    expect(dynamic.submenu.some((item) => item.action === 'page-actions-manage-colors')).toBe(false);
   });
 
   it('offers a clear-color action and an automatic-color action when a rule exists', () => {
@@ -105,11 +101,6 @@ describe('page-actions menu model', () => {
       label: 'Use automatic color',
       payload: { ruleId: 'cbr-1' }
     }));
-
-    const colors = findTopLevel(items, 'Page Colors');
-    const remove = colors.submenu.find((item) => item.action === 'page-actions-clear-color');
-    expect(remove.label).toContain('#123456');
-    expect(remove.payload).toEqual({ ruleId: 'cbr-1' });
   });
 
   it('marks the current container and offers every other container', () => {
@@ -130,8 +121,8 @@ describe('page-actions menu model', () => {
 
   it('falls back to the default container and a generic pick label without a host', () => {
     const items = pageActions.buildPageActionsMenu({ url: '', containers: [] });
-    const colors = findTopLevel(items, 'Page Colors');
-    const pick = colors.submenu.find((item) => item.action === 'page-actions-pick-color');
+    const dynamic = findTopLevel(items, 'Dynamic Background');
+    const pick = dynamic.submenu.find((item) => item.action === 'page-actions-pick-color');
     expect(pick.label).toBe('Pick a color for this page…');
 
     const move = findTopLevel(items, 'Move to Container');
@@ -187,7 +178,7 @@ describe('link-bar page actions integration', () => {
 
     expect(showContextMenu).toHaveBeenCalledTimes(1);
     const [items, coords] = showContextMenu.mock.calls[0];
-    expect(items.some((item) => item.label === 'Page Colors')).toBe(true);
+    expect(items.some((item) => item.label === 'Page Colors')).toBe(false);
     const dynamic = items.find((item) => item.label === 'Dynamic Background');
     expect(dynamic.submenu.some((item) => item.action === 'page-actions-pick-color')).toBe(true);
     expect(coords).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
@@ -276,6 +267,7 @@ describe('link-bar page actions wiring', () => {
     expect(renderer).toContain("saveSetting('customBackgroundRules'");
     expect(renderer).toContain('api.removeRule(readCustomBackgroundRules()');
     expect(renderer).toContain("saveSetting('dynamicBackground'");
+    expect(renderer).not.toContain('page-actions-manage-colors');
   });
 
   it('captures the active page and hosts the eyedropper in a top-level overlay view', () => {

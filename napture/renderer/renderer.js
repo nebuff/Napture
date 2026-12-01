@@ -2018,13 +2018,6 @@ function handlePageAction(action, payload) {
     case 'page-actions-manage-containers':
       openContainerSettings();
       break;
-    case 'page-actions-manage-colors':
-      if (typeof createTab === 'function') {
-        createTab('napture://settings/#page-colors', true, null, false, false, DEFAULT_CONTAINER_ID);
-      } else if (window.naptureAPI && window.naptureAPI.openSettingsWindow) {
-        window.naptureAPI.openSettingsWindow({ section: 'page-colors' });
-      }
-      break;
     case 'page-actions-mute':
       if (activeTab && window.naptureAPI && window.naptureAPI.toggleMuteTab) {
         window.naptureAPI.toggleMuteTab(activeTab.id);
