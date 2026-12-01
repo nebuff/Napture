@@ -2123,6 +2123,18 @@ function handlePageAction(action, payload) {
     case 'page-actions-zoom-reset':
       if (window.naptureAPI && window.naptureAPI.zoomReset) window.naptureAPI.zoomReset();
       break;
+    case 'page-actions-download-media': {
+      // The yt-dlp backend validates the URL again; only a YouTube page has
+      // the submenu at all, so this is just the active tab's link.
+      if (!activeTab || !window.naptureAPI || typeof window.naptureAPI.startMediaDownload !== 'function') break;
+      const request = { url: activeTab.url, kind: payload && payload.kind, quality: payload && payload.quality };
+      window.naptureAPI.startMediaDownload(request).then((result) => {
+        if (result && result.error) showToast(result.error);
+      }).catch(() => {
+        showToast('Could not start the media download.');
+      });
+      break;
+    }
     case 'page-actions-view-source':
       if (window.naptureAPI && window.naptureAPI.viewPageSource) window.naptureAPI.viewPageSource();
       break;
@@ -4244,15 +4256,18 @@ function renderDownloadsList(items) {
 
     let actionsHtml = '';
     if (!item.completed && !item.cancelled) {
+      // yt-dlp media downloads cannot be paused, so they only offer cancel.
+      const canPause = item.pausable !== false;
       const pauseIcon = item.paused
         ? '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>'
         : '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>';
 
       actionsHtml = `
         <div class="download-actions">
+          ${canPause ? `
           <button class="download-btn-action download-btn-pause" title="${item.paused ? 'Resume' : 'Pause'}" aria-label="${item.paused ? 'Resume' : 'Pause'}">
             ${pauseIcon}
-          </button>
+          </button>` : ''}
           <button class="download-btn-action download-btn-cancel" title="Cancel" aria-label="Cancel">
             <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
           </button>
@@ -4383,6 +4398,42 @@ function triggerDownloadFlyAnimation(data) {
 if (window.naptureAPI && window.naptureAPI.onDownloadStarted) {
   window.naptureAPI.onDownloadStarted((data) => {
     triggerDownloadFlyAnimation(data);
+  });
+}
+
+// Transient status line for actions that have no panel of their own, such as
+// media downloads starting, finishing or failing.
+let toastHideTimer = null;
+function showToast(message) {
+  if (!message) return;
+  let toast = document.getElementById('nb-toast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'nb-toast';
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('aria-live', 'polite');
+    document.body.appendChild(toast);
+  }
+  toast.textContent = String(message);
+  toast.classList.add('visible');
+  if (toastHideTimer) clearTimeout(toastHideTimer);
+  toastHideTimer = setTimeout(() => {
+    toast.classList.remove('visible');
+    toastHideTimer = null;
+  }, 4000);
+}
+
+if (window.naptureAPI && window.naptureAPI.onMediaDownloadError) {
+  window.naptureAPI.onMediaDownloadError((data) => {
+    const message = data && data.message ? data.message : 'The media download failed.';
+    showToast('Download failed: ' + message);
+  });
+}
+
+if (window.naptureAPI && window.naptureAPI.onMediaDownloadFinished) {
+  window.naptureAPI.onMediaDownloadFinished((data) => {
+    const name = data && data.name ? data.name : 'Media file';
+    showToast('Saved ' + name);
   });
 }
 

@@ -19,6 +19,13 @@ dist/
 *.node
 build/Release/
 
+# Bundled media tools (scripts/fetch-yt-dlp.js downloads yt-dlp here at build time)
+napture/bin/yt-dlp
+napture/bin/yt-dlp.exe
+napture/bin/ffmpeg
+napture/bin/ffmpeg.exe
+napture/bin/*.download
+
 # Widevine CDM payloads are licensed and must not be committed
 napture/build/widevine/*
 !napture/build/widevine/README.md

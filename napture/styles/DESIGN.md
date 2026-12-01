@@ -365,9 +365,11 @@ surface; the rows pick up `--nb-popup-*` instead of the page-panel colours.
 
 Nested panels use the same component: `.nb-menu--submenu`, opened from an item
 with `.has-submenu`. The copy reads `Reopen in Container` → container list
-rather than a flat wall of destinations or a separate dialog. Overlay views
-reserve both columns with `menuOuterWidth(hasSubmenu)`; place the panel left of
-the parent near the right edge so the parent stays under the pointer.
+rather than a flat wall of destinations or a separate dialog. Chains may nest
+more than once (`Download Media` → `Audio` → `MP3` → bitrate), so overlay views
+reserve a column per level with `menuChainWidth(menuDepth(template))`; place the
+panels left of the parent near the right edge so the parent stays under the
+pointer.
 
 When a menu lives in its own overlay view, size that view with
 `menuOuterHeight(itemCount, dividerCount)` from `design-tokens.js` instead of

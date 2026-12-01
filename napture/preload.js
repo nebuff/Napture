@@ -288,6 +288,18 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   clearDownloadsHistory: () => ipcRenderer.invoke('clear-downloads-history'),
   openDownloadsFolder: () => ipcRenderer.invoke('open-downloads-folder'),
   getFileIcon: (filePath) => ipcRenderer.invoke('get-file-icon', filePath),
+  // Built-in media downloader (yt-dlp backend).
+  startMediaDownload: (payload) => ipcRenderer.invoke('start-media-download', payload),
+  onMediaDownloadError: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('media-download-error', subscription);
+    return () => ipcRenderer.removeListener('media-download-error', subscription);
+  },
+  onMediaDownloadFinished: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('media-download-finished', subscription);
+    return () => ipcRenderer.removeListener('media-download-finished', subscription);
+  },
   onOpenHistoryUrl: (callback) => {
     const subscription = (event, url) => callback(url);
     ipcRenderer.on('open-history-url', subscription);

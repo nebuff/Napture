@@ -9,22 +9,23 @@
     "test": "jest",
     "verify:engine": "node scripts/verify-engine.js",
     "update-engine": "node scripts/update-engine.js",
-    "prepackage:win": "npm run verify:engine",
+    "fetch:media-tools": "node scripts/fetch-media-tools.js",
+    "prepackage:win": "npm run verify:engine && npm run fetch:media-tools",
     "package:win": "node scripts/package-win.js",
-    "prepackage:linux": "npm run verify:engine",
+    "prepackage:linux": "npm run verify:engine && npm run fetch:media-tools",
     "package:linux": "node scripts/package-linux.js",
-    "prepackage:mac": "npm run verify:engine",
+    "prepackage:mac": "npm run verify:engine && npm run fetch:media-tools",
     "package:mac": "node scripts/package-mac.js",
-    "pack": "npm run verify:engine && electron-builder --dir",
-    "predist": "npm run verify:engine",
+    "pack": "npm run verify:engine && npm run fetch:media-tools && electron-builder --dir",
+    "predist": "npm run verify:engine && npm run fetch:media-tools",
     "dist": "electron-builder",
-    "predist:win": "npm run verify:engine",
+    "predist:win": "npm run verify:engine && npm run fetch:media-tools",
     "dist:win": "electron-builder --win --x64 --arm64 --publish never",
-    "predist:mac": "npm run verify:engine",
+    "predist:mac": "npm run verify:engine && npm run fetch:media-tools",
     "dist:mac": "electron-builder --mac --x64 --arm64 --publish never",
-    "predist:linux": "npm run verify:engine",
+    "predist:linux": "npm run verify:engine && npm run fetch:media-tools",
     "dist:linux": "node scripts/package-linux.js",
-    "predist:all": "npm run verify:engine",
+    "predist:all": "npm run verify:engine && npm run fetch:media-tools",
     "dist:all": "electron-builder --win --linux --mac --x64 --arm64 --publish never"
   },
   "keywords": [
@@ -69,6 +70,15 @@
     "asarUnpack": [
       "**/*.node"
     ],
+    "extraResources": [
+      {
+        "from": "napture/bin",
+        "to": "bin",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
     "directories": {
       "output": "dist"
     },
@@ -78,6 +88,7 @@
     },
     "files": [
       "napture/**/*",
+      "!napture/bin/**",
       "versions.json",
       "package.json"
     ],

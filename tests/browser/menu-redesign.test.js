@@ -37,6 +37,31 @@ describe('Popup menu redesign', () => {
     expect(menuOuterWidth(true)).toBe(434);
   });
 
+  it('reserves a column for every level of a nested menu chain', () => {
+    const tokens = require('../../napture/styles/design-tokens');
+    const template = [
+      {
+        label: 'Download Media',
+        submenu: [
+          { label: 'Audio', submenu: [{ label: 'MP3', submenu: [{ label: '192 kbps', action: 'download' }] }] },
+          { label: 'Video', submenu: [{ label: 'MP4', submenu: [{ label: '1080p', action: 'download' }] }] }
+        ]
+      }
+    ];
+
+    expect(tokens.menuDepth(template)).toBe(3);
+    expect(tokens.menuDepth([{ label: 'Reload', action: 'reload' }, { type: 'separator' }])).toBe(0);
+    expect(tokens.menuChainWidth(0)).toBe(215);
+    expect(tokens.menuChainWidth(1)).toBe(434);
+    expect(tokens.menuChainWidth(3)).toBe(215 + 3 * (215 + 4));
+
+    expect(main).toContain('menuDepth(');
+    expect(main).toContain('menuChainWidth(');
+    // Panels past the first are created on demand and placed per level.
+    expect(main).toContain('panelFor(level + 1)');
+    expect(main).toContain('panel.dataset.level = String(level)');
+  });
+
   it('sizes and swaps nested overlay panels beside the parent menu', () => {
     expect(main).toContain('nb-menu--submenu');
     expect(main).toContain('data-submenu');

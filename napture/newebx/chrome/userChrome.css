@@ -4111,3 +4111,30 @@ body.sidebar-collapsed .sidebar-bottom-container::before {
 #page-actions-btn.hidden {
   display: none;
 }
+
+/* Transient status toast (media download start/finish/errors). */
+#nb-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: var(--nb-z-toast);
+  max-width: min(520px, calc(100vw - 48px));
+  padding: 10px 16px;
+  border: 1px solid var(--nb-border-subtle);
+  border-radius: var(--nb-radius-lg);
+  background: var(--nb-bg-elevated);
+  box-shadow: var(--nb-shadow-lg);
+  color: var(--nb-text-primary);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(10px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#nb-toast.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}

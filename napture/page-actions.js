@@ -26,6 +26,25 @@
 
   const DEFAULT_CONTAINER_ID = 'none';
 
+  // Node resolves the downloader options directly; the renderer gets them from
+  // media-download-options.js, which index.html loads before this file.
+  let mediaDownloadOptions = null;
+  if (typeof module !== 'undefined' && typeof require === 'function') {
+    try {
+      mediaDownloadOptions = require('./media-download-options');
+    } catch (e) {
+      mediaDownloadOptions = null;
+    }
+  }
+
+  function getMediaDownloadOptions() {
+    if (mediaDownloadOptions) return mediaDownloadOptions;
+    if (typeof window !== 'undefined' && window.NaptureMediaDownloadOptions) {
+      return window.NaptureMediaDownloadOptions;
+    }
+    return null;
+  }
+
   /** Extract the lower-case hostname from an http(s) URL, or ''. */
   function hostFromUrl(url) {
     if (!url) return '';
@@ -140,6 +159,16 @@
     items.push({ label: 'Zoom Out', action: 'page-actions-zoom-out' });
     items.push({ label: 'Reset Zoom', action: 'page-actions-zoom-reset' });
     items.push({ type: 'separator' });
+
+    // Only YouTube video pages get the downloader submenu; it lists every
+    // audio/video format the yt-dlp backend supports (issue #36).
+    const mediaOptions = getMediaDownloadOptions();
+    const downloadMedia = mediaOptions ? mediaOptions.buildDownloadMediaMenu(url) : null;
+    if (downloadMedia) {
+      items.push(downloadMedia);
+      items.push({ type: 'separator' });
+    }
+
     items.push({ label: 'View Page Source', action: 'page-actions-view-source' });
     items.push({ label: 'Save Page As…', action: 'page-actions-save-as' });
 

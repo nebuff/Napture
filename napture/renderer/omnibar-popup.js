@@ -192,7 +192,9 @@ async function refreshDownloadsList() {
 
     const safeName = escapeHtml(item.name || 'Download');
     let metaText = 'Done';
-    if (!item.completed && !item.cancelled) {
+    if (item.failed) {
+      metaText = 'Failed';
+    } else if (!item.completed && !item.cancelled) {
       metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : 'Downloading');
     } else if (item.cancelled) {
       metaText = 'Cancelled';

@@ -226,6 +226,36 @@ function menuOuterWidth(hasSubmenu = false) {
   return MENU_GEOMETRY.width + (hasSubmenu ? MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width : 0);
 }
 
+/**
+ * Deepest submenu chain in a menu template: 0 for a flat menu, 1 when one
+ * nested panel is reachable, and so on.
+ *
+ * @param {Array} items
+ * @returns {number}
+ */
+function menuDepth(items) {
+  let deepest = 0;
+  (Array.isArray(items) ? items : []).forEach((item) => {
+    if (item && Array.isArray(item.submenu) && item.submenu.length > 0) {
+      deepest = Math.max(deepest, 1 + menuDepth(item.submenu));
+    }
+  });
+  return deepest;
+}
+
+/**
+ * Outer width of a menu plus `depth` nested panels beside it, so an overlay view
+ * can be sized before any of the panels exist.
+ *
+ * @param {number} [depth]
+ * @returns {number}
+ */
+function menuChainWidth(depth = 0) {
+  const levels = Math.max(0, Math.floor(Number(depth) || 0));
+  if (levels === 0) return menuOuterWidth(false);
+  return menuOuterWidth(true) + (levels - 1) * (MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width);
+}
+
 module.exports = {
   colors,
   fonts,
@@ -240,5 +270,7 @@ module.exports = {
   toCssRootBlock,
   MENU_GEOMETRY,
   menuOuterHeight,
-  menuOuterWidth
+  menuOuterWidth,
+  menuDepth,
+  menuChainWidth
 };
