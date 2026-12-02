@@ -3288,6 +3288,10 @@ function updateAddressBarDisplay(url, title) {
 }
 
 let isSelectingAddress = false;
+// The native context menu is an overlay view that takes focus when a row is
+// clicked. Keep the address bar open in the meantime so its cut/copy/paste
+// actions still have the focused, editable target they operate on.
+let isAddressContextMenuOpen = false;
 
 function showAddressInput() {
   if (isToolbarCustomizing) return;
@@ -3609,6 +3613,7 @@ if (addressInput && addressSuggestions) {
   });
 
   addressInput.addEventListener('blur', () => {
+    if (isAddressContextMenuOpen) return;
     if (isAddressSuggestionsActive) {
       requestAnimationFrame(() => {
         if (addressInput && isAddressSuggestionsActive) {
@@ -3633,14 +3638,22 @@ if (addressInput && addressSuggestions) {
 
   window.addEventListener('blur', () => {
     isSelectingAddress = false;
+    if (isAddressContextMenuOpen) return;
     if (!isAddressSuggestionsActive) {
       clearInlineCompletion();
       hideAddressInput();
     }
   });
 
+  if (window.naptureAPI && window.naptureAPI.onContextMenuClosed) {
+    window.naptureAPI.onContextMenuClosed(() => {
+      isAddressContextMenuOpen = false;
+    });
+  }
+
   document.addEventListener('click', (e) => {
     if (addressContainer && !addressContainer.contains(e.target)) {
+      isAddressContextMenuOpen = false;
       hideAddressSuggestions();
       clearInlineCompletion();
       hideAddressInput(true);
@@ -7746,6 +7759,16 @@ window.addEventListener('keydown', (e) => {
 // Right-click context menu on top toolbar
 if (headerBarEl) {
   headerBarEl.addEventListener('contextmenu', (e) => {
+    // The address bar keeps the standard edit menu (cut/copy/paste/select all)
+    // instead of the toolbar menu. Focus the editable input so the main
+    // process sees an editable target and builds that menu.
+    if (!isToolbarCustomizing && e.target.closest && e.target.closest('#address-container')) {
+      isAddressContextMenuOpen = true;
+      if (addressInput && addressInput.classList.contains('hidden')) {
+        showAddressInput();
+      }
+      return;
+    }
     if (e.target.tagName === 'INPUT') return;
     e.preventDefault();
     e.stopPropagation();

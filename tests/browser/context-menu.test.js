@@ -257,6 +257,22 @@ describe('Context Menu Handling', () => {
     expect(inspectAction(liveThrowingWebContents, { x: 10, y: 10 })).toBe('caught');
   });
 
+  it('keeps the edit-menu target after the menu is hidden', () => {
+    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const start = mainJsContent.indexOf("ipcMain.on('context-menu-action'");
+    expect(start).toBeGreaterThan(-1);
+    const end = mainJsContent.indexOf('const handleContextMenu', start);
+    expect(end).toBeGreaterThan(start);
+    const handler = mainJsContent.slice(start, end);
+
+    // hideContextMenu() clears currentContextMenuTarget, so the handler has to
+    // capture it before hiding or cut/copy/paste run against nothing.
+    const capture = handler.indexOf('const menuTarget = currentContextMenuTarget;');
+    expect(capture).toBeGreaterThan(-1);
+    expect(capture).toBeLessThan(handler.indexOf('hideContextMenu(targetWin)'));
+    expect(handler).toContain('executeContextMenuRole(item, menuTarget)');
+  });
+
   it('should safely handle context-menu-action role execution when webContents is crashed or throws', () => {
     let focusCalled = false;
     let cutCalled = false;
