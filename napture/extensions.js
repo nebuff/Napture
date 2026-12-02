@@ -26,9 +26,61 @@ const EXTENSIONS_DIR_NAME = 'extensions';
 
 // id -> { id, dir, name, version, manifest, popupPath, iconDataUrl, hasAction }
 const installed = new Map();
+// id -> unpacked directory, so an extension can be loaded again into a session
+// created after it was installed (a container's partition).
+const extensionDirs = new Map();
+// Chromium keeps one extension registry per profile. Napture renders container
+// tabs in their own persistent session, so an extension loaded only into the
+// default session ran no content scripts in those tabs: password managers drew
+// no field icon and could not fill anything there.
+const extraSessions = new Set();
 
 function getExtensionsRoot() {
   return path.join(app.getPath('userData'), EXTENSIONS_DIR_NAME);
+}
+
+function sessionsForExtensions() {
+  const list = [];
+  if (session && session.defaultSession) list.push(session.defaultSession);
+  for (const ses of extraSessions) {
+    if (ses && ses !== session.defaultSession) list.push(ses);
+  }
+  return list;
+}
+
+function sessionHasExtension(ses, id) {
+  if (!ses || !ses.extensions) return false;
+  try {
+    if (typeof ses.extensions.getExtension === 'function' && ses.extensions.getExtension(id)) return true;
+    if (typeof ses.extensions.getAllExtensions === 'function') {
+      return ses.extensions.getAllExtensions().some((ext) => ext && ext.id === id);
+    }
+  } catch (e) {}
+  return false;
+}
+
+async function loadIntoSession(ses, dir, id) {
+  if (!ses || !ses.extensions || typeof ses.extensions.loadExtension !== 'function') return false;
+  if (id && sessionHasExtension(ses, id)) return true;
+  try {
+    await ses.extensions.loadExtension(dir, { allowFileAccess: false });
+    return true;
+  } catch (e) {
+    console.warn('Failed to load extension into a container session:', e && e.message);
+    return false;
+  }
+}
+
+// Registers a session (one per container) that must receive every extension the
+// browser has installed, both now and after each later install.
+async function addSession(ses) {
+  if (!ses || ses === session.defaultSession) return [];
+  extraSessions.add(ses);
+  const loadedIds = [];
+  for (const [id, dir] of extensionDirs) {
+    if (await loadIntoSession(ses, dir, id)) loadedIds.push(id);
+  }
+  return loadedIds;
 }
 
 function normalizeStoreId(input) {
@@ -392,6 +444,12 @@ async function loadFromDir(dir, expectedId) {
     throw new Error('Extension ID mismatch: expected ' + expectedId + ', loaded ' + descriptor.id);
   }
   installed.set(descriptor.id, descriptor);
+  extensionDirs.set(descriptor.id, dir);
+  // Container sessions run their own copy of every extension.
+  for (const ses of sessionsForExtensions()) {
+    if (ses === session.defaultSession) continue;
+    await loadIntoSession(ses, dir, descriptor.id);
+  }
   return descriptor;
 }
 
@@ -483,10 +541,11 @@ async function installFromStore(input) {
 
 async function remove(id) {
   const dir = path.join(getExtensionsRoot(), id);
-  try {
-    session.defaultSession.extensions.removeExtension(id);
-  } catch (e) {}
+  for (const ses of sessionsForExtensions()) {
+    try { ses.extensions.removeExtension(id); } catch (e) {}
+  }
   installed.delete(id);
+  extensionDirs.delete(id);
   fs.rmSync(dir, { recursive: true, force: true });
   return list();
 }
@@ -506,6 +565,7 @@ module.exports = {
   getPopupUrl,
   normalizeStoreId,
   getExtensionsRoot,
+  addSession,
   shimBackgroundScript,
   stripBackgroundShim,
   guardContentScripts,

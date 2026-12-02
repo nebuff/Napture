@@ -1903,6 +1903,18 @@ function getCustomPageBackground(url) {
   return rule ? rule.color : null;
 }
 const configuredContainerSessions = new WeakSet();
+// Container tabs render in their own Electron session, which keeps a separate
+// extension registry: every installed extension has to be loaded into that
+// session too before its content scripts run in container tabs.
+const extensionSessionSetup = new WeakSet();
+
+function registerExtensionsForSession(targetSession) {
+  if (!targetSession || extensionSessionSetup.has(targetSession)) return;
+  extensionSessionSetup.add(targetSession);
+  try {
+    Promise.resolve(extensionHost.addSession(targetSession)).catch(() => {});
+  } catch (e) {}
+}
 
 // Set inside app.whenReady() once the ad blocker and privacy handlers exist.
 // Container sessions created before that point simply stay unconfigured until
@@ -1933,6 +1945,7 @@ function ensureContainerSessionConfigured(containerId) {
       console.error('[Containers] Failed to configure session:', e);
     }
   }
+  if (sess) registerExtensionsForSession(sess);
   return sess;
 }
 
@@ -6464,6 +6477,7 @@ function broadcastExtensionsChanged() {
 let extensionPopupView = null;
 let extensionPopupFrame = null;
 let extensionPopupId = null;
+let extensionPopupContainerId = null;
 let extensionPopupParent = null;
 let extensionPopupAnchorRect = null;
 let extensionPopupZoomFactor = 1;
@@ -6481,8 +6495,11 @@ const suspendedExtensionPopups = new Map();
 const EXTENSION_POPUP_SUSPEND_LIMIT = 4;
 const EXTENSION_POPUP_SUSPEND_TTL_MS = 10 * 60 * 1000;
 
-function extensionPopupKey(win, extensionId) {
-  return (win && !win.isDestroyed() ? win.id : -1) + ':' + extensionId;
+// The container is part of the key: a popup keeps the extension instance of the
+// session it was opened in, so a tab in another container must not resume it.
+function extensionPopupKey(win, extensionId, containerId) {
+  const scope = containerId && containerId !== containerStore.DEFAULT_CONTAINER_ID ? ':' + containerId : '';
+  return (win && !win.isDestroyed() ? win.id : -1) + ':' + extensionId + scope;
 }
 
 // Chrome sizes extension popups to their content, capped at 800x600.
@@ -6604,6 +6621,7 @@ function hideExtensionPopup(win, options) {
   const view = extensionPopupView;
   const frame = extensionPopupFrame;
   const extensionId = extensionPopupId;
+  const containerId = extensionPopupContainerId;
   const zoom = extensionPopupZoomFactor;
   const appliedSize = extensionPopupAppliedSize;
   const wasVisible = extensionPopupVisible;
@@ -6611,6 +6629,7 @@ function hideExtensionPopup(win, options) {
   extensionPopupView = null;
   extensionPopupFrame = null;
   extensionPopupId = null;
+  extensionPopupContainerId = null;
   extensionPopupParent = null;
   extensionPopupAnchorRect = null;
   extensionPopupZoomFactor = 1;
@@ -6623,7 +6642,7 @@ function hideExtensionPopup(win, options) {
     }
   } catch (e) {}
   const suspended = !!(view && extensionId && !(options && options.destroy) &&
-    suspendExtensionPopup(parentWin, { view, frame, extensionId, zoom, size: appliedSize }));
+    suspendExtensionPopup(parentWin, { view, frame, extensionId, containerId, zoom, size: appliedSize }));
   if (view && !suspended) {
     try {
       if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
@@ -6650,12 +6669,13 @@ function suspendExtensionPopup(parentWin, popup) {
   if (!parentWin || parentWin.isDestroyed() || !popup || !popup.view || !popup.extensionId) return false;
   const contents = popup.view.webContents;
   if (!contents || contents.isDestroyed()) return false;
-  const key = extensionPopupKey(parentWin, popup.extensionId);
+  const key = extensionPopupKey(parentWin, popup.extensionId, popup.containerId);
   destroySuspendedExtensionPopup(key);
   const record = {
     view: popup.view,
     frame: popup.frame || null,
     extensionId: popup.extensionId,
+    containerId: popup.containerId || null,
     parentWin,
     zoom: popup.zoom || 1,
     size: popup.size || null,
@@ -6732,9 +6752,9 @@ function destroyExtensionPopupsForExtension(extensionId) {
 
 // Reattaches a suspended popup instead of loading the extension page again, so
 // the user comes back to the screen and values they left behind.
-function resumeExtensionPopup(parentWin, extensionId, rect) {
+function resumeExtensionPopup(parentWin, extensionId, rect, containerId) {
   if (!parentWin || parentWin.isDestroyed() || !extensionId) return false;
-  const key = extensionPopupKey(parentWin, extensionId);
+  const key = extensionPopupKey(parentWin, extensionId, containerId);
   const record = suspendedExtensionPopups.get(key);
   if (!record) return false;
   suspendedExtensionPopups.delete(key);
@@ -6749,6 +6769,7 @@ function resumeExtensionPopup(parentWin, extensionId, rect) {
   extensionPopupView = view;
   extensionPopupFrame = frame;
   extensionPopupId = extensionId;
+  extensionPopupContainerId = record.containerId || containerStore.DEFAULT_CONTAINER_ID;
   extensionPopupParent = parentWin;
   extensionPopupAnchorRect = rect;
   extensionPopupZoomFactor = record.zoom || 1;
@@ -6824,9 +6845,27 @@ function openExtensionPopup(event, payload) {
   const state = getWindowState(parentWin);
   if (!state) return;
 
+  // Chrome serves every tab from one extension instance, but Electron keeps an
+  // extension registry per session and a container tab renders in its own. Open
+  // the popup in that same session so its tabs/scripting calls act on the tab
+  // it was opened from instead of failing to find it.
+  let popupContainerId = containerStore.DEFAULT_CONTAINER_ID;
+  let popupSession = null;
+  try {
+    const activeContainerId = getTabContainerId(state.activeTabId);
+    if (activeContainerId !== containerStore.DEFAULT_CONTAINER_ID) {
+      popupContainerId = activeContainerId;
+      popupSession = ensureContainerSessionConfigured(activeContainerId);
+    }
+  } catch (e) {
+    popupContainerId = containerStore.DEFAULT_CONTAINER_ID;
+    popupSession = null;
+  }
+
   // Clicking the same toolbar button again closes the popup; a different button
   // replaces it, the way Chrome's extension menu behaves.
-  if (extensionPopupView && extensionPopupId === extensionId && extensionPopupParent === parentWin) {
+  if (extensionPopupView && extensionPopupId === extensionId && extensionPopupParent === parentWin &&
+      extensionPopupContainerId === popupContainerId) {
     hideExtensionPopup(parentWin);
     return;
   }
@@ -6838,7 +6877,7 @@ function openExtensionPopup(event, payload) {
 
   // A dismissed popup keeps its page alive, so reopening the same extension
   // returns to the login step the user left instead of reloading the popup.
-  if (resumeExtensionPopup(parentWin, extensionId, rect)) return;
+  if (resumeExtensionPopup(parentWin, extensionId, rect, popupContainerId)) return;
 
   const zoom = getExtensionPopupZoom();
   // A plain frame view paints the 1px outline behind the popup; the popup page
@@ -6854,7 +6893,8 @@ function openExtensionPopup(event, payload) {
       preload: path.join(__dirname, 'extension-popup-preload.js'),
       sandbox: true,
       nodeIntegration: false,
-      contextIsolation: true
+      contextIsolation: true,
+      ...(popupSession ? { session: popupSession } : {})
     }
   });
   view.setBackgroundColor(EXTENSION_POPUP_BACKGROUND);
@@ -6875,6 +6915,7 @@ function openExtensionPopup(event, payload) {
   extensionPopupView = view;
   extensionPopupFrame = frame;
   extensionPopupId = extensionId;
+  extensionPopupContainerId = popupContainerId;
   extensionPopupParent = parentWin;
   extensionPopupAnchorRect = rect;
   extensionPopupZoomFactor = zoom;
@@ -6896,7 +6937,7 @@ function openExtensionPopup(event, payload) {
   view.webContents.on('destroyed', () => {
     // The page may have been suspended (hidden but kept alive); forget that
     // record too so the next open starts from a clean popup.
-    const suspendedKey = extensionPopupKey(parentWin, extensionId);
+    const suspendedKey = extensionPopupKey(parentWin, extensionId, popupContainerId);
     if (suspendedExtensionPopups.has(suspendedKey)) destroySuspendedExtensionPopup(suspendedKey);
     if (extensionPopupView !== view) return;
     const frameToRemove = extensionPopupFrame;
@@ -8627,7 +8668,13 @@ ipcMain.handle('load-session', (event) => {
 ipcMain.handle('containers:get-state', () => getContainerState());
 
 ipcMain.handle('containers:create', (event, data) => {
-  containerStore.createContainer(data || {});
+  const created = containerStore.createContainer(data || {});
+  // Load the extensions into the new container's session now, so its first tab
+  // already has content scripts (a password manager icon on the login field)
+  // instead of racing the page load.
+  try {
+    if (created && created.id) registerExtensionsForSession(containerStore.getSessionForContainer(created.id));
+  } catch (e) {}
   broadcastContainersChanged();
   return getContainerState();
 });
@@ -10370,6 +10417,16 @@ app.whenReady().then(async () => {
   // Load any installed Chrome extensions into the default session before tabs open
   try {
     await extensionHost.init();
+    // Container tabs render in their own session, so each one needs the same
+    // extensions loaded before any of its tabs open.
+    for (const container of containerStore.getContainers()) {
+      try {
+        const containerSession = containerStore.getSessionForContainer(container.id);
+        if (!containerSession) continue;
+        extensionSessionSetup.add(containerSession);
+        await extensionHost.addSession(containerSession);
+      } catch (e) {}
+    }
     // Extension right-click menus live in the worker's registry; pull them in
     // now so they are available without opening the extension popup first.
     refreshAllExtensionContextMenus().catch(() => {});

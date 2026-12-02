@@ -7,17 +7,29 @@ const { SHIM_MARKER, SHIM_SOURCE } = require('../../napture/extension-api-shim')
 
 let mockUserDataPath = path.join(os.tmpdir(), 'napture-ext-test-' + process.pid);
 
-jest.mock('electron', () => ({
-  app: { getPath: jest.fn((name) => (name === 'userData' ? mockUserDataPath : '')) },
-  session: {
-    defaultSession: {
-      extensions: {
-        loadExtension: jest.fn(),
-        removeExtension: jest.fn()
-      }
+jest.mock('electron', () => {
+  const makeSession = () => ({
+    extensions: {
+      loadExtension: jest.fn(),
+      removeExtension: jest.fn(),
+      getAllExtensions: jest.fn(() => []),
+      getExtension: jest.fn(() => null)
     }
-  }
-}));
+  });
+  const partitions = new Map();
+  return {
+    app: { getPath: jest.fn((name) => (name === 'userData' ? mockUserDataPath : '')) },
+    session: {
+      defaultSession: makeSession(),
+      // Container tabs render in a persistent partition, so each one is a
+      // separate Electron session with its own extension registry.
+      fromPartition: jest.fn((name) => {
+        if (!partitions.has(name)) partitions.set(name, makeSession());
+        return partitions.get(name);
+      })
+    }
+  };
+});
 
 const STORE_ID = 'cjpalhdlnbpafiamejdnhcphjbkeiagm';
 
@@ -417,6 +429,71 @@ describe('Chrome Extension Host', () => {
 
       expect(descriptor.id).toBe(STORE_ID);
       expect(loadExtension).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('container sessions', () => {
+    function containerSession(partition) {
+      return require('electron').session.fromPartition('persist:napture-container-' + partition);
+    }
+
+    it('loads installed extensions into a container session', async () => {
+      const dir = await loadStoredExtension();
+      await extensions.init();
+      const ses = containerSession('work');
+
+      const loaded = await extensions.addSession(ses);
+
+      expect(loaded).toEqual([STORE_ID]);
+      expect(ses.extensions.loadExtension).toHaveBeenCalledWith(dir, { allowFileAccess: false });
+    });
+
+    it('loads extensions installed after the container session was registered', async () => {
+      await extensions.init();
+      const ses = containerSession('banking');
+      expect(await extensions.addSession(ses)).toEqual([]);
+
+      const dir = await loadStoredExtension();
+      await extensions.init();
+
+      expect(ses.extensions.loadExtension).toHaveBeenCalledWith(dir, { allowFileAccess: false });
+    });
+
+    it('does not load the same extension twice into one session', async () => {
+      await loadStoredExtension();
+      await extensions.init();
+      const ses = containerSession('shopping');
+      ses.extensions.getExtension.mockReturnValue({ id: STORE_ID });
+
+      expect(await extensions.addSession(ses)).toEqual([STORE_ID]);
+      expect(ses.extensions.loadExtension).not.toHaveBeenCalled();
+    });
+
+    it('keeps the extension working in other sessions when one session fails', async () => {
+      await loadStoredExtension();
+      await extensions.init();
+      const broken = containerSession('broken');
+      broken.extensions.loadExtension.mockRejectedValue(new Error('partition unavailable'));
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      expect(await extensions.addSession(broken)).toEqual([]);
+      expect(extensions.getDescriptor(STORE_ID)).not.toBeNull();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('container session'),
+        expect.stringContaining('partition unavailable')
+      );
+    });
+
+    it('removes the extension from container sessions too', async () => {
+      await loadStoredExtension();
+      await extensions.init();
+      const ses = containerSession('personal');
+      await extensions.addSession(ses);
+
+      await extensions.remove(STORE_ID);
+
+      expect(removeExtension).toHaveBeenCalledWith(STORE_ID);
+      expect(ses.extensions.removeExtension).toHaveBeenCalledWith(STORE_ID);
     });
   });
 

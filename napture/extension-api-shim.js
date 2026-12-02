@@ -21,7 +21,7 @@
 
 'use strict';
 
-const SHIM_MARKER = '/* napture-extension-api-shim:v9 */';
+const SHIM_MARKER = '/* napture-extension-api-shim:v10 */';
 
 function installExtensionApiShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
@@ -241,7 +241,7 @@ function installNaptureWindowsShim() {
     try { api.windows = windows = {}; } catch (e) { return false; }
     if (!windows) return false;
   }
-  if (windows.__naptureShimVersion === 9) return true;
+  if (windows.__naptureShimVersion === 10) return true;
 
   const storageLocal = api.storage && api.storage.local;
   if (!storageLocal || typeof storageLocal.get !== 'function') return false;
@@ -377,8 +377,56 @@ function installNaptureWindowsShim() {
   }
   windows.WINDOW_ID_NONE = -1;
   windows.WINDOW_ID_CURRENT = -2;
-  try { windows.__naptureShimVersion = 9; } catch (e) {}
-  return windows.__naptureShimVersion === 9;
+
+  // Password managers refresh their popup and toolbar state when the focused
+  // window changes, and Electron reports no focus changes for Napture's
+  // windows. Follow the window that owns the active tab and announce each
+  // change the way Chrome does, including losing focus when no page is open.
+  const focusListeners = [];
+  const focusEvent = {
+    addListener(fn) { if (typeof fn === 'function' && focusListeners.indexOf(fn) === -1) focusListeners.push(fn); },
+    removeListener(fn) {
+      const index = focusListeners.indexOf(fn);
+      if (index !== -1) focusListeners.splice(index, 1);
+    },
+    hasListener(fn) { return focusListeners.indexOf(fn) !== -1; },
+    hasListeners() { return focusListeners.length > 0; },
+    __naptureEmit(args) {
+      focusListeners.slice().forEach((fn) => {
+        try { fn.apply(null, args); } catch (e) {}
+      });
+    }
+  };
+  const nativeFocusEvent = windows.onFocusChanged;
+  try { windows.onFocusChanged = focusEvent; } catch (e) {}
+  if (nativeFocusEvent && nativeFocusEvent !== focusEvent && typeof nativeFocusEvent.addListener === 'function') {
+    try {
+      nativeFocusEvent.addListener(function () { focusEvent.__naptureEmit(Array.prototype.slice.call(arguments)); });
+    } catch (e) {}
+  }
+  let focusedWindowId = null;
+  let focusPolling = false;
+  const pollFocus = () => {
+    if (focusPolling) return;
+    focusPolling = true;
+    liveState().then((live) => {
+      focusPolling = false;
+      const next = live && live.windowId !== undefined && live.windowId !== null
+        ? live.windowId
+        : windows.WINDOW_ID_NONE;
+      // Chrome only reports changes after an extension subscribed, so the first
+      // poll is the baseline.
+      if (focusedWindowId === null) { focusedWindowId = next; return; }
+      if (next === focusedWindowId) return;
+      focusedWindowId = next;
+      focusEvent.__naptureEmit([next]);
+    }, () => { focusPolling = false; });
+  };
+  pollFocus();
+  if (typeof setInterval === 'function') setInterval(pollFocus, 500);
+
+  try { windows.__naptureShimVersion = 10; } catch (e) {}
+  return windows.__naptureShimVersion === 10;
 }
 
 // Optional permissions (clipboardRead/clipboardWrite, extra origins, ...) are
@@ -666,7 +714,7 @@ function installNaptureContextMenusShim() {
     try { api.contextMenus = menus = {}; } catch (e) { return false; }
     if (!menus) return false;
   }
-  if (menus.__naptureShimVersion === 9) return true;
+  if (menus.__naptureShimVersion === 10) return true;
 
   // Registration often happens at the very top of the worker, before Electron
   // exposes chrome.storage; keep the registry in memory and persist as soon as
@@ -862,8 +910,8 @@ function installNaptureContextMenusShim() {
 
   // Pick up menus left in storage by an earlier worker instance.
   readItems().then(() => persist()).catch(() => {});
-  try { menus.__naptureShimVersion = 9; } catch (e) {}
-  return menus.__naptureShimVersion === 9;
+  try { menus.__naptureShimVersion = 10; } catch (e) {}
+  return menus.__naptureShimVersion === 10;
 }
 
 // Electron's worker reports Napture's tabs but no window id or active flag it
@@ -882,7 +930,7 @@ function installNaptureTabsShim() {
     try { api.tabs = tabs = {}; } catch (e) { return false; }
     if (!tabs) return false;
   }
-  if (tabs.__naptureShimVersion === 9) return true;
+  if (tabs.__naptureShimVersion === 10) return true;
 
   // Electron hands the worker a chrome object whose storage disappears again
   // shortly after startup, so keep the handle captured at install time.
@@ -1184,9 +1232,9 @@ function installNaptureTabsShim() {
     if (typeof tabs.getCurrent !== 'function') tabs.getCurrent = (callback) => settle(undefined, callback);
     if (typeof tabs.sendMessage !== 'function') tabs.sendMessage = () => Promise.resolve();
     tabs.__naptureSnapshotShim = true;
-    tabs.__naptureShimVersion = 9;
+    tabs.__naptureShimVersion = 10;
   } catch (e) {}
-  return tabs.__naptureShimVersion === 9;
+  return tabs.__naptureShimVersion === 10;
 }
 
 // The whole shim sits inside one IIFE so its function declarations stay out of

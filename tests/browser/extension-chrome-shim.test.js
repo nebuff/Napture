@@ -525,14 +525,18 @@ describe('service worker windows shim', () => {
       tabs: options.tabs,
       windows
     };
+    const intervals = [];
     const context = vm.createContext({
       chrome, Promise, Date, Array, Object, String, Map,
       setTimeout,
+      setInterval: jest.fn((fn) => { intervals.push(fn); return intervals.length; }),
       console
     });
     vm.runInContext(`${code}\ninstallNaptureWindowsShim();`, context);
-    return { chrome };
+    return { chrome, intervals, poll: async () => { intervals[intervals.length - 1](); await new Promise((r) => setTimeout(r, 0)); } };
   }
+
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   test('describes real windows from the popup tab snapshot', async () => {
     const { chrome } = loadWorkerWindows();
@@ -603,6 +607,40 @@ describe('service worker windows shim', () => {
     const current = await chrome.windows.getCurrent({ populate: true });
     expect(current.id).toBe(3);
     expect(current.tabs.map((tab) => tab.id)).toEqual([8]);
+  });
+
+  // Chrome reports which window has focus so extensions can refresh their
+  // popup and toolbar; Electron reports nothing. Follow the window holding the
+  // active tab and announce changes, including losing focus when no page is
+  // open (Chrome's WINDOW_ID_NONE).
+  test('announces window focus changes without native focus events', async () => {
+    let pages = [
+      { id: 1, windowId: 7, active: true, url: 'https://bank.example/login', title: 'Bank' },
+      { id: 2, windowId: 8, active: false, url: 'https://news.example/', title: 'News' }
+    ];
+    const { chrome, poll } = loadWorkerWindows(undefined, {
+      snapshot: null,
+      tabs: { __naptureNativeQuery: () => Promise.resolve(pages), query: () => Promise.resolve(pages) }
+    });
+    await flush();
+
+    const focused = [];
+    chrome.windows.onFocusChanged.addListener((id) => focused.push(id));
+    expect(chrome.windows.onFocusChanged.hasListeners()).toBe(true);
+
+    // Only changes after the extension subscribed are reported.
+    await poll();
+    expect(focused).toEqual([]);
+
+    pages = pages.map((tab) => ({ ...tab, active: tab.id === 2 }));
+    await poll();
+    expect(focused).toEqual([8]);
+
+    pages = [];
+    await poll();
+    expect(focused).toEqual([8, chrome.windows.WINDOW_ID_NONE]);
+
+    await expect(chrome.windows.getLastFocused()).resolves.toMatchObject({ id: -1 });
   });
 
   test('does not resurrect windows named only by an old snapshot', async () => {
