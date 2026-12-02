@@ -109,6 +109,83 @@ describe('main.js escapeHtml', () => {
   });
 });
 
+describe('main.js executeContextMenuRole', () => {
+  function loadRole() {
+    const pending = [];
+    const errors = [];
+    const fns = loadFunctions(['executeContextMenuRole'], {
+      setTimeout: (fn) => { pending.push(fn); return pending.length; },
+      console: { error: (...args) => errors.push(args), log: () => {}, warn: () => {} }
+    });
+    return {
+      ...fns,
+      errors,
+      runPending: () => { while (pending.length) pending.shift()(); }
+    };
+  }
+
+  function editTarget(overrides = {}) {
+    const calls = [];
+    return {
+      calls,
+      isDestroyed: () => false,
+      focus: () => calls.push('focus'),
+      cut: () => calls.push('cut'),
+      copy: () => calls.push('copy'),
+      paste: () => calls.push('paste'),
+      selectAll: () => calls.push('selectall'),
+      undo: () => calls.push('undo'),
+      redo: () => calls.push('redo'),
+      ...overrides
+    };
+  }
+
+  test('focuses the target first and applies the edit after a tick', () => {
+    const { executeContextMenuRole, runPending } = loadRole();
+    const target = editTarget();
+
+    executeContextMenuRole({ role: 'copy' }, target);
+    expect(target.calls).toEqual(['focus']);
+
+    runPending();
+    expect(target.calls).toEqual(['focus', 'copy']);
+  });
+
+  test('supports every edit role', () => {
+    const { executeContextMenuRole, runPending } = loadRole();
+
+    for (const role of ['cut', 'copy', 'paste', 'selectAll', 'undo', 'redo']) {
+      const target = editTarget();
+      executeContextMenuRole({ role }, target);
+      runPending();
+      expect(target.calls).toEqual(['focus', role.toLowerCase()]);
+    }
+  });
+
+  test('ignores items without a role and unusable targets', () => {
+    const { executeContextMenuRole, runPending } = loadRole();
+    const target = editTarget();
+
+    executeContextMenuRole(null, target);
+    executeContextMenuRole({ label: 'Copy' }, target);
+    executeContextMenuRole({ role: 'copy' }, null);
+    executeContextMenuRole({ role: 'copy' }, editTarget({ isDestroyed: () => true }));
+    executeContextMenuRole({ role: 'copy' }, editTarget({ isCrashed: () => true }));
+
+    runPending();
+    expect(target.calls).toEqual([]);
+  });
+
+  test('swallows and logs a throwing edit command', () => {
+    const { executeContextMenuRole, runPending, errors } = loadRole();
+    const target = editTarget({ copy: () => { throw new Error('gone'); } });
+
+    executeContextMenuRole({ role: 'copy' }, target);
+    expect(() => runPending()).not.toThrow();
+    expect(errors).toHaveLength(1);
+  });
+});
+
 describe('main.js isWelcomeUrl', () => {
   const { isWelcomeUrl } = loadFunctions(['isWelcomeUrl']);
 

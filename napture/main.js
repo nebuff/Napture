@@ -1317,9 +1317,42 @@ ipcMain.on('show-toolbar-folder-menu', (event, data) => {
   }
 });
 
+// Runs an edit role (cut/copy/paste/...) against the webContents the menu was
+// opened over. The menu overlay holds focus while it is up, so the target is
+// focused again first and the command runs on the next tick.
+function executeContextMenuRole(item, target) {
+  if (!item || !item.role) return;
+  if (!target || target.isDestroyed() || (typeof target.isCrashed === 'function' && target.isCrashed())) return;
+
+  const applyEdit = () => {
+    if (!target || target.isDestroyed() || (typeof target.isCrashed === 'function' && target.isCrashed())) return;
+    try {
+      switch (item.role.toLowerCase()) {
+        case 'cut': if (typeof target.cut === 'function') target.cut(); break;
+        case 'copy': if (typeof target.copy === 'function') target.copy(); break;
+        case 'paste': if (typeof target.paste === 'function') target.paste(); break;
+        case 'selectall': if (typeof target.selectAll === 'function') target.selectAll(); break;
+        case 'undo': if (typeof target.undo === 'function') target.undo(); break;
+        case 'redo': if (typeof target.redo === 'function') target.redo(); break;
+      }
+    } catch (err) {
+      console.error('[ContextMenu] Role action error:', err);
+    }
+  };
+
+  try {
+    if (typeof target.focus === 'function') target.focus();
+  } catch (err) {
+    console.error('[ContextMenu] Role focus error:', err);
+  }
+  setTimeout(applyEdit, 0);
+}
+
 ipcMain.on('context-menu-action', (event, index) => {
   try {
     const targetWin = getWindowFromWebContents(event.sender) || getMainWindow();
+    // hideContextMenu() drops the shared target, so keep it for the edit roles.
+    const menuTarget = currentContextMenuTarget;
     if (targetWin && !targetWin.isDestroyed()) {
       hideContextMenu(targetWin);
     }
@@ -1332,25 +1365,7 @@ ipcMain.on('context-menu-action', (event, index) => {
         console.error('[ContextMenu] Action click error:', err);
       }
     }
-    if (item && item.role) {
-      if (currentContextMenuTarget && !currentContextMenuTarget.isDestroyed() && !(typeof currentContextMenuTarget.isCrashed === 'function' && currentContextMenuTarget.isCrashed())) {
-        try {
-          if (typeof currentContextMenuTarget.focus === 'function') {
-            currentContextMenuTarget.focus();
-          }
-          switch(item.role.toLowerCase()) {
-            case 'cut': if (typeof currentContextMenuTarget.cut === 'function') currentContextMenuTarget.cut(); break;
-            case 'copy': if (typeof currentContextMenuTarget.copy === 'function') currentContextMenuTarget.copy(); break;
-            case 'paste': if (typeof currentContextMenuTarget.paste === 'function') currentContextMenuTarget.paste(); break;
-            case 'selectall': if (typeof currentContextMenuTarget.selectAll === 'function') currentContextMenuTarget.selectAll(); break;
-            case 'undo': if (typeof currentContextMenuTarget.undo === 'function') currentContextMenuTarget.undo(); break;
-            case 'redo': if (typeof currentContextMenuTarget.redo === 'function') currentContextMenuTarget.redo(); break;
-          }
-        } catch (err) {
-          console.error('[ContextMenu] Role action error:', err);
-        }
-      }
-    }
+    executeContextMenuRole(item, menuTarget);
   } catch (err) {
     console.error('[ContextMenu] context-menu-action error:', err);
   }
@@ -2417,6 +2432,9 @@ function createBrowserWindow(options = {}) {
   initPageColorPickerOverlay(win, state);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   setupKeyboardShortcuts(win.webContents);
+  // Chrome UI right-clicks (address bar inputs, empty toolbar space) are not
+  // handled by the renderer, so they need the main-process edit menu.
+  win.webContents.on('context-menu', (e, params) => handleContextMenu(e, params, win.webContents));
 
   win.webContents.on('console-message', (event, ...args) => {
     let msg, lvl, line, src;
