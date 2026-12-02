@@ -270,6 +270,7 @@
     "minimatch@>=7.0.0 <11.0.1": "11.0.10",
     "glob@>=9.0.0 <14.0.6": "14.0.6",
     "tar": "8.1.0",
+    "node-gyp": "https://github.com/nodejs/node-gyp/archive/2fa51a3c4de3353195ff9f3bf37965365314110b.tar.gz",
     "test-exclude": {
       "minimatch": "11.0.10"
     }
