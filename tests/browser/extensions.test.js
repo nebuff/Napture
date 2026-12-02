@@ -285,6 +285,81 @@ describe('Chrome Extension Host', () => {
     });
   });
 
+  // Chrome refuses to let a content script replace its own chrome object.
+  // Electron allows it, and extensions that wrap the API for protection (Proton
+  // Pass does) then lose it and die before drawing their field icon.
+  describe('content script chrome guard', () => {
+    const CS_SOURCE = 'chrome.runtime.onMessage.addListener(function () {});';
+
+    function storeContentScript(js = ['content/runner.js']) {
+      const dir = path.join(mockUserDataPath, 'extensions', STORE_ID);
+      writeManifest(dir, { name: 'Proton Pass', version: '1.45.0', content_scripts: [{ matches: ['<all_urls>'], js }] });
+      fs.mkdirSync(path.join(dir, 'content'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'content', 'runner.js'), CS_SOURCE);
+      return dir;
+    }
+
+    it('locks window.chrome before the content script runs', async () => {
+      const dir = storeContentScript();
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+
+      extensions.guardContentScripts(dir, manifest);
+
+      const patched = fs.readFileSync(path.join(dir, 'content', 'runner.js'), 'utf8');
+      expect(patched.startsWith(extensions.CONTENT_SCRIPT_GUARD_MARKER)).toBe(true);
+      expect(patched.endsWith(CS_SOURCE)).toBe(true);
+      // The guard has to be a no-op setter, not a read-only property: Chrome
+      // ignores the write, while a read-only property makes the extension throw.
+      expect(patched).toContain('set: function () {}');
+      expect(patched).not.toContain('writable: false');
+    });
+
+    it('keeps a single guard across reloads', async () => {
+      const dir = storeContentScript();
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+
+      extensions.guardContentScripts(dir, manifest);
+      const first = fs.readFileSync(path.join(dir, 'content', 'runner.js'), 'utf8');
+      extensions.guardContentScripts(dir, manifest);
+
+      expect(fs.readFileSync(path.join(dir, 'content', 'runner.js'), 'utf8')).toBe(first);
+      expect(first.split(extensions.CONTENT_SCRIPT_GUARD_MARKER)).toHaveLength(2);
+    });
+
+    it('replaces a guard left by an older release', () => {
+      const stale = '/* napture-content-script-chrome-guard:v8 */\n(function () {\n  old();\n})();\n' + CS_SOURCE;
+
+      expect(extensions.stripContentScriptGuard(stale)).toBe(CS_SOURCE);
+      expect(extensions.stripContentScriptGuard(CS_SOURCE)).toBe(CS_SOURCE);
+    });
+
+    it('ignores scripts outside the extension directory', () => {
+      const outside = path.join(mockUserDataPath, 'outside.js');
+      fs.writeFileSync(outside, CS_SOURCE);
+      const dir = path.join(mockUserDataPath, 'extensions', STORE_ID);
+      fs.mkdirSync(dir, { recursive: true });
+
+      extensions.guardContentScripts(dir, { content_scripts: [{ js: ['../outside.js', 'missing.js'] }] });
+
+      expect(fs.readFileSync(outside, 'utf8')).toBe(CS_SOURCE);
+    });
+
+    it('applies to content scripts when the extension loads', async () => {
+      const dir = storeContentScript();
+      loadExtension.mockResolvedValue({
+        id: STORE_ID,
+        name: 'Proton Pass',
+        version: '1.45.0',
+        manifest: JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+      });
+
+      await extensions.init();
+
+      expect(fs.readFileSync(path.join(dir, 'content', 'runner.js'), 'utf8'))
+        .toContain(extensions.CONTENT_SCRIPT_GUARD_MARKER);
+    });
+  });
+
   describe('extension API shim', () => {
     function loadShim(chrome) {
       const store = {};

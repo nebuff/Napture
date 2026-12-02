@@ -325,8 +325,67 @@ function shimBackgroundScript(dir, manifest) {
   }
 }
 
+// In Chrome a content script cannot replace its own chrome object: window.chrome
+// is an accessor whose setter ignores writes. Electron hands content-script
+// worlds a plain writable property instead, so extensions that wrap the API for
+// their own protection actually succeed and then lose it. Proton Pass installs
+// such a proxy and its field client then throws "This script should only be
+// loaded in a browser extension" before drawing the icon or filling anything.
+const CONTENT_SCRIPT_GUARD_MARKER = '/* napture-content-script-chrome-guard:v9 */';
+const CONTENT_SCRIPT_GUARD = CONTENT_SCRIPT_GUARD_MARKER + '\n' +
+  '(function () {\n' +
+  '  try {\n' +
+  "    var g = typeof globalThis !== 'undefined' ? globalThis : window;\n" +
+  '    var real = g.chrome;\n' +
+  '    if (!real) return;\n' +
+  "    Object.defineProperty(g, 'chrome', {\n" +
+  '      configurable: false,\n' +
+  '      enumerable: true,\n' +
+  '      get: function () { return real; },\n' +
+  '      set: function () {}\n' +
+  '    });\n' +
+  '  } catch (e) {}\n' +
+  '})();\n';
+
+const CONTENT_SCRIPT_GUARD_PREFIX = '/* napture-content-script-chrome-guard:v';
+
+function stripContentScriptGuard(source) {
+  let remaining = String(source || '');
+  while (remaining.startsWith(CONTENT_SCRIPT_GUARD_PREFIX)) {
+    const end = remaining.indexOf('\n})();');
+    if (end === -1) break;
+    remaining = remaining.slice(end + '\n})();'.length).replace(/^(?:\r?\n)+/, '');
+  }
+  return remaining;
+}
+
+function guardContentScripts(dir, manifest) {
+  const lists = manifest && Array.isArray(manifest.content_scripts) ? manifest.content_scripts : [];
+  const root = path.resolve(dir);
+  for (const entry of lists) {
+    const files = entry && Array.isArray(entry.js) ? entry.js : [];
+    for (const file of files) {
+      if (typeof file !== 'string' || !file) continue;
+      const scriptPath = path.resolve(root, file);
+      if (scriptPath === root || !scriptPath.startsWith(root + path.sep)) continue;
+      let source;
+      try {
+        source = fs.readFileSync(scriptPath, 'utf8');
+      } catch (e) {
+        continue;
+      }
+      try {
+        const patched = CONTENT_SCRIPT_GUARD + stripContentScriptGuard(source);
+        if (patched !== source) fs.writeFileSync(scriptPath, patched);
+      } catch (e) {}
+    }
+  }
+}
+
 async function loadFromDir(dir, expectedId) {
-  shimBackgroundScript(dir, readManifest(dir));
+  const manifest = readManifest(dir);
+  shimBackgroundScript(dir, manifest);
+  guardContentScripts(dir, manifest);
   const ext = await session.defaultSession.extensions.loadExtension(dir, { allowFileAccess: false });
   const descriptor = describe(ext, dir);
   if (expectedId && descriptor.id !== expectedId) {
@@ -448,5 +507,8 @@ module.exports = {
   normalizeStoreId,
   getExtensionsRoot,
   shimBackgroundScript,
-  stripBackgroundShim
+  stripBackgroundShim,
+  guardContentScripts,
+  stripContentScriptGuard,
+  CONTENT_SCRIPT_GUARD_MARKER
 };
