@@ -7,7 +7,7 @@ const https = require('https');
 const path = require('path');
 const fs = require('fs');
 const AdmZip = require('adm-zip');
-const { SHIM_MARKER, SHIM_SOURCE } = require('./extension-api-shim');
+const { SHIM_SOURCE } = require('./extension-api-shim');
 
 let i18n = null;
 try {
@@ -26,9 +26,61 @@ const EXTENSIONS_DIR_NAME = 'extensions';
 
 // id -> { id, dir, name, version, manifest, popupPath, iconDataUrl, hasAction }
 const installed = new Map();
+// id -> unpacked directory, so an extension can be loaded again into a session
+// created after it was installed (a container's partition).
+const extensionDirs = new Map();
+// Chromium keeps one extension registry per profile. Napture renders container
+// tabs in their own persistent session, so an extension loaded only into the
+// default session ran no content scripts in those tabs: password managers drew
+// no field icon and could not fill anything there.
+const extraSessions = new Set();
 
 function getExtensionsRoot() {
   return path.join(app.getPath('userData'), EXTENSIONS_DIR_NAME);
+}
+
+function sessionsForExtensions() {
+  const list = [];
+  if (session && session.defaultSession) list.push(session.defaultSession);
+  for (const ses of extraSessions) {
+    if (ses && ses !== session.defaultSession) list.push(ses);
+  }
+  return list;
+}
+
+function sessionHasExtension(ses, id) {
+  if (!ses || !ses.extensions) return false;
+  try {
+    if (typeof ses.extensions.getExtension === 'function' && ses.extensions.getExtension(id)) return true;
+    if (typeof ses.extensions.getAllExtensions === 'function') {
+      return ses.extensions.getAllExtensions().some((ext) => ext && ext.id === id);
+    }
+  } catch (e) {}
+  return false;
+}
+
+async function loadIntoSession(ses, dir, id) {
+  if (!ses || !ses.extensions || typeof ses.extensions.loadExtension !== 'function') return false;
+  if (id && sessionHasExtension(ses, id)) return true;
+  try {
+    await ses.extensions.loadExtension(dir, { allowFileAccess: false });
+    return true;
+  } catch (e) {
+    console.warn('Failed to load extension into a container session:', e && e.message);
+    return false;
+  }
+}
+
+// Registers a session (one per container) that must receive every extension the
+// browser has installed, both now and after each later install.
+async function addSession(ses) {
+  if (!ses || ses === session.defaultSession) return [];
+  extraSessions.add(ses);
+  const loadedIds = [];
+  for (const [id, dir] of extensionDirs) {
+    if (await loadIntoSession(ses, dir, id)) loadedIds.push(id);
+  }
+  return loadedIds;
 }
 
 function normalizeStoreId(input) {
@@ -243,10 +295,63 @@ function getBackgroundScript(manifest) {
   return null;
 }
 
+// Find the closing brace of the shim's outer IIFE. Only the leading shim blocks
+// are scanned: the extension's own code that follows is never interpreted.
+function findShimBlockEnd(source, from) {
+  let depth = 0;
+  for (let i = from; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      for (i++; i < source.length && source[i] !== ch; i++) {
+        if (source[i] === '\\') i++;
+      }
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '/') {
+      const newline = source.indexOf('\n', i);
+      if (newline === -1) return -1;
+      i = newline;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      if (end === -1) return -1;
+      i = end + 1;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+// Every shim version leaves a block at the top of the worker. Replace the whole
+// leading run of blocks instead of prepending another one: a stale block that
+// ran first (and whose retry timers kept reinstalling itself) kept password
+// managers on the API fixes of an older Napture release, which read as autofill
+// breaking after an update.
+function stripBackgroundShim(source) {
+  let remaining = String(source || '');
+  while (remaining.startsWith('/* napture-extension-api-shim:v')) {
+    const bodyStart = remaining.indexOf('(function () {', remaining.indexOf('*/'));
+    if (bodyStart === -1) break;
+    const close = findShimBlockEnd(remaining, remaining.indexOf('{', bodyStart));
+    if (close === -1) break;
+    const tail = remaining.indexOf(')();', close);
+    if (tail === -1) break;
+    remaining = remaining.slice(tail + 4).replace(/^(?:\r?\n)+/, '');
+  }
+  return remaining;
+}
+
 // Electron leaves the APIs behind permissions it does not implement undefined
 // (see extension-api-shim.js), and an extension that reads one while its
 // service worker starts never registers. Patch the unpacked worker before
-// Chromium loads it; re-running is a no-op thanks to the marker.
+// Chromium loads it; re-running is a no-op because the file is rewritten with
+// exactly the current shim block.
 function shimBackgroundScript(dir, manifest) {
   const script = getBackgroundScript(manifest);
   if (!script) return false;
@@ -261,24 +366,90 @@ function shimBackgroundScript(dir, manifest) {
   } catch (e) {
     return false;
   }
-  if (source.includes(SHIM_MARKER)) return false;
 
   try {
-    fs.writeFileSync(scriptPath, SHIM_SOURCE + '\n' + source);
+    const patched = SHIM_SOURCE + '\n' + stripBackgroundShim(source);
+    if (patched === source) return false;
+    fs.writeFileSync(scriptPath, patched);
     return true;
   } catch (e) {
     return false;
   }
 }
 
+// In Chrome a content script cannot replace its own chrome object: window.chrome
+// is an accessor whose setter ignores writes. Electron hands content-script
+// worlds a plain writable property instead, so extensions that wrap the API for
+// their own protection actually succeed and then lose it. Proton Pass installs
+// such a proxy and its field client then throws "This script should only be
+// loaded in a browser extension" before drawing the icon or filling anything.
+const CONTENT_SCRIPT_GUARD_MARKER = '/* napture-content-script-chrome-guard:v9 */';
+const CONTENT_SCRIPT_GUARD = CONTENT_SCRIPT_GUARD_MARKER + '\n' +
+  '(function () {\n' +
+  '  try {\n' +
+  "    var g = typeof globalThis !== 'undefined' ? globalThis : window;\n" +
+  '    var real = g.chrome;\n' +
+  '    if (!real) return;\n' +
+  "    Object.defineProperty(g, 'chrome', {\n" +
+  '      configurable: false,\n' +
+  '      enumerable: true,\n' +
+  '      get: function () { return real; },\n' +
+  '      set: function () {}\n' +
+  '    });\n' +
+  '  } catch (e) {}\n' +
+  '})();\n';
+
+const CONTENT_SCRIPT_GUARD_PREFIX = '/* napture-content-script-chrome-guard:v';
+
+function stripContentScriptGuard(source) {
+  let remaining = String(source || '');
+  while (remaining.startsWith(CONTENT_SCRIPT_GUARD_PREFIX)) {
+    const end = remaining.indexOf('\n})();');
+    if (end === -1) break;
+    remaining = remaining.slice(end + '\n})();'.length).replace(/^(?:\r?\n)+/, '');
+  }
+  return remaining;
+}
+
+function guardContentScripts(dir, manifest) {
+  const lists = manifest && Array.isArray(manifest.content_scripts) ? manifest.content_scripts : [];
+  const root = path.resolve(dir);
+  for (const entry of lists) {
+    const files = entry && Array.isArray(entry.js) ? entry.js : [];
+    for (const file of files) {
+      if (typeof file !== 'string' || !file) continue;
+      const scriptPath = path.resolve(root, file);
+      if (scriptPath === root || !scriptPath.startsWith(root + path.sep)) continue;
+      let source;
+      try {
+        source = fs.readFileSync(scriptPath, 'utf8');
+      } catch (e) {
+        continue;
+      }
+      try {
+        const patched = CONTENT_SCRIPT_GUARD + stripContentScriptGuard(source);
+        if (patched !== source) fs.writeFileSync(scriptPath, patched);
+      } catch (e) {}
+    }
+  }
+}
+
 async function loadFromDir(dir, expectedId) {
-  shimBackgroundScript(dir, readManifest(dir));
+  const manifest = readManifest(dir);
+  shimBackgroundScript(dir, manifest);
+  guardContentScripts(dir, manifest);
   const ext = await session.defaultSession.extensions.loadExtension(dir, { allowFileAccess: false });
   const descriptor = describe(ext, dir);
   if (expectedId && descriptor.id !== expectedId) {
     throw new Error('Extension ID mismatch: expected ' + expectedId + ', loaded ' + descriptor.id);
   }
   installed.set(descriptor.id, descriptor);
+  extensionDirs.set(descriptor.id, dir);
+  // Container sessions run their own copy of every extension.
+  for (const ses of sessionsForExtensions()) {
+    if (ses === session.defaultSession) continue;
+    await loadIntoSession(ses, dir, descriptor.id);
+  }
   return descriptor;
 }
 
@@ -370,10 +541,11 @@ async function installFromStore(input) {
 
 async function remove(id) {
   const dir = path.join(getExtensionsRoot(), id);
-  try {
-    session.defaultSession.extensions.removeExtension(id);
-  } catch (e) {}
+  for (const ses of sessionsForExtensions()) {
+    try { ses.extensions.removeExtension(id); } catch (e) {}
+  }
   installed.delete(id);
+  extensionDirs.delete(id);
   fs.rmSync(dir, { recursive: true, force: true });
   return list();
 }
@@ -393,5 +565,10 @@ module.exports = {
   getPopupUrl,
   normalizeStoreId,
   getExtensionsRoot,
-  shimBackgroundScript
+  addSession,
+  shimBackgroundScript,
+  stripBackgroundShim,
+  guardContentScripts,
+  stripContentScriptGuard,
+  CONTENT_SCRIPT_GUARD_MARKER
 };

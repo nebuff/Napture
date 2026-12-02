@@ -7,17 +7,29 @@ const { SHIM_MARKER, SHIM_SOURCE } = require('../../napture/extension-api-shim')
 
 let mockUserDataPath = path.join(os.tmpdir(), 'napture-ext-test-' + process.pid);
 
-jest.mock('electron', () => ({
-  app: { getPath: jest.fn((name) => (name === 'userData' ? mockUserDataPath : '')) },
-  session: {
-    defaultSession: {
-      extensions: {
-        loadExtension: jest.fn(),
-        removeExtension: jest.fn()
-      }
+jest.mock('electron', () => {
+  const makeSession = () => ({
+    extensions: {
+      loadExtension: jest.fn(),
+      removeExtension: jest.fn(),
+      getAllExtensions: jest.fn(() => []),
+      getExtension: jest.fn(() => null)
     }
-  }
-}));
+  });
+  const partitions = new Map();
+  return {
+    app: { getPath: jest.fn((name) => (name === 'userData' ? mockUserDataPath : '')) },
+    session: {
+      defaultSession: makeSession(),
+      // Container tabs render in a persistent partition, so each one is a
+      // separate Electron session with its own extension registry.
+      fromPartition: jest.fn((name) => {
+        if (!partitions.has(name)) partitions.set(name, makeSession());
+        return partitions.get(name);
+      })
+    }
+  };
+});
 
 const STORE_ID = 'cjpalhdlnbpafiamejdnhcphjbkeiagm';
 
@@ -219,10 +231,42 @@ describe('Chrome Extension Host', () => {
       const workerPath = storeExtension({ service_worker: 'background.js' });
 
       await extensions.init();
+      const first = fs.readFileSync(workerPath, 'utf8');
       await extensions.init();
 
       const patched = fs.readFileSync(workerPath, 'utf8');
       expect(patched.split(SHIM_MARKER)).toHaveLength(2);
+      expect(patched).toBe(first);
+    });
+
+    // Extensions installed by an older Napture keep their shimmed worker on
+    // disk. Prepending the new shim left the old one running first (and its
+    // retry timers reinstalling it), so password managers stayed on APIs this
+    // release fixed - autofill appeared to break after an update.
+    it('replaces a shim left by an older release instead of stacking another', async () => {
+      const workerPath = storeExtension({ service_worker: 'background.js' });
+      const staleBlock = '/* napture-extension-api-shim:v5 */\n' +
+        '(function () {\n' +
+        'var label = "}";\n' +
+        '(function runTabs() { var ready = true; })();\n' +
+        '})();\n';
+      fs.writeFileSync(workerPath, staleBlock + WORKER_SOURCE);
+
+      await extensions.init();
+
+      const patched = fs.readFileSync(workerPath, 'utf8');
+      expect(patched).not.toContain('napture-extension-api-shim:v5');
+      expect(patched.split(SHIM_MARKER)).toHaveLength(2);
+      expect(patched.startsWith(SHIM_MARKER)).toBe(true);
+      expect(patched.endsWith(WORKER_SOURCE)).toBe(true);
+    });
+
+    it('strips every stacked shim block and keeps the extension code intact', () => {
+      const stale = '/* napture-extension-api-shim:v4 */\n(function () {\nvar a = 1;\n})();\n' +
+        '/* napture-extension-api-shim:v7 */\n(function () {\nvar b = "})";\n})();\n';
+
+      expect(extensions.stripBackgroundShim(stale + WORKER_SOURCE)).toBe(WORKER_SOURCE);
+      expect(extensions.stripBackgroundShim(WORKER_SOURCE)).toBe(WORKER_SOURCE);
     });
 
     it('shims Manifest V2 background scripts too', async () => {
@@ -250,6 +294,81 @@ describe('Chrome Extension Host', () => {
 
       expect(applied).toBe(false);
       expect(fs.readFileSync(outside, 'utf8')).toBe(WORKER_SOURCE);
+    });
+  });
+
+  // Chrome refuses to let a content script replace its own chrome object.
+  // Electron allows it, and extensions that wrap the API for protection (Proton
+  // Pass does) then lose it and die before drawing their field icon.
+  describe('content script chrome guard', () => {
+    const CS_SOURCE = 'chrome.runtime.onMessage.addListener(function () {});';
+
+    function storeContentScript(js = ['content/runner.js']) {
+      const dir = path.join(mockUserDataPath, 'extensions', STORE_ID);
+      writeManifest(dir, { name: 'Proton Pass', version: '1.45.0', content_scripts: [{ matches: ['<all_urls>'], js }] });
+      fs.mkdirSync(path.join(dir, 'content'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'content', 'runner.js'), CS_SOURCE);
+      return dir;
+    }
+
+    it('locks window.chrome before the content script runs', async () => {
+      const dir = storeContentScript();
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+
+      extensions.guardContentScripts(dir, manifest);
+
+      const patched = fs.readFileSync(path.join(dir, 'content', 'runner.js'), 'utf8');
+      expect(patched.startsWith(extensions.CONTENT_SCRIPT_GUARD_MARKER)).toBe(true);
+      expect(patched.endsWith(CS_SOURCE)).toBe(true);
+      // The guard has to be a no-op setter, not a read-only property: Chrome
+      // ignores the write, while a read-only property makes the extension throw.
+      expect(patched).toContain('set: function () {}');
+      expect(patched).not.toContain('writable: false');
+    });
+
+    it('keeps a single guard across reloads', async () => {
+      const dir = storeContentScript();
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+
+      extensions.guardContentScripts(dir, manifest);
+      const first = fs.readFileSync(path.join(dir, 'content', 'runner.js'), 'utf8');
+      extensions.guardContentScripts(dir, manifest);
+
+      expect(fs.readFileSync(path.join(dir, 'content', 'runner.js'), 'utf8')).toBe(first);
+      expect(first.split(extensions.CONTENT_SCRIPT_GUARD_MARKER)).toHaveLength(2);
+    });
+
+    it('replaces a guard left by an older release', () => {
+      const stale = '/* napture-content-script-chrome-guard:v8 */\n(function () {\n  old();\n})();\n' + CS_SOURCE;
+
+      expect(extensions.stripContentScriptGuard(stale)).toBe(CS_SOURCE);
+      expect(extensions.stripContentScriptGuard(CS_SOURCE)).toBe(CS_SOURCE);
+    });
+
+    it('ignores scripts outside the extension directory', () => {
+      const outside = path.join(mockUserDataPath, 'outside.js');
+      fs.writeFileSync(outside, CS_SOURCE);
+      const dir = path.join(mockUserDataPath, 'extensions', STORE_ID);
+      fs.mkdirSync(dir, { recursive: true });
+
+      extensions.guardContentScripts(dir, { content_scripts: [{ js: ['../outside.js', 'missing.js'] }] });
+
+      expect(fs.readFileSync(outside, 'utf8')).toBe(CS_SOURCE);
+    });
+
+    it('applies to content scripts when the extension loads', async () => {
+      const dir = storeContentScript();
+      loadExtension.mockResolvedValue({
+        id: STORE_ID,
+        name: 'Proton Pass',
+        version: '1.45.0',
+        manifest: JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+      });
+
+      await extensions.init();
+
+      expect(fs.readFileSync(path.join(dir, 'content', 'runner.js'), 'utf8'))
+        .toContain(extensions.CONTENT_SCRIPT_GUARD_MARKER);
     });
   });
 
@@ -310,6 +429,71 @@ describe('Chrome Extension Host', () => {
 
       expect(descriptor.id).toBe(STORE_ID);
       expect(loadExtension).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('container sessions', () => {
+    function containerSession(partition) {
+      return require('electron').session.fromPartition('persist:napture-container-' + partition);
+    }
+
+    it('loads installed extensions into a container session', async () => {
+      const dir = await loadStoredExtension();
+      await extensions.init();
+      const ses = containerSession('work');
+
+      const loaded = await extensions.addSession(ses);
+
+      expect(loaded).toEqual([STORE_ID]);
+      expect(ses.extensions.loadExtension).toHaveBeenCalledWith(dir, { allowFileAccess: false });
+    });
+
+    it('loads extensions installed after the container session was registered', async () => {
+      await extensions.init();
+      const ses = containerSession('banking');
+      expect(await extensions.addSession(ses)).toEqual([]);
+
+      const dir = await loadStoredExtension();
+      await extensions.init();
+
+      expect(ses.extensions.loadExtension).toHaveBeenCalledWith(dir, { allowFileAccess: false });
+    });
+
+    it('does not load the same extension twice into one session', async () => {
+      await loadStoredExtension();
+      await extensions.init();
+      const ses = containerSession('shopping');
+      ses.extensions.getExtension.mockReturnValue({ id: STORE_ID });
+
+      expect(await extensions.addSession(ses)).toEqual([STORE_ID]);
+      expect(ses.extensions.loadExtension).not.toHaveBeenCalled();
+    });
+
+    it('keeps the extension working in other sessions when one session fails', async () => {
+      await loadStoredExtension();
+      await extensions.init();
+      const broken = containerSession('broken');
+      broken.extensions.loadExtension.mockRejectedValue(new Error('partition unavailable'));
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      expect(await extensions.addSession(broken)).toEqual([]);
+      expect(extensions.getDescriptor(STORE_ID)).not.toBeNull();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('container session'),
+        expect.stringContaining('partition unavailable')
+      );
+    });
+
+    it('removes the extension from container sessions too', async () => {
+      await loadStoredExtension();
+      await extensions.init();
+      const ses = containerSession('personal');
+      await extensions.addSession(ses);
+
+      await extensions.remove(STORE_ID);
+
+      expect(removeExtension).toHaveBeenCalledWith(STORE_ID);
+      expect(ses.extensions.removeExtension).toHaveBeenCalledWith(STORE_ID);
     });
   });
 

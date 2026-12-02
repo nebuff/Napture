@@ -69,13 +69,23 @@ describe('Extension popup in-window overlay', () => {
   it('keeps a hidden popup alive so its login flow resumes where it left off', () => {
     expect(mainJsContent).toContain('const suspendedExtensionPopups = new Map();');
     expect(mainJsContent).toMatch(/function suspendExtensionPopup\([\s\S]*?suspendedExtensionPopups\.set\(key, record\)/);
-    expect(mainJsContent).toMatch(/function hideExtensionPopup\(win, options\)[\s\S]*?suspendExtensionPopup\(parentWin, \{ view, frame, extensionId, zoom, size: appliedSize \}\)/);
+    expect(mainJsContent).toMatch(/function hideExtensionPopup\(win, options\)[\s\S]*?suspendExtensionPopup\(parentWin, \{ view, frame, extensionId, containerId, zoom, size: appliedSize \}\)/);
     expect(mainJsContent).toMatch(/function resumeExtensionPopup\([\s\S]*?revealExtensionPopup\(\)/);
-    expect(mainJsContent).toMatch(/resumeExtensionPopup\(parentWin, extensionId, rect\)\) return;/);
+    expect(mainJsContent).toMatch(/resumeExtensionPopup\(parentWin, extensionId, rect, popupContainerId\)\) return;/);
     expect(mainJsContent).toMatch(/ipcMain\.on\('extensions:popup-resize'[\s\S]*?suspendedExtensionPopups\.values\(\)/);
     expect(mainJsContent).toContain('destroySuspendedExtensionPopupsForWindow(win);');
     expect(mainJsContent).toContain('destroyExtensionPopupsForExtension(extensionId);');
     expect(popupPreloadJsContent).toContain("ipcRenderer.on('extensions:popup-measure'");
+  });
+
+  // A container tab renders in its own Electron session, so the popup must open
+  // the extension instance loaded there or its tabs/scripting calls cannot see
+  // the tab it was opened from.
+  it('opens the popup in the session of the active tab container', () => {
+    expect(mainJsContent).toMatch(/function openExtensionPopup\([\s\S]*?getTabContainerId\(state\.activeTabId\)/);
+    expect(mainJsContent).toMatch(/function openExtensionPopup\([\s\S]*?ensureContainerSessionConfigured\(activeContainerId\)/);
+    expect(mainJsContent).toMatch(/function openExtensionPopup\([\s\S]*?new WebContentsView\(\{[\s\S]*?popupSession \? \{ session: popupSession \}/);
+    expect(mainJsContent).toMatch(/function extensionPopupKey\(win, extensionId, containerId\)/);
   });
 
   it('registers the popup IPC channels and preload bridge', () => {
