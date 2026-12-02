@@ -301,6 +301,40 @@ describe('Tab context menu actions', () => {
     delete window.getContainerChoices;
   });
 
+  it('opens Manage Containers inside the Settings pane from the tab menu', () => {
+    renderer.createTab('napture://welcome', true);
+    const targetId = renderer.createTab('https://managed.example/page', true);
+    renderer.applyContainerState({
+      containers: [{ id: 'work', name: 'Work', color: '#f18e32', icon: 'briefcase' }],
+      sites: {}
+    });
+    // The previous test removes the live choice source; restore it so the
+    // nested container panel renders here.
+    window.getContainerChoices = () => [
+      { id: 'none', name: 'No Container' },
+      { id: 'work', name: 'Work' }
+    ];
+    window.naptureAPI.openSettingsWindow = jest.fn();
+
+    const menuItems = openMenuFor(targetId);
+    const parent = menuItems.find((item) => item.label === 'Reopen in Container');
+    const manageItem = parent.submenu.find((item) => item.action === 'manage-containers');
+    expect(manageItem).toBeDefined();
+
+    sendTabContextMenuAction('manage-containers', manageItem.payload);
+
+    // The Containers view must open as the in-app Settings page, never the
+    // standalone settings window the other entry points already avoid.
+    expect(window.naptureAPI.openSettingsWindow).not.toHaveBeenCalled();
+    expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
+      expect.any(String),
+      'napture://settings/#containers',
+      { activate: true }
+    );
+
+    delete window.getContainerChoices;
+  });
+
   it('nests bookmark destinations under Move to instead of flattening folders', () => {
     renderer.createTab('napture://welcome', true);
     const targetId = renderer.createTab('https://move.example', true);
