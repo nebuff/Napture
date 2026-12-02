@@ -1,4 +1,22 @@
+const fs = require('fs');
+const path = require('path');
+
 describe('Context Menu Handling', () => {
+  it('dismisses open menus on a press anywhere in the page, including iframes', () => {
+    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+
+    // Page preloads only cover the main frame; the main process listens to the
+    // input event so presses inside iframes close the menu too.
+    expect(mainJsContent).toMatch(/contents\.on\('before-mouse-event'[\s\S]*?mouse\.type !== 'mouseDown'/);
+    expect(mainJsContent).toMatch(/contents\.on\('before-mouse-event'[\s\S]*?mouse\.button === 'right'/);
+    expect(mainJsContent).toMatch(/contents\.on\('before-mouse-event'[\s\S]*?isExcludedView\(\)\s*\)\s*return/);
+    expect(mainJsContent).toMatch(/contents\.on\('before-mouse-event'[\s\S]*?dismissPagePopups\(win\)/);
+
+    // Dismissing closes every popup that floats above the page.
+    expect(mainJsContent).toMatch(/function dismissPagePopups\(win\)[\s\S]*?hideContextMenu\(win\)[\s\S]*?hideOmnibarPopup\(win\)[\s\S]*?hideExtensionPopup\(win\)/);
+    expect(mainJsContent).toMatch(/ipcMain\.on\('page-clicked'[\s\S]*?dismissPagePopups\(win\)/);
+  });
+
   it('should generate bounded update script without infinite loop', () => {
     let attempts = 0;
     let windowUpdateContent = null;

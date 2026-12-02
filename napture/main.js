@@ -152,6 +152,22 @@ function hideOmnibarPopup(win) {
   }
 }
 
+// Popups that float above the page (context menu, omnibar popup, extension
+// popup, chrome menus) close whenever the user presses inside the page itself.
+// The page preload reports presses from the main frame, and before-mouse-event
+// reports presses from every frame, so this is the one dismissal path.
+function dismissPagePopups(win) {
+  if (!win || win.isDestroyed()) return;
+  hideContextMenu(win);
+  hideOmnibarPopup(win);
+  hideExtensionPopup(win);
+  try {
+    if (win.webContents && !win.webContents.isDestroyed()) {
+      win.webContents.send('close-all-popups');
+    }
+  } catch (e) {}
+}
+
 function clearOverlayTeardown(state, key) {
   if (!state || !state._overlayTeardownTimers) return;
   const timer = state._overlayTeardownTimers[key];
@@ -9657,12 +9673,7 @@ ipcMain.on('omnibar-popup-action', (event, { action, data }) => {
 
 ipcMain.on('page-clicked', (event) => {
   const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (win && !win.isDestroyed()) {
-    hideContextMenu(win);
-    hideOmnibarPopup(win);
-    hideExtensionPopup(win);
-    win.webContents.send('close-all-popups');
-  }
+  dismissPagePopups(win);
 });
 
 // Broadcast close-all-popups when user clicks inside any WebContentsView page
@@ -9699,6 +9710,20 @@ app.on('web-contents-created', (event, contents) => {
         focusedWindow.webContents.send('close-all-popups');
       }
     }
+  });
+
+  // A press in the page has to close the menus floating above it, wherever the
+  // press lands. The page preload only sees the main frame, so a click inside
+  // an iframe (an embedded player, a widget, an ad slot) never reached it and
+  // left the menu stuck open. before-mouse-event fires for every frame of the
+  // WebContents, including cross-origin iframes.
+  contents.on('before-mouse-event', (evt, mouse) => {
+    if (!mouse || mouse.type !== 'mouseDown') return;
+    // A right-click opens or moves the menu instead of closing it.
+    if (mouse.button === 'right') return;
+    if (isExcludedView()) return;
+    const win = getWindowFromWebContents(contents) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
+    dismissPagePopups(win);
   });
 });
 

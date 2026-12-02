@@ -1203,7 +1203,9 @@ if (isInternalPage()) {
   } catch (e) {}
 }
 
-// Intercept page clicks across all web contents to auto-dismiss open browser popups/menus (throttled)
+// Intercept page clicks to auto-dismiss open browser popups/menus (throttled).
+// Preloads run in the main frame only, so presses inside iframes are dismissed
+// by the main process (before-mouse-event), which sees every frame.
 let lastClickDismissTime = 0;
 window.addEventListener('pointerdown', (e) => {
   if (e && e.button === 2) return; // Right-click will trigger context-menu event; do not send page-clicked to prevent race conditions!
