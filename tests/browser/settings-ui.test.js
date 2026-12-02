@@ -74,6 +74,19 @@ describe('Settings UI Protocol Tab Visibility', () => {
   });
 });
 
+describe('Search engine suggestions setting', () => {
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  it('is enabled by default and rendered as a toggle', () => {
+    const { buildSettingsPage, getDefaultSettings } = require('../../napture/settings-ui');
+
+    expect(getDefaultSettings().addressSuggestions).toBe(true);
+    expect(buildSettingsPage()).toContain('id="setting-addressSuggestions"');
+  });
+});
+
 describe('Inline autocomplete setting', () => {
   beforeEach(() => {
     jest.resetModules();

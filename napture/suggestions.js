@@ -135,6 +135,30 @@ function buildDomainSuggestions(rawQuery, sources = {}, limit = 5) {
     .slice(0, Math.max(1, limit));
 }
 
+// The visible dropdown keeps local domain completions first, then whatever the
+// search engine suggested. Search phrases are kept as typed: they are the query
+// the engine proposes, not text appended to what the user already wrote, so the
+// domain-only filter of mergeDomainSuggestions does not apply here.
+function buildSuggestionList(localSuggestions, remoteTexts, limit = 5) {
+  const seen = new Set();
+  const merged = [];
+
+  const push = (value) => {
+    const text = typeof value === 'string' ? value : (value && value.text);
+    if (typeof text !== 'string') return;
+    const suggestion = text.trim();
+    if (!suggestion) return;
+    const key = suggestion.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(suggestion);
+  };
+
+  (Array.isArray(localSuggestions) ? localSuggestions : []).forEach(push);
+  (Array.isArray(remoteTexts) ? remoteTexts : []).forEach(push);
+  return merged.slice(0, Math.max(1, limit));
+}
+
 // Local domains come first; provider completions may fill the remaining slots,
 // but only when they are domains that can actually complete the current text.
 function mergeDomainSuggestions(localSuggestions, remoteTexts, rawQuery, limit = 5) {
@@ -158,6 +182,50 @@ function mergeDomainSuggestions(localSuggestions, remoteTexts, rawQuery, limit =
   return merged.slice(0, Math.max(1, limit));
 }
 
+// Search-engine suggestions come from the engine the user picked in Settings.
+// Google, DuckDuckGo and Brave answer with OpenSearch JSON, Bing answers with
+// its own AS payload, and Ecosia is backed by Bing's index.
+const PROVIDER_SUGGEST_URLS = {
+  google: 'https://suggestqueries.google.com/complete/search?client=firefox&q=',
+  duckduckgo: 'https://duckduckgo.com/ac/?type=list&q=',
+  bing: 'https://api.bing.com/qsonhs.aspx?type=cb&q=',
+  brave: 'https://search.brave.com/api/suggest?source=web&q=',
+  ecosia: 'https://api.bing.com/qsonhs.aspx?type=cb&q='
+};
+
+function buildProviderSuggestUrl(engine, query) {
+  const key = String(engine || '').toLowerCase();
+  const base = PROVIDER_SUGGEST_URLS[key] || PROVIDER_SUGGEST_URLS.google;
+  return base + encodeURIComponent(String(query || ''));
+}
+
+// OpenSearch engines return [query, [texts]]. Bing nests the texts under
+// AS.Results[].Suggests[].Txt. Anything else is ignored rather than guessed at.
+function parseProviderSuggestions(data) {
+  if (!data) return [];
+  const texts = [];
+  const push = (value) => {
+    if (typeof value === 'string' && value.trim()) texts.push(value.trim());
+  };
+
+  if (Array.isArray(data)) {
+    const list = Array.isArray(data[1]) ? data[1] : data;
+    list.forEach((item) => {
+      if (typeof item === 'string') push(item);
+      else if (item && typeof item.phrase === 'string') push(item.phrase);
+    });
+    return texts;
+  }
+
+  const results = data.AS && Array.isArray(data.AS.Results) ? data.AS.Results : [];
+  results.forEach((result) => {
+    (Array.isArray(result && result.Suggests) ? result.Suggests : []).forEach((item) => {
+      if (item) push(item.Txt);
+    });
+  });
+  return texts;
+}
+
 // The provider is optional. Domain suggestions from history and bookmarks never
 // leave the device, and the browser process only calls this when the user
 // enabled search-engine suggestions in Settings.
@@ -174,14 +242,9 @@ async function fetchProviderSuggestions(query, options = {}) {
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
   try {
-    const res = await fetchImpl(
-      'https://suggestqueries.google.com/complete/search?client=firefox&q=' + encodeURIComponent(query),
-      controller ? { signal: controller.signal } : {}
-    );
+    const res = await fetchImpl(buildProviderSuggestUrl(options.engine, query), controller ? { signal: controller.signal } : {});
     if (!res || !res.ok) return [];
-    const data = await res.json();
-    const list = Array.isArray(data) && Array.isArray(data[1]) ? data[1] : [];
-    return list.filter((item) => typeof item === 'string');
+    return parseProviderSuggestions(await res.json());
   } catch (e) {
     return [];
   } finally {
@@ -191,8 +254,11 @@ async function fetchProviderSuggestions(query, options = {}) {
 
 module.exports = {
   buildDomainSuggestions,
+  buildSuggestionList,
   mergeDomainSuggestions,
   fetchProviderSuggestions,
+  buildProviderSuggestUrl,
+  parseProviderSuggestions,
   isProviderSuggestionsEnabled,
   isDomainCompletion,
   normalizeQuery,

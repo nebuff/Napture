@@ -163,7 +163,7 @@ const DEFAULT_SIDEBAR_BOTTOM_LAYOUT = [
 
 let currentSettings = {
   searchEngine: 'duckduckgo',
-  addressSuggestions: false,
+  addressSuggestions: true,
   inlineAutocomplete: true,
   showFullUrl: false,
   showHomeBtn: true,
@@ -3333,8 +3333,9 @@ if (newTabBtn) {
 }
 
 // Address bar autocomplete: domains are filled into the bar inline, with the
-// part the user has not typed selected. The dropdown is only used for Quick
-// Site Snippets, which are commands rather than domain completions.
+// part the user has not typed selected, and the dropdown lists every local
+// domain plus the optional search-engine suggestions. Quick Site Snippets use
+// the same dropdown because they are commands rather than domain completions.
 const addressSuggestions = document.getElementById('address-suggestions');
 const addressContainer = document.getElementById('address-container');
 let addressSugIndex = -1;
@@ -3432,6 +3433,7 @@ function renderAddressSuggestions() {
       suggestions: currentAddressSuggestions,
       bounds: { x: rect.left, y: rect.bottom, width: rect.width },
       isLight: isLight,
+      selectedIndex: addressSugIndex,
       palette: popupPalette
     });
   }
@@ -3491,17 +3493,23 @@ if (addressInput && addressSuggestions) {
 
     hideAddressSuggestions();
 
-    // Inline autocomplete can be disabled without affecting Quick Site
-    // Snippets, which are handled above.
-    if (currentSettings && currentSettings.inlineAutocomplete === false) {
+    // Domain completion follows inlineAutocomplete; the visible list follows
+    // the Search Engine Suggestions setting. Either one alone is enough to ask
+    // for suggestions, and Quick Site Snippets above never reach this point.
+    const inlineEnabled = !currentSettings || currentSettings.inlineAutocomplete !== false;
+    const listEnabled = !!(currentSettings && currentSettings.addressSuggestions);
+    if (!inlineEnabled && !listEnabled) {
       return;
     }
 
-    // Only bare domains are completed inline; paths, spaces, schemes and
-    // internal pages are left exactly as typed.
-    if (!canInlineComplete(val) || inputType.startsWith('delete') || (event && event.isComposing)) {
+    // Paths, schemes and internal pages are left exactly as typed. Spaces are
+    // allowed because search queries and engine suggestions contain them.
+    if (!val || val.includes('://') || val.includes('/') || /^[a-z][a-z0-9+.-]*:/i.test(val) ||
+        /^(about|settings|keyboard|shortcuts|welcome|start|newtab|history)$/i.test(val) ||
+        inputType.startsWith('delete') || (event && event.isComposing)) {
       return;
     }
+    const canCompleteInline = inlineEnabled && canInlineComplete(val);
 
     closeAllPopups('address-suggestions');
 
@@ -3514,8 +3522,17 @@ if (addressInput && addressSuggestions) {
           if (requestId !== addressSuggestionRequest) return;
           if (!addressInput || document.activeElement !== addressInput) return;
           if (addressInput.value !== typed) return;
-          const suggestion = data && Array.isArray(data[1]) ? data[1][0] : null;
-          applyInlineCompletion(typed, suggestion);
+          const list = data && Array.isArray(data[1])
+            ? data[1].filter(item => typeof item === 'string' && item.trim())
+            : [];
+          currentAddressSuggestions = list;
+          addressSugIndex = -1;
+          if (list.length > 0) {
+            renderAddressSuggestions();
+          }
+          // Only a bare domain can be appended inline, and local domains are
+          // always ranked first, so the first entry is the completion to use.
+          if (canCompleteInline) applyInlineCompletion(typed, list[0]);
         })
         .catch(() => {});
     }, 60);
