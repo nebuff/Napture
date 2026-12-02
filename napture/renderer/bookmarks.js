@@ -1652,7 +1652,13 @@ function handleContextAction(action, payload) {
       if (closeTabId && typeof closeTab === 'function') closeTab(closeTabId);
     }
   } else if (action === 'manage-containers') {
-    if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.openSettingsWindow) {
+    // Settings is an internal Napture page: use the renderer's opener so this
+    // entry point lands on the Containers section inside the Settings pane,
+    // exactly like the Napture menu and the page-actions menu do. The
+    // standalone settings window is only a fallback.
+    if (typeof window !== 'undefined' && typeof window.openContainerSettings === 'function') {
+      window.openContainerSettings();
+    } else if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.openSettingsWindow) {
       window.naptureAPI.openSettingsWindow({ section: 'containers' });
     }
   } else if (action === 'close-tab') {
