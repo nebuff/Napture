@@ -18,51 +18,51 @@ added.
 
 | Key | English | Used in |
 | --- | --- | --- |
-| `napture_logo` | Napture Logo | `napture/main.js:5926`<br>`napture/protocol-handler.js:1242`<br>`napture/renderer/renderer.js:2968` |
+| `napture_logo` | Napture Logo | `napture/main.js:5926`<br>`napture/protocol-handler.js:1242`<br>`napture/renderer/renderer.js:3016` |
 | `napture_browser` | Napture Browser | `napture/main.js:5928` |
-| `new_container_tab` | New Container Tab | `napture/renderer/renderer.js:4054` |
+| `new_container_tab` | New Container Tab | `napture/renderer/renderer.js:4102` |
 | `container_label` | Container | — |
 | `choose_container` | Choose a container | — |
-| `no_container` | No Container | `napture/main.js:442`<br>`napture/main.js:1380`<br>`napture/renderer/renderer.js:2103`<br>`napture/renderer/renderer.js:2414`<br>`napture/renderer/renderer.js:4034`<br>`napture/renderer/renderer.js:4040` |
-| `current` | Current | `napture/main.js:428`<br>`napture/renderer/renderer.js:2402`<br>`napture/renderer/renderer.js:4044` |
-| `assigned` | Assigned | `napture/main.js:427`<br>`napture/renderer/renderer.js:2400` |
+| `no_container` | No Container | `napture/main.js:442`<br>`napture/main.js:1380`<br>`napture/renderer/renderer.js:2151`<br>`napture/renderer/renderer.js:2462`<br>`napture/renderer/renderer.js:4082`<br>`napture/renderer/renderer.js:4088` |
+| `current` | Current | `napture/main.js:428`<br>`napture/renderer/renderer.js:2450`<br>`napture/renderer/renderer.js:4092` |
+| `assigned` | Assigned | `napture/main.js:427`<br>`napture/renderer/renderer.js:2448` |
 | `item` | Item | `napture/main.js:1285` |
-| `tab` | Tab | `napture/renderer/renderer.js:2695`<br>`napture/renderer/renderer.js:8727` |
-| `link` | Link | `napture/renderer/renderer.js:7336`<br>`napture/renderer/renderer.js:8023` |
-| `tools` | Tools | `napture/renderer/renderer.js:7361`<br>`napture/renderer/renderer.js:7362` |
-| `extension` | Extension | `napture/renderer/renderer.js:7314` |
-| `bookmarks` | Bookmarks | `napture/renderer/bookmarks.js:1068`<br>`napture/renderer/bookmarks.js:1266`<br>`napture/renderer/renderer.js:6517`<br>`napture/renderer/renderer.js:7289`<br>`napture/renderer/renderer.js:8015` |
+| `tab` | Tab | `napture/renderer/renderer.js:2743`<br>`napture/renderer/renderer.js:8780` |
+| `link` | Link | `napture/renderer/renderer.js:7389`<br>`napture/renderer/renderer.js:8076` |
+| `tools` | Tools | `napture/renderer/renderer.js:7414`<br>`napture/renderer/renderer.js:7415` |
+| `extension` | Extension | `napture/renderer/renderer.js:7367` |
+| `bookmarks` | Bookmarks | `napture/renderer/bookmarks.js:1141`<br>`napture/renderer/bookmarks.js:1339`<br>`napture/renderer/renderer.js:6570`<br>`napture/renderer/renderer.js:7342`<br>`napture/renderer/renderer.js:8068` |
 | `page_actions` | Page actions | — |
 | `more_options` | More options | — |
-| `close_tab` | Close tab | `napture/renderer/renderer.js:2947` |
-| `back` | Back | `napture/main.js:1498`<br>`napture/renderer/renderer.js:6511`<br>`napture/renderer/renderer.js:7994` |
-| `forward` | Forward | `napture/main.js:1508`<br>`napture/renderer/renderer.js:6512`<br>`napture/renderer/renderer.js:8001` |
-| `reload` | Reload | `napture/main.js:1518`<br>`napture/renderer/renderer.js:6513`<br>`napture/renderer/renderer.js:8008` |
+| `close_tab` | Close tab | `napture/renderer/renderer.js:2995` |
+| `back` | Back | `napture/main.js:1498`<br>`napture/renderer/renderer.js:6564`<br>`napture/renderer/renderer.js:8047` |
+| `forward` | Forward | `napture/main.js:1508`<br>`napture/renderer/renderer.js:6565`<br>`napture/renderer/renderer.js:8054` |
+| `reload` | Reload | `napture/main.js:1518`<br>`napture/renderer/renderer.js:6566`<br>`napture/renderer/renderer.js:8061` |
 | `on` | On | — |
 | `off` | Off | — |
 | `or` | or | `napture/main.js:5698`<br>`napture/main.js:5702` |
 | `search_history_short` | Search history... | — |
-| `show_all_downloads` | Show all downloads | `napture/main.js:348`<br>`napture/renderer/omnibar-popup.js:169`<br>`napture/renderer/omnibar-popup.js:171` |
-| `show_all_history` | Show all history | `napture/main.js:404`<br>`napture/renderer/omnibar-popup.js:251`<br>`napture/renderer/omnibar-popup.js:253` |
+| `show_all_downloads` | Show all downloads | `napture/main.js:348` |
+| `show_all_history` | Show all history | `napture/main.js:404` |
 | `open_full_history` | Open Full Screen History | — |
 | `full_screen_history` | Full Screen History | — |
-| `recent_downloads` | Recent Downloads | `napture/renderer/renderer.js:7946` |
+| `recent_downloads` | Recent Downloads | `napture/renderer/renderer.js:7999` |
 | `recent_download_history` | Recent download history | — |
 | `resize_sidebar` | Resize sidebar | — |
 | `resize_sidebar_tip` | Drag to resize sidebar (double-click to reset) | — |
 | `new_version_available` | New Version Available | — |
-| `install_and_update` | Install and Update | `napture/renderer/renderer.js:5950` |
+| `install_and_update` | Install and Update | `napture/renderer/renderer.js:5998` |
 | `sync_event` | Sync Event | — |
-| `sync_device_joined` | {device} has been added to the group | `napture/renderer/renderer.js:6362` |
-| `sync_device_left` | A device left the sync group | `napture/renderer/renderer.js:6378` |
-| `a_device` | A device | `napture/renderer/renderer.js:6362` |
-| `container_badge_label` | {name} Container | `napture/renderer/renderer.js:2328`<br>`napture/renderer/renderer.js:2700` |
-| `container_badge_tip` | {name} Container — click to move this tab | `napture/renderer/renderer.js:2327` |
-| `container_sleeping_tip` | {name} Container — sleeping (click to wake) | `napture/renderer/renderer.js:2699` |
-| `sleeping_tab_tip` | Sleeping tab (click to wake) | `napture/renderer/renderer.js:2702` |
-| `pinned_site` | Pinned Site | `napture/renderer/renderer.js:6342` |
-| `return_to_pinned_page` | Return to pinned page | `napture/renderer/renderer.js:1253`<br>`napture/renderer/renderer.js:1255` |
-| `bookmarked_tab` | Bookmarked tab | `napture/renderer/renderer.js:8601` |
+| `sync_device_joined` | {device} has been added to the group | `napture/renderer/renderer.js:6415` |
+| `sync_device_left` | A device left the sync group | `napture/renderer/renderer.js:6431` |
+| `a_device` | A device | `napture/renderer/renderer.js:6415` |
+| `container_badge_label` | {name} Container | `napture/renderer/renderer.js:2376`<br>`napture/renderer/renderer.js:2748` |
+| `container_badge_tip` | {name} Container — click to move this tab | `napture/renderer/renderer.js:2375` |
+| `container_sleeping_tip` | {name} Container — sleeping (click to wake) | `napture/renderer/renderer.js:2747` |
+| `sleeping_tab_tip` | Sleeping tab (click to wake) | `napture/renderer/renderer.js:2750` |
+| `pinned_site` | Pinned Site | `napture/renderer/renderer.js:6391` |
+| `return_to_pinned_page` | Return to pinned page | `napture/renderer/renderer.js:1298`<br>`napture/renderer/renderer.js:1300` |
+| `bookmarked_tab` | Bookmarked tab | `napture/renderer/renderer.js:8654` |
 | `live_video` | Live Video | — |
 | `artwork` | Artwork | — |
 | `back_to_tab` | Back to tab | — |
@@ -73,57 +73,57 @@ added.
 | `next_track` | Next | — |
 | `volume_mute` | Volume / Mute | — |
 | `volume_mute_tip` | Volume / Mute (Scroll wheel to adjust volume) | — |
-| `play` | Play | `napture/renderer/renderer.js:6074`<br>`napture/renderer/renderer.js:6075`<br>`napture/renderer/renderer.js:6198`<br>`napture/renderer/renderer.js:6199` |
-| `pause` | Pause | `napture/renderer/renderer.js:4458`<br>`napture/renderer/renderer.js:6074`<br>`napture/renderer/renderer.js:6075`<br>`napture/renderer/renderer.js:6198`<br>`napture/renderer/renderer.js:6199` |
-| `resume` | Resume | `napture/renderer/renderer.js:4458` |
-| `volume_unmute` | Unmute | `napture/renderer/renderer.js:5725` |
-| `volume_unmute_tip` | Unmute (Click to unmute, scroll to adjust volume) | `napture/renderer/renderer.js:5724` |
-| `volume_level` | Volume: {percent}% | `napture/renderer/renderer.js:5729`<br>`napture/renderer/renderer.js:5733`<br>`napture/renderer/renderer.js:5737` |
-| `volume_level_tip` | Volume: {percent}% (Click to mute, scroll to adjust) | `napture/renderer/renderer.js:5728`<br>`napture/renderer/renderer.js:5732`<br>`napture/renderer/renderer.js:5736` |
-| `remote_tab_open_elsewhere` | This tab is open in another window | `napture/renderer/renderer.js:8561`<br>`napture/renderer/renderer.js:8604` |
-| `remote_tab_desc` | This tab is focused on another window. Move it here to keep working in this window. | `napture/renderer/renderer.js:8563` |
-| `remote_tab_focus` | Focus here | `napture/renderer/renderer.js:8565`<br>`napture/renderer/renderer.js:8740` |
-| `remote_tab_stay` | Stay here | `napture/renderer/renderer.js:8566` |
-| `remote_tab_focusing` | Focusing... | `napture/renderer/renderer.js:8707` |
-| `security_secure_https` | Connection is secure (HTTPS) | `napture/renderer/renderer.js:2995` |
-| `security_system_page` | Napture System Page | `napture/renderer/renderer.js:2998` |
-| `security_ne_protocol` | Authoritative Neweb Protocol (ne://) | `napture/renderer/renderer.js:3001` |
-| `security_local_file` | Local System File | `napture/renderer/renderer.js:3004` |
-| `security_not_secure_http` | Connection is not secure (HTTP) | `napture/renderer/renderer.js:3007` |
+| `play` | Play | `napture/renderer/renderer.js:6122`<br>`napture/renderer/renderer.js:6123`<br>`napture/renderer/renderer.js:6246`<br>`napture/renderer/renderer.js:6247` |
+| `pause` | Pause | `napture/renderer/renderer.js:4506`<br>`napture/renderer/renderer.js:6122`<br>`napture/renderer/renderer.js:6123`<br>`napture/renderer/renderer.js:6246`<br>`napture/renderer/renderer.js:6247` |
+| `resume` | Resume | `napture/renderer/renderer.js:4506` |
+| `volume_unmute` | Unmute | `napture/renderer/renderer.js:5773` |
+| `volume_unmute_tip` | Unmute (Click to unmute, scroll to adjust volume) | `napture/renderer/renderer.js:5772` |
+| `volume_level` | Volume: {percent}% | `napture/renderer/renderer.js:5777`<br>`napture/renderer/renderer.js:5781`<br>`napture/renderer/renderer.js:5785` |
+| `volume_level_tip` | Volume: {percent}% (Click to mute, scroll to adjust) | `napture/renderer/renderer.js:5776`<br>`napture/renderer/renderer.js:5780`<br>`napture/renderer/renderer.js:5784` |
+| `remote_tab_open_elsewhere` | This tab is open in another window | `napture/renderer/renderer.js:8614`<br>`napture/renderer/renderer.js:8657` |
+| `remote_tab_desc` | This tab is focused on another window. Move it here to keep working in this window. | `napture/renderer/renderer.js:8616` |
+| `remote_tab_focus` | Focus here | `napture/renderer/renderer.js:8618`<br>`napture/renderer/renderer.js:8793` |
+| `remote_tab_stay` | Stay here | `napture/renderer/renderer.js:8619` |
+| `remote_tab_focusing` | Focusing... | `napture/renderer/renderer.js:8760` |
+| `security_secure_https` | Connection is secure (HTTPS) | `napture/renderer/renderer.js:3043` |
+| `security_system_page` | Napture System Page | `napture/renderer/renderer.js:3046` |
+| `security_ne_protocol` | Authoritative Neweb Protocol (ne://) | `napture/renderer/renderer.js:3049` |
+| `security_local_file` | Local System File | `napture/renderer/renderer.js:3052` |
+| `security_not_secure_http` | Connection is not secure (HTTP) | `napture/renderer/renderer.js:3055` |
 | `customizer_workspace_title` | Drag items into the toolbar, or click to add. | — |
 | `customizer_workspace_subtitle` | Drag to reorder slots on the top bar • Drag down into the palette to remove • Click "+ Add" to insert immediately. | — |
-| `add_custom_link` | Add Custom Link | `napture/renderer/renderer.js:6811`<br>`napture/renderer/renderer.js:6850` |
-| `edit_custom_site` | Edit Custom Site | `napture/renderer/renderer.js:6832` |
-| `save_changes` | Save Changes | `napture/renderer/renderer.js:6833` |
+| `add_custom_link` | Add Custom Link | `napture/renderer/renderer.js:6864`<br>`napture/renderer/renderer.js:6903` |
+| `edit_custom_site` | Edit Custom Site | `napture/renderer/renderer.js:6885` |
+| `save_changes` | Save Changes | `napture/renderer/renderer.js:6886` |
 | `close_dialog` | Close dialog | — |
 | `button_title_optional` | Button Title (optional) | — |
 | `button_title_placeholder` | e.g. GitHub, YouTube, Reddit | — |
 | `website_url` | Website URL | — |
 | `website_url_placeholder` | https://example.com | — |
-| `add_link` | Add Link | `napture/renderer/renderer.js:6812`<br>`napture/renderer/renderer.js:6851` |
-| `flexible_space` | Flexible Space | `napture/renderer/renderer.js:6519`<br>`napture/renderer/renderer.js:6873` |
-| `fixed_separator` | Fixed Separator | `napture/renderer/renderer.js:6520`<br>`napture/renderer/renderer.js:6875` |
-| `custom_link` | Custom Link | `napture/renderer/renderer.js:6521` |
-| `toolbar_home` | Home | `napture/renderer/renderer.js:6514`<br>`napture/renderer/renderer.js:7986` |
-| `toolbar_add_hint` | + Add | `napture/renderer/renderer.js:7488` |
-| `toolbar_already_in_use` | {name} (Already in use) | `napture/renderer/renderer.js:7450` |
-| `toolbar_palette_tip` | {name} (Drag to toolbar/sidebar or click to add) | `napture/renderer/renderer.js:7453` |
-| `toolbar_drag_tip` | Drag to reorder or drag down to remove | `napture/renderer/renderer.js:7112` |
-| `toolbar_resize_tip` | Drag to resize link bar width (Double-click to reset) | `napture/renderer/renderer.js:7189` |
-| `sidebar_drag_tip` | Drag to reorder, drag to top bar, or drag to palette to remove | `napture/renderer/renderer.js:7908` |
-| `sidebar_slot_tip` | Available sidebar button slot (max 3 buttons) | `napture/renderer/renderer.js:8058` |
-| `toolbar_desc_back` | Navigate backward | `napture/renderer/renderer.js:6511` |
-| `toolbar_desc_forward` | Navigate forward | `napture/renderer/renderer.js:6512` |
-| `toolbar_desc_reload` | Refresh page | `napture/renderer/renderer.js:6513` |
-| `toolbar_desc_home` | Open home page | `napture/renderer/renderer.js:6514` |
-| `toolbar_desc_downloads` | Recent downloads popup | `napture/renderer/renderer.js:6515` |
-| `toolbar_desc_history` | Browsing history popup | `napture/renderer/renderer.js:6516` |
-| `toolbar_desc_bookmarks` | Toggle bookmarks sidebar | `napture/renderer/renderer.js:6517` |
-| `toolbar_desc_new_tab` | Open new tab | `napture/renderer/renderer.js:6518` |
-| `toolbar_desc_flexible_space` | Expanding spacer block | `napture/renderer/renderer.js:6519` |
-| `toolbar_desc_separator` | Divider line gap | `napture/renderer/renderer.js:6520` |
-| `toolbar_desc_custom_link` | Web shortcut button | `napture/renderer/renderer.js:6521` |
-| `toolbar_desc_extension` | Extension action button | `napture/renderer/renderer.js:6480` |
+| `add_link` | Add Link | `napture/renderer/renderer.js:6865`<br>`napture/renderer/renderer.js:6904` |
+| `flexible_space` | Flexible Space | `napture/renderer/renderer.js:6572`<br>`napture/renderer/renderer.js:6926` |
+| `fixed_separator` | Fixed Separator | `napture/renderer/renderer.js:6573`<br>`napture/renderer/renderer.js:6928` |
+| `custom_link` | Custom Link | `napture/renderer/renderer.js:6574` |
+| `toolbar_home` | Home | `napture/renderer/renderer.js:6567`<br>`napture/renderer/renderer.js:8039` |
+| `toolbar_add_hint` | + Add | `napture/renderer/renderer.js:7541` |
+| `toolbar_already_in_use` | {name} (Already in use) | `napture/renderer/renderer.js:7503` |
+| `toolbar_palette_tip` | {name} (Drag to toolbar/sidebar or click to add) | `napture/renderer/renderer.js:7506` |
+| `toolbar_drag_tip` | Drag to reorder or drag down to remove | `napture/renderer/renderer.js:7165` |
+| `toolbar_resize_tip` | Drag to resize link bar width (Double-click to reset) | `napture/renderer/renderer.js:7242` |
+| `sidebar_drag_tip` | Drag to reorder, drag to top bar, or drag to palette to remove | `napture/renderer/renderer.js:7961` |
+| `sidebar_slot_tip` | Available sidebar button slot (max 3 buttons) | `napture/renderer/renderer.js:8111` |
+| `toolbar_desc_back` | Navigate backward | `napture/renderer/renderer.js:6564` |
+| `toolbar_desc_forward` | Navigate forward | `napture/renderer/renderer.js:6565` |
+| `toolbar_desc_reload` | Refresh page | `napture/renderer/renderer.js:6566` |
+| `toolbar_desc_home` | Open home page | `napture/renderer/renderer.js:6567` |
+| `toolbar_desc_downloads` | Recent downloads popup | `napture/renderer/renderer.js:6568` |
+| `toolbar_desc_history` | Browsing history popup | `napture/renderer/renderer.js:6569` |
+| `toolbar_desc_bookmarks` | Toggle bookmarks sidebar | `napture/renderer/renderer.js:6570` |
+| `toolbar_desc_new_tab` | Open new tab | `napture/renderer/renderer.js:6571` |
+| `toolbar_desc_flexible_space` | Expanding spacer block | `napture/renderer/renderer.js:6572` |
+| `toolbar_desc_separator` | Divider line gap | `napture/renderer/renderer.js:6573` |
+| `toolbar_desc_custom_link` | Web shortcut button | `napture/renderer/renderer.js:6574` |
+| `toolbar_desc_extension` | Extension action button | `napture/renderer/renderer.js:6533` |
 | `search_google_for` | Search Google for "{query}" | `napture/main.js:1408` |
 | `open_link_new_tab` | Open link in new tab | `napture/main.js:1438` |
 | `open_link_container_tab` | Open link in container tab | `napture/main.js:1442` |
@@ -136,27 +136,27 @@ added.
 | `print` | Print... | `napture/main.js:1540` |
 | `view_page_source` | View page source | `napture/main.js:1554` |
 | `view_page_source_title` | View Page Source | — |
-| `bookmark_new_nested_folder` | New Nested Folder... | `napture/renderer/bookmarks.js:997` |
-| `copy_all_links` | Copy All Links | `napture/renderer/bookmarks.js:998` |
-| `rename_ellipsis` | Rename... | `napture/renderer/bookmarks.js:999`<br>`napture/renderer/bookmarks.js:1011` |
-| `duplicate` | Duplicate | `napture/renderer/bookmarks.js:1000`<br>`napture/renderer/bookmarks.js:1014` |
-| `new_folder` | New Folder | `napture/renderer/bookmarks.js:1003`<br>`napture/renderer/bookmarks.js:1606`<br>`napture/renderer/bookmarks.js:1789`<br>`napture/renderer/bookmarks.js:1884` |
-| `import_bookmarks_ellipsis` | Import Bookmarks... | `napture/renderer/bookmarks.js:1004` |
-| `copy_link` | Copy Link | `napture/renderer/bookmarks.js:1009` |
-| `toggle_mute` | Toggle Mute | `napture/renderer/bookmarks.js:1013` |
-| `reopen_in_container` | Reopen in Container | `napture/renderer/bookmarks.js:1032` |
-| `open_in_container_tab` | Open in Container Tab | `napture/renderer/bookmarks.js:1032` |
-| `reopen_in_container_ellipsis` | Reopen in Container… | `napture/renderer/bookmarks.js:1038` |
-| `open_in_container_tab_ellipsis` | Open in Container Tab… | `napture/renderer/bookmarks.js:1038` |
-| `close_tab_title` | Close Tab | `napture/renderer/bookmarks.js:1045` |
-| `close_other_tabs` | Close Other Tabs | `napture/renderer/bookmarks.js:1046` |
-| `unpin` | Unpin | `napture/renderer/bookmarks.js:1049` |
-| `pinned` | Pinned | `napture/renderer/bookmarks.js:1065`<br>`napture/renderer/bookmarks.js:1234` |
-| `tabs` | Tabs | `napture/renderer/bookmarks.js:1071`<br>`napture/renderer/bookmarks.js:1277` |
-| `move_to` | Move to | `napture/renderer/bookmarks.js:1089` |
-| `revert_to_bookmarked_page` | Revert to bookmarked page | `napture/renderer/bookmarks.js:803` |
-| `bookmark` | Bookmark | `napture/renderer/bookmarks.js:96`<br>`napture/renderer/bookmarks.js:821`<br>`napture/renderer/bookmarks.js:823` |
-| `folder` | Folder | `napture/renderer/bookmarks.js:1319` |
+| `bookmark_new_nested_folder` | New Nested Folder... | `napture/renderer/bookmarks.js:1070` |
+| `copy_all_links` | Copy All Links | `napture/renderer/bookmarks.js:1071` |
+| `rename_ellipsis` | Rename... | `napture/renderer/bookmarks.js:1072`<br>`napture/renderer/bookmarks.js:1084` |
+| `duplicate` | Duplicate | `napture/renderer/bookmarks.js:1073`<br>`napture/renderer/bookmarks.js:1087` |
+| `new_folder` | New Folder | `napture/renderer/bookmarks.js:1076`<br>`napture/renderer/bookmarks.js:1680`<br>`napture/renderer/bookmarks.js:1865`<br>`napture/renderer/bookmarks.js:1960` |
+| `import_bookmarks_ellipsis` | Import Bookmarks... | `napture/renderer/bookmarks.js:1077` |
+| `copy_link` | Copy Link | `napture/renderer/bookmarks.js:1082` |
+| `toggle_mute` | Toggle Mute | `napture/renderer/bookmarks.js:1086` |
+| `reopen_in_container` | Reopen in Container | `napture/renderer/bookmarks.js:1105` |
+| `open_in_container_tab` | Open in Container Tab | `napture/renderer/bookmarks.js:1105` |
+| `reopen_in_container_ellipsis` | Reopen in Container… | `napture/renderer/bookmarks.js:1111` |
+| `open_in_container_tab_ellipsis` | Open in Container Tab… | `napture/renderer/bookmarks.js:1111` |
+| `close_tab_title` | Close Tab | `napture/renderer/bookmarks.js:1118` |
+| `close_other_tabs` | Close Other Tabs | `napture/renderer/bookmarks.js:1119` |
+| `unpin` | Unpin | `napture/renderer/bookmarks.js:1122` |
+| `pinned` | Pinned | `napture/renderer/bookmarks.js:1138`<br>`napture/renderer/bookmarks.js:1307` |
+| `tabs` | Tabs | `napture/renderer/bookmarks.js:1144`<br>`napture/renderer/bookmarks.js:1350` |
+| `move_to` | Move to | `napture/renderer/bookmarks.js:1162` |
+| `revert_to_bookmarked_page` | Revert to bookmarked page | `napture/renderer/bookmarks.js:876` |
+| `bookmark` | Bookmark | `napture/renderer/bookmarks.js:153`<br>`napture/renderer/bookmarks.js:894`<br>`napture/renderer/bookmarks.js:896` |
+| `folder` | Folder | `napture/renderer/bookmarks.js:1392` |
 | `import_what_label` | What to import | `napture/settings-ui.js:2044` |
 | `import_what_desc` | Pick which data the browser import buttons below copy over. Importing a bookmark file always imports bookmarks only. | `napture/settings-ui.js:2045` |
 | `data_bookmarks` | Bookmarks | `napture/settings-ui.js:2048` |
@@ -237,7 +237,7 @@ added.
 | `turn_off_dynamic_background` | Turn off Dynamic Background | — |
 | `use_automatic_color` | Use automatic color | — |
 | `move_to_container` | Move to Container | — |
-| `manage_containers` | Manage Containers… | `napture/main.js:451`<br>`napture/renderer/bookmarks.js:1030`<br>`napture/renderer/renderer.js:2426`<br>`napture/renderer/renderer.js:4050` |
+| `manage_containers` | Manage Containers… | `napture/main.js:451`<br>`napture/renderer/bookmarks.js:1103`<br>`napture/renderer/renderer.js:2474`<br>`napture/renderer/renderer.js:4098` |
 | `mute_unmute_tab` | Mute / Unmute Tab | — |
 | `copy_page_address` | Copy Page Address | — |
 | `zoom_in` | Zoom In | — |
@@ -245,8 +245,8 @@ added.
 | `reset_zoom` | Reset Zoom | `napture/main.js:5755` |
 | `save_page_as` | Save Page As… | — |
 | `downloads_page_title` | Downloads - Napture | `napture/downloads-ui.js:36` |
-| `loading_downloads` | Loading downloads... | `napture/renderer/omnibar-popup.js:164` |
-| `loading_history` | Loading history... | `napture/renderer/omnibar-popup.js:246` |
+| `loading_downloads` | Loading downloads... | — |
+| `loading_history` | Loading history... | — |
 | `updater_preparing_title` | Preparing update | — |
 | `updater_preparing_sub` | Getting the update package ready... | — |
 | `updater_starting` | Starting... | — |
@@ -288,7 +288,7 @@ added.
 | `container_default_readonly` | The default container cannot be edited. | `napture/containers.js:178` |
 | `container_default_delete` | The default container cannot be deleted. | `napture/containers.js:224` |
 | `container_not_found` | Container not found. | `napture/containers.js:182`<br>`napture/containers.js:227` |
-| `enter_new_name` | Enter new name: | `napture/renderer/bookmarks.js:1509` |
+| `enter_new_name` | Enter new name: | `napture/renderer/bookmarks.js:1583` |
 | `release_notes_fallback` | Performance improvements and bug fixes. | `napture/release-notes.js:59` |
 | `ext_download_timeout` | Extension download timed out | `napture/extensions.js:64` |
 | `ext_not_found` | No extension with that ID was found on the Chrome Web Store | `napture/extensions.js:162` |
@@ -311,13 +311,13 @@ added.
 | `view_by_group` | By group | `napture/history-ui.js:781` |
 | `view_by_type` | By type | `napture/downloads-ui.js:758` |
 | `items_selected` | {count} items selected | `napture/downloads-ui.js:765`<br>`napture/history-ui.js:788` |
-| `download` | Download | `napture/main.js:305`<br>`napture/renderer/omnibar-popup.js:208`<br>`napture/renderer/renderer.js:8146` |
+| `download` | Download | `napture/main.js:305`<br>`napture/renderer/renderer.js:8199` |
 | `downloaded_file` | Downloaded File | — |
-| `download_completed` | Completed | `napture/renderer/renderer.js:8156` |
-| `download_completed_size` | Completed — {size} | `napture/renderer/renderer.js:8156` |
-| `file_moved_or_missing` | File moved or missing | `napture/renderer/renderer.js:8153` |
+| `download_completed` | Completed | `napture/renderer/renderer.js:8209` |
+| `download_completed_size` | Completed — {size} | `napture/renderer/renderer.js:8209` |
+| `file_moved_or_missing` | File moved or missing | `napture/renderer/renderer.js:8206` |
 | `open_file` | Open file | — |
-| `show_in_folder` | Show in folder | `napture/renderer/renderer.js:8182` |
+| `show_in_folder` | Show in folder | `napture/renderer/renderer.js:8235` |
 | `copy_download_link` | Copy download link | — |
 | `cancel_download` | Cancel download | — |
 | `remove_from_list` | Remove from list | — |
@@ -335,18 +335,18 @@ added.
 | `downloads_removed` | {count} downloads removed. | — |
 | `opened_file_in_folder` | Opened file in folder | — |
 | `opened_downloads_folder` | Opened downloads folder | — |
-| `downloading_item` | Downloading: {name} | `napture/renderer/renderer.js:4398` |
+| `downloading_item` | Downloading: {name} | `napture/renderer/renderer.js:4446` |
 | `unknown_size` | Unknown size | `napture/main.js:9172`<br>`napture/main.js:10241` |
 | `select_download_location` | Select Download Location | `napture/main.js:7595` |
 | `download_progress_eta` | {progress}% • ETA {eta} | `napture/main.js:9262` |
 | `download_failed` | The download failed. | `napture/main.js:9247` |
-| `download_failed_with_reason` | Download failed: {reason} | `napture/renderer/renderer.js:4619` |
-| `status_done` | Done | `napture/main.js:306`<br>`napture/renderer/omnibar-popup.js:209` |
-| `status_downloading` | Downloading | `napture/main.js:310`<br>`napture/renderer/omnibar-popup.js:213` |
-| `status_downloading_dots` | Downloading... | `napture/main.js:10271`<br>`napture/renderer/renderer.js:4394`<br>`napture/renderer/renderer.js:4560`<br>`napture/renderer/renderer.js:5931`<br>`napture/renderer/renderer.js:8151` |
-| `status_failed` | Failed | `napture/main.js:308`<br>`napture/main.js:9197`<br>`napture/main.js:9246`<br>`napture/renderer/omnibar-popup.js:211` |
-| `status_cancelled` | Cancelled | `napture/main.js:312`<br>`napture/main.js:9003`<br>`napture/main.js:9020`<br>`napture/main.js:9239`<br>`napture/main.js:10326`<br>`napture/renderer/omnibar-popup.js:215` |
-| `status_paused` | Paused | `napture/main.js:8968`<br>`napture/main.js:10294`<br>`napture/renderer/renderer.js:4393` |
+| `download_failed_with_reason` | Download failed: {reason} | `napture/renderer/renderer.js:4667` |
+| `status_done` | Done | `napture/main.js:306` |
+| `status_downloading` | Downloading | `napture/main.js:310` |
+| `status_downloading_dots` | Downloading... | `napture/main.js:10271`<br>`napture/renderer/renderer.js:4442`<br>`napture/renderer/renderer.js:4608`<br>`napture/renderer/renderer.js:5979`<br>`napture/renderer/renderer.js:8204` |
+| `status_failed` | Failed | `napture/main.js:308`<br>`napture/main.js:9197`<br>`napture/main.js:9246` |
+| `status_cancelled` | Cancelled | `napture/main.js:312`<br>`napture/main.js:9003`<br>`napture/main.js:9020`<br>`napture/main.js:9239`<br>`napture/main.js:10326` |
+| `status_paused` | Paused | `napture/main.js:8968`<br>`napture/main.js:10294`<br>`napture/renderer/renderer.js:4441` |
 | `status_resuming` | Resuming... | `napture/main.js:8983` |
 | `status_interrupted` | Interrupted | `napture/main.js:10331` |
 | `status_just_now` | Just now | `napture/main.js:9218`<br>`napture/main.js:10313` |
@@ -359,10 +359,10 @@ added.
 | `media_format_unavailable` | That audio or video format is not available. | `napture/main.js:9165` |
 | `ytdlp_start_failed` | Could not start yt-dlp. | `napture/main.js:9198`<br>`napture/main.js:9201` |
 | `ytdlp_missing` | Could not start yt-dlp. Install yt-dlp and make sure it is on your PATH. | `napture/main.js:9202` |
-| `media_download_failed` | The media download failed. | `napture/renderer/renderer.js:4618` |
-| `media_download_start_failed` | Could not start the media download. | `napture/renderer/renderer.js:2233` |
-| `media_file` | Media file | `napture/renderer/renderer.js:4625` |
-| `saved_file` | Saved {name} | `napture/renderer/renderer.js:4626` |
+| `media_download_failed` | The media download failed. | `napture/renderer/renderer.js:4666` |
+| `media_download_start_failed` | Could not start the media download. | `napture/renderer/renderer.js:2281` |
+| `media_file` | Media file | `napture/renderer/renderer.js:4673` |
+| `saved_file` | Saved {name} | `napture/renderer/renderer.js:4674` |
 | `media_download_audio` | Audio (MP3) | — |
 | `media_download_audio_bitrate` | Audio (MP3 {bitrate} kbps) | — |
 | `media_download_video` | Video (MP4) | — |
@@ -384,17 +384,17 @@ added.
 | `history_local_note` | Your browsing history is stored locally on this device. | `napture/history-ui.js:758` |
 | `history_updated` | History updated. | `napture/history-ui.js:816` |
 | `history_recent` | Recent | — |
-| `history_today` | Today | `napture/renderer/renderer.js:5129` |
-| `history_yesterday` | Yesterday | `napture/renderer/renderer.js:5130` |
-| `history_older` | Older | `napture/renderer/renderer.js:5131` |
+| `history_today` | Today | `napture/renderer/renderer.js:5177` |
+| `history_yesterday` | Yesterday | `napture/renderer/renderer.js:5178` |
+| `history_older` | Older | `napture/renderer/renderer.js:5179` |
 | `history_today_date` | Today - {date} | — |
 | `history_yesterday_date` | Yesterday - {date} | — |
-| `no_browsing_history` | No browsing history | `napture/renderer/renderer.js:8275` |
-| `untitled` | Untitled | `napture/renderer/renderer.js:8284` |
-| `no_recent_downloads` | No recent downloads | `napture/main.js:301`<br>`napture/renderer/omnibar-popup.js:197`<br>`napture/renderer/renderer.js:4423`<br>`napture/renderer/renderer.js:8137` |
-| `no_recent_history` | No recent history | `napture/main.js:357`<br>`napture/renderer/omnibar-popup.js:299` |
-| `history_item` | History Item | `napture/main.js:361`<br>`napture/renderer/omnibar-popup.js:310` |
-| `clear_recent_history` | Clear recent history | `napture/main.js:414`<br>`napture/renderer/omnibar-popup.js:258` |
+| `no_browsing_history` | No browsing history | `napture/renderer/renderer.js:8328` |
+| `untitled` | Untitled | `napture/renderer/renderer.js:8337` |
+| `no_recent_downloads` | No recent downloads | `napture/main.js:301`<br>`napture/renderer/renderer.js:4471`<br>`napture/renderer/renderer.js:8190` |
+| `no_recent_history` | No recent history | `napture/main.js:357` |
+| `history_item` | History Item | `napture/main.js:361` |
+| `clear_recent_history` | Clear recent history | `napture/main.js:414` |
 | `clear_history_option` | Browsing History (URLs, titles, timestamps) | `napture/downloads-ui.js:804`<br>`napture/history-ui.js:826` |
 | `clear_cookies_option` | Cookies and Site Storage Data | `napture/downloads-ui.js:808`<br>`napture/history-ui.js:830` |
 | `clear_cache_option` | Cached Images and Files | `napture/downloads-ui.js:812`<br>`napture/history-ui.js:834` |
@@ -423,10 +423,10 @@ added.
 | `update_manual_message` | Napture could not install the update automatically. | `napture/main.js:10814` |
 | `update_manual_detail` | Run this command in a terminal, then open Napture again:\n\n{command} | `napture/main.js:10815` |
 | `copy_command` | Copy command | `napture/main.js:10816` |
-| `update_downloaded` | Downloaded | `napture/renderer/renderer.js:5934` |
-| `update_retry_download` | Retry Download | `napture/renderer/renderer.js:5937` |
-| `update_installing` | Installing... | `napture/renderer/renderer.js:5946` |
-| `update_retry_install` | Retry Install | `napture/renderer/renderer.js:5955` |
+| `update_downloaded` | Downloaded | `napture/renderer/renderer.js:5982` |
+| `update_retry_download` | Retry Download | `napture/renderer/renderer.js:5985` |
+| `update_installing` | Installing... | `napture/renderer/renderer.js:5994` |
+| `update_retry_install` | Retry Install | `napture/renderer/renderer.js:6003` |
 | `page_kept_crashing` | The page kept crashing | `napture/main.js:2917` |
 | `force_update_title` | Napture Force Update | `napture/protocol-handler.js:1407` |
 | `force_update_checking` | Checking for updates... | `napture/protocol-handler.js:1423` |
@@ -492,51 +492,51 @@ added.
 
 | Key | English | Used in |
 | --- | --- | --- |
-| `napture_logo` | Napture Logo | `napture/main.js:5926`<br>`napture/protocol-handler.js:1242`<br>`napture/renderer/renderer.js:2968` |
+| `napture_logo` | Napture Logo | `napture/main.js:5926`<br>`napture/protocol-handler.js:1242`<br>`napture/renderer/renderer.js:3016` |
 | `napture_browser` | Napture Browser | `napture/main.js:5928` |
-| `new_container_tab` | New Container Tab | `napture/renderer/renderer.js:4054` |
+| `new_container_tab` | New Container Tab | `napture/renderer/renderer.js:4102` |
 | `container_label` | Container | — |
 | `choose_container` | Choose a container | — |
-| `no_container` | No Container | `napture/main.js:442`<br>`napture/main.js:1380`<br>`napture/renderer/renderer.js:2103`<br>`napture/renderer/renderer.js:2414`<br>`napture/renderer/renderer.js:4034`<br>`napture/renderer/renderer.js:4040` |
-| `current` | Current | `napture/main.js:428`<br>`napture/renderer/renderer.js:2402`<br>`napture/renderer/renderer.js:4044` |
-| `assigned` | Assigned | `napture/main.js:427`<br>`napture/renderer/renderer.js:2400` |
+| `no_container` | No Container | `napture/main.js:442`<br>`napture/main.js:1380`<br>`napture/renderer/renderer.js:2151`<br>`napture/renderer/renderer.js:2462`<br>`napture/renderer/renderer.js:4082`<br>`napture/renderer/renderer.js:4088` |
+| `current` | Current | `napture/main.js:428`<br>`napture/renderer/renderer.js:2450`<br>`napture/renderer/renderer.js:4092` |
+| `assigned` | Assigned | `napture/main.js:427`<br>`napture/renderer/renderer.js:2448` |
 | `item` | Item | `napture/main.js:1285` |
-| `tab` | Tab | `napture/renderer/renderer.js:2695`<br>`napture/renderer/renderer.js:8727` |
-| `link` | Link | `napture/renderer/renderer.js:7336`<br>`napture/renderer/renderer.js:8023` |
-| `tools` | Tools | `napture/renderer/renderer.js:7361`<br>`napture/renderer/renderer.js:7362` |
-| `extension` | Extension | `napture/renderer/renderer.js:7314` |
-| `bookmarks` | Bookmarks | `napture/renderer/bookmarks.js:1068`<br>`napture/renderer/bookmarks.js:1266`<br>`napture/renderer/renderer.js:6517`<br>`napture/renderer/renderer.js:7289`<br>`napture/renderer/renderer.js:8015` |
+| `tab` | Tab | `napture/renderer/renderer.js:2743`<br>`napture/renderer/renderer.js:8780` |
+| `link` | Link | `napture/renderer/renderer.js:7389`<br>`napture/renderer/renderer.js:8076` |
+| `tools` | Tools | `napture/renderer/renderer.js:7414`<br>`napture/renderer/renderer.js:7415` |
+| `extension` | Extension | `napture/renderer/renderer.js:7367` |
+| `bookmarks` | Bookmarks | `napture/renderer/bookmarks.js:1141`<br>`napture/renderer/bookmarks.js:1339`<br>`napture/renderer/renderer.js:6570`<br>`napture/renderer/renderer.js:7342`<br>`napture/renderer/renderer.js:8068` |
 | `page_actions` | Page actions | — |
 | `more_options` | More options | — |
-| `close_tab` | Close tab | `napture/renderer/renderer.js:2947` |
-| `back` | Back | `napture/main.js:1498`<br>`napture/renderer/renderer.js:6511`<br>`napture/renderer/renderer.js:7994` |
-| `forward` | Forward | `napture/main.js:1508`<br>`napture/renderer/renderer.js:6512`<br>`napture/renderer/renderer.js:8001` |
-| `reload` | Reload | `napture/main.js:1518`<br>`napture/renderer/renderer.js:6513`<br>`napture/renderer/renderer.js:8008` |
+| `close_tab` | Close tab | `napture/renderer/renderer.js:2995` |
+| `back` | Back | `napture/main.js:1498`<br>`napture/renderer/renderer.js:6564`<br>`napture/renderer/renderer.js:8047` |
+| `forward` | Forward | `napture/main.js:1508`<br>`napture/renderer/renderer.js:6565`<br>`napture/renderer/renderer.js:8054` |
+| `reload` | Reload | `napture/main.js:1518`<br>`napture/renderer/renderer.js:6566`<br>`napture/renderer/renderer.js:8061` |
 | `on` | On | — |
 | `off` | Off | — |
 | `or` | or | `napture/main.js:5698`<br>`napture/main.js:5702` |
 | `search_history_short` | Search history... | — |
-| `show_all_downloads` | Show all downloads | `napture/main.js:348`<br>`napture/renderer/omnibar-popup.js:169`<br>`napture/renderer/omnibar-popup.js:171` |
-| `show_all_history` | Show all history | `napture/main.js:404`<br>`napture/renderer/omnibar-popup.js:251`<br>`napture/renderer/omnibar-popup.js:253` |
+| `show_all_downloads` | Show all downloads | `napture/main.js:348` |
+| `show_all_history` | Show all history | `napture/main.js:404` |
 | `open_full_history` | Open Full Screen History | — |
 | `full_screen_history` | Full Screen History | — |
-| `recent_downloads` | Recent Downloads | `napture/renderer/renderer.js:7946` |
+| `recent_downloads` | Recent Downloads | `napture/renderer/renderer.js:7999` |
 | `recent_download_history` | Recent download history | — |
 | `resize_sidebar` | Resize sidebar | — |
 | `resize_sidebar_tip` | Drag to resize sidebar (double-click to reset) | — |
 | `new_version_available` | New Version Available | — |
-| `install_and_update` | Install and Update | `napture/renderer/renderer.js:5950` |
+| `install_and_update` | Install and Update | `napture/renderer/renderer.js:5998` |
 | `sync_event` | Sync Event | — |
-| `sync_device_joined` | {device} has been added to the group | `napture/renderer/renderer.js:6362` |
-| `sync_device_left` | A device left the sync group | `napture/renderer/renderer.js:6378` |
-| `a_device` | A device | `napture/renderer/renderer.js:6362` |
-| `container_badge_label` | {name} Container | `napture/renderer/renderer.js:2328`<br>`napture/renderer/renderer.js:2700` |
-| `container_badge_tip` | {name} Container — click to move this tab | `napture/renderer/renderer.js:2327` |
-| `container_sleeping_tip` | {name} Container — sleeping (click to wake) | `napture/renderer/renderer.js:2699` |
-| `sleeping_tab_tip` | Sleeping tab (click to wake) | `napture/renderer/renderer.js:2702` |
-| `pinned_site` | Pinned Site | `napture/renderer/renderer.js:6342` |
-| `return_to_pinned_page` | Return to pinned page | `napture/renderer/renderer.js:1253`<br>`napture/renderer/renderer.js:1255` |
-| `bookmarked_tab` | Bookmarked tab | `napture/renderer/renderer.js:8601` |
+| `sync_device_joined` | {device} has been added to the group | `napture/renderer/renderer.js:6415` |
+| `sync_device_left` | A device left the sync group | `napture/renderer/renderer.js:6431` |
+| `a_device` | A device | `napture/renderer/renderer.js:6415` |
+| `container_badge_label` | {name} Container | `napture/renderer/renderer.js:2376`<br>`napture/renderer/renderer.js:2748` |
+| `container_badge_tip` | {name} Container — click to move this tab | `napture/renderer/renderer.js:2375` |
+| `container_sleeping_tip` | {name} Container — sleeping (click to wake) | `napture/renderer/renderer.js:2747` |
+| `sleeping_tab_tip` | Sleeping tab (click to wake) | `napture/renderer/renderer.js:2750` |
+| `pinned_site` | Pinned Site | `napture/renderer/renderer.js:6391` |
+| `return_to_pinned_page` | Return to pinned page | `napture/renderer/renderer.js:1298`<br>`napture/renderer/renderer.js:1300` |
+| `bookmarked_tab` | Bookmarked tab | `napture/renderer/renderer.js:8654` |
 | `live_video` | Live Video | — |
 | `artwork` | Artwork | — |
 | `back_to_tab` | Back to tab | — |
@@ -547,57 +547,57 @@ added.
 | `next_track` | Next | — |
 | `volume_mute` | Volume / Mute | — |
 | `volume_mute_tip` | Volume / Mute (Scroll wheel to adjust volume) | — |
-| `play` | Play | `napture/renderer/renderer.js:6074`<br>`napture/renderer/renderer.js:6075`<br>`napture/renderer/renderer.js:6198`<br>`napture/renderer/renderer.js:6199` |
-| `pause` | Pause | `napture/renderer/renderer.js:4458`<br>`napture/renderer/renderer.js:6074`<br>`napture/renderer/renderer.js:6075`<br>`napture/renderer/renderer.js:6198`<br>`napture/renderer/renderer.js:6199` |
-| `resume` | Resume | `napture/renderer/renderer.js:4458` |
-| `volume_unmute` | Unmute | `napture/renderer/renderer.js:5725` |
-| `volume_unmute_tip` | Unmute (Click to unmute, scroll to adjust volume) | `napture/renderer/renderer.js:5724` |
-| `volume_level` | Volume: {percent}% | `napture/renderer/renderer.js:5729`<br>`napture/renderer/renderer.js:5733`<br>`napture/renderer/renderer.js:5737` |
-| `volume_level_tip` | Volume: {percent}% (Click to mute, scroll to adjust) | `napture/renderer/renderer.js:5728`<br>`napture/renderer/renderer.js:5732`<br>`napture/renderer/renderer.js:5736` |
-| `remote_tab_open_elsewhere` | This tab is open in another window | `napture/renderer/renderer.js:8561`<br>`napture/renderer/renderer.js:8604` |
-| `remote_tab_desc` | This tab is focused on another window. Move it here to keep working in this window. | `napture/renderer/renderer.js:8563` |
-| `remote_tab_focus` | Focus here | `napture/renderer/renderer.js:8565`<br>`napture/renderer/renderer.js:8740` |
-| `remote_tab_stay` | Stay here | `napture/renderer/renderer.js:8566` |
-| `remote_tab_focusing` | Focusing... | `napture/renderer/renderer.js:8707` |
-| `security_secure_https` | Connection is secure (HTTPS) | `napture/renderer/renderer.js:2995` |
-| `security_system_page` | Napture System Page | `napture/renderer/renderer.js:2998` |
-| `security_ne_protocol` | Authoritative Neweb Protocol (ne://) | `napture/renderer/renderer.js:3001` |
-| `security_local_file` | Local System File | `napture/renderer/renderer.js:3004` |
-| `security_not_secure_http` | Connection is not secure (HTTP) | `napture/renderer/renderer.js:3007` |
+| `play` | Play | `napture/renderer/renderer.js:6122`<br>`napture/renderer/renderer.js:6123`<br>`napture/renderer/renderer.js:6246`<br>`napture/renderer/renderer.js:6247` |
+| `pause` | Pause | `napture/renderer/renderer.js:4506`<br>`napture/renderer/renderer.js:6122`<br>`napture/renderer/renderer.js:6123`<br>`napture/renderer/renderer.js:6246`<br>`napture/renderer/renderer.js:6247` |
+| `resume` | Resume | `napture/renderer/renderer.js:4506` |
+| `volume_unmute` | Unmute | `napture/renderer/renderer.js:5773` |
+| `volume_unmute_tip` | Unmute (Click to unmute, scroll to adjust volume) | `napture/renderer/renderer.js:5772` |
+| `volume_level` | Volume: {percent}% | `napture/renderer/renderer.js:5777`<br>`napture/renderer/renderer.js:5781`<br>`napture/renderer/renderer.js:5785` |
+| `volume_level_tip` | Volume: {percent}% (Click to mute, scroll to adjust) | `napture/renderer/renderer.js:5776`<br>`napture/renderer/renderer.js:5780`<br>`napture/renderer/renderer.js:5784` |
+| `remote_tab_open_elsewhere` | This tab is open in another window | `napture/renderer/renderer.js:8614`<br>`napture/renderer/renderer.js:8657` |
+| `remote_tab_desc` | This tab is focused on another window. Move it here to keep working in this window. | `napture/renderer/renderer.js:8616` |
+| `remote_tab_focus` | Focus here | `napture/renderer/renderer.js:8618`<br>`napture/renderer/renderer.js:8793` |
+| `remote_tab_stay` | Stay here | `napture/renderer/renderer.js:8619` |
+| `remote_tab_focusing` | Focusing... | `napture/renderer/renderer.js:8760` |
+| `security_secure_https` | Connection is secure (HTTPS) | `napture/renderer/renderer.js:3043` |
+| `security_system_page` | Napture System Page | `napture/renderer/renderer.js:3046` |
+| `security_ne_protocol` | Authoritative Neweb Protocol (ne://) | `napture/renderer/renderer.js:3049` |
+| `security_local_file` | Local System File | `napture/renderer/renderer.js:3052` |
+| `security_not_secure_http` | Connection is not secure (HTTP) | `napture/renderer/renderer.js:3055` |
 | `customizer_workspace_title` | Drag items into the toolbar, or click to add. | — |
 | `customizer_workspace_subtitle` | Drag to reorder slots on the top bar • Drag down into the palette to remove • Click "+ Add" to insert immediately. | — |
-| `add_custom_link` | Add Custom Link | `napture/renderer/renderer.js:6811`<br>`napture/renderer/renderer.js:6850` |
-| `edit_custom_site` | Edit Custom Site | `napture/renderer/renderer.js:6832` |
-| `save_changes` | Save Changes | `napture/renderer/renderer.js:6833` |
+| `add_custom_link` | Add Custom Link | `napture/renderer/renderer.js:6864`<br>`napture/renderer/renderer.js:6903` |
+| `edit_custom_site` | Edit Custom Site | `napture/renderer/renderer.js:6885` |
+| `save_changes` | Save Changes | `napture/renderer/renderer.js:6886` |
 | `close_dialog` | Close dialog | — |
 | `button_title_optional` | Button Title (optional) | — |
 | `button_title_placeholder` | e.g. GitHub, YouTube, Reddit | — |
 | `website_url` | Website URL | — |
 | `website_url_placeholder` | https://example.com | — |
-| `add_link` | Add Link | `napture/renderer/renderer.js:6812`<br>`napture/renderer/renderer.js:6851` |
-| `flexible_space` | Flexible Space | `napture/renderer/renderer.js:6519`<br>`napture/renderer/renderer.js:6873` |
-| `fixed_separator` | Fixed Separator | `napture/renderer/renderer.js:6520`<br>`napture/renderer/renderer.js:6875` |
-| `custom_link` | Custom Link | `napture/renderer/renderer.js:6521` |
-| `toolbar_home` | Home | `napture/renderer/renderer.js:6514`<br>`napture/renderer/renderer.js:7986` |
-| `toolbar_add_hint` | + Add | `napture/renderer/renderer.js:7488` |
-| `toolbar_already_in_use` | {name} (Already in use) | `napture/renderer/renderer.js:7450` |
-| `toolbar_palette_tip` | {name} (Drag to toolbar/sidebar or click to add) | `napture/renderer/renderer.js:7453` |
-| `toolbar_drag_tip` | Drag to reorder or drag down to remove | `napture/renderer/renderer.js:7112` |
-| `toolbar_resize_tip` | Drag to resize link bar width (Double-click to reset) | `napture/renderer/renderer.js:7189` |
-| `sidebar_drag_tip` | Drag to reorder, drag to top bar, or drag to palette to remove | `napture/renderer/renderer.js:7908` |
-| `sidebar_slot_tip` | Available sidebar button slot (max 3 buttons) | `napture/renderer/renderer.js:8058` |
-| `toolbar_desc_back` | Navigate backward | `napture/renderer/renderer.js:6511` |
-| `toolbar_desc_forward` | Navigate forward | `napture/renderer/renderer.js:6512` |
-| `toolbar_desc_reload` | Refresh page | `napture/renderer/renderer.js:6513` |
-| `toolbar_desc_home` | Open home page | `napture/renderer/renderer.js:6514` |
-| `toolbar_desc_downloads` | Recent downloads popup | `napture/renderer/renderer.js:6515` |
-| `toolbar_desc_history` | Browsing history popup | `napture/renderer/renderer.js:6516` |
-| `toolbar_desc_bookmarks` | Toggle bookmarks sidebar | `napture/renderer/renderer.js:6517` |
-| `toolbar_desc_new_tab` | Open new tab | `napture/renderer/renderer.js:6518` |
-| `toolbar_desc_flexible_space` | Expanding spacer block | `napture/renderer/renderer.js:6519` |
-| `toolbar_desc_separator` | Divider line gap | `napture/renderer/renderer.js:6520` |
-| `toolbar_desc_custom_link` | Web shortcut button | `napture/renderer/renderer.js:6521` |
-| `toolbar_desc_extension` | Extension action button | `napture/renderer/renderer.js:6480` |
+| `add_link` | Add Link | `napture/renderer/renderer.js:6865`<br>`napture/renderer/renderer.js:6904` |
+| `flexible_space` | Flexible Space | `napture/renderer/renderer.js:6572`<br>`napture/renderer/renderer.js:6926` |
+| `fixed_separator` | Fixed Separator | `napture/renderer/renderer.js:6573`<br>`napture/renderer/renderer.js:6928` |
+| `custom_link` | Custom Link | `napture/renderer/renderer.js:6574` |
+| `toolbar_home` | Home | `napture/renderer/renderer.js:6567`<br>`napture/renderer/renderer.js:8039` |
+| `toolbar_add_hint` | + Add | `napture/renderer/renderer.js:7541` |
+| `toolbar_already_in_use` | {name} (Already in use) | `napture/renderer/renderer.js:7503` |
+| `toolbar_palette_tip` | {name} (Drag to toolbar/sidebar or click to add) | `napture/renderer/renderer.js:7506` |
+| `toolbar_drag_tip` | Drag to reorder or drag down to remove | `napture/renderer/renderer.js:7165` |
+| `toolbar_resize_tip` | Drag to resize link bar width (Double-click to reset) | `napture/renderer/renderer.js:7242` |
+| `sidebar_drag_tip` | Drag to reorder, drag to top bar, or drag to palette to remove | `napture/renderer/renderer.js:7961` |
+| `sidebar_slot_tip` | Available sidebar button slot (max 3 buttons) | `napture/renderer/renderer.js:8111` |
+| `toolbar_desc_back` | Navigate backward | `napture/renderer/renderer.js:6564` |
+| `toolbar_desc_forward` | Navigate forward | `napture/renderer/renderer.js:6565` |
+| `toolbar_desc_reload` | Refresh page | `napture/renderer/renderer.js:6566` |
+| `toolbar_desc_home` | Open home page | `napture/renderer/renderer.js:6567` |
+| `toolbar_desc_downloads` | Recent downloads popup | `napture/renderer/renderer.js:6568` |
+| `toolbar_desc_history` | Browsing history popup | `napture/renderer/renderer.js:6569` |
+| `toolbar_desc_bookmarks` | Toggle bookmarks sidebar | `napture/renderer/renderer.js:6570` |
+| `toolbar_desc_new_tab` | Open new tab | `napture/renderer/renderer.js:6571` |
+| `toolbar_desc_flexible_space` | Expanding spacer block | `napture/renderer/renderer.js:6572` |
+| `toolbar_desc_separator` | Divider line gap | `napture/renderer/renderer.js:6573` |
+| `toolbar_desc_custom_link` | Web shortcut button | `napture/renderer/renderer.js:6574` |
+| `toolbar_desc_extension` | Extension action button | `napture/renderer/renderer.js:6533` |
 | `search_google_for` | Search Google for "{query}" | `napture/main.js:1408` |
 | `open_link_new_tab` | Open link in new tab | `napture/main.js:1438` |
 | `open_link_container_tab` | Open link in container tab | `napture/main.js:1442` |
@@ -610,27 +610,27 @@ added.
 | `print` | Print... | `napture/main.js:1540` |
 | `view_page_source` | View page source | `napture/main.js:1554` |
 | `view_page_source_title` | View Page Source | — |
-| `bookmark_new_nested_folder` | New Nested Folder... | `napture/renderer/bookmarks.js:997` |
-| `copy_all_links` | Copy All Links | `napture/renderer/bookmarks.js:998` |
-| `rename_ellipsis` | Rename... | `napture/renderer/bookmarks.js:999`<br>`napture/renderer/bookmarks.js:1011` |
-| `duplicate` | Duplicate | `napture/renderer/bookmarks.js:1000`<br>`napture/renderer/bookmarks.js:1014` |
-| `new_folder` | New Folder | `napture/renderer/bookmarks.js:1003`<br>`napture/renderer/bookmarks.js:1606`<br>`napture/renderer/bookmarks.js:1789`<br>`napture/renderer/bookmarks.js:1884` |
-| `import_bookmarks_ellipsis` | Import Bookmarks... | `napture/renderer/bookmarks.js:1004` |
-| `copy_link` | Copy Link | `napture/renderer/bookmarks.js:1009` |
-| `toggle_mute` | Toggle Mute | `napture/renderer/bookmarks.js:1013` |
-| `reopen_in_container` | Reopen in Container | `napture/renderer/bookmarks.js:1032` |
-| `open_in_container_tab` | Open in Container Tab | `napture/renderer/bookmarks.js:1032` |
-| `reopen_in_container_ellipsis` | Reopen in Container… | `napture/renderer/bookmarks.js:1038` |
-| `open_in_container_tab_ellipsis` | Open in Container Tab… | `napture/renderer/bookmarks.js:1038` |
-| `close_tab_title` | Close Tab | `napture/renderer/bookmarks.js:1045` |
-| `close_other_tabs` | Close Other Tabs | `napture/renderer/bookmarks.js:1046` |
-| `unpin` | Unpin | `napture/renderer/bookmarks.js:1049` |
-| `pinned` | Pinned | `napture/renderer/bookmarks.js:1065`<br>`napture/renderer/bookmarks.js:1234` |
-| `tabs` | Tabs | `napture/renderer/bookmarks.js:1071`<br>`napture/renderer/bookmarks.js:1277` |
-| `move_to` | Move to | `napture/renderer/bookmarks.js:1089` |
-| `revert_to_bookmarked_page` | Revert to bookmarked page | `napture/renderer/bookmarks.js:803` |
-| `bookmark` | Bookmark | `napture/renderer/bookmarks.js:96`<br>`napture/renderer/bookmarks.js:821`<br>`napture/renderer/bookmarks.js:823` |
-| `folder` | Folder | `napture/renderer/bookmarks.js:1319` |
+| `bookmark_new_nested_folder` | New Nested Folder... | `napture/renderer/bookmarks.js:1070` |
+| `copy_all_links` | Copy All Links | `napture/renderer/bookmarks.js:1071` |
+| `rename_ellipsis` | Rename... | `napture/renderer/bookmarks.js:1072`<br>`napture/renderer/bookmarks.js:1084` |
+| `duplicate` | Duplicate | `napture/renderer/bookmarks.js:1073`<br>`napture/renderer/bookmarks.js:1087` |
+| `new_folder` | New Folder | `napture/renderer/bookmarks.js:1076`<br>`napture/renderer/bookmarks.js:1680`<br>`napture/renderer/bookmarks.js:1865`<br>`napture/renderer/bookmarks.js:1960` |
+| `import_bookmarks_ellipsis` | Import Bookmarks... | `napture/renderer/bookmarks.js:1077` |
+| `copy_link` | Copy Link | `napture/renderer/bookmarks.js:1082` |
+| `toggle_mute` | Toggle Mute | `napture/renderer/bookmarks.js:1086` |
+| `reopen_in_container` | Reopen in Container | `napture/renderer/bookmarks.js:1105` |
+| `open_in_container_tab` | Open in Container Tab | `napture/renderer/bookmarks.js:1105` |
+| `reopen_in_container_ellipsis` | Reopen in Container… | `napture/renderer/bookmarks.js:1111` |
+| `open_in_container_tab_ellipsis` | Open in Container Tab… | `napture/renderer/bookmarks.js:1111` |
+| `close_tab_title` | Close Tab | `napture/renderer/bookmarks.js:1118` |
+| `close_other_tabs` | Close Other Tabs | `napture/renderer/bookmarks.js:1119` |
+| `unpin` | Unpin | `napture/renderer/bookmarks.js:1122` |
+| `pinned` | Pinned | `napture/renderer/bookmarks.js:1138`<br>`napture/renderer/bookmarks.js:1307` |
+| `tabs` | Tabs | `napture/renderer/bookmarks.js:1144`<br>`napture/renderer/bookmarks.js:1350` |
+| `move_to` | Move to | `napture/renderer/bookmarks.js:1162` |
+| `revert_to_bookmarked_page` | Revert to bookmarked page | `napture/renderer/bookmarks.js:876` |
+| `bookmark` | Bookmark | `napture/renderer/bookmarks.js:153`<br>`napture/renderer/bookmarks.js:894`<br>`napture/renderer/bookmarks.js:896` |
+| `folder` | Folder | `napture/renderer/bookmarks.js:1392` |
 | `import_what_label` | What to import | `napture/settings-ui.js:2044` |
 | `import_what_desc` | Pick which data the browser import buttons below copy over. Importing a bookmark file always imports bookmarks only. | `napture/settings-ui.js:2045` |
 | `data_bookmarks` | Bookmarks | `napture/settings-ui.js:2048` |
@@ -711,7 +711,7 @@ added.
 | `turn_off_dynamic_background` | Turn off Dynamic Background | — |
 | `use_automatic_color` | Use automatic color | — |
 | `move_to_container` | Move to Container | — |
-| `manage_containers` | Manage Containers… | `napture/main.js:451`<br>`napture/renderer/bookmarks.js:1030`<br>`napture/renderer/renderer.js:2426`<br>`napture/renderer/renderer.js:4050` |
+| `manage_containers` | Manage Containers… | `napture/main.js:451`<br>`napture/renderer/bookmarks.js:1103`<br>`napture/renderer/renderer.js:2474`<br>`napture/renderer/renderer.js:4098` |
 | `mute_unmute_tab` | Mute / Unmute Tab | — |
 | `copy_page_address` | Copy Page Address | — |
 | `zoom_in` | Zoom In | — |
@@ -719,8 +719,8 @@ added.
 | `reset_zoom` | Reset Zoom | `napture/main.js:5755` |
 | `save_page_as` | Save Page As… | — |
 | `downloads_page_title` | Downloads - Napture | `napture/downloads-ui.js:36` |
-| `loading_downloads` | Loading downloads... | `napture/renderer/omnibar-popup.js:164` |
-| `loading_history` | Loading history... | `napture/renderer/omnibar-popup.js:246` |
+| `loading_downloads` | Loading downloads... | — |
+| `loading_history` | Loading history... | — |
 | `updater_preparing_title` | Preparing update | — |
 | `updater_preparing_sub` | Getting the update package ready... | — |
 | `updater_starting` | Starting... | — |
@@ -762,7 +762,7 @@ added.
 | `container_default_readonly` | The default container cannot be edited. | `napture/containers.js:178` |
 | `container_default_delete` | The default container cannot be deleted. | `napture/containers.js:224` |
 | `container_not_found` | Container not found. | `napture/containers.js:182`<br>`napture/containers.js:227` |
-| `enter_new_name` | Enter new name: | `napture/renderer/bookmarks.js:1509` |
+| `enter_new_name` | Enter new name: | `napture/renderer/bookmarks.js:1583` |
 | `release_notes_fallback` | Performance improvements and bug fixes. | `napture/release-notes.js:59` |
 | `ext_download_timeout` | Extension download timed out | `napture/extensions.js:64` |
 | `ext_not_found` | No extension with that ID was found on the Chrome Web Store | `napture/extensions.js:162` |
@@ -785,13 +785,13 @@ added.
 | `view_by_group` | By group | `napture/history-ui.js:781` |
 | `view_by_type` | By type | `napture/downloads-ui.js:758` |
 | `items_selected` | {count} items selected | `napture/downloads-ui.js:765`<br>`napture/history-ui.js:788` |
-| `download` | Download | `napture/main.js:305`<br>`napture/renderer/omnibar-popup.js:208`<br>`napture/renderer/renderer.js:8146` |
+| `download` | Download | `napture/main.js:305`<br>`napture/renderer/renderer.js:8199` |
 | `downloaded_file` | Downloaded File | — |
-| `download_completed` | Completed | `napture/renderer/renderer.js:8156` |
-| `download_completed_size` | Completed — {size} | `napture/renderer/renderer.js:8156` |
-| `file_moved_or_missing` | File moved or missing | `napture/renderer/renderer.js:8153` |
+| `download_completed` | Completed | `napture/renderer/renderer.js:8209` |
+| `download_completed_size` | Completed — {size} | `napture/renderer/renderer.js:8209` |
+| `file_moved_or_missing` | File moved or missing | `napture/renderer/renderer.js:8206` |
 | `open_file` | Open file | — |
-| `show_in_folder` | Show in folder | `napture/renderer/renderer.js:8182` |
+| `show_in_folder` | Show in folder | `napture/renderer/renderer.js:8235` |
 | `copy_download_link` | Copy download link | — |
 | `cancel_download` | Cancel download | — |
 | `remove_from_list` | Remove from list | — |
@@ -809,18 +809,18 @@ added.
 | `downloads_removed` | {count} downloads removed. | — |
 | `opened_file_in_folder` | Opened file in folder | — |
 | `opened_downloads_folder` | Opened downloads folder | — |
-| `downloading_item` | Downloading: {name} | `napture/renderer/renderer.js:4398` |
+| `downloading_item` | Downloading: {name} | `napture/renderer/renderer.js:4446` |
 | `unknown_size` | Unknown size | `napture/main.js:9172`<br>`napture/main.js:10241` |
 | `select_download_location` | Select Download Location | `napture/main.js:7595` |
 | `download_progress_eta` | {progress}% • ETA {eta} | `napture/main.js:9262` |
 | `download_failed` | The download failed. | `napture/main.js:9247` |
-| `download_failed_with_reason` | Download failed: {reason} | `napture/renderer/renderer.js:4619` |
-| `status_done` | Done | `napture/main.js:306`<br>`napture/renderer/omnibar-popup.js:209` |
-| `status_downloading` | Downloading | `napture/main.js:310`<br>`napture/renderer/omnibar-popup.js:213` |
-| `status_downloading_dots` | Downloading... | `napture/main.js:10271`<br>`napture/renderer/renderer.js:4394`<br>`napture/renderer/renderer.js:4560`<br>`napture/renderer/renderer.js:5931`<br>`napture/renderer/renderer.js:8151` |
-| `status_failed` | Failed | `napture/main.js:308`<br>`napture/main.js:9197`<br>`napture/main.js:9246`<br>`napture/renderer/omnibar-popup.js:211` |
-| `status_cancelled` | Cancelled | `napture/main.js:312`<br>`napture/main.js:9003`<br>`napture/main.js:9020`<br>`napture/main.js:9239`<br>`napture/main.js:10326`<br>`napture/renderer/omnibar-popup.js:215` |
-| `status_paused` | Paused | `napture/main.js:8968`<br>`napture/main.js:10294`<br>`napture/renderer/renderer.js:4393` |
+| `download_failed_with_reason` | Download failed: {reason} | `napture/renderer/renderer.js:4667` |
+| `status_done` | Done | `napture/main.js:306` |
+| `status_downloading` | Downloading | `napture/main.js:310` |
+| `status_downloading_dots` | Downloading... | `napture/main.js:10271`<br>`napture/renderer/renderer.js:4442`<br>`napture/renderer/renderer.js:4608`<br>`napture/renderer/renderer.js:5979`<br>`napture/renderer/renderer.js:8204` |
+| `status_failed` | Failed | `napture/main.js:308`<br>`napture/main.js:9197`<br>`napture/main.js:9246` |
+| `status_cancelled` | Cancelled | `napture/main.js:312`<br>`napture/main.js:9003`<br>`napture/main.js:9020`<br>`napture/main.js:9239`<br>`napture/main.js:10326` |
+| `status_paused` | Paused | `napture/main.js:8968`<br>`napture/main.js:10294`<br>`napture/renderer/renderer.js:4441` |
 | `status_resuming` | Resuming... | `napture/main.js:8983` |
 | `status_interrupted` | Interrupted | `napture/main.js:10331` |
 | `status_just_now` | Just now | `napture/main.js:9218`<br>`napture/main.js:10313` |
@@ -833,10 +833,10 @@ added.
 | `media_format_unavailable` | That audio or video format is not available. | `napture/main.js:9165` |
 | `ytdlp_start_failed` | Could not start yt-dlp. | `napture/main.js:9198`<br>`napture/main.js:9201` |
 | `ytdlp_missing` | Could not start yt-dlp. Install yt-dlp and make sure it is on your PATH. | `napture/main.js:9202` |
-| `media_download_failed` | The media download failed. | `napture/renderer/renderer.js:4618` |
-| `media_download_start_failed` | Could not start the media download. | `napture/renderer/renderer.js:2233` |
-| `media_file` | Media file | `napture/renderer/renderer.js:4625` |
-| `saved_file` | Saved {name} | `napture/renderer/renderer.js:4626` |
+| `media_download_failed` | The media download failed. | `napture/renderer/renderer.js:4666` |
+| `media_download_start_failed` | Could not start the media download. | `napture/renderer/renderer.js:2281` |
+| `media_file` | Media file | `napture/renderer/renderer.js:4673` |
+| `saved_file` | Saved {name} | `napture/renderer/renderer.js:4674` |
 | `media_download_audio` | Audio (MP3) | — |
 | `media_download_audio_bitrate` | Audio (MP3 {bitrate} kbps) | — |
 | `media_download_video` | Video (MP4) | — |
@@ -858,17 +858,17 @@ added.
 | `history_local_note` | Your browsing history is stored locally on this device. | `napture/history-ui.js:758` |
 | `history_updated` | History updated. | `napture/history-ui.js:816` |
 | `history_recent` | Recent | — |
-| `history_today` | Today | `napture/renderer/renderer.js:5129` |
-| `history_yesterday` | Yesterday | `napture/renderer/renderer.js:5130` |
-| `history_older` | Older | `napture/renderer/renderer.js:5131` |
+| `history_today` | Today | `napture/renderer/renderer.js:5177` |
+| `history_yesterday` | Yesterday | `napture/renderer/renderer.js:5178` |
+| `history_older` | Older | `napture/renderer/renderer.js:5179` |
 | `history_today_date` | Today - {date} | — |
 | `history_yesterday_date` | Yesterday - {date} | — |
-| `no_browsing_history` | No browsing history | `napture/renderer/renderer.js:8275` |
-| `untitled` | Untitled | `napture/renderer/renderer.js:8284` |
-| `no_recent_downloads` | No recent downloads | `napture/main.js:301`<br>`napture/renderer/omnibar-popup.js:197`<br>`napture/renderer/renderer.js:4423`<br>`napture/renderer/renderer.js:8137` |
-| `no_recent_history` | No recent history | `napture/main.js:357`<br>`napture/renderer/omnibar-popup.js:299` |
-| `history_item` | History Item | `napture/main.js:361`<br>`napture/renderer/omnibar-popup.js:310` |
-| `clear_recent_history` | Clear recent history | `napture/main.js:414`<br>`napture/renderer/omnibar-popup.js:258` |
+| `no_browsing_history` | No browsing history | `napture/renderer/renderer.js:8328` |
+| `untitled` | Untitled | `napture/renderer/renderer.js:8337` |
+| `no_recent_downloads` | No recent downloads | `napture/main.js:301`<br>`napture/renderer/renderer.js:4471`<br>`napture/renderer/renderer.js:8190` |
+| `no_recent_history` | No recent history | `napture/main.js:357` |
+| `history_item` | History Item | `napture/main.js:361` |
+| `clear_recent_history` | Clear recent history | `napture/main.js:414` |
 | `clear_history_option` | Browsing History (URLs, titles, timestamps) | `napture/downloads-ui.js:804`<br>`napture/history-ui.js:826` |
 | `clear_cookies_option` | Cookies and Site Storage Data | `napture/downloads-ui.js:808`<br>`napture/history-ui.js:830` |
 | `clear_cache_option` | Cached Images and Files | `napture/downloads-ui.js:812`<br>`napture/history-ui.js:834` |
@@ -897,10 +897,10 @@ added.
 | `update_manual_message` | Napture could not install the update automatically. | `napture/main.js:10814` |
 | `update_manual_detail` | Run this command in a terminal, then open Napture again:\n\n{command} | `napture/main.js:10815` |
 | `copy_command` | Copy command | `napture/main.js:10816` |
-| `update_downloaded` | Downloaded | `napture/renderer/renderer.js:5934` |
-| `update_retry_download` | Retry Download | `napture/renderer/renderer.js:5937` |
-| `update_installing` | Installing... | `napture/renderer/renderer.js:5946` |
-| `update_retry_install` | Retry Install | `napture/renderer/renderer.js:5955` |
+| `update_downloaded` | Downloaded | `napture/renderer/renderer.js:5982` |
+| `update_retry_download` | Retry Download | `napture/renderer/renderer.js:5985` |
+| `update_installing` | Installing... | `napture/renderer/renderer.js:5994` |
+| `update_retry_install` | Retry Install | `napture/renderer/renderer.js:6003` |
 | `page_kept_crashing` | The page kept crashing | `napture/main.js:2917` |
 | `force_update_title` | Napture Force Update | `napture/protocol-handler.js:1407` |
 | `force_update_checking` | Checking for updates... | `napture/protocol-handler.js:1423` |
