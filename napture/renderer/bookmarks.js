@@ -1,20 +1,23 @@
 
 // Localization for bookmark and tab menus, using the shared i18n module.
-let uiI18n = null;
-try {
-  if (typeof window !== 'undefined' && window.NaptureI18n) {
-    uiI18n = window.NaptureI18n;
-  } else if (typeof require === 'function') {
-    uiI18n = require('../i18n');
+// index.html also loads renderer.js, which declares `uiI18n` at the same global
+// scope; a second top-level `let` there is a redeclaration SyntaxError that
+// stops this whole file from running, so resolve the module lazily instead.
+function bookmarksI18n() {
+  try {
+    if (typeof window !== 'undefined' && window.NaptureI18n) return window.NaptureI18n;
+    if (typeof require === 'function') return require('../i18n');
+  } catch (e) {
+    return null;
   }
-} catch (e) {
-  uiI18n = null;
+  return null;
 }
 
 function t(key, params) {
-  if (!uiI18n) return key;
-  if (typeof uiI18n.tr === 'function') return uiI18n.tr(key, params);
-  return uiI18n.t(key, 'en-US', params);
+  const i18n = bookmarksI18n();
+  if (!i18n) return key;
+  if (typeof i18n.tr === 'function') return i18n.tr(key, params);
+  return i18n.t(key, 'en-US', params);
 }
 
 // Escapes every character that can terminate an HTML attribute as well as

@@ -1294,10 +1294,13 @@ const i18nApi = {
   clientLocaleScript
 };
 
-module.exports = i18nApi;
+// This file is both a CommonJS module (main process, tests) and a plain browser
+// script (chrome renderer, omnibar overlay, generated pages). Guard the export
+// so the renderer does not trip over `module is not defined`.
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = i18nApi;
+}
 
-// The chrome renderer loads this file as a plain script (it has no CommonJS
-// require), the same way site-palette.js is shared with browser contexts.
 if (typeof window !== 'undefined') {
   window.NaptureI18n = i18nApi;
 }
