@@ -21,7 +21,7 @@
 
 'use strict';
 
-const SHIM_MARKER = '/* napture-extension-api-shim:v7 */';
+const SHIM_MARKER = '/* napture-extension-api-shim:v9 */';
 
 function installExtensionApiShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
@@ -231,7 +231,8 @@ function installExtensionApiShim() {
 // chrome.windows does not exist in Electron at all, and password managers use
 // it on startup (1Password reads windows.WINDOW_ID_NONE, LastPass registers
 // windows.onFocusChanged). The worker cannot reach Napture's window bridge, so
-// windows are derived from the same tab snapshot the popup publishes.
+// windows are derived from the live tab list Electron reports; the snapshot an
+// extension popup publishes is only a fallback.
 function installNaptureWindowsShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
   if (!api || !api.runtime || !api.runtime.id) return false;
@@ -240,21 +241,30 @@ function installNaptureWindowsShim() {
     try { api.windows = windows = {}; } catch (e) { return false; }
     if (!windows) return false;
   }
-  if (windows.__naptureShimVersion === 7) return true;
+  if (windows.__naptureShimVersion === 9) return true;
 
   const storageLocal = api.storage && api.storage.local;
   if (!storageLocal || typeof storageLocal.get !== 'function') return false;
 
   const KEY = '__napture_tabs_snapshot_v1';
+  // Same bound as the chrome.tabs shim: a snapshot left behind by an earlier
+  // session describes tabs that are gone.
+  const SNAPSHOT_MAX_AGE_MS = 5 * 60 * 1000;
+  const freshSnapshot = (value) => {
+    if (!value || typeof value !== 'object') return null;
+    const updatedAt = Number(value.updatedAt);
+    if (Number.isFinite(updatedAt) && updatedAt > 0 && Date.now() - updatedAt > SNAPSHOT_MAX_AGE_MS) return null;
+    return value;
+  };
   let cachedSnapshot = null;
   const readSnapshot = () => new Promise((resolve) => {
     let settled = false;
     const done = (data) => {
       if (settled) return;
       settled = true;
-      const value = data && data[KEY];
-      if (value && typeof value === 'object') cachedSnapshot = value;
-      resolve(value && typeof value === 'object' ? value : cachedSnapshot);
+      const value = freshSnapshot(data && data[KEY]);
+      if (value) cachedSnapshot = value;
+      resolve(value || freshSnapshot(cachedSnapshot));
     };
     try {
       const pending = storageLocal.get(KEY, done);
@@ -268,6 +278,30 @@ function installNaptureWindowsShim() {
     if (snap || typeof setTimeout !== 'function' || Date.now() >= deadline) return snap || { tabs: [] };
     return new Promise((resolve) => setTimeout(resolve, 100)).then(() => waitSnapshot(deadline));
   });
+
+  // Electron reports every Napture tab (they are WebContentsViews) with its
+  // window id and active flag, and unlike the popup snapshot it is always
+  // current. Password managers read windows as soon as their worker starts -
+  // which is the moment after a restart when no popup has published anything.
+  const apiTabs = api.tabs || null;
+  const nativeTabQuery = apiTabs && typeof apiTabs.__naptureNativeQuery === 'function'
+    ? apiTabs.__naptureNativeQuery
+    : (apiTabs && typeof apiTabs.query === 'function' ? apiTabs.query.bind(apiTabs) : null);
+  const isWebTab = (tab) => /^(https?|file|ftp):/i.test(String((tab && tab.url) || ''));
+  const liveState = () => new Promise((resolve) => {
+    if (typeof nativeTabQuery !== 'function') { resolve(null); return; }
+    try {
+      Promise.resolve(nativeTabQuery({})).then((tabs) => {
+        const pages = (Array.isArray(tabs) ? tabs : []).filter(isWebTab);
+        if (!pages.length) { resolve(null); return; }
+        const active = pages.find((tab) => tab && tab.active) || pages[0];
+        resolve({ windowId: active.windowId, updatedAt: Date.now(), tabs: pages });
+      }, () => resolve(null));
+    } catch (e) {
+      resolve(null);
+    }
+  });
+  const readState = () => liveState().then((live) => live || waitSnapshot(Date.now() + 1500));
 
   const buildWindows = (snap, populate) => {
     const tabs = snap && Array.isArray(snap.tabs) ? snap.tabs : [];
@@ -313,21 +347,24 @@ function installNaptureWindowsShim() {
 
   windows.getAll = function () {
     const options = arguments[0] && typeof arguments[0] === 'object' ? arguments[0] : {};
-    return waitSnapshot(Date.now() + 1500)
+    return readState()
       .then((snap) => buildWindows(snap, options.populate))
       .then((list) => finish(list, arguments));
   };
   windows.getCurrent = function () {
     const options = arguments[0] && typeof arguments[0] === 'object' ? arguments[0] : {};
-    return waitSnapshot(Date.now() + 1500)
-      .then((snap) => buildWindows(snap, options.populate).find((win) => win.focused) || buildWindows(snap, options.populate)[0])
+    return readState()
+      .then((snap) => {
+        const list = buildWindows(snap, options.populate);
+        return list.find((win) => win.focused) || list[0];
+      })
       .then((win) => finish(win, arguments));
   };
   windows.getLastFocused = windows.getCurrent;
   windows.get = function (id) {
     const options = arguments[1] && typeof arguments[1] === 'object' ? arguments[1] : {};
     const args = arguments;
-    return waitSnapshot(Date.now() + 1500).then((snap) => {
+    return readState().then((snap) => {
       const list = buildWindows(snap, options.populate);
       if (id === -2) return list.find((win) => win.focused) || list[0];
       return list.find((win) => win.id === id) || list[0];
@@ -340,8 +377,8 @@ function installNaptureWindowsShim() {
   }
   windows.WINDOW_ID_NONE = -1;
   windows.WINDOW_ID_CURRENT = -2;
-  try { windows.__naptureShimVersion = 7; } catch (e) {}
-  return windows.__naptureShimVersion === 7;
+  try { windows.__naptureShimVersion = 9; } catch (e) {}
+  return windows.__naptureShimVersion === 9;
 }
 
 // Optional permissions (clipboardRead/clipboardWrite, extra origins, ...) are
@@ -629,7 +666,7 @@ function installNaptureContextMenusShim() {
     try { api.contextMenus = menus = {}; } catch (e) { return false; }
     if (!menus) return false;
   }
-  if (menus.__naptureShimVersion === 7) return true;
+  if (menus.__naptureShimVersion === 9) return true;
 
   // Registration often happens at the very top of the worker, before Electron
   // exposes chrome.storage; keep the registry in memory and persist as soon as
@@ -825,16 +862,18 @@ function installNaptureContextMenusShim() {
 
   // Pick up menus left in storage by an earlier worker instance.
   readItems().then(() => persist()).catch(() => {});
-  try { menus.__naptureShimVersion = 7; } catch (e) {}
-  return menus.__naptureShimVersion === 7;
+  try { menus.__naptureShimVersion = 9; } catch (e) {}
+  return menus.__naptureShimVersion === 9;
 }
 
-// Electron's extension service worker sees only its own window contents as
-// tabs (the popup page itself), and without the "tabs" permission it does not
-// even report a url. Password managers ask their worker for the active tab
-// when the popup opens, so they matched nothing. Extension popups publish a
-// snapshot of Napture's real tabs into the extension's own storage; the shim
-// prefers that snapshot whenever the native answer does not name a web page.
+// Electron's worker reports Napture's tabs but no window id or active flag it
+// can trust once an extension page is focused, and without the "tabs"
+// permission some of them carry no url. Password managers ask their worker for
+// the active tab as soon as it starts, so an answer that names only the popup
+// page means no autofill. Extension popups publish a snapshot of Napture's real
+// tabs into the extension's own storage; the shim prefers that snapshot
+// whenever the native answer does not name a web page, and ignores one left
+// behind by an earlier session.
 function installNaptureTabsShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
   if (!api || !api.runtime || !api.runtime.id) return false;
@@ -843,7 +882,7 @@ function installNaptureTabsShim() {
     try { api.tabs = tabs = {}; } catch (e) { return false; }
     if (!tabs) return false;
   }
-  if (tabs.__naptureShimVersion === 7) return true;
+  if (tabs.__naptureShimVersion === 9) return true;
 
   // Electron hands the worker a chrome object whose storage disappears again
   // shortly after startup, so keep the handle captured at install time.
@@ -851,17 +890,29 @@ function installNaptureTabsShim() {
   if (!storageLocal || typeof storageLocal.get !== 'function') return false;
 
   const KEY = '__napture_tabs_snapshot_v1';
+  // A snapshot only describes the browser that wrote it. One published by a
+  // popup in an earlier session still sits in storage after a restart and names
+  // tabs (and an active URL) that no longer exist, so password managers were
+  // offered autofill for the wrong site until a popup rewrote it. Live tab data
+  // is preferred everywhere; this bounds how old a fallback may be.
+  const SNAPSHOT_MAX_AGE_MS = 5 * 60 * 1000;
+  const freshSnapshot = (value) => {
+    if (!value || typeof value !== 'object') return null;
+    const updatedAt = Number(value.updatedAt);
+    if (Number.isFinite(updatedAt) && updatedAt > 0 && Date.now() - updatedAt > SNAPSHOT_MAX_AGE_MS) return null;
+    return value;
+  };
   let cachedSnapshot = null;
   const readSnapshot = () => new Promise((resolve) => {
     let settled = false;
     const done = (data) => {
       if (settled) return;
       settled = true;
-      const value = data && data[KEY];
-      if (value && typeof value === 'object') cachedSnapshot = value;
+      const value = freshSnapshot(data && data[KEY]);
+      if (value) cachedSnapshot = value;
       // A storage read made after Electron dropped chrome.storage fails; the
       // last snapshot is still a better answer than no active tab at all.
-      resolve(value && typeof value === 'object' ? value : cachedSnapshot);
+      resolve(value || freshSnapshot(cachedSnapshot));
     };
     try {
       const pending = storageLocal.get(KEY, done);
@@ -907,8 +958,9 @@ function installNaptureTabsShim() {
   };
   const fromSnapshot = (snap, query) => {
     const q = query || {};
-    const windowId = snap && snap.windowId;
-    const tabsInSnapshot = snap && Array.isArray(snap.tabs) ? snap.tabs : [];
+    const fresh = freshSnapshot(snap);
+    const windowId = fresh && fresh.windowId;
+    const tabsInSnapshot = fresh && Array.isArray(fresh.tabs) ? fresh.tabs : [];
     return tabsInSnapshot.filter((tab) => {
       if ((q.currentWindow === true || q.lastFocusedWindow === true) &&
           q.windowId === undefined && windowId !== null && windowId !== undefined &&
@@ -957,27 +1009,189 @@ function installNaptureTabsShim() {
     }).then((result) => settle(result, callback));
   };
 
+  // Chrome fires tab lifecycle and webNavigation events for every navigation.
+  // Electron fires none of them for the WebContentsView tabs Napture uses, so a
+  // password manager never learns that a page loaded: Proton Pass injects its
+  // field client and then waits for an event that never arrives, which leaves
+  // both autofill and the inline icon dead. The live tab list is accurate, so
+  // publish Chrome-shaped events by diffing it, and keep forwarding any event
+  // Electron does deliver.
+  const makeEvent = () => {
+    const listeners = [];
+    return {
+      addListener(fn) { if (typeof fn === 'function' && listeners.indexOf(fn) === -1) listeners.push(fn); },
+      removeListener(fn) {
+        const index = listeners.indexOf(fn);
+        if (index !== -1) listeners.splice(index, 1);
+      },
+      hasListener(fn) { return listeners.indexOf(fn) !== -1; },
+      hasListeners() { return listeners.length > 0; },
+      __naptureEmit(args) {
+        listeners.slice().forEach((fn) => {
+          try { fn.apply(null, args); } catch (e) {}
+        });
+      }
+    };
+  };
+
+  const tabEvents = {};
+  ['onActivated', 'onActiveChanged', 'onCreated', 'onUpdated', 'onRemoved',
+    'onHighlighted', 'onMoved', 'onReplaced', 'onAttached', 'onDetached', 'onZoomChange']
+    .forEach((name) => {
+      const synthetic = makeEvent();
+      tabEvents[name] = synthetic;
+      const nativeEvent = tabs[name];
+      try { tabs[name] = synthetic; } catch (e) {}
+      if (nativeEvent && nativeEvent !== synthetic && typeof nativeEvent.addListener === 'function') {
+        try {
+          nativeEvent.addListener(function () { synthetic.__naptureEmit(Array.prototype.slice.call(arguments)); });
+        } catch (e) {}
+      }
+    });
+
+  const webNav = api.webNavigation;
+  const webNavEvents = {};
+  if (webNav) {
+    ['onBeforeNavigate', 'onCommitted', 'onDOMContentLoaded', 'onCompleted', 'onErrorOccurred',
+      'onReferenceFragmentUpdated', 'onHistoryStateUpdated', 'onCreatedNavigationTarget', 'onTabReplaced']
+      .forEach((name) => {
+        const synthetic = makeEvent();
+        webNavEvents[name] = synthetic;
+        try { webNav[name] = synthetic; } catch (e) {}
+      });
+  }
+  const emitWebNav = (name, details) => {
+    const event = webNavEvents[name];
+    if (event) event.__naptureEmit([details]);
+  };
+
+  const summarizeTab = (tab) => ({
+    id: tab && tab.id,
+    windowId: tab && tab.windowId,
+    index: tab && tab.index,
+    url: String((tab && tab.url) || ''),
+    title: String((tab && tab.title) || ''),
+    status: (tab && tab.status) || 'complete',
+    active: !!(tab && tab.active),
+    pinned: !!(tab && tab.pinned),
+    audible: !!(tab && tab.audible),
+    discarded: !!(tab && tab.discarded)
+  });
+  const frameDetails = (tab, timeStamp) => ({
+    tabId: tab.id,
+    frameId: 0,
+    parentFrameId: -1,
+    url: tab.url,
+    timeStamp: timeStamp || Date.now(),
+    transitionType: 'link',
+    transitionQualifiers: [],
+    documentLifecycle: 'active',
+    frameType: 'outermost_frame'
+  });
+
+  let lastTabs = null;
+  let lastActiveId = null;
+  const loadingTabs = new Map();
+  const publishTabState = (list) => {
+    const current = (Array.isArray(list) ? list : []).map(summarizeTab);
+    const previous = lastTabs;
+    lastTabs = current;
+    const active = current.find((tab) => tab.active) || null;
+    if (!previous) {
+      // Chrome only reports changes after an extension subscribed; take the
+      // tabs that already exist as the baseline.
+      lastActiveId = active ? active.id : null;
+      return;
+    }
+    const before = new Map(previous.map((tab) => [tab.id, tab]));
+    const after = new Map(current.map((tab) => [tab.id, tab]));
+    const now = Date.now();
+    current.forEach((tab) => {
+      const old = before.get(tab.id);
+      if (!old) {
+        tabEvents.onCreated.__naptureEmit([tab]);
+        loadingTabs.set(tab.id, tab.url);
+        tabEvents.onUpdated.__naptureEmit([tab.id, { status: 'loading', url: tab.url }, tab]);
+        emitWebNav('onBeforeNavigate', frameDetails(tab, now));
+        return;
+      }
+      if (old.url !== tab.url) {
+        loadingTabs.set(tab.id, tab.url);
+        tabEvents.onUpdated.__naptureEmit([tab.id, { status: 'loading', url: tab.url }, tab]);
+        emitWebNav('onBeforeNavigate', frameDetails(tab, now));
+        return;
+      }
+      if (loadingTabs.get(tab.id) === tab.url) {
+        loadingTabs.delete(tab.id);
+        tabEvents.onUpdated.__naptureEmit([tab.id, { status: 'complete', url: tab.url, title: tab.title }, tab]);
+        emitWebNav('onCommitted', frameDetails(tab, now));
+        emitWebNav('onDOMContentLoaded', frameDetails(tab, now));
+        emitWebNav('onCompleted', frameDetails(tab, now));
+        return;
+      }
+      if (old.title !== tab.title) {
+        tabEvents.onUpdated.__naptureEmit([tab.id, { title: tab.title }, tab]);
+      }
+    });
+    previous.forEach((tab) => {
+      if (after.has(tab.id)) return;
+      loadingTabs.delete(tab.id);
+      tabEvents.onRemoved.__naptureEmit([tab.id, { windowId: tab.windowId, isWindowClosing: false }]);
+    });
+    if (active && active.id !== lastActiveId) {
+      lastActiveId = active.id;
+      tabEvents.onActivated.__naptureEmit([{ tabId: active.id, windowId: active.windowId }]);
+      tabEvents.onHighlighted.__naptureEmit([{ windowId: active.windowId, tabIds: [active.id] }]);
+    } else if (!active) {
+      lastActiveId = null;
+    }
+  };
+
+  let polling = false;
+  const pollTabState = () => {
+    if (polling || typeof nativeQuery !== 'function') return;
+    polling = true;
+    let pending;
+    try {
+      pending = Promise.resolve(nativeQuery({}));
+    } catch (e) {
+      polling = false;
+      return;
+    }
+    pending.then((list) => {
+      polling = false;
+      publishTabState(list);
+    }, () => { polling = false; });
+  };
+  pollTabState();
+  if (typeof setInterval === 'function') setInterval(pollTabState, 500);
+
+  if (webNav) {
+    const framesFor = (tabId) => {
+      const tab = (lastTabs || []).find((item) => item.id === tabId);
+      return tab ? [frameDetails(tab)] : [];
+    };
+    webNav.getAllFrames = (details, callback) => settle(framesFor(details && details.tabId), callback);
+    webNav.getFrame = (details, callback) => settle(framesFor(details && details.tabId)[0], callback);
+  }
+
   try {
     tabs.query = shimQuery;
     tabs.get = shimGet;
+    // Other shims (chrome.windows) read the live tab list through this; the
+    // snapshot they used before only existed while a popup was open.
+    if (nativeQuery) tabs.__naptureNativeQuery = nativeQuery;
     if (typeof tabs.getCurrent !== 'function') tabs.getCurrent = (callback) => settle(undefined, callback);
     if (typeof tabs.sendMessage !== 'function') tabs.sendMessage = () => Promise.resolve();
-    const eventNames = ['onActivated', 'onActiveChanged', 'onCreated', 'onUpdated', 'onRemoved',
-      'onHighlighted', 'onMoved', 'onReplaced', 'onAttached', 'onDetached', 'onZoomChange'];
-    for (const name of eventNames) {
-      if (!tabs[name]) {
-        tabs[name] = { addListener() {}, removeListener() {}, hasListener() { return false; } };
-      }
-    }
     tabs.__naptureSnapshotShim = true;
-    tabs.__naptureShimVersion = 7;
+    tabs.__naptureShimVersion = 9;
   } catch (e) {}
-  return tabs.__naptureShimVersion === 7;
+  return tabs.__naptureShimVersion === 9;
 }
 
-// The whole shim sits inside one IIFE: a previously shimmed worker copy may
-// still carry an older shim block above this one, and top-level function
-// declarations would otherwise collide (the later one wins).
+// The whole shim sits inside one IIFE so its function declarations stay out of
+// the extension's global scope. extensions.js replaces an older block with this
+// one when it patches the worker, so only one copy runs.
 const SHIM_SOURCE = `${SHIM_MARKER}\n(function () {\n${installExtensionApiShim.toString()}\n${installNapturePermissionsShim.toString()}\n${installNapturePrivacyShim.toString()}\n${installNaptureTabsShim.toString()}\n${installNaptureWindowsShim.toString()}\n${installNaptureContextMenusShim.toString()}\ntry { installExtensionApiShim(); } catch (e) {}\nvar permissionAttempts = 0;\n(function runPermissions() {\n  var ready = false;\n  try { ready = installNapturePermissionsShim(); } catch (e) {}\n  if (!ready && ++permissionAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPermissions, 100);\n})();\nvar privacyAttempts = 0;\n(function runPrivacy() {\n  var ready = false;\n  try { ready = installNapturePrivacyShim(); } catch (e) {}\n  if (!ready && ++privacyAttempts < 100 && typeof setTimeout === 'function') setTimeout(runPrivacy, 100);\n})();\nvar tabAttempts = 0;\n(function runTabs() {\n  var ready = false;\n  try { ready = installNaptureTabsShim(); } catch (e) {}\n  if (!ready && ++tabAttempts < 100 && typeof setTimeout === 'function') setTimeout(runTabs, 150);\n})();\nvar windowAttempts = 0;\n(function runWindows() {\n  var ready = false;\n  try { ready = installNaptureWindowsShim(); } catch (e) {}\n  if (!ready && ++windowAttempts < 100 && typeof setTimeout === 'function') setTimeout(runWindows, 150);\n})();\nvar menuAttempts = 0;\n(function runMenus() {\n  var ready = false;\n  try { ready = installNaptureContextMenusShim(); } catch (e) {}\n  if (!ready && ++menuAttempts < 100 && typeof setTimeout === 'function') setTimeout(runMenus, 150);\n})();\n})();\n`;
 
 module.exports = {

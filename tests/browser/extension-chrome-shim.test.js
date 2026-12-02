@@ -185,9 +185,12 @@ describe('service worker tabs shim', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../../napture/extension-api-shim.js'), 'utf8');
   const code = extractFunction(source, 'installNaptureTabsShim');
 
-  function loadWorkerTabs(tabs) {
-    const snapshot = {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  function loadWorkerTabs(tabs, options = {}) {
+    const snapshot = options.snapshot !== undefined ? options.snapshot : {
       windowId: 7,
+      updatedAt: Date.now(),
       tabs: [
         { id: 1, windowId: 7, index: 0, active: true, highlighted: true, url: 'https://discord.com/channels/1', title: 'Discord | General', status: 'complete', pinned: false, audible: false, discarded: false },
         { id: 2, windowId: 7, index: 1, active: false, highlighted: false, url: 'https://example.com/', title: 'Example', status: 'complete', pinned: true, audible: false, discarded: false }
@@ -209,13 +212,51 @@ describe('service worker tabs shim', () => {
       },
       tabs: tabs || {}
     };
+    const intervals = [];
     const context = vm.createContext({
-      chrome, Promise, Date, Array, Object, String, RegExp,
+      chrome, Promise, Date, Array, Object, String, RegExp, Map,
       setTimeout,
+      setInterval: jest.fn((fn) => { intervals.push(fn); return intervals.length; }),
       console
     });
     vm.runInContext(`${code}\ninstallNaptureTabsShim();`, context);
-    return { chrome, snapshot };
+    return { chrome, snapshot, intervals };
+  }
+
+  // Chrome reports tab lifecycle events for every navigation. Electron reports
+  // none for Napture's WebContentsView tabs, so the shim publishes them from the
+  // live tab list; drive that poller by hand here.
+  function loadLiveWorkerTabs(initialTabs) {
+    let tabsNow = initialTabs;
+    const query = jest.fn(() => Promise.resolve(tabsNow));
+    const chrome = {
+      runtime: { id: 'test-extension' },
+      storage: {
+        local: {
+          get: (key, callback) => {
+            const value = { [key]: { windowId: 0, updatedAt: Date.now(), tabs: [] } };
+            if (callback) { callback(value); return undefined; }
+            return Promise.resolve(value);
+          }
+        }
+      },
+      tabs: { query, get: jest.fn((id) => Promise.resolve(tabsNow.find((tab) => tab.id === id))) },
+      webNavigation: {}
+    };
+    const intervals = [];
+    const context = vm.createContext({
+      chrome, Promise, Date, Array, Object, String, RegExp, Map,
+      setTimeout,
+      setInterval: jest.fn((fn) => { intervals.push(fn); return intervals.length; }),
+      console
+    });
+    vm.runInContext(`${code}\ninstallNaptureTabsShim();`, context);
+    return {
+      chrome,
+      intervals,
+      setTabs: (next) => { tabsNow = next; },
+      poll: async () => { intervals[intervals.length - 1](); await flush(); }
+    };
   }
 
   test('answers background queries from the popup tab snapshot', async () => {
@@ -231,8 +272,9 @@ describe('service worker tabs shim', () => {
     await expect(chrome.tabs.getCurrent()).resolves.toBeUndefined();
   });
 
-  test('keeps native worker tabs that name a real page, and native events', async () => {
-    const nativeEvent = { addListener: jest.fn() };
+  test('keeps native worker tabs that name a real page, and forwards native events', async () => {
+    const nativeListeners = [];
+    const nativeEvent = { addListener: jest.fn((fn) => { nativeListeners.push(fn); }) };
     const nativeTab = { id: 9, windowId: 7, url: 'https://news.example/', title: 'News' };
     const { chrome } = loadWorkerTabs({
       query: jest.fn(() => Promise.resolve([nativeTab])),
@@ -242,7 +284,73 @@ describe('service worker tabs shim', () => {
 
     await expect(chrome.tabs.query({ active: true })).resolves.toEqual([nativeTab]);
     await expect(chrome.tabs.get(9)).resolves.toEqual(nativeTab);
-    expect(chrome.tabs.onUpdated).toBe(nativeEvent);
+
+    // The event is replaced so it can also report Napture's own tabs, but an
+    // event Electron does raise must still reach the extension's listeners.
+    expect(chrome.tabs.onUpdated).not.toBe(nativeEvent);
+    const received = [];
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo) => received.push([tabId, changeInfo]));
+    nativeListeners.forEach((fn) => fn(9, { status: 'complete' }, nativeTab));
+    expect(received).toEqual([[9, { status: 'complete' }]]);
+  });
+
+  test('reports tab creation, navigation and removal as Chrome does', async () => {
+    const { chrome, setTabs, poll } = loadLiveWorkerTabs([]);
+    await flush();
+
+    const created = [];
+    const updated = [];
+    const activated = [];
+    const removed = [];
+    const committed = [];
+    const completed = [];
+    chrome.tabs.onCreated.addListener((tab) => created.push(tab));
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo) => updated.push([tabId, changeInfo]));
+    chrome.tabs.onActivated.addListener((info) => activated.push(info));
+    chrome.tabs.onRemoved.addListener((tabId, info) => removed.push([tabId, info]));
+    chrome.webNavigation.onCommitted.addListener((details) => committed.push(details));
+    chrome.webNavigation.onCompleted.addListener((details) => completed.push(details));
+
+    const tab = { id: 4, windowId: 0, index: 0, active: true, url: 'https://login.example/', title: '' };
+    setTabs([tab]);
+    await poll();
+
+    expect(created).toEqual([expect.objectContaining({ id: 4, url: 'https://login.example/' })]);
+    expect(activated).toEqual([{ tabId: 4, windowId: 0 }]);
+    // A page that just appeared is still loading, exactly like Chrome.
+    expect(updated).toEqual([[4, { status: 'loading', url: 'https://login.example/' }]]);
+    expect(committed).toEqual([]);
+
+    setTabs([{ ...tab, title: 'Sign in' }]);
+    await poll();
+
+    expect(updated[1]).toEqual([4, { status: 'complete', url: 'https://login.example/', title: 'Sign in' }]);
+    expect(committed).toEqual([expect.objectContaining({ tabId: 4, frameId: 0, url: 'https://login.example/' })]);
+    expect(completed).toHaveLength(1);
+
+    setTabs([{ ...tab, title: 'Sign in', url: 'https://login.example/next' }]);
+    await poll();
+
+    expect(updated[2]).toEqual([4, { status: 'loading', url: 'https://login.example/next' }]);
+    expect(updated.some(([, change]) => change.status === 'complete')).toBe(true);
+
+    setTabs([]);
+    await poll();
+
+    expect(removed).toEqual([[4, { windowId: 0, isWindowClosing: false }]]);
+  });
+
+  test('answers webNavigation frame queries from the live tab list', async () => {
+    const { chrome, setTabs, poll } = loadLiveWorkerTabs([]);
+    await flush();
+    setTabs([{ id: 5, windowId: 0, index: 0, active: true, url: 'https://mail.example/', title: 'Mail' }]);
+    await poll();
+
+    await expect(chrome.webNavigation.getAllFrames({ tabId: 5 }))
+      .resolves.toEqual([expect.objectContaining({ tabId: 5, frameId: 0, url: 'https://mail.example/' })]);
+    await expect(chrome.webNavigation.getFrame({ tabId: 5, frameId: 0 }))
+      .resolves.toEqual(expect.objectContaining({ frameId: 0, parentFrameId: -1 }));
+    await expect(chrome.webNavigation.getAllFrames({ tabId: 404 })).resolves.toEqual([]);
   });
 
   // Electron's worker only knows the popup page as a tab, and without the
@@ -266,6 +374,34 @@ describe('service worker tabs shim', () => {
     delete chrome.storage;
 
     await expect(chrome.tabs.query({ active: true })).resolves.toEqual([snapshot.tabs[0]]);
+  });
+
+  // A restart keeps the extension's storage but not the tabs the snapshot
+  // named. Answering from it made password managers offer autofill for the
+  // site that happened to be open before the restart.
+  test('ignores a snapshot left by a previous session', async () => {
+    const { chrome } = loadWorkerTabs(
+      { query: jest.fn(() => Promise.resolve([{ id: 9, active: true, windowId: 0 }])) },
+      {
+        snapshot: {
+          windowId: 7,
+          updatedAt: Date.now() - 10 * 60 * 1000,
+          tabs: [{ id: 1, windowId: 7, active: true, url: 'https://old-session.example/', title: 'Old' }]
+        }
+      }
+    );
+
+    await expect(chrome.tabs.query({ active: true, currentWindow: true }))
+      .resolves.toEqual([{ id: 9, active: true, windowId: 0 }]);
+  }, 10000);
+
+  test('exposes the native query so chrome.windows can read live tabs', async () => {
+    const nativeQuery = jest.fn(() => Promise.resolve([]));
+    const { chrome } = loadWorkerTabs({ query: nativeQuery });
+
+    expect(typeof chrome.tabs.__naptureNativeQuery).toBe('function');
+    await expect(chrome.tabs.__naptureNativeQuery({})).resolves.toEqual([]);
+    expect(nativeQuery).toHaveBeenCalledWith({});
   });
 });
 
@@ -366,9 +502,10 @@ describe('service worker windows shim', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../../napture/extension-api-shim.js'), 'utf8');
   const code = extractFunction(source, 'installNaptureWindowsShim');
 
-  function loadWorkerWindows(windows) {
-    const snapshot = {
+  function loadWorkerWindows(windows, options = {}) {
+    const snapshot = options.snapshot !== undefined ? options.snapshot : {
       windowId: 7,
+      updatedAt: Date.now(),
       tabs: [
         { id: 1, windowId: 7, index: 0, active: true, url: 'https://discord.com/channels/1', title: 'Discord' },
         { id: 2, windowId: 7, index: 1, active: false, url: 'https://example.com/', title: 'Example' },
@@ -380,11 +517,12 @@ describe('service worker windows shim', () => {
       storage: {
         local: {
           get: (key, callback) => {
-            callback({ [key]: snapshot });
+            callback(snapshot ? { [key]: snapshot } : {});
             return undefined;
           }
         }
       },
+      tabs: options.tabs,
       windows
     };
     const context = vm.createContext({
@@ -425,6 +563,62 @@ describe('service worker windows shim', () => {
     const result = await new Promise((resolve) => chrome.windows.getAll({ populate: false }, resolve));
     expect(result.map((win) => win.id)).toEqual([7, 8]);
   });
+
+  // Right after a restart no popup has published a snapshot yet, but Electron
+  // already reports every Napture tab with its window and active flag.
+  test('describes the browser from the live tab list when no popup has run', async () => {
+    const { chrome } = loadWorkerWindows(undefined, {
+      snapshot: null,
+      tabs: {
+        query: () => Promise.resolve([
+          { id: 4, windowId: 9, index: 0, active: true, url: 'https://bank.example/login', title: 'Bank' },
+          { id: 5, windowId: 9, index: 1, active: false, url: 'https://news.example/', title: 'News' },
+          { id: 6, windowId: 9, index: 2, active: false, url: 'chrome-extension://test-extension/popup.html' }
+        ])
+      }
+    });
+
+    const current = await chrome.windows.getCurrent({ populate: true });
+    expect(current).toMatchObject({ id: 9, focused: true, type: 'normal' });
+    expect(current.tabs.map((tab) => tab.id)).toEqual([4, 5]);
+    await expect(chrome.windows.getAll({ populate: false })).resolves.toEqual([
+      expect.objectContaining({ id: 9, focused: true })
+    ]);
+  });
+
+  test('prefers the live tab list over a snapshot from a previous session', async () => {
+    const { chrome } = loadWorkerWindows(undefined, {
+      snapshot: {
+        windowId: 7,
+        updatedAt: Date.now() - 10 * 60 * 1000,
+        tabs: [{ id: 1, windowId: 7, active: true, url: 'https://old-session.example/', title: 'Old' }]
+      },
+      tabs: {
+        query: () => Promise.resolve([
+          { id: 8, windowId: 3, active: true, url: 'https://bank.example/login', title: 'Bank' }
+        ])
+      }
+    });
+
+    const current = await chrome.windows.getCurrent({ populate: true });
+    expect(current.id).toBe(3);
+    expect(current.tabs.map((tab) => tab.id)).toEqual([8]);
+  });
+
+  test('does not resurrect windows named only by an old snapshot', async () => {
+    const { chrome } = loadWorkerWindows(undefined, {
+      snapshot: {
+        windowId: 7,
+        updatedAt: Date.now() - 10 * 60 * 1000,
+        tabs: [{ id: 1, windowId: 7, active: true, url: 'https://old-session.example/', title: 'Old' }]
+      },
+      tabs: { query: () => Promise.resolve([]) }
+    });
+
+    await expect(chrome.windows.getAll({ populate: true })).resolves.toEqual([
+      expect.objectContaining({ id: -1, tabs: [] })
+    ]);
+  }, 10000);
 });
 
 describe('extension API shim for omitted APIs', () => {

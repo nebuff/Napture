@@ -7,7 +7,7 @@ const https = require('https');
 const path = require('path');
 const fs = require('fs');
 const AdmZip = require('adm-zip');
-const { SHIM_MARKER, SHIM_SOURCE } = require('./extension-api-shim');
+const { SHIM_SOURCE } = require('./extension-api-shim');
 
 let i18n = null;
 try {
@@ -243,10 +243,63 @@ function getBackgroundScript(manifest) {
   return null;
 }
 
+// Find the closing brace of the shim's outer IIFE. Only the leading shim blocks
+// are scanned: the extension's own code that follows is never interpreted.
+function findShimBlockEnd(source, from) {
+  let depth = 0;
+  for (let i = from; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      for (i++; i < source.length && source[i] !== ch; i++) {
+        if (source[i] === '\\') i++;
+      }
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '/') {
+      const newline = source.indexOf('\n', i);
+      if (newline === -1) return -1;
+      i = newline;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      if (end === -1) return -1;
+      i = end + 1;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+// Every shim version leaves a block at the top of the worker. Replace the whole
+// leading run of blocks instead of prepending another one: a stale block that
+// ran first (and whose retry timers kept reinstalling itself) kept password
+// managers on the API fixes of an older Napture release, which read as autofill
+// breaking after an update.
+function stripBackgroundShim(source) {
+  let remaining = String(source || '');
+  while (remaining.startsWith('/* napture-extension-api-shim:v')) {
+    const bodyStart = remaining.indexOf('(function () {', remaining.indexOf('*/'));
+    if (bodyStart === -1) break;
+    const close = findShimBlockEnd(remaining, remaining.indexOf('{', bodyStart));
+    if (close === -1) break;
+    const tail = remaining.indexOf(')();', close);
+    if (tail === -1) break;
+    remaining = remaining.slice(tail + 4).replace(/^(?:\r?\n)+/, '');
+  }
+  return remaining;
+}
+
 // Electron leaves the APIs behind permissions it does not implement undefined
 // (see extension-api-shim.js), and an extension that reads one while its
 // service worker starts never registers. Patch the unpacked worker before
-// Chromium loads it; re-running is a no-op thanks to the marker.
+// Chromium loads it; re-running is a no-op because the file is rewritten with
+// exactly the current shim block.
 function shimBackgroundScript(dir, manifest) {
   const script = getBackgroundScript(manifest);
   if (!script) return false;
@@ -261,10 +314,11 @@ function shimBackgroundScript(dir, manifest) {
   } catch (e) {
     return false;
   }
-  if (source.includes(SHIM_MARKER)) return false;
 
   try {
-    fs.writeFileSync(scriptPath, SHIM_SOURCE + '\n' + source);
+    const patched = SHIM_SOURCE + '\n' + stripBackgroundShim(source);
+    if (patched === source) return false;
+    fs.writeFileSync(scriptPath, patched);
     return true;
   } catch (e) {
     return false;
@@ -393,5 +447,6 @@ module.exports = {
   getPopupUrl,
   normalizeStoreId,
   getExtensionsRoot,
-  shimBackgroundScript
+  shimBackgroundScript,
+  stripBackgroundShim
 };

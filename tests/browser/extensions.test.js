@@ -219,10 +219,42 @@ describe('Chrome Extension Host', () => {
       const workerPath = storeExtension({ service_worker: 'background.js' });
 
       await extensions.init();
+      const first = fs.readFileSync(workerPath, 'utf8');
       await extensions.init();
 
       const patched = fs.readFileSync(workerPath, 'utf8');
       expect(patched.split(SHIM_MARKER)).toHaveLength(2);
+      expect(patched).toBe(first);
+    });
+
+    // Extensions installed by an older Napture keep their shimmed worker on
+    // disk. Prepending the new shim left the old one running first (and its
+    // retry timers reinstalling it), so password managers stayed on APIs this
+    // release fixed - autofill appeared to break after an update.
+    it('replaces a shim left by an older release instead of stacking another', async () => {
+      const workerPath = storeExtension({ service_worker: 'background.js' });
+      const staleBlock = '/* napture-extension-api-shim:v5 */\n' +
+        '(function () {\n' +
+        'var label = "}";\n' +
+        '(function runTabs() { var ready = true; })();\n' +
+        '})();\n';
+      fs.writeFileSync(workerPath, staleBlock + WORKER_SOURCE);
+
+      await extensions.init();
+
+      const patched = fs.readFileSync(workerPath, 'utf8');
+      expect(patched).not.toContain('napture-extension-api-shim:v5');
+      expect(patched.split(SHIM_MARKER)).toHaveLength(2);
+      expect(patched.startsWith(SHIM_MARKER)).toBe(true);
+      expect(patched.endsWith(WORKER_SOURCE)).toBe(true);
+    });
+
+    it('strips every stacked shim block and keeps the extension code intact', () => {
+      const stale = '/* napture-extension-api-shim:v4 */\n(function () {\nvar a = 1;\n})();\n' +
+        '/* napture-extension-api-shim:v7 */\n(function () {\nvar b = "})";\n})();\n';
+
+      expect(extensions.stripBackgroundShim(stale + WORKER_SOURCE)).toBe(WORKER_SOURCE);
+      expect(extensions.stripBackgroundShim(WORKER_SOURCE)).toBe(WORKER_SOURCE);
     });
 
     it('shims Manifest V2 background scripts too', async () => {
