@@ -67,7 +67,8 @@ describe('Omnibar Popup WebContentsView Overlay (Downloads & History)', () => {
     });
 
     it('dismisses omnibar popup on page-clicked, tab switch, and Escape', () => {
-      expect(mainJsContent).toMatch(/ipcMain\.on\('page-clicked'[\s\S]*?hideOmnibarPopup\(win\)/);
+      expect(mainJsContent).toMatch(/ipcMain\.on\('page-clicked'[\s\S]*?dismissPagePopups\(win\)/);
+      expect(mainJsContent).toMatch(/function dismissPagePopups\(win\)[\s\S]*?hideOmnibarPopup\(win\)/);
       expect(mainJsContent).toMatch(/ipcMain\.on\('switch-tab'[\s\S]*?hideOmnibarPopup\(win\)/);
       expect(mainJsContent).toMatch(/key === 'Escape'[\s\S]*?hideOmnibarPopup\(focusedWindow\)/);
     });

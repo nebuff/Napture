@@ -50,7 +50,8 @@ describe('Extension popup in-window overlay', () => {
 
   it('dismisses on outside click, page click, tab switch, Escape, and window blur', () => {
     expect(rendererJsContent).toMatch(/hideExtensionPopup[\s\S]*?toolbar-extension-btn/);
-    expect(mainJsContent).toMatch(/ipcMain\.on\('page-clicked'[\s\S]*?hideExtensionPopup\(win\)/);
+    expect(mainJsContent).toMatch(/ipcMain\.on\('page-clicked'[\s\S]*?dismissPagePopups\(win\)/);
+    expect(mainJsContent).toMatch(/function dismissPagePopups\(win\)[\s\S]*?hideExtensionPopup\(win\)/);
     expect(mainJsContent).toMatch(/ipcMain\.on\('switch-tab'[\s\S]*?hideExtensionPopup\(win\)/);
     expect(mainJsContent).toMatch(/ipcMain\.on\('navigate'[\s\S]*?hideExtensionPopup\(win\)/);
     expect(mainJsContent).toMatch(/key === 'Escape'[\s\S]*?hideExtensionPopup\(focusedWindow\)/);
