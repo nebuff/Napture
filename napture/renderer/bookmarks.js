@@ -43,6 +43,60 @@ if (typeof window !== 'undefined') {
   });
 }
 const bookmarksContainer = typeof document !== 'undefined' ? document.getElementById('bookmarks-container') : null;
+
+// ----------------------------------------------------
+// Container associations
+// ----------------------------------------------------
+// A bookmark remembers the container its tab was saved in, so reopening it
+// never adopts the container of whichever tab happens to be active.
+function normalizeBookmarkContainerId(value) {
+  const shared = typeof normalizeContainerId === 'function'
+    ? normalizeContainerId
+    : (typeof window !== 'undefined' && typeof window.normalizeContainerId === 'function' ? window.normalizeContainerId : null);
+  if (shared) return shared(value);
+  const id = String(value == null ? '' : value).trim();
+  return id && id !== 'none' && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : 'none';
+}
+
+function resolveBookmarkContainerId(storedContainerId, url) {
+  if (storedContainerId != null && String(storedContainerId).trim() !== '') {
+    return normalizeBookmarkContainerId(storedContainerId);
+  }
+  const assigned = typeof getAssignedContainerId === 'function'
+    ? getAssignedContainerId
+    : (typeof window !== 'undefined' && typeof window.getAssignedContainerId === 'function' ? window.getAssignedContainerId : null);
+  return assigned ? normalizeBookmarkContainerId(assigned(url)) : 'none';
+}
+
+function findBookmarkContainer(containerId) {
+  const id = normalizeBookmarkContainerId(containerId);
+  if (id === 'none') return null;
+  const lookup = typeof getContainer === 'function'
+    ? getContainer
+    : (typeof window !== 'undefined' && typeof window.getContainer === 'function' ? window.getContainer : null);
+  if (lookup) return lookup(id);
+  const containers = (typeof window !== 'undefined' && window.currentSettings && Array.isArray(window.currentSettings.containers))
+    ? window.currentSettings.containers
+    : [];
+  return containers.find((container) => container && container.id === id) || null;
+}
+
+function getBookmarkLiveTab(item) {
+  if (!item || !item.tabId) return null;
+  const list = (typeof window !== 'undefined' && Array.isArray(window.tabs)) ? window.tabs : [];
+  return list.find((tab) => tab && tab.id === item.tabId) || null;
+}
+
+// The container a bookmark is drawn with: what it was saved in, what its open
+// tab currently uses, or the site assignment that will apply when it opens.
+function getBookmarkContainer(item) {
+  if (!item || item.type === 'folder') return null;
+  const liveTab = getBookmarkLiveTab(item);
+  const containerId = (item.containerId != null && String(item.containerId).trim() !== '')
+    ? normalizeBookmarkContainerId(item.containerId)
+    : (liveTab && liveTab.containerId != null ? normalizeBookmarkContainerId(liveTab.containerId) : resolveBookmarkContainerId(null, item.url));
+  return findBookmarkContainer(containerId);
+}
 const tabContextMenu = typeof document !== 'undefined' ? document.getElementById('tab-context-menu') : null;
 let activeContextMenuTarget = null;
 let isContextMenuOpen = false;
@@ -175,8 +229,12 @@ function preserveBookmarkState(oldList, newList) {
       } else if (item.type === 'link') {
         const old = (item.id ? oldLinksById.get(item.id) : null) ||
                     (item.url ? oldLinksByUrl.get(item.url.trim().toLowerCase().replace(/\/+$/, '')) : null);
-        if (old && old.tabId) {
-          item.tabId = old.tabId;
+        if (old) {
+          if (old.tabId) item.tabId = old.tabId;
+          // Synced trees may omit the container; keep the one already in memory.
+          if ((item.containerId == null || item.containerId === '') && old.containerId != null) {
+            item.containerId = old.containerId;
+          }
         }
       }
     }
@@ -443,6 +501,17 @@ function renderCustomBookmarks() {
       btn.dataset.id = item.id;
       btn.dataset.type = item.type;
       btn.style.paddingLeft = `${10 + level * 16}px`;
+
+      const bookmarkContainer = item.type === 'folder' ? null : getBookmarkContainer(item);
+      const bookmarkContainerId = item.type === 'folder' ? null : resolveBookmarkContainerId(item.containerId, item.url);
+      if (bookmarkContainer) {
+        btn.classList.add('has-container');
+        btn.style.setProperty('--container-color', bookmarkContainer.color);
+        const containerDash = document.createElement('div');
+        containerDash.className = 'tab-container-stripe bookmark-container-stripe';
+        containerDash.setAttribute('aria-hidden', 'true');
+        btn.appendChild(containerDash);
+      }
       
       btn.draggable = true;
       btn.addEventListener('dragstart', (e) => {
@@ -468,7 +537,8 @@ function renderCustomBookmarks() {
           tabId: item.tabId || null,
           title: item.title,
           url: item.url || '',
-          favicon: item.favicon || null
+          favicon: item.favicon || null,
+          containerId: bookmarkContainerId
         };
         if (typeof activeDragState !== 'undefined') {
           activeDragState.tab = bookmarkDragData;
@@ -859,7 +929,7 @@ function renderCustomBookmarks() {
               item.tabId = newId;
               saveBookmarks();
               if (typeof createTab === 'function') {
-                createTab(liveItem.url, true, newId);
+                createTab(liveItem.url, true, newId, false, false, resolveBookmarkContainerId(liveItem.containerId, liveItem.url));
               }
               if (typeof window.updateActiveBookmark === 'function') {
                 window.updateActiveBookmark();
@@ -872,7 +942,7 @@ function renderCustomBookmarks() {
             liveItem.tabId = newId;
             item.tabId = newId;
             saveBookmarks();
-            createTab(liveItem.url, true, newId);
+            createTab(liveItem.url, true, newId, false, false, resolveBookmarkContainerId(liveItem.containerId, liveItem.url));
             if (typeof updateActiveBookmark === 'function') {
               updateActiveBookmark();
             } else if (typeof window !== 'undefined' && typeof window.updateActiveBookmark === 'function') {
@@ -891,7 +961,7 @@ function renderCustomBookmarks() {
           if (e.button === 1) {
             e.preventDefault();
             if (item.url && typeof createTab === 'function') {
-              createTab(item.url, false);
+              createTab(item.url, false, null, false, false, resolveBookmarkContainerId(item.containerId, item.url));
             }
           }
         });
@@ -1242,7 +1312,7 @@ function showMoveToSubmenu() {
       const tabId = (target.type === 'regular') ? target.id : (target.type === 'bookmark-link' ? target.data.tabId : null);
       
       if (typeof addPinnedSite === 'function') {
-        addPinnedSite(title, url, favicon, tabId);
+        addPinnedSite(title, url, favicon, tabId, resolveBookmarkContainerId(target.data.containerId, url));
       }
       
       if (target.type === 'bookmark-link') {
@@ -1293,7 +1363,7 @@ function showMoveToSubmenu() {
         }
         if (!hasOpenTab) {
           if (typeof createTab === 'function') {
-            createTab(target.data.url || 'napture://welcome', true);
+            createTab(target.data.url || 'napture://welcome', true, null, false, false, resolveBookmarkContainerId(target.data.containerId, target.data.url || 'napture://welcome'));
           }
         }
         if (typeof window.removeBookmarkById === 'function') {
@@ -1354,7 +1424,8 @@ function executeMoveTo(targetFolderId, explicitTarget = null) {
         title: target.data.title,
         url: target.data.url,
         favicon: target.data.favicon,
-        tabId: tabId
+        tabId: tabId,
+        containerId: resolveBookmarkContainerId(target.data.containerId, target.data.url)
       };
       
       if (target.type === 'pinned') {
@@ -1646,7 +1717,7 @@ function handleContextAction(action, payload) {
       const url = target.data.url || 'napture://welcome';
       const favicon = target.data.favicon || null;
       const tabId = (target.type === 'regular') ? target.id : (target.type === 'bookmark-link' ? target.data.tabId : null);
-      if (typeof addPinnedSite === 'function') addPinnedSite(title, url, favicon, tabId);
+      if (typeof addPinnedSite === 'function') addPinnedSite(title, url, favicon, tabId, resolveBookmarkContainerId(target.data.containerId, url));
       if (target.type === 'bookmark-link' && typeof window.removeBookmarkById === 'function') {
         window.removeBookmarkById(target.id, false);
       }
@@ -1667,7 +1738,8 @@ function handleContextAction(action, payload) {
         hasOpenTab = window.tabs.some(t => t.id === target.data.tabId);
       }
       if (!hasOpenTab && typeof createTab === 'function') {
-        createTab((target.data && target.data.url) || 'napture://welcome', true);
+        const bookmarkUrl = (target.data && target.data.url) || 'napture://welcome';
+        createTab(bookmarkUrl, true, null, false, false, resolveBookmarkContainerId(target.data && target.data.containerId, bookmarkUrl));
       }
       if (typeof window.removeBookmarkById === 'function') {
         window.removeBookmarkById(target.id, false);
@@ -1758,7 +1830,8 @@ if (targetBookmarksContainer) {
         title: droppedTab.title,
         url: droppedTab.url,
         favicon: droppedTab.favicon,
-        tabId: droppedTab.tabId
+        tabId: droppedTab.tabId,
+        containerId: resolveBookmarkContainerId(droppedTab.containerId, droppedTab.url)
       };
       
       const dropTarget = e.target.closest('.bookmark-item');

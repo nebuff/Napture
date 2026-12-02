@@ -269,6 +269,16 @@ function getContainerForTab(tab) {
   return getContainer(tab.containerId);
 }
 
+// Bookmarks and pinned tabs remember the container they were saved in. Entries
+// from before that association existed fall back to a site assignment and then
+// to the default container — never to whichever tab happens to be active.
+function resolveStoredContainerId(storedContainerId, url) {
+  if (storedContainerId != null && String(storedContainerId).trim() !== '') {
+    return normalizeContainerId(storedContainerId);
+  }
+  return getAssignedContainerId(url);
+}
+
 function applyContainerState(state) {
   if (!state) return;
   containerList = Array.isArray(state.containers) ? state.containers : [];
@@ -278,6 +288,10 @@ function applyContainerState(state) {
   window.currentSettings = currentSettings;
   renderTabs();
   updateContainerBadge();
+  // Container metadata can arrive after the first pinned/bookmark render, so
+  // repaint their container indicators now that the colours are known.
+  if (typeof renderPinnedSites === 'function') renderPinnedSites();
+  if (typeof renderCustomBookmarks === 'function') renderCustomBookmarks();
   if (containerPicker && !containerPicker.classList.contains('hidden')) {
     renderContainerPicker();
   }
@@ -917,7 +931,14 @@ function loadPinnedSites(options = {}) {
           const cleanOld = (oldP.url || '').trim().toLowerCase().replace(/\/+$/, '');
           return cleanOld === cleanNew;
         });
-        return { ...newP, tabId: existing ? existing.tabId : null };
+        return {
+          ...newP,
+          containerId: resolveStoredContainerId(
+            newP.containerId != null ? newP.containerId : (existing && existing.containerId),
+            newP.url
+          ),
+          tabId: existing ? existing.tabId : null
+        };
       });
       
       oldPinned.forEach(oldP => {
@@ -940,7 +961,7 @@ function loadPinnedSites(options = {}) {
       });
       // Save deduplicated version back to localStorage without triggering a network sync loop
       if (!options.skipLocalStorageWrite) {
-        const toSave = pinnedSites.map(({ title, url, favicon }) => ({ title, url, favicon }));
+        const toSave = pinnedSites.map(({ title, url, favicon, containerId }) => ({ title, url, favicon, containerId }));
         const newSavedStr = JSON.stringify(toSave);
         if (newSavedStr !== saved) {
           localStorage.setItem('pinned-sites', newSavedStr);
@@ -967,7 +988,7 @@ function savePinnedSites() {
   }
   pinnedSites = unique;
 
-  const toSave = pinnedSites.map(({ title, url, favicon }) => ({ title, url, favicon }));
+  const toSave = pinnedSites.map(({ title, url, favicon, containerId }) => ({ title, url, favicon, containerId }));
   const newSavedStr = JSON.stringify(toSave);
   if (newSavedStr !== localStorage.getItem('pinned-sites')) {
     localStorage.setItem('pinned-sites', newSavedStr);
@@ -982,10 +1003,16 @@ function savePinnedSites() {
 
 // existingTabId: the id of an already-open tab to adopt as the pinned tab.
 // If not provided, a silent background tab is created for this site.
-function addPinnedSite(title, url, favicon, existingTabId) {
+// containerId: the container the pin belongs to, so it reopens there later.
+function addPinnedSite(title, url, favicon, existingTabId, containerId = null) {
   if (existingTabId && pinnedSites.some(p => p.tabId === existingTabId)) return;
-  const tabId = existingTabId || createTab(url, false);
-  pinnedSites.push({ title, url, favicon, tabId });
+  const sourceTab = existingTabId ? tabs.find(tab => tab.id === existingTabId) : null;
+  const pinContainerId = resolveStoredContainerId(
+    containerId != null ? containerId : (sourceTab && sourceTab.containerId),
+    url
+  );
+  const tabId = existingTabId || createTab(url, false, null, false, false, pinContainerId);
+  pinnedSites.push({ title, url, favicon, tabId, containerId: pinContainerId });
   savePinnedSites();
   renderPinnedSites();
   renderTabs();
@@ -1023,7 +1050,7 @@ function movePinnedSiteToTabs(pinnedSite, targetInfo = null) {
     return openTab.id;
   }
 
-  const newTabId = createTab(pinnedSite.url, false, null, true, true);
+  const newTabId = createTab(pinnedSite.url, false, null, true, true, resolveStoredContainerId(pinnedSite.containerId, pinnedSite.url));
   const newTab = tabs.find(tab => tab.id === newTabId);
   if (newTab) {
     newTab.title = pinnedSite.title || newTab.title;
@@ -1098,6 +1125,11 @@ function returnPinnedSiteToPinnedPage(pinnedSite) {
 function openPinnedSite(pinnedSite) {
   if (!pinnedSite || !pinnedSite.url) return;
 
+  // The pin keeps its own container: a nearby tab in another container is not
+  // a substitute for it, and the reopened tab never inherits the active one.
+  const pinContainerId = resolveStoredContainerId(pinnedSite.containerId, pinnedSite.url);
+  pinnedSite.containerId = pinContainerId;
+
   if (pinnedSite.tabId && tabs.some(t => t.id === pinnedSite.tabId)) {
     switchTab(pinnedSite.tabId);
     return;
@@ -1109,6 +1141,7 @@ function openPinnedSite(pinnedSite) {
   const existingTab = tabs.find(tab => {
     if (!tab || !tab.url || isWelcomeUrl(tab.url)) return false;
     if (pinnedTabIds.has(tab.id) || bookmarkTabIds.has(tab.id)) return false;
+    if (normalizeContainerId(tab.containerId) !== pinContainerId) return false;
     return normalizePinnedUrl(tab.url) === cleanTarget;
   });
 
@@ -1120,7 +1153,7 @@ function openPinnedSite(pinnedSite) {
     // forceNew bypasses the bookmark/switch-to-existing lookups: those can
     // hand back a tab id owned by another window, which made the shortcut
     // look like it had failed to open.
-    pinnedSite.tabId = createTab(pinnedSite.url, true, null, true);
+    pinnedSite.tabId = createTab(pinnedSite.url, true, null, true, false, pinContainerId);
     savePinnedSites();
   }
 
@@ -1177,6 +1210,7 @@ function renderPinnedSites() {
         url: p.url,
         favicon: p.favicon,
         tabId: p.tabId,
+        containerId: resolveStoredContainerId(p.containerId, p.url),
         index: index
       };
       draggedPinnedSite = pinnedData;
@@ -1211,7 +1245,7 @@ function renderPinnedSites() {
       if (e.button === 1) {
         e.preventDefault();
         if (p.url && typeof createTab === 'function') {
-          createTab(p.url, false);
+          createTab(p.url, false, null, false, false, resolveStoredContainerId(p.containerId, p.url));
         }
       }
     });
@@ -1243,6 +1277,17 @@ function renderPinnedSites() {
     }
 
     btn.appendChild(iconSpan);
+
+    // Small dot in the left corner identifies a pinned tab's container.
+    const pinContainer = getContainer(p.containerId);
+    if (pinContainer) {
+      btn.classList.add('has-container');
+      btn.style.setProperty('--container-color', pinContainer.color);
+      const containerDot = document.createElement('span');
+      containerDot.className = 'shortcut-container-dot';
+      containerDot.setAttribute('aria-hidden', 'true');
+      btn.appendChild(containerDot);
+    }
 
     // Mirrors the bookmarked tab's minus: it only appears while the tab sits
     // somewhere other than its pinned page.
@@ -1318,7 +1363,7 @@ function handlePinnedDrop(e) {
 
   if (currentTab && currentTab.url) {
     const isBookmarkDrag = currentTab.source === 'bookmark';
-    addPinnedSite(currentTab.title, currentTab.url, currentTab.favicon, currentTab.tabId);
+    addPinnedSite(currentTab.title, currentTab.url, currentTab.favicon, currentTab.tabId, currentTab.containerId);
     // Matches the "Move to → Pinned" menu action: the bookmark entry is
     // consumed by the move, while its open tab (if any) becomes the pin's tab.
     if (isBookmarkDrag && currentTab.type !== 'folder' && currentTab.id && typeof window.removeBookmarkById === 'function') {
@@ -1914,7 +1959,10 @@ function createTab(url = 'napture://welcome', switchTo = true, customTabId = nul
       const foundBm = lookupBm ? lookupBm(bList, url) : null;
       if (foundBm && foundBm.item) {
         const bm = foundBm.item;
-        if (bm.tabId && tabs.some(t => t.id === bm.tabId)) {
+        // The bookmark's stored container wins over the active tab's.
+        const bmContainerId = resolveStoredContainerId(bm.containerId, bm.url || url);
+        bm.containerId = bmContainerId;
+        if (bm.tabId && tabs.some(t => t.id === bm.tabId && normalizeContainerId(t.containerId) === bmContainerId)) {
           switchTab(bm.tabId);
           if (typeof window.updateActiveBookmark === 'function') {
             window.updateActiveBookmark();
@@ -1926,7 +1974,7 @@ function createTab(url = 'napture://welcome', switchTo = true, customTabId = nul
           bm.tabId = newId;
           const saveBm = typeof saveBookmarks === 'function' ? saveBookmarks : (typeof window !== 'undefined' && window.saveBookmarks ? window.saveBookmarks : null);
           if (saveBm) saveBm();
-          const createdTabId = createTab(bm.url || url, true, newId);
+          const createdTabId = createTab(bm.url || url, true, newId, false, false, bmContainerId);
           if (typeof window.updateActiveBookmark === 'function') {
             window.updateActiveBookmark();
           }
@@ -6339,7 +6387,12 @@ if (window.naptureAPI && window.naptureAPI.onBrowserDataImported) {
           const clean = (p.url || '').trim().toLowerCase().replace(/\/+$/, '');
           if (!seen.has(clean)) {
             seen.add(clean);
-            unique.push({ title: p.title || t('pinned_site'), url: p.url, favicon: p.favicon || '' });
+            unique.push({
+              title: p.title || t('pinned_site'),
+              url: p.url,
+              favicon: p.favicon || '',
+              containerId: resolveStoredContainerId(p.containerId, p.url)
+            });
           }
         }
 

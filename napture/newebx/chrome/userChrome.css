@@ -4039,6 +4039,27 @@ body.sidebar-collapsed .sidebar-bottom-container::before {
   width: 4px;
 }
 
+/* A bookmarked tab shows the same left dash as a regular tab, shortened so it
+   reads as an indicator on the bookmark row. */
+.bookmark-container-stripe {
+  top: 50%;
+  bottom: auto;
+  height: 16px;
+  transform: translateY(-50%);
+}
+
+/* Small dot in the left corner marks a pinned tab's container. */
+.shortcut-container-dot {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--nb-radius-full);
+  background: var(--container-color, var(--nb-accent));
+  pointer-events: none;
+}
+
 .container-badge {
   max-width: 140px;
 }
