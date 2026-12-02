@@ -17,6 +17,15 @@ const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.j
 
 // The page-side helpers are defined once in main.js and interpolated into each
 // injected script; inline them so the extracted scripts can be evaluated.
+// Evaluate the literal (do not slice raw source): template-literal escapes
+// collapse at runtime, and a source `\/` becomes a bare `/` that makes the
+// injected script a syntax error in the page (issue #88).
+function evalTemplateLiteral(raw, bindings = {}) {
+  const names = Object.keys(bindings);
+  const body = `return \`` + raw + '`;';
+  return new Function(...names, body)(...names.map((n) => bindings[n]));
+}
+
 function extractPageMediaHelpers(source) {
   const marker = 'const PAGE_MEDIA_HELPERS = `';
   const start = source.indexOf(marker);
@@ -24,35 +33,38 @@ function extractPageMediaHelpers(source) {
   const bodyStart = start + marker.length;
   const bodyEnd = source.indexOf('`;', bodyStart);
   expect(bodyEnd).toBeGreaterThan(bodyStart);
-  return source.slice(bodyStart, bodyEnd);
+  return evalTemplateLiteral(source.slice(bodyStart, bodyEnd));
 }
 
 const pageMediaHelpers = extractPageMediaHelpers(mainSource);
 
-function extractInjectedScript(source, fnMarker, marker) {
+// The page-side media script is the function's first template literal, whether
+// it is injected with wc.executeJavaScript(...) or routed through
+// executeMediaScript(...) so it can also reach child frames.
+function extractInjectedScript(source, fnMarker) {
   const fnStart = source.indexOf(fnMarker);
   expect(fnStart).toBeGreaterThan(-1);
-  const execStart = source.indexOf(marker, fnStart);
+  const execStart = source.indexOf('`', fnStart);
   expect(execStart).toBeGreaterThan(-1);
-  const codeStart = execStart + marker.length;
+  const codeStart = execStart + 1;
   const codeEnd = source.indexOf('`);', codeStart);
   expect(codeEnd).toBeGreaterThan(codeStart);
-  return source.slice(codeStart, codeEnd).replace('${PAGE_MEDIA_HELPERS}', pageMediaHelpers);
+  return evalTemplateLiteral(source.slice(codeStart, codeEnd), { PAGE_MEDIA_HELPERS: pageMediaHelpers });
 }
 
-const detectionScript = extractInjectedScript(mainSource, 'async function updateCachedMediaInfo', 'wc.executeJavaScript(`');
-const streamScript = extractInjectedScript(mainSource, 'function startMediaVideoStream', 'wc.executeJavaScript(`');
+const detectionScript = extractInjectedScript(mainSource, 'async function updateCachedMediaInfo');
+const streamScript = extractInjectedScript(mainSource, 'function startMediaVideoStream');
 
 function extractPlayPauseScript(source) {
   const handlerStart = source.indexOf("if (action === 'play-pause')");
   expect(handlerStart).toBeGreaterThan(-1);
-  const marker = 'wc.executeJavaScript(`';
+  const marker = 'executeMediaScript(wc, tabId, `';
   const execStart = source.indexOf(marker, handlerStart);
   expect(execStart).toBeGreaterThan(-1);
   const codeStart = execStart + marker.length;
   const codeEnd = source.indexOf('`).then(', codeStart);
   expect(codeEnd).toBeGreaterThan(codeStart);
-  return source.slice(codeStart, codeEnd).replace('${PAGE_MEDIA_HELPERS}', pageMediaHelpers);
+  return evalTemplateLiteral(source.slice(codeStart, codeEnd), { PAGE_MEDIA_HELPERS: pageMediaHelpers });
 }
 
 const playPauseScript = extractPlayPauseScript(mainSource);
