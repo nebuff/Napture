@@ -3040,6 +3040,7 @@ function setupTabView(view, tabId, win) {
   webContents.on('destroyed', () => {
     clearLoadingWatchdog();
     mediaSessionTabIds.delete(tabId);
+    mediaFrameByTabId.delete(tabId);
   });
 
   // Media earns the widget only once the user has actually heard it. Silent
@@ -3059,7 +3060,30 @@ function setupTabView(view, tabId, win) {
   webContents.on('media-started-playing', async () => {
     if (webContents.isDestroyed()) return;
     const audible = isAudibleNow();
-    if (!audible && !mediaSessionTabIds.has(tabId)) return;
+    if (!audible && !mediaSessionTabIds.has(tabId)) {
+      // Autoplay policy and the sites' own volume controls start live and
+      // embedded streams muted, and a muted tab never becomes audible on its
+      // own, so no audio-state-changed follows to detect it later. Probe on a
+      // short schedule instead: the moment playback starts, a live player has
+      // no duration yet and currentTime is still 0, so an immediate probe finds
+      // nothing and a silent video stream (no audio track at all) would never
+      // be probed again (issue #88). A streaming source still earns the widget
+      // (and its unmute control), while a muted progressive ad or GIF stays
+      // page decoration (issues #14 and #88).
+      let streamInfo = null;
+      for (const delay of [0, 700, 1800, 4000]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if (webContents.isDestroyed() || mediaSessionTabIds.has(tabId)) return;
+        const probe = await updateCachedMediaInfo(webContents, tabId, true, getTargetWin(), { probeOnly: true });
+        if (probe && probe.tabId === tabId && probe.streaming) { streamInfo = probe; break; }
+      }
+      if (!streamInfo) return;
+      mediaSessionTabIds.add(tabId);
+      setViewBackgroundThrottled(view, false);
+      const info = await updateCachedMediaInfo(webContents, tabId, true, getTargetWin());
+      broadcastMediaState({ tabId, state: 'playing', mediaInfo: info || streamInfo });
+      return;
+    }
     if (audible) mediaSessionTabIds.add(tabId);
     await updateCachedMediaInfo(webContents, tabId, true, getTargetWin());
     setViewBackgroundThrottled(view, false);
@@ -3272,6 +3296,7 @@ function setupTabView(view, tabId, win) {
       // A new document ends the old page's media session, so its silent media
       // can never inherit playback controls from the previous page.
       mediaSessionTabIds.delete(tabId);
+      mediaFrameByTabId.delete(tabId);
       if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
         cachedMediaInfo = null;
       }
@@ -3748,12 +3773,12 @@ const PAGE_MEDIA_HELPERS = `
     }
     return false;
   }
-  // GIFs are animated pictures, never playable media. Some pages serve a GIF
-  // straight from a .gif resource, and the GIF hosts/chat apps transcode them
-  // to MP4 while keeping the GIF in the URL (X/Twitter /tweet_video/, Tenor
-  // tenor.mp4, Giphy giphy.mp4), so neither can be a real video.
-  function isGifSource(el) {
+  // Every source a media element can play from: the resolved URL, its src
+  // attribute, and any <source> children. Streaming players usually declare the
+  // manifest through a child <source> together with its MIME type.
+  function getMediaSources(el) {
     const urls = [];
+    const types = [];
     try {
       if (el.currentSrc) urls.push(String(el.currentSrc));
       if (el.getAttribute) {
@@ -3765,16 +3790,51 @@ const PAGE_MEDIA_HELPERS = `
         if (!child.getAttribute) continue;
         const childSrc = child.getAttribute('src');
         if (childSrc) urls.push(String(childSrc));
-        // A source declared with the GIF MIME type is still a GIF.
-        if (/image\/gif/i.test(child.getAttribute('type') || '')) return true;
+        const childType = child.getAttribute('type');
+        if (childType) types.push(String(childType));
       }
     } catch (e) {}
-    for (const url of urls) {
-      if (/^data:image\/gif/i.test(url)) return true;
-      if (/\.gif(?:\.(?:mp4|webm|mov))?(?:$|[?#])/i.test(url)) return true;
-      if (/\/tweet_video\//i.test(url)) return true;
-      if (/\/(?:giphy|tenor)\.mp4(?:$|[?#])/i.test(url)) return true;
-    }
+    return { urls, types };
+  }
+  // GIFs are animated pictures, never playable media. Some pages serve a GIF
+  // straight from a .gif resource, and the GIF hosts/chat apps transcode them
+  // to MP4 while keeping the GIF in the URL (X/Twitter /tweet_video/, Tenor
+  // tenor.mp4, Giphy giphy.mp4), so neither can be a real video.
+  function isGifSource(el) {
+    try {
+      const { urls, types } = getMediaSources(el);
+      for (const type of types) {
+        // A source declared with the GIF MIME type is still a GIF.
+        if (/image\\/gif/i.test(type)) return true;
+      }
+      for (const url of urls) {
+        if (/^data:image\\/gif/i.test(url)) return true;
+        if (/\\.gif(?:\\.(?:mp4|webm|mov))?(?:$|[?#])/i.test(url)) return true;
+        if (/\\/tweet_video\\//i.test(url)) return true;
+        if (/\\/(?:giphy|tenor)\\.mp4(?:$|[?#])/i.test(url)) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  // Live and segmented streams (HLS .m3u8, DASH .mpd, Smooth Streaming) and
+  // MediaSource/MediaStream playback are real players even while their audio is
+  // still buffering, delivered as a separate rendition, or not decoded into
+  // this element at all. A live stream also starts at currentTime 0. Reading
+  // only the decoded-audio probe classified every one of them as a silent
+  // GIF-style clip, so no streaming source reached the widget (issue #88).
+  function isStreamingSource(el) {
+    try {
+      if (el.srcObject) return true;
+      if (el.duration === Infinity) return true;
+      const { urls, types } = getMediaSources(el);
+      for (const type of types) {
+        if (/mpegurl|dash\\+xml|vnd\\.ms-sstr|video\\/mp2t/i.test(type)) return true;
+      }
+      for (const url of urls) {
+        if (/^blob:/i.test(url)) return true;
+        if (/\\.(?:m3u8|mpd|ism|ismc)(?:$|[?#])/i.test(url)) return true;
+      }
+    } catch (e) {}
     return false;
   }
   // An animated picture, not a video: no controls to play it with and no audio
@@ -3784,9 +3844,55 @@ const PAGE_MEDIA_HELPERS = `
     // A GIF stays an animated picture even when the page gives it player
     // controls or a silent audio track to get past the audio probe.
     if (tag !== 'AUDIO' && (isGifSource(el) || isMarkedAsImage(el))) return true;
+    // A streaming player is media whatever its decoded-audio probe says.
+    if (isStreamingSource(el)) return false;
     if (el.controls) return false;
     if (!hasAudioTrack(el)) return tag !== 'AUDIO' || !!el.loop;
     return false;
+  }
+  // Streaming players are often encapsulated: custom elements keep the media in
+  // an open shadow root, and pages embed players in child frames. A plain
+  // document.querySelectorAll() sees neither, so the widget never detected
+  // those sources (issue #88). Only walk the tree when the top document has no
+  // usable media, so the common case stays a single fast query.
+  function collectNestedMedia(root) {
+    const found = [];
+    const seen = new Set([root]);
+    const walk = (scope) => {
+      let all = [];
+      try { all = Array.from(scope.querySelectorAll('*')); } catch (e) { return; }
+      for (const el of all) {
+        let shadow = null;
+        try { shadow = el.shadowRoot; } catch (e) {}
+        if (shadow && !seen.has(shadow)) {
+          seen.add(shadow);
+          try { found.push(...Array.from(shadow.querySelectorAll('video, audio'))); } catch (e) {}
+          walk(shadow);
+        }
+        const tag = el.tagName ? el.tagName.toUpperCase() : '';
+        if (tag === 'IFRAME' || tag === 'FRAME' || tag === 'OBJECT') {
+          let doc = null;
+          try { doc = el.contentDocument; } catch (e) {}
+          if (doc && !seen.has(doc)) {
+            seen.add(doc);
+            try { found.push(...Array.from(doc.querySelectorAll('video, audio'))); } catch (e) {}
+            walk(doc);
+          }
+        }
+      }
+    };
+    walk(root);
+    return found;
+  }
+  function findMediaElements() {
+    let elements = [];
+    try { elements = Array.from(document.querySelectorAll('video, audio')); } catch (e) {}
+    for (const el of elements) {
+      if (!isDecorative(el)) return elements;
+    }
+    // The top document holds only decoration (or nothing): look inside players.
+    for (const el of collectNestedMedia(document)) elements.push(el);
+    return elements;
   }
   // YouTube's thumbnail hover previews are real <video> elements that reuse the
   // main player's classes ('video-stream html5-main-video') inside their own
@@ -3814,7 +3920,12 @@ const PAGE_MEDIA_HELPERS = `
   // The page's real player, ignoring thumbnail hover previews that borrow its
   // classes so detection, mirroring and controls all target the same element.
   function findMainPlayer() {
-    const players = Array.from(document.querySelectorAll('.html5-main-video, video.video-stream'));
+    const players = findMediaElements().filter(el => {
+      const classes = el.classList;
+      if (!classes) return false;
+      if (classes.contains('html5-main-video')) return true;
+      return classes.contains('video-stream') && el.tagName && el.tagName.toUpperCase() === 'VIDEO';
+    });
     for (const player of players) {
       if (!isThumbnailPreview(player)) return player;
     }
@@ -3829,6 +3940,9 @@ const PAGE_MEDIA_HELPERS = `
     const classes = el.classList;
     if (classes && (classes.contains('html5-main-video') || classes.contains('video-stream'))) return false;
     if (isAnimatedPicture(el)) return true;
+    // A stream the user started stays the widget's media even after the site
+    // mutes it from its own player: unmuting must still be possible.
+    if (isStreamingSource(el)) return false;
     if (!isSilenced(el)) return false;
     // Muted with no audio track: a GIF-style loop or silent background ad.
     if (!hasAudioTrack(el)) return true;
@@ -3901,6 +4015,69 @@ function getTabIdByView(targetView) {
   }
   return null;
 }
+// Embedded streaming players (Vimeo, Twitch, SoundCloud, Spotify, ...) run in
+// child frames whose documents the top document cannot read when they are
+// cross-origin. Probe each subframe from the main process and remember the one
+// that owns the tab's media so detection, mirroring and controls all reach it
+// (issue #88).
+const mediaFrameByTabId = new Map();
+
+function getMediaSubFrames(wc) {
+  try {
+    const main = wc.mainFrame;
+    if (!main) return [];
+    const frames = Array.isArray(main.framesInSubtree)
+      ? main.framesInSubtree
+      : (Array.isArray(main.frames) ? main.frames : []);
+    return frames.filter((frame) => frame && frame !== main);
+  } catch (e) {
+    return [];
+  }
+}
+
+function isMediaFrameAlive(frame) {
+  try {
+    return !!frame && (typeof frame.isDestroyed !== 'function' || !frame.isDestroyed());
+  } catch (e) {
+    return false;
+  }
+}
+
+// Run a page-side media script in the frame that owns this tab's media, falling
+// back to the top document and then every subframe. Null/undefined means "this
+// frame has nothing to do with the script" (no media, nothing to restore), so
+// the first real answer wins. A false answer is real: pausing a player reports
+// false and must not be retried in every other frame.
+async function executeMediaScript(wc, tabId, script) {
+  const handled = (result) => result !== null && result !== undefined;
+  const cachedFrame = mediaFrameByTabId.get(tabId);
+  if (cachedFrame && isMediaFrameAlive(cachedFrame)) {
+    try {
+      const result = await cachedFrame.executeJavaScript(script);
+      if (handled(result)) return result;
+    } catch (e) {
+      mediaFrameByTabId.delete(tabId);
+    }
+  }
+  try {
+    const result = await wc.executeJavaScript(script);
+    if (handled(result)) {
+      mediaFrameByTabId.delete(tabId);
+      return result;
+    }
+  } catch (e) {}
+  for (const frame of getMediaSubFrames(wc)) {
+    if (!isMediaFrameAlive(frame)) continue;
+    try {
+      const result = await frame.executeJavaScript(script);
+      if (handled(result)) {
+        mediaFrameByTabId.set(tabId, frame);
+        return result;
+      }
+    } catch (e) {}
+  }
+  return null;
+}
 // Global suppression: video popup shows only when NO window is actually
 // displaying the playing tab. A remote placeholder (activeTabId pointing at a
 // tab owned by another window) does not count — only the owner window
@@ -3928,13 +4105,13 @@ ipcMain.on('control-media', async (event, { action, value }) => {
   const tabId = mediaTarget.tabId;
 
   if (action === 'play-pause') {
-    wc.executeJavaScript(`
+    executeMediaScript(wc, tabId, `
       (function() {
 ${PAGE_MEDIA_HELPERS}
         function findMedia() {
-          const elements = Array.from(document.querySelectorAll('video, audio')).filter(el => !isDecorative(el));
+          const elements = findMediaElements().filter(el => !isDecorative(el));
           if (elements.length === 0) return null;
-          return elements.find(el => !el.paused && el.currentTime > 0) ||
+          return elements.find(el => !el.paused && (el.currentTime > 0 || isStreamingSource(el))) ||
                  findMainPlayer() ||
                  elements.find(el => el.duration > 0) ||
                  elements[0];
@@ -3973,13 +4150,13 @@ ${PAGE_MEDIA_HELPERS}
   } else if (action === 'volume' || action === 'set-volume') {
     const isAbsolute = (action === 'set-volume');
     const change = typeof value === 'number' ? value : 0.05;
-    wc.executeJavaScript(`
+    executeMediaScript(wc, tabId, `
       (function() {
 ${PAGE_MEDIA_HELPERS}
         function findMedia() {
-          const elements = Array.from(document.querySelectorAll('video, audio')).filter(el => !isDecorative(el));
+          const elements = findMediaElements().filter(el => !isDecorative(el));
           if (elements.length === 0) return null;
-          return elements.find(el => !el.paused && el.currentTime > 0) ||
+          return elements.find(el => !el.paused && (el.currentTime > 0 || isStreamingSource(el))) ||
                  findMainPlayer() ||
                  elements.find(el => el.duration > 0) ||
                  elements[0];
@@ -4113,31 +4290,30 @@ ipcMain.handle('get-os-window-focused', (event) => {
   }
 });
 
-async function updateCachedMediaInfo(wc, tabId, isPlaying, winHint) {
-  if (!wc || wc.isDestroyed()) return;
+// `options.probeOnly` inspects the page without publishing the result to the
+// shared widget state. The start-of-playback probe uses it so a muted
+// progressive ad or GIF leaves no cached info behind that the widget could
+// later pick up as decoration (issues #14 and #88).
+async function updateCachedMediaInfo(wc, tabId, isPlaying, winHint, options) {
+  const commit = !(options && options.probeOnly);
+  if (!wc || wc.isDestroyed()) return null;
   try {
-    const info = await wc.executeJavaScript(`
+    const info = await executeMediaScript(wc, tabId, `
       (function() {
 ${PAGE_MEDIA_HELPERS}
 
         function findMedia() {
-          const elements = Array.from(document.querySelectorAll('video, audio')).filter(el => !isDecorative(el));
-          if (elements.length === 0) {
-            const iframes = Array.from(document.querySelectorAll('iframe'));
-            for (const f of iframes) {
-              try {
-                const doc = f.contentDocument || (f.contentWindow && f.contentWindow.document);
-                if (doc) {
-                  const el = Array.from(doc.querySelectorAll('video, audio')).find(candidate => !isDecorative(candidate));
-                  if (el && !el.paused && el.currentTime > 0 && !isSilenced(el)) return el;
-                }
-              } catch(e) {}
-            }
-            return null;
-          }
+          const elements = findMediaElements().filter(el => !isDecorative(el));
+          if (elements.length === 0) return null;
 
-          // 1. Actively playing, audible element (not muted by the page)
-          const playing = elements.find(el => !el.paused && el.currentTime > 0 && !el.ended && !isSilenced(el));
+          // Audible media always counts. A muted streaming player counts too:
+          // autoplay policy and the site's own volume control start live and
+          // embedded players silently, and the widget is the unmute path. A
+          // muted progressive clip stays an autoplay ad or GIF (issue #14).
+          const reportable = (el) => !isSilenced(el) || isStreamingSource(el);
+
+          // 1. Actively playing element
+          const playing = elements.find(el => !el.paused && !el.ended && (el.currentTime > 0 || isStreamingSource(el)) && reportable(el));
           if (playing) return playing;
 
           // 2. Main video player (e.g. YouTube, Twitch) if actively playing or with watch progress.
@@ -4146,7 +4322,7 @@ ${PAGE_MEDIA_HELPERS}
           if (mainVideo && (!mainVideo.paused || mainVideo.currentTime > 0) && !mainVideo.ended) return mainVideo;
 
           // 3. Paused media with progress the user watched (never a muted silent ad)
-          const pausedWithProgress = elements.find(el => el.paused && el.currentTime > 0 && !el.ended && !isSilenced(el));
+          const pausedWithProgress = elements.find(el => el.paused && el.currentTime > 0 && !el.ended && reportable(el));
           if (pausedWithProgress) return pausedWithProgress;
 
           // 4. Check if MediaSession has active metadata indicating media interaction with playing/interacted element
@@ -4194,7 +4370,8 @@ ${PAGE_MEDIA_HELPERS}
           artwork: artwork,
           volume: typeof v.volume === 'number' ? v.volume : 1,
           muted: !!(v.muted),
-          hasVideo: !!hasVideo
+          hasVideo: !!hasVideo,
+          streaming: !!isStreamingSource(v)
         };
       })()
     `);
@@ -4206,6 +4383,7 @@ ${PAGE_MEDIA_HELPERS}
       if (wc.isAudioMuted()) {
         info.muted = true;
       }
+      if (!commit) return info;
       // Shared: every window mirrors the same cached info.
       cachedMediaInfo = info;
       lastActiveMediaTabId = tabId;
@@ -4215,6 +4393,7 @@ ${PAGE_MEDIA_HELPERS}
       }
       syncMediaStateToWindows();
     } else {
+      if (!commit) return null;
       if (ms && ms.cachedMediaInfo && ms.cachedMediaInfo.tabId === tabId) {
         ms.cachedMediaInfo = null;
       }
@@ -4223,7 +4402,8 @@ ${PAGE_MEDIA_HELPERS}
         syncMediaStateToWindows();
       }
     }
-  } catch (e) {}
+    return info;
+  } catch (e) { return null; }
 }
 
 function restoreTabVideoDisplay(targetTabId) {
@@ -4236,7 +4416,7 @@ function restoreTabVideoDisplay(targetTabId) {
     if (typeof view.webContents.invalidate === 'function') {
       view.webContents.invalidate();
     }
-    view.webContents.executeJavaScript(`
+    executeMediaScript(view.webContents, targetTabId, `
       (function() {
         try {
           if (window.__naptureCanvas) {
@@ -4374,28 +4554,18 @@ function startMediaVideoStream(win, tabId) {
       }
 
       const wc = vView.webContents;
-      const res = await wc.executeJavaScript(`
+      const res = await executeMediaScript(wc, tabId, `
         (function() {
 ${PAGE_MEDIA_HELPERS}
           // Mirror only the media the widget reported, never an autoplaying
           // GIF or profile animation that happens to sit earlier in the DOM.
           function findVideo() {
-            const vids = Array.from(document.querySelectorAll('video')).filter(v => !isDecorative(v));
-            if (vids.length === 0) {
-              const iframes = Array.from(document.querySelectorAll('iframe'));
-              for (const f of iframes) {
-                try {
-                  const doc = f.contentDocument || (f.contentWindow && f.contentWindow.document);
-                  if (doc) {
-                    const iv = Array.from(doc.querySelectorAll('video')).find(v => !isDecorative(v));
-                    if (iv) return iv;
-                  }
-                } catch(e) {}
-              }
-              return null;
-            }
+            const vids = findMediaElements()
+              .filter(el => el.tagName && el.tagName.toUpperCase() === 'VIDEO')
+              .filter(v => !isDecorative(v));
+            if (vids.length === 0) return null;
             // Prefer actively playing video
-            const playing = vids.find(v => !v.paused && v.currentTime > 0 && !v.ended);
+            const playing = vids.find(v => !v.paused && !v.ended && (v.currentTime > 0 || isStreamingSource(v)));
             if (playing) return playing;
             // Main video classes if playing or with progress
             const main = findMainPlayer();
@@ -4968,6 +5138,7 @@ ipcMain.on('close-tab', (event, tabId) => {
 
   // Clear shared media tracking if it belongs to the closing tab.
   mediaSessionTabIds.delete(tabId);
+  mediaFrameByTabId.delete(tabId);
   if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
     cachedMediaInfo = null;
   }
@@ -9896,6 +10067,7 @@ function getTabSleeperRuntime() {
         }
       } catch (e) {}
       mediaSessionTabIds.delete(tabId);
+      mediaFrameByTabId.delete(tabId);
       if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) cachedMediaInfo = null;
       if (lastActiveMediaTabId === tabId) lastActiveMediaTabId = null;
       if (activeStreamingTabId === tabId) { try { stopMediaVideoStream(tabId); } catch (e) {} }

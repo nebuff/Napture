@@ -9,11 +9,22 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8');
 
 // The page-side helpers are defined once in main.js and interpolated into each
 // injected script; inline them so the extracted scripts can be evaluated.
+// The literal must be EVALUATED, not sliced: template-literal escapes collapse
+// at runtime, so raw source and the string Chromium compiles can differ (a
+// single-backslash `\/` in the source turns into a bare `/` and makes the whole
+// injected script a syntax error, issue #88).
+function evalTemplateLiteral(raw, bindings = {}) {
+  const names = Object.keys(bindings);
+  const body = `return \`` + raw + '`;';
+  return new Function(...names, body)(...names.map((n) => bindings[n]));
+}
+
 function extractPageMediaHelpers(source) {
   const marker = 'const PAGE_MEDIA_HELPERS = `';
   const start = source.indexOf(marker);
@@ -21,20 +32,23 @@ function extractPageMediaHelpers(source) {
   const bodyStart = start + marker.length;
   const bodyEnd = source.indexOf('`;', bodyStart);
   expect(bodyEnd).toBeGreaterThan(bodyStart);
-  return source.slice(bodyStart, bodyEnd);
+  return evalTemplateLiteral(source.slice(bodyStart, bodyEnd));
 }
 
 const pageMediaHelpers = extractPageMediaHelpers(mainSource);
 
-function extractInjectedScript(source, fnMarker, marker) {
+// The page-side media script is the function's first template literal, whether
+// it is injected with wc.executeJavaScript(...) or routed through
+// executeMediaScript(...) so it can also reach child frames.
+function extractInjectedScript(source, fnMarker) {
   const fnStart = source.indexOf(fnMarker);
   expect(fnStart).toBeGreaterThan(-1);
-  const execStart = source.indexOf(marker, fnStart);
+  const execStart = source.indexOf('`', fnStart);
   expect(execStart).toBeGreaterThan(-1);
-  const codeStart = execStart + marker.length;
+  const codeStart = execStart + 1;
   const codeEnd = source.indexOf('`);', codeStart);
   expect(codeEnd).toBeGreaterThan(codeStart);
-  return source.slice(codeStart, codeEnd).replace('${PAGE_MEDIA_HELPERS}', pageMediaHelpers);
+  return evalTemplateLiteral(source.slice(codeStart, codeEnd), { PAGE_MEDIA_HELPERS: pageMediaHelpers });
 }
 
 function extractMediaDetectionScript(source) {
@@ -42,6 +56,25 @@ function extractMediaDetectionScript(source) {
 }
 
 const detectionScript = extractMediaDetectionScript(mainSource);
+
+// The helpers are pasted into every injected script; if the evaluated string is
+// not valid JavaScript, Chromium rejects the whole call and the widget never
+// sees any media (issue #88). Guard the compiled form, not the raw source.
+describe('injected media scripts compile as evaluated (issue #88)', () => {
+  it('page helpers are valid JavaScript', () => {
+    expect(() => new Function(pageMediaHelpers)).not.toThrow();
+  });
+
+  it('detection script is valid JavaScript', () => {
+    expect(() => new Function(detectionScript)).not.toThrow();
+  });
+
+  it('keeps regex escapes after template-literal evaluation', () => {
+    expect(pageMediaHelpers).toContain('/image\\/gif/i');
+    expect(pageMediaHelpers).toContain('/^data:image\\/gif/i');
+    expect(pageMediaHelpers).toContain('dash\\+xml');
+  });
+});
 
 function detectMediaInfo() {
   // The extracted script is an IIFE, so evaluate it and return its result.
@@ -60,6 +93,10 @@ function makeMedia(tagName, props = {}) {
   });
   Object.defineProperty(el, 'videoWidth', { value: props.videoWidth || 0, configurable: true });
   Object.defineProperty(el, 'videoHeight', { value: props.videoHeight || 0, configurable: true });
+  if (props.duration !== undefined) {
+    Object.defineProperty(el, 'duration', { value: props.duration, configurable: true });
+  }
+  if (props.srcObject) el.srcObject = props.srcObject;
   el.muted = !!props.muted;
   el.volume = props.volume === undefined ? 1 : props.volume;
   el.loop = !!props.loop;
@@ -154,9 +191,21 @@ describe('multimedia widget media detection (issue #14)', () => {
 });
 
 describe('multimedia widget session gating in main.js', () => {
-  test('only starts a media session when the tab is actually audible', () => {
+  test('only starts a media session for audible playback or a streaming source', () => {
     expect(mainSource).toMatch(/webContents\.on\('audio-state-changed'[\s\S]*?if \(!event \|\| !event\.audible[\s\S]*?mediaSessionTabIds\.add\(tabId\)/);
-    expect(mainSource).toMatch(/webContents\.on\('media-started-playing'[\s\S]*?isAudibleNow\(\)[\s\S]*?if \(!audible && !mediaSessionTabIds\.has\(tabId\)\) return;/);
+    // Muted playback is probed instead of ignored outright, and only a
+    // streaming source earns a session (issue #88).
+    expect(mainSource).toMatch(/webContents\.on\('media-started-playing'[\s\S]*?isAudibleNow\(\)[\s\S]*?if \(!audible && !mediaSessionTabIds\.has\(tabId\)\)[\s\S]*?probeOnly: true[\s\S]*?probe\.streaming[\s\S]*?mediaSessionTabIds\.add\(tabId\)/);
+  });
+
+  test('start-of-playback probes retry without publishing ad state', () => {
+    // A live player reports duration/currentTime only after its first segments
+    // arrive, and a silent video stream never becomes audible, so the muted
+    // branch probes more than once and keeps the results private until one of
+    // them is a stream (issues #14 and #88).
+    expect(mainSource).toMatch(/for \(const delay of \[0, 700, 1800, 4000\]\)/);
+    expect(mainSource).toMatch(/options\.probeOnly/);
+    expect(mainSource).toMatch(/if \(!commit\) return info;/);
   });
 
   test('does not report paused/stopped decoration as a media session', () => {
@@ -370,5 +419,274 @@ describe('GIFs are not playable media (issue #71)', () => {
     video({ src: 'https://media.giphy.com/media/abc123/giphy.mp4', muted: false, paused: false, loop: true, videoWidth: 480, videoHeight: 270 });
 
     expect(new Function(`return (${streamScript});`)()).toBeNull();
+  });
+});
+
+// Regression tests for issue #88: audio and video streaming sources were never
+// detected. A live or segmented player (HLS, DASH, MSE, MediaStream) often
+// delivers its audio as a separate rendition, so the element reports no decoded
+// audio bytes, and a live stream starts at currentTime 0. The GIF/silent-clip
+// heuristics discarded both as page decoration, so the widget stayed closed.
+describe('audio and video streaming sources are detected (issue #88)', () => {
+  const HLS_SOURCE = { src: 'https://stream.example/live/index.m3u8', type: 'application/x-mpegURL' };
+  const DASH_SOURCE = { src: 'https://stream.example/live/manifest.mpd', type: 'application/dash+xml' };
+
+  const videoStream = (props = {}) => video({
+    paused: false,
+    currentTime: 0,
+    duration: Infinity,
+    audioBytes: 0,
+    videoWidth: 1280,
+    videoHeight: 720,
+    sources: [HLS_SOURCE],
+    ...props
+  });
+
+  const audioStream = (props = {}) => makeMedia('audio', {
+    paused: false,
+    currentTime: 0,
+    duration: Infinity,
+    audioBytes: 0,
+    sources: [HLS_SOURCE],
+    ...props
+  });
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    document.head.innerHTML = '';
+  });
+
+  test('detects a live HLS video whose audio rendition is decoded separately', () => {
+    videoStream();
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+    expect(info.hasVideo).toBe(true);
+  });
+
+  test('detects a DASH video stream served through MediaSource', () => {
+    videoStream({ duration: 0, currentTime: 42, sources: [DASH_SOURCE], videoWidth: 640, videoHeight: 360 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+    expect(info.hasVideo).toBe(true);
+  });
+
+  test('detects a MediaSource blob player with no decoded audio in the element', () => {
+    videoStream({ duration: 0, currentTime: 90, sources: [], src: 'blob:https://example.com/8f2d1c' });
+
+    expect(detectMediaInfo()).not.toBeNull();
+  });
+
+  test('detects a MediaStream assigned through srcObject', () => {
+    videoStream({ duration: 0, sources: [], srcObject: {} });
+
+    expect(detectMediaInfo()).not.toBeNull();
+  });
+
+  test('detects a live HLS audio stream declared through a source child', () => {
+    audioStream();
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+    expect(info.hasVideo).toBe(false);
+  });
+
+  test('detects a looping audio stream that has not decoded audio bytes yet', () => {
+    audioStream({ loop: true, sources: [{ src: 'https://stream.example/radio', type: 'audio/mpeg' }] });
+
+    expect(detectMediaInfo()).not.toBeNull();
+  });
+
+  test('keeps detecting a stream the user paused mid-way', () => {
+    videoStream({ paused: true, currentTime: 40 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(false);
+  });
+
+  test('detects a muted autoplay stream so the widget can unmute it', () => {
+    videoStream({ muted: true, currentTime: 12 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+    expect(info.muted).toBe(true);
+  });
+
+  test('still ignores a muted autoplay clip that is not a stream', () => {
+    video({ muted: true, paused: false, currentTime: 12, audioBytes: 4096, videoWidth: 640, videoHeight: 360 });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('detects a stream inside an open shadow root', () => {
+    const host = document.createElement('example-player');
+    document.body.appendChild(host);
+    const root = host.attachShadow({ mode: 'open' });
+    videoStream({ parent: root });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.hasVideo).toBe(true);
+  });
+
+  test('detects an audio stream inside a same-origin child frame', () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    audioStream({ parent: frame.contentDocument.body });
+
+    expect(detectMediaInfo()).not.toBeNull();
+  });
+
+  test('still ignores a GIF transcode next to a streaming source', () => {
+    video({ src: 'https://media.tenor.com/abc123/tenor.mp4', muted: false, paused: false, loop: true, audioBytes: 4096 });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('mirrors a live stream into the Video Playback popup at currentTime 0', () => {
+    const streamScript = extractInjectedScript(mainSource, 'function startMediaVideoStream', 'wc.executeJavaScript(`');
+    window.__naptureCanvas = null;
+    window.__naptureCtx = null;
+    HTMLCanvasElement.prototype.getContext = () => null;
+
+    videoStream();
+
+    const frame = new Function(`return (${streamScript});`)();
+
+    expect(frame).not.toBeNull();
+    expect(frame.width).toBe(1280);
+    expect(frame.height).toBe(720);
+  });
+});
+
+// Streaming sources are frequently encapsulated: embedded players live in
+// cross-origin child frames the top document cannot read, and muted autoplay
+// streams never make the tab audible. The main process has to probe frames and
+// accept muted streams, or the widget never learns they exist (issue #88).
+describe('main process reaches encapsulated and muted streaming sources (issue #88)', () => {
+  test('probes child frames for media the top document cannot read', () => {
+    expect(mainSource).toMatch(/main\.framesInSubtree/);
+    expect(mainSource).toMatch(/async function executeMediaScript\(wc, tabId, script\)/);
+    expect(mainSource).toMatch(/const info = await executeMediaScript\(wc, tabId, `/);
+    expect(mainSource).toMatch(/const res = await executeMediaScript\(wc, tabId, `/);
+  });
+
+  test('starts a media session for a muted streaming player', () => {
+    expect(mainSource).toMatch(/media-started-playing[\s\S]*?probe\.tabId === tabId && probe\.streaming[\s\S]*?mediaSessionTabIds\.add\(tabId\)/);
+  });
+
+  test('clears the remembered media frame wherever the tab session is cleared', () => {
+    const removals = mainSource.match(/mediaFrameByTabId\.delete\(tabId\)/g) || [];
+    expect(removals.length).toBeGreaterThanOrEqual(6);
+  });
+
+  // Brace-matching extractor shared with the other main-process suites.
+  function extractFunction(source, name) {
+    const marker = `function ${name}(`;
+    let start = source.indexOf(marker);
+    if (start === -1) throw new Error(`function ${name} not found`);
+    // Keep the async keyword so the extracted function still parses.
+    if (source.slice(Math.max(0, start - 6), start) === 'async ') start -= 6;
+
+    let depth = 0;
+    for (let i = source.indexOf('{', start); i < source.length; i++) {
+      const ch = source[i];
+      if (ch === '"' || ch === "'" || ch === '`') {
+        let j = i + 1;
+        while (j < source.length && source[j] !== ch) {
+          if (source[j] === '\\') j++;
+          j++;
+        }
+        i = j;
+        continue;
+      }
+      if (ch === '/' && source[i + 1] === '/') {
+        i = source.indexOf('\n', i);
+        if (i === -1) break;
+        continue;
+      }
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) return source.slice(start, i + 1);
+      }
+    }
+
+    throw new Error(`unbalanced braces while extracting ${name}`);
+  }
+
+  function loadMediaRouter() {
+    const code = ['getMediaSubFrames', 'isMediaFrameAlive', 'executeMediaScript']
+      .map((name) => extractFunction(mainSource, name))
+      .join('\n\n');
+    const context = vm.createContext({ mediaFrameByTabId: new Map() });
+    vm.runInContext(`${code}\n;({ executeMediaScript, mediaFrameByTabId });`, context);
+    return context;
+  }
+
+  function makeFrame(result) {
+    return { isDestroyed: () => false, executeJavaScript: jest.fn(async () => result) };
+  }
+
+  function makeContents(topResult, frames) {
+    const mainFrame = { isDestroyed: () => false, executeJavaScript: jest.fn(async () => topResult) };
+    mainFrame.framesInSubtree = [mainFrame, ...frames];
+    return { mainFrame, executeJavaScript: mainFrame.executeJavaScript };
+  }
+
+  test('falls through to a child frame when the top document has no media', async () => {
+    const mediaFrame = makeFrame({ tabId: 'tab-1', streaming: true });
+    const wc = makeContents(null, [makeFrame(null), mediaFrame]);
+    const { executeMediaScript, mediaFrameByTabId } = loadMediaRouter();
+
+    const info = await executeMediaScript(wc, 'tab-1', 'script');
+
+    expect(info).toEqual({ tabId: 'tab-1', streaming: true });
+    expect(mediaFrameByTabId.get('tab-1')).toBe(mediaFrame);
+  });
+
+  test('routes later probes straight to the frame that owns the media', async () => {
+    const mediaFrame = makeFrame({ tabId: 'tab-1' });
+    const wc = makeContents(null, [mediaFrame]);
+    const { executeMediaScript } = loadMediaRouter();
+
+    await executeMediaScript(wc, 'tab-1', 'script');
+    await executeMediaScript(wc, 'tab-1', 'script');
+
+    expect(wc.executeJavaScript).toHaveBeenCalledTimes(1);
+    expect(mediaFrame.executeJavaScript).toHaveBeenCalledTimes(2);
+  });
+
+  test('keeps a false control result instead of treating it as no match', async () => {
+    const frame = makeFrame({ tabId: 'other' });
+    const wc = makeContents(false, [frame]);
+    const { executeMediaScript } = loadMediaRouter();
+
+    await expect(executeMediaScript(wc, 'tab-1', 'script')).resolves.toBe(false);
+    expect(frame.executeJavaScript).not.toHaveBeenCalled();
+  });
+
+  test('drops a stale frame and retries from the top document', async () => {
+    const stale = { isDestroyed: () => false, executeJavaScript: jest.fn(async () => { throw new Error('detached'); }) };
+    const wc = makeContents({ tabId: 'tab-1' }, [stale]);
+    const { executeMediaScript, mediaFrameByTabId } = loadMediaRouter();
+    mediaFrameByTabId.set('tab-1', stale);
+
+    const info = await executeMediaScript(wc, 'tab-1', 'script');
+
+    expect(info).toEqual({ tabId: 'tab-1' });
+    expect(mediaFrameByTabId.has('tab-1')).toBe(false);
   });
 });
