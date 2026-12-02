@@ -163,6 +163,7 @@ describe('Protocol Handler Security and Asset Routing', () => {
 
   it('should complete domains from history when inline autocomplete is enabled', async () => {
     mockRows = [{ url: 'https://youtube.com/', title: 'YouTube', visit_count: 10, last_visited_timestamp: Date.now() }];
+    mockSettings.addressSuggestions = false;
     try {
       const response = await handleCustomProtocolRequest({
         url: 'napture://suggest?q=you',
@@ -173,12 +174,14 @@ describe('Protocol Handler Security and Asset Routing', () => {
       expect(await response.json()).toEqual(['you', ['youtube.com']]);
     } finally {
       mockRows = [];
+      delete mockSettings.addressSuggestions;
     }
   });
 
   it('should serve no domain completions when inline autocomplete is disabled', async () => {
     mockRows = [{ url: 'https://youtube.com/', title: 'YouTube', visit_count: 10, last_visited_timestamp: Date.now() }];
     mockSettings.inlineAutocomplete = false;
+    mockSettings.addressSuggestions = false;
     try {
       const response = await handleCustomProtocolRequest({
         url: 'napture://suggest?q=you',
@@ -190,10 +193,74 @@ describe('Protocol Handler Security and Asset Routing', () => {
     } finally {
       mockRows = [];
       delete mockSettings.inlineAutocomplete;
+      delete mockSettings.addressSuggestions;
     }
   });
 
-  it('should serve local-only suggestions without contacting a provider by default', async () => {
+  it('should return provider search phrases in the suggestion list when enabled', async () => {
+    mockSettings.addressSuggestions = true;
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(['you', ['youtube', 'youtube music', 'youtube.com']])
+    });
+    try {
+      const response = await handleCustomProtocolRequest({
+        url: 'napture://suggest?q=you',
+        method: 'GET',
+        headers: new Headers()
+      });
+
+      expect(await response.json()).toEqual(['you', ['youtube', 'youtube music', 'youtube.com']]);
+    } finally {
+      fetchSpy.mockRestore();
+      delete mockSettings.addressSuggestions;
+    }
+  });
+
+  it('should ask the provider by default, matching the settings toggle', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(['dog', ['dog toys']])
+    });
+    try {
+      const response = await handleCustomProtocolRequest({
+        url: 'napture://suggest?q=dog',
+        method: 'GET',
+        headers: new Headers()
+      });
+
+      expect(await response.json()).toEqual(['dog', ['dog toys']]);
+      expect(fetchSpy).toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('should use the selected search engine for provider suggestions', async () => {
+    mockSettings.addressSuggestions = true;
+    mockSettings.searchEngine = 'duckduckgo';
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(['dog', ['dog toys', 'dogma']])
+    });
+    try {
+      const response = await handleCustomProtocolRequest({
+        url: 'napture://suggest?q=dog',
+        method: 'GET',
+        headers: new Headers()
+      });
+
+      expect(await response.json()).toEqual(['dog', ['dog toys', 'dogma']]);
+      expect(fetchSpy.mock.calls[0][0]).toContain('duckduckgo.com/ac');
+    } finally {
+      fetchSpy.mockRestore();
+      delete mockSettings.addressSuggestions;
+      delete mockSettings.searchEngine;
+    }
+  });
+
+  it('should serve local-only suggestions when search-engine suggestions are disabled', async () => {
+    mockSettings.addressSuggestions = false;
     const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(() => Promise.reject(new Error('network disabled')));
     try {
       const response = await handleCustomProtocolRequest({
@@ -207,6 +274,7 @@ describe('Protocol Handler Security and Asset Routing', () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       fetchSpy.mockRestore();
+      delete mockSettings.addressSuggestions;
     }
   });
 });

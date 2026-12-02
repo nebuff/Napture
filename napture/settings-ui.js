@@ -167,7 +167,7 @@ function getDefaultSettings() {
     // 2. Toolbar Settings
     showHomeBtn: true,
     homeUrl: 'napture://welcome',
-    addressSuggestions: false,
+    addressSuggestions: true,
     inlineAutocomplete: true,
     showFullUrl: false,
     toolbarLayout: JSON.stringify(DEFAULT_TOOLBAR_LAYOUT),

@@ -24,6 +24,7 @@ const contextMenuClosedHandlers = [];
 const tabSleptHandlers = [];
 const themeColorHandlers = [];
 const pageColorHandlers = [];
+const suggestionSelectedHandlers = [];
 
 function installBrowserStubs() {
   // jsdom has no layout/observer/timer machinery; the renderer expects them.
@@ -79,6 +80,7 @@ function installApiMock(options = {}) {
   tabSleptHandlers.length = 0;
   themeColorHandlers.length = 0;
   pageColorHandlers.length = 0;
+  suggestionSelectedHandlers.length = 0;
   const overrides = {
     getSettings: () => Promise.resolve({}),
     onSettingChanged: (cb) => { settingHandlers.push(cb); return () => {}; },
@@ -89,6 +91,7 @@ function installApiMock(options = {}) {
     onTabSlept: (cb) => { tabSleptHandlers.push(cb); return () => {}; },
     onThemeColorUpdated: (cb) => { themeColorHandlers.push(cb); return () => {}; },
     onPageColorPicked: (cb) => { pageColorHandlers.push(cb); return () => {}; },
+    onSuggestionSelected: (cb) => { suggestionSelectedHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
     getRecentDownloads: () => Promise.resolve([]),
@@ -172,6 +175,12 @@ function sendPageColorPicked(data) {
   for (const handler of pageColorHandlers) handler(data);
 }
 
+// Dispatches the suggestion the main process sends after a row in the
+// address-bar dropdown is clicked.
+function sendSuggestionSelected(suggestion) {
+  for (const handler of suggestionSelectedHandlers) handler(suggestion);
+}
+
 module.exports = {
   loadRendererFixture,
   setRendererSetting,
@@ -181,5 +190,6 @@ module.exports = {
   sendContextMenuClosed,
   sendTabSlept,
   sendThemeColor,
-  sendPageColorPicked
+  sendPageColorPicked,
+  sendSuggestionSelected
 };

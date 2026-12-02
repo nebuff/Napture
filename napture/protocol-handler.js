@@ -7,7 +7,7 @@ const { buildSettingsPage } = require('./settings-ui');
 const { buildHistoryPage } = require('./history-ui');
 const { buildDownloadsPage } = require('./downloads-ui');
 const { getSetting, searchHistory, getBookmarks } = require('./db/history');
-const { buildDomainSuggestions, mergeDomainSuggestions, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
+const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const i18n = require('./i18n');
 
 function t(key, params) {
@@ -91,9 +91,10 @@ function getRouteFromUrl(requestUrl) {
   return 'welcome';
 }
 
-// The new-tab search box asks napture://suggest for inline completions. History
-// and bookmark domains are ranked locally; provider completions are optional and
-// only used when nothing local matches, so typing stays responsive.
+// The new-tab search box asks napture://suggest for the list it shows under the
+// input. History and bookmark domains are ranked locally; provider phrases are
+// optional, only fetched when search-engine suggestions are enabled, and always
+// placed after the local domains.
 async function buildSuggestResponse(rawQuery) {
   const query = String(rawQuery || '').trim();
   if (!query) {
@@ -101,33 +102,42 @@ async function buildSuggestResponse(rawQuery) {
       headers: { 'Content-Type': 'application/json' }
     });
   }
-  if (getSetting('inlineAutocomplete', true) === false) {
+
+  const inlineEnabled = getSetting('inlineAutocomplete', true) !== false;
+  // Same default as the Settings toggle, so a profile that never saved the
+  // setting does not show it enabled while the provider stays off.
+  const providerEnabled = isProviderSuggestionsEnabled(getSetting('addressSuggestions', true));
+  if (!inlineEnabled && !providerEnabled) {
     return new Response(JSON.stringify([query, []]), {
       headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
     });
   }
 
   let local = [];
-  try {
-    local = buildDomainSuggestions(query, {
-      history: searchHistory(query, 200) || [],
-      bookmarks: getBookmarks() || []
-    }, 5);
-  } catch (e) {
-    local = [];
-  }
-
-  let suggestions = mergeDomainSuggestions(local, [], query, 5);
-  if (suggestions.length === 0 && query.length >= 2) {
+  if (inlineEnabled) {
     try {
-      if (isProviderSuggestionsEnabled(getSetting('addressSuggestions', false))) {
-        const remote = await fetchProviderSuggestions(query, { timeoutMs: 800 });
-        suggestions = mergeDomainSuggestions(local, remote, query, 5);
-      }
-    } catch (e) {}
+      local = buildDomainSuggestions(query, {
+        history: searchHistory(query, 200) || [],
+        bookmarks: getBookmarks() || []
+      }, 5);
+    } catch (e) {
+      local = [];
+    }
   }
 
-  return new Response(JSON.stringify([query, suggestions]), {
+  let remote = [];
+  if (providerEnabled && query.length >= 2) {
+    try {
+      remote = await fetchProviderSuggestions(query, {
+        engine: getSetting('searchEngine', 'duckduckgo'),
+        timeoutMs: 800
+      });
+    } catch (e) {
+      remote = [];
+    }
+  }
+
+  return new Response(JSON.stringify([query, buildSuggestionList(local, remote, 5)]), {
     headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
   });
 }
@@ -986,6 +996,8 @@ function buildWelcomePage() {
     '  var domain = suggestion.trim();',
     '  if (!domain || domain.length <= typed.length) return;',
     '  if (domain.slice(0, typed.length).toLowerCase() !== typed.toLowerCase()) return;',
+    '  // Only a bare host can be appended inline; engine phrases stay in the list.',
+    '  if (domain.indexOf(".") === -1 || /[\\s/]/.test(domain) || domain.indexOf("://") !== -1) return;',
     '  inlinePrefix = typed;',
     '  input.value = typed + domain.slice(typed.length);',
     '  try { input.setSelectionRange(typed.length, input.value.length); } catch (e) {}',
@@ -1002,7 +1014,8 @@ function buildWelcomePage() {
     '  clearTimeout(debounceTimer);',
     '  var typed = input.value;',
     '  var val = typed.trim();',
-    '  if (!val || val.indexOf("://") !== -1 || val.indexOf("/") !== -1 || val.indexOf(" ") !== -1 || /^(about|settings|keyboard|shortcuts|welcome|start|newtab|history)$/i.test(val)) {',
+    '  // Spaces are allowed so multi-word queries can ask for engine suggestions.',
+    '  if (!val || val.indexOf("://") !== -1 || val.indexOf("/") !== -1 || /^(about|settings|keyboard|shortcuts|welcome|start|newtab|history)$/i.test(val)) {',
     '    clearInlineCompletion();',
     '    return;',
     '  }',
@@ -1020,7 +1033,12 @@ function buildWelcomePage() {
     '      .then(function(res) { return res.json(); })',
     '      .then(function(data) {',
     '        if (input.value !== typed) return;',
-    '        applyInlineCompletion(typed, (data && data[1]) ? data[1][0] : null);',
+    '        var list = (data && Array.isArray(data[1])) ? data[1].filter(function(s) { return typeof s === "string" && s.trim(); }) : [];',
+    '        currentSuggestions = list;',
+    '        selectedIndex = -1;',
+    '        if (list.length > 0) renderSuggestions();',
+    '        // The first entry is a domain completion when history had a match.',
+    '        applyInlineCompletion(typed, list[0]);',
     '      })',
     '      .catch(function() {});',
     '  }, 60);',

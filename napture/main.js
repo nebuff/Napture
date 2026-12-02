@@ -65,7 +65,7 @@ function isWindows11() {
 
 let db = null;
 const { initDB, searchHistory, addHistory, getSetting, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, clearAllSessions, optimizeDatabase, setHistoryChangeListener, getBookmarks } = require('./db/history');
-const { buildDomainSuggestions, mergeDomainSuggestions, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
+const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const containerStore = require('./containers');
 containerStore.setSessionModule(session);
 
@@ -5074,37 +5074,48 @@ ipcMain.on('reload', (event) => {
 ipcMain.handle('get-suggestions', async (event, query) => {
   const value = String(query == null ? '' : query).trim();
   if (!value) return ['', []];
-  if (getSetting('inlineAutocomplete', true) === false) return [value, []];
+
+  // Domain completion follows inlineAutocomplete; the search-engine list
+  // follows the Search Engine Suggestions setting. Either one on its own is
+  // enough to answer, so turning off inline completion does not hide the list.
+  const inlineEnabled = getSetting('inlineAutocomplete', true) !== false;
+  // Same default as the Settings toggle, so a profile that never saved the
+  // setting does not show it enabled while the provider stays off.
+  const providerEnabled = isProviderSuggestionsEnabled(getSetting('addressSuggestions', true));
+  if (!inlineEnabled && !providerEnabled) return [value, []];
 
   // Local history and bookmarks always rank first and never leave the device.
-  // The address bar only fills in bare domains, so every result is a host name
-  // that starts with what the user typed. Wrap the DB reads so a locked
-  // database cannot break the bar while the user is typing.
+  // A local match is a bare host name that starts with the typed text, so it can
+  // also be used for inline completion. Wrap the DB reads so a locked database
+  // cannot break the bar while the user is typing.
   let local = [];
-  try {
-    local = buildDomainSuggestions(value, {
-      history: searchHistory(value, 200) || [],
-      bookmarks: getBookmarks() || []
-    }, 5);
-  } catch (e) {
-    local = [];
-  }
-
-  let suggestions = mergeDomainSuggestions(local, [], value, 5);
-
-  // Provider completions are optional, only requested when the user enabled
-  // search-engine suggestions, and only used when history has no match so
-  // inline completion stays instant.
-  if (suggestions.length === 0 && value.length >= 2) {
+  if (inlineEnabled) {
     try {
-      if (isProviderSuggestionsEnabled(getSetting('addressSuggestions', false))) {
-        const remote = await fetchProviderSuggestions(value, { timeoutMs: 400 });
-        suggestions = mergeDomainSuggestions(local, remote, value, 5);
-      }
-    } catch (e) {}
+      local = buildDomainSuggestions(value, {
+        history: searchHistory(value, 200) || [],
+        bookmarks: getBookmarks() || []
+      }, 5);
+    } catch (e) {
+      local = [];
+    }
   }
 
-  return [value, suggestions];
+  // Provider completions are optional and only requested when the user enabled
+  // search-engine suggestions. They are phrases, not domains, so they are added
+  // to the dropdown after the local domains instead of filtering them out.
+  let remote = [];
+  if (providerEnabled && value.length >= 2) {
+    try {
+      remote = await fetchProviderSuggestions(value, {
+        engine: getSetting('searchEngine', 'duckduckgo'),
+        timeoutMs: 400
+      });
+    } catch (e) {
+      remote = [];
+    }
+  }
+
+  return [value, buildSuggestionList(local, remote, 5)];
 });
 
 ipcMain.on('select-suggestion', (event, sug) => {
@@ -8760,7 +8771,7 @@ function getDefaultSettings() {
     fontFamily: 'Inter, Outfit, sans-serif',
     fontSize: 'medium',
     searchEngine: 'duckduckgo',
-    addressSuggestions: false,
+    addressSuggestions: true,
     inlineAutocomplete: true,
     showFullUrl: false,
     safeBrowsing: 'standard',

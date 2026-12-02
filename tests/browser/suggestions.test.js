@@ -1,7 +1,11 @@
 /**
  * @jest-environment jsdom
  */
-const { loadRendererFixture, setRendererSetting } = require('./helpers/renderer-fixture');
+const {
+  loadRendererFixture,
+  setRendererSetting,
+  sendSuggestionSelected
+} = require('./helpers/renderer-fixture');
 
 let addressInput;
 let getSuggestions;
@@ -33,6 +37,7 @@ afterAll(() => {
 
 beforeEach(() => {
   setRendererSetting('inlineAutocomplete', true);
+  setRendererSetting('addressSuggestions', true);
   getSuggestions.mockReset();
   addressInput.classList.remove('hidden');
   addressInput.value = '';
@@ -41,6 +46,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setRendererSetting('inlineAutocomplete', true);
+  setRendererSetting('addressSuggestions', true);
 });
 
 describe('Address bar inline domain autocomplete', () => {
@@ -67,12 +73,29 @@ describe('Address bar inline domain autocomplete', () => {
 
   it('stops completing domains when the setting is turned off', async () => {
     setRendererSetting('inlineAutocomplete', false);
+    setRendererSetting('addressSuggestions', false);
 
     dispatchInput('you');
     await flushCompletion();
 
     expect(getSuggestions).not.toHaveBeenCalled();
     expect(addressInput.value).toBe('you');
+  });
+
+  it('still lists search-engine suggestions when inline completion is off', async () => {
+    const overlay = jest.fn();
+    window.naptureAPI.updateSuggestionsOverlay = overlay;
+    setRendererSetting('inlineAutocomplete', false);
+    getSuggestions.mockResolvedValue(['dog', ['dog toys', 'dogma']]);
+
+    dispatchInput('dog');
+    await flushCompletion();
+    await Promise.resolve();
+
+    expect(addressInput.value).toBe('dog');
+    expect(overlay).toHaveBeenCalledWith(expect.objectContaining({
+      suggestions: ['dog toys', 'dogma']
+    }));
   });
 
   it('does not request completions for paths, schemes or internal pages', async () => {
@@ -142,6 +165,76 @@ describe('Address bar inline domain autocomplete', () => {
     expect(addressInput.value).toBe('youtube.com');
     expect(addressInput.selectionStart).toBe(3);
     expect(addressInput.selectionEnd).toBe(11);
+  });
+
+  it('shows the returned suggestions in a list under the bar', async () => {
+    const overlay = jest.fn();
+    window.naptureAPI.updateSuggestionsOverlay = overlay;
+    getSuggestions.mockResolvedValue(['you', ['youtube.com', 'youtube music']]);
+
+    dispatchInput('you');
+    await flushCompletion();
+    await Promise.resolve();
+
+    expect(overlay).toHaveBeenCalledWith(expect.objectContaining({
+      suggestions: ['youtube.com', 'youtube music']
+    }));
+  });
+
+  it('keeps engine phrases in the list without completing them inline', async () => {
+    const overlay = jest.fn();
+    window.naptureAPI.updateSuggestionsOverlay = overlay;
+    getSuggestions.mockResolvedValue(['weather', ['weather tomorrow', 'weather radar']]);
+
+    dispatchInput('weather');
+    await flushCompletion();
+    await Promise.resolve();
+
+    expect(addressInput.value).toBe('weather');
+    expect(overlay).toHaveBeenCalledWith(expect.objectContaining({
+      suggestions: ['weather tomorrow', 'weather radar']
+    }));
+  });
+
+  it('asks for suggestions while a multi-word query is typed', async () => {
+    getSuggestions.mockResolvedValue(['best pizza', ['best pizza near me']]);
+
+    dispatchInput('best pizza');
+    await flushCompletion();
+
+    expect(getSuggestions).toHaveBeenCalledWith('best pizza');
+  });
+
+  it('dismisses the list on Escape', async () => {
+    const overlay = jest.fn();
+    window.naptureAPI.updateSuggestionsOverlay = overlay;
+    getSuggestions.mockResolvedValue(['weather', ['weather tomorrow']]);
+
+    dispatchInput('weather');
+    await flushCompletion();
+    expect(overlay).toHaveBeenCalledWith(expect.objectContaining({ suggestions: ['weather tomorrow'] }));
+
+    addressInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    expect(overlay).toHaveBeenLastCalledWith(expect.objectContaining({ suggestions: [] }));
+  });
+
+  it('uses the selected suggestion to navigate', async () => {
+    const overlay = jest.fn();
+    const navigate = jest.fn();
+    window.naptureAPI.updateSuggestionsOverlay = overlay;
+    window.naptureAPI.navigate = navigate;
+    getSuggestions.mockResolvedValue(['weather', ['weather tomorrow']]);
+
+    dispatchInput('weather');
+    await flushCompletion();
+
+    // A click inside the overlay arrives as a selection from the main process.
+    sendSuggestionSelected('weather tomorrow');
+
+    expect(addressInput.value).toBe('weather tomorrow');
+    expect(navigate).toHaveBeenCalled();
+    expect(overlay).toHaveBeenLastCalledWith(expect.objectContaining({ suggestions: [] }));
   });
 
   it('ignores a slow response for older typed text', async () => {

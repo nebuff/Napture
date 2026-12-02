@@ -1,7 +1,10 @@
 const {
   buildDomainSuggestions,
+  buildSuggestionList,
   mergeDomainSuggestions,
   fetchProviderSuggestions,
+  buildProviderSuggestUrl,
+  parseProviderSuggestions,
   isProviderSuggestionsEnabled,
   isDomainCompletion,
   normalizeQuery
@@ -141,6 +144,20 @@ describe('Suggestion helpers', () => {
     expect(merged).toEqual(['youtube.com', 'youtubekids.com', 'youtube-music.com']);
   });
 
+  it('builds the visible list from local domains and engine phrases', () => {
+    const list = buildSuggestionList(
+      [{ text: 'youtube.com' }],
+      ['YouTube', 'youtube music', ' youtube.com ', ''],
+      5
+    );
+
+    expect(list).toEqual(['youtube.com', 'YouTube', 'youtube music']);
+  });
+
+  it('keeps engine phrases that cannot complete the typed text inline', () => {
+    expect(buildSuggestionList([], ['weather tomorrow'], 5)).toEqual(['weather tomorrow']);
+  });
+
   it('keeps the provider disabled unless the setting is explicitly true', () => {
     expect(isProviderSuggestionsEnabled(true)).toBe(true);
     expect(isProviderSuggestionsEnabled('true')).toBe(true);
@@ -167,5 +184,34 @@ describe('Suggestion helpers', () => {
   it('degrades to no provider suggestions on network failure', async () => {
     const fetchImpl = jest.fn().mockRejectedValue(new Error('offline'));
     await expect(fetchProviderSuggestions('you', { fetchImpl })).resolves.toEqual([]);
+  });
+
+  it('builds the suggestion endpoint for the selected search engine', () => {
+    expect(buildProviderSuggestUrl('duckduckgo', 'dog')).toContain('duckduckgo.com/ac');
+    expect(buildProviderSuggestUrl('bing', 'dog')).toContain('api.bing.com/qsonhs.aspx');
+    expect(buildProviderSuggestUrl('brave', 'dog')).toContain('search.brave.com/api/suggest');
+    expect(buildProviderSuggestUrl('ecosia', 'dog')).toContain('api.bing.com/qsonhs.aspx');
+    expect(buildProviderSuggestUrl('unknown-engine', 'dog')).toContain('suggestqueries.google.com');
+    expect(buildProviderSuggestUrl('duckduckgo', 'dog food')).toContain('dog%20food');
+  });
+
+  it('parses OpenSearch, phrase-object and Bing suggestion payloads', () => {
+    expect(parseProviderSuggestions(['dog', ['dog', 'dog toys', 7]])).toEqual(['dog', 'dog toys']);
+    expect(parseProviderSuggestions([{ phrase: 'dog' }, { phrase: 'dogma' }])).toEqual(['dog', 'dogma']);
+    expect(parseProviderSuggestions({
+      AS: { Results: [{ Suggests: [{ Txt: 'dog' }, { Txt: 'dog food' }] }] }
+    })).toEqual(['dog', 'dog food']);
+    expect(parseProviderSuggestions(null)).toEqual([]);
+  });
+
+  it('uses the selected engine when fetching provider suggestions', async () => {
+    const fetchImpl = jest.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(['dog', ['dog toys']])
+    });
+
+    await expect(fetchProviderSuggestions('dog', { engine: 'duckduckgo', fetchImpl }))
+      .resolves.toEqual(['dog toys']);
+    expect(fetchImpl.mock.calls[0][0]).toContain('duckduckgo.com/ac');
   });
 });
