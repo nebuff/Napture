@@ -13,6 +13,7 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 
 const RENDERER_DIR = path.join(__dirname, '..', '..', 'napture', 'renderer');
 const INDEX_PATH = path.join(RENDERER_DIR, 'index.html');
+const POPUP_PATH = path.join(RENDERER_DIR, 'omnibar-popup.html');
 
 // Stand-ins for the browser and preload-bridge globals Electron provides before
 // the renderer scripts run. Kept in one inline script because the page is parsed
@@ -105,6 +106,40 @@ async function waitFor(predicate, timeoutMs = 1000) {
   return predicate();
 }
 
+// The downloads/containers/history overlay is its own document with its own
+// script tags, so it gets the same inline-and-run treatment as index.html.
+function loadPopupPage() {
+  const html = fs.readFileSync(POPUP_PATH, 'utf8');
+  const scripts = [];
+  const withInlineScripts = html.replace(
+    /<script\b[^>]*\bsrc="([^"]+)"[^>]*>\s*<\/script>/g,
+    (tag, src) => {
+      const file = path.resolve(RENDERER_DIR, src);
+      scripts.push({ src, file });
+      const source = fs.readFileSync(file, 'utf8');
+      return `<script>\n${source.replace(/<\/script/gi, '<\\/script')}\n</script>`;
+    }
+  );
+  const page = withInlineScripts.replace(/(<body[^>]*>)/i, `$1<script>${PRELUDE}</script>`);
+
+  const errors = [];
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on('jsdomError', (error) => {
+    errors.push(error && (error.detail || error.error) ? (error.detail || error.error) : error);
+  });
+  virtualConsole.on('error', (message) => {
+    errors.push(message);
+  });
+
+  const dom = new JSDOM(page, {
+    runScripts: 'dangerously',
+    url: 'http://localhost/renderer/omnibar-popup.html',
+    virtualConsole
+  });
+
+  return { dom, scripts, errors };
+}
+
 function describeError(error) {
   if (!error) return String(error);
   if (typeof error === 'string') return error;
@@ -152,6 +187,25 @@ describe('Renderer script globals', () => {
     await waitFor(() => Array.isArray(dom.window.tabs) && dom.window.tabs.length > 0);
     expect(dom.window.tabs).toHaveLength(1);
     expect(dom.window.tabs[0].url).toBe('napture://welcome');
+    expect(errors.map(describeError)).toEqual([]);
+  });
+
+  it('loads the omnibar popup scripts in one shared scope without errors', () => {
+    const { dom, scripts, errors } = loadPopupPage();
+    openDoms.push(dom);
+
+    expect(scripts.map((script) => script.src)).toEqual(
+      expect.arrayContaining(['../i18n.js', '../site-palette.js', 'omnibar-popup.js'])
+    );
+
+    // A collision here used to kill omnibar-popup.js, leaving an empty black
+    // menu because nothing ever filled #popup-container.
+    expect(errors.map(describeError)).toEqual([]);
+    expect(typeof dom.window.updateContent).toBe('function');
+    expect(typeof dom.window.showPopup).toBe('function');
+
+    dom.window.updateContent('<button class="nb-menu__item">Download</button>', false);
+    expect(dom.window.document.getElementById('popup-container').textContent).toBe('Download');
     expect(errors.map(describeError)).toEqual([]);
   });
 

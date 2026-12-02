@@ -15,7 +15,7 @@ const popupLang = new URLSearchParams(window.location.search).get('lang');
 if (popupI18n && popupLang && typeof popupI18n.setActiveLanguage === 'function') {
   popupI18n.setActiveLanguage(popupLang);
 }
-const t = (key) => {
+const popupT = (key) => {
   if (!popupI18n) return key;
   return typeof popupI18n.tr === 'function' ? popupI18n.tr(key) : popupI18n.t(key, 'en-US');
 };
@@ -161,14 +161,14 @@ async function renderDownloadsView() {
 
   container.innerHTML = `
     <div id="omnibar-downloads-list" class="nb-list">
-      ${emptyItem(      t('loading_downloads'))}
+      ${emptyItem(      popupT('loading_downloads'))}
     </div>
     <div class="nb-menu__divider" role="separator"></div>
     ${menuItem({
       id: 'omnibar-downloads-show-all',
-      title:       t('show_all_downloads'),
+      title:       popupT('show_all_downloads'),
       icon: DOWNLOAD_ICON,
-      label:       t('show_all_downloads'),
+      label:       popupT('show_all_downloads'),
       meta: 'Ctrl+J'
     })}
   `;
@@ -194,7 +194,7 @@ async function refreshDownloadsList() {
   listEl.innerHTML = '';
 
   if (!items || items.length === 0) {
-    listEl.innerHTML = emptyItem(      t('no_recent_downloads'));
+    listEl.innerHTML = emptyItem(      popupT('no_recent_downloads'));
     reportHeight();
     return;
   }
@@ -205,14 +205,14 @@ async function refreshDownloadsList() {
     el.className = 'nb-menu__item';
     el.setAttribute('role', 'menuitem');
 
-    const safeName = escapeHtml(item.name ||       t('download'));
-    let metaText = t('status_done');
+    const safeName = escapeHtml(item.name ||       popupT('download'));
+    let metaText = popupT('status_done');
     if (item.failed) {
-      metaText = t('status_failed');
+      metaText = popupT('status_failed');
     } else if (!item.completed && !item.cancelled) {
-      metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : t('status_downloading'));
+      metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : popupT('status_downloading'));
     } else if (item.cancelled) {
-      metaText = t('status_cancelled');
+      metaText = popupT('status_cancelled');
     } else if (item.sizeStr) {
       metaText = item.sizeStr;
     }
@@ -243,19 +243,19 @@ async function renderHistoryView() {
 
   container.innerHTML = `
     <div id="omnibar-history-list" class="nb-list">
-      ${emptyItem(      t('loading_history'))}
+      ${emptyItem(      popupT('loading_history'))}
     </div>
     <div class="nb-menu__divider" role="separator"></div>
     ${menuItem({
       id: 'omnibar-history-show-all',
-      title:       t('show_all_history'),
+      title:       popupT('show_all_history'),
       icon: HISTORY_ICON,
-      label:       t('show_all_history'),
+      label:       popupT('show_all_history'),
       meta: 'Ctrl+H'
     })}
     ${menuItem({
       id: 'omnibar-history-clear',
-      title:       t('clear_recent_history'),
+      title:       popupT('clear_recent_history'),
       icon: TRASH_ICON,
       label: 'Clear recent history'
     })}
@@ -296,7 +296,7 @@ function renderHistoryItems(items) {
 
   const recents = (items || []).slice(0, 5);
   if (recents.length === 0) {
-    listEl.innerHTML = emptyItem(      t('no_recent_history'));
+    listEl.innerHTML = emptyItem(      popupT('no_recent_history'));
     reportHeight();
     return;
   }
@@ -307,7 +307,7 @@ function renderHistoryItems(items) {
     el.className = 'nb-menu__item';
     el.setAttribute('role', 'menuitem');
 
-    const safeTitle = escapeHtml(item.title || item.url ||       t('history_item'));
+    const safeTitle = escapeHtml(item.title || item.url ||       popupT('history_item'));
     const faviconUrl = getFaviconForUrl(item.url);
     const icon = faviconUrl
       ? `<img src="${faviconUrl}" width="15" height="15" alt="" onerror="this.style.display='none'" />`

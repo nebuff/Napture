@@ -112,7 +112,7 @@ describe('Omnibar Popup WebContentsView Overlay (Downloads & History)', () => {
       expect(mainJsContent).toContain('data:text/html;charset=utf-8,');
       //
       //
-      expect(popupJsContent).toContain("t('show_all_downloads')");
+      expect(popupJsContent).toContain("popupT('show_all_downloads')");
     });
   });
 });
