@@ -526,6 +526,14 @@ function getChangedUserSettings() {
   return changed;
 }
 
+// Keeps a bookmark's or pin's container association intact when it travels
+// between devices. The default container has no stored association, so it is
+// left out the same way an older client leaves it out.
+function sanitizeContainerId(value) {
+  const id = typeof value === 'string' ? value.trim() : '';
+  return id && id !== 'none' && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : '';
+}
+
 function sanitizeBookmarksTree(tree) {
   if (!Array.isArray(tree)) return [];
   return tree.map(item => {
@@ -538,13 +546,16 @@ function sanitizeBookmarksTree(tree) {
         children: sanitizeBookmarksTree(item.children || [])
       };
     } else {
-      return {
+      const link = {
         id: item.id || ('b-' + Date.now() + '-' + Math.random().toString(36).substr(2, 7)),
         type: 'link',
         title: item.title || 'Bookmark',
         url: item.url || '',
         favicon: item.favicon || null
       };
+      const containerId = sanitizeContainerId(item.containerId);
+      if (containerId) link.containerId = containerId;
+      return link;
     }
   }).filter(Boolean);
 }
@@ -574,13 +585,16 @@ function deduplicateBookmarksTree(tree) {
       const cleanUrl = (item.url || '').trim().toLowerCase().replace(/\/+$/, '');
       if (!cleanUrl || !seenUrls.has(cleanUrl)) {
         if (cleanUrl) seenUrls.add(cleanUrl);
-        merged.push({
+        const link = {
           id: item.id || ('b-' + Date.now() + '-' + Math.random().toString(36).substr(2, 7)),
           type: 'link',
           title: item.title || 'Bookmark',
           url: item.url || '',
           favicon: item.favicon || null
-        });
+        };
+        const containerId = sanitizeContainerId(item.containerId);
+        if (containerId) link.containerId = containerId;
+        merged.push(link);
       }
     }
   }
@@ -714,11 +728,14 @@ async function pushData(cookiesGetter = null, forcePush = false) {
           const clean = (p.url || '').trim().toLowerCase().replace(/\/+$/, '');
           if (!seen.has(clean)) {
             seen.add(clean);
-            uniquePinned.push({
+            const pin = {
               title: p.title || 'New Tab',
               url: p.url,
               favicon: p.favicon || null
-            });
+            };
+            const containerId = sanitizeContainerId(p.containerId);
+            if (containerId) pin.containerId = containerId;
+            uniquePinned.push(pin);
           }
         }
         const currentHash = crypto.createHash('sha256').update(JSON.stringify(uniquePinned)).digest('hex');
@@ -889,11 +906,14 @@ function applyRemoteDelta(delta, encryptionKey) {
         const clean = (p.url || '').trim().toLowerCase().replace(/\/+$/, '');
         if (!seen.has(clean)) {
           seen.add(clean);
-          uniquePinned.push({
+          const pin = {
             title: p.title || 'New Tab',
             url: p.url,
             favicon: p.favicon || null
-          });
+          };
+          const containerId = sanitizeContainerId(p.containerId);
+          if (containerId) pin.containerId = containerId;
+          uniquePinned.push(pin);
         }
       }
 

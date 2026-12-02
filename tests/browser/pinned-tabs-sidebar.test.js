@@ -9,6 +9,10 @@ const BOOKMARKS_PATH = path.join(__dirname, '..', '..', 'napture', 'renderer', '
 const USER_CHROME_PATH = path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'userChrome.css');
 const NAVIGATION_CSS_PATH = path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'components', 'navigation.css');
 const PIN_URL = 'https://pinned.example/';
+const CONTAINERS = [
+  { id: 'work', name: 'Work', color: '#f18e32', icon: 'briefcase' },
+  { id: 'personal', name: 'Personal', color: '#4f7cff', icon: 'circle' }
+];
 
 let renderer;
 let bookmarks;
@@ -44,13 +48,27 @@ beforeAll(async () => {
   // bookmarks.js uses these as browser globals; expose the live renderer
   // implementations before loading it.
   globalThis.unpinPinnedSite = renderer.unpinPinnedSite;
+  globalThis.createTab = renderer.createTab;
+  globalThis.switchTab = renderer.switchTab;
   bookmarks = require(BOOKMARKS_PATH);
 });
 
 afterAll(() => {
   jest.useRealTimers();
   delete globalThis.unpinPinnedSite;
+  delete globalThis.createTab;
+  delete globalThis.switchTab;
 });
+
+// Mirrors a restart of a pin that was saved while inside a container.
+function seedContainerPin(containerId) {
+  renderer.applyContainerState({ containers: CONTAINERS, sites: {} });
+  localStorage.setItem('pinned-sites', JSON.stringify([
+    { title: 'Pinned Site', url: PIN_URL, favicon: null, containerId }
+  ]));
+  window.dispatchEvent(new window.StorageEvent('storage', { key: 'pinned-sites' }));
+  return document.querySelector('.shortcut-btn');
+}
 
 beforeEach(() => {
   window.tabs = [];
@@ -270,6 +288,107 @@ describe('Pinned return control', () => {
     expect(match[1]).toMatch(/right:\s*1px/);
     expect(match[1]).toMatch(/width:\s*14px/);
     expect(match[1]).toMatch(/height:\s*14px/);
+  });
+});
+
+describe('Pinned tab container association', () => {
+  it('keeps a containerized pin in its container after a restart', () => {
+    const btn = seedContainerPin('work');
+
+    expect(btn.classList.contains('has-container')).toBe(true);
+    expect(btn.querySelector('.shortcut-container-dot')).not.toBeNull();
+    expect(btn.style.getPropertyValue('--container-color')).toBe('#f18e32');
+
+    btn.click();
+
+    const pinnedTab = window.tabs.find((tab) => tab.url === PIN_URL);
+    expect(pinnedTab.containerId).toBe('work');
+    expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
+      pinnedTab.id,
+      PIN_URL,
+      expect.objectContaining({ containerId: 'work' })
+    );
+    expect(JSON.parse(localStorage.getItem('pinned-sites'))[0].containerId).toBe('work');
+  });
+
+  it('does not adopt a nearby tab that lives in another container', () => {
+    const otherTabId = renderer.createTab(PIN_URL, true, null, false, false, 'personal');
+
+    seedContainerPin('work');
+    document.querySelector('.shortcut-btn').click();
+
+    const pinnedTabs = window.tabs.filter((tab) => tab.url === PIN_URL);
+    expect(pinnedTabs).toHaveLength(2);
+    expect(window.tabs.find((tab) => tab.id === otherTabId).containerId).toBe('personal');
+    expect(pinnedTabs.find((tab) => tab.id !== otherTabId).containerId).toBe('work');
+  });
+
+  it('leaves a pin without a container unmarked', () => {
+    renderer.applyContainerState({ containers: CONTAINERS, sites: {} });
+
+    const btn = seedPin();
+
+    expect(btn.classList.contains('has-container')).toBe(false);
+    expect(btn.querySelector('.shortcut-container-dot')).toBeNull();
+  });
+});
+
+describe('Bookmarked tab container association', () => {
+  it('shows the container dash and reopens the bookmark in its container', () => {
+    renderer.applyContainerState({ containers: CONTAINERS, sites: {} });
+    window.customBookmarks = [
+      { id: 'b-work', type: 'link', title: 'Work site', url: 'https://work.example/', favicon: null, tabId: null, containerId: 'work' }
+    ];
+
+    bookmarks.renderCustomBookmarks();
+
+    const btn = document.querySelector('.bookmark-item');
+    expect(btn.classList.contains('has-container')).toBe(true);
+    expect(btn.querySelector('.bookmark-container-stripe')).not.toBeNull();
+    expect(btn.style.getPropertyValue('--container-color')).toBe('#f18e32');
+
+    btn.click();
+
+    const bookmarkTab = window.tabs.find((tab) => tab.url === 'https://work.example/');
+    expect(bookmarkTab.containerId).toBe('work');
+    expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
+      bookmarkTab.id,
+      'https://work.example/',
+      expect.objectContaining({ containerId: 'work' })
+    );
+  });
+
+  it('does not give a plain bookmark the active tab container', () => {
+    renderer.applyContainerState({ containers: CONTAINERS, sites: {} });
+    renderer.createTab('https://active.example/', true, null, false, false, 'work');
+    window.customBookmarks = [
+      { id: 'b-plain', type: 'link', title: 'Plain', url: 'https://plain.example/', favicon: null, tabId: null }
+    ];
+
+    bookmarks.renderCustomBookmarks();
+    document.querySelector('.bookmark-item').click();
+
+    const plainTab = window.tabs.find((tab) => tab.url === 'https://plain.example/');
+    expect(plainTab.containerId).toBe('none');
+    const createCall = window.naptureAPI.createTab.mock.calls.find((call) => call[1] === 'https://plain.example/');
+    expect(createCall[2].containerId).toBeUndefined();
+  });
+
+  it('remembers the container of a tab dropped onto the bookmarks area', () => {
+    renderer.applyContainerState({ containers: CONTAINERS, sites: {} });
+    const tabId = renderer.createTab('https://dropped.example/', true, null, false, false, 'work');
+
+    document.getElementById('bookmarks-container').dispatchEvent(dropEvent({
+      tabId,
+      title: 'Dropped',
+      url: 'https://dropped.example/',
+      favicon: null,
+      containerId: 'work'
+    }));
+
+    const bookmark = window.customBookmarks.find((item) => item.url === 'https://dropped.example/');
+    expect(bookmark).toBeTruthy();
+    expect(bookmark.containerId).toBe('work');
   });
 });
 
