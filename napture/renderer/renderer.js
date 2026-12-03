@@ -18,6 +18,8 @@ if (typeof window !== 'undefined' && !window.naptureAPI) {
     onTabLoadingState: () => () => {},
     onTabNavigated: () => () => {},
     onTabTitleUpdated: () => () => {},
+    onReaderModeState: () => () => {},
+    toggleReaderMode: () => Promise.resolve({}),
     onTabSlept: () => () => {},
     onTabFaviconUpdated: () => () => {},
     onOpenUrlInNewTab: () => () => {},
@@ -1997,7 +1999,9 @@ function createTab(url = 'napture://welcome', switchTo = true, customTabId = nul
     canGoForward: false,
     themeColor: null,
     containerId: targetContainerId,
-    openerTabId: activeTabId || null
+    openerTabId: activeTabId || null,
+    readerModeAvailable: false,
+    readerModeActive: false
   };
 
   tabs.push(newTab);
@@ -2157,7 +2161,9 @@ function buildPageActionsMenuItems() {
     dynamicBackground: currentSettings.dynamicBackground !== false,
     savedRule: getActivePageRule(),
     containers: choices,
-    currentContainerId: normalizeContainerId(activeTab.containerId)
+    currentContainerId: normalizeContainerId(activeTab.containerId),
+    readerModeAvailable: !!activeTab.readerModeAvailable,
+    readerModeActive: !!activeTab.readerModeActive
   });
 }
 
@@ -2310,6 +2316,24 @@ function handlePageAction(action, payload) {
     case 'page-actions-save-as':
       if (window.naptureAPI && window.naptureAPI.savePageAs) window.naptureAPI.savePageAs();
       break;
+    case 'page-actions-toggle-reader': {
+      if (!window.naptureAPI || typeof window.naptureAPI.toggleReaderMode !== 'function') break;
+      window.naptureAPI.toggleReaderMode().then((result) => {
+        if (!result || result.ok === false) {
+          if (result && result.available === false && activeTab) activeTab.readerModeAvailable = false;
+          if (result && result.error === 'unavailable') showToast(t('reader_mode_failed'));
+          else showToast(t('reader_mode_unavailable'));
+          return;
+        }
+        if (activeTab) {
+          activeTab.readerModeAvailable = result.available !== false;
+          activeTab.readerModeActive = !!result.active;
+        }
+      }).catch(() => {
+        showToast(t('reader_mode_failed'));
+      });
+      break;
+    }
   }
 }
 
@@ -3758,6 +3782,12 @@ window.naptureAPI.onTabLoadingState(({ tabId, isLoading }) => {
   }
   if (tab) {
     tab.isLoading = isLoading;
+    // A new document replaces the old one, so any reader view (and the
+    // article it was built from) is gone until the page reports back.
+    if (isLoading) {
+      tab.readerModeAvailable = false;
+      tab.readerModeActive = false;
+    }
 
     if (tabLoadingWatchdogs.has(tabId)) {
       clearTimeout(tabLoadingWatchdogs.get(tabId));
@@ -3851,6 +3881,18 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward }
     scheduleSessionSave();
   }
 });
+
+// Reader Mode availability for a page, decided by the main process after each
+// load (issue #107). The menu is rebuilt on open, so the entry reflects this.
+if (typeof window.naptureAPI.onReaderModeState === 'function') {
+  window.naptureAPI.onReaderModeState((data) => {
+    if (!data || !data.tabId) return;
+    const tab = tabs.find(t => t.id === data.tabId);
+    if (!tab) return;
+    tab.readerModeAvailable = !!data.available;
+    tab.readerModeActive = !!data.active;
+  });
+}
 
 window.naptureAPI.onTabTitleUpdated(({ tabId, title }) => {
   const tab = tabs.find(t => t.id === tabId);

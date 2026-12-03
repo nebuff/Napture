@@ -22,7 +22,8 @@
     eyedropper: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"></path><path d="M3 21v-3l9-9"></path><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"></path></svg>',
     inspect: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>',
     container: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 9h18"></path><path d="M9 21V9"></path></svg>',
-    database: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5v14a9 3 0 0 0 18 0V5"></path><path d="M3 12a9 3 0 0 0 18 0"></path></svg>'
+    database: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5v14a9 3 0 0 0 18 0V5"></path><path d="M3 12a9 3 0 0 0 18 0"></path></svg>',
+    reader: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"></path></svg>'
   };
 
   const DEFAULT_CONTAINER_ID = 'none';
@@ -115,6 +116,8 @@
    * @param {object|null} context.savedRule Rule matching the active URL, if any.
    * @param {Array} context.containers Container list.
    * @param {string} context.currentContainerId Active tab container.
+   * @param {boolean} context.readerModeAvailable Page has an extractable article.
+   * @param {boolean} context.readerModeActive Reader view is showing for the tab.
    */
   function buildPageActionsMenu(context) {
     const ctx = context || {};
@@ -144,7 +147,21 @@
       });
     }
 
-    const items = [
+    const items = [];
+
+    // Reader Mode only appears when the main process found an article in the
+    // current page; the label flips while the reader view is open.
+    if (ctx.readerModeAvailable) {
+      items.push({
+        label: ctx.readerModeActive ? translate('exit_reader_mode') : translate('reader_mode'),
+        action: 'page-actions-toggle-reader',
+        icon: ICONS.reader,
+        accelerator: ctx.readerModeActive ? translate('on') : ''
+      });
+      items.push({ type: 'separator' });
+    }
+
+    items.push(
       {
         label: translate('dynamic_background'),
         icon: ICONS.sparkles,
@@ -158,7 +175,7 @@
         accelerator: 'Ctrl+Shift+I',
         icon: ICONS.inspect
       }
-    ];
+    );
 
     const containers = buildContainerSubmenu(ctx.containers, ctx.currentContainerId);
     items.push({

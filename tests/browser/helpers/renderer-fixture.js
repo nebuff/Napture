@@ -25,6 +25,7 @@ const tabSleptHandlers = [];
 const themeColorHandlers = [];
 const pageColorHandlers = [];
 const suggestionSelectedHandlers = [];
+const readerModeHandlers = [];
 
 function installBrowserStubs() {
   // jsdom has no layout/observer/timer machinery; the renderer expects them.
@@ -81,6 +82,7 @@ function installApiMock(options = {}) {
   themeColorHandlers.length = 0;
   pageColorHandlers.length = 0;
   suggestionSelectedHandlers.length = 0;
+  readerModeHandlers.length = 0;
   const overrides = {
     getSettings: () => Promise.resolve({}),
     onSettingChanged: (cb) => { settingHandlers.push(cb); return () => {}; },
@@ -92,6 +94,7 @@ function installApiMock(options = {}) {
     onThemeColorUpdated: (cb) => { themeColorHandlers.push(cb); return () => {}; },
     onPageColorPicked: (cb) => { pageColorHandlers.push(cb); return () => {}; },
     onSuggestionSelected: (cb) => { suggestionSelectedHandlers.push(cb); return () => {}; },
+    onReaderModeState: (cb) => { readerModeHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
     getRecentDownloads: () => Promise.resolve([]),
@@ -181,6 +184,12 @@ function sendSuggestionSelected(suggestion) {
   for (const handler of suggestionSelectedHandlers) handler(suggestion);
 }
 
+// Pushes the reader-mode availability the main process reports after a load or
+// a toggle.
+function sendReaderModeState(data) {
+  for (const handler of readerModeHandlers) handler(data);
+}
+
 module.exports = {
   loadRendererFixture,
   setRendererSetting,
@@ -191,5 +200,6 @@ module.exports = {
   sendTabSlept,
   sendThemeColor,
   sendPageColorPicked,
-  sendSuggestionSelected
+  sendSuggestionSelected,
+  sendReaderModeState
 };

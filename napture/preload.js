@@ -250,6 +250,12 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   inspectActiveTab: () => ipcRenderer.invoke('inspect-active-tab'),
   viewPageSource: () => ipcRenderer.invoke('page-actions-view-source'),
   savePageAs: () => ipcRenderer.invoke('page-actions-save-as'),
+  toggleReaderMode: () => ipcRenderer.invoke('page-actions-toggle-reader-mode'),
+  onReaderModeState: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('reader-mode-state', subscription);
+    return () => ipcRenderer.removeListener('reader-mode-state', subscription);
+  },
   getContainers: () => ipcRenderer.invoke('containers:get-state'),
   createContainer: (data) => ipcRenderer.invoke('containers:create', data),
   updateContainer: (id, patch) => ipcRenderer.invoke('containers:update', { id, patch }),
