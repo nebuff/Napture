@@ -113,6 +113,8 @@ Install from [Napture Site](https://napture.xyz/)
 
 Head over to the [Latest Releases](https://github.com/nebuff/Napture/releases/latest) page and download the build for your platform.
 
-## License
+## License & Legal
 
 Distributed under the MIT License. See `LICENSE` for more information.
+
+Under the [Privacy Policy](https://napture.xyz/legal.html)
