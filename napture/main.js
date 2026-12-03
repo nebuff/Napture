@@ -20,6 +20,7 @@ const tabSleeper = require('./tab-sleeper');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
 const customBackgroundRules = require('./custom-background-rules');
+const siteData = require('./site-data');
 const faviconContrast = require('./favicon-contrast');
 const mediaDownloader = require('./media-download-options');
 const { getWidevineStatus, registerWidevineCdm, startWidevineComponents } = require('./widevine');
@@ -71,6 +72,49 @@ containerStore.setSessionModule(session);
 
 let downloadHistory = [];
 const activeDownloadItems = new Map();
+
+// ---- Per-site data & permissions (Settings > Site settings) ----
+// Napture grants its supported permissions without a prompt, so this store
+// keeps the last decision per origin. Settings uses it to show what each site
+// can access and to reset those grants; a stored block is still enforced below.
+function readSitePermissions() {
+  const stored = getSetting('sitePermissions', {});
+  return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+}
+
+function writeSitePermissions(permissions) {
+  try {
+    setSetting('sitePermissions', permissions && typeof permissions === 'object' && !Array.isArray(permissions) ? permissions : {});
+  } catch (e) {
+    console.error('Error saving site permissions:', e);
+  }
+}
+
+function getSitePermissionDecision(origin, permissionName) {
+  const host = siteData.normalizeHost(origin);
+  if (!host || !permissionName) return null;
+  const store = readSitePermissions();
+  for (const [key, record] of Object.entries(store)) {
+    if (!record || typeof record !== 'object') continue;
+    if (siteData.normalizeHost(key) !== host) continue;
+    const entry = record[permissionName];
+    if (entry && entry.decision) return entry.decision;
+  }
+  return null;
+}
+
+function recordSitePermission(origin, permissionName) {
+  const normalizedOrigin = siteData.normalizeOrigin(origin);
+  if (!normalizedOrigin || !siteData.PERMISSION_LABELS[permissionName]) return;
+  const store = readSitePermissions();
+  const record = store[normalizedOrigin] || {};
+  const existing = record[permissionName];
+  if (existing && existing.decision === 'allow') return;
+  record[permissionName] = { decision: 'allow', updatedAt: Date.now() };
+  store[normalizedOrigin] = record;
+  writeSitePermissions(store);
+}
+
 // Media downloads run through yt-dlp, not Chromium's DownloadItem, so they need
 // their own process map for progress, cancellation and shutdown cleanup.
 const activeMediaDownloads = new Map();
@@ -8991,6 +9035,121 @@ ipcMain.handle('clear-browsing-data', async (event, options = {}) => {
   return true;
 });
 
+// ---- Per-site data (Settings > Site settings) ----
+// The site list merges the history database, the default profile's cookies and
+// the recorded permission grants. Container partitions stay isolated and are
+// only touched by the explicit Clear all action.
+async function buildSiteDataPayload() {
+  const targetSession = session.defaultSession;
+  let cookies = [];
+  try { cookies = await targetSession.cookies.get({}); } catch (e) {}
+  let historyRows = [];
+  try { historyRows = require('./db/history').getAllHistory(); } catch (e) {}
+
+  return {
+    supported: {
+      cookies: true,
+      cache: typeof targetSession.clearData === 'function',
+      history: true,
+      permissions: true
+    },
+    sites: siteData.buildSiteSummaries({
+      historyRows,
+      cookieHosts: siteData.summarizeCookies(cookies),
+      permissions: readSitePermissions()
+    })
+  };
+}
+
+async function clearSiteStorageData(targetSession, origins, dataTypes) {
+  if (!targetSession || !Array.isArray(origins) || origins.length === 0) return;
+  if (typeof targetSession.clearData === 'function') {
+    await targetSession.clearData({ dataTypes, origins });
+    return;
+  }
+  // Older Electron builds can only filter storage (not cache) by origin.
+  if (dataTypes.includes('cache')) return;
+  const storages = ['cookies', 'localStorage', 'sessionStorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage'];
+  for (const origin of origins) {
+    try { await targetSession.clearStorageData({ origin, storages }); } catch (e) {}
+  }
+}
+
+// clearData's origin filter follows the cookie's origin, but a cookie set on a
+// parent domain (example.com for www.example.com) must be removed explicitly.
+async function removeCookiesForHost(targetSession, host) {
+  if (!targetSession || !targetSession.cookies) return;
+  let cookies = [];
+  try { cookies = await targetSession.cookies.get({}); } catch (e) { return; }
+  for (const cookie of cookies) {
+    if (!cookie || !cookie.name || !siteData.cookieMatchesHost(cookie.domain, host)) continue;
+    const cookieHost = String(cookie.domain || '').replace(/^\./, '');
+    if (!cookieHost) continue;
+    const protocol = cookie.secure ? 'https:' : 'http:';
+    const cookiePath = cookie.path && cookie.path.startsWith('/') ? cookie.path : '/';
+    try { await targetSession.cookies.remove(`${protocol}//${cookieHost}${cookiePath}`, cookie.name); } catch (e) {}
+  }
+}
+
+ipcMain.handle('site-data:list', () => buildSiteDataPayload());
+
+ipcMain.handle('site-data:clear', async (event, payload = {}) => {
+  const host = siteData.normalizeHost(payload && payload.host);
+  if (!host) throw new Error('Unknown site.');
+  const categories = new Set(Array.isArray(payload.categories) ? payload.categories : []);
+
+  let historyRows = [];
+  try { historyRows = require('./db/history').getAllHistory(); } catch (e) {}
+  const siteHistoryRows = historyRows.filter((row) => siteData.hostFromUrl(row && row.url) === host);
+  const origins = siteData.originsForHost(host, siteHistoryRows.map((row) => row.url));
+  const targetSession = session.defaultSession;
+
+  if (categories.has('cookies')) {
+    await clearSiteStorageData(targetSession, origins, ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems']);
+    await removeCookiesForHost(targetSession, host);
+    try { await targetSession.cookies.flushStore(); } catch (e) {}
+  }
+
+  if (categories.has('cache')) {
+    await clearSiteStorageData(targetSession, origins, ['cache']);
+  }
+
+  if (categories.has('history')) {
+    const ids = siteHistoryRows.map((row) => row.id);
+    if (ids.length > 0) deleteHistoryItems(ids);
+  }
+
+  if (categories.has('permissions')) {
+    const cleaned = siteData.removePermissionsForHost(readSitePermissions(), host);
+    writeSitePermissions(cleaned.permissions);
+  }
+
+  return buildSiteDataPayload();
+});
+
+ipcMain.handle('site-data:clear-all', async () => {
+  const dataTypes = ['cache', 'cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers'];
+  for (const targetSession of getAllBrowserSessions()) {
+    if (!targetSession) continue;
+    try {
+      if (typeof targetSession.clearData === 'function') {
+        await targetSession.clearData({ dataTypes });
+      } else {
+        await targetSession.clearStorageData({
+          storages: ['cookies', 'localStorage', 'sessionStorage', 'appcache', 'shadercache', 'cachestorage', 'serviceworkers', 'indexdb', 'websql']
+        });
+        await targetSession.clearCache();
+      }
+      try { await targetSession.cookies.flushStore(); } catch (e) {}
+    } catch (e) {
+      console.error('Error clearing site data:', e);
+    }
+  }
+  clearAllHistory();
+  writeSitePermissions({});
+  return buildSiteDataPayload();
+});
+
 function getDefaultSettings() {
   return {
     profileName: 'Default User',
@@ -10476,7 +10635,20 @@ app.whenReady().then(async () => {
       }
       return callback(true);
     }
-    callback(allowedPermissions.includes(permission));
+
+    // A recorded block wins; otherwise the normal allow list applies and a
+    // granted permission is recorded against the requesting site so Settings
+    // can show and reset what the site can access.
+    const requestingOrigin = (details && (details.requestingUrl || details.securityOrigin)) || '';
+    const trackedNames = siteData.permissionNamesForRequest(permission, details);
+    if (trackedNames.some((name) => getSitePermissionDecision(requestingOrigin, name) === 'block')) {
+      return callback(false);
+    }
+    const allowed = allowedPermissions.includes(permission);
+    if (allowed) {
+      for (const name of trackedNames) recordSitePermission(requestingOrigin, name);
+    }
+    callback(allowed);
   }
   function handlePermissionCheck(webContents, permission, requestingOrigin, details) {
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
@@ -10485,6 +10657,10 @@ app.whenReady().then(async () => {
         return false;
       }
       return true;
+    }
+    const trackedNames = siteData.permissionNamesForRequest(permission, details);
+    if (trackedNames.some((name) => getSitePermissionDecision(requestingOrigin, name) === 'block')) {
+      return false;
     }
     return allowedPermissions.includes(permission);
   }

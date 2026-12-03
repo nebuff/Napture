@@ -256,6 +256,9 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   deleteContainer: (id) => ipcRenderer.invoke('containers:delete', { id }),
   setContainerSite: (url, containerId) => ipcRenderer.invoke('containers:set-site', { url, containerId }),
   clearContainerData: (id) => ipcRenderer.invoke('containers:clear-data', { id }),
+  getSiteData: () => ipcRenderer.invoke('site-data:list'),
+  clearSiteData: (payload) => ipcRenderer.invoke('site-data:clear', payload),
+  clearAllSiteData: () => ipcRenderer.invoke('site-data:clear-all'),
   onContainersChanged: (callback) => {
     const subscription = (event, state) => callback(state);
     ipcRenderer.on('containers-changed', subscription);

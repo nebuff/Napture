@@ -348,6 +348,135 @@ describe('Containers settings management', () => {
   });
 });
 
+describe('Site settings section', () => {
+  it('includes the Site settings tab, site list, and confirmation dialog', () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const html = buildSettingsPage();
+
+    expect(html).toContain('data-target="sites"');
+    expect(html).toContain('id="sec-sites"');
+    expect(html).toContain('id="site-search-input"');
+    expect(html).toContain('id="site-settings-list"');
+    expect(html).toContain('id="site-settings-empty"');
+    expect(html).toContain('site-settings-detail-dropdown');
+    expect(html).toContain('id="btn-clear-all-site-data"');
+    expect(html).toContain('id="modal-site-confirm"');
+    expect(html).toContain('initSiteSettings()');
+    expect(html).toContain('window.naptureAPI.getSiteData');
+    expect(html).toContain('window.naptureAPI.clearSiteData');
+    expect(html).toContain('window.naptureAPI.clearAllSiteData');
+  });
+
+  it('exposes the site data bridge in both settings and tab preloads', () => {
+    const fs = require('fs');
+    for (const file of ['preload.js', 'tab-preload.js']) {
+      const source = fs.readFileSync(path.resolve(__dirname, '../../napture', file), 'utf8');
+      expect(source).toContain("getSiteData: () => ipcRenderer.invoke('site-data:list')");
+      expect(source).toContain("clearSiteData: (payload) => ipcRenderer.invoke('site-data:clear', payload)");
+      expect(source).toContain("clearAllSiteData: () => ipcRenderer.invoke('site-data:clear-all')");
+    }
+  });
+
+  it('lists, filters, and clears data for a single site', async () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const supported = { cookies: true, cache: true, history: true, permissions: true };
+    const sites = [
+      {
+        host: 'example.com',
+        origins: ['https://example.com'],
+        historyCount: 2,
+        historyLastVisit: Date.now(),
+        cookieCount: 3,
+        lastUsed: Date.now(),
+        permissions: [{ name: 'camera', label: 'Camera', decision: 'allow', updatedAt: Date.now() }]
+      },
+      {
+        host: 'cookies-only.test',
+        origins: [],
+        historyCount: 0,
+        historyLastVisit: null,
+        cookieCount: 1,
+        lastUsed: null,
+        permissions: []
+      }
+    ];
+    let cleared = null;
+    let clearAllCalled = false;
+    const api = {
+      getSiteData: () => Promise.resolve({ supported, sites }),
+      clearSiteData: (payload) => {
+        cleared = payload;
+        return Promise.resolve({ supported, sites: sites.filter((site) => site.host !== payload.host) });
+      },
+      clearAllSiteData: () => {
+        clearAllCalled = true;
+        return Promise.resolve({ supported, sites: [] });
+      }
+    };
+
+    const dom = new JSDOM(buildSettingsPage(), {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureAPI = new Proxy(api, {
+          get(target, prop) {
+            if (prop in target) return target[prop];
+            return () => Promise.resolve(null);
+          }
+        });
+        window.scrollTo = () => {};
+      }
+    });
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const document = dom.window.document;
+      expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(2);
+
+      const search = document.getElementById('site-search-input');
+      search.value = 'cookies-only';
+      search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(1);
+      search.value = '';
+      search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+
+      document.querySelector('.site-settings-row [data-site-open]').click();
+      const detail = document.getElementById('site-settings-detail');
+      expect(detail.textContent).toContain('example.com');
+      expect(detail.textContent).toContain('Camera · Allowed');
+
+      // The controls drop down from the selected row instead of rendering at
+      // the bottom of the page, and the same row closes them again.
+      expect(detail.parentElement.id).toBe('site-settings-list');
+      document.getElementById('btn-close-site-detail').click();
+      expect(document.getElementById('site-settings-detail')).toBeNull();
+
+      document.querySelector('.site-settings-row [data-site-open]').click();
+      document.querySelector('#site-settings-detail [data-site-action="cookies"]').click();
+      const modal = document.getElementById('modal-site-confirm');
+      expect(modal.style.display).toBe('flex');
+      expect(document.getElementById('site-confirm-desc').textContent).toContain('may be signed out');
+
+      document.getElementById('btn-confirm-site-action').click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(cleared).toEqual({ host: 'example.com', categories: ['cookies'] });
+      expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(1);
+
+      document.getElementById('btn-clear-all-site-data').click();
+      expect(modal.style.display).toBe('flex');
+      document.getElementById('btn-confirm-site-action').click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(clearAllCalled).toBe(true);
+      expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(0);
+      expect(document.getElementById('site-settings-empty').style.display).toBe('flex');
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+
 describe('Toolbar Layout Validation and Invariants', () => {
   const { validateToolbarLayout, DEFAULT_TOOLBAR_LAYOUT, getDefaultSettings } = require('../../napture/settings-ui');
 
