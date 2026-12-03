@@ -10,6 +10,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { unwrapRedirectUrl, isAuthOrSensitiveUrl, isBlurBackgroundEnabled } = require('./shared-utils');
+const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
   getMemoryTargetBytes,
@@ -1700,6 +1701,72 @@ function getActiveView(win) {
   return view;
 }
 
+// A link to another application on the machine (a desktop client's login
+// callback included) is handed to the OS, like Chrome and Firefox do. Electron
+// never does that by itself, so a browser-based login could not return to the
+// app that started it (issue #98).
+const recentExternalProtocolPrompts = new Map();
+
+async function openExternalProtocol(win, rawUrl) {
+  const protocol = externalProtocols.parseExternalProtocol(rawUrl);
+  if (!protocol) return false;
+
+  const promptKey = `${protocol.scheme}|${protocol.url}`;
+  const now = Date.now();
+  const lastPromptedAt = recentExternalProtocolPrompts.get(promptKey) || 0;
+  if (now - lastPromptedAt < 3000) return false;
+  recentExternalProtocolPrompts.set(promptKey, now);
+  if (recentExternalProtocolPrompts.size > 50) {
+    for (const [key, at] of recentExternalProtocolPrompts) {
+      if (now - at > 60000) recentExternalProtocolPrompts.delete(key);
+    }
+  }
+
+  const options = {
+    type: 'question',
+    buttons: [t('external_protocol_open'), t('external_protocol_cancel')],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: t('external_protocol_title'),
+    message: t('external_protocol_message', { scheme: protocol.scheme }),
+    detail: t('external_protocol_detail', { url: protocol.url })
+  };
+
+  let choice = null;
+  try {
+    choice = win && !win.isDestroyed()
+      ? await dialog.showMessageBox(win, options)
+      : await dialog.showMessageBox(options);
+  } catch (e) {
+    return false;
+  }
+  if (!choice || choice.response !== 0) return false;
+
+  try {
+    await shell.openExternal(protocol.url);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Hands a navigation that targets another application to the OS instead of
+// letting it fail as an unknown URL scheme. `will-navigate` covers a page
+// assignment and `will-redirect` covers an HTTP redirect to that URL.
+function watchExternalProtocols(contents, getWindow) {
+  if (!contents || contents.isDestroyed()) return;
+  const handler = (event, url, isInPlace, isMainFrame) => {
+    if (isMainFrame === false) return;
+    const protocol = externalProtocols.parseExternalProtocol(url);
+    if (!protocol) return;
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+    openExternalProtocol(typeof getWindow === 'function' ? getWindow() : null, protocol.url);
+  };
+  contents.on('will-navigate', handler);
+  contents.on('will-redirect', handler);
+}
+
 // Ensure we eat up the original pendingOpenUrl
 let pendingOpenUrl = null;
 
@@ -2930,6 +2997,15 @@ function setupTabView(view, tabId, win) {
     if (isMainFrame === false) return;
     if (!validatedURL || validatedURL.startsWith('napture://error') || validatedURL.startsWith('ne://error') || validatedURL.startsWith('about:blank')) return;
 
+    // Some platforms report a URL that belongs to another application as a
+    // failed load; hand it to the OS instead of showing an error page.
+    const externalProtocol = externalProtocols.parseExternalProtocol(validatedURL);
+    if (externalProtocol) {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      openExternalProtocol(getTargetWin() || getMainWindow(), externalProtocol.url);
+      return;
+    }
+
     const errorUrl = `napture://error/network?url=${encodeURIComponent(validatedURL)}&code=${errorCode}&desc=${encodeURIComponent(errorDescription || '')}`;
     setImmediate(() => {
       if (!webContents.isDestroyed()) {
@@ -3388,8 +3464,19 @@ function setupTabView(view, tabId, win) {
   // Custom NewebX Context Menu handler
   webContents.on('context-menu', (e, params) => handleContextMenu(e, params, webContents));
 
-  // Capture link clicks configured with target="_blank" and open them in a tab, while allowing popup/OAuth auth windows
+  // A link to another application (a desktop-client login callback included)
+  // is handed to the OS instead of failing as an unknown URL scheme.
+  watchExternalProtocols(webContents, () => getTargetWin() || win);
+
+  // Capture link clicks configured with target="_blank" and open them in a tab, while allowing popup windows
   webContents.setWindowOpenHandler((details) => {
+    // A page may also try to open another application directly; hand that to
+    // the OS instead of leaving an unopenable window.
+    if (externalProtocols.parseExternalProtocol(details.url)) {
+      openExternalProtocol(getTargetWin() || win, details.url);
+      return { action: 'deny' };
+    }
+
     const targetUrl = unwrapRedirectUrl(details.url);
     const sourceContainerId = getTabContainerId(tabId);
     const destinationContainerId = containerStore.resolveOpenContainerId(targetUrl, sourceContainerId);
@@ -3444,6 +3531,7 @@ function setupTabView(view, tabId, win) {
         childWindow.setMenuBarVisibility(false);
         childWindow.setAutoHideMenuBar(true);
       } catch (e) {}
+      watchExternalProtocols(childWindow.webContents, () => childWindow);
     }
   });
 
@@ -10454,7 +10542,7 @@ app.whenReady().then(async () => {
       try {
         const urlObj = new URL(details.url);
         const h = urlObj.hostname;
-        if (h !== 'localhost' && h !== '127.0.0.1' && !h.startsWith('192.168.') && !h.startsWith('10.')) {
+        if (h !== 'localhost' && h !== '127.0.0.1' && h !== '[::1]' && h !== '::1' && !h.startsWith('192.168.') && !h.startsWith('10.')) {
           return callback({ redirectURL: details.url.replace(/^http:\/\//i, 'https://') });
         }
       } catch (e) {}

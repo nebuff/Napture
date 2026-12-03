@@ -79,6 +79,7 @@ Packaging is **not** part of a normal contribution. CI and the release workflow 
 ```
 napture/
   main.js                 Electron main process: windows, WebContentsView tabs, IPC, menus
+  external-protocols.js   Links for other applications (riotclient://, steam://, ...) handed to the OS
   preload.js              Context-isolated bridge exposed as window.naptureAPI
   renderer/               Browser chrome UI (index.html, renderer.js, bookmarks.js, omnibar)
   renderer/style.css      Chrome styles
