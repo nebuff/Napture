@@ -1027,10 +1027,18 @@ if (isInternalPage()) {
       deleteContainer: (id) => ipcRenderer.invoke('containers:delete', { id }),
       setContainerSite: (url, containerId) => ipcRenderer.invoke('containers:set-site', { url, containerId }),
       clearContainerData: (id) => ipcRenderer.invoke('containers:clear-data', { id }),
+      getSiteData: (containerId) => ipcRenderer.invoke('site-data:list', { containerId }),
+      clearSiteData: (payload) => ipcRenderer.invoke('site-data:clear', payload),
+      clearAllSiteData: (containerId) => ipcRenderer.invoke('site-data:clear-all', { containerId }),
       onContainersChanged: (callback) => {
         const subscription = (event, state) => callback(state);
         ipcRenderer.on('containers-changed', subscription);
         return () => ipcRenderer.removeListener('containers-changed', subscription);
+      },
+      onSiteDataChanged: (callback) => {
+        const subscription = () => callback();
+        ipcRenderer.on('site-data-changed', subscription);
+        return () => ipcRenderer.removeListener('site-data-changed', subscription);
       },
       extensionsList: () => ipcRenderer.invoke('extensions:list'),
       extensionsInstall: (input) => ipcRenderer.invoke('extensions:install', input),

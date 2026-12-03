@@ -713,6 +713,80 @@ function buildSettingsPage() {
       max-width: 180px;
     }
 
+    /* Site data & permissions */
+    .site-settings-row {
+      cursor: pointer;
+    }
+
+    .site-settings-row-selected {
+      background-color: rgba(127, 140, 255, 0.08);
+    }
+
+    .site-settings-detail-dropdown {
+      background-color: rgba(0, 0, 0, 0.18);
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .site-settings-detail-dropdown .card-row {
+      padding-left: 32px;
+    }
+
+    .site-settings-toggle {
+      background: transparent;
+      border: none;
+      padding: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .site-settings-toggle:hover {
+      background: transparent;
+      color: var(--text-primary);
+    }
+
+    .site-settings-chevron {
+      display: block;
+      transition: transform 0.2s ease;
+    }
+
+    .site-settings-row-selected .site-settings-chevron,
+    .site-settings-toggle[aria-expanded="true"] .site-settings-chevron {
+      transform: rotate(180deg);
+    }
+
+    .site-settings-toggle[disabled] {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    .site-permissions-row-toggle {
+      cursor: pointer;
+    }
+
+    .site-permissions-row-toggle[data-disabled="true"] {
+      cursor: default;
+    }
+
+    .site-permissions-dropdown {
+      background-color: rgba(0, 0, 0, 0.10);
+    }
+
+    .site-settings-detail-dropdown .site-permissions-dropdown .card-row {
+      padding-left: 48px;
+    }
+
+    #site-settings-list .card-row:last-child {
+      border-bottom: none;
+    }
+
+    #site-settings-detail .card-row:last-child {
+      border-bottom: none;
+    }
+
     /* Form Controls */
     .control-group {
       display: flex;
@@ -1830,6 +1904,15 @@ function buildSettingsPage() {
         <span>${t('nav_containers')}</span>
       </li>
 
+      <li class="nav-item" data-target="sites">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="2" y1="12" x2="22" y2="12"></line>
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+        </svg>
+        <span>Site settings</span>
+      </li>
+
       <li class="nav-item" data-target="downloads">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
@@ -2234,6 +2317,49 @@ function buildSettingsPage() {
           </div>
         </div>
 
+        <!-- SECTION: Site data & permissions -->
+        <div class="section" id="sec-sites">
+          <div class="section-header"><h2 class="section-title">Site settings</h2></div>
+          <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 16px;">
+            View and clear the data each website has stored in Napture. Clearing cookies or site data may sign you out of a site or reset its preferences. Each container has its own cookies, storage and permissions; site history is shared across containers.
+          </div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <label class="row-label" for="site-container-select">Container</label>
+                <div class="row-desc">Pick the container whose site data you want to review. Each container keeps its own isolated data.</div>
+              </div>
+              <select id="site-container-select" aria-label="Container"></select>
+            </div>
+          </div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <label class="row-label" for="site-search-input">Find a site</label>
+                <div class="row-desc">Search websites with saved data or visit history.</div>
+              </div>
+              <input type="text" id="site-search-input" placeholder="Search sites" autocomplete="off" style="width: 240px;">
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">Clear all site data</div>
+                <div class="row-desc">Remove cookies, storage, cached files, visit history and saved permissions for every site in the selected container.</div>
+              </div>
+              <button class="btn btn-danger" id="btn-clear-all-site-data">Clear all site data</button>
+            </div>
+          </div>
+          <div class="card-group" id="site-settings-list"></div>
+          <div class="empty-state" id="site-settings-empty">
+            <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+            </svg>
+            <div class="empty-title">No sites with saved data</div>
+            <div>Websites appear here after they store cookies, request a permission, or show up in your history.</div>
+          </div>
+        </div>
+
         <!-- SECTION 7: Downloads -->
         <div class="section" id="sec-downloads">
           <div class="section-header"><h2 class="section-title">${t('sec_downloads')}</h2></div>
@@ -2508,6 +2634,18 @@ function buildSettingsPage() {
       <div class="modal-actions">
         <button class="btn" id="btn-close-modal">${t('cancel')}</button>
         <button class="btn btn-danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Site data confirmation Modal -->
+  <div class="modal-overlay" id="modal-site-confirm">
+    <div class="modal-box">
+      <h3 class="modal-title" id="site-confirm-title">Clear site data</h3>
+      <p class="modal-desc" id="site-confirm-desc"></p>
+      <div class="modal-actions">
+        <button class="btn" id="btn-cancel-site-confirm">Cancel</button>
+        <button class="btn btn-danger" id="btn-confirm-site-action">Confirm</button>
       </div>
     </div>
   </div>
@@ -5291,7 +5429,430 @@ ${getReleaseNotesSource()}
       }
     }
 
+    // --- Site data and permission controls ---
+    let siteSettingsState = { sites: [], supported: {}, selectedHost: '', permissionsOpenHost: '', query: '', containerId: 'none', containers: [] };
+    let sitePendingAction = null;
+    let siteSettingsRefreshTimer = null;
+
+    function siteMetaText(site) {
+      const parts = [];
+      if (site.cookieCount > 0) parts.push(site.cookieCount + (site.cookieCount === 1 ? ' cookie' : ' cookies'));
+      if (site.historyCount > 0) parts.push(site.historyCount + (site.historyCount === 1 ? ' history entry' : ' history entries'));
+      if (site.permissions && site.permissions.length > 0) {
+        parts.push(site.permissions.length + (site.permissions.length === 1 ? ' permission' : ' permissions'));
+      }
+      if (site.lastUsed) {
+        try { parts.push('Last used ' + new Date(site.lastUsed).toLocaleDateString()); } catch (e) {}
+      }
+      return parts.length > 0 ? parts.join(' · ') : 'No saved data';
+    }
+
+    function getSelectedSite() {
+      return siteSettingsState.sites.find(function (site) { return site.host === siteSettingsState.selectedHost; }) || null;
+    }
+
+    function siteContainerLabel(containerId) {
+      const container = siteSettingsState.containers.find(function (item) { return item.id === containerId; });
+      return container ? container.name : 'Default profile';
+    }
+
+    function renderSiteContainerSelect() {
+      const select = document.getElementById('site-container-select');
+      if (!select) return;
+      const options = [{ id: 'none', name: 'Default profile' }].concat(siteSettingsState.containers || []);
+      select.innerHTML = options.map(function (container) {
+        return '<option value="' + escapeHtml(container.id) + '">' + escapeHtml(container.name) + '</option>';
+      }).join('');
+      select.value = siteSettingsState.containerId;
+    }
+
+    function applyContainerChoices(state) {
+      siteSettingsState.containers = state && Array.isArray(state.containers) ? state.containers : [];
+      const stillExists = siteSettingsState.containers.some(function (item) { return item.id === siteSettingsState.containerId; });
+      if (siteSettingsState.containerId !== 'none' && !stillExists) siteSettingsState.containerId = 'none';
+      renderSiteContainerSelect();
+    }
+
+    function renderSiteSettingsList() {
+      const list = document.getElementById('site-settings-list');
+      const empty = document.getElementById('site-settings-empty');
+      if (!list) return;
+
+      const query = siteSettingsState.query.trim().toLowerCase();
+      const visible = siteSettingsState.sites.filter(function (site) {
+        return !query || site.host.indexOf(query) !== -1;
+      });
+
+      list.innerHTML = visible.map(function (site) {
+        const selected = site.host === siteSettingsState.selectedHost;
+        return '<div class="card-row site-settings-row' + (selected ? ' site-settings-row-selected' : '') + '" data-site-host="' + escapeHtml(site.host) + '">' +
+          '<div class="row-info">' +
+            '<div class="row-label">' + escapeHtml(site.host) + '</div>' +
+            '<div class="row-desc">' + escapeHtml(siteMetaText(site)) + '</div>' +
+          '</div>' +
+          '<button class="site-settings-toggle" data-site-open="' + escapeHtml(site.host) + '" aria-expanded="' + (selected ? 'true' : 'false') + '" aria-label="Site data controls">' +
+            '<svg class="site-settings-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
+          '</button>' +
+        '</div>' +
+        (selected ? siteDetailHtml(site) : '');
+      }).join('');
+
+      if (empty) {
+        const emptyTitle = empty.querySelector ? empty.querySelector('.empty-title') : null;
+        if (siteSettingsState.sites.length === 0) {
+          empty.style.display = 'flex';
+          if (emptyTitle) emptyTitle.textContent = 'No sites with saved data';
+        } else if (visible.length === 0) {
+          empty.style.display = 'flex';
+          if (emptyTitle) emptyTitle.textContent = 'No sites match your search';
+        } else {
+          empty.style.display = 'none';
+        }
+      }
+    }
+
+    function sitePermissionsHtml(site) {
+      const permissions = site.permissions || [];
+      const open = permissions.length > 0 && siteSettingsState.permissionsOpenHost === site.host;
+      const allowed = permissions.filter(function (permission) { return permission.decision !== 'block'; }).length;
+      const blocked = permissions.length - allowed;
+      const summary = permissions.length === 0
+        ? 'No permissions have been requested by this site.'
+        : allowed + ' allowed' + (blocked > 0 ? ' · ' + blocked + ' blocked' : '');
+
+      let dropdown = '';
+      if (open) {
+        const rows = permissions.map(function (permission) {
+          const isBlocked = permission.decision === 'block';
+          const label = String(permission.label || '').toLowerCase();
+          const desc = isBlocked
+            ? 'Blocked · this site cannot use ' + label + '. Remove the block to let it ask again.'
+            : 'Allowed · this site can use ' + label + ' without asking.';
+          return '<div class="card-row site-permission-row">' +
+            '<div class="row-info">' +
+              '<div class="row-label">' + escapeHtml(permission.label) + '</div>' +
+              '<div class="row-desc">' + escapeHtml(desc) + '</div>' +
+            '</div>' +
+            '<button class="btn" data-site-action="permission" data-site-host="' + escapeHtml(site.host) + '" data-permission-name="' + escapeHtml(permission.name) + '" data-permission-label="' + escapeHtml(permission.label) + '">' +
+              (isBlocked ? 'Remove block' : 'Revoke') +
+            '</button>' +
+          '</div>';
+        }).join('');
+        dropdown = '<div class="site-permissions-dropdown">' + rows +
+          '<div class="card-row">' +
+            '<div class="row-info">' +
+              '<div class="row-label">Reset all permissions</div>' +
+              '<div class="row-desc">Forget every permission decision recorded for this site.</div>' +
+            '</div>' +
+            '<button class="btn" data-site-action="permissions" data-site-host="' + escapeHtml(site.host) + '">Reset all</button>' +
+          '</div>' +
+        '</div>';
+      }
+
+      return '<div class="card-row site-permissions-row-toggle" data-site-permissions-toggle="' + escapeHtml(site.host) + '"' + (permissions.length === 0 ? ' data-disabled="true"' : '') + '>' +
+          '<div class="row-info">' +
+            '<div class="row-label">Permissions</div>' +
+            '<div class="row-desc">' + escapeHtml(summary) + '</div>' +
+          '</div>' +
+          '<button class="site-settings-toggle" data-site-permissions-toggle="' + escapeHtml(site.host) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="Show permissions"' + (permissions.length === 0 ? ' disabled' : '') + '>' +
+            '<svg class="site-settings-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
+          '</button>' +
+        '</div>' +
+        dropdown;
+    }
+
+    function siteDetailHtml(site) {
+
+      const supportsCache = siteSettingsState.supported && siteSettingsState.supported.cache;
+      const supportsHistory = siteSettingsState.supported && siteSettingsState.supported.history;
+      const historyText = site.historyCount > 0
+        ? site.historyCount + (site.historyCount === 1 ? ' entry' : ' entries') + " in your history for this site. Only this site's entries are removed."
+        : 'This site has no history entries.';
+
+      return '<div class="site-settings-detail-dropdown" id="site-settings-detail">' +
+        '<div class="card-row">' +
+          '<div class="row-info">' +
+            '<div class="row-label">' + escapeHtml(site.host) + '</div>' +
+            '<div class="row-desc">Site data and permissions stored by Napture for this website in ' + escapeHtml(siteContainerLabel(siteSettingsState.containerId)) + '.</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="card-row">' +
+          '<div class="row-info">' +
+            '<div class="row-label">Cookies & site data</div>' +
+            '<div class="row-desc">' + escapeHtml(String(site.cookieCount)) + " cookies plus local storage, IndexedDB, service workers and other site storage. Clearing this may sign you out or reset the site's preferences." + '</div>' +
+          '</div>' +
+          '<button class="btn btn-danger" data-site-action="cookies" data-site-host="' + escapeHtml(site.host) + '">Clear cookies & data</button>' +
+        '</div>' +
+        (supportsCache ? '<div class="card-row">' +
+          '<div class="row-info">' +
+            '<div class="row-label">Cached files</div>' +
+            '<div class="row-desc">Cached images, scripts and other files from this site. The next visit downloads them again. Other sites keep their cache.</div>' +
+          '</div>' +
+          '<button class="btn" data-site-action="cache" data-site-host="' + escapeHtml(site.host) + '">Clear cache</button>' +
+        '</div>' : '') +
+        (supportsHistory ? '<div class="card-row">' +
+          '<div class="row-info">' +
+            '<div class="row-label">Visit history</div>' +
+            '<div class="row-desc">' + escapeHtml(historyText) + '</div>' +
+          '</div>' +
+          '<button class="btn" data-site-action="history" data-site-host="' + escapeHtml(site.host) + '"' + (site.historyCount > 0 ? '' : ' disabled') + '>Clear history</button>' +
+        '</div>' : '') +
+        sitePermissionsHtml(site) +
+      '</div>';
+    }
+
+    function openSiteConfirm(title, desc, confirmLabel) {
+      const modal = document.getElementById('modal-site-confirm');
+      if (!modal) return;
+      document.getElementById('site-confirm-title').textContent = title;
+      document.getElementById('site-confirm-desc').textContent = desc;
+      const confirmButton = document.getElementById('btn-confirm-site-action');
+      confirmButton.textContent = confirmLabel || 'Confirm';
+      confirmButton.disabled = false;
+      modal.style.display = 'flex';
+    }
+
+    function closeSiteConfirm() {
+      const modal = document.getElementById('modal-site-confirm');
+      if (modal) modal.style.display = 'none';
+      sitePendingAction = null;
+    }
+
+    function applySiteDataPayload(payload) {
+      if (!payload || typeof payload !== 'object') return;
+      siteSettingsState.sites = Array.isArray(payload.sites) ? payload.sites : [];
+      siteSettingsState.supported = payload.supported || {};
+      if (siteSettingsState.selectedHost && !getSelectedSite()) {
+        siteSettingsState.selectedHost = '';
+        siteSettingsState.permissionsOpenHost = '';
+      }
+      renderSiteSettingsList();
+    }
+
+    function refreshSiteSettings() {
+      if (!window.naptureAPI || !window.naptureAPI.getSiteData) {
+        const empty = document.getElementById('site-settings-empty');
+        if (empty) {
+          empty.style.display = 'flex';
+          const title = empty.querySelector && empty.querySelector('.empty-title');
+          if (title) title.textContent = 'Site data is unavailable';
+        }
+        return Promise.resolve();
+      }
+      return window.naptureAPI.getSiteData(siteSettingsState.containerId).then(applySiteDataPayload).catch(function () {
+        showToast('Could not load site data. Restart Napture and try again.');
+      });
+    }
+
+    function clearSiteCategory(host, category) {
+      if (!window.naptureAPI || !window.naptureAPI.clearSiteData) return Promise.resolve();
+      const labels = {
+        cookies: 'Cookies and site data cleared.',
+        cache: 'Cached files cleared.',
+        history: 'Site history cleared.',
+        permissions: 'Site permissions reset.'
+      };
+      return window.naptureAPI.clearSiteData({ host: host, containerId: siteSettingsState.containerId, categories: [category] }).then(function (payload) {
+        applySiteDataPayload(payload);
+        showToast(labels[category] || 'Site data cleared.');
+      }).catch(function (err) {
+        showToast(String(err && err.message ? err.message : err));
+      });
+    }
+
+    function revokeSitePermission(host, permissionName, permissionLabel) {
+      if (!window.naptureAPI || !window.naptureAPI.clearSiteData) return Promise.resolve();
+      return window.naptureAPI.clearSiteData({
+        host: host,
+        containerId: siteSettingsState.containerId,
+        categories: ['permissions'],
+        permission: permissionName
+      }).then(function (payload) {
+        applySiteDataPayload(payload);
+        showToast((permissionLabel || 'Permission') + ' revoked for ' + host + '.');
+      }).catch(function (err) {
+        showToast(String(err && err.message ? err.message : err));
+      });
+    }
+
+    function confirmAndClearSite(host, category) {
+      const site = siteSettingsState.sites.find(function (item) { return item.host === host; });
+      if (!site) return;
+      let title = 'Clear site data';
+      let desc = '';
+      let label = 'Clear';
+      if (category === 'cookies') {
+        title = 'Clear cookies and site data for ' + host + '?';
+        desc = "This removes cookies, local storage, IndexedDB and service workers for this site. You may be signed out or lose saved preferences. Other sites are not affected.";
+        label = 'Clear cookies & data';
+      } else if (category === 'cache') {
+        title = 'Clear cached files for ' + host + '?';
+        desc = 'Cached files for this site will be downloaded again on the next visit. Other sites keep their cache.';
+        label = 'Clear cache';
+      } else if (category === 'history') {
+        title = 'Clear history for ' + host + '?';
+        desc = 'This removes ' + site.historyCount + ' history ' + (site.historyCount === 1 ? 'entry' : 'entries') + ' for this site. History for other sites stays intact.';
+        label = 'Clear history';
+      } else if (category === 'permissions') {
+        title = 'Reset permissions for ' + host + '?';
+        desc = 'Camera, microphone, location, notification and clipboard decisions recorded for this site will be forgotten.';
+        label = 'Reset permissions';
+      }
+      sitePendingAction = function () { return clearSiteCategory(host, category); };
+      openSiteConfirm(title, desc, label);
+    }
+
+    function initSiteSettings() {
+      const list = document.getElementById('site-settings-list');
+      if (list) {
+        list.addEventListener('click', function (event) {
+          const permissionToggle = event.target.closest('[data-site-permissions-toggle]');
+          if (permissionToggle) {
+            if (permissionToggle.disabled) return;
+            if (permissionToggle.getAttribute('data-disabled') === 'true') return;
+            const toggleHost = siteSettingsState.selectedHost;
+            siteSettingsState.permissionsOpenHost = siteSettingsState.permissionsOpenHost === toggleHost ? '' : toggleHost;
+            renderSiteSettingsList();
+            return;
+          }
+          const actionButton = event.target.closest('button[data-site-action]');
+          if (actionButton) {
+            if (actionButton.disabled) return;
+            const permissionName = actionButton.getAttribute('data-permission-name');
+            if (permissionName) {
+              revokeSitePermission(
+                actionButton.getAttribute('data-site-host'),
+                permissionName,
+                actionButton.getAttribute('data-permission-label')
+              );
+              return;
+            }
+            confirmAndClearSite(actionButton.getAttribute('data-site-host'), actionButton.getAttribute('data-site-action'));
+            return;
+          }
+          const row = event.target.closest('[data-site-host]');
+          if (!row) return;
+          const host = row.getAttribute('data-site-host');
+          // The chevron opens the row's dropdown and collapses it again.
+          const nextHost = siteSettingsState.selectedHost === host ? '' : host;
+          if (nextHost !== siteSettingsState.permissionsOpenHost) siteSettingsState.permissionsOpenHost = '';
+          siteSettingsState.selectedHost = nextHost;
+          renderSiteSettingsList();
+          const detail = document.getElementById('site-settings-detail');
+          if (detail && detail.scrollIntoView) detail.scrollIntoView({ block: 'nearest' });
+        });
+      }
+
+      const search = document.getElementById('site-search-input');
+      if (search) {
+        search.addEventListener('input', function () {
+          siteSettingsState.query = search.value;
+          renderSiteSettingsList();
+        });
+      }
+
+      const containerSelect = document.getElementById('site-container-select');
+      if (containerSelect) {
+        containerSelect.addEventListener('change', function () {
+          siteSettingsState.containerId = containerSelect.value || 'none';
+          siteSettingsState.selectedHost = '';
+          refreshSiteSettings();
+        });
+      }
+
+      const clearAllButton = document.getElementById('btn-clear-all-site-data');
+      if (clearAllButton) {
+        clearAllButton.addEventListener('click', function () {
+          const containerLabel = siteContainerLabel(siteSettingsState.containerId);
+          const isDefaultProfile = siteSettingsState.containerId === 'none';
+          sitePendingAction = function () {
+            if (!window.naptureAPI || !window.naptureAPI.clearAllSiteData) return Promise.resolve();
+            return window.naptureAPI.clearAllSiteData(siteSettingsState.containerId).then(function (payload) {
+              siteSettingsState.selectedHost = '';
+              applySiteDataPayload(payload);
+              showToast('All site data cleared for ' + containerLabel + '.');
+            }).catch(function (err) {
+              showToast(String(err && err.message ? err.message : err));
+            });
+          };
+          openSiteConfirm(
+            'Clear data for all sites in ' + containerLabel + '?',
+            isDefaultProfile
+              ? 'This removes cookies, site storage, cached files, visit history and saved permissions for every website in the default profile. You may be signed out of sites.'
+              : 'This removes cookies, site storage and cached files for every website in this container. Other containers and the default profile keep their data. You may be signed out of sites.',
+            'Clear all site data'
+          );
+        });
+      }
+
+      const confirmButton = document.getElementById('btn-confirm-site-action');
+      if (confirmButton) {
+        confirmButton.addEventListener('click', function () {
+          const action = sitePendingAction;
+          sitePendingAction = null;
+          if (!action) return;
+          confirmButton.disabled = true;
+          confirmButton.textContent = 'Clearing...';
+          Promise.resolve(action()).then(function () {
+            closeSiteConfirm();
+          }, function () {
+            closeSiteConfirm();
+          });
+        });
+      }
+
+      const cancelButton = document.getElementById('btn-cancel-site-confirm');
+      if (cancelButton) cancelButton.addEventListener('click', closeSiteConfirm);
+      const siteModal = document.getElementById('modal-site-confirm');
+      if (siteModal) {
+        siteModal.addEventListener('click', function (event) {
+          if (event.target === siteModal) closeSiteConfirm();
+        });
+      }
+
+      function loadSiteContainers() {
+        if (window.naptureAPI && window.naptureAPI.getContainers) {
+          window.naptureAPI.getContainers().then(applyContainerChoices).catch(function () {});
+        }
+      }
+
+      renderSiteContainerSelect();
+      loadSiteContainers();
+      if (window.naptureAPI && window.naptureAPI.onContainersChanged) {
+        window.naptureAPI.onContainersChanged(function (state) {
+          applyContainerChoices(state);
+          refreshSiteSettings();
+        });
+      }
+
+      // A permission answered in a page tab (or cleared from another settings
+      // surface) refreshes this list, so the Permissions dropdown never shows
+      // stale grants.
+      if (window.naptureAPI && window.naptureAPI.onSiteDataChanged) {
+        window.naptureAPI.onSiteDataChanged(function () {
+          if (siteSettingsRefreshTimer) clearTimeout(siteSettingsRefreshTimer);
+          siteSettingsRefreshTimer = setTimeout(function () {
+            siteSettingsRefreshTimer = null;
+            refreshSiteSettings();
+          }, 150);
+        });
+      }
+
+      renderSiteSettingsList();
+      refreshSiteSettings();
+
+      const navTarget = document.querySelector('.nav-item[data-target="sites"]');
+      if (navTarget) {
+        navTarget.addEventListener('click', function () {
+          loadSiteContainers();
+          refreshSiteSettings();
+        });
+      }
+    }
+
     initContainerSettings();
+
+    initSiteSettings();
 
     loadExtensions();
 

@@ -217,6 +217,16 @@ function saveAllSettings(newSettings) {
   }
 }
 
+function getAllHistory() {
+  if (!db) initDB();
+  try {
+    return db.prepare('SELECT * FROM history ORDER BY last_visited_timestamp DESC').all();
+  } catch (e) {
+    console.error('Error getting all history:', e);
+    return [];
+  }
+}
+
 function clearAllHistory() {
   if (!db) initDB();
   try {
@@ -440,6 +450,7 @@ module.exports = {
   closeDB,
   addHistory,
   searchHistory,
+  getAllHistory,
   getSetting,
   setSetting,
   getAllSettings,

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en" data-nb-surface="chrome" data-nb-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: mediastream:;">
+  <link rel="stylesheet" href="../styles/design-system.css">
+  <script src="../i18n.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+    }
+    /* Painted surface comes from .nb-card -- only overlay geometry lives here. */
+    body {
+      padding: var(--nb-space-6);
+      font-family: var(--nb-font-sans);
+      color: var(--nb-text-primary);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .permission-card {
+      width: 100%;
+      animation: nb-pop-in var(--nb-duration-base) var(--nb-ease-out);
+    }
+    .permission-card[hidden] { display: none !important; }
+
+    .permission-title {
+      min-width: 0;
+      font-family: var(--nb-font-sans);
+      font-size: var(--nb-text-lg);
+      font-weight: var(--nb-weight-medium);
+      line-height: var(--nb-leading-tight);
+      color: var(--nb-text-secondary);
+      word-break: break-word;
+    }
+    .permission-title strong {
+      font-weight: var(--nb-weight-semibold);
+      color: var(--nb-text-primary);
+    }
+    .permission-close { flex-shrink: 0; margin: calc(var(--nb-space-1) * -1) calc(var(--nb-space-2) * -1) 0 0; }
+
+    .permission-body { padding: var(--nb-space-6) var(--nb-space-7); }
+
+    .permission-request {
+      display: flex;
+      align-items: center;
+      gap: var(--nb-space-5);
+      font-size: var(--nb-text-md);
+      color: var(--nb-text-secondary);
+    }
+    .permission-request-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: var(--nb-icon-lg);
+      height: var(--nb-icon-lg);
+      flex-shrink: 0;
+      color: var(--nb-text-muted);
+    }
+
+    .permission-device-panel {
+      margin-top: var(--nb-space-6);
+      padding: var(--nb-space-3);
+      border: 1px solid var(--nb-border-subtle);
+      border-radius: var(--nb-radius-xl);
+      background: var(--nb-bg-input-soft);
+    }
+    .permission-device-panel[hidden] { display: none !important; }
+
+    .permission-preview {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: var(--nb-radius-md);
+      background: var(--nb-black);
+      overflow: hidden;
+    }
+    .permission-preview[hidden] { display: none !important; }
+    .permission-preview video {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .permission-preview-chip {
+      position: absolute;
+      top: var(--nb-space-4);
+      right: var(--nb-space-4);
+    }
+
+    .permission-audio {
+      display: flex;
+      align-items: center;
+      gap: var(--nb-space-5);
+      height: var(--nb-control-xl);
+      padding: 0 var(--nb-space-5);
+      border-radius: var(--nb-radius-md);
+      background: var(--nb-bg-input-soft);
+    }
+    .permission-audio[hidden] { display: none !important; }
+    .permission-audio svg { flex-shrink: 0; color: var(--nb-text-muted); }
+    .permission-meter {
+      flex: 1;
+      height: var(--nb-space-3);
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-border-strong);
+      overflow: hidden;
+    }
+    .permission-meter-fill {
+      display: block;
+      width: 0;
+      height: 100%;
+      border-radius: inherit;
+      background: var(--nb-text-secondary);
+      transition: width var(--nb-duration-fast) linear;
+    }
+
+    .permission-select-wrap { margin-top: var(--nb-space-4); }
+    .permission-select-wrap .nb-select { cursor: pointer; }
+
+    .permission-actions { justify-content: flex-end; }
+    .permission-actions.is-stacked {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .permission-actions .nb-btn { min-width: 76px; }
+    .permission-actions.is-stacked .nb-btn { width: 100%; }
+  </style>
+</head>
+<body>
+  <div id="permission-card" class="permission-card nb-card nb-card--glass" role="dialog" aria-modal="true" hidden>
+    <header class="nb-card__header">
+      <div class="permission-title"><strong id="permission-host"></strong> <span id="permission-wants-to"></span></div>
+      <button type="button" id="permission-close" class="nb-icon-btn permission-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </header>
+
+    <div class="nb-card__body permission-body">
+      <div class="permission-request">
+        <span id="permission-icon" class="permission-request-icon"></span>
+        <span id="permission-label"></span>
+      </div>
+
+      <div id="permission-device-panel" class="permission-device-panel" hidden>
+        <div id="permission-preview" class="permission-preview">
+          <video id="permission-video" autoplay playsinline muted></video>
+          <button type="button" id="permission-preview-chip" class="permission-preview-chip nb-btn nb-btn--sm nb-btn--rounded nb-btn--success">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="6" width="14" height="12" rx="2"></rect>
+              <polygon points="16 10 22 7 22 17 16 14"></polygon>
+            </svg>
+            <span id="permission-preview-label"></span>
+          </button>
+        </div>
+
+        <div id="permission-audio" class="permission-audio" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="23"></line>
+            <line x1="8" y1="23" x2="16" y2="23"></line>
+          </svg>
+          <span class="permission-meter"><span id="permission-meter-fill" class="permission-meter-fill"></span></span>
+        </div>
+
+        <div class="permission-select-wrap">
+          <select id="permission-device-select" class="nb-select" aria-label="Device"></select>
+        </div>
+      </div>
+    </div>
+
+    <footer id="permission-actions" class="nb-card__footer permission-actions"></footer>
+  </div>
+
+  <script src="permission-prompt.js"></script>
+</body>
+</html>
