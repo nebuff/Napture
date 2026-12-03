@@ -496,6 +496,14 @@ const TRANSLATIONS = {
     reader_mode_reading_time: '{minutes} min read',
     reader_mode_unavailable: 'Reader Mode is not available for this page.',
     reader_mode_failed: 'Could not open Reader Mode.',
+    reader_mode_font_size: 'Font size',
+    reader_mode_font_smaller: 'Smaller text',
+    reader_mode_font_larger: 'Larger text',
+    reader_mode_theme: 'Reader theme',
+    reader_mode_theme_auto: 'Auto',
+    reader_mode_theme_light: 'Light',
+    reader_mode_theme_sepia: 'Sepia',
+    reader_mode_theme_dark: 'Dark',
 
     // Permission prompts
     permission_wants_to: 'wants to',

@@ -216,6 +216,185 @@ describe('reader-mode view', () => {
   });
 });
 
+describe('reader-mode dynamic background', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ARTICLE_HTML;
+    document.body.style.overflow = '';
+  });
+
+  afterEach(() => {
+    readerMode.closeReaderMode(document);
+  });
+
+  it('derives a light palette from a light page tone', () => {
+    const palette = readerMode.buildReaderPalette('#f7f3e8');
+    expect(palette).toBeTruthy();
+    expect(palette.isDark).toBe(false);
+    expect(palette.background).toContain('hsl(');
+    expect(palette.foreground).toContain('hsl(');
+    expect(palette.accent).toContain('hsl(');
+  });
+
+  it('derives a dark palette from a dark page tone', () => {
+    const palette = readerMode.buildReaderPalette('#101820');
+    expect(palette).toBeTruthy();
+    expect(palette.isDark).toBe(true);
+    expect(palette.background).toContain('hsl(');
+  });
+
+  it('keeps the default accent on neutral page tones', () => {
+    const palette = readerMode.buildReaderPalette('#ffffff');
+    expect(palette.accent).toBe('#3451c6');
+    expect(palette.focus).toBe('#4c6ef5');
+  });
+
+  it('ignores tones it cannot parse', () => {
+    expect(readerMode.buildReaderPalette(null)).toBeNull();
+    expect(readerMode.buildReaderPalette('')).toBeNull();
+    expect(readerMode.buildReaderPalette('not-a-colour')).toBeNull();
+  });
+
+  it('tints the reader surface with the page tone and reports it for the chrome', () => {
+    const article = readerMode.extractArticle(document);
+    const result = readerMode.openArticle(document, article, {}, '#c8102e');
+    const host = document.getElementById(readerMode.ROOT_ID);
+    const surface = host.shadowRoot.querySelector('.nb-reader');
+
+    expect(result.themeColor).toContain('hsl(');
+    expect(surface.style.getPropertyValue('--nb-reader-bg')).toBe(result.themeColor);
+    expect(surface.style.getPropertyValue('--nb-reader-accent')).toContain('hsl(');
+
+    // jsdom serialises the shorthand to rgb, so compare against the same value
+    // serialised through an identical declaration.
+    const probe = document.createElement('div');
+    probe.style.setProperty('background', result.themeColor, 'important');
+    expect(host.style.getPropertyValue('background')).toBe(probe.style.getPropertyValue('background'));
+  });
+
+  it('passes the tone through toggle and clears it on close', () => {
+    const opened = readerMode.toggleReaderMode(document, { themeColor: '#1a73e8' });
+    expect(opened.themeColor).toContain('hsl(');
+    const surface = document.getElementById(readerMode.ROOT_ID).shadowRoot.querySelector('.nb-reader');
+    expect(surface.style.getPropertyValue('--nb-reader-bg')).toBe(opened.themeColor);
+
+    const closed = readerMode.toggleReaderMode(document, {});
+    expect(closed.themeColor).toBeNull();
+  });
+
+  it('keeps the neutral surface when the page reports no tone', () => {
+    const article = readerMode.extractArticle(document);
+    const result = readerMode.openArticle(document, article, {}, null);
+    const surface = document.getElementById(readerMode.ROOT_ID).shadowRoot.querySelector('.nb-reader');
+
+    expect(result.themeColor).toBeNull();
+    expect(surface.style.getPropertyValue('--nb-reader-bg')).toBe('');
+  });
+});
+
+describe('reader-mode controls', () => {
+  function openReader(preferences, themeColor) {
+    const article = readerMode.extractArticle(document);
+    return readerMode.openArticle(document, article, {}, themeColor, preferences);
+  }
+
+  function surface() {
+    return document.getElementById(readerMode.ROOT_ID).shadowRoot.querySelector('.nb-reader');
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = ARTICLE_HTML;
+    document.body.style.overflow = '';
+  });
+
+  afterEach(() => {
+    readerMode.closeReaderMode(document);
+  });
+
+  it('changes the text size and stops at both limits', () => {
+    openReader({ fontSize: 1, theme: 'auto' }, '#c8102e');
+    const root = document.getElementById(readerMode.ROOT_ID).shadowRoot;
+    const larger = root.querySelector('[data-reader-action="larger"]');
+    const smaller = root.querySelector('[data-reader-action="smaller"]');
+    const label = root.querySelector('.nb-reader-size');
+
+    expect(surface().style.getPropertyValue('--nb-reader-font-scale')).toBe('1');
+
+    larger.click();
+    expect(surface().style.getPropertyValue('--nb-reader-font-scale')).toBe('1.15');
+    expect(label.textContent).toBe('115%');
+
+    larger.click();
+    larger.click();
+    larger.click();
+    expect(label.textContent).toBe('150%');
+    expect(larger.disabled).toBe(true);
+    larger.click();
+    expect(label.textContent).toBe('150%');
+
+    for (let i = 0; i < 6; i += 1) smaller.click();
+    expect(label.textContent).toBe('90%');
+    expect(smaller.disabled).toBe(true);
+  });
+
+  it('switches between the auto, light, sepia and dark themes', () => {
+    openReader({ fontSize: 1, theme: 'auto' }, '#c8102e');
+    const root = document.getElementById(readerMode.ROOT_ID).shadowRoot;
+    const themeButton = (theme) => root.querySelector('[data-reader-theme="' + theme + '"]');
+    const autoTone = surface().style.getPropertyValue('--nb-reader-bg');
+
+    themeButton('light').click();
+    expect(surface().style.getPropertyValue('--nb-reader-bg')).toBe('#f6f5f2');
+    expect(themeButton('light').getAttribute('aria-pressed')).toBe('true');
+
+    themeButton('sepia').click();
+    expect(surface().style.getPropertyValue('--nb-reader-bg')).toBe('#f4ecd8');
+    expect(themeButton('light').getAttribute('aria-pressed')).toBe('false');
+
+    themeButton('dark').click();
+    expect(surface().style.getPropertyValue('--nb-reader-fg')).toBe('#e7e7ea');
+
+    themeButton('auto').click();
+    expect(surface().style.getPropertyValue('--nb-reader-bg')).toBe(autoTone);
+    expect(themeButton('auto').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('reports preference changes so the browser can remember them', () => {
+    const events = [];
+    const listener = (event) => events.push(event.detail);
+    document.addEventListener('napture-reader-prefs', listener);
+    try {
+      openReader({ fontSize: 1, theme: 'auto' }, '#c8102e');
+      const root = document.getElementById(readerMode.ROOT_ID).shadowRoot;
+      root.querySelector('[data-reader-action="larger"]').click();
+      root.querySelector('[data-reader-theme="dark"]').click();
+    } finally {
+      document.removeEventListener('napture-reader-prefs', listener);
+    }
+
+    expect(events.length).toBe(2);
+    expect(events[0]).toMatchObject({ fontSize: 1.15, theme: 'auto' });
+    expect(events[1]).toMatchObject({ theme: 'dark', themeColor: '#16171b' });
+  });
+
+  it('restores stored preferences when the view opens', () => {
+    const result = openReader({ fontSize: 1.3, theme: 'sepia' }, '#ffffff');
+    const root = document.getElementById(readerMode.ROOT_ID).shadowRoot;
+
+    expect(root.querySelector('.nb-reader-size').textContent).toBe('130%');
+    expect(root.querySelector('[data-reader-theme="sepia"]').getAttribute('aria-pressed')).toBe('true');
+    // The window tint follows the sepia surface, not the page tone.
+    expect(result.themeColor).toBe('#f4ecd8');
+  });
+
+  it('snaps stored values outside the offered options to safe defaults', () => {
+    expect(readerMode.normalizeReaderPreferences({ fontSize: 99, theme: 'neon' }))
+      .toEqual({ fontSize: 1.5, theme: 'auto' });
+    expect(readerMode.normalizeReaderPreferences(null)).toEqual({ fontSize: 1, theme: 'auto' });
+    expect(readerMode.normalizeReaderPreferences({ fontSize: 1.12, theme: 'dark' }))
+      .toEqual({ fontSize: 1.15, theme: 'dark' });
+  });
+});
+
 describe('reader-mode entry in the page actions menu', () => {
   const base = {
     url: 'https://example.com/story',
@@ -263,6 +442,21 @@ describe('reader-mode wiring', () => {
     expect(tabPreload).toContain('napture-reader-mode-closed');
   });
 
+  it('feeds the page tone into the reader view and follows it in the chrome', () => {
+    expect(main).toContain('getReaderThemeColor');
+    expect(main).toContain('applyReaderChromeTint');
+    expect(main).toContain('_naptureReaderThemeColor');
+    expect(main).toContain("themeColor: ' + JSON.stringify(readerTone)");
+  });
+
+  it('persists text size and theme choices made inside the view', () => {
+    expect(main).toContain("'reader-mode-prefs'");
+    expect(main).toContain('readerModePrefs');
+    expect(main).toContain('normalizeReaderModePreferences');
+    expect(main).toContain('readReaderModePreferences');
+    expect(tabPreload).toContain('napture-reader-prefs');
+  });
+
   it('exposes the reader mode bridge to the chrome renderer', () => {
     expect(preload).toContain('toggleReaderMode');
     expect(preload).toContain('onReaderModeState');
@@ -277,6 +471,9 @@ describe('reader-mode wiring', () => {
     expect(i18n.t('reader_mode_exit', 'en-US')).toBe('Exit reader mode');
     expect(i18n.t('reader_mode_unavailable', 'en-US')).toContain('not available');
     expect(i18n.tr('reader_mode_by', { author: 'Ada' }, 'en-US')).toBe('By Ada');
+    expect(i18n.t('reader_mode_font_size', 'en-US')).toBe('Font size');
+    expect(i18n.t('reader_mode_theme_light', 'en-US')).toBe('Light');
+    expect(i18n.t('reader_mode_theme_dark', 'en-US')).toBe('Dark');
   });
 });
 
