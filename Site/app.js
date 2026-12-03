@@ -7,6 +7,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const detectedDownloadTitle = document.getElementById('detected-download-title');
   const detectedDownloadMeta = document.getElementById('detected-download-meta');
   const latestReleaseMeta = document.getElementById('latest-release-meta');
+  const detectedFormatOptions = document.getElementById('detected-download-formats');
   const previewCanvasFrame = document.getElementById('browser-mockup');
 
   if (!Site || !detectedDownloadBtn) return;
@@ -24,6 +25,50 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (asset.format === 'rpm') return 'Fedora / RHEL';
     if (asset.format === 'deb') return 'Debian / Ubuntu';
     return Site.PLATFORM_LABELS[asset.platform] || platformLabel;
+  }
+
+  // Linux ships several package formats, so offer them all instead of a single guess.
+  const LINUX_PACKAGE_FORMATS = ['appimage', 'deb', 'rpm', 'tar.gz'];
+
+  function renderFormatOptions(assets, platform, architecture, primaryFormat) {
+    if (!detectedFormatOptions) return;
+    detectedFormatOptions.innerHTML = '';
+    detectedFormatOptions.hidden = true;
+    if (platform !== 'linux') return;
+
+    const options = LINUX_PACKAGE_FORMATS
+      .filter(format => format !== primaryFormat)
+      .map(format => {
+        const pool = assets.filter(asset => asset.platform === 'linux' && asset.format === format);
+        return pool.find(asset => asset.arch === architecture) || pool[0] || null;
+      })
+      .filter(Boolean);
+
+    if (options.length === 0) return;
+
+    options.forEach(asset => {
+      const link = document.createElement('a');
+      link.className = 'download-format-btn';
+      link.href = asset.url;
+
+      const name = document.createElement('span');
+      name.className = 'download-format-name';
+      name.textContent = asset.formatName.replace(/\s*\(.*\)$/, '');
+      link.appendChild(name);
+
+      const details = [`.${asset.format}`, Site.formatBytes(asset.size)];
+      if (asset.arch !== architecture) details.push(Site.ARCH_LABELS[asset.arch] || asset.arch);
+
+      const meta = document.createElement('span');
+      meta.className = 'download-format-meta';
+      meta.textContent = details.filter(Boolean).join(' \u2022 ');
+      link.appendChild(meta);
+
+      if (asset.digest) link.title = `SHA256: ${asset.digest}`;
+      detectedFormatOptions.appendChild(link);
+    });
+
+    detectedFormatOptions.hidden = false;
   }
 
   async function applyLatestRelease() {
@@ -57,6 +102,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       detectedDownloadBtn.href = release.html_url;
       if (detectedDownloadTitle) detectedDownloadTitle.textContent = 'Download on GitHub';
       if (detectedDownloadMeta) detectedDownloadMeta.textContent = `v${version} • See release assets`;
+      if (detectedFormatOptions) detectedFormatOptions.hidden = true;
       return;
     }
 
@@ -76,6 +122,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         detectedDownloadMeta.removeAttribute('title');
       }
     }
+
+    renderFormatOptions(assets, detectedPlatform, detectedArchitecture, asset.format);
   }
 
   applyLatestRelease();
