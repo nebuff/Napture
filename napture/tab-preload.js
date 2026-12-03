@@ -1247,6 +1247,18 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) reportUserActivity();
 });
 
+// Reader mode closes itself from inside the page (exit button, Esc). Tell the
+// main process so the three-dot menu label can follow.
+document.addEventListener('napture-reader-mode-closed', () => {
+  try { ipcRenderer.send('reader-mode-view-closed'); } catch (e) {}
+});
+
+// Text size and theme picked inside the view are browser preferences; relay
+// them so the main process can store them for the next article.
+document.addEventListener('napture-reader-prefs', (event) => {
+  try { ipcRenderer.send('reader-mode-prefs', event && event.detail ? event.detail : null); } catch (e) {}
+});
+
 const initScript = `
 (function() {
   try {

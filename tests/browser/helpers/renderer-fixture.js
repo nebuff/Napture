@@ -27,6 +27,7 @@ const pageColorHandlers = [];
 const suggestionSelectedHandlers = [];
 const zoomHandlers = [];
 const pasteAndGoHandlers = [];
+const readerModeHandlers = [];
 
 function installBrowserStubs() {
   // jsdom has no layout/observer/timer machinery; the renderer expects them.
@@ -87,6 +88,7 @@ function installApiMock(options = {}) {
   suggestionSelectedHandlers.length = 0;
   zoomHandlers.length = 0;
   pasteAndGoHandlers.length = 0;
+  readerModeHandlers.length = 0;
   const overrides = {
     getSettings: () => Promise.resolve({}),
     onSettingChanged: (cb) => { settingHandlers.push(cb); return () => {}; },
@@ -100,6 +102,7 @@ function installApiMock(options = {}) {
     onSuggestionSelected: (cb) => { suggestionSelectedHandlers.push(cb); return () => {}; },
     onZoomChanged: (cb) => { zoomHandlers.push(cb); return () => {}; },
     onPasteAndGo: (cb) => { pasteAndGoHandlers.push(cb); return () => {}; },
+    onReaderModeState: (cb) => { readerModeHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
     getRecentDownloads: () => Promise.resolve([]),
@@ -201,6 +204,12 @@ function sendPasteAndGo(text) {
   for (const handler of pasteAndGoHandlers) handler(text);
 }
 
+// Pushes the reader-mode availability the main process reports after a load or
+// a toggle.
+function sendReaderModeState(data) {
+  for (const handler of readerModeHandlers) handler(data);
+}
+
 module.exports = {
   loadRendererFixture,
   setRendererSetting,
@@ -213,5 +222,6 @@ module.exports = {
   sendPageColorPicked,
   sendSuggestionSelected,
   sendZoomChanged,
-  sendPasteAndGo
+  sendPasteAndGo,
+  sendReaderModeState
 };

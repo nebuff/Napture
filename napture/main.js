@@ -1598,6 +1598,123 @@ function getPageActionTarget(event) {
   return { win, state, view, url };
 }
 
+// ---------------------------------------------------------------------------
+// Reader Mode (issue #107)
+// ---------------------------------------------------------------------------
+// reader-mode.js runs inside the tab's page so extraction sees the live DOM.
+let readerModeSourceCache = null;
+
+function readReaderModeSource() {
+  if (readerModeSourceCache !== null) return readerModeSourceCache;
+  try {
+    readerModeSourceCache = fs.readFileSync(path.join(__dirname, 'reader-mode.js'), 'utf8');
+  } catch (err) {
+    console.error('[ReaderMode] Failed to load reader-mode.js:', err);
+    readerModeSourceCache = '';
+  }
+  return readerModeSourceCache;
+}
+
+// Text size and theme picked inside the reader view are browsing preferences,
+// not page state, so they live in the settings store and are restored on open.
+const READER_FONT_SCALES = [0.9, 1, 1.15, 1.3, 1.5];
+const READER_THEMES = ['auto', 'light', 'sepia', 'dark'];
+
+function normalizeReaderModePreferences(value) {
+  const source = value && typeof value === 'object' ? value : {};
+  const requested = Number(source.fontSize);
+  const fontSize = isFinite(requested) && requested > 0
+    ? READER_FONT_SCALES.reduce((best, step) => (
+      Math.abs(step - requested) < Math.abs(best - requested) ? step : best
+    ), READER_FONT_SCALES[0])
+    : 1;
+  const theme = READER_THEMES.indexOf(source.theme) !== -1 ? source.theme : 'auto';
+  return { fontSize, theme };
+}
+
+function readReaderModePreferences() {
+  try {
+    return normalizeReaderModePreferences(getSetting('readerModePrefs', {}));
+  } catch (e) {
+    return { fontSize: 1, theme: 'auto' };
+  }
+}
+
+function saveReaderModePreferences(value) {
+  const prefs = normalizeReaderModePreferences(value);
+  try { setSetting('readerModePrefs', prefs); } catch (e) {}
+  return prefs;
+}
+
+// Wraps an expression in the reader-mode module. The namespace the module
+// installs is restored afterwards, so the page never sees Napture's globals.
+function buildReaderModeScript(expression) {
+  return [
+    '(function () {',
+    '  var previous = window.NaptureReaderMode;',
+    '  try {',
+    readReaderModeSource(),
+    '    if (!window.NaptureReaderMode) return { ok: false, active: false, available: false, error: "unavailable" };',
+    '    return ' + expression + ';',
+    '  } catch (err) {',
+    '    return { ok: false, active: false, available: false, error: String((err && err.message) || err) };',
+    '  } finally {',
+    '    try {',
+    '      if (previous === undefined) delete window.NaptureReaderMode;',
+    '      else window.NaptureReaderMode = previous;',
+    '    } catch (e) {}',
+    '  }',
+    '})()'
+  ].join('\n');
+}
+
+function findTabIdForWebContents(contents) {
+  if (!contents) return null;
+  for (const [tabId, view] of tabViews) {
+    if (view && view.webContents && !view.webContents.isDestroyed() && view.webContents === contents) return tabId;
+  }
+  return null;
+}
+
+function sendReaderModeState(tabId, state) {
+  if (!tabId) return;
+  const targetWin = getWindowByTabId(tabId);
+  if (!targetWin || targetWin.isDestroyed()) return;
+  try {
+    targetWin.webContents.send('reader-mode-state', Object.assign({ tabId }, state));
+  } catch (e) {}
+}
+
+// Decides whether the three-dot menu shows a Reader Mode entry for this tab.
+async function refreshReaderModeState(tabId, contents) {
+  if (!contents || contents.isDestroyed()) return null;
+  let url = '';
+  try { url = contents.getURL(); } catch (e) {}
+  if (!/^https?:/i.test(url)) {
+    sendReaderModeState(tabId, { available: false, active: false });
+    return null;
+  }
+  try {
+    const state = await contents.executeJavaScript(buildReaderModeScript('window.NaptureReaderMode.scan(document)'), false);
+    const payload = {
+      available: !!(state && state.available),
+      active: !!(state && state.active),
+      title: (state && state.title) || ''
+    };
+    // A reload or navigation dropped the overlay: stop tinting the window with
+    // a reading tone that is no longer on screen.
+    if (!payload.active) {
+      const view = tabViews.get(tabId);
+      if (view) view._naptureReaderThemeColor = null;
+    }
+    sendReaderModeState(tabId, payload);
+    return payload;
+  } catch (err) {
+    sendReaderModeState(tabId, { available: false, active: false });
+    return null;
+  }
+}
+
 ipcMain.handle('start-page-color-pick', async (event) => {
   const target = getPageActionTarget(event);
   if (!target) return { error: 'Open a website tab first, then pick a color from it.' };
@@ -1691,6 +1808,111 @@ ipcMain.handle('page-actions-save-as', (event) => {
   } catch (e) {
     return false;
   }
+});
+
+// The tone the reader view should adopt: a custom per-site rule wins, then the
+// tone the page already reported. The master Dynamic Background toggle turns
+// the whole thing off, exactly like the chrome tint.
+function getReaderThemeColor(tabId, contents) {
+  try {
+    if (getSetting('dynamicBackground', true) === false) return null;
+  } catch (e) {}
+  let url = '';
+  try { url = contents.getURL(); } catch (e) {}
+  const customColor = getCustomPageBackground(url);
+  if (customColor) return customColor;
+  if (tabThemeColors.has(tabId)) return tabThemeColors.get(tabId) || null;
+  try {
+    const cached = resolveCachedThemeColor(url);
+    if (cached !== undefined) return cached;
+  } catch (e) {}
+  return null;
+}
+
+// Reader mode paints its own surface over the page, so the window's dynamic
+// background follows the reading tone while it is open and returns to the
+// page's own tone afterwards. The reading tone lives on the view so it is
+// dropped together with the tab that owned it.
+function applyReaderChromeTint(win, tabId, view) {
+  if (!tabId) return;
+  const targetWin = win && !win.isDestroyed() ? win : getWindowByTabId(tabId);
+  const targetView = view || tabViews.get(tabId);
+  const readerTone = targetView && targetView._naptureReaderThemeColor;
+  const color = readerTone || resolveStoredThemeColor(tabId);
+  if (color === undefined) return;
+  if (targetView && typeof targetView._naptureSetMaskColor === 'function') {
+    try { targetView._naptureSetMaskColor(color || 'transparent'); } catch (e) {}
+  }
+  if (targetWin && !targetWin.isDestroyed()) {
+    try { targetWin.webContents.send('theme-color-updated', { tabId, color: color || null }); } catch (e) {}
+  }
+}
+
+ipcMain.handle('page-actions-toggle-reader-mode', async (event) => {
+  const target = getPageActionTarget(event);
+  if (!target) return { ok: false, active: false, available: false, error: 'no-page' };
+  const contents = target.view.webContents;
+  const tabId = findTabIdForWebContents(contents);
+  try {
+    const labels = {
+      view: t('reader_mode'),
+      exit: t('reader_mode_exit'),
+      by: t('reader_mode_by'),
+      readingTime: t('reader_mode_reading_time'),
+      fontSize: t('reader_mode_font_size'),
+      fontSmaller: t('reader_mode_font_smaller'),
+      fontLarger: t('reader_mode_font_larger'),
+      theme: t('reader_mode_theme'),
+      themeAuto: t('reader_mode_theme_auto'),
+      themeLight: t('reader_mode_theme_light'),
+      themeSepia: t('reader_mode_theme_sepia'),
+      themeDark: t('reader_mode_theme_dark')
+    };
+    // The reader surface picks up the page's dynamic background tone, so the
+    // reading view and the window stay in step instead of clashing.
+    const readerTone = tabId ? getReaderThemeColor(tabId, contents) : null;
+    const result = await contents.executeJavaScript(
+      buildReaderModeScript(
+        'window.NaptureReaderMode.toggleReaderMode(document, { labels: ' + JSON.stringify(labels) +
+        ', themeColor: ' + JSON.stringify(readerTone) +
+        ', preferences: ' + JSON.stringify(readReaderModePreferences()) + ' })'
+      ),
+      false
+    );
+    if (tabId && result) {
+      target.view._naptureReaderThemeColor = result.active ? (result.themeColor || null) : null;
+      sendReaderModeState(tabId, {
+        available: result.available !== false,
+        active: !!result.active
+      });
+      applyReaderChromeTint(target.win || getWindowByTabId(tabId), tabId, target.view);
+    }
+    return result || { ok: false, active: false, available: false };
+  } catch (err) {
+    return { ok: false, active: false, available: false, error: String((err && err.message) || err) };
+  }
+});
+
+// The reader view also closes itself (exit button, Esc); keep the menu label
+// and the window tint in sync when that happens.
+ipcMain.on('reader-mode-view-closed', (event) => {
+  const tabId = findTabIdForWebContents(event.sender);
+  if (!tabId) return;
+  const view = tabViews.get(tabId);
+  if (view) view._naptureReaderThemeColor = null;
+  sendReaderModeState(tabId, { available: true, active: false });
+  applyReaderChromeTint(getWindowByTabId(tabId), tabId, view);
+});
+
+// Text size or theme changed inside the view: remember it, and let the window
+// tint follow the surface the reader actually chose.
+ipcMain.on('reader-mode-prefs', (event, detail) => {
+  saveReaderModePreferences(detail);
+  const tabId = findTabIdForWebContents(event.sender);
+  if (!tabId) return;
+  const view = tabViews.get(tabId);
+  if (view) view._naptureReaderThemeColor = (detail && detail.themeColor) || null;
+  applyReaderChromeTint(getWindowByTabId(tabId), tabId, view);
 });
 
 ipcMain.on('show-tab-context-menu', (event, items, coords) => {
@@ -3960,8 +4182,11 @@ function setupTabView(view, tabId, win) {
       // restored if a custom rule is later removed.
       const autoThemeColor = isBlended ? (result.color || null) : null;
       tabThemeColors.set(tabId, autoThemeColor);
-      // An explicit rule for this host wins over the detected tone.
-      const themeColor = getCustomPageBackground(webContents.getURL()) || autoThemeColor;
+      // An explicit rule for this host wins over the detected tone. Reader
+      // mode paints its own tone over the page, so a late extraction must not
+      // repaint the chrome with the colour underneath it.
+      const pageColor = getCustomPageBackground(webContents.getURL()) || autoThemeColor;
+      const themeColor = view._naptureReaderThemeColor || pageColor;
       setWebContentsMaskColor(themeColor);
 
       if (activeWin && !activeWin.isDestroyed()) {
@@ -4029,6 +4254,9 @@ function setupTabView(view, tabId, win) {
     injectRoundingCSS();
     injectRoundingElements(webContents);
     extractThemeColor();
+    // Whether this page has an extractable article decides if the three-dot
+    // menu offers Reader Mode.
+    refreshReaderModeState(tabId, webContents);
 
     // Add history tracking
     const url = webContents.getURL();
@@ -6261,6 +6489,9 @@ function resolveCachedThemeColor(url) {
 
 function resolveStoredThemeColor(tabId) {
   const view = tabViews.get(tabId);
+  // While reader mode is open the window should show the reading surface tone
+  // rather than the page's own colour.
+  if (view && view._naptureReaderThemeColor) return view._naptureReaderThemeColor;
   if (view && view.webContents && !view.webContents.isDestroyed()) {
     const customColor = getCustomPageBackground(view.webContents.getURL());
     if (customColor) return customColor;
@@ -6285,7 +6516,9 @@ function refreshAllTabBackgrounds() {
     const cachedAutoColor = resolveCachedThemeColor(url);
     const autoColor = tabThemeColors.has(tabId) ? tabThemeColors.get(tabId) : cachedAutoColor;
     const customColor = getCustomPageBackground(url);
-    const effectiveColor = customColor || (autoColor === undefined ? null : autoColor);
+    const effectiveColor = view._naptureReaderThemeColor
+      || customColor
+      || (autoColor === undefined ? null : autoColor);
     if (typeof view._naptureSetMaskColor === 'function') {
       try { view._naptureSetMaskColor(effectiveColor || 'transparent'); } catch (e) {}
     }
