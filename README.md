@@ -19,44 +19,99 @@
 
 ---
 
+<div align="center">
+
+<img width="780" alt="Napture browser" src="https://github.com/user-attachments/assets/94b00a66-d433-4367-be94-a8fae47731f7" />
+
+</div>
+
+---
+
 ## Features
 
-- **Modern & Minimalist UI** – Sleek, streamlined interface with customizable omnibar, sidebar widgets, and glassmorphism accents.
-- **Built-in Privacy & Content Blocking** – Automatic blocking of third-party tracking scripts, ads, and telemetry requests.
-- **Tab & Session Management** – Multi-tab workspace with session restore, tab previews, and memory-saving hibernation.
-- **Cross-Platform Compatibility** – Native packaging support for Linux (AppImage, Deb, Rpm, Flatpak, Snap), Windows (Installer & Portable), and macOS (Apple Silicon & Intel).
-- **Built-in Media Downloads** – Download YouTube audio (MP3) and video (MP4) in several qualities from the link bar's three-dot menu (Download Media › Audio › MP3 or Video › MP4). The downloader is powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg, both bundled at build time by `npm run fetch:media-tools` into `napture/bin` (shipped as `resources/bin`), so no system install is needed.
+### Everything you need, nothing you don't
+
+Napture packs the tools that make browsing faster, cleaner, and more private.
+
+<table border="0">
+  <tr>
+    <td width="55%" valign="middle">
+      <img src="https://github.com/user-attachments/assets/b378c05f-dc58-4916-9bd5-54bf2cea6051" alt="Napture low overhead" width="100%">
+    </td>
+    <td width="45%" valign="middle">
+      <h3>Low Overhead</h3>
+      <p>Napture is built for speed and efficiency. Even with a bunch of tabs open—including heavy sites like Spotify, GitHub, and Etsy, it maintains a remarkably low memory footprint of around 450 MiB. Your system stays snappy, leaving plenty of resources for the rest of your workflow.</p>
+    </td>
+  </tr>
+</table>
+
+<table border="0">
+  <tr>
+    <td width="45%" valign="middle">
+      <h3>Distraction-Free Reader Mode</h3>
+      <p>Strip away ads, sidebars, and clutter with one click. Reader Mode reformats articles into a clean, comfortable layout with adjustable text size, perfect for long reads.</p>
+    </td>
+    <td width="55%" valign="middle">
+      <img src="https://github.com/user-attachments/assets/81dd6358-8d3f-4734-8e3e-24840fe3a0c3" alt="Napture reader mode" width="100%">
+    </td>
+  </tr>
+</table>
+
+<table border="0">
+  <tr>
+    <td width="55%" valign="middle">
+      <img src="https://github.com/user-attachments/assets/751831b9-24ba-4fb2-a761-69af158738c3" alt="Napture multimedia playback" width="100%">
+    </td>
+    <td width="45%" valign="middle">
+      <h3>Rich Multimedia Playback</h3>
+      <p>Video and audio just work. Napture supports modern codecs and streaming out of the box, with full playback controls and picture-in-picture.</p>
+    </td>
+  </tr>
+</table>
+
+<table border="0">
+  <tr>
+    <td width="45%" valign="middle">
+      <h3>Dynamic, Adaptive Theming</h3>
+      <p>The browser adapts to your content. Napture can pull colors from the page you're viewing, like the album art on Spotify, and tint the entire interface to match, for a seamless, immersive look.</p>
+    </td>
+    <td width="55%" valign="middle">
+      <img src="https://github.com/user-attachments/assets/7a61d1d1-1ae1-4d0f-88f8-48c37e05423f" alt="Napture dynamic theming" width="100%">
+    </td>
+  </tr>
+</table>
+
+<table border="0">
+  <tr>
+    <td width="55%" valign="middle">
+      <img src="https://github.com/user-attachments/assets/622a0bf4-33da-43cb-8f14-8a442e061056" alt="Napture containers" width="100%">
+    </td>
+    <td width="45%" valign="middle">
+      <h3>Isolated Containers</h3>
+      <p>Keep parts of your browsing life separate. Containers isolate cookies, logins, and site data, so work, personal, and shopping tabs never mix, and trackers can't follow you between them.</p>
+    </td>
+  </tr>
+</table>
+
+<table border="0">
+  <tr>
+    <td width="45%" valign="middle">
+      <h3>Built-In Media Downloader</h3>
+      <p>Save media straight from the page. Napture can grab videos and audio from supported sites with a single click, so you can keep the content you care about.</p>
+    </td>
+    <td width="55%" valign="middle">
+      <img src="https://github.com/user-attachments/assets/e135e465-0d3a-4210-888e-6064819593db" alt="Napture media downloader" width="100%">
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## Installing
 
-Head over too the [Latest Releases](https://github.com/nebuff/Napture/releases/latest) page! And download for your version!
+Install from [Napture Site](https://napture.xyz/)
 
-### Need help figuring out what install?
-**Every version is tested and built for all possible editions so we surly have your computer!**
-
-**Mac Versions**
-
-1. Apple Sillicon - napture-x.x.x-arm64-macos.dmg
-
-2. Mac Intel - napture-x.x.x-x64-macos.dmg
-
-**Linux Versions**
-
-1. Fedora, Red Hat - napture-x.x.x-(arch, x86 & aarch64[arm64])-linux.rpm
-
-2. Debian, Ubuntu - napture-x.x.x-(arch, amd64[x86] & arm64)-linux.deb
-
-3. Other, Appimage - napture-x.x.x-(arch, x84 & arm64)-linux.AppImage
-
-4. Portable is avalible
-
-**Windows Versions**
-
-1. Snapdragon, ArmSOC - napture-x.x.x-arm64-windows.exe
-
-2. Intel, AMD, x86 - napture-0.22.4-x64-windows.exe
+Head over to the [Latest Releases](https://github.com/nebuff/Napture/releases/latest) page and download the build for your platform.
 
 ## License
 
