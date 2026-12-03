@@ -459,5 +459,59 @@ describe('Context Menu Handling', () => {
     expect(linkMenu).toContain("label: t('copy_clean_link')");
     expect(linkMenu).toContain('stripTrackingParams(params.linkURL)');
     expect(linkMenu).toContain('clipboard.writeText(params.linkURL)');
+  it('offers Copy Image for image targets and copies pixels instead of the URL', () => {
+    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const start = mainJsContent.indexOf("if (params && params.mediaType === 'image')");
+    const end = mainJsContent.indexOf("if (params && !params.linkURL && params.mediaType === 'none'", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const imageMenu = mainJsContent.slice(start, end);
+
+    const copyItemStart = imageMenu.indexOf("label: t('copy_image')");
+    const copyItemEnd = imageMenu.indexOf("label: t('copy_image_address')", copyItemStart);
+    expect(copyItemStart).toBeGreaterThan(-1);
+    expect(copyItemEnd).toBeGreaterThan(copyItemStart);
+    const copyItem = imageMenu.slice(copyItemStart, copyItemEnd);
+
+    // Copy Image writes the decoded image at the right-click point, never its URL.
+    expect(copyItem).toContain('targetWebContents.copyImageAt(params.x, params.y)');
+    expect(copyItem).not.toContain('clipboard.writeText');
+
+    const i18n = require('../../napture/i18n');
+    expect(i18n.t('copy_image', 'en-US')).toBe('Copy image');
+  });
+
+  it('offers the full video menu: open, save frame, copy frame and copy address', () => {
+    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const start = mainJsContent.indexOf("if (params && params.mediaType === 'video')");
+    const end = mainJsContent.indexOf("if (params && !params.linkURL && params.mediaType === 'none'", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const videoMenu = mainJsContent.slice(start, end);
+
+    // Open in new tab and copy address act on the element's source URL.
+    expect(videoMenu).toContain("label: t('open_video_new_tab')");
+    expect(videoMenu).toContain('openUrlInNewTab(params.srcURL, sourceContainerId)');
+    expect(videoMenu).toContain("label: t('copy_video_address')");
+    expect(videoMenu).toContain('clipboard.writeText(params.srcURL)');
+
+    // Save frame writes the frame at the click point to disk instead of the video.
+    expect(videoMenu).toContain("label: t('save_video_frame_as')");
+    expect(videoMenu).toContain('targetWebContents.saveVideoFrameAs(params.x, params.y)');
+
+    // Copy image copies the current frame, never the URL.
+    const copyItemStart = videoMenu.indexOf("label: t('copy_image')");
+    const copyItemEnd = videoMenu.indexOf("label: t('copy_video_address')", copyItemStart);
+    expect(copyItemStart).toBeGreaterThan(-1);
+    expect(copyItemEnd).toBeGreaterThan(copyItemStart);
+    const copyItem = videoMenu.slice(copyItemStart, copyItemEnd);
+    expect(copyItem).toContain('targetWebContents.copyVideoFrameAt(params.x, params.y)');
+    expect(copyItem).not.toContain('clipboard.writeText');
+    expect(copyItem).not.toContain('downloadURL');
+
+    const i18n = require('../../napture/i18n');
+    expect(i18n.t('open_video_new_tab', 'en-US')).toBe('Open video in new tab');
+    expect(i18n.t('save_video_frame_as', 'en-US')).toBe('Save video frame as...');
+    expect(i18n.t('copy_video_address', 'en-US')).toBe('Copy video address');
   });
 });
