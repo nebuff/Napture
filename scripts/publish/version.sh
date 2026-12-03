@@ -5,6 +5,10 @@
 #   ./scripts/publish/version.sh 0.23.0-beta.1      # beta (tag v0.23.0-beta.1)
 #   ./scripts/publish/version.sh 0.23.1 --no-push   # commit but do not push
 #
+# Also reachable as "npm run version -- <version> [options]". Because package.json
+# has a "version" script, npm would treat it as the lifecycle hook of the
+# "npm version" call below, so that call uses --ignore-scripts.
+#
 # Betas always carry a pre-release suffix. Without one the beta would ship the
 # same package version as the stable build and Linux package managers could not
 # tell them apart; with one, electron-builder writes 0.23.0-beta.1 as
@@ -98,7 +102,7 @@ fi
 
 HAD_PACKAGE_LOCK=0
 if [ -f package-lock.json ]; then HAD_PACKAGE_LOCK=1; fi
-npm version "$FULL_VERSION" --no-git-tag-version --allow-same-version >/dev/null
+npm version "$FULL_VERSION" --no-git-tag-version --allow-same-version --ignore-scripts >/dev/null
 # If no lockfile existed, npm version would create one; drop it again so the
 # commit only contains the version files that already existed.
 if [ "$HAD_PACKAGE_LOCK" -eq 0 ] && [ -f package-lock.json ]; then

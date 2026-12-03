@@ -7,6 +7,7 @@
   "scripts": {
     "start": "electron .",
     "test": "jest",
+    "version": "bash ./scripts/publish/version.sh",
     "verify:engine": "node scripts/verify-engine.js",
     "update-engine": "node scripts/update-engine.js",
     "fetch:media-tools": "node scripts/fetch-media-tools.js",
