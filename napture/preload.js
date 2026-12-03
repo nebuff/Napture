@@ -197,6 +197,18 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   zoomIn: () => ipcRenderer.send('zoom-in'),
   zoomOut: () => ipcRenderer.send('zoom-out'),
   zoomReset: () => ipcRenderer.send('zoom-reset'),
+  zoomTo: (percent) => ipcRenderer.send('zoom-set', percent),
+  onZoomChanged: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('zoom-changed', subscription);
+    return () => ipcRenderer.removeListener('zoom-changed', subscription);
+  },
+  onPasteAndGo: (callback) => {
+    const subscription = (event, text) => callback(text);
+    ipcRenderer.on('paste-and-go', subscription);
+    return () => ipcRenderer.removeListener('paste-and-go', subscription);
+  },
+  readClipboardText: () => ipcRenderer.invoke('clipboard:read-text'),
   openShortcutsWindow: () => ipcRenderer.send('open-shortcuts-window'),
   openNewWindow: () => ipcRenderer.send('open-new-window'),
   openAboutWindow: () => ipcRenderer.send('open-about-window'),

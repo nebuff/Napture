@@ -9,7 +9,7 @@ const { app, BrowserWindow, WebContentsView, View, webContents, ipcMain, session
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { unwrapRedirectUrl, isAuthOrSensitiveUrl, isBlurBackgroundEnabled } = require('./shared-utils');
+const { unwrapRedirectUrl, isAuthOrSensitiveUrl, isBlurBackgroundEnabled, stripTrackingParams } = require('./shared-utils');
 const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -2014,6 +2014,15 @@ function executeContextMenuRole(item, target) {
   setTimeout(applyEdit, 0);
 }
 
+// Middle-click paste in the address bar reads the clipboard before navigating.
+ipcMain.handle('clipboard:read-text', () => {
+  try {
+    return clipboard.readText();
+  } catch (err) {
+    return '';
+  }
+});
+
 ipcMain.on('context-menu-action', (event, index) => {
   try {
     const targetWin = getWindowFromWebContents(event.sender) || getMainWindow();
@@ -2043,6 +2052,28 @@ const handleContextMenu = (e, params, targetWebContents) => {
 
     const template = [];
     const sourceContainerId = getContainerForWebContents(targetWebContents);
+
+    // The address bar is the browser chrome's own field, and it is the only
+    // chrome surface whose right-click reaches the native menu (the toolbar
+    // consumes its own). "Paste and Go" belongs to that field; a page's inputs
+    // keep the stock edit menu.
+    const chromeWindow = getWindowFromWebContents(targetWebContents);
+    const isChromeTarget = !!(chromeWindow && !chromeWindow.isDestroyed() && chromeWindow.webContents === targetWebContents);
+    const pasteAndGoItem = isChromeTarget ? {
+      label: t('paste_and_go'),
+      click: () => {
+        let text = '';
+        try { text = clipboard.readText(); } catch (err) {}
+        if (!text || !text.trim()) return;
+        try {
+          if (!chromeWindow.isDestroyed() && chromeWindow.webContents && !chromeWindow.webContents.isDestroyed()) {
+            chromeWindow.webContents.send('paste-and-go', text);
+          }
+        } catch (err) {
+          console.error('[ContextMenu] Paste and go error:', err);
+        }
+      }
+    } : null;
 
     // Extension items sit at the top of the menu, like Chrome.
     try {
@@ -2091,6 +2122,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
           { role: 'copy' },
           { role: 'paste' },
           { role: 'selectAll' },
+          ...(pasteAndGoItem ? [{ type: 'separator' }, pasteAndGoItem] : []),
           { type: 'separator' }
         );
       } else {
@@ -2125,6 +2157,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
         { role: 'copy' },
         { role: 'paste' },
         { role: 'selectAll' },
+        ...(pasteAndGoItem ? [{ type: 'separator' }, pasteAndGoItem] : []),
         { type: 'separator' }
       );
     }
@@ -2146,6 +2179,18 @@ const handleContextMenu = (e, params, targetWebContents) => {
               clipboard.writeText(params.linkURL);
             } catch (err) {
               console.error('[ContextMenu] Copy link click error:', err);
+            }
+          }
+        },
+        {
+          // Campaign and click identifiers (utm_*, fbclid, gclid, ...) only
+          // track the visit, so a clean copy opens the same page without them.
+          label: t('copy_clean_link'),
+          click: () => {
+            try {
+              clipboard.writeText(stripTrackingParams(params.linkURL));
+            } catch (err) {
+              console.error('[ContextMenu] Copy clean link click error:', err);
             }
           }
         },
@@ -2300,6 +2345,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
             }
           }
         },
+        ...(pasteAndGoItem ? [{ type: 'separator' }, pasteAndGoItem] : []),
         { type: 'separator' },
         {
           label: t('save_as'),
@@ -3909,6 +3955,15 @@ function setupTabView(view, tabId, win) {
         webContents.setZoomFactor(zoomFactor);
       }
     } catch(e) {}
+    notifyZoomChanged(getTargetWin(), view, tabId);
+  });
+
+  // Ctrl+wheel and pinch zoom change the factor directly, bypassing the zoom
+  // IPC, so forward those too and the badge tracks every zoom path.
+  webContents.on('zoom-changed', () => {
+    const targetWin = getTargetWin();
+    if (!targetWin || targetWin.isDestroyed()) return;
+    notifyZoomChanged(targetWin, view, tabId);
   });
 
   webContents.on('destroyed', () => {
@@ -4217,7 +4272,8 @@ function setupTabView(view, tabId, win) {
         url: webContents.getURL(),
         title: webContents.getTitle(),
         canGoBack: webContents.navigationHistory ? webContents.navigationHistory.canGoBack() : false,
-        canGoForward: webContents.navigationHistory ? webContents.navigationHistory.canGoForward() : false
+        canGoForward: webContents.navigationHistory ? webContents.navigationHistory.canGoForward() : false,
+        zoomPercent: zoomPercentFor(view)
       });
     }
   };
@@ -5799,6 +5855,9 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
       newActiveView.setVisible(true);
     }
     setViewBackgroundThrottled(newActiveView, false);
+    // Also report the tab's own level: the navigation payload only arrives once
+    // the view has a URL, and a welcome tab still needs the badge reset.
+    notifyZoomChanged(win, newActiveView, tabId);
     hideSuggestionsView(win);
 
     // Apply valid viewport bounds BEFORE mounting to contentView so Chromium initializes with correct dimensions
@@ -5892,7 +5951,8 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
         url: effectiveNavUrl,
         title: newActiveView.webContents.getTitle() || 'New Tab',
         canGoBack: newActiveView.webContents.navigationHistory ? newActiveView.webContents.navigationHistory.canGoBack() : false,
-        canGoForward: newActiveView.webContents.navigationHistory ? newActiveView.webContents.navigationHistory.canGoForward() : false
+        canGoForward: newActiveView.webContents.navigationHistory ? newActiveView.webContents.navigationHistory.canGoForward() : false,
+        zoomPercent: zoomPercentFor(newActiveView)
       });
     }
   }
@@ -6751,6 +6811,27 @@ function setupKeyboardShortcuts(targetWebContents) {
   });
 }
 
+function zoomPercentFor(view) {
+  try {
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      return Math.round(view.webContents.getZoomFactor() * 100);
+    }
+  } catch (e) {}
+  return 100;
+}
+
+// The toolbar badge mirrors the active page's zoom. Shortcuts, the page actions
+// menu, ctrl+wheel/pinch and a level restored on navigation all report here.
+function notifyZoomChanged(win, view, tabId) {
+  if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) return;
+  const state = getWindowState(win);
+  const activeTabId = tabId || (state && state.activeTabId);
+  if (!activeTabId) return;
+  try {
+    win.webContents.send('zoom-changed', { tabId: activeTabId, percent: zoomPercentFor(view) });
+  } catch (e) {}
+}
+
 ipcMain.on('zoom-in', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win) return;
@@ -6759,6 +6840,7 @@ ipcMain.on('zoom-in', (event) => {
     const current = activeView.webContents.getZoomFactor();
     activeView.webContents.setZoomFactor(Math.min(current + 0.1, 3.0));
   }
+  notifyZoomChanged(win, activeView);
 });
 
 ipcMain.on('zoom-out', (event) => {
@@ -6769,6 +6851,7 @@ ipcMain.on('zoom-out', (event) => {
     const current = activeView.webContents.getZoomFactor();
     activeView.webContents.setZoomFactor(Math.max(current - 0.1, 0.5));
   }
+  notifyZoomChanged(win, activeView);
 });
 
 ipcMain.on('zoom-reset', (event) => {
@@ -6778,6 +6861,20 @@ ipcMain.on('zoom-reset', (event) => {
   if (activeView && activeView.webContents) {
     activeView.webContents.setZoomFactor(1.0);
   }
+  notifyZoomChanged(win, activeView);
+});
+
+// Wheel stepping over the toolbar badge sends an exact ladder level.
+ipcMain.on('zoom-set', (event, percent) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) return;
+  const value = Number(percent);
+  if (!Number.isFinite(value) || value <= 0) return;
+  const activeView = getActiveView(win);
+  if (activeView && activeView.webContents) {
+    activeView.webContents.setZoomFactor(Math.min(Math.max(value / 100, 0.5), 3.0));
+  }
+  notifyZoomChanged(win, activeView);
 });
 
 let shortcutsWindow = null;

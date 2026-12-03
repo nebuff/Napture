@@ -447,6 +447,20 @@ describe('Context Menu Handling', () => {
     expect(currentBounds).toEqual({ x: 200, y: 250, width: 215, height: 100 });
   });
 
+  it('offers Copy clean link on link menus', () => {
+    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const start = mainJsContent.indexOf("label: t('copy_link_address')");
+    expect(start).toBeGreaterThan(-1);
+    const end = mainJsContent.indexOf("label: t('open_image_new_tab')", start);
+    const linkMenu = mainJsContent.slice(start, end);
+
+    // The clean copy strips campaign/click identifiers, while the plain
+    // copy still keeps the exact URL the page linked to.
+    expect(linkMenu).toContain("label: t('copy_clean_link')");
+    expect(linkMenu).toContain('stripTrackingParams(params.linkURL)');
+    expect(linkMenu).toContain('clipboard.writeText(params.linkURL)');
+  });
+
   it('offers Copy Image for image targets and copies pixels instead of the URL', () => {
     const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
     const start = mainJsContent.indexOf("if (params && params.mediaType === 'image')");

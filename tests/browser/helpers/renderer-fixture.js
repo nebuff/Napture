@@ -25,6 +25,8 @@ const tabSleptHandlers = [];
 const themeColorHandlers = [];
 const pageColorHandlers = [];
 const suggestionSelectedHandlers = [];
+const zoomHandlers = [];
+const pasteAndGoHandlers = [];
 const readerModeHandlers = [];
 
 function installBrowserStubs() {
@@ -47,7 +49,9 @@ const SUBSCRIPTION_NAMES = [
   'onOpenUrlInNewTab',
   'onTriggerResize',
   'onWindowMaximizeState',
-  'onThemeColorUpdated'
+  'onThemeColorUpdated',
+  'onZoomChanged',
+  'onPasteAndGo'
 ];
 
 // Same no-ops the controller installs for itself when it runs outside Electron.
@@ -82,6 +86,8 @@ function installApiMock(options = {}) {
   themeColorHandlers.length = 0;
   pageColorHandlers.length = 0;
   suggestionSelectedHandlers.length = 0;
+  zoomHandlers.length = 0;
+  pasteAndGoHandlers.length = 0;
   readerModeHandlers.length = 0;
   const overrides = {
     getSettings: () => Promise.resolve({}),
@@ -94,6 +100,8 @@ function installApiMock(options = {}) {
     onThemeColorUpdated: (cb) => { themeColorHandlers.push(cb); return () => {}; },
     onPageColorPicked: (cb) => { pageColorHandlers.push(cb); return () => {}; },
     onSuggestionSelected: (cb) => { suggestionSelectedHandlers.push(cb); return () => {}; },
+    onZoomChanged: (cb) => { zoomHandlers.push(cb); return () => {}; },
+    onPasteAndGo: (cb) => { pasteAndGoHandlers.push(cb); return () => {}; },
     onReaderModeState: (cb) => { readerModeHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
@@ -184,6 +192,18 @@ function sendSuggestionSelected(suggestion) {
   for (const handler of suggestionSelectedHandlers) handler(suggestion);
 }
 
+// Pushes the zoom notification the main process emits after any zoom change,
+// including ctrl+wheel and the level restored on navigation.
+function sendZoomChanged(percent, tabId = 'tab-test') {
+  for (const handler of zoomHandlers) handler({ tabId, percent });
+}
+
+// Dispatches the text the main process reads from the clipboard when the
+// address bar's "Paste and Go" item is used.
+function sendPasteAndGo(text) {
+  for (const handler of pasteAndGoHandlers) handler(text);
+}
+
 // Pushes the reader-mode availability the main process reports after a load or
 // a toggle.
 function sendReaderModeState(data) {
@@ -201,5 +221,7 @@ module.exports = {
   sendThemeColor,
   sendPageColorPicked,
   sendSuggestionSelected,
+  sendZoomChanged,
+  sendPasteAndGo,
   sendReaderModeState
 };
