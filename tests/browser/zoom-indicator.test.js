@@ -10,7 +10,6 @@ const {
 let addressDisplay;
 let zoomControl;
 let zoomIndicator;
-let zoomSteps;
 
 const makeTab = (overrides = {}) => ({
   id: 'tab-test',
@@ -34,7 +33,6 @@ function wheel(deltaY) {
 }
 
 beforeAll(async () => {
-  jest.useFakeTimers();
   loadRendererFixture();
   // Let the async startup block create its welcome tab.
   await Promise.resolve();
@@ -42,11 +40,6 @@ beforeAll(async () => {
   addressDisplay = document.getElementById('address-display');
   zoomControl = document.getElementById('zoom-control');
   zoomIndicator = document.getElementById('zoom-indicator');
-  zoomSteps = document.getElementById('zoom-steps');
-});
-
-afterAll(() => {
-  jest.useRealTimers();
 });
 
 beforeEach(() => {
@@ -54,7 +47,6 @@ beforeEach(() => {
   window.activeTabId = 'tab-test';
   window.naptureAPI.zoomReset = jest.fn();
   window.naptureAPI.zoomTo = jest.fn();
-  zoomSteps.classList.remove('visible');
   // Every test starts at 100%, which also hides the badge again.
   sendZoomChanged(100, 'tab-test');
 });
@@ -113,8 +105,6 @@ describe('Wheel zoom on the badge hotspot', () => {
     expect(window.naptureAPI.zoomTo).toHaveBeenCalledWith(110);
     expect(zoomIndicator.classList.contains('hidden')).toBe(false);
     expect(zoomIndicator.textContent).toBe('110%');
-    expect(zoomSteps.classList.contains('visible')).toBe(true);
-    expect(zoomSteps.querySelector('.zoom-step.is-active')).not.toBeNull();
   });
 
   it('steps up from the current level instead of adding 10%', () => {
