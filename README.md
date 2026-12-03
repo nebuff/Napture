@@ -40,7 +40,7 @@ Napture packs the tools that make browsing faster, cleaner, and more private.
     </td>
     <td width="45%" valign="middle">
       <h3>Low Overhead</h3>
-      <p>Napture is built for speed and efficiency. Even with a bunch of tabs open—including heavy sites like Spotify, GitHub, and Etsy, it maintains a remarkably low memory footprint of around 450 MiB. Your system stays snappy, leaving plenty of resources for the rest of your workflow.</p>
+      <p>Napture is built for speed and efficiency. Even with a bunch of tabs open, including heavy sites like Spotify, GitHub, and Etsy, it maintains a remarkably low memory footprint of around 450 MiB. Your system stays snappy, leaving plenty of resources for the rest of your workflow.</p>
     </td>
   </tr>
 </table>
