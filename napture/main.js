@@ -4329,6 +4329,24 @@ const PAGE_MEDIA_HELPERS = `
   function isSilenced(el) {
     return !!el.muted;
   }
+  // Streaming services (Spotify, Deezer, Apple Music, Tidal, SoundCloud, ...)
+  // publish what is playing through the Media Session API. A page with a
+  // now-playing session is a real player even when its audio engine is a
+  // background <audio>/<video> hidden from assistive tech, is driven through
+  // WebAudio, or lives in a child frame this document cannot read. No GIF,
+  // autoplay ad or profile animation publishes now-playing metadata, so it is
+  // the signal that separates streaming playback from page decoration
+  // (issue #105).
+  function hasActiveMediaSession() {
+    try {
+      const session = navigator.mediaSession;
+      const metadata = session && session.metadata;
+      if (!metadata) return false;
+      return !!(metadata.title || metadata.artist);
+    } catch (e) {
+      return false;
+    }
+  }
   // Discord and other chat apps wrap GIFs, avatar/profile animations and
   // nameplates in an image role or hide them from assistive tech. A silent
   // audio track in a GIF transcode defeats the audio probe, so the wrapper is
@@ -4336,12 +4354,19 @@ const PAGE_MEDIA_HELPERS = `
   // label the asset through alt/title/test-id or a gif/sticker class instead
   // of aria-label (issue #71).
   function isMarkedAsImage(el) {
+    // aria-hidden/role=presentation hiding is how a streaming player keeps its
+    // audio engine out of the accessibility tree too, so it only counts as a
+    // decoration signal while no media session is publishing a track
+    // (issue #105). GIF/sticker/avatar labels always count.
+    const mediaSessionActive = hasActiveMediaSession();
     let node = el;
     for (let depth = 0; node && node.getAttribute && depth < 5; depth++, node = node.parentElement) {
       try {
         const role = node.getAttribute('role') || '';
-        if (role === 'img' || role === 'presentation' || role === 'none') return true;
-        if (node.getAttribute('aria-hidden') === 'true') return true;
+        if (role === 'img') return true;
+        if (role === 'presentation' || role === 'none' || node.getAttribute('aria-hidden') === 'true') {
+          if (!mediaSessionActive) return true;
+        }
         const labels = [
           node.getAttribute('aria-label'),
           node.getAttribute('alt'),
@@ -4711,7 +4736,20 @@ ${PAGE_MEDIA_HELPERS}
       if (isPlaying !== null) {
         await updateCachedMediaInfo(wc, tabId, isPlaying, win);
         broadcastMediaState({ tabId, state: isPlaying ? 'playing' : 'paused', mediaInfo: cachedMediaInfo });
+        return;
       }
+      // A player that only exposes a Media Session has no element to pause:
+      // its audio engine is WebAudio, a hidden player library, or a frame the
+      // page script cannot reach. Route the control through the media-key path
+      // next/previous already use, then re-read the session state (#105).
+      wc.sendInputEvent({ type: 'keyDown', keyCode: 'MediaPlayPause' });
+      wc.sendInputEvent({ type: 'keyUp', keyCode: 'MediaPlayPause' });
+      setTimeout(async () => {
+        if (!wc || wc.isDestroyed()) return;
+        await updateCachedMediaInfo(wc, tabId, undefined, win);
+        const stillPlaying = !!(cachedMediaInfo && cachedMediaInfo.tabId === tabId && cachedMediaInfo.playing);
+        broadcastMediaState({ tabId, state: stillPlaying ? 'playing' : 'paused', mediaInfo: cachedMediaInfo });
+      }, 250);
     }).catch(() => {});
   } else if (action === 'next') {
     wc.executeJavaScript(`
@@ -4874,6 +4912,40 @@ ipcMain.handle('get-os-window-focused', (event) => {
   }
 });
 
+// Streaming services can publish what is playing through the Media Session API
+// while their audio engine stays out of reach: a hidden <audio> built by their
+// player library, WebAudio output, a DRM/MSE element with no decoded audio
+// bytes, or a cross-origin child frame the top document cannot read. The
+// now-playing metadata is the same signal the OS media controls use, so it is
+// the last-resort detection path (issue #105).
+async function readMediaSessionInfo(wc, tabId) {
+  if (!wc || wc.isDestroyed()) return null;
+  try {
+    return await executeMediaScript(wc, tabId, `
+      (function() {
+${PAGE_MEDIA_HELPERS}
+        if (!hasActiveMediaSession()) return null;
+        const session = navigator.mediaSession;
+        const metadata = session.metadata;
+        const arts = metadata.artwork;
+        return {
+          playing: session.playbackState !== 'paused',
+          title: (metadata.title || '').trim(),
+          artist: (metadata.artist || '').trim(),
+          artwork: (arts && arts.length > 0) ? arts[arts.length - 1].src : null,
+          volume: 1,
+          muted: false,
+          hasVideo: false,
+          streaming: false,
+          mediaSessionOnly: true
+        };
+      })()
+    `);
+  } catch (e) {
+    return null;
+  }
+}
+
 // `options.probeOnly` inspects the page without publishing the result to the
 // shared widget state. The start-of-playback probe uses it so a muted
 // progressive ad or GIF leaves no cached info behind that the widget could
@@ -4959,20 +5031,29 @@ ${PAGE_MEDIA_HELPERS}
         };
       })()
     `);
+    let playerInfo = info;
+    if (!playerInfo) {
+      // Only trust metadata for a tab that is producing sound or already had a
+      // playback session the user started: an autoplay ad or GIF page that
+      // happens to publish stale metadata must not open the widget (#105).
+      const audibleNow = typeof wc.isCurrentlyAudible === 'function' && wc.isCurrentlyAudible();
+      const sessionOwned = mediaSessionTabIds.has(tabId) || audibleNow;
+      if (sessionOwned) playerInfo = await readMediaSessionInfo(wc, tabId);
+    }
     const ownerWin = winHint || getWindowByTabId(tabId);
     const ms = ownerWin ? getMediaState(ownerWin) : null;
-    if (info) {
-      info.tabId = tabId;
-      info.playing = (typeof isPlaying === 'boolean') ? isPlaying : info.playing;
+    if (playerInfo) {
+      playerInfo.tabId = tabId;
+      playerInfo.playing = (typeof isPlaying === 'boolean') ? isPlaying : playerInfo.playing;
       if (wc.isAudioMuted()) {
-        info.muted = true;
+        playerInfo.muted = true;
       }
-      if (!commit) return info;
+      if (!commit) return playerInfo;
       // Shared: every window mirrors the same cached info.
-      cachedMediaInfo = info;
+      cachedMediaInfo = playerInfo;
       lastActiveMediaTabId = tabId;
       if (ms) {
-        ms.cachedMediaInfo = info;
+        ms.cachedMediaInfo = playerInfo;
         ms.lastActiveMediaTabId = tabId;
       }
       syncMediaStateToWindows();
@@ -4986,7 +5067,7 @@ ${PAGE_MEDIA_HELPERS}
         syncMediaStateToWindows();
       }
     }
-    return info;
+    return playerInfo;
   } catch (e) { return null; }
 }
 
