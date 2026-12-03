@@ -205,7 +205,7 @@ describe('multimedia widget session gating in main.js', () => {
     // them is a stream (issues #14 and #88).
     expect(mainSource).toMatch(/for \(const delay of \[0, 700, 1800, 4000\]\)/);
     expect(mainSource).toMatch(/options\.probeOnly/);
-    expect(mainSource).toMatch(/if \(!commit\) return info;/);
+    expect(mainSource).toMatch(/if \(!commit\) return playerInfo;/);
   });
 
   test('does not report paused/stopped decoration as a media session', () => {
@@ -688,5 +688,137 @@ describe('main process reaches encapsulated and muted streaming sources (issue #
 
     expect(info).toEqual({ tabId: 'tab-1' });
     expect(mediaFrameByTabId.has('tab-1')).toBe(false);
+  });
+});
+
+// Regression tests for issue #105: Spotify and other streaming services never
+// opened the widget. Their players keep the audio engine in an element hidden
+// from assistive tech (aria-hidden / role=presentation, often inside the
+// player iframe) and publish what is playing through the Media Session API.
+// The hiding marked that element as a GIF/nameplate, and there was no
+// metadata-only path, so the widget never learned a track was playing.
+describe('streaming services are detected through the Media Session API (issue #105)', () => {
+  const TEST_ARTWORK = 'https://i.scdn.co/image/abc123';
+
+  function setMediaSession(metadata, playbackState = 'playing') {
+    Object.defineProperty(window.navigator, 'mediaSession', {
+      configurable: true,
+      value: { metadata, playbackState }
+    });
+  }
+
+  function clearMediaSession() {
+    Object.defineProperty(window.navigator, 'mediaSession', {
+      configurable: true,
+      value: undefined
+    });
+  }
+
+  const nowPlaying = (overrides = {}) => ({
+    title: 'Song Title',
+    artist: 'Artist Name',
+    artwork: [{ src: TEST_ARTWORK, sizes: '300x300' }],
+    ...overrides
+  });
+
+  function extractMediaSessionScript() {
+    return extractInjectedScript(mainSource, 'async function readMediaSessionInfo', '');
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    document.head.innerHTML = '';
+    clearMediaSession();
+  });
+
+  afterEach(() => clearMediaSession());
+
+  test('detects a hidden streaming player the page publishes a session for', () => {
+    setMediaSession(nowPlaying());
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(wrapper);
+
+    video({ src: 'blob:https://open.spotify.com/8f2d1c', muted: false, paused: false, currentTime: 20, parent: wrapper });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+    expect(info.title).toBe('Song Title');
+    expect(info.artist).toBe('Artist Name');
+    expect(info.artwork).toBe(TEST_ARTWORK);
+  });
+
+  test('detects a player hidden behind role=presentation', () => {
+    setMediaSession(nowPlaying());
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('role', 'presentation');
+    document.body.appendChild(wrapper);
+
+    video({ muted: false, paused: false, currentTime: 8, controls: true, videoWidth: 300, videoHeight: 300, parent: wrapper });
+
+    expect(detectMediaInfo()).not.toBeNull();
+  });
+
+  test('keeps ignoring hidden profile animations while no session is playing', () => {
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(wrapper);
+
+    video({ muted: false, paused: false, loop: true, audioBytes: 4096, parent: wrapper });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('a GIF label still wins over the now-playing metadata', () => {
+    setMediaSession(nowPlaying());
+    const anchor = document.createElement('a');
+    anchor.setAttribute('role', 'img');
+    anchor.setAttribute('aria-label', 'party parrot, gif');
+    document.body.appendChild(anchor);
+
+    video({ muted: false, paused: false, loop: true, audioBytes: 4096, parent: anchor });
+
+    expect(detectMediaInfo()).toBeNull();
+  });
+
+  test('reports a player that only publishes Media Session metadata', () => {
+    setMediaSession(nowPlaying());
+
+    const info = new Function(`return (${extractMediaSessionScript()});`)();
+
+    expect(info).not.toBeNull();
+    expect(info).toMatchObject({
+      mediaSessionOnly: true,
+      playing: true,
+      title: 'Song Title',
+      artist: 'Artist Name',
+      artwork: TEST_ARTWORK,
+      hasVideo: false
+    });
+  });
+
+  test('reports a paused Media Session so the widget keeps its play control', () => {
+    setMediaSession(nowPlaying(), 'paused');
+
+    const info = new Function(`return (${extractMediaSessionScript()});`)();
+
+    expect(info.playing).toBe(false);
+    expect(info.mediaSessionOnly).toBe(true);
+  });
+
+  test('has no metadata fallback when the page publishes no track', () => {
+    expect(new Function(`return (${extractMediaSessionScript()});`)()).toBeNull();
+  });
+});
+
+describe('main process gates the Media Session fallback (issue #105)', () => {
+  test('only reads now-playing metadata for an audible or already-playing tab', () => {
+    expect(mainSource).toMatch(/if \(!playerInfo\) \{[\s\S]*?isCurrentlyAudible\(\)[\s\S]*?mediaSessionTabIds\.has\(tabId\)[\s\S]*?readMediaSessionInfo\(wc, tabId\)/);
+  });
+
+  test('routes play/pause through the media key when no element is reachable', () => {
+    expect(mainSource).toMatch(/keyCode: 'MediaPlayPause'/);
   });
 });
