@@ -1990,6 +1990,63 @@ const handleContextMenu = (e, params, targetWebContents) => {
       );
     }
 
+    if (params && params.mediaType === 'video') {
+      template.push(
+        {
+          label: t('open_video_new_tab'),
+          click: () => openUrlInNewTab(params.srcURL, sourceContainerId)
+        },
+        {
+          label: t('save_video_frame_as'),
+          click: () => {
+            if (targetWebContents && !targetWebContents.isDestroyed()) {
+              try {
+                if (typeof targetWebContents.saveVideoFrameAs === 'function') {
+                  targetWebContents.saveVideoFrameAs(params.x, params.y);
+                }
+              } catch (err) {
+                console.error('[ContextMenu] Save video frame error:', err);
+              }
+            }
+          }
+        },
+        {
+          label: t('copy_image'),
+          click: () => {
+            // Copy the frame on screen, not the video URL: copyVideoFrameAt
+            // hands Chromium the hit-test point so it copies the current frame
+            // (including same-origin blob and MSE sources) to the clipboard.
+            try {
+              if (targetWebContents && !targetWebContents.isDestroyed() && typeof targetWebContents.focus === 'function') {
+                targetWebContents.focus();
+              }
+            } catch (err) {}
+            setTimeout(() => {
+              if (!targetWebContents || targetWebContents.isDestroyed()) return;
+              try {
+                if (typeof targetWebContents.copyVideoFrameAt === 'function') {
+                  targetWebContents.copyVideoFrameAt(params.x, params.y);
+                }
+              } catch (err) {
+                console.error('[ContextMenu] Copy video frame error:', err);
+              }
+            }, 0);
+          }
+        },
+        {
+          label: t('copy_video_address'),
+          click: () => {
+            try {
+              clipboard.writeText(params.srcURL);
+            } catch (err) {
+              console.error('[ContextMenu] Copy video address error:', err);
+            }
+          }
+        },
+        { type: 'separator' }
+      );
+    }
+
     if (params && !params.linkURL && params.mediaType === 'none' && (!params.selectionText || params.selectionText.trim().length === 0)) {
       template.push(
         {
