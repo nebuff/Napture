@@ -459,6 +459,8 @@ describe('Context Menu Handling', () => {
     expect(linkMenu).toContain("label: t('copy_clean_link')");
     expect(linkMenu).toContain('stripTrackingParams(params.linkURL)');
     expect(linkMenu).toContain('clipboard.writeText(params.linkURL)');
+  });
+
   it('offers Copy Image for image targets and copies pixels instead of the URL', () => {
     const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
     const start = mainJsContent.indexOf("if (params && params.mediaType === 'image')");
