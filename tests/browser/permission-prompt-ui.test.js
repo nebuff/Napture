@@ -6,8 +6,10 @@ const path = require('path');
 
 const root = path.join(__dirname, '..', '..');
 const pageHtml = fs.readFileSync(path.join(root, 'napture', 'renderer', 'permission-prompt.html'), 'utf8');
-const bodyHtml = (pageHtml.match(/<body>([\s\S]*)<\/body>/) || ['', ''])[1]
-  .replace(/<script[\s\S]*?<\/script>/g, '');
+// Parse the real page and drop its scripts instead of regex-stripping markup.
+const pageDom = new DOMParser().parseFromString(pageHtml, 'text/html');
+pageDom.querySelectorAll('script').forEach((script) => script.remove());
+const bodyHtml = pageDom.body.innerHTML;
 
 let api;
 let showPrompt;
