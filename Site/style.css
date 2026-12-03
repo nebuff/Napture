@@ -26,6 +26,15 @@
 
 html {
   scroll-behavior: smooth;
+  /* Keep anchored content clear of the fixed header. */
+  scroll-padding-top: 84px;
+}
+
+section,
+.release-card,
+.wizard-step,
+#all-downloads {
+  scroll-margin-top: 84px;
 }
 
 body {
@@ -107,10 +116,16 @@ body {
   margin-top: -3px;
 }
 
+.brand-link {
+  display: inline-flex;
+  color: inherit;
+  text-decoration: none;
+}
+
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 8px;
 }
 
 .nav-link {
@@ -128,14 +143,22 @@ body {
 .github-link {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
   background: var(--border-overlay);
-  padding: 6px 12px;
-  border-radius: 20px;
   border: 1px solid var(--border-overlay);
+  color: var(--text-secondary);
+}
+
+.github-link svg {
+  display: block;
 }
 
 .github-link:hover {
+  color: var(--text-primary);
   background: var(--bg-hover);
   border-color: var(--accent);
 }
@@ -191,6 +214,20 @@ body {
   animation: fadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both;
   width: 100%;
   max-width: 960px;
+}
+
+#download-panel {
+  display: flex;
+  justify-content: center;
+}
+
+#download-panel .download-btn {
+  max-width: 420px;
+  padding: 14px 26px;
+}
+
+#download-panel .btn-main {
+  font-size: 1rem;
 }
 
 .download-cards-grid {
@@ -417,6 +454,7 @@ button:focus-visible,
   transform: rotateX(14deg) rotateY(-8deg) rotateZ(3deg) translateY(30px);
   transform-style: preserve-3d;
   transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: float 8s ease-in-out infinite alternate;
 }
 
 .mockup-header-accent {
@@ -461,6 +499,22 @@ button:focus-visible,
   transform: translate3d(0, 30px, -50px);
 }
 
+/* Scroll-in motion: same easing as the hero, so new sections arrive softly. */
+@media (prefers-reduced-motion: no-preference) {
+  .js .reveal {
+    opacity: 0;
+    transform: translateY(26px);
+    transition: opacity 0.75s cubic-bezier(0.16, 1, 0.3, 1),
+                transform 0.75s cubic-bezier(0.16, 1, 0.3, 1);
+    transition-delay: var(--reveal-delay, 0s);
+  }
+
+  .js .reveal.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Animations */
 @keyframes fadeUp {
   from {
@@ -481,6 +535,16 @@ button:focus-visible,
   100% {
     transform: rotateX(11deg) rotateY(-5deg) rotateZ(2deg) translateY(10px);
     box-shadow: 0 45px 100px rgba(0, 0, 0, 0.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .hero-mockup,
+  .feature-img {
+    animation: none;
   }
 }
 
@@ -525,17 +589,7 @@ button:focus-visible,
   display: flex;
   align-items: center;
   gap: 60px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-overlay);
-  border-radius: 20px;
-  padding: 40px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
-  transition: border-color 0.3s ease;
-  overflow: hidden;
-}
-
-.feature-card:hover {
-  border-color: var(--accent);
+  perspective: 1400px;
 }
 
 .feature-card.reverse {
@@ -543,26 +597,84 @@ button:focus-visible,
 }
 
 .feature-media {
-  flex: 1.1;
-  border-radius: 12px;
-  overflow: hidden;
-  border: 1px solid var(--border-overlay);
-  background: #0d0e14;
+  flex: 1.15;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
-  min-height: 280px;
+  /* Every image declares its own --media-ratio so the frame matches its shape. */
+  aspect-ratio: var(--media-ratio, 16 / 10);
+  transform-style: preserve-3d;
+  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
 }
 
 .feature-img {
   width: 100%;
-  height: auto;
+  height: 100%;
   display: block;
   object-fit: contain;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  animation: featureDrift 7s ease-in-out infinite alternate;
+  animation-delay: var(--drift-delay, 0s);
+  will-change: transform;
+}
+
+/* Stagger the drift so the point images never move in lockstep. */
+.feature-card:nth-child(2) .feature-img {
+  --drift-delay: -1.6s;
+}
+
+.feature-card:nth-child(3) .feature-img {
+  --drift-delay: -3.1s;
+}
+
+.feature-card:nth-child(4) .feature-img {
+  --drift-delay: -4.4s;
+}
+
+.feature-card:nth-child(5) .feature-img {
+  --drift-delay: -2.2s;
+}
+
+.feature-card:nth-child(6) .feature-img {
+  --drift-delay: -5.3s;
+}
+
+/* Each point fades up a beat after the one above it. */
+.feature-card:nth-child(2) {
+  --reveal-delay: 0.06s;
+}
+
+.feature-card:nth-child(3) {
+  --reveal-delay: 0.12s;
+}
+
+.feature-card:nth-child(4) {
+  --reveal-delay: 0.06s;
+}
+
+.feature-card:nth-child(5) {
+  --reveal-delay: 0.12s;
+}
+
+.feature-card:nth-child(6) {
+  --reveal-delay: 0.06s;
+}
+
+@keyframes featureDrift {
+  from {
+    transform: translate3d(0, 5px, 0) rotate(-0.25deg);
+  }
+  to {
+    transform: translate3d(0, -7px, 0) rotate(0.25deg);
+  }
+}
+
+.feature-media.is-portrait {
+  flex: 0 1 320px;
+  max-width: 320px;
+  margin-inline: auto;
 }
 
 .feature-img-cropped {
@@ -612,40 +724,119 @@ button:focus-visible,
 #site-footer {
   background: var(--bg-darkest);
   border-top: 1px solid var(--border-overlay);
-  padding: 40px 0;
+  padding: 56px 0 0;
+  overflow: hidden;
 }
 
-.footer-container {
+/* Three columns of rows, all starting at the wordmark's left edge. */
+.footer-inner {
   max-width: 1200px;
   margin: 0 auto;
   padding: 0 24px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 24px;
 }
 
-.footer-left {
+.footer-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 26px 40px;
+  text-align: left;
+}
+
+.footer-col {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+}
+
+.footer-col-brand {
+  gap: 14px;
+  max-width: 460px;
+}
+
+.footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
 }
 
 .footer-logo {
-  height: 24px;
+  height: 26px;
   width: auto;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .footer-desc {
-  font-size: 0.85rem;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  max-width: 44ch;
+}
+
+.copyright {
+  font-size: 0.8rem;
   color: var(--text-muted);
 }
 
-.footer-right {
-  font-size: 0.8rem;
+.footer-col-links a {
+  font-size: 0.85rem;
   color: var(--text-muted);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.footer-col-links a:hover {
+  color: var(--text-primary);
+}
+
+.footer-col:nth-child(2) {
+  --reveal-delay: 0.08s;
+}
+
+.footer-col:nth-child(3) {
+  --reveal-delay: 0.16s;
+}
+
+.footer-wordmark {
+  --reveal-delay: 0.12s;
+}
+
+/* Oversized wordmark, cropped by the bottom of the page. */
+.footer-wordmark {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(4.5rem, 21vw, 19rem);
+  line-height: 0.72;
+  letter-spacing: -0.055em;
+  margin-top: 44px;
+  margin-bottom: -0.12em;
+  background: linear-gradient(180deg, #a9afba 0%, #5a606c 46%, #23262e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+}
+
+@media (max-width: 860px) {
+  .footer-content {
+    grid-template-columns: 1fr 1fr;
+    gap: 30px 40px;
+  }
+
+  .footer-col-brand {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 560px) {
+  .footer-content {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Responsive */
@@ -658,7 +849,6 @@ button:focus-visible,
   }
   .feature-card, .feature-card.reverse {
     flex-direction: column;
-    padding: 30px;
     gap: 30px;
   }
   .feature-media {
@@ -676,10 +866,6 @@ button:focus-visible,
   .download-btn {
     min-width: 100%;
   }
-  .footer-container {
-    flex-direction: column;
-    text-align: center;
-  }
 }
 
 
@@ -687,13 +873,6 @@ button:focus-visible,
 .wizard-container {
   display: flex;
   flex-direction: column;
-  background: rgba(23, 23, 32, 0.75); /* Napture Surface/Container #171720 */
-  border: 1px solid rgba(255, 255, 255, 0.08); /* Napture Border */
-  border-radius: 16px;
-  padding: 40px;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
   max-width: 800px;
   margin: 0 auto 24px auto;
   text-align: left;
@@ -756,6 +935,13 @@ button:focus-visible,
 .wizard-content {
   flex: 1;
   padding-bottom: 32px;
+}
+
+/* Each answered step slides its next step in, like the hero on load. */
+@media (prefers-reduced-motion: no-preference) {
+  .wizard-step.active .wizard-content {
+    animation: subtleFadeUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
 }
 
 .wizard-step:last-child .wizard-content {
@@ -914,9 +1100,6 @@ button:focus-visible,
 }
 
 @media (max-width: 768px) {
-  .wizard-container {
-    padding: 24px;
-  }
   .wizard-step {
     gap: 16px;
   }
@@ -1206,7 +1389,7 @@ button:focus-visible,
   background: rgba(255, 255, 255, 0.06) !important;
   border: 1px solid var(--border-overlay) !important;
   color: var(--text-primary) !important;
-  border-radius: 6px;
+  border-radius: 10px;
   padding: 6px 14px;
   font-family: var(--font-sans);
   font-size: 0.85rem;
@@ -1405,6 +1588,39 @@ button:focus-visible,
   gap: 20px;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .release-card {
+    animation: cardIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .release-card:nth-child(2) {
+    animation-delay: 0.05s;
+  }
+
+  .release-card:nth-child(3) {
+    animation-delay: 0.1s;
+  }
+
+  .release-card:nth-child(4) {
+    animation-delay: 0.15s;
+  }
+
+  .release-card:nth-child(n + 5) {
+    animation-delay: 0.2s;
+  }
+}
+
+@keyframes cardIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .release-card {
   background: rgba(255, 255, 255, 0.02);
   border: 1px solid var(--border-overlay);
@@ -1520,54 +1736,422 @@ button:focus-visible,
   font-size: 0.78rem;
 }
 
-/* Landing page: alternative Linux package formats (.deb / .rpm / .AppImage) */
-.download-formats {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 10px;
-  width: 100%;
+/* Latest release section */
+#latest-release {
+  padding: 100px 0;
+  background: rgba(10, 11, 16, 0.4);
+  border-top: 1px solid var(--border-overlay);
 }
 
-.download-formats[hidden] {
+#latest-release-summary {
+  margin-bottom: 28px;
+}
+
+.latest-release-actions {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.latest-release-actions .download-btn {
+  width: auto;
+  min-width: 280px;
+  margin-top: 0;
+  padding: 12px 26px;
+}
+
+.latest-release-actions .other-download-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 22px;
+}
+
+.release-loading {
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  text-align: center;
+}
+
+.release-loading a {
+  color: var(--accent);
+}
+
+/* Collapsible release sections */
+.release-dropdown {
+  margin-top: 16px;
+  border-top: 1px solid var(--border-overlay);
+}
+
+.release-dropdown-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 2px;
+  list-style: none;
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  transition: color 0.2s ease;
+}
+
+.release-dropdown-summary::-webkit-details-marker {
   display: none;
 }
 
-.download-format-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 150px;
-  padding: 8px 14px;
-  border: 1px solid var(--border-overlay);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  text-decoration: none;
-  transition: background 0.2s ease, border-color 0.2s ease;
+.release-dropdown-summary:hover {
+  color: var(--accent);
 }
 
-.download-format-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
+.release-dropdown-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.release-dropdown-count {
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-overlay);
+  border-radius: 10px;
+  padding: 1px 8px;
+}
+
+.release-dropdown-chevron {
+  display: inline-flex;
+  color: var(--text-muted);
+  transition: transform 0.25s ease;
+}
+
+.release-dropdown[open] .release-dropdown-chevron {
+  transform: rotate(180deg);
+}
+
+.release-dropdown-body {
+  padding: 2px 0 18px;
+}
+
+.release-dropdown-body .release-notes {
+  margin-top: 0;
+}
+
+.release-dropdown-body .release-assets {
+  margin-top: 0;
+}
+
+/* Downloads questionnaire */
+.downloads-main,
+.releases-main {
+  padding-top: 140px;
+  padding-bottom: 80px;
+  min-height: 80vh;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.downloads-container {
+  max-width: 900px;
+  width: 100%;
+  padding: 0 24px;
+}
+
+.releases-container {
+  max-width: 900px;
+  width: 100%;
+  padding: 0 24px;
+}
+
+/* Legal documents render as Markdown inside the releases layout. */
+.legal-container .markdown-body {
+  max-width: 760px;
+}
+
+.downloads-head,
+.releases-head {
+  margin-bottom: 28px;
+}
+
+.page-title {
+  font-family: var(--font-display);
+  font-size: 2.5rem;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.wizard-container[hidden] {
+  display: none !important;
+}
+
+.wizard-question {
+  display: none;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  margin-bottom: 12px;
+}
+
+.wizard-step.active .wizard-question {
+  display: block;
+}
+
+.wizard-step {
+  gap: 20px;
+}
+
+.wizard-content {
+  min-width: 0;
+}
+
+.wizard-edit-btn {
+  transition: border-color 0.2s ease, color 0.2s ease !important;
+}
+
+.wizard-edit-btn:hover {
+  border-color: var(--accent) !important;
+  color: var(--text-primary) !important;
+}
+
+.wizard-options-grid {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+
+.option-btn {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 16px 18px;
+  transition: background 0.2s ease, border-color 0.2s ease !important;
+}
+
+.option-btn:hover {
+  border-color: rgba(127, 140, 255, 0.5) !important;
+}
+
+.option-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.option-btn.selected {
+  background: rgba(127, 140, 255, 0.14);
   border-color: var(--accent);
 }
 
-.download-format-name {
-  font-size: 0.82rem;
-  font-weight: 600;
+.option-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  width: 100%;
 }
 
-.download-format-meta {
-  font-size: 0.72rem;
+.option-name {
+  font-weight: 600;
+  font-size: 0.95rem;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.option-hint {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.option-tag {
+  margin-left: auto;
+  font-size: 0.6rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--accent);
+  background: rgba(127, 140, 255, 0.12);
+  border: 1px solid rgba(127, 140, 255, 0.28);
+  border-radius: 8px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.option-tag-muted {
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--border-overlay);
+}
+
+/* Step 04 result */
+.download-result {
+  display: none;
+  margin-top: 6px;
+}
+
+.wizard-step.active .download-result {
+  display: block;
+}
+
+.download-result-title {
+  font-family: var(--font-display);
+  font-size: 1.9rem;
+  font-weight: 600;
+  line-height: 1.2;
+  margin-bottom: 6px;
+}
+
+.download-result-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.download-chip {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-overlay);
+  border-radius: 8px;
+  padding: 5px 10px;
+}
+
+.download-result-btn {
+  max-width: 360px;
+}
+
+.download-result-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+/* Latest beta row, shown next to the stable build */
+.download-beta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 26px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-overlay);
+}
+
+.download-beta[hidden] {
+  display: none !important;
+}
+
+.download-beta-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.download-beta-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 1rem;
+  color: var(--text-secondary);
+}
+
+.download-beta-title span {
+  margin-left: 6px;
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 500;
   color: var(--text-muted);
 }
 
+.download-beta-note {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.download-btn-beta {
+  width: auto;
+  min-width: 190px;
+  margin-top: 0;
+  padding: 10px 20px;
+  background: #a34d18;
+  border: 1px solid #bd5f24;
+  color: #fff3e6;
+}
+
+.download-btn-beta:hover,
+.download-btn-beta:focus-visible {
+  background: #b3571c;
+  border-color: #d3702f;
+  color: #fff7ef;
+}
+
+.download-btn-beta .btn-sub {
+  color: rgba(255, 243, 230, 0.8);
+}
+/* Show all downloads */
+.show-all-wrapper {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 32px;
+}
+
+.show-all-btn {
+  background: transparent !important;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  border: 1px solid var(--border-overlay);
+  border-radius: 20px;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 8px 18px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease !important;
+}
+
+.show-all-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.all-downloads {
+  margin-top: 36px;
+}
+
+.all-downloads[hidden] {
+  display: none !important;
+}
+
 @media (max-width: 600px) {
-  .download-format-btn {
-    width: 100%;
+  .wizard-options-grid {
+    grid-template-columns: 1fr;
+  }
+  .download-result-title {
+    font-size: 1.5rem;
+  }
+  .download-result-btn {
+    max-width: 100%;
+  }
+  .latest-release-actions {
+    flex-direction: column;
     align-items: center;
+  }
+  .latest-release-actions .download-btn,
+  .latest-release-actions .other-download-btn {
+    width: 100%;
+    max-width: 340px;
   }
 }

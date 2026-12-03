@@ -10,9 +10,9 @@ no server, database, or build step. This folder is the site root.
 
 | File | Purpose |
 | --- | --- |
-| `index.html` | Landing page with OS detection and a direct download button for the latest release. |
-| `versions.html` | All installers in the latest release, split into standard and advanced formats. |
-| `releases.html` | Every release, with its GitHub notes and attached installers. |
+| `index.html` | Landing page with OS detection, an overview of the features, and the latest release with collapsible notes and downloads. |
+| `versions.html` | Download questionnaire (OS → platform → install method) with every installer behind a "Show all" toggle. |
+| `releases.html` | Every release, with collapsible GitHub notes and download lists. |
 | `site.js` | Shared GitHub helpers: release fetching/caching, asset parsing, platform detection. |
 | `app.js` | Landing page behaviour (platform detection, hero animation). |
 | `vendor/marked.min.js` | Vendored Markdown renderer for release notes. |

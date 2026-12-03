@@ -35,19 +35,16 @@
   <!-- Navigation Header -->
   <header id="site-header">
     <div class="header-container">
-      <a href="index.html" style="text-decoration: none; color: inherit;">
+      <a class="brand-link" href="index.html" aria-label="Napture home">
         <div class="brand">
           <img src="assets/logo.png" alt="Napture Logo" class="brand-logo" id="header-logo">
-          <div class="brand-text">
-            <span class="brand-title">Napture</span>
-            <span class="brand-author">| By nebuff</span>
-          </div>
+          <span class="brand-title">Napture</span>
         </div>
       </a>
       <nav class="nav-links">
-        <a class="nav-link" href="versions.html">Downloads</a>
-        <a class="nav-link" href="releases.html">Releases</a>
-        <a class="nav-link github-link" href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-link github-link" href="https://github.com/nebuff/Napture" target="_blank" rel="noopener" aria-label="Napture on GitHub" title="GitHub">
+          <svg viewBox="0 0 16 16" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        </a>
       </nav>
     </div>
   </header>
@@ -60,23 +57,11 @@
         <p class="hero-subtitle">Napture is built for you to be silly on the internet, Fast.</p>
 
         <div class="download-container" id="download-panel">
-          <!-- Detected Platform Download Button -->
-          <div class="primary-download-wrapper" style="width: 100%; display: flex; justify-content: center;">
-            <a href="https://github.com/nebuff/Napture/releases/latest" class="download-btn btn-primary" id="detected-download-btn" style="max-width: 480px;">
-              <span class="btn-main" id="detected-download-title">Download Now</span>
-              <span class="btn-sub" id="detected-download-meta">Detecting your computah... </span>
-            </a>
-          </div>
-
-          <!-- Other package formats for the detected platform (Linux .deb / .rpm / .AppImage) -->
-          <div class="download-formats" id="detected-download-formats" hidden></div>
-
-          <p class="download-meta" id="latest-release-meta" style="margin-top: 16px; text-align: center; margin-bottom: 12px;">Checking the latest GitHub release...</p>
-
-          <!-- Links to the other pages -->
-          <div style="text-align: center;">
-            <a href="versions.html" class="other-versions-link">Other versions</a> &bull; <a href="releases.html" class="other-versions-link">Releases</a> &bull; <a href="https://github.com/nebuff/Napture" class="other-versions-link" target="_blank" rel="noopener">Source on GitHub</a>
-          </div>
+          <!-- Single download button: hands off to the download questionnaire -->
+          <a href="versions.html" class="download-btn btn-primary" id="detected-download-btn">
+            <span class="btn-main" id="detected-download-title">Download Napture</span>
+            <span class="btn-sub" id="detected-download-meta">Pick your platform on the next step</span>
+          </a>
         </div>
       </div>
 
@@ -84,7 +69,7 @@
       <div class="hero-mockup-wrapper">
         <div class="hero-mockup" id="browser-mockup">
           <div class="mockup-header-accent"></div>
-          <img src="assets/screenshot_of_full_interface.png" alt="Napture Browser Workspace Interface" class="mockup-img">
+          <img src="assets/hero_screenshot.png" alt="Napture browser with its sidebar, tab bar and start page" class="mockup-img">
           <div class="mockup-reflection"></div>
         </div>
         <div class="mockup-shadow-glow"></div>
@@ -92,22 +77,119 @@
     </div>
   </main>
 
+  <!-- Features -->
+  <section id="features">
+    <div class="section-container">
+      <h2 class="section-title reveal">Everything you need, nothing you don't</h2>
+      <p class="section-subtitle reveal">Napture packs the tools that make browsing faster, cleaner, and more private.</p>
+
+      <div class="features-grid">
+        <article class="feature-card reveal">
+          <div class="feature-media" style="--media-ratio: 1920 / 1033">
+            <img src="assets/feature_low_overhead.png" alt="Napture browsing Spotify while a system monitor shows a low memory footprint" class="feature-img" width="1920" height="1033" loading="lazy">
+          </div>
+          <div class="feature-content">
+            <h3 class="feature-heading">Low Overhead</h3>
+            <p class="feature-description">Napture is built for speed and efficiency. Even with a bunch of tabs open, including heavy sites like Spotify, GitHub, and Etsy, it maintains a remarkably low memory footprint of around 450 MiB. Your system stays snappy, leaving plenty of resources for the rest of your workflow.</p>
+          </div>
+        </article>
+
+        <article class="feature-card reverse reveal">
+          <div class="feature-media" style="--media-ratio: 1920 / 1032">
+            <img src="assets/feature_reader_mode.png" alt="Napture reader mode showing a clean article layout" class="feature-img" width="1920" height="1032" loading="lazy">
+          </div>
+          <div class="feature-content">
+            <h3 class="feature-heading">Distraction-Free Reader Mode</h3>
+            <p class="feature-description">Strip away ads, sidebars, and clutter with one click. Reader Mode reformats articles into a clean, comfortable layout with adjustable text size, perfect for long reads.</p>
+          </div>
+        </article>
+
+        <article class="feature-card reveal">
+          <div class="feature-media is-portrait" style="--media-ratio: 254 / 275">
+            <img src="assets/feature_multimedia.png" alt="Napture multimedia player with playback controls" class="feature-img" width="254" height="275" loading="lazy">
+          </div>
+          <div class="feature-content">
+            <h3 class="feature-heading">Rich Multimedia Playback</h3>
+            <p class="feature-description">Video and audio just work. Napture supports modern codecs and streaming out of the box, with full playback controls and picture-in-picture.</p>
+          </div>
+        </article>
+
+        <article class="feature-card reverse reveal">
+          <div class="feature-media" style="--media-ratio: 1920 / 1031">
+            <img src="assets/feature_theming.png" alt="Napture tinting its whole interface to match the colors of Spotify" class="feature-img" width="1920" height="1031" loading="lazy">
+          </div>
+          <div class="feature-content">
+            <h3 class="feature-heading">Dynamic, Adaptive Theming</h3>
+            <p class="feature-description">The browser adapts to your content. Napture can pull colors from the page you're viewing, like the album art on Spotify, and tint the entire interface to match, for a seamless, immersive look.</p>
+          </div>
+        </article>
+
+        <article class="feature-card reveal">
+          <div class="feature-media" style="--media-ratio: 510 / 323">
+            <img src="assets/feature_containers.png" alt="Napture new container tab menu with work, personal and shopping containers" class="feature-img" width="510" height="323" loading="lazy">
+          </div>
+          <div class="feature-content">
+            <h3 class="feature-heading">Isolated Containers</h3>
+            <p class="feature-description">Keep parts of your browsing life separate. Containers isolate cookies, logins, and site data, so work, personal, and shopping tabs never mix, and trackers can't follow you between them.</p>
+          </div>
+        </article>
+
+        <article class="feature-card reverse reveal">
+          <div class="feature-media" style="--media-ratio: 1530 / 661">
+            <img src="assets/feature_media_downloader.png" alt="Napture media downloader menu on a YouTube video" class="feature-img" width="1530" height="661" loading="lazy">
+          </div>
+          <div class="feature-content">
+            <h3 class="feature-heading">Built-In Media Downloader</h3>
+            <p class="feature-description">Save media straight from the page. Napture can grab videos and audio from supported sites with a single click, so you can keep the content you care about.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Latest Release -->
+  <section id="latest-release">
+    <div class="section-container">
+      <h2 class="section-title reveal">Your adventure online awaits.</h2>
+      <p class="section-subtitle reveal" id="latest-release-summary">Loading the latest release from GitHub...</p>
+      <div class="latest-release-actions reveal">
+        <a class="download-btn btn-primary" id="latest-release-download" href="versions.html">
+          <span class="btn-main" id="latest-release-download-title">Download Napture</span>
+          <span class="btn-sub" id="latest-release-download-meta">Choose your platform</span>
+        </a>
+        <a class="other-download-btn" id="latest-release-notes" href="releases.html">Release notes</a>
+      </div>
+    </div>
+  </section>
+
   <!-- Footer -->
   <footer id="site-footer">
-    <div class="footer-container">
-      <div class="footer-left">
-        <div class="brand">
-          <img src="assets/logo.png" alt="Napture Logo" class="footer-logo">
-          <span class="brand-title">Napture</span>
+    <div class="footer-inner">
+      <div class="footer-content reveal">
+        <div class="footer-col footer-col-brand">
+          <a class="footer-brand" href="index.html" aria-label="Napture home">
+            <img src="assets/logo.png" alt="Napture Logo" class="footer-logo">
+            <span class="brand-title">Napture</span>
+          </a>
+          <p class="footer-desc">Napture is built for you to be silly on the internet, Fast.</p>
+          <p class="copyright">&copy; 2026 Nebuff, Asumi Hoshino. All Rights Reserved.</p>
         </div>
-        <p class="footer-desc">Oh. This is here... what do i put here</p>
+        <nav class="footer-col footer-col-links" aria-label="Nebuff">
+          <a href="https://bsky.app/profile/nebuff.bsky.social" target="_blank" rel="noopener">@nebuff.bsky.social</a>
+          <a href="https://en.pronouns.page/@nebuff" target="_blank" rel="noopener">Pronouns page</a>
+          <a href="https://github.com/nebuff" target="_blank" rel="noopener">Nebuff's GitHub</a>
+        </nav>
+        <nav class="footer-col footer-col-links" aria-label="Napture">
+          <a href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">Napture Source Code</a>
+          <a href="https://github.com/nebuff/Napture/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+          <a href="legal.html">Privacy Policy</a>
+        </nav>
       </div>
-      <div class="footer-right">
-        <p class="copyright">&copy; 2026 Nebuff, Asumi Hoshino. All Rights Reserved.</p>
-      </div>
+      <div class="footer-wordmark reveal" aria-hidden="true">Napture</div>
     </div>
   </footer>
 
+  <script src="vendor/marked.min.js"></script>
   <script src="site.js"></script>
   <script src="app.js"></script>
 </body>

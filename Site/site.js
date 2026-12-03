@@ -3,6 +3,9 @@
 (function () {
   'use strict';
 
+  // Only used to switch on the scroll-in motion; without JS everything stays visible.
+  document.documentElement.classList.add('js');
+
   const REPO = 'nebuff/Napture';
   const REPO_URL = `https://github.com/${REPO}`;
   const RELEASES_URL = `${REPO_URL}/releases`;
@@ -249,6 +252,193 @@
     return wrapper;
   }
 
+  function createAssetRow(asset, options) {
+    const config = options || {};
+    const row = document.createElement('div');
+    row.className = config.className || 'release-asset';
+
+    const info = document.createElement('div');
+    info.className = 'version-info';
+
+    const platformSpan = document.createElement('span');
+    platformSpan.className = 'version-platform';
+    platformSpan.textContent = PLATFORM_LABELS[asset.platform] || asset.platform;
+    info.appendChild(platformSpan);
+
+    const archSpan = document.createElement('span');
+    archSpan.className = 'version-arch';
+    archSpan.textContent = ARCH_LABELS[asset.arch] || asset.arch;
+    info.appendChild(archSpan);
+
+    if (config.showVersion) {
+      const versionSpan = document.createElement('span');
+      versionSpan.className = 'version-num';
+      versionSpan.textContent = `v${asset.version}`;
+      info.appendChild(versionSpan);
+    }
+
+    const formatSpan = document.createElement('span');
+    formatSpan.className = 'version-format';
+    formatSpan.textContent = asset.formatName;
+    info.appendChild(formatSpan);
+
+    const sizeSpan = document.createElement('span');
+    sizeSpan.className = 'version-size';
+    sizeSpan.textContent = formatBytes(asset.size);
+    info.appendChild(sizeSpan);
+
+    const checksum = createChecksumControl(asset.digest);
+    if (checksum) info.appendChild(checksum);
+
+    const btn = document.createElement('a');
+    btn.className = 'other-download-btn';
+    btn.href = asset.url;
+    btn.textContent = 'Download';
+    btn.setAttribute('download', asset.name);
+
+    row.appendChild(info);
+    row.appendChild(btn);
+    return row;
+  }
+
+  function createDropdown(title, bodyNode, options) {
+    const config = options || {};
+    const details = document.createElement('details');
+    details.className = 'release-dropdown';
+
+    const summary = document.createElement('summary');
+    summary.className = 'release-dropdown-summary';
+
+    const titleWrap = document.createElement('span');
+    titleWrap.className = 'release-dropdown-title';
+    titleWrap.textContent = title;
+    summary.appendChild(titleWrap);
+
+    if (config.count) {
+      const count = document.createElement('span');
+      count.className = 'release-dropdown-count';
+      count.textContent = config.count;
+      titleWrap.appendChild(count);
+    }
+
+    const chevron = document.createElement('span');
+    chevron.className = 'release-dropdown-chevron';
+    chevron.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    summary.appendChild(chevron);
+    details.appendChild(summary);
+
+    const body = document.createElement('div');
+    body.className = 'release-dropdown-body';
+    body.appendChild(bodyNode);
+    details.appendChild(body);
+
+    return details;
+  }
+
+  function createReleaseCard(release, options) {
+    const config = options || {};
+    const card = document.createElement('article');
+    card.className = 'release-card';
+    card.id = `${config.idPrefix || 'release-'}${release.tag_name}`;
+
+    const header = document.createElement('header');
+    header.className = 'release-card-header';
+
+    const heading = document.createElement('div');
+    const title = document.createElement('h2');
+    title.className = 'release-title';
+    const titleLink = document.createElement('a');
+    titleLink.href = release.html_url;
+    titleLink.target = '_blank';
+    titleLink.rel = 'noopener';
+    titleLink.textContent = release.name || release.tag_name;
+    title.appendChild(titleLink);
+
+    const meta = document.createElement('div');
+    meta.className = 'release-meta';
+
+    const tag = document.createElement('span');
+    tag.className = 'release-tag';
+    tag.textContent = release.tag_name;
+    meta.appendChild(tag);
+
+    if (release.prerelease) {
+      const badge = document.createElement('span');
+      badge.className = 'release-badge';
+      badge.textContent = 'Pre-release';
+      meta.appendChild(badge);
+    }
+
+    const date = document.createElement('span');
+    date.className = 'release-date';
+    date.textContent = formatDate(release.published_at || release.created_at);
+    meta.appendChild(date);
+
+    heading.appendChild(title);
+    heading.appendChild(meta);
+
+    const githubButton = document.createElement('a');
+    githubButton.className = 'other-download-btn';
+    githubButton.href = release.html_url;
+    githubButton.target = '_blank';
+    githubButton.rel = 'noopener';
+    githubButton.textContent = 'View on GitHub';
+
+    header.appendChild(heading);
+    header.appendChild(githubButton);
+    card.appendChild(header);
+
+    if (release.body && release.body.trim()) {
+      const notes = document.createElement('div');
+      notes.className = 'markdown-body release-notes';
+      notes.innerHTML = renderMarkdown(release.body);
+      card.appendChild(createDropdown("What's new", notes));
+    }
+
+    const assets = releaseAssets(release);
+    const downloads = document.createElement('div');
+    if (assets.length > 0) {
+      downloads.className = 'release-assets';
+      assets.forEach(asset => downloads.appendChild(createAssetRow(asset, { className: 'release-asset' })));
+    } else {
+      const none = document.createElement('p');
+      none.className = 'release-date';
+      none.textContent = 'No installer assets were attached to this release.';
+      downloads.appendChild(none);
+    }
+    card.appendChild(createDropdown('Downloads', downloads, { count: assets.length ? String(assets.length) : '' }));
+
+    return card;
+  }
+
+  // Soft scroll-in for elements marked .reveal, using the hero's easing.
+  function initReveals() {
+    const items = document.querySelectorAll('.reveal');
+    if (items.length === 0) return;
+
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion || typeof window.IntersectionObserver !== 'function') {
+      items.forEach(item => item.classList.add('is-visible'));
+      return;
+    }
+
+    const observer = new window.IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add('is-visible');
+        observer.unobserve(entry.target);
+      });
+    }, { threshold: 0.12, rootMargin: '0px 0px -8% 0px' });
+
+    items.forEach(item => observer.observe(item));
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initReveals);
+  } else {
+    initReveals();
+  }
+
   window.NaptureSite = {
     REPO,
     REPO_URL,
@@ -270,6 +460,9 @@
     formatBytes,
     escapeHtml,
     renderMarkdown,
-    createChecksumControl
+    createChecksumControl,
+    createAssetRow,
+    createReleaseCard,
+    initReveals
   };
 })();

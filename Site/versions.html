@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Napture Browser — All Downloads</title>
+  <title>Napture Browser — Download Napture</title>
 
-  <meta name="description" content="Download Napture for Windows, macOS and Linux. Every installer is published on GitHub Releases.">
+  <meta name="description" content="Download Napture for Windows, macOS and Linux. Pick your platform and install type, or browse every installer in the latest release.">
   <meta name="author" content="Nebuff, Asumi Hoshino">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://napture.xyz/versions.html" />
@@ -25,65 +25,166 @@
   <!-- Navigation Header -->
   <header id="site-header">
     <div class="header-container">
-      <a href="index.html" style="text-decoration: none; color: inherit;">
+      <a class="brand-link" href="index.html" aria-label="Napture home">
         <div class="brand">
           <img src="assets/logo.png" alt="Napture Logo" class="brand-logo" id="header-logo">
-          <div class="brand-text">
-            <span class="brand-title">Napture</span>
-            <span class="brand-author">| By nebuff</span>
-          </div>
+          <span class="brand-title">Napture</span>
         </div>
       </a>
       <nav class="nav-links">
-        <a class="nav-link" href="versions.html">Downloads</a>
-        <a class="nav-link" href="releases.html">Releases</a>
-        <a class="nav-link github-link" href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-link github-link" href="https://github.com/nebuff/Napture" target="_blank" rel="noopener" aria-label="Napture on GitHub" title="GitHub">
+          <svg viewBox="0 0 16 16" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        </a>
       </nav>
     </div>
   </header>
 
-  <!-- Main Showcase Container -->
-  <main style="padding-top: 140px; padding-bottom: 80px; min-height: 80vh; display: flex; justify-content: center; align-items: flex-start;">
-    <div style="max-width: 860px; width: 100%; padding: 0 24px;">
-      <div style="margin-bottom: 24px;">
-        <h1 style="font-family: var(--font-display); font-size: 2.5rem; font-weight: 700; margin-bottom: 8px;">All Downloads</h1>
+  <main class="downloads-main">
+    <div class="downloads-container">
+      <div class="downloads-head">
+        <h1 class="page-title">Download Napture</h1>
         <p class="versions-section-desc" id="downloads-summary">Loading the latest release from GitHub...</p>
       </div>
 
-      <div id="standard-section">
-        <h2 class="versions-section-header">Standard Installs</h2>
-        <div class="other-versions-list" id="standard-versions-list">
-          <p style="color: var(--text-muted); font-size: 0.95rem;">Loading standard packages...</p>
-        </div>
+      <!-- Download questionnaire -->
+      <div class="wizard-container" id="download-wizard" hidden>
+
+        <!-- 01. Operating system -->
+        <section class="wizard-step" data-step="os">
+          <div class="wizard-timeline">
+            <div class="wizard-dot">
+              <span class="step-num">01</span>
+              <svg class="step-check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
+            </div>
+            <div class="wizard-line"></div>
+          </div>
+          <div class="wizard-content">
+            <div class="wizard-header">
+              <h2 class="step-label">01. Operating system</h2>
+              <button class="wizard-edit-btn" type="button" data-edit="os">Edit</button>
+            </div>
+            <p class="wizard-selected-val" id="os-selected"></p>
+            <p class="wizard-question">What are you on?</p>
+            <div class="wizard-options-grid" id="os-options" role="group" aria-label="Operating system"></div>
+          </div>
+        </section>
+
+        <!-- 02. Platform -->
+        <section class="wizard-step" data-step="platform">
+          <div class="wizard-timeline">
+            <div class="wizard-dot">
+              <span class="step-num">02</span>
+              <svg class="step-check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
+            </div>
+            <div class="wizard-line"></div>
+          </div>
+          <div class="wizard-content">
+            <div class="wizard-header">
+              <h2 class="step-label">02. Platform</h2>
+              <button class="wizard-edit-btn" type="button" data-edit="platform">Edit</button>
+            </div>
+            <p class="wizard-selected-val" id="platform-selected"></p>
+            <p class="wizard-question" id="platform-question">Which build do you need?</p>
+            <div class="wizard-options-grid" id="platform-options" role="group" aria-label="Platform"></div>
+          </div>
+        </section>
+
+        <!-- 03. Install method -->
+        <section class="wizard-step" data-step="install">
+          <div class="wizard-timeline">
+            <div class="wizard-dot">
+              <span class="step-num">03</span>
+              <svg class="step-check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
+            </div>
+            <div class="wizard-line"></div>
+          </div>
+          <div class="wizard-content">
+            <div class="wizard-header">
+              <h2 class="step-label">03. Install method</h2>
+              <button class="wizard-edit-btn" type="button" data-edit="install">Edit</button>
+            </div>
+            <p class="wizard-selected-val" id="install-selected"></p>
+            <p class="wizard-question" id="install-question">How do you want to install Napture?</p>
+            <div class="wizard-options-grid" id="install-options" role="group" aria-label="Install method"></div>
+          </div>
+        </section>
+
+        <!-- 04. Download -->
+        <section class="wizard-step" data-step="download">
+          <div class="wizard-timeline">
+            <div class="wizard-dot">
+              <span class="step-num">04</span>
+              <svg class="step-check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
+            </div>
+            <div class="wizard-line"></div>
+          </div>
+          <div class="wizard-content">
+            <div class="wizard-header">
+              <h2 class="step-label">04. Download</h2>
+            </div>
+            <div class="download-result">
+              <h3 class="download-result-title" id="download-result-title">Napture</h3>
+              <div class="download-result-tags" id="download-result-tags"></div>
+              <a class="download-btn btn-primary download-result-btn" id="wizard-download-btn" href="https://github.com/nebuff/Napture/releases/latest">
+                <span class="btn-main">Download Napture</span>
+                <span class="btn-sub">Latest release on GitHub</span>
+              </a>
+              <div class="download-result-foot">
+                <span id="download-result-checksum"></span>
+              </div>
+              <div class="download-beta" id="download-beta" hidden>
+                <div class="download-beta-info">
+                  <p class="download-beta-title">Latest beta <span id="download-beta-version"></span></p>
+                  <p class="download-beta-note">This is marked as not stable, Crashes may happen.</p>
+                </div>
+                <a class="download-btn download-btn-beta" id="wizard-beta-btn" href="https://github.com/nebuff/Napture/releases">
+                  <span class="btn-main">Download beta</span>
+                  <span class="btn-sub">Pre-release build</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
 
-      <div id="advanced-section" style="margin-top: 36px;">
-        <h2 class="versions-section-header">Advanced Installs</h2>
-        <div class="other-versions-list" id="advanced-versions-list">
-          <p style="color: var(--text-muted); font-size: 0.95rem;">Loading advanced packages...</p>
-        </div>
+      <!-- Every installer in the latest release -->
+      <div class="show-all-wrapper">
+        <button class="show-all-btn" type="button" id="show-all-btn" aria-expanded="false" aria-controls="all-downloads">Show all downloads</button>
+        <a class="show-all-btn" id="release-notes-btn" href="releases.html">Show release notes for this release</a>
       </div>
 
-      <div style="margin-top: 48px; text-align: center; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
-        <a href="releases.html" class="other-download-btn" style="padding: 10px 24px; font-size: 0.95rem;">Older versions &amp; release notes</a>
-        <a href="index.html" class="other-download-btn" style="padding: 10px 24px; font-size: 0.95rem;">&larr; Back to Home</a>
-      </div>
+      <section class="all-downloads" id="all-downloads" hidden>
+        <h2 class="versions-section-header">All installs in this release</h2>
+        <p class="versions-section-desc" id="all-downloads-desc">Every installer attached to the latest GitHub release.</p>
+        <div class="other-versions-list" id="all-downloads-list"></div>
+      </section>
     </div>
   </main>
 
   <!-- Footer -->
   <footer id="site-footer">
-    <div class="footer-container">
-      <div class="footer-left">
-        <div class="brand">
-          <img src="assets/logo.png" alt="Napture Logo" class="footer-logo">
-          <span class="brand-title">Napture</span>
+    <div class="footer-inner">
+      <div class="footer-content reveal">
+        <div class="footer-col footer-col-brand">
+          <a class="footer-brand" href="index.html" aria-label="Napture home">
+            <img src="assets/logo.png" alt="Napture Logo" class="footer-logo">
+            <span class="brand-title">Napture</span>
+          </a>
+          <p class="footer-desc">Napture is built for you to be silly on the internet, Fast.</p>
+          <p class="copyright">&copy; 2026 Nebuff, Asumi Hoshino. All Rights Reserved.</p>
         </div>
-        <p class="footer-desc">Oh. This is here... what do i put here</p>
+        <nav class="footer-col footer-col-links" aria-label="Nebuff">
+          <a href="https://bsky.app/profile/nebuff.bsky.social" target="_blank" rel="noopener">@nebuff.bsky.social</a>
+          <a href="https://en.pronouns.page/@nebuff" target="_blank" rel="noopener">Pronouns page</a>
+          <a href="https://github.com/nebuff" target="_blank" rel="noopener">Nebuff's GitHub</a>
+        </nav>
+        <nav class="footer-col footer-col-links" aria-label="Napture">
+          <a href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">Napture Source Code</a>
+          <a href="https://github.com/nebuff/Napture/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+          <a href="legal.html">Privacy Policy</a>
+        </nav>
       </div>
-      <div class="footer-right">
-        <p class="copyright">&copy; 2026 Nebuff, Asumi Hoshino. All Rights Reserved.</p>
-      </div>
+      <div class="footer-wordmark reveal" aria-hidden="true">Napture</div>
     </div>
   </footer>
 
@@ -91,91 +192,413 @@
   <script>
     document.addEventListener('DOMContentLoaded', async () => {
       const Site = window.NaptureSite;
-      const standardList = document.getElementById('standard-versions-list');
-      const advancedList = document.getElementById('advanced-versions-list');
+      if (!Site) return;
+
+      const wizard = document.getElementById('download-wizard');
       const summary = document.getElementById('downloads-summary');
+      const allSection = document.getElementById('all-downloads');
+      const allList = document.getElementById('all-downloads-list');
+      const allDesc = document.getElementById('all-downloads-desc');
+      const showAllBtn = document.getElementById('show-all-btn');
+      const releaseNotesBtn = document.getElementById('release-notes-btn');
 
-      function renderRow(asset, container) {
-        const row = document.createElement('div');
-        row.className = 'other-version-row';
+      const stepEls = {
+        os: wizard.querySelector('[data-step="os"]'),
+        platform: wizard.querySelector('[data-step="platform"]'),
+        install: wizard.querySelector('[data-step="install"]'),
+        download: wizard.querySelector('[data-step="download"]')
+      };
+      const STEP_ORDER = ['os', 'platform', 'install', 'download'];
 
-        const info = document.createElement('div');
-        info.className = 'version-info';
+      const osOptions = document.getElementById('os-options');
+      const platformOptions = document.getElementById('platform-options');
+      const installOptions = document.getElementById('install-options');
+      const platformQuestion = document.getElementById('platform-question');
+      const installQuestion = document.getElementById('install-question');
 
-        const platformSpan = document.createElement('span');
-        platformSpan.className = 'version-platform';
-        platformSpan.textContent = Site.PLATFORM_LABELS[asset.platform];
+      const osSelected = document.getElementById('os-selected');
+      const platformSelected = document.getElementById('platform-selected');
+      const installSelected = document.getElementById('install-selected');
 
-        const archSpan = document.createElement('span');
-        archSpan.className = 'version-arch';
-        archSpan.textContent = Site.ARCH_LABELS[asset.arch];
+      const OS_OPTIONS = [
+        { os: 'win', label: 'Windows', hint: 'Windows 10 and newer' },
+        { os: 'mac', label: 'macOS', hint: 'macOS 11 and newer' },
+        { os: 'linux', label: 'Linux', hint: 'Any modern distribution' }
+      ];
 
-        const versionSpan = document.createElement('span');
-        versionSpan.className = 'version-num';
-        versionSpan.textContent = `v${asset.version}`;
+      const PLATFORM_OPTIONS = {
+        win: [
+          { arch: 'x86', label: 'Windows 64-bit', hint: 'Intel or AMD processor' },
+          { arch: 'arm', label: 'Windows ARM64', hint: 'Snapdragon and other ARM PCs' }
+        ],
+        mac: [
+          { arch: 'arm', label: 'Apple silicon', hint: 'M1, M2, M3 and newer' },
+          { arch: 'x86', label: 'Intel', hint: 'Intel-based Macs' }
+        ],
+        linux: [
+          { arch: 'x86', label: 'Linux 64-bit', hint: 'x86-64 desktops and laptops' },
+          { arch: 'arm', label: 'Linux ARM64', hint: 'AArch64 devices' }
+        ]
+      };
 
-        const formatSpan = document.createElement('span');
-        formatSpan.className = 'version-format';
-        formatSpan.textContent = asset.formatName;
+      const PLATFORM_QUESTIONS = {
+        win: 'What kind of Windows PC are you on?',
+        mac: 'Which Mac do you have?',
+        linux: 'Which Linux machine are you on?'
+      };
 
-        const sizeSpan = document.createElement('span');
-        sizeSpan.className = 'version-size';
-        sizeSpan.textContent = Site.formatBytes(asset.size);
+      const INSTALL_OPTIONS = {
+        win: [
+          { format: 'setup', label: 'Installer (.exe)', hint: 'The usual way. Adds Napture to your Start menu.', recommended: true },
+          { format: 'portable', label: 'Portable (.exe)', hint: 'Run it from any folder. Nothing to install.' }
+        ],
+        mac: [
+          { format: 'dmg', label: 'Disk Image (.dmg)', hint: 'Open it and drag Napture into Applications.', recommended: true },
+          { format: 'zip', label: 'ZIP archive (.zip)', hint: 'Unzip it and run Napture from the folder.' }
+        ],
+        linux: [
+          { format: 'appimage', label: 'AppImage', hint: 'A single file that runs on any distro.', recommended: true },
+          { format: 'deb', label: 'Debian / Ubuntu (.deb)', hint: 'Install with apt-based package managers.' },
+          { format: 'rpm', label: 'Fedora / RHEL (.rpm)', hint: 'Install on RPM-based distributions.' },
+          { format: 'tar.gz', label: 'Tarball (.tar.gz)', hint: 'Unpack and run it manually.' }
+        ]
+      };
 
-        info.appendChild(platformSpan);
-        info.appendChild(archSpan);
-        info.appendChild(versionSpan);
-        info.appendChild(formatSpan);
-        info.appendChild(sizeSpan);
+      const INSTALL_QUESTIONS = {
+        win: 'How do you want to install Napture?',
+        mac: 'How do you want to install Napture?',
+        linux: 'How do you want to install Napture?'
+      };
 
-        const checksum = Site.createChecksumControl(asset.digest);
-        if (checksum) info.appendChild(checksum);
+      const FORMAT_LABELS = {
+        setup: 'Installer (.exe)',
+        portable: 'Portable (.exe)',
+        dmg: 'Disk Image (.dmg)',
+        zip: 'ZIP archive (.zip)',
+        appimage: 'AppImage',
+        deb: 'Debian / Ubuntu (.deb)',
+        rpm: 'Fedora / RHEL (.rpm)',
+        'tar.gz': 'Tarball (.tar.gz)',
+        flatpak: 'Flatpak',
+        snap: 'Snap',
+        pacman: 'Arch package'
+      };
 
-        const btn = document.createElement('a');
-        btn.className = 'other-download-btn';
-        btn.href = asset.url;
-        btn.textContent = 'Download';
-        btn.setAttribute('download', asset.name);
+      const state = { os: null, arch: null, format: null };
+      let release = null;
+      let betaRelease = null;
+      let assets = [];
 
-        row.appendChild(info);
-        row.appendChild(btn);
-        container.appendChild(row);
+      function findAsset(os, arch, format) {
+        return assets.find(asset =>
+          asset.platform === os &&
+          asset.arch === arch &&
+          (!format || asset.format === format)
+        ) || null;
       }
 
-      try {
-        const releases = await Site.getReleases();
-        const release = Site.latestRelease(releases);
+      function hasPlatform(os) {
+        return assets.some(asset => asset.platform === os);
+      }
 
-        standardList.innerHTML = '';
-        advancedList.innerHTML = '';
+      function recommendedArch(os) {
+        const detected = Site.detectArch(os);
+        if (findAsset(os, detected)) return detected;
+        const first = assets.find(asset => asset.platform === os);
+        return first ? first.arch : detected;
+      }
 
-        if (!release) {
-          summary.textContent = 'No releases have been published on GitHub yet.';
-          standardList.innerHTML = '<p style="color: var(--text-muted); font-size: 0.95rem;">No packages available.</p>';
-          advancedList.innerHTML = '';
+      function osLabel(os) {
+        const option = OS_OPTIONS.find(item => item.os === os);
+        return option ? option.label : '';
+      }
+
+      function archLabel(os, arch) {
+        const option = (PLATFORM_OPTIONS[os] || []).find(item => item.arch === arch);
+        return option ? option.label : (Site.ARCH_LABELS[arch] || '');
+      }
+
+      function formatLabel(format) {
+        return FORMAT_LABELS[format] || format;
+      }
+
+      function optionButton(config) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'option-btn';
+        if (config.selected) button.classList.add('selected');
+        if (config.disabled) button.disabled = true;
+
+        const main = document.createElement('span');
+        main.className = 'option-main';
+
+        const name = document.createElement('span');
+        name.className = 'option-name';
+        name.textContent = config.label;
+        main.appendChild(name);
+
+        if (config.tag) {
+          const tag = document.createElement('span');
+          tag.className = config.tag === 'Unavailable' ? 'option-tag option-tag-muted' : 'option-tag';
+          tag.textContent = config.tag;
+          main.appendChild(tag);
+        }
+
+        button.appendChild(main);
+
+        if (config.hint) {
+          const hint = document.createElement('span');
+          hint.className = 'option-hint';
+          hint.textContent = config.hint;
+          button.appendChild(hint);
+        }
+
+        button.addEventListener('click', config.onSelect);
+        return button;
+      }
+
+      function renderOsOptions() {
+        osOptions.replaceChildren();
+        OS_OPTIONS.forEach(option => {
+          const available = hasPlatform(option.os);
+          osOptions.appendChild(optionButton({
+            label: option.label,
+            hint: option.hint,
+            tag: available ? '' : 'Unavailable',
+            selected: state.os === option.os,
+            disabled: !available,
+            onSelect: () => {
+              state.os = option.os;
+              state.arch = null;
+              state.format = null;
+              renderWizard();
+            }
+          }));
+        });
+      }
+
+      function renderPlatformOptions() {
+        platformQuestion.textContent = PLATFORM_QUESTIONS[state.os] || 'Which build do you need?';
+        platformOptions.replaceChildren();
+
+        const recommended = recommendedArch(state.os);
+        (PLATFORM_OPTIONS[state.os] || []).forEach(option => {
+          const available = !!findAsset(state.os, option.arch);
+          platformOptions.appendChild(optionButton({
+            label: option.label,
+            hint: option.hint,
+            tag: !available ? 'Unavailable' : option.arch === recommended ? 'Recommended' : '',
+            selected: state.arch === option.arch,
+            disabled: !available,
+            onSelect: () => {
+              state.arch = option.arch;
+              state.format = null;
+              renderWizard();
+            }
+          }));
+        });
+      }
+
+      function renderInstallOptions() {
+        installQuestion.textContent = INSTALL_QUESTIONS[state.os] || 'How do you want to install Napture?';
+        installOptions.replaceChildren();
+
+        const options = INSTALL_OPTIONS[state.os] || [];
+        const available = options.filter(option => findAsset(state.os, state.arch, option.format));
+        const pool = available.length > 0 ? available : options;
+        const hasBuild = assets.some(asset => asset.platform === state.os && asset.arch === state.arch);
+
+        pool.forEach(option => {
+          const asset = findAsset(state.os, state.arch, option.format);
+          installOptions.appendChild(optionButton({
+            label: option.label,
+            hint: option.hint,
+            tag: option.recommended && available.length > 0 ? 'Recommended' : (hasBuild && !asset ? 'Unavailable' : ''),
+            selected: state.format === option.format,
+            disabled: hasBuild && !asset,
+            onSelect: () => {
+              state.format = option.format;
+              renderWizard();
+            }
+          }));
+        });
+      }
+
+      function renderDownloadResult() {
+        const version = Site.tagVersion(release);
+        const asset = findAsset(state.os, state.arch, state.format);
+        const title = document.getElementById('download-result-title');
+        const tags = document.getElementById('download-result-tags');
+        const btn = document.getElementById('wizard-download-btn');
+        const checksumHost = document.getElementById('download-result-checksum');
+        const betaBlock = document.getElementById('download-beta');
+        const betaVersion = document.getElementById('download-beta-version');
+        const betaBtn = document.getElementById('wizard-beta-btn');
+
+        title.textContent = `Napture ${version}`;
+
+        if (betaBlock) {
+          if (betaRelease && betaRelease !== release) {
+            betaBlock.hidden = false;
+            betaVersion.textContent = `v${Site.tagVersion(betaRelease)}`;
+
+            if (betaBtn) {
+              const betaAssets = Site.releaseAssets(betaRelease);
+              const betaAsset =
+                betaAssets.find(item => item.platform === state.os && item.arch === state.arch && (!state.format || item.format === state.format)) ||
+                betaAssets.find(item => item.platform === state.os && item.arch === state.arch) ||
+                betaAssets.find(item => item.platform === state.os) ||
+                null;
+
+              betaBtn.href = betaAsset ? betaAsset.url : betaRelease.html_url;
+              if (betaAsset) betaBtn.setAttribute('download', betaAsset.name);
+              else betaBtn.removeAttribute('download');
+
+              const betaSub = betaBtn.querySelector('.btn-sub');
+              if (betaSub) {
+                betaSub.textContent = betaAsset ? betaAsset.name : `v${Site.tagVersion(betaRelease)} on GitHub`;
+              }
+            }
+          } else {
+            betaBlock.hidden = true;
+          }
+        }
+
+        tags.replaceChildren();
+        const chips = [formatLabel(state.format)];
+        if (asset && asset.size) chips.push(Site.formatBytes(asset.size));
+        chips.push(`v${version}`);
+        chips.forEach(text => {
+          const chip = document.createElement('span');
+          chip.className = 'download-chip';
+          chip.textContent = text;
+          tags.appendChild(chip);
+        });
+
+        btn.href = asset ? asset.url : release.html_url;
+        const main = btn.querySelector('.btn-main');
+        const subLabel = btn.querySelector('.btn-sub');
+        if (main) main.textContent = asset ? `Download for ${osLabel(state.os)}` : 'Open release assets';
+        if (subLabel) subLabel.textContent = asset ? asset.name : `v${version} on GitHub`;
+        if (asset) btn.setAttribute('download', asset.name);
+        else btn.removeAttribute('download');
+
+        checksumHost.replaceChildren();
+        if (asset && asset.digest) {
+          const checksum = Site.createChecksumControl(asset.digest);
+          if (checksum) checksumHost.appendChild(checksum);
+        }
+
+      }
+
+      function renderWizard() {
+        if (!release) return;
+
+        const activeKey = !state.os ? 'os' : !state.arch ? 'platform' : !state.format ? 'install' : 'download';
+        const activeIndex = STEP_ORDER.indexOf(activeKey);
+
+        STEP_ORDER.forEach((key, index) => {
+          stepEls[key].classList.toggle('active', index === activeIndex);
+          stepEls[key].classList.toggle('completed', index < activeIndex);
+        });
+
+        osSelected.textContent = state.os ? osLabel(state.os) : '';
+        platformSelected.textContent = state.arch ? archLabel(state.os, state.arch) : '';
+        installSelected.textContent = state.format ? formatLabel(state.format) : '';
+
+        renderOsOptions();
+        if (state.os) renderPlatformOptions();
+        if (state.os && state.arch) renderInstallOptions();
+        if (activeKey === 'download') renderDownloadResult();
+      }
+
+      function renderAllDownloads() {
+        allList.replaceChildren();
+
+        if (!release || assets.length === 0) {
+          const none = document.createElement('p');
+          none.className = 'release-loading';
+          none.textContent = 'No installers are attached to this release.';
+          allList.appendChild(none);
           return;
         }
 
-        const assets = Site.releaseAssets(release);
-        const standard = assets.filter(asset => !asset.advanced);
-        const advanced = assets.filter(asset => asset.advanced);
+        assets.forEach(asset => {
+          allList.appendChild(Site.createAssetRow(asset, { className: 'other-version-row', showVersion: true }));
+        });
 
-        summary.innerHTML = `Showing <strong>v${Site.escapeHtml(Site.tagVersion(release))}</strong>${release.prerelease ? ' (pre-release)' : ''} from <a href="https://github.com/nebuff/Napture/releases" target="_blank" rel="noopener">GitHub Releases</a> &bull; ${Site.escapeHtml(Site.formatDate(release.published_at))}. Older releases live on the <a href="releases.html">releases page</a>.`;
-
-        standard.forEach(asset => renderRow(asset, standardList));
-        advanced.forEach(asset => renderRow(asset, advancedList));
-
-        if (standard.length === 0) {
-          standardList.innerHTML = '<p style="color: var(--text-muted); font-size: 0.95rem;">No standard installers in this release.</p>';
-        }
-        if (advanced.length === 0) {
-          advancedList.innerHTML = '<p style="color: var(--text-muted); font-size: 0.95rem;">No advanced packages in this release.</p>';
-        }
-      } catch (error) {
-        summary.textContent = 'Could not load releases from GitHub.';
-        standardList.innerHTML = `<p style="color: var(--text-muted); font-size: 0.95rem;">The GitHub API request failed (${Site.escapeHtml(error.message)}). You can still <a href="https://github.com/nebuff/Napture/releases" style="color: var(--accent);">browse the releases on GitHub</a>.</p>`;
-        advancedList.innerHTML = '';
+        allDesc.textContent = `Every installer attached to v${Site.tagVersion(release)} \u2014 ${assets.length} files.`;
       }
+
+      wizard.querySelectorAll('[data-edit]').forEach(button => {
+        button.addEventListener('click', () => {
+          const key = button.getAttribute('data-edit');
+          if (key === 'os') {
+            state.os = null;
+            state.arch = null;
+            state.format = null;
+          } else if (key === 'platform') {
+            state.arch = null;
+            state.format = null;
+          } else if (key === 'install') {
+            state.format = null;
+          }
+          renderWizard();
+          if (stepEls[key]) stepEls[key].scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      });
+
+      if (showAllBtn && allSection) {
+        showAllBtn.addEventListener('click', () => {
+          const willShow = allSection.hidden;
+          allSection.hidden = !willShow;
+          showAllBtn.setAttribute('aria-expanded', String(willShow));
+          showAllBtn.textContent = willShow ? 'Hide all downloads' : 'Show all downloads';
+          if (willShow) allSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+
+      async function init() {
+        try {
+          const releases = await Site.getReleases();
+          release = Site.latestRelease(releases);
+          betaRelease = releases.find(item => item.prerelease) || null;
+        } catch (error) {
+          summary.textContent = 'Could not load releases from GitHub.';
+          wizard.innerHTML = `<p class="release-loading">The GitHub API request failed (${Site.escapeHtml(error.message)}). You can still <a href="https://github.com/nebuff/Napture/releases">browse the releases on GitHub</a>.</p>`;
+          wizard.hidden = false;
+          return;
+        }
+
+        if (!release) {
+          summary.textContent = 'No releases have been published on GitHub yet.';
+          return;
+        }
+
+        assets = Site.releaseAssets(release);
+        const version = Site.tagVersion(release);
+
+        if (releaseNotesBtn) {
+          releaseNotesBtn.href = `releases.html#release-${release.tag_name}`;
+        }
+
+        summary.innerHTML = `Pick your platform and we'll hand you the right <strong>v${Site.escapeHtml(version)}</strong>${release.prerelease ? ' (pre-release)' : ''} build \u2022 ${Site.escapeHtml(Site.formatDate(release.published_at || release.created_at))}.`;
+
+        if (assets.length === 0) {
+          summary.textContent = `v${version} has no installer assets attached yet.`;
+          return;
+        }
+
+        const platforms = ['win', 'mac', 'linux'].filter(hasPlatform);
+        const detected = Site.detectOS();
+        state.os = platforms.indexOf(detected) !== -1 ? detected : platforms[0];
+
+        wizard.hidden = false;
+        renderWizard();
+        renderAllDownloads();
+      }
+
+      init();
     });
   </script>
 </body>

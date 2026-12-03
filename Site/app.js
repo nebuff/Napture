@@ -1,139 +1,71 @@
-// Napture landing page — platform detection and GitHub release downloads.
-// No backend: the primary button points straight at a release asset on GitHub.
+// Napture landing page — platform detection, release details and hover motion.
+// No backend: release data comes from the public GitHub API.
 
 document.addEventListener('DOMContentLoaded', async () => {
   const Site = window.NaptureSite;
+  const previewCanvasFrame = document.getElementById('browser-mockup');
+
+  const QUESTIONNAIRE_URL = 'versions.html';
+  const RELEASE_NOTES_URL = 'releases.html';
+
   const detectedDownloadBtn = document.getElementById('detected-download-btn');
   const detectedDownloadTitle = document.getElementById('detected-download-title');
   const detectedDownloadMeta = document.getElementById('detected-download-meta');
-  const latestReleaseMeta = document.getElementById('latest-release-meta');
-  const detectedFormatOptions = document.getElementById('detected-download-formats');
-  const previewCanvasFrame = document.getElementById('browser-mockup');
 
-  if (!Site || !detectedDownloadBtn) return;
+  const latestReleaseSummary = document.getElementById('latest-release-summary');
+  const latestReleaseDownload = document.getElementById('latest-release-download');
+  const latestReleaseDownloadTitle = document.getElementById('latest-release-download-title');
+  const latestReleaseDownloadMeta = document.getElementById('latest-release-download-meta');
+  const latestReleaseNotes = document.getElementById('latest-release-notes');
 
-  const detectedPlatform = Site.detectOS();
-  const detectedArchitecture = Site.detectArch(detectedPlatform);
-  const platformLabel = Site.PLATFORM_LABELS[detectedPlatform] || 'your PC';
+  const detectedPlatform = Site ? Site.detectOS() : 'win';
+  const platformLabel = (Site && Site.PLATFORM_LABELS[detectedPlatform]) || 'your PC';
 
-  // Sensible fallback before (or if) the GitHub API answers.
-  detectedDownloadBtn.href = `${Site.RELEASES_URL}/latest`;
-  if (detectedDownloadTitle) detectedDownloadTitle.textContent = `Download for ${platformLabel}`;
-  if (detectedDownloadMeta) detectedDownloadMeta.textContent = 'Latest release on GitHub';
-
-  function describeAsset(asset) {
-    if (asset.format === 'rpm') return 'Fedora / RHEL';
-    if (asset.format === 'deb') return 'Debian / Ubuntu';
-    return Site.PLATFORM_LABELS[asset.platform] || platformLabel;
+  // Every download button hands off to the questionnaire; it knows the right asset.
+  if (detectedDownloadBtn) {
+    detectedDownloadBtn.href = QUESTIONNAIRE_URL;
+    if (detectedDownloadTitle) detectedDownloadTitle.textContent = `Download for ${platformLabel}`;
+    if (detectedDownloadMeta) detectedDownloadMeta.textContent = 'Pick your install type next';
   }
 
-  // Linux ships several package formats, so offer them all instead of a single guess.
-  const LINUX_PACKAGE_FORMATS = ['appimage', 'deb', 'rpm', 'tar.gz'];
-
-  function renderFormatOptions(assets, platform, architecture, primaryFormat) {
-    if (!detectedFormatOptions) return;
-    detectedFormatOptions.innerHTML = '';
-    detectedFormatOptions.hidden = true;
-    if (platform !== 'linux') return;
-
-    const options = LINUX_PACKAGE_FORMATS
-      .filter(format => format !== primaryFormat)
-      .map(format => {
-        const pool = assets.filter(asset => asset.platform === 'linux' && asset.format === format);
-        return pool.find(asset => asset.arch === architecture) || pool[0] || null;
-      })
-      .filter(Boolean);
-
-    if (options.length === 0) return;
-
-    options.forEach(asset => {
-      const link = document.createElement('a');
-      link.className = 'download-format-btn';
-      link.href = asset.url;
-
-      const name = document.createElement('span');
-      name.className = 'download-format-name';
-      name.textContent = asset.formatName.replace(/\s*\(.*\)$/, '');
-      link.appendChild(name);
-
-      const details = [`.${asset.format}`, Site.formatBytes(asset.size)];
-      if (asset.arch !== architecture) details.push(Site.ARCH_LABELS[asset.arch] || asset.arch);
-
-      const meta = document.createElement('span');
-      meta.className = 'download-format-meta';
-      meta.textContent = details.filter(Boolean).join(' \u2022 ');
-      link.appendChild(meta);
-
-      if (asset.digest) link.title = `SHA256: ${asset.digest}`;
-      detectedFormatOptions.appendChild(link);
-    });
-
-    detectedFormatOptions.hidden = false;
+  if (latestReleaseDownload) {
+    latestReleaseDownload.href = QUESTIONNAIRE_URL;
+    if (latestReleaseDownloadTitle) latestReleaseDownloadTitle.textContent = `Download for ${platformLabel}`;
   }
 
-  async function applyLatestRelease() {
-    let releases;
+  if (Site) {
     try {
-      releases = await Site.getReleases();
-    } catch (error) {
-      if (latestReleaseMeta) {
-        latestReleaseMeta.innerHTML = `Could not reach GitHub right now. <a href="${Site.RELEASES_URL}" class="other-versions-link" style="margin-top: 0;">Browse releases on GitHub</a>`;
-      }
-      return;
-    }
+      const release = Site.latestRelease(await Site.getReleases());
 
-    const release = Site.latestRelease(releases);
-    if (!release) {
-      if (latestReleaseMeta) {
-        latestReleaseMeta.textContent = 'No releases published yet.';
-      }
-      return;
-    }
-
-    const version = Site.tagVersion(release);
-    const assets = Site.releaseAssets(release);
-    const asset = Site.pickAsset(assets, detectedPlatform, detectedArchitecture);
-
-    if (latestReleaseMeta) {
-      latestReleaseMeta.innerHTML = `Latest release: <a href="releases.html#release-${Site.escapeHtml(release.tag_name)}" class="other-versions-link" style="margin-top: 0;">v${Site.escapeHtml(version)}</a>${release.prerelease ? ' (pre-release)' : ''}`;
-    }
-
-    if (!asset) {
-      detectedDownloadBtn.href = release.html_url;
-      if (detectedDownloadTitle) detectedDownloadTitle.textContent = 'Download on GitHub';
-      if (detectedDownloadMeta) detectedDownloadMeta.textContent = `v${version} • See release assets`;
-      if (detectedFormatOptions) detectedFormatOptions.hidden = true;
-      return;
-    }
-
-    detectedDownloadBtn.href = asset.url;
-    detectedDownloadBtn.classList.remove('disabled');
-    detectedDownloadBtn.style.pointerEvents = 'auto';
-    detectedDownloadBtn.style.opacity = '1';
-
-    if (detectedDownloadTitle) {
-      detectedDownloadTitle.textContent = `Download for ${describeAsset(asset)}`;
-    }
-    if (detectedDownloadMeta) {
-      detectedDownloadMeta.textContent = `v${version} • ${asset.formatName}`;
-      if (asset.digest) {
-        detectedDownloadMeta.title = `SHA256: ${asset.digest}`;
+      if (!release) {
+        if (latestReleaseSummary) latestReleaseSummary.textContent = 'No releases have been published yet.';
       } else {
-        detectedDownloadMeta.removeAttribute('title');
+        const version = `v${Site.tagVersion(release)}`;
+        const date = Site.formatDate(release.published_at || release.created_at);
+
+        if (latestReleaseSummary) {
+          latestReleaseSummary.textContent = `${version}${release.prerelease ? ' (pre-release)' : ''} • ${date}`;
+        }
+        if (detectedDownloadMeta) detectedDownloadMeta.textContent = `${version} • pick your install type`;
+        if (latestReleaseDownloadMeta) latestReleaseDownloadMeta.textContent = version;
+        if (latestReleaseNotes) latestReleaseNotes.href = `${RELEASE_NOTES_URL}#release-${release.tag_name}`;
+      }
+    } catch (error) {
+      if (latestReleaseSummary) {
+        latestReleaseSummary.innerHTML = `Could not reach GitHub right now. <a href="${RELEASE_NOTES_URL}" class="other-versions-link">See all releases</a>`;
       }
     }
-
-    renderFormatOptions(assets, detectedPlatform, detectedArchitecture, asset.format);
   }
 
-  applyLatestRelease();
-
-  // 3D isometric hover animation
+  // 3D isometric hover animation on the hero screenshot
   const interactiveWrapperFrame = document.querySelector('.hero-mockup-wrapper');
   if (interactiveWrapperFrame && previewCanvasFrame) {
-    previewCanvasFrame.style.transition = 'transform 0.25s cubic-bezier(0.25, 0.8, 0.25, 1)';
+    const heroRestTransform = 'rotateX(14deg) rotateY(-8deg) rotateZ(3deg) translateY(30px)';
+    let heroRestTimer = null;
 
     interactiveWrapperFrame.addEventListener('mousemove', (mouseMoveEvent) => {
+      window.clearTimeout(heroRestTimer);
+      previewCanvasFrame.style.transition = 'transform 0.25s cubic-bezier(0.25, 0.8, 0.25, 1)';
       const boundaryRect = interactiveWrapperFrame.getBoundingClientRect();
       const cursorXOffset = mouseMoveEvent.clientX - boundaryRect.left;
       const cursorYOffset = mouseMoveEvent.clientY - boundaryRect.top;
@@ -148,8 +80,41 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     interactiveWrapperFrame.addEventListener('mouseleave', () => {
-      previewCanvasFrame.style.transition = 'transform 1s cubic-bezier(0.16, 1, 0.3, 1)';
-      previewCanvasFrame.style.animation = 'float 6s ease-in-out infinite alternate';
+      // Ease back to the resting angle first, so the mockup never snaps home.
+      previewCanvasFrame.style.transition = 'transform 0.9s cubic-bezier(0.16, 1, 0.3, 1)';
+      previewCanvasFrame.style.animation = 'none';
+      previewCanvasFrame.style.transform = heroRestTransform;
+
+      window.clearTimeout(heroRestTimer);
+      heroRestTimer = window.setTimeout(() => {
+        // The float keyframes start at the resting angle, so resuming is seamless.
+        previewCanvasFrame.style.transition = '';
+        previewCanvasFrame.style.transform = '';
+        previewCanvasFrame.style.animation = '';
+      }, 950);
+    });
+  }
+
+  // The same tilt treatment for every feature screenshot.
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reducedMotion) {
+    document.querySelectorAll('.feature-card').forEach((card) => {
+      const media = card.querySelector('.feature-media');
+      if (!media) return;
+
+      card.addEventListener('mousemove', (mouseMoveEvent) => {
+        const boundaryRect = card.getBoundingClientRect();
+        const cursorXOffset = mouseMoveEvent.clientX - boundaryRect.left;
+        const cursorYOffset = mouseMoveEvent.clientY - boundaryRect.top;
+        const swingX = (cursorXOffset / boundaryRect.width - 0.5) * 10;
+        const swingY = (cursorYOffset / boundaryRect.height - 0.5) * -8;
+
+        media.style.transform = `rotateX(${swingY.toFixed(2)}deg) rotateY(${swingX.toFixed(2)}deg) translateY(-4px)`;
+      });
+
+      card.addEventListener('mouseleave', () => {
+        media.style.transform = 'rotateX(0deg) rotateY(0deg) translateY(0)';
+      });
     });
   }
 });
