@@ -1598,6 +1598,86 @@ function getPageActionTarget(event) {
   return { win, state, view, url };
 }
 
+// ---------------------------------------------------------------------------
+// Reader Mode (issue #107)
+// ---------------------------------------------------------------------------
+// reader-mode.js runs inside the tab's page so extraction sees the live DOM.
+let readerModeSourceCache = null;
+
+function readReaderModeSource() {
+  if (readerModeSourceCache !== null) return readerModeSourceCache;
+  try {
+    readerModeSourceCache = fs.readFileSync(path.join(__dirname, 'reader-mode.js'), 'utf8');
+  } catch (err) {
+    console.error('[ReaderMode] Failed to load reader-mode.js:', err);
+    readerModeSourceCache = '';
+  }
+  return readerModeSourceCache;
+}
+
+// Wraps an expression in the reader-mode module. The namespace the module
+// installs is restored afterwards, so the page never sees Napture's globals.
+function buildReaderModeScript(expression) {
+  return [
+    '(function () {',
+    '  var previous = window.NaptureReaderMode;',
+    '  try {',
+    readReaderModeSource(),
+    '    if (!window.NaptureReaderMode) return { ok: false, active: false, available: false, error: "unavailable" };',
+    '    return ' + expression + ';',
+    '  } catch (err) {',
+    '    return { ok: false, active: false, available: false, error: String((err && err.message) || err) };',
+    '  } finally {',
+    '    try {',
+    '      if (previous === undefined) delete window.NaptureReaderMode;',
+    '      else window.NaptureReaderMode = previous;',
+    '    } catch (e) {}',
+    '  }',
+    '})()'
+  ].join('\n');
+}
+
+function findTabIdForWebContents(contents) {
+  if (!contents) return null;
+  for (const [tabId, view] of tabViews) {
+    if (view && view.webContents && !view.webContents.isDestroyed() && view.webContents === contents) return tabId;
+  }
+  return null;
+}
+
+function sendReaderModeState(tabId, state) {
+  if (!tabId) return;
+  const targetWin = getWindowByTabId(tabId);
+  if (!targetWin || targetWin.isDestroyed()) return;
+  try {
+    targetWin.webContents.send('reader-mode-state', Object.assign({ tabId }, state));
+  } catch (e) {}
+}
+
+// Decides whether the three-dot menu shows a Reader Mode entry for this tab.
+async function refreshReaderModeState(tabId, contents) {
+  if (!contents || contents.isDestroyed()) return null;
+  let url = '';
+  try { url = contents.getURL(); } catch (e) {}
+  if (!/^https?:/i.test(url)) {
+    sendReaderModeState(tabId, { available: false, active: false });
+    return null;
+  }
+  try {
+    const state = await contents.executeJavaScript(buildReaderModeScript('window.NaptureReaderMode.scan(document)'), false);
+    const payload = {
+      available: !!(state && state.available),
+      active: !!(state && state.active),
+      title: (state && state.title) || ''
+    };
+    sendReaderModeState(tabId, payload);
+    return payload;
+  } catch (err) {
+    sendReaderModeState(tabId, { available: false, active: false });
+    return null;
+  }
+}
+
 ipcMain.handle('start-page-color-pick', async (event) => {
   const target = getPageActionTarget(event);
   if (!target) return { error: 'Open a website tab first, then pick a color from it.' };
@@ -1691,6 +1771,42 @@ ipcMain.handle('page-actions-save-as', (event) => {
   } catch (e) {
     return false;
   }
+});
+
+ipcMain.handle('page-actions-toggle-reader-mode', async (event) => {
+  const target = getPageActionTarget(event);
+  if (!target) return { ok: false, active: false, available: false, error: 'no-page' };
+  const contents = target.view.webContents;
+  try {
+    const labels = {
+      view: t('reader_mode'),
+      exit: t('reader_mode_exit'),
+      by: t('reader_mode_by'),
+      readingTime: t('reader_mode_reading_time')
+    };
+    const result = await contents.executeJavaScript(
+      buildReaderModeScript('window.NaptureReaderMode.toggleReaderMode(document, { labels: ' + JSON.stringify(labels) + ' })'),
+      false
+    );
+    const tabId = findTabIdForWebContents(contents);
+    if (tabId && result) {
+      sendReaderModeState(tabId, {
+        available: result.available !== false,
+        active: !!result.active
+      });
+    }
+    return result || { ok: false, active: false, available: false };
+  } catch (err) {
+    return { ok: false, active: false, available: false, error: String((err && err.message) || err) };
+  }
+});
+
+// The reader view also closes itself (exit button, Esc); keep the menu label
+// in sync when that happens.
+ipcMain.on('reader-mode-view-closed', (event) => {
+  const tabId = findTabIdForWebContents(event.sender);
+  if (!tabId) return;
+  sendReaderModeState(tabId, { available: true, active: false });
 });
 
 ipcMain.on('show-tab-context-menu', (event, items, coords) => {
@@ -3974,6 +4090,9 @@ function setupTabView(view, tabId, win) {
     injectRoundingCSS();
     injectRoundingElements(webContents);
     extractThemeColor();
+    // Whether this page has an extractable article decides if the three-dot
+    // menu offers Reader Mode.
+    refreshReaderModeState(tabId, webContents);
 
     // Add history tracking
     const url = webContents.getURL();

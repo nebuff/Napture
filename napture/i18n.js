@@ -489,6 +489,13 @@ const TRANSLATIONS = {
     zoom_out: 'Zoom Out',
     reset_zoom: 'Reset Zoom',
     save_page_as: 'Save Page As…',
+    reader_mode: 'Reader Mode',
+    exit_reader_mode: 'Exit Reader Mode',
+    reader_mode_exit: 'Exit reader mode',
+    reader_mode_by: 'By {author}',
+    reader_mode_reading_time: '{minutes} min read',
+    reader_mode_unavailable: 'Reader Mode is not available for this page.',
+    reader_mode_failed: 'Could not open Reader Mode.',
 
     // Permission prompts
     permission_wants_to: 'wants to',

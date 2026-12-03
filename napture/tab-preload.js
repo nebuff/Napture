@@ -1247,6 +1247,12 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) reportUserActivity();
 });
 
+// Reader mode closes itself from inside the page (exit button, Esc). Tell the
+// main process so the three-dot menu label can follow.
+document.addEventListener('napture-reader-mode-closed', () => {
+  try { ipcRenderer.send('reader-mode-view-closed'); } catch (e) {}
+});
+
 const initScript = `
 (function() {
   try {
