@@ -1,0 +1,9 @@
+# Napture
+
+> A fast, minimal Chromium-based web browser featuring tab hibernation.
+
+## Documentation & Features
+- [Home](https://nebuff.github.io/Napture/): Overview and the latest download.
+- [Downloads](https://nebuff.github.io/Napture/versions.html): Every installer in the latest release.
+- [Releases](https://nebuff.github.io/Napture/releases.html): All versions, release notes and downloads.
+- [Source](https://github.com/nebuff/Napture): The Napture repository on GitHub.

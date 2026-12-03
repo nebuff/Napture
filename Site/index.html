@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Napture Browser — Lightweight web browser</title>
+
+  <link rel="canonical" href="https://nebuff.github.io/Napture/" />
+  <meta name="description" content="Napture - Fast, minimal Chromium-based browser with tab hibernation." />
+  <meta name="keywords" content="Napture, web browser, lightweight, fast, simple, minimal">
+  <meta name="author" content="Nebuff, Asumi Hoshino">
+  <meta name="robots" content="index, follow">
+
+  <!-- Open Graph / Meta -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://nebuff.github.io/Napture/" />
+  <meta property="og:title" content="Napture" />
+  <meta property="og:description" content="Napture - Fast, minimal Chromium-based browser with tab hibernation." />
+
+  <!-- Security and Discovery -->
+  <link rel="author" href="humans.txt">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="48x48" href="assets/favicon-48x48.png">
+  <link rel="icon" type="image/png" sizes="96x96" href="assets/favicon-96x96.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-192x192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Navigation Header -->
+  <header id="site-header">
+    <div class="header-container">
+      <a href="index.html" style="text-decoration: none; color: inherit;">
+        <div class="brand">
+          <img src="assets/logo.png" alt="Napture Logo" class="brand-logo" id="header-logo">
+          <div class="brand-text">
+            <span class="brand-title">Napture</span>
+            <span class="brand-author">| By nebuff</span>
+          </div>
+        </div>
+      </a>
+      <nav class="nav-links">
+        <a class="nav-link" href="versions.html">Downloads</a>
+        <a class="nav-link" href="releases.html">Releases</a>
+        <a class="nav-link github-link" href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Hero Showcase -->
+  <main id="hero-section">
+    <div class="hero-container">
+      <div class="hero-content">
+        <h1 class="hero-title">Be silly on the internet.</h1>
+        <p class="hero-subtitle">Napture is built for you to be silly on the internet, Fast.</p>
+
+        <div class="download-container" id="download-panel">
+          <!-- Detected Platform Download Button -->
+          <div class="primary-download-wrapper" style="width: 100%; display: flex; justify-content: center;">
+            <a href="https://github.com/nebuff/Napture/releases/latest" class="download-btn btn-primary" id="detected-download-btn" style="max-width: 480px;">
+              <span class="btn-main" id="detected-download-title">Download Now</span>
+              <span class="btn-sub" id="detected-download-meta">Detecting your computah... </span>
+            </a>
+          </div>
+
+          <p class="download-meta" id="latest-release-meta" style="margin-top: 16px; text-align: center; margin-bottom: 12px;">Checking the latest GitHub release...</p>
+
+          <!-- Links to the other pages -->
+          <div style="text-align: center;">
+            <a href="versions.html" class="other-versions-link">Other versions</a> &bull; <a href="releases.html" class="other-versions-link">Releases</a> &bull; <a href="https://github.com/nebuff/Napture" class="other-versions-link" target="_blank" rel="noopener">Source on GitHub</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Isometric Interaction Display -->
+      <div class="hero-mockup-wrapper">
+        <div class="hero-mockup" id="browser-mockup">
+          <div class="mockup-header-accent"></div>
+          <img src="assets/screenshot_of_full_interface.png" alt="Napture Browser Workspace Interface" class="mockup-img">
+          <div class="mockup-reflection"></div>
+        </div>
+        <div class="mockup-shadow-glow"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer id="site-footer">
+    <div class="footer-container">
+      <div class="footer-left">
+        <div class="brand">
+          <img src="assets/logo.png" alt="Napture Logo" class="footer-logo">
+          <span class="brand-title">Napture</span>
+        </div>
+        <p class="footer-desc">Oh. This is here... what do i put here</p>
+      </div>
+      <div class="footer-right">
+        <p class="copyright">&copy; 2026 Nebuff, Asumi Hoshino. All Rights Reserved.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="site.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

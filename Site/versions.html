@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Napture Browser — All Downloads</title>
+
+  <meta name="description" content="Download Napture for Windows, macOS and Linux. Every installer is published on GitHub Releases.">
+  <meta name="author" content="Nebuff, Asumi Hoshino">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://nebuff.github.io/Napture/versions.html" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="48x48" href="assets/favicon-48x48.png">
+  <link rel="icon" type="image/png" sizes="96x96" href="assets/favicon-96x96.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-192x192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Navigation Header -->
+  <header id="site-header">
+    <div class="header-container">
+      <a href="index.html" style="text-decoration: none; color: inherit;">
+        <div class="brand">
+          <img src="assets/logo.png" alt="Napture Logo" class="brand-logo" id="header-logo">
+          <div class="brand-text">
+            <span class="brand-title">Napture</span>
+            <span class="brand-author">| By nebuff</span>
+          </div>
+        </div>
+      </a>
+      <nav class="nav-links">
+        <a class="nav-link" href="versions.html">Downloads</a>
+        <a class="nav-link" href="releases.html">Releases</a>
+        <a class="nav-link github-link" href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Showcase Container -->
+  <main style="padding-top: 140px; padding-bottom: 80px; min-height: 80vh; display: flex; justify-content: center; align-items: flex-start;">
+    <div style="max-width: 860px; width: 100%; padding: 0 24px;">
+      <div style="margin-bottom: 24px;">
+        <h1 style="font-family: var(--font-display); font-size: 2.5rem; font-weight: 700; margin-bottom: 8px;">All Downloads</h1>
+        <p class="versions-section-desc" id="downloads-summary">Loading the latest release from GitHub...</p>
+      </div>
+
+      <div id="standard-section">
+        <h2 class="versions-section-header">Standard Installs</h2>
+        <div class="other-versions-list" id="standard-versions-list">
+          <p style="color: var(--text-muted); font-size: 0.95rem;">Loading standard packages...</p>
+        </div>
+      </div>
+
+      <div id="advanced-section" style="margin-top: 36px;">
+        <h2 class="versions-section-header">Advanced Installs</h2>
+        <div class="other-versions-list" id="advanced-versions-list">
+          <p style="color: var(--text-muted); font-size: 0.95rem;">Loading advanced packages...</p>
+        </div>
+      </div>
+
+      <div style="margin-top: 48px; text-align: center; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
+        <a href="releases.html" class="other-download-btn" style="padding: 10px 24px; font-size: 0.95rem;">Older versions &amp; release notes</a>
+        <a href="index.html" class="other-download-btn" style="padding: 10px 24px; font-size: 0.95rem;">&larr; Back to Home</a>
+      </div>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer id="site-footer">
+    <div class="footer-container">
+      <div class="footer-left">
+        <div class="brand">
+          <img src="assets/logo.png" alt="Napture Logo" class="footer-logo">
+          <span class="brand-title">Napture</span>
+        </div>
+        <p class="footer-desc">Oh. This is here... what do i put here</p>
+      </div>
+      <div class="footer-right">
+        <p class="copyright">&copy; 2026 Nebuff, Asumi Hoshino. All Rights Reserved.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="site.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      const Site = window.NaptureSite;
+      const standardList = document.getElementById('standard-versions-list');
+      const advancedList = document.getElementById('advanced-versions-list');
+      const summary = document.getElementById('downloads-summary');
+
+      function renderRow(asset, container) {
+        const row = document.createElement('div');
+        row.className = 'other-version-row';
+
+        const info = document.createElement('div');
+        info.className = 'version-info';
+
+        const platformSpan = document.createElement('span');
+        platformSpan.className = 'version-platform';
+        platformSpan.textContent = Site.PLATFORM_LABELS[asset.platform];
+
+        const archSpan = document.createElement('span');
+        archSpan.className = 'version-arch';
+        archSpan.textContent = Site.ARCH_LABELS[asset.arch];
+
+        const versionSpan = document.createElement('span');
+        versionSpan.className = 'version-num';
+        versionSpan.textContent = `v${asset.version}`;
+
+        const formatSpan = document.createElement('span');
+        formatSpan.className = 'version-format';
+        formatSpan.textContent = asset.formatName;
+
+        const sizeSpan = document.createElement('span');
+        sizeSpan.className = 'version-size';
+        sizeSpan.textContent = Site.formatBytes(asset.size);
+
+        info.appendChild(platformSpan);
+        info.appendChild(archSpan);
+        info.appendChild(versionSpan);
+        info.appendChild(formatSpan);
+        info.appendChild(sizeSpan);
+
+        const checksum = Site.createChecksumControl(asset.digest);
+        if (checksum) info.appendChild(checksum);
+
+        const btn = document.createElement('a');
+        btn.className = 'other-download-btn';
+        btn.href = asset.url;
+        btn.textContent = 'Download';
+        btn.setAttribute('download', asset.name);
+
+        row.appendChild(info);
+        row.appendChild(btn);
+        container.appendChild(row);
+      }
+
+      try {
+        const releases = await Site.getReleases();
+        const release = Site.latestRelease(releases);
+
+        standardList.innerHTML = '';
+        advancedList.innerHTML = '';
+
+        if (!release) {
+          summary.textContent = 'No releases have been published on GitHub yet.';
+          standardList.innerHTML = '<p style="color: var(--text-muted); font-size: 0.95rem;">No packages available.</p>';
+          advancedList.innerHTML = '';
+          return;
+        }
+
+        const assets = Site.releaseAssets(release);
+        const standard = assets.filter(asset => !asset.advanced);
+        const advanced = assets.filter(asset => asset.advanced);
+
+        summary.innerHTML = `Showing <strong>v${Site.escapeHtml(Site.tagVersion(release))}</strong>${release.prerelease ? ' (pre-release)' : ''} from <a href="https://github.com/nebuff/Napture/releases" target="_blank" rel="noopener">GitHub Releases</a> &bull; ${Site.escapeHtml(Site.formatDate(release.published_at))}. Older releases live on the <a href="releases.html">releases page</a>.`;
+
+        standard.forEach(asset => renderRow(asset, standardList));
+        advanced.forEach(asset => renderRow(asset, advancedList));
+
+        if (standard.length === 0) {
+          standardList.innerHTML = '<p style="color: var(--text-muted); font-size: 0.95rem;">No standard installers in this release.</p>';
+        }
+        if (advanced.length === 0) {
+          advancedList.innerHTML = '<p style="color: var(--text-muted); font-size: 0.95rem;">No advanced packages in this release.</p>';
+        }
+      } catch (error) {
+        summary.textContent = 'Could not load releases from GitHub.';
+        standardList.innerHTML = `<p style="color: var(--text-muted); font-size: 0.95rem;">The GitHub API request failed (${Site.escapeHtml(error.message)}). You can still <a href="https://github.com/nebuff/Napture/releases" style="color: var(--accent);">browse the releases on GitHub</a>.</p>`;
+        advancedList.innerHTML = '';
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Napture Browser — Releases</title>
+
+  <meta name="description" content="Every Napture release, with the notes and installers published on GitHub.">
+  <meta name="author" content="Nebuff, Asumi Hoshino">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://nebuff.github.io/Napture/releases.html" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="48x48" href="assets/favicon-48x48.png">
+  <link rel="icon" type="image/png" sizes="96x96" href="assets/favicon-96x96.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-192x192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Navigation Header -->
+  <header id="site-header">
+    <div class="header-container">
+      <a href="index.html" style="text-decoration: none; color: inherit;">
+        <div class="brand">
+          <img src="assets/logo.png" alt="Napture Logo" class="brand-logo" id="header-logo">
+          <div class="brand-text">
+            <span class="brand-title">Napture</span>
+            <span class="brand-author">| By nebuff</span>
+          </div>
+        </div>
+      </a>
+      <nav class="nav-links">
+        <a class="nav-link" href="versions.html">Downloads</a>
+        <a class="nav-link" href="releases.html">Releases</a>
+        <a class="nav-link github-link" href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main style="padding-top: 140px; padding-bottom: 80px; min-height: 80vh; display: flex; justify-content: center; align-items: flex-start;">
+    <div style="max-width: 900px; width: 100%; padding: 0 24px;">
+      <div style="margin-bottom: 28px;">
+        <h1 style="font-family: var(--font-display); font-size: 2.5rem; font-weight: 700; margin-bottom: 8px;">Releases</h1>
+        <p class="versions-section-desc" id="releases-summary">Loading releases from GitHub...</p>
+      </div>
+
+      <div class="releases-list" id="releases-list">
+        <p style="color: var(--text-muted); font-size: 0.95rem;">Loading releases...</p>
+      </div>
+
+      <div style="margin-top: 48px; text-align: center; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
+        <a href="https://github.com/nebuff/Napture/releases" class="other-download-btn" style="padding: 10px 24px; font-size: 0.95rem;" target="_blank" rel="noopener">All releases on GitHub</a>
+        <a href="index.html" class="other-download-btn" style="padding: 10px 24px; font-size: 0.95rem;">&larr; Back to Home</a>
+      </div>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer id="site-footer">
+    <div class="footer-container">
+      <div class="footer-left">
+        <div class="brand">
+          <img src="assets/logo.png" alt="Napture Logo" class="footer-logo">
+          <span class="brand-title">Napture</span>
+        </div>
+        <p class="footer-desc">Oh. This is here... what do i put here</p>
+      </div>
+      <div class="footer-right">
+        <p class="copyright">&copy; 2026 Nebuff, Asumi Hoshino. All Rights Reserved.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="vendor/marked.min.js"></script>
+  <script src="site.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      const Site = window.NaptureSite;
+      const list = document.getElementById('releases-list');
+      const summary = document.getElementById('releases-summary');
+
+      function renderAsset(asset) {
+        const row = document.createElement('div');
+        row.className = 'release-asset';
+
+        const info = document.createElement('div');
+        info.className = 'version-info';
+
+        const platformSpan = document.createElement('span');
+        platformSpan.className = 'version-platform';
+        platformSpan.textContent = Site.PLATFORM_LABELS[asset.platform];
+
+        const archSpan = document.createElement('span');
+        archSpan.className = 'version-arch';
+        archSpan.textContent = Site.ARCH_LABELS[asset.arch];
+
+        const formatSpan = document.createElement('span');
+        formatSpan.className = 'version-format';
+        formatSpan.textContent = asset.formatName;
+
+        const sizeSpan = document.createElement('span');
+        sizeSpan.className = 'release-size';
+        sizeSpan.textContent = Site.formatBytes(asset.size);
+
+        info.appendChild(platformSpan);
+        info.appendChild(archSpan);
+        info.appendChild(formatSpan);
+        info.appendChild(sizeSpan);
+
+        const checksum = Site.createChecksumControl(asset.digest);
+        if (checksum) info.appendChild(checksum);
+
+        const btn = document.createElement('a');
+        btn.className = 'other-download-btn';
+        btn.href = asset.url;
+        btn.textContent = 'Download';
+        btn.setAttribute('download', asset.name);
+
+        row.appendChild(info);
+        row.appendChild(btn);
+        return row;
+      }
+
+      function renderRelease(release) {
+        const card = document.createElement('article');
+        card.className = 'release-card';
+        card.id = `release-${release.tag_name}`;
+
+        const header = document.createElement('header');
+        header.className = 'release-card-header';
+
+        const heading = document.createElement('div');
+        const title = document.createElement('h2');
+        title.className = 'release-title';
+        const titleLink = document.createElement('a');
+        titleLink.href = release.html_url;
+        titleLink.target = '_blank';
+        titleLink.rel = 'noopener';
+        titleLink.textContent = release.name || release.tag_name;
+        title.appendChild(titleLink);
+
+        const meta = document.createElement('div');
+        meta.className = 'release-meta';
+
+        const tag = document.createElement('span');
+        tag.className = 'release-tag';
+        tag.textContent = release.tag_name;
+        meta.appendChild(tag);
+
+        if (release.prerelease) {
+          const badge = document.createElement('span');
+          badge.className = 'release-badge';
+          badge.textContent = 'Pre-release';
+          meta.appendChild(badge);
+        }
+
+        const date = document.createElement('span');
+        date.className = 'release-date';
+        date.textContent = Site.formatDate(release.published_at || release.created_at);
+        meta.appendChild(date);
+
+        heading.appendChild(title);
+        heading.appendChild(meta);
+
+        const githubButton = document.createElement('a');
+        githubButton.className = 'other-download-btn';
+        githubButton.href = release.html_url;
+        githubButton.target = '_blank';
+        githubButton.rel = 'noopener';
+        githubButton.textContent = 'View on GitHub';
+
+        header.appendChild(heading);
+        header.appendChild(githubButton);
+        card.appendChild(header);
+
+        if (release.body && release.body.trim()) {
+          const notes = document.createElement('div');
+          notes.className = 'markdown-body release-notes';
+          notes.innerHTML = Site.renderMarkdown(release.body);
+          card.appendChild(notes);
+        }
+
+        const assets = Site.releaseAssets(release);
+        if (assets.length > 0) {
+          const assetList = document.createElement('div');
+          assetList.className = 'release-assets';
+          assets.forEach(asset => assetList.appendChild(renderAsset(asset)));
+          card.appendChild(assetList);
+        } else {
+          const none = document.createElement('p');
+          none.className = 'release-date';
+          none.textContent = 'No installer assets were attached to this release.';
+          card.appendChild(none);
+        }
+
+        return card;
+      }
+
+      try {
+        const releases = await Site.getReleases();
+        list.innerHTML = '';
+
+        const published = releases.filter(release => !release.draft);
+        if (published.length === 0) {
+          summary.textContent = 'No releases have been published yet.';
+          list.innerHTML = '<p style="color: var(--text-muted); font-size: 0.95rem;">Nothing to show.</p>';
+          return;
+        }
+
+        published.forEach(release => list.appendChild(renderRelease(release)));
+        summary.innerHTML = `${published.length} release${published.length === 1 ? '' : 's'}, pulled live from <a href="https://github.com/nebuff/Napture/releases" target="_blank" rel="noopener">GitHub</a>.`;
+      } catch (error) {
+        summary.textContent = 'Could not load releases from GitHub.';
+        list.innerHTML = `<p style="color: var(--text-muted); font-size: 0.95rem;">The GitHub API request failed (${Site.escapeHtml(error.message)}). You can still <a href="https://github.com/nebuff/Napture/releases" style="color: var(--accent);">view every release on GitHub</a>.</p>`;
+      }
+    });
+  </script>
+</body>
+</html>
