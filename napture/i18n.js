@@ -31,6 +31,11 @@ const TRANSLATIONS = {
     nav_bookmarks: 'Bookmarks Manager',
     nav_reset: 'Reset & Maintenance',
     nav_about: 'About Napture',
+    external_protocol_title: 'Open another application?',
+    external_protocol_message: 'Open this link in the application that handles {scheme} links?',
+    external_protocol_detail: '{url}',
+    external_protocol_open: 'Open',
+    external_protocol_cancel: 'Cancel',
     settings_title: 'Settings',
     search_settings_placeholder: 'Search settings...',
 
