@@ -365,6 +365,7 @@ const TRANSLATIONS = {
     open_image_new_tab: 'Open image in new tab',
     open_image_container_tab: 'Open image in container tab',
     save_image_as: 'Save image as...',
+    copy_image: 'Copy image',
     copy_image_address: 'Copy image address',
     save_as: 'Save as...',
     print: 'Print...',

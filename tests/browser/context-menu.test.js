@@ -446,4 +446,26 @@ describe('Context Menu Handling', () => {
     expect(mouseIgnored).toBe(false);
     expect(currentBounds).toEqual({ x: 200, y: 250, width: 215, height: 100 });
   });
+
+  it('offers Copy Image for image targets and copies pixels instead of the URL', () => {
+    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const start = mainJsContent.indexOf("if (params && params.mediaType === 'image')");
+    const end = mainJsContent.indexOf("if (params && !params.linkURL && params.mediaType === 'none'", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const imageMenu = mainJsContent.slice(start, end);
+
+    const copyItemStart = imageMenu.indexOf("label: t('copy_image')");
+    const copyItemEnd = imageMenu.indexOf("label: t('copy_image_address')", copyItemStart);
+    expect(copyItemStart).toBeGreaterThan(-1);
+    expect(copyItemEnd).toBeGreaterThan(copyItemStart);
+    const copyItem = imageMenu.slice(copyItemStart, copyItemEnd);
+
+    // Copy Image writes the decoded image at the right-click point, never its URL.
+    expect(copyItem).toContain('targetWebContents.copyImageAt(params.x, params.y)');
+    expect(copyItem).not.toContain('clipboard.writeText');
+
+    const i18n = require('../../napture/i18n');
+    expect(i18n.t('copy_image', 'en-US')).toBe('Copy image');
+  });
 });

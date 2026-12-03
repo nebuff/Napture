@@ -1954,6 +1954,29 @@ const handleContextMenu = (e, params, targetWebContents) => {
           }
         },
         {
+          label: t('copy_image'),
+          click: () => {
+            // Copy the image itself, not its URL: copyImageAt hands Chromium the
+            // hit-test point so it copies the decoded source image (including
+            // data:, blob: and cross-origin sources) to the clipboard.
+            try {
+              if (targetWebContents && !targetWebContents.isDestroyed() && typeof targetWebContents.focus === 'function') {
+                targetWebContents.focus();
+              }
+            } catch (err) {}
+            setTimeout(() => {
+              if (!targetWebContents || targetWebContents.isDestroyed()) return;
+              try {
+                if (typeof targetWebContents.copyImageAt === 'function') {
+                  targetWebContents.copyImageAt(params.x, params.y);
+                }
+              } catch (err) {
+                console.error('[ContextMenu] Copy image error:', err);
+              }
+            }, 0);
+          }
+        },
+        {
           label: t('copy_image_address'),
           click: () => {
             try {
