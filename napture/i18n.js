@@ -362,6 +362,8 @@ const TRANSLATIONS = {
     open_link_new_tab: 'Open link in new tab',
     open_link_container_tab: 'Open link in container tab',
     copy_link_address: 'Copy link address',
+    copy_clean_link: 'Copy clean link',
+    paste_and_go: 'Paste and Go',
     open_image_new_tab: 'Open image in new tab',
     open_image_container_tab: 'Open image in container tab',
     save_image_as: 'Save image as...',
@@ -484,6 +486,7 @@ const TRANSLATIONS = {
     zoom_in: 'Zoom In',
     zoom_out: 'Zoom Out',
     reset_zoom: 'Reset Zoom',
+    zoom_level: 'Zoom level',
     save_page_as: 'Save Page As…',
 
     // Permission prompts

@@ -174,11 +174,53 @@ function isBlurBackgroundEnabled() {
   return false;
 }
 
+// Query parameters that only identify a campaign or a click. Dropping them does
+// not change the page a link opens, so "Copy clean link" strips them and leaves
+// every other parameter (and the fragment) untouched.
+const TRACKING_PARAM_NAMES = new Set([
+  'fbclid', 'gclid', 'dclid', 'gclsrc', 'msclkid', 'twclid', 'igshid', 'yclid',
+  'gbraid', 'wbraid', 'srsltid', 'mc_cid', 'mc_eid', 'mkt_tok', 'oly_anon_id',
+  'oly_enc_id', 'vero_id', 'wickedid', 's_cid', 'rb_clickid', '_hsenc', '_hsmi',
+  '_ga', '_gl'
+]);
+const TRACKING_PARAM_PREFIXES = ['utm_'];
+
+function isTrackingParam(name) {
+  if (!name) return false;
+  const key = String(name).toLowerCase();
+  if (TRACKING_PARAM_NAMES.has(key)) return true;
+  return TRACKING_PARAM_PREFIXES.some(prefix => key.startsWith(prefix));
+}
+
+function stripTrackingParams(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
+
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch (e) {
+    return rawUrl;
+  }
+  // Tracking parameters are an HTTP/HTTPS convention; other schemes are left
+  // exactly as they are.
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return rawUrl;
+
+  let removed = false;
+  for (const key of Array.from(parsed.searchParams.keys())) {
+    if (!isTrackingParam(key)) continue;
+    parsed.searchParams.delete(key);
+    removed = true;
+  }
+  return removed ? parsed.toString() : rawUrl;
+}
+
 module.exports = {
   getLogoDataUrl,
   getAppVersions,
   isNeProtocolSupported,
   isBlurBackgroundEnabled,
   unwrapRedirectUrl,
-  isAuthOrSensitiveUrl
+  isAuthOrSensitiveUrl,
+  isTrackingParam,
+  stripTrackingParams
 };

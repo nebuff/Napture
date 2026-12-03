@@ -262,4 +262,49 @@ describe('shared-utils', () => {
       expect(sharedUtils.isNeProtocolSupported()).toBe(false);
     });
   });
+
+  describe('stripTrackingParams', () => {
+    it.each([
+      [
+        'https://example.com/article?utm_source=newsletter&utm_medium=email&id=42',
+        'https://example.com/article?id=42'
+      ],
+      ['https://example.com/?fbclid=abc123', 'https://example.com/'],
+      [
+        'https://shop.example.com/item?gclid=xyz&color=red#reviews',
+        'https://shop.example.com/item?color=red#reviews'
+      ],
+      [
+        'https://example.com/?UTM_Campaign=spring&ref=home',
+        'https://example.com/?ref=home'
+      ],
+      [
+        'https://example.com/path?gclsrc=aw.ds&msclkid=1&page=2',
+        'https://example.com/path?page=2'
+      ],
+      ['https://example.com/path?utm_source=1&utm_term=2', 'https://example.com/path'],
+      ['https://example.com/path?a=1&b=2', 'https://example.com/path?a=1&b=2'],
+      ['ne://example.ne/blog?utm_source=1', 'ne://example.ne/blog?utm_source=1'],
+      ['file:///tmp/page.html?utm_source=1', 'file:///tmp/page.html?utm_source=1'],
+      ['/relative/path?utm_source=1', '/relative/path?utm_source=1'],
+      ['not a url', 'not a url']
+    ])('cleans %s', (input, expected) => {
+      expect(sharedUtils.stripTrackingParams(input)).toBe(expected);
+    });
+
+    it('returns non-string input unchanged', () => {
+      expect(sharedUtils.stripTrackingParams(null)).toBeNull();
+      expect(sharedUtils.stripTrackingParams(undefined)).toBeUndefined();
+      expect(sharedUtils.stripTrackingParams(42)).toBe(42);
+    });
+
+    it('recognizes utm_ and click identifiers as tracking parameters', () => {
+      expect(sharedUtils.isTrackingParam('utm_source')).toBe(true);
+      expect(sharedUtils.isTrackingParam('UTM_CAMPAIGN')).toBe(true);
+      expect(sharedUtils.isTrackingParam('FBCLID')).toBe(true);
+      expect(sharedUtils.isTrackingParam('gclid')).toBe(true);
+      expect(sharedUtils.isTrackingParam('page')).toBe(false);
+      expect(sharedUtils.isTrackingParam('')).toBe(false);
+    });
+  });
 });

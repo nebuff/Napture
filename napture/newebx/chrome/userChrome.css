@@ -4113,6 +4113,101 @@ body.sidebar-collapsed .sidebar-bottom-container::before {
   border: 1px dashed var(--nb-border-strong);
 }
 
+/* Zoom hotspot: scroll over this small strip to step the page zoom. It is
+   always present so the wheel works even while the badge is hidden at 100%. */
+.zoom-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 26px;
+  -webkit-app-region: no-drag !important;
+}
+
+.zoom-control.has-zoom {
+  width: auto;
+}
+
+/* Zoom badge: only visible while the active page is not at 100%. */
+#zoom-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 6px;
+  background: var(--nb-bg-active);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  -webkit-app-region: no-drag !important;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+#zoom-indicator:hover {
+  background-color: var(--nb-bg-hover);
+  color: var(--text-primary);
+}
+
+#zoom-indicator:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+#zoom-indicator.hidden {
+  display: none;
+}
+
+/* Stepped ruler that slides in while the wheel adjusts the zoom. */
+.zoom-steps {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  padding: 7px 8px;
+  border: 1px solid var(--nb-border-subtle);
+  border-radius: 10px;
+  background: var(--nb-bg-elevated);
+  box-shadow: var(--nb-shadow-lg);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(-4px) scaleY(0.72);
+  transform-origin: top center;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  z-index: 40;
+}
+
+.zoom-steps.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0) scaleY(1);
+}
+
+.zoom-step {
+  display: block;
+  width: 3px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--nb-border-strong);
+  transition: height 0.12s ease, background-color 0.12s ease;
+}
+
+.zoom-step.is-past {
+  background: var(--text-muted);
+}
+
+.zoom-step.is-active {
+  height: 16px;
+  background: var(--accent);
+}
+
 /* Three-dot page actions menu at the right end of the link bar */
 #page-actions-btn {
   display: inline-flex;

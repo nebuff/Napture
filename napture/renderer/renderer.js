@@ -29,6 +29,13 @@ if (typeof window !== 'undefined' && !window.naptureAPI) {
     syncPinnedTabs: () => {},
     adoptTabToWindow: () => {},
     openNewWindow: () => {},
+    zoomIn: () => {},
+    zoomOut: () => {},
+    zoomReset: () => {},
+    zoomTo: () => {},
+    readClipboardText: () => Promise.resolve(''),
+    onZoomChanged: () => () => {},
+    onPasteAndGo: () => () => {},
     getTabOwner: () => Promise.resolve({ found: false }),
     getTabOwnerByUrl: () => Promise.resolve({ found: false }),
     getTabPreview: () => Promise.resolve(null),
@@ -455,6 +462,9 @@ const reloadBtn = document.getElementById('reload-btn');
 const homeBtn = document.getElementById('home-btn');
 const addressInput = document.getElementById('address-input');
 const addressDisplay = document.getElementById('address-display');
+const zoomControl = document.getElementById('zoom-control');
+const zoomIndicator = document.getElementById('zoom-indicator');
+const zoomSteps = document.getElementById('zoom-steps');
 const loadingIndicator = document.getElementById('loading-indicator');
 const addressLoadingBar = document.getElementById('address-loading-bar');
 const securityBadge = document.getElementById('security-badge');
@@ -3315,6 +3325,88 @@ let isSelectingAddress = false;
 // actions still have the focused, editable target they operate on.
 let isAddressContextMenuOpen = false;
 
+// Stepped levels used by the wheel hotspot, matching the common browser zoom
+// ladder so one notch is always a readable step instead of a raw 10% nudge.
+const ZOOM_STEP_LEVELS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
+let activeZoomPercent = 100;
+let zoomStepsTimer = null;
+
+function zoomStepIndex(percent) {
+  const value = Number(percent);
+  const target = Number.isFinite(value) && value > 0 ? value : 100;
+  let best = 0;
+  let bestDelta = Infinity;
+  ZOOM_STEP_LEVELS.forEach((level, index) => {
+    const delta = Math.abs(level - target);
+    if (delta < bestDelta) {
+      best = index;
+      bestDelta = delta;
+    }
+  });
+  return best;
+}
+
+function renderZoomSteps(percent) {
+  if (!zoomSteps) return;
+  if (zoomSteps.children.length !== ZOOM_STEP_LEVELS.length) {
+    zoomSteps.innerHTML = '';
+    ZOOM_STEP_LEVELS.forEach((level) => {
+      const tick = document.createElement('span');
+      tick.className = 'zoom-step';
+      tick.dataset.level = String(level);
+      zoomSteps.appendChild(tick);
+    });
+  }
+  const activeIndex = zoomStepIndex(percent);
+  Array.from(zoomSteps.children).forEach((tick, index) => {
+    tick.classList.toggle('is-active', index === activeIndex);
+    tick.classList.toggle('is-past', index < activeIndex);
+  });
+}
+
+// The ruler slides in on each notch and fades out when the wheel stops, so the
+// stepped level is readable while scrolling but leaves no clutter behind.
+function showZoomSteps(percent, autoHide = true) {
+  if (!zoomSteps) return;
+  renderZoomSteps(percent);
+  zoomSteps.classList.add('visible');
+  clearTimeout(zoomStepsTimer);
+  if (autoHide) {
+    zoomStepsTimer = setTimeout(() => zoomSteps.classList.remove('visible'), 900);
+  }
+}
+
+// The toolbar badge shows the active page's zoom whenever it is not 100%, so a
+// site left zoomed stays visible (and one click resets it).
+function updateZoomIndicator(percent) {
+  const value = Number(percent);
+  const rounded = Number.isFinite(value) && value > 0 ? Math.round(value) : 100;
+  activeZoomPercent = rounded;
+  if (zoomControl) zoomControl.classList.toggle('has-zoom', rounded !== 100);
+  if (zoomSteps && zoomSteps.classList.contains('visible')) renderZoomSteps(rounded);
+  if (!zoomIndicator) return;
+  if (rounded === 100) {
+    zoomIndicator.classList.add('hidden');
+    zoomIndicator.textContent = '';
+    return;
+  }
+  zoomIndicator.textContent = rounded + '%';
+  zoomIndicator.classList.remove('hidden');
+}
+
+// "Paste and Go": paste straight into the address bar and load it, the way
+// Firefox's address-bar menu and its middle-click paste do.
+function handlePasteAndGo(text) {
+  const value = String(text || '').trim();
+  if (!value || !addressInput) return;
+  // A menu click leaves the address bar focused; ignore a click on any other
+  // chrome field so its stock paste still applies there.
+  if (document.activeElement !== addressInput && addressInput.classList.contains('hidden')) return;
+  isAddressContextMenuOpen = false;
+  hideAddressSuggestions();
+  navigateToQuery(value);
+}
+
 function showAddressInput() {
   if (isToolbarCustomizing) return;
   if (!addressInput || !addressDisplay) return;
@@ -3494,6 +3586,50 @@ if (addressDisplay) {
     if (isToolbarCustomizing) return;
     e.stopPropagation();
     showAddressInput();
+  });
+}
+
+if (zoomIndicator) {
+  zoomIndicator.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (zoomSteps) zoomSteps.classList.remove('visible');
+    if (window.naptureAPI && window.naptureAPI.zoomReset) window.naptureAPI.zoomReset();
+  });
+}
+
+if (zoomControl) {
+  // A wheel notch over the small zoom hotspot steps the page zoom. The handler
+  // sits on the hotspot itself, so scrolling anywhere else in the chrome stays
+  // untouched, and it works while the badge is hidden at 100%.
+  zoomControl.addEventListener('wheel', (e) => {
+    if (isToolbarCustomizing || !e.deltaY) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const index = zoomStepIndex(activeZoomPercent);
+    const nextIndex = Math.max(0, Math.min(ZOOM_STEP_LEVELS.length - 1, index + (e.deltaY < 0 ? 1 : -1)));
+    const next = ZOOM_STEP_LEVELS[nextIndex];
+    showZoomSteps(next);
+    if (next === activeZoomPercent) return;
+    if (window.naptureAPI && window.naptureAPI.zoomTo) window.naptureAPI.zoomTo(next);
+    // Update optimistically; the main process confirms with zoom-changed.
+    updateZoomIndicator(next);
+  }, { passive: false });
+}
+
+if (addressContainer) {
+  // Middle-click paste: load the clipboard straight from the address bar
+  // instead of making the user paste, then press Enter.
+  addressContainer.addEventListener('auxclick', (e) => {
+    if (e.button !== 1 || isToolbarCustomizing) return;
+    if (e.target && e.target.closest && e.target.closest('button')) return;
+    if (!window.naptureAPI || typeof window.naptureAPI.readClipboardText !== 'function') return;
+    e.preventDefault();
+    window.naptureAPI.readClipboardText().then((text) => {
+      const value = String(text || '').trim();
+      if (!value) return;
+      hideAddressSuggestions();
+      navigateToQuery(value);
+    }).catch(() => {});
   });
 }
 
@@ -3797,7 +3933,7 @@ window.naptureAPI.onTabLoadingState(({ tabId, isLoading }) => {
   }
 });
 
-window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward }) => {
+window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, zoomPercent }) => {
   const tab = tabs.find(t => t.id === tabId);
   if (tab) {
     if (url && url !== 'about:blank' && !isExplicitWelcomeUrl(url)) {
@@ -3836,6 +3972,7 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward }
       }
       updateSecurityIcon(tab.url);
       updateNavButtons(tab.canGoBack, tab.canGoForward);
+      if (typeof zoomPercent === 'number') updateZoomIndicator(zoomPercent);
       updateHeaderVisibility(tab.url);
       if (isWelcomeUrl(tab.url)) {
         applyThemeColor(null);
@@ -3851,6 +3988,19 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward }
     scheduleSessionSave();
   }
 });
+
+if (window.naptureAPI && typeof window.naptureAPI.onZoomChanged === 'function') {
+  window.naptureAPI.onZoomChanged(({ tabId, percent }) => {
+    if (tabId && tabId !== activeTabId) return;
+    updateZoomIndicator(percent);
+  });
+}
+
+if (window.naptureAPI && typeof window.naptureAPI.onPasteAndGo === 'function') {
+  window.naptureAPI.onPasteAndGo((text) => {
+    handlePasteAndGo(text);
+  });
+}
 
 window.naptureAPI.onTabTitleUpdated(({ tabId, title }) => {
   const tab = tabs.find(t => t.id === tabId);
