@@ -1475,6 +1475,7 @@ function executeMoveTo(targetFolderId, explicitTarget = null) {
 }
 
 function hideContextMenu(skipIpcNotify = false) {
+  const hadOpenContextMenu = isContextMenuOpen;
   isContextMenuOpen = false;
   activeContextMenuTarget = null;
   const menuEl = (typeof tabContextMenu !== 'undefined' && tabContextMenu) || (typeof document !== 'undefined' ? document.getElementById('tab-context-menu') : null);
@@ -1484,11 +1485,18 @@ function hideContextMenu(skipIpcNotify = false) {
   if (!skipIpcNotify && typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.contextMenuAction) {
     window.naptureAPI.contextMenuAction(-1);
   }
-  const container = (typeof bookmarksContainer !== 'undefined' && bookmarksContainer) || (typeof document !== 'undefined' ? document.getElementById('bookmarks-container') : null);
-  if (container && container.querySelectorAll) {
-    container.querySelectorAll('[data-hovered]').forEach(el => {
-      delete el.dataset.hovered;
-    });
+  // The main process dismisses popups on every press in the window, not just
+  // when a context menu closes. Dropping the hover state unconditionally
+  // collapsed a hover-opened folder under the pointer before its click was
+  // delivered, so the click landed on whatever sat below the folder and the
+  // bookmark never opened.
+  if (hadOpenContextMenu) {
+    const container = (typeof bookmarksContainer !== 'undefined' && bookmarksContainer) || (typeof document !== 'undefined' ? document.getElementById('bookmarks-container') : null);
+    if (container && container.querySelectorAll) {
+      container.querySelectorAll('[data-hovered]').forEach(el => {
+        delete el.dataset.hovered;
+      });
+    }
   }
   if (typeof updateActiveBookmark === 'function') {
     updateActiveBookmark();

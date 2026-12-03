@@ -1152,6 +1152,37 @@ describe('Sidebar Folder Hover Open / Close Behavior', () => {
     expect(folderBtn.classList.contains('folder-open')).toBe(false);
     expect(wrapper.classList.contains('collapsed')).toBe(true);
   });
+
+  it('keeps a hover-opened folder open when a press dismisses native popups', () => {
+    const { renderCustomBookmarks, hideContextMenu } = require('../../napture/renderer/bookmarks');
+    window.currentSettings = { folderHoverOpen: true };
+    window.customBookmarks = [
+      {
+        id: 'f-1',
+        type: 'folder',
+        title: 'My Folder',
+        isOpen: false,
+        children: [
+          { id: 'b-1', type: 'link', title: 'Link 1', url: 'https://example.com', containerId: 'work' }
+        ]
+      }
+    ];
+
+    renderCustomBookmarks();
+
+    const { folderGroup, folderBtn, wrapper } = getFolderEls(mockContainer.children[0]);
+    folderGroup.dispatchEvent({ type: 'mouseenter' });
+    expect(wrapper.classList.contains('collapsed')).toBe(false);
+
+    // Every press in the window makes the main process dismiss popups; that is
+    // the hideContextMenu(true) call below. While no context menu is open it
+    // must not collapse the folder under the pointer, or the click never
+    // reaches the bookmarked tab inside it.
+    hideContextMenu(true);
+
+    expect(wrapper.classList.contains('collapsed')).toBe(false);
+    expect(folderBtn.classList.contains('folder-open')).toBe(true);
+  });
 });
 
 describe('Open Tabs in Minimized Folders', () => {
