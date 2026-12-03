@@ -34,6 +34,39 @@ describe('Per-site data helpers', () => {
     expect(siteData.cookieMatchesHost('.other.com', 'example.com')).toBe(false);
   });
 
+  it('removes a single permission from a site without touching the rest', () => {
+    const store = {
+      'https://example.com': {
+        camera: { decision: 'allow', updatedAt: 1 },
+        notifications: { decision: 'block', updatedAt: 2 }
+      },
+      'work::https://example.com': {
+        camera: { decision: 'allow', updatedAt: 3 }
+      },
+      'https://other.test': {
+        camera: { decision: 'allow', updatedAt: 4 }
+      }
+    };
+
+    const result = siteData.removePermissionForHost(store, 'example.com', 'camera', 'none');
+
+    expect(result.removed).toBe(true);
+    expect(result.permissions['https://example.com']).toEqual({
+      notifications: { decision: 'block', updatedAt: 2 }
+    });
+    // Other containers and sites keep their permission records.
+    expect(result.permissions['work::https://example.com']).toEqual({
+      camera: { decision: 'allow', updatedAt: 3 }
+    });
+    expect(result.permissions['https://other.test']).toEqual({
+      camera: { decision: 'allow', updatedAt: 4 }
+    });
+
+    const none = siteData.removePermissionForHost(store, 'example.com', 'microphone', 'none');
+    expect(none.removed).toBe(false);
+    expect(none.permissions).toEqual(store);
+  });
+
   it('builds the origin list for both schemes plus recorded history origins', () => {
     expect(siteData.originsForHost('example.com', ['http://example.com:3000/x']))
       .toEqual(['http://example.com', 'https://example.com', 'http://example.com:3000']);
@@ -84,6 +117,30 @@ describe('Per-site data helpers', () => {
     expect(siteData.buildSiteSummaries({ historyRows: [], cookieHosts: [{ host: 'empty.test', count: 0 }] })).toEqual([]);
   });
 
+  it('stores permission records per container while keeping old default keys', () => {
+    expect(siteData.permissionStoreKey('none', 'https://example.com')).toBe('https://example.com');
+    expect(siteData.permissionStoreKey('work', 'https://example.com')).toBe('work::https://example.com');
+    expect(siteData.parsePermissionStoreKey('https://example.com')).toEqual({
+      containerId: 'none',
+      origin: 'https://example.com'
+    });
+    expect(siteData.parsePermissionStoreKey('work::https://example.com')).toEqual({
+      containerId: 'work',
+      origin: 'https://example.com'
+    });
+
+    const store = {
+      'https://example.com': { camera: { decision: 'allow', updatedAt: 1 } },
+      'work::https://example.com': { camera: { decision: 'allow', updatedAt: 2 } },
+      'work::https://another.test': { location: { decision: 'allow', updatedAt: 3 } }
+    };
+    expect(Object.keys(siteData.permissionsForContainer(store, 'work'))).toEqual([
+      'https://example.com',
+      'https://another.test'
+    ]);
+    expect(Object.keys(siteData.permissionsForContainer(store, 'none'))).toEqual(['https://example.com']);
+  });
+
   it('removes only the requested host from the permission store', () => {
     const store = {
       'https://example.com': { camera: { decision: 'allow', updatedAt: 1 } },
@@ -96,6 +153,19 @@ describe('Per-site data helpers', () => {
     expect(result.permissions).toEqual({
       'https://www.example.com': { location: { decision: 'allow', updatedAt: 2 } },
       'https://other.test': { microphone: { decision: 'allow', updatedAt: 3 } }
+    });
+  });
+
+  it('keeps other containers when clearing one container permissions', () => {
+    const store = {
+      'https://example.com': { camera: { decision: 'allow', updatedAt: 1 } },
+      'work::https://example.com': { camera: { decision: 'allow', updatedAt: 2 } }
+    };
+    const result = siteData.removePermissionsForHost(store, 'example.com', 'work');
+
+    expect(result.removed).toEqual(['work::https://example.com']);
+    expect(result.permissions).toEqual({
+      'https://example.com': { camera: { decision: 'allow', updatedAt: 1 } }
     });
   });
 });

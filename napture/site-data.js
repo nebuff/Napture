@@ -5,6 +5,8 @@
 // Chromium equivalent to an origin for cookie data), while every origin seen in
 // history is kept so cache/storage clearing can target the exact schemes.
 
+const DEFAULT_CONTAINER_ID = 'none';
+
 const TRACKED_PERMISSIONS = ['camera', 'microphone', 'location', 'notifications', 'clipboard'];
 
 const PERMISSION_LABELS = {
@@ -129,17 +131,70 @@ function originsForHost(host, extraOrigins = []) {
   return Array.from(origins);
 }
 
-function removePermissionsForHost(permissions, host) {
+// Permission records belong to the container that granted them, because a
+// container's cookie jar and storage are isolated. The default profile keeps
+// the plain origin key so profiles written before containers existed still load.
+function permissionStoreKey(containerId, origin) {
+  const id = String(containerId == null ? '' : containerId).trim() || DEFAULT_CONTAINER_ID;
+  const normalizedOrigin = normalizeOrigin(origin);
+  if (!normalizedOrigin) return '';
+  return id === DEFAULT_CONTAINER_ID ? normalizedOrigin : `${id}::${normalizedOrigin}`;
+}
+
+function parsePermissionStoreKey(key) {
+  const raw = String(key == null ? '' : key);
+  const match = /^([a-zA-Z0-9_-]{1,64})::(.*)$/.exec(raw);
+  if (match) return { containerId: match[1], origin: match[2] };
+  return { containerId: DEFAULT_CONTAINER_ID, origin: raw };
+}
+
+function permissionsForContainer(permissions, containerId) {
+  const id = String(containerId == null ? '' : containerId).trim() || DEFAULT_CONTAINER_ID;
+  const out = {};
+  const source = permissions && typeof permissions === 'object' && !Array.isArray(permissions) ? permissions : {};
+  for (const [key, record] of Object.entries(source)) {
+    const parsed = parsePermissionStoreKey(key);
+    if (parsed.containerId === id) out[parsed.origin] = record;
+  }
+  return out;
+}
+
+// Revoking one permission leaves the site's other decisions in place, under
+// every origin record the site has in this container.
+function removePermissionForHost(permissions, host, permissionName, containerId = DEFAULT_CONTAINER_ID) {
   const normalized = normalizeHost(host);
+  const id = String(containerId == null ? '' : containerId).trim() || DEFAULT_CONTAINER_ID;
+  const next = {};
+  let removed = false;
+  const source = permissions && typeof permissions === 'object' && !Array.isArray(permissions) ? permissions : {};
+  for (const [key, record] of Object.entries(source)) {
+    const parsed = parsePermissionStoreKey(key);
+    const matchesSite = parsed.containerId === id && (!normalized || hostFromOrigin(parsed.origin) === normalized);
+    if (matchesSite && record && typeof record === 'object' && record[permissionName]) {
+      const copy = { ...record };
+      delete copy[permissionName];
+      removed = true;
+      if (Object.keys(copy).length > 0) next[key] = copy;
+      continue;
+    }
+    next[key] = record;
+  }
+  return { permissions: next, removed };
+}
+
+function removePermissionsForHost(permissions, host, containerId = DEFAULT_CONTAINER_ID) {
+  const normalized = normalizeHost(host);
+  const id = String(containerId == null ? '' : containerId).trim() || DEFAULT_CONTAINER_ID;
   const next = {};
   const removed = [];
   const source = permissions && typeof permissions === 'object' && !Array.isArray(permissions) ? permissions : {};
-  for (const [origin, record] of Object.entries(source)) {
-    if (!normalized || hostFromOrigin(origin) === normalized) {
-      removed.push(origin);
+  for (const [key, record] of Object.entries(source)) {
+    const parsed = parsePermissionStoreKey(key);
+    if (parsed.containerId === id && (!normalized || hostFromOrigin(parsed.origin) === normalized)) {
+      removed.push(key);
       continue;
     }
-    next[origin] = record;
+    next[key] = record;
   }
   return { permissions: next, removed };
 }
@@ -226,6 +281,7 @@ function buildSiteSummaries({ historyRows = [], cookieHosts = [], permissions = 
 }
 
 module.exports = {
+  DEFAULT_CONTAINER_ID,
   TRACKED_PERMISSIONS,
   PERMISSION_LABELS,
   normalizeHost,
@@ -236,6 +292,10 @@ module.exports = {
   cookieMatchesHost,
   summarizeCookies,
   originsForHost,
+  permissionStoreKey,
+  parsePermissionStoreKey,
+  permissionsForContainer,
+  removePermissionForHost,
   removePermissionsForHost,
   buildSiteSummaries
 };

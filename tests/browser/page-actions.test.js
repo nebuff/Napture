@@ -119,6 +119,32 @@ describe('page-actions menu model', () => {
     expect(move.submenu.some((item) => item.action === 'page-actions-manage-containers')).toBe(true);
   });
 
+  it('offers per-site cache and cookie clearing for the current host', () => {
+    const items = pageActions.buildPageActionsMenu({
+      url: 'https://docs.example.com/guide',
+      containers,
+      currentContainerId: 'none'
+    });
+
+    const siteData = findTopLevel(items, 'Site Data');
+    expect(siteData).toBeTruthy();
+    expect(siteData.submenu).toEqual([
+      expect.objectContaining({
+        label: 'Clear Cached Files for This Site',
+        action: 'page-actions-clear-site-cache',
+        payload: { host: 'docs.example.com' }
+      }),
+      expect.objectContaining({
+        label: 'Clear Cookies & Site Data for This Site',
+        action: 'page-actions-clear-site-cookies',
+        payload: { host: 'docs.example.com' }
+      })
+    ]);
+
+    const emptyMenu = pageActions.buildPageActionsMenu({ url: '', containers: [] });
+    expect(flattenLabels(emptyMenu)).not.toContain('Site Data');
+  });
+
   it('falls back to the default container and a generic pick label without a host', () => {
     const items = pageActions.buildPageActionsMenu({ url: '', containers: [] });
     const dynamic = findTopLevel(items, 'Dynamic Background');
@@ -218,6 +244,27 @@ describe('link-bar page actions integration', () => {
     ]);
   });
 
+  it('clears cached files for the active site from the page menu', () => {
+    renderer.createTab('https://docs.example.com/guide', true);
+    window.confirm = jest.fn(() => true);
+    window.naptureAPI.clearPageSiteData = jest.fn(() => Promise.resolve({ ok: true, host: 'docs.example.com' }));
+
+    sendTabContextMenuAction('page-actions-clear-site-cache');
+
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('cached files'));
+    expect(window.naptureAPI.clearPageSiteData).toHaveBeenCalledWith({ category: 'cache' });
+  });
+
+  it('does nothing when the per-site clear is cancelled', () => {
+    renderer.createTab('https://docs.example.com/guide', true);
+    window.confirm = jest.fn(() => false);
+    window.naptureAPI.clearPageSiteData = jest.fn();
+
+    sendTabContextMenuAction('page-actions-clear-site-cookies');
+
+    expect(window.naptureAPI.clearPageSiteData).not.toHaveBeenCalled();
+  });
+
   it('clears the saved rule for the current domain', () => {
     renderer.createTab('https://docs.example.com/guide', true);
     setRendererSetting('customBackgroundRules', JSON.stringify([
@@ -280,6 +327,8 @@ describe('link-bar page actions wiring', () => {
     expect(main).toContain("'inspect-active-tab'");
     expect(main).toContain("'page-actions-view-source'");
     expect(main).toContain("'page-actions-save-as'");
+    expect(main).toContain("'page-actions-clear-site-data'");
+    expect(preload).toContain('clearPageSiteData');
   });
 
   it('exposes the page action APIs through the chrome preload bridge', () => {

@@ -2248,6 +2248,28 @@ function handlePageAction(action, payload) {
     case 'page-actions-manage-containers':
       openContainerSettings();
       break;
+    case 'page-actions-clear-site-cache':
+    case 'page-actions-clear-site-cookies': {
+      if (!activeTab || !window.naptureAPI || typeof window.naptureAPI.clearPageSiteData !== 'function') break;
+      const host = window.NapturePageActions && window.NapturePageActions.hostFromUrl(activeTab.url);
+      if (!host) break;
+      const isCache = action === 'page-actions-clear-site-cache';
+      const what = isCache ? 'cached files' : 'cookies and site data';
+      const warning = isCache
+        ? 'Other sites keep their cached files.'
+        : 'You may be signed out or lose saved preferences. Other sites are not affected.';
+      if (typeof window.confirm === 'function' && !window.confirm('Clear ' + what + ' for ' + host + '? ' + warning)) break;
+      window.naptureAPI.clearPageSiteData({ category: isCache ? 'cache' : 'cookies' }).then((result) => {
+        if (result && result.error) {
+          showToast(result.error);
+          return;
+        }
+        showToast(isCache ? 'Cached files cleared for ' + host + '.' : 'Cookies and site data cleared for ' + host + '.');
+      }).catch(() => {
+        showToast('Could not clear site data. Try again.');
+      });
+      break;
+    }
     case 'page-actions-mute':
       if (activeTab && window.naptureAPI && window.naptureAPI.toggleMuteTab) {
         window.naptureAPI.toggleMuteTab(activeTab.id);

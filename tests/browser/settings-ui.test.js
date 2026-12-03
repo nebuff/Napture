@@ -356,9 +356,11 @@ describe('Site settings section', () => {
     expect(html).toContain('data-target="sites"');
     expect(html).toContain('id="sec-sites"');
     expect(html).toContain('id="site-search-input"');
+    expect(html).toContain('id="site-container-select"');
     expect(html).toContain('id="site-settings-list"');
     expect(html).toContain('id="site-settings-empty"');
     expect(html).toContain('site-settings-detail-dropdown');
+    expect(html).toContain('site-settings-chevron');
     expect(html).toContain('id="btn-clear-all-site-data"');
     expect(html).toContain('id="modal-site-confirm"');
     expect(html).toContain('initSiteSettings()');
@@ -371,10 +373,13 @@ describe('Site settings section', () => {
     const fs = require('fs');
     for (const file of ['preload.js', 'tab-preload.js']) {
       const source = fs.readFileSync(path.resolve(__dirname, '../../napture', file), 'utf8');
-      expect(source).toContain("getSiteData: () => ipcRenderer.invoke('site-data:list')");
+      expect(source).toContain("getSiteData: (containerId) => ipcRenderer.invoke('site-data:list', { containerId })");
       expect(source).toContain("clearSiteData: (payload) => ipcRenderer.invoke('site-data:clear', payload)");
-      expect(source).toContain("clearAllSiteData: () => ipcRenderer.invoke('site-data:clear-all')");
+      expect(source).toContain("clearAllSiteData: (containerId) => ipcRenderer.invoke('site-data:clear-all', { containerId })");
+      expect(source).toContain("'site-data-changed'");
     }
+    const settingsPreload = fs.readFileSync(path.resolve(__dirname, '../../napture/preload.js'), 'utf8');
+    expect(settingsPreload).toContain("clearPageSiteData: (payload) => ipcRenderer.invoke('page-actions-clear-site-data', payload)");
   });
 
   it('lists, filters, and clears data for a single site', async () => {
@@ -400,17 +405,38 @@ describe('Site settings section', () => {
         permissions: []
       }
     ];
+    const supportedWork = { cookies: true, cache: true, history: false, permissions: true };
+    const workSites = [{ host: 'work.test', origins: [], historyCount: 0, historyLastVisit: null, cookieCount: 1, lastUsed: null, permissions: [] }];
     let cleared = null;
-    let clearAllCalled = false;
+    let clearAllContainerId = null;
+    let siteDataChanged = null;
+    const requestedContainers = [];
     const api = {
-      getSiteData: () => Promise.resolve({ supported, sites }),
+      getContainers: () => Promise.resolve({
+        containers: [{ id: 'work', name: 'Work', color: '#e05252', icon: 'briefcase' }],
+        sites: {},
+        defaultContainerId: 'none'
+      }),
+      onContainersChanged: () => () => {},
+      onSiteDataChanged: (callback) => { siteDataChanged = callback; return () => {}; },
+      getSiteData: (containerId) => {
+        requestedContainers.push(containerId);
+        return Promise.resolve(containerId === 'work'
+          ? { supported: supportedWork, sites: workSites }
+          : { supported, sites });
+      },
       clearSiteData: (payload) => {
         cleared = payload;
+        if (payload.permission) {
+          const site = sites.find((item) => item.host === payload.host);
+          if (site) site.permissions = (site.permissions || []).filter((permission) => permission.name !== payload.permission);
+          return Promise.resolve({ supported, sites });
+        }
         return Promise.resolve({ supported, sites: sites.filter((site) => site.host !== payload.host) });
       },
-      clearAllSiteData: () => {
-        clearAllCalled = true;
-        return Promise.resolve({ supported, sites: [] });
+      clearAllSiteData: (containerId) => {
+        clearAllContainerId = containerId;
+        return Promise.resolve({ supported: containerId === 'work' ? supportedWork : supported, sites: [] });
       }
     };
 
@@ -433,6 +459,9 @@ describe('Site settings section', () => {
       const document = dom.window.document;
       expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(2);
 
+      const containerSelect = document.getElementById('site-container-select');
+      expect(Array.from(containerSelect.options).map((option) => option.value)).toEqual(['none', 'work']);
+
       const search = document.getElementById('site-search-input');
       search.value = 'cookies-only';
       search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
@@ -443,12 +472,45 @@ describe('Site settings section', () => {
       document.querySelector('.site-settings-row [data-site-open]').click();
       const detail = document.getElementById('site-settings-detail');
       expect(detail.textContent).toContain('example.com');
-      expect(detail.textContent).toContain('Camera · Allowed');
+      expect(detail.textContent).toContain('1 allowed');
+
+      expect(detail.textContent).not.toContain('Open to revoke');
+
+      // Permissions are their own dropdown so a single grant can be revoked
+      // without clearing everything else the site stored. The whole row opens
+      // it, not just the chevron.
+      detail.querySelector('.site-permissions-row-toggle .row-info').click();
+      const permissionRow = document.querySelector('#site-settings-detail .site-permission-row');
+      expect(permissionRow.textContent).toContain('Camera');
+      expect(permissionRow.textContent).toContain('Allowed');
+      permissionRow.querySelector('[data-permission-name="camera"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(cleared).toEqual({
+        host: 'example.com',
+        containerId: 'none',
+        categories: ['permissions'],
+        permission: 'camera'
+      });
+
+      // A permission answered elsewhere refreshes this page without a reload.
+      expect(typeof siteDataChanged).toBe('function');
+      sites[0].permissions.push({ name: 'microphone', label: 'Microphone', decision: 'allow', updatedAt: Date.now() });
+      siteDataChanged();
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      expect(document.getElementById('site-settings-detail').textContent).toContain('1 allowed');
+      // The dropdown stays open across the refresh and shows the new grant.
+      expect(document.getElementById('site-settings-detail').textContent).toContain('Microphone');
 
       // The controls drop down from the selected row instead of rendering at
-      // the bottom of the page, and the same row closes them again.
-      expect(detail.parentElement.id).toBe('site-settings-list');
-      document.getElementById('btn-close-site-detail').click();
+      // the bottom of the page. The chevron replaces the old Manage button and
+      // the same row collapses the dropdown again.
+      expect(document.getElementById('site-settings-detail').parentElement.id).toBe('site-settings-list');
+      expect(document.getElementById('btn-close-site-detail')).toBeNull();
+      const toggle = document.querySelector('.site-settings-row [data-site-open]');
+      expect(toggle.querySelector('.site-settings-chevron')).not.toBeNull();
+      expect(toggle.classList.contains('btn')).toBe(false);
+      expect(toggle.textContent.trim()).toBe('');
+      toggle.click();
       expect(document.getElementById('site-settings-detail')).toBeNull();
 
       document.querySelector('.site-settings-row [data-site-open]').click();
@@ -460,15 +522,29 @@ describe('Site settings section', () => {
       document.getElementById('btn-confirm-site-action').click();
       await new Promise((resolve) => setTimeout(resolve, 20));
 
-      expect(cleared).toEqual({ host: 'example.com', categories: ['cookies'] });
+      expect(cleared).toEqual({ host: 'example.com', containerId: 'none', categories: ['cookies'] });
       expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(1);
+
+      // Switching containers loads that container's own site list and hides
+      // the shared browser history category.
+      containerSelect.value = 'work';
+      containerSelect.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(requestedContainers[requestedContainers.length - 1]).toBe('work');
+      expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(1);
+
+      document.querySelector('.site-settings-row [data-site-open]').click();
+      const workDetail = document.getElementById('site-settings-detail');
+      expect(workDetail.textContent).toContain('work.test');
+      expect(workDetail.textContent).not.toContain('Visit history');
 
       document.getElementById('btn-clear-all-site-data').click();
       expect(modal.style.display).toBe('flex');
+      expect(document.getElementById('site-confirm-title').textContent).toContain('Work');
       document.getElementById('btn-confirm-site-action').click();
       await new Promise((resolve) => setTimeout(resolve, 20));
 
-      expect(clearAllCalled).toBe(true);
+      expect(clearAllContainerId).toBe('work');
       expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(0);
       expect(document.getElementById('site-settings-empty').style.display).toBe('flex');
     } finally {

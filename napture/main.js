@@ -21,6 +21,7 @@ const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidt
 const sitePalette = require('./site-palette');
 const customBackgroundRules = require('./custom-background-rules');
 const siteData = require('./site-data');
+const permissionPrompts = require('./permission-prompts');
 const faviconContrast = require('./favicon-contrast');
 const mediaDownloader = require('./media-download-options');
 const { getWidevineStatus, registerWidevineCdm, startWidevineComponents } = require('./widevine');
@@ -88,31 +89,97 @@ function writeSitePermissions(permissions) {
   } catch (e) {
     console.error('Error saving site permissions:', e);
   }
+  // Keep an open Site settings page in step with prompts answered elsewhere.
+  try { broadcastSiteDataChanged(); } catch (e) {}
 }
 
-function getSitePermissionDecision(origin, permissionName) {
+function getContainerIdForSession(targetSession) {
+  const defaultId = containerStore.DEFAULT_CONTAINER_ID;
+  try {
+    if (!targetSession) return defaultId;
+    if (targetSession === session.defaultSession) return defaultId;
+    for (const container of containerStore.getContainers()) {
+      try {
+        if (containerStore.getSessionForContainer(container.id) === targetSession) return container.id;
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return defaultId;
+}
+
+function getSitePermissionDecision(origin, permissionName, containerId = containerStore.DEFAULT_CONTAINER_ID) {
   const host = siteData.normalizeHost(origin);
   if (!host || !permissionName) return null;
+  const wantedContainer = containerStore.normalizeContainerId(containerId);
   const store = readSitePermissions();
   for (const [key, record] of Object.entries(store)) {
     if (!record || typeof record !== 'object') continue;
-    if (siteData.normalizeHost(key) !== host) continue;
+    const parsed = siteData.parsePermissionStoreKey(key);
+    if (parsed.containerId !== wantedContainer) continue;
+    if (siteData.normalizeHost(parsed.origin) !== host) continue;
     const entry = record[permissionName];
     if (entry && entry.decision) return entry.decision;
   }
   return null;
 }
 
-function recordSitePermission(origin, permissionName) {
-  const normalizedOrigin = siteData.normalizeOrigin(origin);
-  if (!normalizedOrigin || !siteData.PERMISSION_LABELS[permissionName]) return;
+function recordSitePermission(origin, permissionName, containerId = containerStore.DEFAULT_CONTAINER_ID, decision = 'allow') {
+  const key = siteData.permissionStoreKey(containerId, origin);
+  if (!key || !siteData.PERMISSION_LABELS[permissionName]) return;
+  const storedDecision = decision === 'block' ? 'block' : 'allow';
   const store = readSitePermissions();
-  const record = store[normalizedOrigin] || {};
+  const record = store[key] || {};
   const existing = record[permissionName];
-  if (existing && existing.decision === 'allow') return;
-  record[permissionName] = { decision: 'allow', updatedAt: Date.now() };
-  store[normalizedOrigin] = record;
+  if (existing && existing.decision === storedDecision) return;
+  record[permissionName] = { decision: storedDecision, updatedAt: Date.now() };
+  store[key] = record;
   writeSitePermissions(store);
+}
+
+function storedPermissionDecision(origin, names, containerId) {
+  return permissionPrompts.summarizeStoredDecisions(
+    names.map((name) => getSitePermissionDecision(origin, name, containerId)).filter(Boolean)
+  );
+}
+
+// "Allow this time" lives only for the page visit: the grant is dropped as soon
+// as that tab navigates to a different origin, and when the tab is destroyed.
+const ephemeralPermissions = new Map(); // webContents.id -> { origin, names:Set }
+const ephemeralPermissionWatchers = new Set();
+
+function watchEphemeralPermissionLifetime(webContents) {
+  if (!webContents || ephemeralPermissionWatchers.has(webContents.id)) return;
+  ephemeralPermissionWatchers.add(webContents.id);
+  const forget = () => {
+    ephemeralPermissions.delete(webContents.id);
+    ephemeralPermissionWatchers.delete(webContents.id);
+  };
+  try { webContents.once('destroyed', forget); } catch (e) {}
+  try {
+    webContents.on('did-navigate', (event, url) => {
+      const grant = ephemeralPermissions.get(webContents.id);
+      if (!grant) return;
+      const nextOrigin = siteData.normalizeOrigin(url);
+      if (!nextOrigin || nextOrigin !== grant.origin) ephemeralPermissions.delete(webContents.id);
+    });
+  } catch (e) {}
+}
+
+function grantEphemeralPermission(webContents, origin, names) {
+  if (!webContents || !origin) return;
+  watchEphemeralPermissionLifetime(webContents);
+  ephemeralPermissions.set(webContents.id, {
+    origin: siteData.normalizeOrigin(origin),
+    names: new Set(names)
+  });
+}
+
+function hasEphemeralPermission(webContents, origin, names) {
+  if (!webContents) return false;
+  const grant = ephemeralPermissions.get(webContents.id);
+  if (!grant) return false;
+  if (grant.origin !== siteData.normalizeOrigin(origin)) return false;
+  return names.every((name) => grant.names.has(name));
 }
 
 // Media downloads run through yt-dlp, not Chromium's DownloadItem, so they need
@@ -1186,6 +1253,338 @@ function hidePageColorPicker(win, state) {
   scheduleOverlayTeardown(win, state, 'pageColor');
 }
 
+// ---- Site permission prompts (camera, microphone, notifications, location) ----
+// The card is a WebContentsView floating above the page, like the eyedropper
+// overlay, so it is never covered by the native page view and never affects
+// page layout. Requests are queued per window: one prompt is visible at a time.
+let permissionPromptSequence = 0;
+
+function initPermissionPromptOverlay(win, state) {
+  if (state.permissionPromptView && state.permissionPromptView.webContents && !state.permissionPromptView.webContents.isDestroyed()) return;
+  state.permissionPromptView = null;
+  state.isPermissionPromptLoaded = false;
+  state.permissionPromptHeight = 0;
+  state.permissionPromptQueue = [];
+  state.activePermissionPrompt = null;
+}
+
+function ensurePermissionPromptOverlay(win, state) {
+  if (state.permissionPromptView && state.permissionPromptView.webContents && !state.permissionPromptView.webContents.isDestroyed()) {
+    return state.permissionPromptView;
+  }
+  if (!win || win.isDestroyed() || !win.contentView) return null;
+
+  const view = new WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  state.permissionPromptView = view;
+  state.isPermissionPromptLoaded = false;
+  view.setBackgroundColor('#00000000');
+  try { view.setBorderRadius(16); } catch (e) {}
+  view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+  win.contentView.addChildView(view);
+
+  view.webContents.loadFile(path.join(__dirname, 'renderer', 'permission-prompt.html'), { query: { lang: appLang } })
+    .then(() => {
+      if (state.permissionPromptView !== view) return;
+      state.isPermissionPromptLoaded = true;
+      sendActivePermissionPrompt(win, state);
+    })
+    .catch((err) => {
+      console.error('[PermissionPrompt] Failed to load overlay:', err);
+      if (state.permissionPromptView === view) {
+        state.permissionPromptView = null;
+        state.isPermissionPromptLoaded = false;
+      }
+      cancelActivePermissionPrompt(win, state);
+    });
+
+  return view;
+}
+
+function isPermissionPromptWebContents(target) {
+  if (!target) return false;
+  for (const win of browserWindows) {
+    if (win.isDestroyed()) continue;
+    const state = getWindowState(win);
+    if (state && state.permissionPromptView && !state.permissionPromptView.webContents.isDestroyed()
+      && state.permissionPromptView.webContents === target) return true;
+  }
+  return false;
+}
+
+function permissionPromptLabel(kind, names) {
+  if (kind === 'camera') {
+    return names.includes('microphone')
+      ? { label: t('permission_use_camera_and_microphone'), template: '' }
+      : { label: t('permission_use_cameras', { count: 1 }), template: t('permission_use_cameras', { count: '{count}' }) };
+  }
+  if (kind === 'microphone') {
+    return { label: t('permission_use_microphones', { count: 1 }), template: t('permission_use_microphones', { count: '{count}' }) };
+  }
+  if (kind === 'notifications') return { label: t('permission_show_notifications'), template: '' };
+  if (kind === 'geolocation') return { label: t('permission_know_location'), template: '' };
+  if (kind === 'clipboard') return { label: t('permission_read_clipboard'), template: '' };
+  return { label: '', template: '' };
+}
+
+function buildPermissionPromptPayload(request) {
+  const config = permissionPrompts.PERMISSION_KINDS[request.prompt.kind] || {};
+  const text = permissionPromptLabel(request.prompt.kind, request.prompt.names);
+  return {
+    requestId: request.id,
+    host: request.host,
+    kind: request.prompt.kind,
+    deviceKind: config.deviceKind || '',
+    choices: request.prompt.choices || config.choices || ['block', 'allow'],
+    label: text.label,
+    labelTemplate: text.template,
+    labels: {
+      wantsTo: t('permission_wants_to'),
+      allow: t('permission_allow'),
+      block: t('permission_block'),
+      allowWhileVisiting: t('permission_allow_while_visiting'),
+      allowOnce: t('permission_allow_once'),
+      neverAllow: t('permission_never_allow'),
+      preview: t('permission_preview'),
+      stopPreview: t('permission_stop_preview'),
+      systemDefault: t('permission_system_default'),
+      camera: t('permission_camera'),
+      microphone: t('permission_microphone'),
+      device: t('permission_device'),
+      close: t('permission_prompt_close')
+    }
+  };
+}
+
+function sendActivePermissionPrompt(win, state) {
+  const view = state.permissionPromptView;
+  const request = state.activePermissionPrompt;
+  if (!win || win.isDestroyed() || !view || !request) return;
+  if (!state.isPermissionPromptLoaded || view.webContents.isDestroyed()) return;
+  try {
+    view.webContents.send('permission-prompt:show', buildPermissionPromptPayload(request));
+  } catch (e) {
+    return;
+  }
+  layoutPermissionPrompt(win, state);
+  try { view.webContents.focus(); } catch (e) {}
+}
+
+function layoutPermissionPrompt(win, state) {
+  const view = state.permissionPromptView;
+  if (!win || win.isDestroyed() || !view || !state.activePermissionPrompt) return;
+
+  let base = null;
+  const activeView = getActiveView(win);
+  if (activeView) {
+    try { base = activeView.getBounds(); } catch (e) { base = null; }
+  }
+  if (!base && state.lastViewportBounds) base = state.lastViewportBounds;
+  if (!base) {
+    const bounds = win.getContentBounds();
+    base = { x: 0, y: 52, width: bounds.width, height: Math.max(1, bounds.height - 64) };
+  }
+  if (!base || base.width <= 0 || base.height <= 0) return;
+
+  const width = Math.min(372, Math.max(240, base.width - 16));
+  const measured = Number(state.permissionPromptHeight) || 240;
+  const height = Math.max(160, Math.min(measured, Math.max(160, base.height - 16)));
+  const x = Math.max(base.x + 8, base.x + base.width - width - 8);
+  const y = base.y + 8;
+
+  try {
+    if (win.contentView && win.contentView.children) {
+      const children = win.contentView.children;
+      if (!children.includes(view) || children[children.length - 1] !== view) {
+        win.contentView.addChildView(view);
+      }
+    }
+    view.setBounds({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
+  } catch (e) {}
+}
+
+function destroyPermissionPromptView(win, state) {
+  const view = state.permissionPromptView;
+  state.permissionPromptView = null;
+  state.isPermissionPromptLoaded = false;
+  state.permissionPromptHeight = 0;
+  if (!view) return;
+  try {
+    if (win && !win.isDestroyed() && win.contentView && win.contentView.children && win.contentView.children.includes(view)) {
+      win.contentView.removeChildView(view);
+    }
+  } catch (e) {}
+  try {
+    if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
+  } catch (e) {}
+  if (win && !win.isDestroyed()) {
+    const active = getActiveView(win);
+    if (active && active.webContents && !active.webContents.isDestroyed()) {
+      try { active.webContents.focus(); } catch (e) {}
+    }
+  }
+}
+
+function showNextPermissionPrompt(win, state) {
+  if (!win || win.isDestroyed() || !state) return;
+  if (state.activePermissionPrompt) return;
+
+  // An earlier answer in the same batch (or in Settings) may already cover the
+  // queued request; resolve those instead of asking the same question twice.
+  while (state.permissionPromptQueue.length > 0) {
+    const next = state.permissionPromptQueue.shift();
+    if (!next || next.settled) continue;
+    const decision = storedPermissionDecision(next.origin, next.prompt.names, next.containerId);
+    if (decision === 'block') {
+      settlePermissionRequest(next, false);
+      continue;
+    }
+    if (decision === 'allow' || hasEphemeralPermission(next.webContents, next.origin, next.prompt.names)) {
+      for (const name of next.prompt.names) recordSitePermission(next.origin, name, next.containerId, 'allow');
+      settlePermissionRequest(next, true);
+      continue;
+    }
+    state.activePermissionPrompt = next;
+    break;
+  }
+
+  if (!state.activePermissionPrompt) {
+    destroyPermissionPromptView(win, state);
+    return;
+  }
+  ensurePermissionPromptOverlay(win, state);
+  if (state.isPermissionPromptLoaded) sendActivePermissionPrompt(win, state);
+}
+
+function settlePermissionRequest(request, granted) {
+  if (!request || request.settled) return false;
+  request.settled = true;
+  if (request.cleanup) {
+    try { request.cleanup(); } catch (e) {}
+    request.cleanup = null;
+  }
+  try { request.resolve(!!granted); } catch (e) {}
+  return true;
+}
+
+function cleanupPermissionRequest(request) {
+  return settlePermissionRequest(request, false);
+}
+
+function cancelPermissionRequest(request) {
+  if (!request || request.settled) return;
+  const win = request.win;
+  const state = win && !win.isDestroyed() ? getWindowState(win) : null;
+
+  if (state && state.activePermissionPrompt === request) {
+    state.activePermissionPrompt = null;
+    cleanupPermissionRequest(request);
+    destroyPermissionPromptView(win, state);
+    showNextPermissionPrompt(win, state);
+    return;
+  }
+  if (state) {
+    const index = state.permissionPromptQueue.indexOf(request);
+    if (index !== -1) state.permissionPromptQueue.splice(index, 1);
+  }
+  cleanupPermissionRequest(request);
+}
+
+function cancelActivePermissionPrompt(win, state) {
+  if (!state || !state.activePermissionPrompt) return;
+  const request = state.activePermissionPrompt;
+  state.activePermissionPrompt = null;
+  cleanupPermissionRequest(request);
+  destroyPermissionPromptView(win, state);
+  showNextPermissionPrompt(win, state);
+}
+
+function requestSitePermissionDecision(win, webContents, origin, containerId, prompt) {
+  return new Promise((resolve) => {
+    const state = getWindowState(win);
+    if (!state) {
+      resolve(false);
+      return;
+    }
+    const request = {
+      id: ++permissionPromptSequence,
+      win,
+      webContents,
+      origin,
+      host: siteData.normalizeHost(origin),
+      containerId,
+      prompt,
+      resolve,
+      settled: false,
+      cleanup: null
+    };
+
+    const onNavigate = (event, url, isInPlace, isMainFrame) => {
+      if (isMainFrame) cancelPermissionRequest(request);
+    };
+    const onDestroyed = () => cancelPermissionRequest(request);
+    request.cleanup = () => {
+      try { webContents.removeListener('did-start-navigation', onNavigate); } catch (e) {}
+      try { webContents.removeListener('destroyed', onDestroyed); } catch (e) {}
+    };
+    try { webContents.on('did-start-navigation', onNavigate); } catch (e) {}
+    try { webContents.once('destroyed', onDestroyed); } catch (e) {}
+
+    state.permissionPromptQueue.push(request);
+    showNextPermissionPrompt(win, state);
+  });
+}
+
+function respondToPermissionPrompt(win, state, payload) {
+  const request = state && state.activePermissionPrompt;
+  if (!request || !payload) return;
+  if (Number(payload.requestId) !== request.id) return;
+  if (!permissionPrompts.isValidAnswer(payload.choice, request.prompt.kind)) return;
+
+  let granted = false;
+  const names = request.prompt.names || [];
+  if (payload.choice === 'allow') {
+    for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'allow');
+    granted = true;
+  } else if (payload.choice === 'once') {
+    grantEphemeralPermission(request.webContents, request.origin, names);
+    granted = true;
+  } else if (payload.choice === 'block') {
+    for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'block');
+  }
+
+  state.activePermissionPrompt = null;
+  settlePermissionRequest(request, granted);
+  destroyPermissionPromptView(win, state);
+  showNextPermissionPrompt(win, state);
+  return granted;
+}
+
+ipcMain.on('permission-prompt:respond', (event, payload) => {
+  const win = getWindowFromWebContents(event.sender);
+  const state = getWindowState(win);
+  if (!win || !state || !state.permissionPromptView) return;
+  if (event.sender !== state.permissionPromptView.webContents) return;
+  respondToPermissionPrompt(win, state, payload);
+});
+
+ipcMain.on('permission-prompt:resize', (event, height) => {
+  const win = getWindowFromWebContents(event.sender);
+  const state = getWindowState(win);
+  if (!win || !state || !state.permissionPromptView) return;
+  if (event.sender !== state.permissionPromptView.webContents) return;
+  const value = Number(height);
+  if (!Number.isFinite(value) || value <= 0) return;
+  state.permissionPromptHeight = Math.round(value);
+  layoutPermissionPrompt(win, state);
+});
+
 function getPageActionTarget(event) {
   const win = getWindowFromWebContents(event.sender);
   if (!win || win.isDestroyed()) return null;
@@ -1713,6 +2112,7 @@ function getWindowFromWebContents(webContents) {
       if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === webContents) return w;
       if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === webContents) return w;
       if (state.pageColorPickerView && !state.pageColorPickerView.webContents.isDestroyed() && state.pageColorPickerView.webContents === webContents) return w;
+      if (state.permissionPromptView && !state.permissionPromptView.webContents.isDestroyed() && state.permissionPromptView.webContents === webContents) return w;
       if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === webContents) return w;
       if (state.tabs) {
         for (const tabId of state.tabs) {
@@ -2048,6 +2448,34 @@ function getContainerState() {
   };
 }
 
+// Settings pages can live in the chrome window, a separate settings window or
+// an internal tab, so site-data refreshes go to every renderer.
+function broadcastToAllRenderers(channel, payload) {
+  const sent = new Set();
+  const send = (target) => {
+    if (!target || target.isDestroyed() || sent.has(target.id)) return;
+    sent.add(target.id);
+    try { target.send(channel, payload); } catch (e) {}
+  };
+  for (const win of browserWindows) {
+    if (!win || win.isDestroyed()) continue;
+    send(win.webContents);
+    const state = getWindowState(win);
+    if (state && state.tabs) {
+      for (const tabId of state.tabs) {
+        const view = tabViews.get(tabId);
+        if (view) send(view.webContents);
+      }
+    }
+  }
+  if (settingsWindow && !settingsWindow.isDestroyed()) send(settingsWindow.webContents);
+  if (warmWindow && !warmWindow.isDestroyed()) send(warmWindow.webContents);
+}
+
+function broadcastSiteDataChanged() {
+  broadcastToAllRenderers('site-data-changed', {});
+}
+
 function broadcastContainersChanged() {
   const payload = getContainerState();
   for (const win of browserWindows) {
@@ -2312,6 +2740,7 @@ function createWarmWindow() {
   initContextMenuOverlay(win, state);
   initOmnibarPopupOverlay(win, state);
   initPageColorPickerOverlay(win, state);
+  initPermissionPromptOverlay(win, state);
   // Note: do NOT add to browserWindows yet – it's not a real window until claimed
 
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -2474,6 +2903,7 @@ function createBrowserWindow(options = {}) {
   initContextMenuOverlay(win, state);
   initOmnibarPopupOverlay(win, state);
   initPageColorPickerOverlay(win, state);
+  initPermissionPromptOverlay(win, state);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   setupKeyboardShortcuts(win.webContents);
   // Chrome UI right-clicks (address bar inputs, empty toolbar space) are not
@@ -2585,6 +3015,10 @@ function createBrowserWindow(options = {}) {
         if (state.pageColorPickerView) {
           try { state.pageColorPickerView.webContents.destroy(); } catch(e) {}
           state.pageColorPickerView = null;
+        }
+        if (state.permissionPromptView) {
+          try { state.permissionPromptView.webContents.destroy(); } catch(e) {}
+          state.permissionPromptView = null;
         }
       }
       if (browserWindows.size === 0 && !isUpdating && !isImporting) {
@@ -5038,6 +5472,7 @@ ipcMain.on('resize-view-contents', (event, bounds) => {
       try { state.pageColorPickerView.setBounds(activeView.getBounds()); } catch (e) {}
     }
   }
+  if (state.activePermissionPrompt) layoutPermissionPrompt(win, state);
 });
 
 ipcMain.on('address-bar-focused', (event) => {
@@ -9036,27 +9471,47 @@ ipcMain.handle('clear-browsing-data', async (event, options = {}) => {
 });
 
 // ---- Per-site data (Settings > Site settings) ----
-// The site list merges the history database, the default profile's cookies and
-// the recorded permission grants. Container partitions stay isolated and are
-// only touched by the explicit Clear all action.
-async function buildSiteDataPayload() {
-  const targetSession = session.defaultSession;
+// Each container has its own cookie jar and storage, so the site list, cache
+// and permission records are scoped to the selected container. Browsing history
+// is shared by the whole browser and is only shown for the default profile.
+function resolveSiteContainerId(containerId) {
+  const id = containerStore.normalizeContainerId(containerId);
+  return id !== containerStore.DEFAULT_CONTAINER_ID && containerStore.getContainer(id)
+    ? id
+    : containerStore.DEFAULT_CONTAINER_ID;
+}
+
+function getSessionForSiteContainer(containerId) {
+  try {
+    return containerStore.getSessionForContainer(resolveSiteContainerId(containerId));
+  } catch (e) {
+    return session.defaultSession;
+  }
+}
+
+async function buildSiteDataPayload(containerId) {
+  const resolvedContainerId = resolveSiteContainerId(containerId);
+  const targetSession = getSessionForSiteContainer(resolvedContainerId);
+  const isDefaultProfile = resolvedContainerId === containerStore.DEFAULT_CONTAINER_ID;
   let cookies = [];
   try { cookies = await targetSession.cookies.get({}); } catch (e) {}
   let historyRows = [];
-  try { historyRows = require('./db/history').getAllHistory(); } catch (e) {}
+  if (isDefaultProfile) {
+    try { historyRows = require('./db/history').getAllHistory(); } catch (e) {}
+  }
 
   return {
+    container: { id: resolvedContainerId, name: containerStore.getContainer(resolvedContainerId).name },
     supported: {
       cookies: true,
       cache: typeof targetSession.clearData === 'function',
-      history: true,
+      history: isDefaultProfile,
       permissions: true
     },
     sites: siteData.buildSiteSummaries({
       historyRows,
       cookieHosts: siteData.summarizeCookies(cookies),
-      permissions: readSitePermissions()
+      permissions: siteData.permissionsForContainer(readSitePermissions(), resolvedContainerId)
     })
   };
 }
@@ -9091,18 +9546,23 @@ async function removeCookiesForHost(targetSession, host) {
   }
 }
 
-ipcMain.handle('site-data:list', () => buildSiteDataPayload());
+ipcMain.handle('site-data:list', (event, payload = {}) => buildSiteDataPayload(payload && payload.containerId));
 
 ipcMain.handle('site-data:clear', async (event, payload = {}) => {
+  const containerId = resolveSiteContainerId(payload && payload.containerId);
   const host = siteData.normalizeHost(payload && payload.host);
   if (!host) throw new Error('Unknown site.');
   const categories = new Set(Array.isArray(payload.categories) ? payload.categories : []);
+  const isDefaultProfile = containerId === containerStore.DEFAULT_CONTAINER_ID;
+  const targetSession = getSessionForSiteContainer(containerId);
 
-  let historyRows = [];
-  try { historyRows = require('./db/history').getAllHistory(); } catch (e) {}
-  const siteHistoryRows = historyRows.filter((row) => siteData.hostFromUrl(row && row.url) === host);
+  let siteHistoryRows = [];
+  if (isDefaultProfile) {
+    let historyRows = [];
+    try { historyRows = require('./db/history').getAllHistory(); } catch (e) {}
+    siteHistoryRows = historyRows.filter((row) => siteData.hostFromUrl(row && row.url) === host);
+  }
   const origins = siteData.originsForHost(host, siteHistoryRows.map((row) => row.url));
-  const targetSession = session.defaultSession;
 
   if (categories.has('cookies')) {
     await clearSiteStorageData(targetSession, origins, ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems']);
@@ -9114,40 +9574,84 @@ ipcMain.handle('site-data:clear', async (event, payload = {}) => {
     await clearSiteStorageData(targetSession, origins, ['cache']);
   }
 
-  if (categories.has('history')) {
+  if (categories.has('history') && isDefaultProfile) {
     const ids = siteHistoryRows.map((row) => row.id);
     if (ids.length > 0) deleteHistoryItems(ids);
   }
 
   if (categories.has('permissions')) {
-    const cleaned = siteData.removePermissionsForHost(readSitePermissions(), host);
-    writeSitePermissions(cleaned.permissions);
-  }
-
-  return buildSiteDataPayload();
-});
-
-ipcMain.handle('site-data:clear-all', async () => {
-  const dataTypes = ['cache', 'cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers'];
-  for (const targetSession of getAllBrowserSessions()) {
-    if (!targetSession) continue;
-    try {
-      if (typeof targetSession.clearData === 'function') {
-        await targetSession.clearData({ dataTypes });
-      } else {
-        await targetSession.clearStorageData({
-          storages: ['cookies', 'localStorage', 'sessionStorage', 'appcache', 'shadercache', 'cachestorage', 'serviceworkers', 'indexdb', 'websql']
-        });
-        await targetSession.clearCache();
-      }
-      try { await targetSession.cookies.flushStore(); } catch (e) {}
-    } catch (e) {
-      console.error('Error clearing site data:', e);
+    const permissionName = String((payload && payload.permission) || '').trim();
+    if (permissionName && siteData.PERMISSION_LABELS[permissionName]) {
+      const cleaned = siteData.removePermissionForHost(readSitePermissions(), host, permissionName, containerId);
+      writeSitePermissions(cleaned.permissions);
+    } else {
+      const cleaned = siteData.removePermissionsForHost(readSitePermissions(), host, containerId);
+      writeSitePermissions(cleaned.permissions);
     }
   }
-  clearAllHistory();
-  writeSitePermissions({});
-  return buildSiteDataPayload();
+
+  broadcastSiteDataChanged();
+  return buildSiteDataPayload(containerId);
+});
+
+ipcMain.handle('site-data:clear-all', async (event, payload = {}) => {
+  const containerId = resolveSiteContainerId(payload && payload.containerId);
+  const targetSession = getSessionForSiteContainer(containerId);
+  const dataTypes = ['cache', 'cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers'];
+  try {
+    if (typeof targetSession.clearData === 'function') {
+      await targetSession.clearData({ dataTypes });
+    } else {
+      await targetSession.clearStorageData({
+        storages: ['cookies', 'localStorage', 'sessionStorage', 'appcache', 'shadercache', 'cachestorage', 'serviceworkers', 'indexdb', 'websql']
+      });
+      await targetSession.clearCache();
+    }
+    try { await targetSession.cookies.flushStore(); } catch (e) {}
+  } catch (e) {
+    console.error('Error clearing site data:', e);
+  }
+
+  if (containerId === containerStore.DEFAULT_CONTAINER_ID) clearAllHistory();
+
+  // Only this container's permission records are forgotten.
+  const store = readSitePermissions();
+  const next = {};
+  for (const [key, record] of Object.entries(store)) {
+    if (siteData.parsePermissionStoreKey(key).containerId === containerId) continue;
+    next[key] = record;
+  }
+  writeSitePermissions(next);
+  broadcastSiteDataChanged();
+  return buildSiteDataPayload(containerId);
+});
+
+// Three-dot page menu: clear cache or cookies/site data for the current page's
+// site in the tab's own container, without touching other sites.
+ipcMain.handle('page-actions-clear-site-data', async (event, payload = {}) => {
+  const target = getPageActionTarget(event);
+  if (!target) return { ok: false, error: 'Open a website tab first.' };
+  const host = siteData.hostFromUrl(target.url);
+  if (!host) return { ok: false, error: 'This page has no site data.' };
+  const category = payload && payload.category;
+  if (category !== 'cookies' && category !== 'cache') {
+    return { ok: false, error: 'Unknown site data type.' };
+  }
+  const targetSession = target.view.webContents.session;
+  const origins = siteData.originsForHost(host, [target.url]);
+  try {
+    if (category === 'cookies') {
+      await clearSiteStorageData(targetSession, origins, ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems']);
+      await removeCookiesForHost(targetSession, host);
+      try { await targetSession.cookies.flushStore(); } catch (e) {}
+    } else {
+      await clearSiteStorageData(targetSession, origins, ['cache']);
+    }
+    broadcastSiteDataChanged();
+    return { ok: true, host };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || 'Could not clear site data.' };
+  }
 });
 
 function getDefaultSettings() {
@@ -10627,7 +11131,18 @@ app.whenReady().then(async () => {
     'clipboard-read', 'clipboard-write', 'clipboard-sanitized-write',
     'storage-access', 'top-level-storage-access', 'idle-detection', 'window-management'
   ];
+  // The overlay's own camera/microphone previews must not prompt again.
+  function permissionPromptOrigin(permission, details) {
+    const requestingUrl = (details && (details.requestingUrl || details.securityOrigin)) || '';
+    const origin = siteData.normalizeOrigin(requestingUrl);
+    const host = siteData.normalizeHost(requestingUrl) || siteData.hostFromUrl(requestingUrl);
+    return { origin, host, requestingUrl };
+  }
+
   function handlePermissionRequest(webContents, permission, callback, details) {
+    if (isPermissionPromptWebContents(webContents)) {
+      return callback(allowedPermissions.includes(permission) || permission === 'media');
+    }
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
       if (blockCookies === 'all') {
@@ -10636,21 +11151,37 @@ app.whenReady().then(async () => {
       return callback(true);
     }
 
-    // A recorded block wins; otherwise the normal allow list applies and a
-    // granted permission is recorded against the requesting site so Settings
-    // can show and reset what the site can access.
-    const requestingOrigin = (details && (details.requestingUrl || details.securityOrigin)) || '';
-    const trackedNames = siteData.permissionNamesForRequest(permission, details);
-    if (trackedNames.some((name) => getSitePermissionDecision(requestingOrigin, name) === 'block')) {
-      return callback(false);
+    const prompt = permissionPrompts.describePermissionRequest(permission, details);
+    if (!prompt) {
+      return callback(allowedPermissions.includes(permission));
     }
-    const allowed = allowedPermissions.includes(permission);
-    if (allowed) {
-      for (const name of trackedNames) recordSitePermission(requestingOrigin, name);
+
+    const { origin, host } = permissionPromptOrigin(permission, details);
+    // Non-web pages keep the previous silent grant; there is no site to prompt
+    // for and no Settings row that could reset a decision.
+    if (!origin || !host) return callback(allowedPermissions.includes(permission));
+
+    const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+    const stored = storedPermissionDecision(origin, prompt.names, permissionContainerId);
+    if (stored === 'block') return callback(false);
+    if (stored === 'allow') {
+      for (const name of prompt.names) recordSitePermission(origin, name, permissionContainerId, 'allow');
+      return callback(true);
     }
-    callback(allowed);
+    if (hasEphemeralPermission(webContents, origin, prompt.names)) return callback(true);
+
+    const win = getWindowFromWebContents(webContents);
+    if (!win || win.isDestroyed()) return callback(false);
+    requestSitePermissionDecision(win, webContents, origin, permissionContainerId, prompt)
+      .then((granted) => {
+        try { callback(!!granted); } catch (e) {}
+      })
+      .catch(() => {
+        try { callback(false); } catch (e) {}
+      });
   }
   function handlePermissionCheck(webContents, permission, requestingOrigin, details) {
+    if (isPermissionPromptWebContents(webContents)) return true;
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
       if (blockCookies === 'all') {
@@ -10658,9 +11189,15 @@ app.whenReady().then(async () => {
       }
       return true;
     }
-    const trackedNames = siteData.permissionNamesForRequest(permission, details);
-    if (trackedNames.some((name) => getSitePermissionDecision(requestingOrigin, name) === 'block')) {
-      return false;
+    const prompt = permissionPrompts.describePermissionRequest(permission, details);
+    if (prompt) {
+      const { origin } = permissionPromptOrigin(permission, details);
+      if (!origin) return allowedPermissions.includes(permission);
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      if (storedPermissionDecision(origin, prompt.names, permissionContainerId) === 'block') return false;
+      if (hasEphemeralPermission(webContents, origin, prompt.names)) return true;
+      // Undecided checks stay true so the request reaches the prompt handler.
+      return true;
     }
     return allowedPermissions.includes(permission);
   }
