@@ -356,7 +356,7 @@ function createMockNode(tag = 'div') {
   const children = [];
   const node = {
     tagName: tag.toUpperCase(),
-    style: {},
+    style: { setProperty: () => {}, getPropertyValue: () => '', removeProperty: () => {} },
     dataset: {},
     children,
     parentElement: null,
@@ -1440,6 +1440,140 @@ describe('Open Tabs in Minimized Folders', () => {
     expect(subClosedBookmarkBtn.classList.contains('folder-minimized-hidden')).toBe(true);
     expect(subEmptyBtn.classList.contains('folder-minimized-hidden')).toBe(true);
     expect(rootClosedBookmarkBtn.classList.contains('folder-minimized-hidden')).toBe(true);
+  });
+
+  it('keeps an opened nested folder visible inside a minimized folder that has an open tab', () => {
+    const { renderCustomBookmarks } = require('../../napture/renderer/bookmarks');
+    window.activeTabId = 'tab-active';
+    window.currentSettings = { folderHoverOpen: true, containers: [{ id: 'work', name: 'Work', color: '#f18e32' }] };
+    window.tabs = [{ id: 'tab-active', url: 'https://active.example.com', containerId: 'work' }];
+    window.customBookmarks = [
+      {
+        id: 'f-root',
+        type: 'folder',
+        title: 'Root',
+        isOpen: false,
+        children: [
+          {
+            id: 'f-sub',
+            type: 'folder',
+            title: 'Sub',
+            isOpen: true,
+            children: [
+              { id: 'b-sub', type: 'link', title: 'Sub Link', url: 'https://sub.example.com', containerId: 'work', tabId: null }
+            ]
+          },
+          { id: 'b-active', type: 'link', title: 'Active', url: 'https://active.example.com', containerId: 'work', tabId: 'tab-active' }
+        ]
+      }
+    ];
+
+    renderCustomBookmarks();
+
+    const { wrapper: rootWrapper } = getFolderEls(mockContainer.children[0]);
+    const { folderBtn: subBtn, wrapper: subWrapper } = getFolderEls(rootWrapper.children[0].children[0]);
+    const subLinkBtn = subWrapper.children[0].children[0];
+
+    expect(rootWrapper.classList.contains('collapsed')).toBe(false);
+    expect(subBtn.classList.contains('folder-minimized-hidden')).toBe(false);
+    expect(subWrapper.classList.contains('folder-minimized-hidden')).toBe(false);
+    expect(subLinkBtn.classList.contains('folder-minimized-hidden')).toBe(false);
+  });
+
+  it('updateActiveBookmark keeps an opened nested folder visible inside a minimized folder that has an open tab', () => {
+    const { renderCustomBookmarks, updateActiveBookmark } = require('../../napture/renderer/bookmarks');
+    window.activeTabId = 'tab-active';
+    window.currentSettings = { folderHoverOpen: true, containers: [{ id: 'work', name: 'Work', color: '#f18e32' }] };
+    window.tabs = [{ id: 'tab-active', url: 'https://active.example.com', containerId: 'work' }];
+    window.customBookmarks = [
+      {
+        id: 'f-root',
+        type: 'folder',
+        title: 'Root',
+        isOpen: false,
+        children: [
+          {
+            id: 'f-sub',
+            type: 'folder',
+            title: 'Sub',
+            isOpen: true,
+            children: [
+              { id: 'b-sub', type: 'link', title: 'Sub Link', url: 'https://sub.example.com', containerId: 'work', tabId: null }
+            ]
+          },
+          { id: 'b-active', type: 'link', title: 'Active', url: 'https://active.example.com', containerId: 'work', tabId: 'tab-active' }
+        ]
+      }
+    ];
+
+    renderCustomBookmarks();
+    updateActiveBookmark();
+
+    const { wrapper: rootWrapper } = getFolderEls(mockContainer.children[0]);
+    const { folderBtn: subBtn, wrapper: subWrapper } = getFolderEls(rootWrapper.children[0].children[0]);
+
+    expect(subBtn.classList.contains('folder-open')).toBe(true);
+    expect(subWrapper.classList.contains('collapsed')).toBe(false);
+    expect(subWrapper.classList.contains('folder-minimized-hidden')).toBe(false);
+  });
+
+  it('reveals and opens container bookmarks in a nested folder when hovering with Hover to Open enabled', () => {
+    const { renderCustomBookmarks } = require('../../napture/renderer/bookmarks');
+    window.activeTabId = 'tab-active';
+    window.currentSettings = { folderHoverOpen: true, containers: [{ id: 'work', name: 'Work', color: '#f18e32' }] };
+    window.tabs = [{ id: 'tab-active', url: 'https://active.example.com', containerId: 'work' }];
+    global.createTab = jest.fn();
+    global.switchTab = jest.fn();
+    window.customBookmarks = [
+      {
+        id: 'f-root',
+        type: 'folder',
+        title: 'Root',
+        isOpen: false,
+        children: [
+          {
+            id: 'f-sub',
+            type: 'folder',
+            title: 'Sub',
+            isOpen: false,
+            children: [
+              { id: 'b-sub', type: 'link', title: 'Sub Link', url: 'https://sub.example.com', containerId: 'work', tabId: null }
+            ]
+          },
+          { id: 'b-active', type: 'link', title: 'Active', url: 'https://active.example.com', containerId: 'work', tabId: 'tab-active' }
+        ]
+      }
+    ];
+
+    renderCustomBookmarks();
+
+    const rootGroup = mockContainer.children[0];
+    const { wrapper: rootWrapper } = getFolderEls(rootGroup);
+    const subGroup = rootWrapper.children[0].children[0];
+    const { folderBtn: subBtn, wrapper: subWrapper } = getFolderEls(subGroup);
+    const subLinkBtn = subWrapper.children[0].children[0];
+
+    // The nested folder is closed, so it starts hidden behind the minimized root.
+    expect(subWrapper.classList.contains('folder-minimized-hidden')).toBe(true);
+
+    // Hovering the root folder must reveal the nested folder row.
+    rootGroup.dispatchEvent({ type: 'mouseenter' });
+    expect(subBtn.classList.contains('folder-minimized-hidden')).toBe(false);
+    expect(subWrapper.classList.contains('folder-minimized-hidden')).toBe(false);
+
+    // Hovering the nested folder opens it, and its bookmarked tab is clickable.
+    subGroup.dispatchEvent({ type: 'mouseenter' });
+    expect(subWrapper.classList.contains('collapsed')).toBe(false);
+    expect(subLinkBtn.classList.contains('folder-minimized-hidden')).toBe(false);
+
+    subLinkBtn.dispatchEvent({ type: 'click', target: subLinkBtn });
+
+    expect(global.createTab).toHaveBeenCalledTimes(1);
+    expect(global.createTab.mock.calls[0][0]).toBe('https://sub.example.com');
+    expect(global.createTab.mock.calls[0][5]).toBe('work');
+
+    delete global.createTab;
+    delete global.switchTab;
   });
 });
 

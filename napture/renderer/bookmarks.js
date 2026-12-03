@@ -619,7 +619,14 @@ function renderCustomBookmarks() {
         const isWrapperCollapsed = !shouldBeOpenInRender && !hasActive;
         const isThisFolderMinimizedWithActive = !shouldBeOpenInRender && hasActive;
 
-        if (isParentMinimizedWithActiveDescendant && !hasActive) {
+        // A minimized ancestor shows only its open tab, but a folder the user
+        // opened on its own has to keep showing its bookmarks. Otherwise a
+        // folder nested in a closed folder with an open tab (the shape left by
+        // "Hover to Open" after moving a tab into a folder) can never be
+        // opened from, because its rows stay zero-height and unclickable.
+        const isHiddenBehindMinimizedAncestor = isParentMinimizedWithActiveDescendant && !hasActive && !shouldBeOpenInRender;
+
+        if (isHiddenBehindMinimizedAncestor) {
           btn.classList.add('folder-minimized-hidden');
         }
 
@@ -683,7 +690,7 @@ function renderCustomBookmarks() {
         }
         
         const wrapper = document.createElement('div');
-        wrapper.className = `bookmark-children-wrapper ${isWrapperCollapsed ? 'collapsed' : ''}${isParentMinimizedWithActiveDescendant && !hasActive ? ' folder-minimized-hidden' : ''}`;
+        wrapper.className = `bookmark-children-wrapper ${isWrapperCollapsed ? 'collapsed' : ''}${isHiddenBehindMinimizedAncestor ? ' folder-minimized-hidden' : ''}`;
         
         let hoverTimeout = null;
 
@@ -704,8 +711,16 @@ function renderCustomBookmarks() {
           wrapper.dataset.hovered = 'true';
           btn.classList.add('folder-open');
           wrapper.classList.remove('collapsed');
-          const allChildrenBtns = wrapper.querySelectorAll ? wrapper.querySelectorAll('.bookmark-item') : [];
-          allChildrenBtns.forEach(b => b.classList.remove('folder-minimized-hidden'));
+          // Hovering a folder shows its whole subtree. Rows and nested folder
+          // wrappers that an ancestor folder hid around its open tab have to
+          // drop that state, or the rows stay zero-height with pointer-events
+          // off and their bookmarked tabs cannot be opened.
+          wrapper.classList.remove('folder-minimized-hidden');
+          if (wrapper.querySelectorAll) {
+            ['.bookmark-item', '.bookmark-children-wrapper'].forEach(selector => {
+              wrapper.querySelectorAll(selector).forEach(el => el.classList.remove('folder-minimized-hidden'));
+            });
+          }
         };
 
         const handleFolderMouseLeave = (e) => {
@@ -763,7 +778,9 @@ function renderCustomBookmarks() {
         const childrenContainer = document.createElement('div');
         childrenContainer.className = 'bookmark-children';
         if (item.children && Array.isArray(item.children) && item.children.length > 0) {
-          renderList(item.children, childrenContainer, level + 1, isThisFolderMinimizedWithActive || isParentMinimizedWithActiveDescendant);
+          // Only a folder that is itself minimized around an open tab restricts
+          // its children to the active row; an opened folder shows them all.
+          renderList(item.children, childrenContainer, level + 1, isThisFolderMinimizedWithActive);
         }
         
         wrapper.appendChild(childrenContainer);
@@ -2131,10 +2148,13 @@ function updateActiveBookmark() {
         const shouldBeOpen = isDirectlyOpen || Boolean(isMenuTarget) || isCurrentlyHovered || hasRenaming || hasGrace;
         const isThisFolderMinimizedWithActive = !shouldBeOpen && hasActive;
         const isWrapperCollapsed = !shouldBeOpen && !hasActive;
+        // Opening or hovering a folder overrides an ancestor's minimized view,
+        // so its bookmarks stay visible and clickable.
+        const isHiddenBehindMinimizedAncestor = isParentMinimizedWithActiveDescendant && !hasActive && !shouldBeOpen;
 
         if (btn) {
           btn.classList.toggle('folder-open', shouldBeOpen);
-          if (isParentMinimizedWithActiveDescendant && !hasActive) {
+          if (isHiddenBehindMinimizedAncestor) {
             btn.classList.add('folder-minimized-hidden');
           } else {
             btn.classList.remove('folder-minimized-hidden');
@@ -2143,7 +2163,7 @@ function updateActiveBookmark() {
 
         if (wrapper && wrapper.classList && wrapper.classList.contains('bookmark-children-wrapper')) {
           wrapper.classList.toggle('collapsed', isWrapperCollapsed);
-          if (isParentMinimizedWithActiveDescendant && !hasActive) {
+          if (isHiddenBehindMinimizedAncestor) {
             wrapper.classList.add('folder-minimized-hidden');
           } else {
             wrapper.classList.remove('folder-minimized-hidden');
@@ -2151,7 +2171,7 @@ function updateActiveBookmark() {
         }
 
         if (item.children && Array.isArray(item.children)) {
-          refreshFolderTreeVisibility(item.children, isThisFolderMinimizedWithActive || isParentMinimizedWithActiveDescendant);
+          refreshFolderTreeVisibility(item.children, isThisFolderMinimizedWithActive);
         }
       } else {
         // Bookmark link
