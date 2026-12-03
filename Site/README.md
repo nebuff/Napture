@@ -26,10 +26,24 @@ no server, database, or build step. This folder is the site root.
 
 The workflow in `.github/workflows/pages.yml` uploads `Site` as the site root.
 
-The site uses relative links, so it works both at `https://nebuff.github.io/Napture/`
-and on a custom domain. If you add a custom domain, update the canonical URL and
-`og:url` tags in `index.html`, `versions.html`, `releases.html`, plus `sitemap.xml`,
-`robots.txt` and `llms.txt`.
+The site is served at `https://napture.xyz/`. All internal links are relative, so it
+still works at `https://nebuff.github.io/Napture/` if the custom domain is ever removed.
+
+### Custom domain DNS
+
+In **Settings → Pages → Custom domain** enter `napture.xyz` (no `CNAME` file is needed
+for Actions-based deployments). At the DNS provider, set:
+
+| Type | Name | Value |
+| --- | --- | --- |
+| A | `@` | `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153` |
+| CNAME | `www` | `nebuff.github.io` |
+| TXT | `_github-pages-challenge-nebuff` | the token shown by GitHub when verifying the domain |
+
+Remove any parking or URL-redirect records first. Once the DNS check passes and the
+certificate is issued, enable **Enforce HTTPS**. If the domain changes, update the
+canonical URL and `og:url` tags in `index.html`, `versions.html`, `releases.html`, plus
+`sitemap.xml`, `robots.txt` and `llms.txt`.
 
 ## Local preview
 

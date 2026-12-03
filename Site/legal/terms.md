@@ -56,4 +56,4 @@ We may update these Terms from time to time. Continued use of the Software follo
 
 ### 9. Contact Information
 For questions regarding these Terms, contact:
-**Email:** [INSERT CONTACT EMAIL, e.g., admin@nebuff.xyz]
+**Email:** [nebuff@proton.me](mailto:nebuff@proton.me)

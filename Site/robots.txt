@@ -20,4 +20,4 @@ Allow: /
 
 Content-signal: search=yes, ai-train=yes, ai-input=yes
 
-Sitemap: https://nebuff.github.io/Napture/sitemap.xml
+Sitemap: https://napture.xyz/sitemap.xml

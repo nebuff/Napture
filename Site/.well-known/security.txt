@@ -1,4 +1,4 @@
 # Napture security disclosure policy
-Contact: bitfruit8@gmail.com
+Contact: mailto:nebuff@proton.me
 Expires: 2027-02-15 00:00:00 z
 Preferred-Languages: en

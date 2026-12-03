@@ -42,4 +42,4 @@ We do not sell, rent, monetize, or trade your personal data or browsing activity
 
 ### 5. Contact Us
 If you have any questions or feedback regarding this Privacy Policy, please contact us at:
-**Email:** [INSERT CONTACT EMAIL, e.g., admin@nebuff.xyz]
+**Email:** [nebuff@proton.me](mailto:nebuff@proton.me)
