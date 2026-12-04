@@ -4330,7 +4330,26 @@ function setupTabView(view, tabId, win) {
   const isAudibleNow = () => typeof webContents.isCurrentlyAudible === 'function' && webContents.isCurrentlyAudible();
 
   webContents.on('audio-state-changed', async (event) => {
-    if (!event || !event.audible || webContents.isDestroyed()) return;
+    if (!event || webContents.isDestroyed()) return;
+    if (!event.audible) {
+      // The tab went quiet. A streaming player whose engine element keeps
+      // playing while the site is paused never fires media-paused, so nothing
+      // told the widget playback had stopped and its play/pause icon stayed on
+      // the playing state. Re-read what the page publishes now that the sound
+      // is gone (issue #116).
+      if (!mediaSessionTabIds.has(tabId)) return;
+      await updateCachedMediaInfo(webContents, tabId, undefined, getTargetWin());
+      if (webContents.isDestroyed()) return;
+      // Nothing left to show for this tab hides the widget, like a stop does.
+      if (!cachedMediaInfo || cachedMediaInfo.tabId === tabId) {
+        broadcastMediaState({
+          tabId,
+          state: cachedMediaInfo && cachedMediaInfo.playing ? 'playing' : 'paused',
+          mediaInfo: cachedMediaInfo
+        });
+      }
+      return;
+    }
     if (!mediaSessionTabIds.has(tabId)) mediaSessionTabIds.add(tabId);
     setViewBackgroundThrottled(view, false);
     await updateCachedMediaInfo(webContents, tabId, true, getTargetWin());
@@ -5799,8 +5818,25 @@ ${PAGE_MEDIA_HELPERS}
         const isVideo = (v.tagName && v.tagName.toUpperCase() === 'VIDEO');
         const hasVideo = isVideo && (v.videoWidth > 0 && v.videoHeight > 0) && (!v.paused || v.currentTime > 0);
 
+        // The element's paused flag is the truth only while the site does not
+        // publish a now-playing session. A streaming player keeps the state in
+        // its own player and merely pipes audio through an engine element it
+        // never pauses (Spotify's hidden encrypted <video>), so reading the
+        // element alone left the widget on the pause icon after the site was
+        // paused (issue #116). The session state is the one the OS media
+        // controls act on, so it wins for a streaming engine. A progressive
+        // <video>/<audio> is the sound source itself: pausing it is heard, so
+        // its own flag stays authoritative even on a page with a session.
+        let playing = !v.paused;
+        if (isStreamingSource(v) && hasActiveMediaSession()) {
+          const sessionState = navigator.mediaSession.playbackState;
+          if (sessionState === 'playing' || sessionState === 'paused') {
+            playing = (sessionState === 'playing');
+          }
+        }
+
         return {
-          playing: !v.paused,
+          playing: playing,
           title: (title || '').trim(),
           artist: (artist || '').trim(),
           artwork: artwork,
