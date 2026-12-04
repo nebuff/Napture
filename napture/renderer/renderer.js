@@ -1742,8 +1742,41 @@ if (tabsSectionEl && tabsSectionEl !== tabsContainer) {
 // ----------------------------------------------------
 // Dynamic Color Themes (Adaptive Framing)
 // ----------------------------------------------------
+// Resolve a CSS colour without touching the DOM. Page theme colours arrive as
+// #rrggbb (or rgb()/rgba()) on nearly every navigation, and the old probe
+// appended an element and forced a synchronous style + layout pass on each tab
+// switch and theme report. Anything else (named colours) still takes that path.
 function parseToRGB(colorStr) {
   if (!colorStr) return null;
+  const text = String(colorStr).trim();
+
+  const hex = text.match(/^#([0-9a-f]{3,8})$/i);
+  if (hex) {
+    const digits = hex[1];
+    const channel = (pair) => parseInt(pair.length === 1 ? pair + pair : pair, 16);
+    if (digits.length === 3 || digits.length === 4) {
+      return { r: channel(digits[0]), g: channel(digits[1]), b: channel(digits[2]) };
+    }
+    if (digits.length === 6 || digits.length === 8) {
+      return {
+        r: channel(digits.slice(0, 2)),
+        g: channel(digits.slice(2, 4)),
+        b: channel(digits.slice(4, 6))
+      };
+    }
+  }
+
+  const rgbMatch = text.match(/^rgba?\(\s*([\d.]+)(%?)\s*[\s,]\s*([\d.]+)(%?)\s*[\s,]\s*([\d.]+)(%?)/i);
+  if (rgbMatch) {
+    const channel = (value, isPercent) => Math.max(0, Math.min(255,
+      isPercent ? Math.round((parseFloat(value) / 100) * 255) : Math.round(parseFloat(value))));
+    return {
+      r: channel(rgbMatch[1], rgbMatch[2] === '%'),
+      g: channel(rgbMatch[3], rgbMatch[4] === '%'),
+      b: channel(rgbMatch[5], rgbMatch[6] === '%')
+    };
+  }
+
   const container = document.documentElement || document.body;
   if (!container) return null;
   const temp = document.createElement('div');
@@ -4013,28 +4046,34 @@ if (typeof window.naptureAPI.onReaderModeState === 'function') {
 
 window.naptureAPI.onTabTitleUpdated(({ tabId, title }) => {
   const tab = tabs.find(t => t.id === tabId);
-  if (tab) {
-    if (title && (title !== 'New Tab' || !tab.title || tab.title === 'New Tab')) {
-      tab.title = title;
-    }
+  if (!tab) return;
 
-    // Bolt: Surgical DOM update to avoid full re-render
-    const tabEl = tabsContainer ? tabsContainer.querySelector(`.tab[data-tab-id="${tabId}"]`) : null;
-    if (tabEl) {
-      const titleEl = tabEl.querySelector('.tab-title');
-      if (titleEl && tab.title) titleEl.textContent = tab.title;
-      tabEl.title = getTabTooltip(tab);
-      tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
-    } else {
-      renderTabs();
-    }
+  const nextTitle = (title && (title !== 'New Tab' || !tab.title || tab.title === 'New Tab'))
+    ? title
+    : tab.title;
 
-    if (tabId === activeTabId && document.activeElement !== addressInput) {
-      updateAddressBarDisplay(tab.url, tab.title);
-    }
+  // Surgical DOM update to avoid a full re-render. Sites that rewrite their
+  // title on a timer would otherwise touch the tab row and rewrite the whole
+  // session on every tick, even when the text did not change.
+  const tabEl = tabsContainer ? tabsContainer.querySelector(`.tab[data-tab-id="${tabId}"]`) : null;
+  if (tabEl && nextTitle === tab.title) return;
 
-    scheduleSessionSave();
+  tab.title = nextTitle;
+
+  if (tabEl) {
+    const titleEl = tabEl.querySelector('.tab-title');
+    if (titleEl && tab.title) titleEl.textContent = tab.title;
+    tabEl.title = getTabTooltip(tab);
+    tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
+  } else {
+    renderTabs();
   }
+
+  if (tabId === activeTabId && document.activeElement !== addressInput) {
+    updateAddressBarDisplay(tab.url, tab.title);
+  }
+
+  scheduleSessionSave();
 });
 
 window.naptureAPI.onTabSlept(({ tabId, url, title }) => {
@@ -4055,7 +4094,7 @@ window.naptureAPI.onTabSlept(({ tabId, url, title }) => {
 
 window.naptureAPI.onTabFaviconUpdated(({ tabId, favicon }) => {
   const tab = tabs.find(t => t.id === tabId);
-  if (tab) {
+  if (tab && tab.favicon !== favicon) {
     tab.favicon = favicon;
 
     // Bolt: Surgical DOM update to avoid full re-render
@@ -4066,10 +4105,12 @@ window.naptureAPI.onTabFaviconUpdated(({ tabId, favicon }) => {
       renderTabs();
     }
   }
-  
+
+  // A repeated favicon would rewrite the pinned-site storage and re-sync it to
+  // the main process for nothing; only persist a real change.
   let pinnedChanged = false;
   pinnedSites.forEach(p => {
-    if (p.tabId === tabId) {
+    if (p.tabId === tabId && p.favicon !== favicon) {
       p.favicon = favicon;
       pinnedChanged = true;
     }
@@ -4108,14 +4149,23 @@ if (window.naptureAPI && typeof window.naptureAPI.onRemoveTab === 'function') {
   });
 }
 
+// The native view resize and the window resize both land in the same frame;
+// measuring the toolbar twice per frame doubles the layout work during a drag.
+let toolbarVisibilityFrame = null;
+function scheduleToolbarVisibilityCheck() {
+  if (toolbarVisibilityFrame !== null) return;
+  toolbarVisibilityFrame = requestAnimationFrame(() => {
+    toolbarVisibilityFrame = null;
+    if (typeof ensureToolbarVisibility === 'function') ensureToolbarVisibility();
+  });
+}
+
 window.naptureAPI.onTriggerResize(() => {
   sendViewResize();
-  if (typeof ensureToolbarVisibility === 'function') ensureToolbarVisibility();
+  scheduleToolbarVisibilityCheck();
 });
 
-window.addEventListener('resize', () => {
-  if (typeof ensureToolbarVisibility === 'function') ensureToolbarVisibility();
-});
+window.addEventListener('resize', scheduleToolbarVisibilityCheck);
 
 window.naptureAPI.onWindowMaximizeState((isMaximized) => {
   if (isMaximized) {
@@ -4645,21 +4695,14 @@ function updateDownloadIconState(items) {
     document.getElementById('toolbar-downloads-btn')
   ].filter(Boolean);
 
+  const activeItem = activeDownloads.length > 0 ? activeDownloads[0] : null;
+
   targetBtns.forEach(btn => {
-    if (activeDownloads.length > 0) {
-      const activeItem = activeDownloads[0];
-      const safeName = escapeHtml(activeItem.name || '');
-      let timeDisplay = activeItem.paused ? t('status_paused') : (activeItem.timeStr.includes('•') ? activeItem.timeStr.split('•').pop().trim() : activeItem.timeStr);
-      if (!timeDisplay || timeDisplay === 'Downloading...' || timeDisplay === t('status_downloading_dots')) {
-        timeDisplay = `${activeItem.progress || 0}%`;
-      }
-      btn.innerHTML = `
-        <div class="download-icon-bar-container" title="${escapeHtml(t('downloading_item', { name: activeItem.name || '' }))}">
-          <div class="download-icon-bar-fill" style="width: ${activeItem.progress || 0}%"></div>
-          <span class="download-icon-bar-text">${escapeHtml(timeDisplay)}</span>
-        </div>
-      `;
-    } else {
+    if (!activeItem) {
+      // Rebuild the idle icon only when an active download was showing; the
+      // idle markup otherwise stays exactly as it was rendered.
+      if (btn.dataset.downloadState === 'idle') return;
+      btn.dataset.downloadState = 'idle';
       btn.innerHTML = `
         <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -4667,7 +4710,39 @@ function updateDownloadIconState(items) {
           <line x1="12" y1="15" x2="12" y2="3"></line>
         </svg>
       `;
+      return;
     }
+
+    const timeStr = activeItem.timeStr || '';
+    let timeDisplay = activeItem.paused ? t('status_paused') : (timeStr.includes('•') ? timeStr.split('•').pop().trim() : timeStr);
+    if (!timeDisplay || timeDisplay === 'Downloading...' || timeDisplay === t('status_downloading_dots')) {
+      timeDisplay = `${activeItem.progress || 0}%`;
+    }
+
+    // Progress arrives a few times a second. Keep the bar nodes and update the
+    // width/text in place instead of re-parsing markup on every tick.
+    let bar = btn.dataset.downloadState === 'active'
+      ? btn.querySelector('.download-icon-bar-container')
+      : null;
+    if (!bar) {
+      btn.dataset.downloadState = 'active';
+      btn.innerHTML = '';
+      bar = document.createElement('div');
+      bar.className = 'download-icon-bar-container';
+      const fill = document.createElement('div');
+      fill.className = 'download-icon-bar-fill';
+      const text = document.createElement('span');
+      text.className = 'download-icon-bar-text';
+      bar.appendChild(fill);
+      bar.appendChild(text);
+      btn.appendChild(bar);
+    }
+
+    bar.title = t('downloading_item', { name: activeItem.name || '' });
+    const fill = bar.querySelector('.download-icon-bar-fill');
+    if (fill) fill.style.width = `${activeItem.progress || 0}%`;
+    const text = bar.querySelector('.download-icon-bar-text');
+    if (text) text.textContent = timeDisplay;
   });
 }
 
@@ -4676,6 +4751,11 @@ function renderDownloadsList(items) {
 
   const listEl = document.getElementById('downloads-list');
   if (!listEl) return;
+  // Progress broadcasts land a few times a second. Rebuilding the sidebar list
+  // while its panel is closed is pure layout work; the panel paints the current
+  // list from the same items when it opens.
+  const downloadsPanel = document.getElementById('downloads-panel');
+  if (!downloadsPanel || downloadsPanel.classList.contains('hidden')) return;
   listEl.innerHTML = '';
 
   if (!items || items.length === 0) {

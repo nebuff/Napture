@@ -7,12 +7,43 @@ const os = require('os');
 let db = null;
 let historyChangeListener = null;
 
+// SQLite compiles a statement on every prepare() call. The history and settings
+// tables sit on the hottest paths in the browser (every page load, every
+// network request, every autocomplete keystroke), so keep one compiled
+// statement per SQL string instead of re-parsing it each time. The cache is
+// dropped whenever the handle behind those statements is replaced.
+const statementCache = new Map();
+
+// Bumped on every change to the settings table. Callers that read a setting on
+// a per-request or per-keystroke path can memoize against this cheap counter
+// and know instantly whether their copy is still current.
+let settingsVersion = 0;
+
 function setHistoryChangeListener(fn) {
   historyChangeListener = fn;
 }
 
+function prepareCached(sql) {
+  let statement = statementCache.get(sql);
+  if (!statement) {
+    statement = db.prepare(sql);
+    statementCache.set(sql, statement);
+  }
+  return statement;
+}
+
+function resetDbCaches() {
+  statementCache.clear();
+  settingsVersion += 1;
+}
+
+function getSettingsVersion() {
+  return settingsVersion;
+}
+
 function initDB() {
   recentVisits.clear();
+  resetDbCaches();
   if (db) {
     try { db.close(); } catch (e) {}
   }
@@ -99,7 +130,7 @@ function addHistory(url, title, faviconUrl, forcedTimestamp = null) {
     }
   }
 
-  const stmt = db.prepare(`
+  const stmt = prepareCached(`
     INSERT INTO history (url, title, favicon_url, visit_count, last_visited_timestamp)
     VALUES (?, ?, ?, 1, ?)
     ON CONFLICT(url) DO UPDATE SET
@@ -125,7 +156,7 @@ function searchHistory(query, limit = 50) {
   if (!db) initDB();
 
   if (query) {
-    const stmt = db.prepare(`
+    const stmt = prepareCached(`
       SELECT * FROM history
       WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
       ORDER BY last_visited_timestamp DESC
@@ -134,7 +165,7 @@ function searchHistory(query, limit = 50) {
     const likeQuery = `%${escapeLikePattern(query)}%`;
     return stmt.all(likeQuery, likeQuery, limit);
   } else {
-    const stmt = db.prepare(`
+    const stmt = prepareCached(`
       SELECT * FROM history
       ORDER BY last_visited_timestamp DESC
       LIMIT ?
@@ -144,6 +175,7 @@ function searchHistory(query, limit = 50) {
 }
 
 function closeDB() {
+  resetDbCaches();
   if (db) {
     try { db.close(); } catch (e) {}
     db = null;
@@ -154,7 +186,7 @@ function closeDB() {
 function getSetting(key, defaultValue = null) {
   if (!db) initDB();
   try {
-    const stmt = db.prepare('SELECT value FROM settings WHERE key = ?');
+    const stmt = prepareCached('SELECT value FROM settings WHERE key = ?');
     const row = stmt.get(key);
     if (row && row.value !== undefined) {
       try { return JSON.parse(row.value); } catch (e) { return row.value; }
@@ -169,11 +201,12 @@ function setSetting(key, value) {
   if (!db) initDB();
   try {
     const serialized = JSON.stringify(value);
-    const stmt = db.prepare(`
+    const stmt = prepareCached(`
       INSERT INTO settings (key, value) VALUES (?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `);
     stmt.run(key, serialized);
+    settingsVersion += 1;
     return true;
   } catch (e) {
     console.error('Error saving setting:', key, e);
@@ -185,7 +218,7 @@ function getAllSettings() {
   if (!db) initDB();
   const settings = {};
   try {
-    const stmt = db.prepare('SELECT key, value FROM settings');
+    const stmt = prepareCached('SELECT key, value FROM settings');
     const rows = stmt.all();
     for (const row of rows) {
       try { settings[row.key] = JSON.parse(row.value); } catch (e) { settings[row.key] = row.value; }
@@ -200,7 +233,7 @@ function saveAllSettings(newSettings) {
   if (!db) initDB();
   if (!newSettings || typeof newSettings !== 'object') return false;
   try {
-    const insert = db.prepare(`
+    const insert = prepareCached(`
       INSERT INTO settings (key, value) VALUES (?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `);
@@ -210,6 +243,7 @@ function saveAllSettings(newSettings) {
       }
     });
     transaction(newSettings);
+    settingsVersion += 1;
     return true;
   } catch (e) {
     console.error('Error saving all settings in transaction:', e);
@@ -220,7 +254,7 @@ function saveAllSettings(newSettings) {
 function getAllHistory() {
   if (!db) initDB();
   try {
-    return db.prepare('SELECT * FROM history ORDER BY last_visited_timestamp DESC').all();
+    return prepareCached('SELECT * FROM history ORDER BY last_visited_timestamp DESC').all();
   } catch (e) {
     console.error('Error getting all history:', e);
     return [];
@@ -242,7 +276,7 @@ function clearAllHistory() {
 function deleteHistoryItem(id) {
   if (!db) initDB();
   try {
-    const stmt = db.prepare('DELETE FROM history WHERE id = ?');
+    const stmt = prepareCached('DELETE FROM history WHERE id = ?');
     stmt.run(id);
     if (historyChangeListener) historyChangeListener();
     return true;
@@ -256,7 +290,7 @@ function deleteHistoryItems(ids) {
   if (!db) initDB();
   if (!Array.isArray(ids) || ids.length === 0) return false;
   try {
-    const stmt = db.prepare('DELETE FROM history WHERE id = ?');
+    const stmt = prepareCached('DELETE FROM history WHERE id = ?');
     const transaction = db.transaction((idList) => {
       for (const id of idList) {
         stmt.run(id);
@@ -275,6 +309,7 @@ function resetAllSettings(defaultSettings = {}) {
   if (!db) initDB();
   try {
     db.exec('DELETE FROM settings;');
+    settingsVersion += 1;
     if (Object.keys(defaultSettings).length > 0) {
       saveAllSettings(defaultSettings);
     }
@@ -316,7 +351,7 @@ function resetAllData(defaultSettings = {}) {
       db.exec('DELETE FROM sessions;');
       db.exec('DELETE FROM settings;');
       if (Object.keys(defaultSettings).length > 0) {
-        const insert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+        const insert = prepareCached('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
         for (const [key, value] of Object.entries(defaultSettings)) {
           const valStr = typeof value === 'object' ? JSON.stringify(value) : String(value);
           insert.run(key, valStr);
@@ -324,6 +359,7 @@ function resetAllData(defaultSettings = {}) {
       }
     });
     transaction();
+    settingsVersion += 1;
     try {
       db.exec('VACUUM;');
     } catch (ve) {}
@@ -339,7 +375,7 @@ function resetAllData(defaultSettings = {}) {
 function addBookmark(title, url, parentId = 0, isFolder = 0) {
   if (!db) initDB();
   try {
-    const stmt = db.prepare('INSERT INTO bookmarks (title, url, date_added, parent_id, is_folder) VALUES (?, ?, ?, ?, ?)');
+    const stmt = prepareCached('INSERT INTO bookmarks (title, url, date_added, parent_id, is_folder) VALUES (?, ?, ?, ?, ?)');
     const info = stmt.run(title, url || '', Date.now(), parentId, isFolder);
     return info.lastInsertRowid;
   } catch (e) {
@@ -352,7 +388,7 @@ function removeBookmark(id) {
   if (!db) initDB();
   try {
     // Delete bookmark and its children if it's a folder (basic recursion or flat delete by parent_id)
-    const stmt = db.prepare('DELETE FROM bookmarks WHERE id = ? OR parent_id = ?');
+    const stmt = prepareCached('DELETE FROM bookmarks WHERE id = ? OR parent_id = ?');
     stmt.run(id, id);
     return true;
   } catch (e) {
@@ -364,7 +400,7 @@ function removeBookmark(id) {
 function getBookmarks() {
   if (!db) initDB();
   try {
-    const stmt = db.prepare('SELECT * FROM bookmarks ORDER BY date_added ASC');
+    const stmt = prepareCached('SELECT * FROM bookmarks ORDER BY date_added ASC');
     return stmt.all();
   } catch (e) {
     console.error('Error getting bookmarks:', e);
@@ -377,7 +413,7 @@ function addBookmarksBatch(nodes, parentId = 0) {
   if (!Array.isArray(nodes) || nodes.length === 0) return 0;
 
   let insertedCount = 0;
-  const insertStmt = db.prepare('INSERT INTO bookmarks (title, url, date_added, parent_id, is_folder) VALUES (?, ?, ?, ?, ?)');
+  const insertStmt = prepareCached('INSERT INTO bookmarks (title, url, date_added, parent_id, is_folder) VALUES (?, ?, ?, ?, ?)');
 
   const processBatch = db.transaction((items, pId) => {
     for (const item of items) {
@@ -407,7 +443,7 @@ function addBookmarksBatch(nodes, parentId = 0) {
 function saveSession(tabs) {
   if (!db) initDB();
   try {
-    const insert = db.prepare('INSERT INTO sessions (tabId, url, title, isPinned, containerId, last_active) VALUES (?, ?, ?, ?, ?, ?)');
+    const insert = prepareCached('INSERT INTO sessions (tabId, url, title, isPinned, containerId, last_active) VALUES (?, ?, ?, ?, ?, ?)');
     const transaction = db.transaction((tabList) => {
       db.exec('DELETE FROM sessions'); // clear old session
       for (const t of tabList) {
@@ -426,7 +462,7 @@ function saveSession(tabs) {
 function loadSession() {
   if (!db) initDB();
   try {
-    const stmt = db.prepare('SELECT * FROM sessions ORDER BY id ASC');
+    const stmt = prepareCached('SELECT * FROM sessions ORDER BY id ASC');
     return stmt.all();
   } catch (e) {
     console.error('Error loading session:', e);
@@ -470,6 +506,7 @@ module.exports = {
   saveSession,
   loadSession,
   setHistoryChangeListener,
+  getSettingsVersion,
   runInTransaction: (cb) => {
     if (!db) initDB();
     return db.transaction(cb)();

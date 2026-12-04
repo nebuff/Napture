@@ -25,6 +25,34 @@ const { resolveNeDomain } = require('./ne-resolver');
 const http = require('http');
 const https = require('https');
 
+// Internal pages request the same logo, script, stylesheet and font files on
+// every navigation, and each request used to stat and read the file from disk
+// on the main thread. Keep the bytes keyed by path and revalidate with a single
+// stat, so packaged builds are served from memory while a dev edit still shows
+// up on the next request.
+const staticFileCache = new Map();
+const STATIC_FILE_CACHE_LIMIT = 64;
+
+function readStaticFile(filePath) {
+  let stat;
+  try { stat = fs.statSync(filePath); } catch (e) { return null; }
+  if (!stat.isFile()) return null;
+
+  const cached = staticFileCache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached;
+  }
+
+  let buffer;
+  try { buffer = fs.readFileSync(filePath); } catch (e) { return null; }
+  const entry = { buffer, mtimeMs: stat.mtimeMs, size: stat.size };
+  if (staticFileCache.size >= STATIC_FILE_CACHE_LIMIT) {
+    staticFileCache.delete(staticFileCache.keys().next().value);
+  }
+  staticFileCache.set(filePath, entry);
+  return entry;
+}
+
 function registerCustomProtocols() {
   try {
     const privilegedSchemes = [
@@ -159,11 +187,13 @@ function handleCustomProtocolRequest(request) {
     const url = new URL(request.url);
 
     if (route === 'logo') {
-      const logoPath = path.join(__dirname, 'logo.png');
-      if (fs.existsSync(logoPath)) {
-        const buffer = fs.readFileSync(logoPath);
-        return new Response(buffer, {
-          headers: { 'Content-Type': 'image/png' }
+      const logo = readStaticFile(path.join(__dirname, 'logo.png'));
+      if (logo) {
+        return new Response(logo.buffer, {
+          headers: {
+            'Content-Type': 'image/png',
+            'Cache-Control': 'public, max-age=31536000, immutable'
+          }
         });
       }
     }
@@ -175,8 +205,9 @@ function handleCustomProtocolRequest(request) {
       if (!/\.woff2$/i.test(fontName) || !fontPath.startsWith(fontBase + path.sep)) {
         return new Response('Font Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
       }
-      if (fs.existsSync(fontPath) && fs.statSync(fontPath).isFile()) {
-        return new Response(fs.readFileSync(fontPath), {
+      const font = readStaticFile(fontPath);
+      if (font) {
+        return new Response(font.buffer, {
           headers: {
             'Content-Type': 'font/woff2',
             'Cache-Control': 'public, max-age=31536000, immutable',
@@ -206,8 +237,9 @@ function handleCustomProtocolRequest(request) {
         });
       }
 
-      if (fs.existsSync(assetPath) && fs.statSync(assetPath).isFile()) {
-        const buffer = fs.readFileSync(assetPath);
+      const asset = readStaticFile(assetPath);
+      if (asset) {
+        const buffer = asset.buffer;
         const ext = path.extname(assetPath).toLowerCase();
         const mimeTypes = {
           '.js': 'application/javascript',

@@ -407,7 +407,9 @@ function installNaptureWindowsShim() {
   let focusedWindowId = null;
   let focusPolling = false;
   const pollFocus = () => {
-    if (focusPolling) return;
+    // Nothing can focus or unfocus while the page is hidden, so stop asking
+    // the browser until it is visible again (background tab, minimized popup).
+    if (focusPolling || (typeof document !== 'undefined' && document.hidden)) return;
     focusPolling = true;
     liveState().then((live) => {
       focusPolling = false;
@@ -1198,6 +1200,7 @@ function installNaptureTabsShim() {
   let polling = false;
   const pollTabState = () => {
     if (polling || typeof nativeQuery !== 'function') return;
+    if (typeof document !== 'undefined' && document.hidden) return;
     polling = true;
     let pending;
     try {
