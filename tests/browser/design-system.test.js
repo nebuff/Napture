@@ -287,8 +287,7 @@ describe('Design system - adoption', () => {
   });
 
   it('builds main-process overlay menus from design system components', () => {
-    const main = fs.readFileSync(path.join(root, 'napture/main.js'), 'utf8')
-      + fs.readFileSync(path.join(root, 'napture/main/overlays.js'), 'utf8');
+    const main = require('./helpers/main-source').readMainSource();
     expect(main).not.toContain('suggestionSkin(');
     expect(main).not.toContain('popupSkin(');
     expect(main).toContain('class="nb-menu"');
@@ -301,22 +300,19 @@ describe('Design system - adoption', () => {
   });
 
   it('sizes overlay views from the shared menu geometry', () => {
-    const main = fs.readFileSync(path.join(root, 'napture/main.js'), 'utf8')
-      + fs.readFileSync(path.join(root, 'napture/main/overlays.js'), 'utf8');
+    const main = require('./helpers/main-source').readMainSource();
     expect(main).toContain('menuOuterHeight(');
     expect(main).not.toContain('calculatedHeight');
   });
 
   it('inlines the system into the data-URL context menu overlay', () => {
-    const main = fs.readFileSync(path.join(root, 'napture/main.js'), 'utf8')
-      + fs.readFileSync(path.join(root, 'napture/main/overlays.js'), 'utf8');
+    const main = require('./helpers/main-source').readMainSource();
     expect(main).toContain('${getDesignSystemCss()}');
     expect(main).toContain('data:text/html;charset=utf-8,');
   });
 
   it('builds the suggestions overlay from menu list components', () => {
-    const main = fs.readFileSync(path.join(root, 'napture/main.js'), 'utf8')
-      + fs.readFileSync(path.join(root, 'napture/main/overlays.js'), 'utf8');
+    const main = require('./helpers/main-source').readMainSource();
     expect(main).toContain('nb-menu nb-menu--list');
     expect(main).toContain('nb-list-item__icon');
     expect(main).toContain('nb-list-item__title');
@@ -362,8 +358,7 @@ describe('Design system - adoption', () => {
   });
 
   it('inlines the system into the bookmark importer window', () => {
-    const main = fs.readFileSync(path.join(root, 'napture/main.js'), 'utf8')
-      + fs.readFileSync(path.join(root, 'napture/main/overlays.js'), 'utf8');
+    const main = require('./helpers/main-source').readMainSource();
     expect(main).toContain('${getDesignSystemCss()}');
     expect(main).toContain('data-nb-surface="chrome"');
     expect(main).toContain('--nb-bg-app: #0F0F14');

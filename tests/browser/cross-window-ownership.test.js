@@ -8,7 +8,8 @@ const fs = require('fs');
 const path = require('path');
 
 const mainJs = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8')
-  + fs.readFileSync(path.resolve(__dirname, '../../napture/main/window-registry.js'), 'utf8');
+  + fs.readFileSync(path.resolve(__dirname, '../../napture/main/window-registry.js'), 'utf8')
+  + fs.readFileSync(path.resolve(__dirname, '../../napture/main/ipc/tabs.js'), 'utf8');
 const rendererJs = fs.readFileSync(path.resolve(__dirname, '../../napture/renderer/renderer.js'), 'utf8');
 
 describe('Cross-window tab ownership guards', () => {

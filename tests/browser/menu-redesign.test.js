@@ -7,7 +7,7 @@ const { menuOuterWidth } = require('../../napture/styles/design-tokens');
 
 describe('Popup menu redesign', () => {
   const chrome = read('napture/newebx/chrome/userChrome.css');
-  const main = read('napture/main.js') + read('napture/main/overlays.js');
+  const main = require('./helpers/main-source').readMainSource();
   const renderer = read('napture/renderer/renderer.js');
   const bookmarks = read('napture/renderer/bookmarks.js');
   const shell = read('napture/renderer/index.html');
