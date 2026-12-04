@@ -13,6 +13,24 @@
 
 ---
 
+# How to help!!!
+
+**When I first started contributing too github projects I was really scared... to do something wrong or something, Thats fine! I really want to make contributing too napture Fun! So help out if you want!!!**
+
+**and- I really care about my little community im hoping will spin up because of this project so ye!**
+
+*You can:*
+
+- Find bugs and report them inside Issues!
+- Create pull requests with changes too code that improve somethings
+- Find features too make napture better and report your findings inside Issues!
+
+  Don't be scared.. Email me at nebuff@proton.me if you want too help but need reassurance. I know the contributing docs may be full of legal jargan and words, But I dont even follow it most of the time so its fine!!!
+
+  Have fun!
+
+---
+
 ## Overview
 
 **Napture** is a cross-platform web browser built with Electron and Chromium. Designed from the ground up for speed, visual clarity, and customization, Napture offers a responsive interface, built-in tracker protection, flexible theme customization, and an extensible architecture.
