@@ -137,7 +137,8 @@ function sleepTabToDisk(context, win, state, tabId, view) {
     getWindowState,
     getActiveStreamingTabId,
     clearMediaForTab,
-    notifyTabSlept
+    notifyTabSlept,
+    flushSessionData
   } = context;
 
   if (!view || !view.webContents || view.webContents.isDestroyed() || view._isArchiving) return Promise.resolve();
@@ -150,6 +151,11 @@ function sleepTabToDisk(context, win, state, tabId, view) {
   view._isArchiving = true;
 
   const wc = view.webContents;
+  // Destroying the renderer commits its DOM storage and cookies lazily; keep
+  // the session so it can be flushed after the view is gone. A tab that signed
+  // in just before it was slept would otherwise lose that write (issue #115).
+  let sessionToFlush = null;
+  try { sessionToFlush = wc.session; } catch (e) {}
   const navigation = captureNavigationHistory(wc);
   let url = '';
   let title = '';
@@ -254,6 +260,9 @@ function sleepTabToDisk(context, win, state, tabId, view) {
 
     try { wc.destroy(); } catch (e) {}
     tabViews.delete(tabId);
+    if (typeof flushSessionData === 'function') {
+      try { flushSessionData(sessionToFlush); } catch (e) {}
+    }
   }).catch(() => {
     view._isArchiving = false;
   });
