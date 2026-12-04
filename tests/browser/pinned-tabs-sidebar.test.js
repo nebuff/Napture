@@ -273,21 +273,25 @@ describe('Pinned return control', () => {
     expect(document.querySelector('.shortcut-btn .shortcut-return-btn')).toBeNull();
   });
 
-  it('positions the pinned return control like a tab close button', () => {
+  it('keeps the pinned return control a small rounded chip in the card corner', () => {
     expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*position:\s*absolute/s);
-    expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*top:\s*1px/s);
-    expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*right:\s*1px/s);
+    expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*top:\s*0/s);
+    expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*right:\s*0/s);
+    expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*width:\s*12px/s);
+    expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*height:\s*12px/s);
+    expect(css).toMatch(/\.shortcut-return-btn\s*\{[^}]*border-radius:\s*50%/s);
     expect(css).toMatch(/\.shortcut-btn:hover \.shortcut-return-btn\s*\{[^}]*opacity:\s*1/s);
   });
 
-  it('gives bookmarked and pinned returns the same compact rail presentation', () => {
-    const match = css.match(/body\.sidebar-collapsed \.shortcut-btn \.shortcut-return-btn,\s*body\.sidebar-collapsed \.bookmark-item \.bookmark-revert-btn\s*\{([^}]*)\}/s);
+  it('gives tab closes, bookmarked and pinned returns the same compact corner chip', () => {
+    const match = css.match(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close,\s*body\.sidebar-collapsed \.shortcut-btn \.shortcut-return-btn,\s*body\.sidebar-collapsed \.bookmark-item \.bookmark-revert-btn\s*\{([^}]*)\}/s);
     expect(match).not.toBeNull();
     expect(match[1]).toMatch(/position:\s*absolute/);
-    expect(match[1]).toMatch(/top:\s*1px/);
-    expect(match[1]).toMatch(/right:\s*1px/);
-    expect(match[1]).toMatch(/width:\s*14px/);
-    expect(match[1]).toMatch(/height:\s*14px/);
+    expect(match[1]).toMatch(/top:\s*0/);
+    expect(match[1]).toMatch(/right:\s*0/);
+    expect(match[1]).toMatch(/width:\s*12px/);
+    expect(match[1]).toMatch(/height:\s*12px/);
+    expect(match[1]).toMatch(/border-radius:\s*50%/);
   });
 });
 

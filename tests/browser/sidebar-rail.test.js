@@ -455,11 +455,17 @@ describe('Collapsed rail tab affordances', () => {
     expect(tabs).toBeGreaterThan(bookmarksDivider);
   });
 
-  it('pins the close button to the tab top-right corner on hover', () => {
-    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*position:\s*absolute/s);
-    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*top:\s*1px/s);
-    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close\s*\{[^}]*right:\s*1px/s);
-    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab:hover \.tab-close\s*\{[^}]*opacity:\s*1/s);
+  it('pins a small rounded close chip to the tab top-right corner on hover', () => {
+    const match = cssContent.match(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close,[\s\S]*?\{([^}]*)\}/);
+    expect(match).not.toBeNull();
+    expect(match[1]).toMatch(/position:\s*absolute/);
+    expect(match[1]).toMatch(/top:\s*0/);
+    expect(match[1]).toMatch(/right:\s*0/);
+    expect(match[1]).toMatch(/width:\s*12px/);
+    expect(match[1]).toMatch(/height:\s*12px/);
+    expect(match[1]).toMatch(/border-radius:\s*50%/);
+    expect(match[1]).toMatch(/font-size:\s*10px/);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab:hover \.tab-close,[\s\S]*?\{[^}]*opacity:\s*1/);
   });
 
   it('never shows the close button on bookmarked or pinned entries', () => {
