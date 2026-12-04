@@ -83,6 +83,14 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
       expect(isAuthOrSensitiveUrl('https://accounts.google.com/ServiceLogin?continue=https...')).toBe(true);
     });
 
+    it('correctly identifies the Sign in with Google picker the button opens', () => {
+      // The GSI popup is accounts.google.com/gsi/select; it needs the real
+      // window.opener that a popup window carries (issue #121).
+      expect(isAuthOrSensitiveUrl('https://accounts.google.com/gsi/select?client_id=123&ux_mode=popup&ui_mode=card')).toBe(true);
+      expect(isAuthOrSensitiveUrl('https://accounts.google.com/gsi/iframe/select?client_id=123')).toBe(true);
+      expect(isAuthOrSensitiveUrl('https://accounts.google.com/gsi/button?client_id=123')).toBe(true);
+    });
+
     it('correctly identifies other major OAuth identity provider endpoints', () => {
       expect(isAuthOrSensitiveUrl('https://login.microsoftonline.com/common/oauth2/v2.0/authorize')).toBe(true);
       expect(isAuthOrSensitiveUrl('https://login.live.com/oauth20_authorize.srf')).toBe(true);

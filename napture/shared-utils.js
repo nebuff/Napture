@@ -120,9 +120,11 @@ function isAuthOrSensitiveUrl(rawUrl) {
     const host = parsed.hostname.toLowerCase();
     const path = parsed.pathname.toLowerCase();
 
-    // Specific OAuth / IDP authentication domains
+    // Specific OAuth / IDP authentication domains. Google's `/gsi/` pages are
+    // the credential picker and button the "Sign in with Google" flow opens;
+    // the picker is a popup that reports back through `window.opener`.
     const isGoogleAuth = (host === 'accounts.google.com') &&
-      (path.startsWith('/o/oauth2') || path.startsWith('/signin') || path.startsWith('/v3/signin') || path.startsWith('/servicelogin'));
+      (path.startsWith('/o/oauth2') || path.startsWith('/signin') || path.startsWith('/v3/signin') || path.startsWith('/servicelogin') || path.startsWith('/gsi'));
     const isMicrosoftAuth = (host === 'login.microsoftonline.com' || host === 'login.live.com') &&
       (path.includes('/oauth2') || path.includes('/login') || path.includes('/authorize'));
     const isAppleAuth = (host === 'appleid.apple.com') &&
