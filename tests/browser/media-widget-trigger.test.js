@@ -192,7 +192,9 @@ describe('multimedia widget media detection (issue #14)', () => {
 
 describe('multimedia widget session gating in main.js', () => {
   test('only starts a media session for audible playback or a streaming source', () => {
-    expect(mainSource).toMatch(/webContents\.on\('audio-state-changed'[\s\S]*?if \(!event \|\| !event\.audible[\s\S]*?mediaSessionTabIds\.add\(tabId\)/);
+    expect(mainSource).toMatch(/webContents\.on\('audio-state-changed'[\s\S]*?if \(!event\.audible\)[\s\S]*?mediaSessionTabIds\.add\(tabId\)/);
+    // A quiet tab only re-reads its state once it already owns a session.
+    expect(mainSource).toMatch(/if \(!event\.audible\) \{[\s\S]*?if \(!mediaSessionTabIds\.has\(tabId\)\) return;/);
     // Muted playback is probed instead of ignored outright, and only a
     // streaming source earns a session (issue #88).
     expect(mainSource).toMatch(/webContents\.on\('media-started-playing'[\s\S]*?isAudibleNow\(\)[\s\S]*?if \(!audible && !mediaSessionTabIds\.has\(tabId\)\)[\s\S]*?probeOnly: true[\s\S]*?probe\.streaming[\s\S]*?mediaSessionTabIds\.add\(tabId\)/);
@@ -820,5 +822,114 @@ describe('main process gates the Media Session fallback (issue #105)', () => {
 
   test('routes play/pause through the media key when no element is reachable', () => {
     expect(mainSource).toMatch(/keyCode: 'MediaPlayPause'/);
+  });
+});
+
+// Regression tests for issue #116: after a streaming player was paused the
+// widget kept showing the pause icon (the "Playing" state), because the
+// widget's state was read from the player's engine element, which the site
+// never pauses. Spotify keeps its queue and playback state in the page and
+// only pipes audio through that element, so the Media Session playback state
+// is what the widget has to display.
+describe('the widget follows a streaming player playback state (issue #116)', () => {
+  const STREAM = 'blob:https://open.spotify.com/8f2d1c';
+  const nowPlaying = () => ({
+    title: 'Song Title',
+    artist: 'Artist Name',
+    artwork: [{ src: 'https://i.scdn.co/image/abc123', sizes: '300x300' }]
+  });
+
+  function setMediaSession(playbackState) {
+    Object.defineProperty(window.navigator, 'mediaSession', {
+      configurable: true,
+      value: { metadata: nowPlaying(), playbackState }
+    });
+  }
+
+  function clearMediaSession() {
+    Object.defineProperty(window.navigator, 'mediaSession', {
+      configurable: true,
+      value: undefined
+    });
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    document.head.innerHTML = '';
+    clearMediaSession();
+  });
+
+  afterEach(() => clearMediaSession());
+
+  test('shows the paused state when the site is paused but its engine still plays', () => {
+    setMediaSession('paused');
+    video({ src: STREAM, muted: false, paused: false, currentTime: 20 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(false);
+  });
+
+  test('shows the playing state when the site resumed but its engine is still paused', () => {
+    setMediaSession('playing');
+    video({ src: STREAM, muted: false, paused: true, currentTime: 20 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(true);
+  });
+
+  test('tracks a live HLS stream paused by the site', () => {
+    setMediaSession('paused');
+    video({
+      paused: false,
+      currentTime: 0,
+      duration: Infinity,
+      audioBytes: 0,
+      videoWidth: 1280,
+      videoHeight: 720,
+      sources: [{ src: 'https://stream.example/live/index.m3u8', type: 'application/x-mpegURL' }]
+    });
+
+    expect(detectMediaInfo().playing).toBe(false);
+  });
+
+  test('keeps the element state when the element is the sound source', () => {
+    setMediaSession('playing');
+    video({ src: 'https://example.com/clip.mp4', muted: false, paused: true, currentTime: 40 });
+
+    const info = detectMediaInfo();
+
+    expect(info).not.toBeNull();
+    expect(info.playing).toBe(false);
+  });
+
+  test('keeps the element state when the session reports no known state', () => {
+    setMediaSession('none');
+    video({ src: STREAM, muted: false, paused: false, currentTime: 20 });
+
+    expect(detectMediaInfo().playing).toBe(true);
+  });
+
+  test('re-reads the state after a play/pause click instead of trusting the engine element', () => {
+    const handler = mainSource.slice(
+      mainSource.indexOf("if (action === 'play-pause')"),
+      mainSource.indexOf("} else if (action === 'next')")
+    );
+    expect(handler).toMatch(/setTimeout\(async \(\) => \{[\s\S]*?updateCachedMediaInfo\(wc, tabId, undefined, win\)/);
+  });
+
+  test('takes the reported state from the session for a streaming engine', () => {
+    expect(mainSource).toMatch(
+      /if \(isStreamingSource\(v\) && hasActiveMediaSession\(\)\) \{[\s\S]*?sessionState === 'playing' \|\| sessionState === 'paused'[\s\S]*?playing = \(sessionState === 'playing'\)/
+    );
+  });
+
+  test('re-reads the state when a media tab goes quiet so the icon updates', () => {
+    expect(mainSource).toMatch(
+      /if \(!event\.audible\) \{[\s\S]*?updateCachedMediaInfo\(webContents, tabId, undefined, getTargetWin\(\)\)[\s\S]*?state: cachedMediaInfo && cachedMediaInfo\.playing \? 'playing' : 'paused'/
+    );
   });
 });
