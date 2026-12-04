@@ -66,6 +66,17 @@ describe('In-app popups', () => {
       expect(mainSource).toContain('session: openerContents.session');
     });
 
+    it('leaves sign-in popups to a real window so they keep their opener', () => {
+      // Google's Sign in with Google picker (accounts.google.com/gsi/select)
+      // reads window.opener and renders an empty card when it only has the
+      // preload's stand-in, so auth popups never become in-app views.
+      const handlerStart = mainSource.indexOf("ipcMain.on('napture-popup:open'");
+      const handlerSource = mainSource.slice(handlerStart, mainSource.indexOf('});', handlerStart) + 3);
+      expect(handlerSource).toContain('isAuthOrSensitiveUrl(url)');
+      expect(handlerSource).toContain('event.returnValue = null');
+      expect(handlerSource.indexOf('isAuthOrSensitiveUrl(url)')).toBeLessThan(handlerSource.indexOf('openInAppPopup(win'));
+    });
+
     it('relays messages between the opener and the popup page', () => {
       expect(mainSource).toContain("ipcMain.on('napture-popup:post'");
       expect(mainSource).toContain("ipcMain.on('napture-popup:to-opener'");
