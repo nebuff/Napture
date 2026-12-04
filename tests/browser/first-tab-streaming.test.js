@@ -56,7 +56,7 @@ const createTabHandler = (() => {
 
 const switchTabHandler = (() => {
   const start = mainSource.indexOf("ipcMain.on('switch-tab'");
-  const end = mainSource.indexOf('// Frameless Window Control Handlers', start);
+  const end = mainSource.indexOf('// Frameless window control IPC.', start);
   if (start === -1 || end === -1) throw new Error('switch-tab handler not found');
   return mainSource.slice(start, end);
 })();

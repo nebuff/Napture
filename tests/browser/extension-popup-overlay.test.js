@@ -2,6 +2,7 @@
 // button, like the Downloads/History menus, instead of a separate OS window.
 const fs = require('fs');
 const path = require('path');
+const { readMainSource } = require('./helpers/main-source');
 
 describe('Extension popup in-window overlay', () => {
   let mainJsContent;
@@ -10,7 +11,7 @@ describe('Extension popup in-window overlay', () => {
   let rendererJsContent;
 
   beforeAll(() => {
-    mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    mainJsContent = readMainSource();
     preloadJsContent = fs.readFileSync(path.join(__dirname, '../../napture/preload.js'), 'utf8');
     popupPreloadJsContent = fs.readFileSync(path.join(__dirname, '../../napture/extension-popup-preload.js'), 'utf8');
     rendererJsContent = fs.readFileSync(path.join(__dirname, '../../napture/renderer/renderer.js'), 'utf8');

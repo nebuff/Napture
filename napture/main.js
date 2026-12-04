@@ -35,17 +35,12 @@ const faviconContrast = require('./favicon-contrast');
 const mediaDownloader = require('./media-download-options');
 const { getWidevineStatus, registerWidevineCdm, startWidevineComponents } = require('./widevine');
 // The global design system, inlined into standalone overlay documents that are
-// loaded from a data URL or a temp path where relative stylesheets cannot resolve.
-let _designSystemCss = null;
+// loaded from a data URL or a temp path where relative stylesheets cannot
+// resolve. shared-ui owns the file lookup and cache.
+const { getSharedThemeCss } = require('./src/components/shared-ui');
+
 function getDesignSystemCss() {
-  if (_designSystemCss !== null) return _designSystemCss;
-  try {
-    _designSystemCss = fs.readFileSync(path.join(__dirname, 'styles', 'design-system.css'), 'utf8');
-  } catch (e) {
-    console.error('[DesignSystem] Failed to load design-system.css:', e);
-    _designSystemCss = '';
-  }
-  return _designSystemCss;
+  return getSharedThemeCss();
 }
 const { initTelemetry } = require('./src/telemetry/telemetryClient');
 
@@ -75,7 +70,7 @@ function isWindows11() {
 }
 
 let db = null;
-const { initDB, searchHistory, addHistory, getSetting, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, clearAllSessions, optimizeDatabase, setHistoryChangeListener, getBookmarks } = require('./db/history');
+const { initDB, searchHistory, addHistory, getSetting, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, optimizeDatabase, setHistoryChangeListener, getBookmarks } = require('./db/history');
 const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const containerStore = require('./containers');
 containerStore.setSessionModule(session);
@@ -196,8 +191,15 @@ function hasEphemeralPermission(webContents, origin, names) {
 const activeMediaDownloads = new Map();
 const downloadHistoryPath = () => path.join(app.getPath('userData'), 'downloads.json');
 
-const browserWindows = new Set();
-const windowStates = new WeakMap();
+const {
+  browserWindows,
+  windowStates,
+  getMainWindow,
+  getWindowByTabId,
+  getWindowFromWebContents,
+  getWindowState,
+  getActiveView
+} = require('./main/window-registry');
 
 let contextMenuActions = new Map();
 let currentContextMenuTarget = null;
@@ -207,1404 +209,75 @@ function escapeHtml(str) {
   return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
 }
 
-function hideSuggestionsView(win) {
-  if (!win) return;
-  const state = getWindowState(win);
-  if (state && state.suggestionsView) {
-    state.suggestionsView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-    if (win.contentView && win.contentView.children.includes(state.suggestionsView)) {
-      win.contentView.removeChildView(state.suggestionsView);
-    }
-    scheduleOverlayTeardown(win, state, 'suggestions');
+// A view for one of the browser's own pages (new tab, settings, error pages)
+// stays transparent so the chrome behind it shows; a web view is white until
+// its first paint so switching tabs never flashes black.
+function isInternalBrowserUrl(url) {
+  return !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
+}
+
+function applyTabBackgroundForUrl(view, url) {
+  if (isInternalBrowserUrl(url)) {
+    view.setBackgroundColor('#00000000');
+  } else {
+    view.setBackgroundColor('#ffffff');
   }
 }
 
-function hideContextMenu(win) {
-  if (!win) win = getMainWindow();
-  if (!win) return;
-  const state = getWindowState(win);
-  if (state && state.contextMenuView) {
-    const wasVisible = !!state.isContextMenuVisible;
-    state.isContextMenuVisible = false;
-    state.pendingContextMenu = null;
-    try {
-      state.contextMenuView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-      if (typeof state.contextMenuView.setIgnoreMouseEvents === 'function') {
-        state.contextMenuView.setIgnoreMouseEvents(true, { forward: true });
-      }
-      if (wasVisible && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) {
-        state.contextMenuView.webContents.executeJavaScript("if (window.hideContent) window.hideContent();").catch(() => {});
-        try {
-          if (!win.isDestroyed && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-            win.webContents.send('context-menu-closed');
-          }
-        } catch (e) {}
-      }
-    } catch (e) {
-      console.error('[ContextMenu] hideContextMenu error:', e);
-    }
-    scheduleOverlayTeardown(win, state, 'contextMenu');
-  }
-  currentContextMenuTarget = null;
-}
-
-function hideOmnibarPopup(win) {
-  if (!win) win = getMainWindow();
-  if (!win || win.isDestroyed()) return;
-  const state = getWindowState(win);
-  if (state && state.omnibarPopupView) {
-    const wasVisible = !!state.isOmnibarPopupVisible;
-    state.isOmnibarPopupVisible = false;
-    state.activeOmnibarPopupType = null;
-    state.pendingOmnibarPopup = null;
-    try {
-      state.omnibarPopupView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-      if (typeof state.omnibarPopupView.setIgnoreMouseEvents === 'function') {
-        state.omnibarPopupView.setIgnoreMouseEvents(true, { forward: true });
-      }
-      if (wasVisible && state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) {
-        state.omnibarPopupView.webContents.executeJavaScript("if (window.hidePopup) window.hidePopup();").catch(() => {});
-      }
-    } catch (e) {
-      console.error('[OmnibarPopup] hideOmnibarPopup error:', e);
-    }
-    scheduleOverlayTeardown(win, state, 'omnibar');
-  }
-}
-
-// Popups that float above the page (context menu, omnibar popup, extension
-// popup, chrome menus) close whenever the user presses inside the page itself.
-// The page preload reports presses from the main frame, and before-mouse-event
-// reports presses from every frame, so this is the one dismissal path.
-function dismissPagePopups(win) {
-  if (!win || win.isDestroyed()) return;
-  hideContextMenu(win);
-  hideOmnibarPopup(win);
-  hideExtensionPopup(win);
-  try {
-    if (win.webContents && !win.webContents.isDestroyed()) {
-      win.webContents.send('close-all-popups');
-    }
-  } catch (e) {}
-}
-
-function clearOverlayTeardown(state, key) {
-  if (!state || !state._overlayTeardownTimers) return;
-  const timer = state._overlayTeardownTimers[key];
-  if (timer) {
-    clearTimeout(timer);
-    delete state._overlayTeardownTimers[key];
-  }
-}
-
-// Hidden overlay views keep a whole renderer process alive. Tear them down after
-// a minute of disuse; they are recreated on the next click.
-function scheduleOverlayTeardown(win, state, key, delayMs = 60000) {
-  if (!win || win.isDestroyed() || !state) return;
-  state._overlayTeardownTimers = state._overlayTeardownTimers || {};
-  clearOverlayTeardown(state, key);
-
-  const timer = setTimeout(() => {
-    if (!state._overlayTeardownTimers || state._overlayTeardownTimers[key] !== timer) return;
-    delete state._overlayTeardownTimers[key];
-    if (!win || win.isDestroyed()) return;
-
-    const view = key === 'omnibar'
-      ? state.omnibarPopupView
-      : key === 'suggestions'
-        ? state.suggestionsView
-        : key === 'pageColor'
-          ? state.pageColorPickerView
-          : state.contextMenuView;
-    if (!view) return;
-    if (key === 'omnibar' && state.isOmnibarPopupVisible) return;
-    if (key === 'pageColor' && state.isPageColorPickerVisible) return;
-
-    try {
-      if (win.contentView && win.contentView.children && win.contentView.children.includes(view)) {
-        win.contentView.removeChildView(view);
-      }
-    } catch (e) {}
-    try {
-      if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
-    } catch (e) {}
-
-    if (key === 'omnibar') {
-      state.omnibarPopupView = null;
-      state.isOmnibarPopupViewLoaded = false;
-      state.pendingOmnibarPopup = null;
-    } else if (key === 'suggestions') {
-      state.suggestionsView = null;
-      state.isSuggestionsViewLoaded = false;
-    } else if (key === 'pageColor') {
-      state.pageColorPickerView = null;
-      state.isPageColorPickerLoaded = false;
-      state.pendingPageColorPicker = null;
-    } else {
-      state.contextMenuView = null;
-      state.isContextMenuViewLoaded = false;
-      state.pendingContextMenu = null;
-    }
-  }, delayMs);
-  if (timer.unref) timer.unref();
-  state._overlayTeardownTimers[key] = timer;
-}
-
-// Overlay renderers are created lazily: every WebContentsView costs a full
-// renderer process, and most windows never open the omnibar popup.
-function initOmnibarPopupOverlay(win, state) {
-  if (state.omnibarPopupView && state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) return;
-  state.omnibarPopupView = null;
-  state.isOmnibarPopupVisible = false;
-  state.activeOmnibarPopupType = null;
-  state.isOmnibarPopupViewLoaded = false;
-  state.pendingOmnibarPopup = null;
-  state.lastOmnibarPopupRect = null;
-}
-
-function ensureOmnibarPopupOverlay(win, state) {
-  if (state.omnibarPopupView && state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) return state.omnibarPopupView;
-  clearOverlayTeardown(state, 'omnibar');
-  state.isOmnibarPopupViewLoaded = false;
-
-  state.omnibarPopupView = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  });
-  state.omnibarPopupView.setBackgroundColor('#00000000');
-  if (typeof state.omnibarPopupView.setIgnoreMouseEvents === 'function') {
-    state.omnibarPopupView.setIgnoreMouseEvents(true, { forward: true });
-  }
-  state.isOmnibarPopupVisible = false;
-  state.activeOmnibarPopupType = null;
-  state.isOmnibarPopupViewLoaded = false;
-  state.pendingOmnibarPopup = null;
-  state.lastOmnibarPopupRect = null;
-
-  state.omnibarPopupView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-  if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.omnibarPopupView)) {
-    win.contentView.addChildView(state.omnibarPopupView);
-  }
-  state.omnibarPopupView.webContents.loadFile(path.join(__dirname, 'renderer', 'omnibar-popup.html'), { query: { lang: appLang } })
-    .then(() => {
-      state.isOmnibarPopupViewLoaded = true;
-      if (state.pendingOmnibarPopup) {
-        const { type, rect, isLight, paletteTokens, popupData } = state.pendingOmnibarPopup;
-        state.pendingOmnibarPopup = null;
-        showOmnibarPopup(win, type, rect, isLight, paletteTokens, popupData);
-      }
-    })
-    .catch((err) => {
-      console.error('[OmnibarPopup] Failed to load omnibar popup:', err);
-    });
-
-  return state.omnibarPopupView;
-}
-
-function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupData = null) {
-  if (!win || win.isDestroyed()) return;
-  const state = getWindowState(win);
-  if (!state) return;
-
-  clearOverlayTeardown(state, 'omnibar');
-  if (!state.omnibarPopupView || !state.omnibarPopupView.webContents || state.omnibarPopupView.webContents.isDestroyed()) {
-    state.omnibarPopupView = null;
-    ensureOmnibarPopupOverlay(win, state);
-  }
-
-  state.lastOmnibarPopupRect = rect;
-  const omnibarPopupView = state.omnibarPopupView;
-  if (!omnibarPopupView || !omnibarPopupView.webContents || omnibarPopupView.webContents.isDestroyed()) return;
-
-  if (!state.isOmnibarPopupViewLoaded) {
-    state.pendingOmnibarPopup = { type, rect, isLight, paletteTokens, popupData };
-    return;
-  }
-
-  const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
-
-  let htmlItems = '';
-  let menuItemCount = 0;
-  let menuDividerCount = 0;
-
-  if (type === 'downloads') {
-    const recent = (downloadHistory || []).slice(0, 5);
-    if (recent.length === 0) {
-      htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_downloads'))}</span></button>`;
-      menuItemCount++;
-    } else {
-      recent.forEach((item) => {
-        const safeName = escapeHtml(item.name || t('download'));
-        let metaText = t('status_done');
-        if (item.failed) {
-          metaText = t('status_failed');
-        } else if (!item.completed && !item.cancelled) {
-          metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : t('status_downloading'));
-        } else if (item.cancelled) {
-          metaText = t('status_cancelled');
-        } else if (item.sizeStr) {
-          metaText = item.sizeStr;
-        }
-        const payloadStr = encodeURIComponent(JSON.stringify({ id: item.id || '', path: item.path || '', name: item.name || '' }));
-        const iconMarkup = item.iconUrl
-          ? `<img src="${item.iconUrl}" width="16" height="16" alt="" />`
-          : `<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
-            </svg>`;
-        htmlItems += `
-          <button class="nb-menu__item" role="menuitem" data-action="open-download" data-payload="${payloadStr}">
-            <span class="nb-menu__icon">${iconMarkup}</span>
-            <span class="nb-menu__label">${safeName}</span>
-            <span class="nb-menu__meta">${escapeHtml(metaText)}</span>
-          </button>
-        `;
-        menuItemCount++;
-      });
-    }
-
-    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
-    menuDividerCount++;
-
-    const showAllDownloadsPayload = encodeURIComponent(JSON.stringify({ url: 'napture://downloads', newTab: true }));
-    htmlItems += `
-      <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${showAllDownloadsPayload}">
-        <span class="nb-menu__icon">
-          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
-          </svg>
-        </span>
-        <span class="nb-menu__label">${escapeHtml(t('show_all_downloads'))}</span>
-        <span class="nb-menu__meta">Ctrl+J</span>
-      </button>
-    `;
-    menuItemCount++;
-  } else if (type === 'history') {
-    const historyList = (typeof searchHistory === 'function' ? searchHistory('') : []) || [];
-    const recent = historyList.slice(0, 5);
-    if (recent.length === 0) {
-      htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_history'))}</span></button>`;
-      menuItemCount++;
-    } else {
-      recent.forEach((item) => {
-        const safeTitle = escapeHtml(item.title || item.url || t('history_item'));
-        let domain = '';
-        try {
-          if (item.url) domain = new URL(item.url).hostname;
-        } catch(e) {}
-        const faviconUrl = item.favicon_url || (domain ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32` : '');
-        const iconMarkup = faviconUrl
-          ? `<img src="${faviconUrl}" width="15" height="15" alt="" onerror="this.style.display='none'" />`
-          : `<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10"></circle>
-              <polyline points="12 6 12 12 16 14"></polyline>
-            </svg>`;
-        let timeStr = '';
-        const timestamp = item.last_visited_timestamp || item.timestamp;
-        if (timestamp) {
-          try {
-            timeStr = new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-          } catch(e) {}
-        }
-        const itemPayloadStr = encodeURIComponent(JSON.stringify({ url: item.url, newTab: false }));
-        htmlItems += `
-          <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${itemPayloadStr}">
-            <span class="nb-menu__icon">${iconMarkup}</span>
-            <span class="nb-menu__label">${safeTitle}</span>
-            ${timeStr ? `<span class="nb-menu__meta">${escapeHtml(timeStr)}</span>` : ''}
-          </button>
-        `;
-        menuItemCount++;
-      });
-    }
-
-    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
-    menuDividerCount++;
-
-    const showAllHistoryPayload = encodeURIComponent(JSON.stringify({ url: 'napture://history', newTab: true }));
-    htmlItems += `
-      <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${showAllHistoryPayload}">
-        <span class="nb-menu__icon">
-          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
-            <circle cx="12" cy="12" r="10"></circle>
-            <polyline points="12 6 12 12 16 14"></polyline>
-          </svg>
-        </span>
-        <span class="nb-menu__label">${escapeHtml(t('show_all_history'))}</span>
-        <span class="nb-menu__meta">Ctrl+H</span>
-      </button>
-      <button class="nb-menu__item" role="menuitem" data-action="clear-history">
-        <span class="nb-menu__icon">
-          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-          </svg>
-        </span>
-        <span class="nb-menu__label">${escapeHtml(t('clear_recent_history'))}</span>
-      </button>
-    `;
-    menuItemCount += 2;
-  } else if (type === 'containers') {
-    const containers = popupData && Array.isArray(popupData.containers) ? popupData.containers : [];
-    const currentId = popupData && popupData.currentId ? String(popupData.currentId) : 'none';
-    const assignedId = popupData && popupData.assignedId ? String(popupData.assignedId) : null;
-    const isAssign = !!(popupData && popupData.mode === 'assign');
-
-    const containerChoice = (id, name, color) => {
-      const payload = encodeURIComponent(JSON.stringify({ containerId: id }));
-      const hint = isAssign
-        ? (assignedId === id ? t('assigned') : '')
-        : (currentId === id ? t('current') : '');
-      const swatch = id === 'none'
-        ? '<span class="container-swatch is-none"></span>'
-        : `<span class="container-swatch" style="background:${escapeHtml(color || 'transparent')}"></span>`;
-      htmlItems += `
-        <button class="nb-menu__item" role="menuitem" data-action="container-pick" data-payload="${payload}">
-          <span class="nb-menu__icon">${swatch}</span>
-          <span class="nb-menu__label">${escapeHtml(name)}</span>
-          ${hint ? `<span class="nb-menu__meta">${hint}</span>` : ''}
-        </button>
-      `;
-      menuItemCount++;
-    };
-
-    containerChoice('none', t('no_container'), null);
-    containers.forEach((container) => {
-      containerChoice(String(container.id), container.name || container.id, container.color);
-    });
-
-    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
-    menuDividerCount++;
-    htmlItems += `
-      <button class="nb-menu__item" role="menuitem" data-action="container-manage">
-        <span class="nb-menu__label">${escapeHtml(t('manage_containers'))}</span>
-      </button>
-    `;
-    menuItemCount++;
-  }
-
-  const menuWidth = type === 'containers' ? 260 : 300;
-  const menuHeight = menuOuterHeight(menuItemCount, menuDividerCount);
-
-  let x = winContentBounds.width - menuWidth - 10;
-  let y = 54;
-
-  if (rect) {
-    if (typeof rect.left === 'number' && rect.left < 150) {
-      // Sidebar button: position popup as a flyout to the right of the sidebar button
-      x = Math.round(rect.right + 6);
-      y = Math.round(rect.top);
-    } else if (typeof rect.right === 'number') {
-      // Toolbar button. The container chooser opens from the badge toward the
-      // right so it reads as attached to the badge; other toolbar popups keep
-      // their right-aligned placement.
-      x = type === 'containers' ? Math.round(rect.left) : Math.round(rect.right - menuWidth);
-      y = Math.round(rect.bottom + 4);
-    }
-  }
-
-  if (y + menuHeight > winContentBounds.height - 8) {
-    if (rect && typeof rect.top === 'number' && rect.left >= 150) {
-      y = Math.max(8, Math.round(rect.top - menuHeight - 4));
-    } else {
-      y = Math.max(8, winContentBounds.height - menuHeight - 8);
-    }
-  }
-  if (x + menuWidth > winContentBounds.width - 8) {
-    x = Math.max(8, winContentBounds.width - menuWidth - 8);
-  }
-  if (x < 8) x = 8;
-
-  if (win.contentView && win.contentView.children) {
-    if (!win.contentView.children.includes(omnibarPopupView)) {
-      win.contentView.addChildView(omnibarPopupView);
-    } else {
-      const idx = win.contentView.children.indexOf(omnibarPopupView);
-      if (idx !== win.contentView.children.length - 1) {
-        win.contentView.addChildView(omnibarPopupView);
-      }
-    }
-  }
-
-  if (typeof omnibarPopupView.setIgnoreMouseEvents === 'function') {
-    omnibarPopupView.setIgnoreMouseEvents(false);
-  }
-
-  omnibarPopupView.setBounds({ x, y, width: menuWidth, height: menuHeight });
-  state.isOmnibarPopupVisible = true;
-  state.activeOmnibarPopupType = type;
-
-  const argsArray = [htmlItems, isLight, paletteTokens];
-
-  const updateScript = `(function() {
-    const args = ${JSON.stringify(argsArray)};
-    if (window.updateContent) {
-      window.updateContent.apply(null, args);
-    } else {
-      window.pendingUpdate = args;
-      let attempts = 0;
-      const interval = setInterval(function() {
-        attempts++;
-        if (window.updateContent) {
-          clearInterval(interval);
-          window.updateContent.apply(null, window.pendingUpdate || args);
-        } else if (attempts >= 20) {
-          clearInterval(interval);
-        }
-      }, 10);
-    }
-  })();`;
-
-  omnibarPopupView.webContents.executeJavaScript(updateScript).catch((err) => {
-    console.error('[OmnibarPopup] executeJavaScript failed:', err);
-    state.omnibarPopupView = null;
-    hideOmnibarPopup(win);
-  });
-}
-
-function initContextMenuOverlay(win, state) {
-  if (state.contextMenuView && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) return;
-  state.contextMenuView = null;
-  state.isContextMenuViewLoaded = false;
-  state.isContextMenuVisible = false;
-  state.pendingContextMenu = null;
-}
-
-function ensureContextMenuOverlay(win, state) {
-  if (state.contextMenuView && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) return state.contextMenuView;
-  clearOverlayTeardown(state, 'contextMenu');
-  state.isContextMenuViewLoaded = false;
-  state.contextMenuView = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  });
-  state.contextMenuView.setBackgroundColor('#00000000');
-  if (typeof state.contextMenuView.setIgnoreMouseEvents === 'function') {
-    state.contextMenuView.setIgnoreMouseEvents(true, { forward: true });
-  }
-  state.isContextMenuViewLoaded = false;
-
-  const popupHtml = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:;">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
-    /* Tokens and components: napture/styles/design-system.css */
-    ${getDesignSystemCss()}
-    html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: transparent !important;
-      margin: 0;
-      padding: 0;
-    }
-    #menuRoot {
-      position: absolute;
-      inset: 0;
-    }
-    /* The overlay is sized to the parent menu plus its nested panel. */
-    .nb-menu {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: ${MENU_GEOMETRY.width}px;
-      height: auto;
-      transform-origin: top left;
-      animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
-    }
-    .nb-menu--submenu {
-      left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
-      z-index: 1;
-    }
-    .nb-menu__icon .container-swatch {
-      display: inline-block;
-      width: 10px;
-      height: 10px;
-      border-radius: var(--nb-radius-full);
-    }
-    .nb-menu__icon .container-swatch.is-none {
-      background: transparent;
-      border: 1px dashed var(--nb-border-strong);
-    }
-    /* Near the right edge the parent stays under the pointer and the nested
-       panel opens to its left. */
-    body[data-submenu-side="left"] .nb-menu {
-      left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
-    }
-    body[data-submenu-side="left"] .nb-menu--submenu {
-      left: 0;
-    }
-    .nb-menu.is-hidden {
-      display: none !important;
-    }
-  </style>
-</head>
-<body>
-  <div id="menuRoot">
-    <div class="nb-menu" id="menuContainer" role="menu"></div>
-    <div class="nb-menu nb-menu--submenu is-hidden" id="submenuContainer" role="menu"></div>
-  </div>
-  <script>
-    const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
-    const MENU_STEP = ${MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width};
-    let menuDepthLevels = 0;
-
-    function triggerAction(index) {
-      if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
-        window.naptureAPI.contextMenuAction(index);
-      }
-    }
-    // Every nesting level gets its own panel, so Download Media › Audio › MP3 ›
-    // 192 kbps works. Panels are created on demand and positioned from the
-    // depth the main process reserved room for.
-    function rootMenu() {
-      return document.getElementById('menuContainer');
-    }
-    function panelForLevel(level) {
-      if (level <= 0) return rootMenu();
-      return document.getElementById(level === 1 ? 'submenuContainer' : 'submenuContainer' + level);
-    }
-    function panelFor(level) {
-      const existing = panelForLevel(level);
-      if (existing) return existing;
-      const host = document.getElementById('menuRoot');
-      if (!host) return null;
-      const panel = document.createElement('div');
-      panel.className = 'nb-menu nb-menu--submenu is-hidden';
-      panel.id = 'submenuContainer' + level;
-      panel.setAttribute('role', 'menu');
-      host.appendChild(panel);
-      return panel;
-    }
-    function placePanel(panel, level) {
-      if (!panel) return;
-      panel.dataset.level = String(level);
-      const side = document.body.getAttribute('data-submenu-side') === 'left' ? 'left' : 'right';
-      const left = side === 'left' ? (menuDepthLevels - level) * MENU_STEP : level * MENU_STEP;
-      panel.style.left = left + 'px';
-    }
-    function levelOf(item) {
-      const panel = item ? item.closest('.nb-menu') : null;
-      return panel && panel.dataset.level ? Number(panel.dataset.level) : 0;
-    }
-    function clearExpanded() {
-      document.querySelectorAll('.nb-menu__item[aria-expanded="true"]').forEach(function(el) {
-        el.setAttribute('aria-expanded', 'false');
-      });
-    }
-    function closeFrom(level) {
-      for (let l = Math.max(1, level); l <= menuDepthLevels; l++) {
-        const panel = panelForLevel(l);
-        if (!panel) continue;
-        panel.classList.add('is-hidden');
-        panel.innerHTML = '';
-      }
-      clearExpanded();
-    }
-    function closeSubmenu() {
-      closeFrom(1);
-    }
-    function openSubmenu(index, item) {
-      const data = (window.__submenus || [])[index];
-      const level = levelOf(item);
-      const panel = panelFor(level + 1);
-      if (!data || !panel) return;
-      if (item.getAttribute('aria-expanded') === 'true') return;
-      closeFrom(level + 2);
-      panel.innerHTML = data.html;
-      placePanel(panel, level + 1);
-      panel.classList.remove('is-hidden');
-      // Line the panel up with the row that opened it, inside this overlay.
-      const parentTop = level > 0 ? panelForLevel(level).offsetTop : 0;
-      const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight);
-      panel.style.top = Math.max(0, Math.min(parentTop + item.offsetTop, maxTop)) + 'px';
-      clearExpanded();
-      item.setAttribute('aria-expanded', 'true');
-    }
-    window.hideContent = function() {
-      const container = document.getElementById('menuContainer');
-      closeSubmenu();
-      if (container) container.classList.add('is-hidden');
-    };
-    window.__submenus = [];
-    window.pendingUpdate = null;
-    // The design system owns the skin; the palette carries the page tone.
-    window.updateContent = function(html, isLight, palette, submenus, submenuSide, depth) {
-      window.pendingUpdate = null;
-      const container = document.getElementById('menuContainer');
-      if (!container) return;
-
-      document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
-      document.body.setAttribute('data-submenu-side', submenuSide === 'left' ? 'left' : 'right');
-      POPUP_TOKENS.forEach(function(name) {
-        document.documentElement.style.removeProperty(name);
-      });
-      if (palette) {
-        Object.keys(palette).forEach(function(name) {
-          document.documentElement.style.setProperty(name, palette[name]);
-        });
-      }
-
-      window.__submenus = Array.isArray(submenus) ? submenus : [];
-      menuDepthLevels = Number(depth) > 0 ? Number(depth) : (window.__submenus.length ? 1 : 0);
-      // Panels left over from a deeper previous menu must not resurface.
-      for (let l = menuDepthLevels + 1; l <= 8; l++) {
-        const stale = panelForLevel(l);
-        if (!stale) continue;
-        stale.classList.add('is-hidden');
-        stale.innerHTML = '';
-      }
-      closeSubmenu();
-      container.innerHTML = html;
-      container.classList.remove('is-hidden');
-      placePanel(container, 0);
-    };
-    if (window.pendingUpdate) {
-      window.updateContent.apply(null, window.pendingUpdate);
-    }
-
-    // One listener covers the parent menu and every nested panel.
-    const menuRoot = document.getElementById('menuRoot');
-    if (menuRoot) {
-      menuRoot.addEventListener('pointerover', function(event) {
-        const item = event.target.closest('.nb-menu__item');
-        if (!item) return;
-        if (item.classList.contains('is-disabled')) {
-          closeFrom(levelOf(item) + 1);
-          return;
-        }
-        if (item.dataset.submenu !== undefined) {
-          openSubmenu(Number(item.dataset.submenu), item);
-        } else {
-          closeFrom(levelOf(item) + 1);
-        }
-      });
-      menuRoot.addEventListener('click', function(event) {
-        const item = event.target.closest('.nb-menu__item.has-submenu');
-        if (!item) return;
-        event.preventDefault();
-        if (item.getAttribute('aria-expanded') === 'true') {
-          closeFrom(levelOf(item) + 1);
-        } else {
-          openSubmenu(Number(item.dataset.submenu), item);
-        }
-      });
-    }
-
-    document.addEventListener('keydown', function(e) {
-      if (e.key !== 'Escape') return;
-      let deepest = 0;
-      for (let l = menuDepthLevels; l >= 1; l--) {
-        const panel = panelForLevel(l);
-        if (panel && !panel.classList.contains('is-hidden')) {
-          deepest = l;
-          break;
-        }
-      }
-      if (deepest > 0) closeFrom(deepest);
-      else triggerAction(-1);
-    });
-    document.addEventListener('pointerdown', function(e) {
-      if (!e.target.closest('.nb-menu__item')) {
-        triggerAction(-1);
-      }
-    });
-    document.addEventListener('contextmenu', function(e) {
-      e.preventDefault();
-      if (!e.target.closest('.nb-menu__item')) {
-        triggerAction(-1);
-      }
-    });
-  </script>
-</body>
-</html>`;
-
-  state.contextMenuView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-  if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.contextMenuView)) {
-    win.contentView.addChildView(state.contextMenuView);
-  }
-  state.contextMenuView.webContents.once('did-finish-load', () => {
-    state.isContextMenuViewLoaded = true;
-    const pending = state.pendingContextMenu;
-    state.pendingContextMenu = null;
-    if (pending) {
-      showCustomContextMenu(pending.template, pending.x, pending.y, pending.target);
-    }
-  });
-  state.contextMenuView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(popupHtml));
-}
-
-function showCustomContextMenu(template, x, y, webContentsTarget) {
-  try {
-    const win = getWindowFromWebContents(webContentsTarget) || getMainWindow();
-    if (!win || win.isDestroyed() || !Array.isArray(template) || template.length === 0) return;
-    const state = getWindowState(win);
-    if (!state) return;
-
-    hideExtensionPopup(win);
-    clearOverlayTeardown(state, 'contextMenu');
-    if (!state.contextMenuView || !state.contextMenuView.webContents || state.contextMenuView.webContents.isDestroyed()) {
-      state.contextMenuView = null;
-      ensureContextMenuOverlay(win, state);
-    }
-    if (!state.isContextMenuViewLoaded) {
-      state.pendingContextMenu = { template, x, y, target: webContentsTarget };
-      return;
-    }
-    const contextMenuView = state.contextMenuView;
-    if (!contextMenuView || !contextMenuView.webContents || contextMenuView.webContents.isDestroyed()) return;
-
-    currentContextMenuTarget = webContentsTarget;
-    contextMenuActions.clear();
-
-    const submenus = [];
-    let nextActionIndex = 0;
-
-    const renderItems = (items) => {
-      let html = '';
-      let itemCount = 0;
-      let dividerCount = 0;
-
-      items.forEach((item) => {
-        if (!item) return;
-        if (item.type === 'separator') {
-          dividerCount++;
-          html += '<div class="nb-menu__divider" role="separator"></div>';
-          return;
-        }
-
-        itemCount++;
-        let label = item.label;
-        if (!label && item.role) {
-          if (item.role === 'selectAll') label = 'Select All';
-          else label = item.role.charAt(0).toUpperCase() + item.role.slice(1);
-        }
-        if (!label) label = 'Item';
-        const isDisabled = item.enabled === false;
-        const children = Array.isArray(item.submenu) ? item.submenu.filter(Boolean) : [];
-        const iconHtml = typeof item.icon === 'string' && item.icon
-          ? `<span class="nb-menu__icon" aria-hidden="true">${item.icon}</span>`
-          : '';
-
-        if (children.length > 0) {
-          // Reserve this panel's slot before rendering its rows: deeper panels
-          // claim their own slots first, so capturing the index afterwards would
-          // point every level at the same (deepest) panel.
-          const submenuIndex = submenus.length;
-          submenus.push({ html: '', height: 0 });
-          const submenu = renderItems(children);
-          submenus[submenuIndex] = { html: submenu.html, height: submenu.height };
-          html += `
-            <button type="button" class="nb-menu__item has-submenu${isDisabled ? ' is-disabled' : ''}" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-submenu="${submenuIndex}"${isDisabled ? ' aria-disabled="true"' : ''}>
-              ${iconHtml}
-              <span class="nb-menu__label">${escapeHtml(label)}</span>
-              <span class="nb-menu__chevron" aria-hidden="true"></span>
-            </button>
-          `;
-          return;
-        }
-
-        const actionIndex = nextActionIndex++;
-        contextMenuActions.set(actionIndex, item);
-        const accelHtml = item.accelerator
-          ? `<span class="nb-menu__meta">${escapeHtml(item.accelerator)}</span>`
-          : '';
-
-        html += `
-          <button type="button" class="nb-menu__item${isDisabled ? ' is-disabled' : ''}" role="menuitem"${isDisabled ? ' aria-disabled="true"' : ''} onclick="if(!this.classList.contains('is-disabled')) { triggerAction(${actionIndex}); }">
-            ${iconHtml}
-            <span class="nb-menu__label">${escapeHtml(label)}</span>
-            ${accelHtml}
-          </button>
-        `;
-      });
-
-      return {
-        html,
-        itemCount,
-        dividerCount,
-        height: menuOuterHeight(itemCount, dividerCount)
-      };
-    };
-
-    const parentMenu = renderItems(template);
-    const menuDepthCount = menuDepth(template);
-    const hasSubmenus = menuDepthCount > 0;
-    const menuStep = MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width;
-    const menuWidth = menuDepthCount > 1 ? menuChainWidth(menuDepthCount) : menuOuterWidth(hasSubmenus);
-    const menuHeight = Math.max(
-      parentMenu.height,
-      ...submenus.map((submenu) => submenu.height)
-    );
-
-    const themeColor = resolveStoredThemeColor(state.activeTabId);
-    const pagePalette = sitePalette.buildSitePalette(themeColor);
-    const isLight = pagePalette ? pagePalette.isLight : !nativeTheme.shouldUseDarkColors;
-    const paletteTokens = pagePalette ? pagePalette.tokens : null;
-
-    const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
-    const parentWidth = MENU_GEOMETRY.width;
-    let finalX = typeof x === 'number' ? Math.round(x) : 100;
-    let finalY = typeof y === 'number' ? Math.round(y) : 100;
-    let submenuSide = 'right';
-
-    // Keep the parent menu under the pointer. If a nested panel would run off
-    // the right edge, reserve its width on the left instead.
-    finalX = Math.max(8, Math.min(finalX, winContentBounds.width - parentWidth - 8));
-    if (hasSubmenus && finalX + menuWidth > winContentBounds.width - 8) {
-      const leftViewX = finalX - menuDepthCount * menuStep;
-      if (leftViewX >= 8) {
-        submenuSide = 'left';
-        finalX = leftViewX;
-      } else {
-        finalX = Math.max(8, winContentBounds.width - menuWidth - 8);
-      }
-    }
-    if (finalY + menuHeight > winContentBounds.height) {
-      finalY = Math.max(8, winContentBounds.height - menuHeight - 8);
-    }
-
-    if (win.contentView && win.contentView.children) {
-      if (!win.contentView.children.includes(contextMenuView)) {
-        win.contentView.addChildView(contextMenuView);
-      } else {
-        const idx = win.contentView.children.indexOf(contextMenuView);
-        if (idx !== win.contentView.children.length - 1) {
-          win.contentView.addChildView(contextMenuView);
-        }
-      }
-    }
-    if (typeof contextMenuView.setIgnoreMouseEvents === 'function') {
-      contextMenuView.setIgnoreMouseEvents(false);
-    }
-    contextMenuView.setBounds({ x: finalX, y: finalY, width: menuWidth, height: menuHeight });
-    state.isContextMenuVisible = true;
-    if (typeof contextMenuView.webContents.invalidate === 'function') {
-      try { contextMenuView.webContents.invalidate(); } catch(e) {}
-    }
-
-    const argsArray = [
-      parentMenu.html,
-      isLight,
-      paletteTokens,
-      submenus.map((submenu) => ({ html: submenu.html })),
-      submenuSide,
-      menuDepthCount
-    ];
-
-    const updateScript = `(function() {
-      const args = ${JSON.stringify(argsArray)};
-      if (window.updateContent) {
-        window.updateContent.apply(null, args);
-      } else {
-        window.pendingUpdate = args;
-        let attempts = 0;
-        const interval = setInterval(function() {
-          attempts++;
-          if (window.updateContent) {
-            clearInterval(interval);
-            window.updateContent.apply(null, window.pendingUpdate || args);
-          } else if (attempts >= 20) {
-            clearInterval(interval);
-            if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
-              window.naptureAPI.contextMenuAction(-1);
-            }
-          }
-        }, 10);
-      }
-    })();`;
-
-    contextMenuView.webContents.executeJavaScript(updateScript).catch((err) => {
-      console.error('[ContextMenu] executeJavaScript failed:', err);
-      state.contextMenuView = null;
-      hideContextMenu(win);
-    });
-  } catch (err) {
-    console.error('[ContextMenu] showCustomContextMenu error:', err);
-    hideContextMenu(win);
-  }
-}
-
-// ---- Link-bar page actions: screenshot eyedropper overlay ----
-// Settings has its own eyedropper, but the Page Actions menu lives in the chrome
-// above the native page view. This overlay is a WebContentsView that sits in the
-// tab's exact bounds, shows a frozen screenshot of the page, and reports the
-// clicked pixel. That keeps sampling working regardless of page CSP, canvas
-// tainting or cross-origin restrictions.
-function initPageColorPickerOverlay(win, state) {
-  if (state.pageColorPickerView && state.pageColorPickerView.webContents && !state.pageColorPickerView.webContents.isDestroyed()) return;
-  state.pageColorPickerView = null;
-  state.isPageColorPickerVisible = false;
-  state.isPageColorPickerLoaded = false;
-  state.pendingPageColorPicker = null;
-  state.pageColorPickerUrl = '';
-}
-
-function ensurePageColorPickerOverlay(win, state) {
-  if (state.pageColorPickerView && state.pageColorPickerView.webContents && !state.pageColorPickerView.webContents.isDestroyed()) {
-    return state.pageColorPickerView;
-  }
-  clearOverlayTeardown(state, 'pageColor');
-  state.isPageColorPickerLoaded = false;
-
-  state.pageColorPickerView = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  });
-  state.pageColorPickerView.setBackgroundColor('#00000000');
-  if (typeof state.pageColorPickerView.setIgnoreMouseEvents === 'function') {
-    state.pageColorPickerView.setIgnoreMouseEvents(true, { forward: true });
-  }
-  state.pageColorPickerView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-  if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.pageColorPickerView)) {
-    win.contentView.addChildView(state.pageColorPickerView);
-  }
-
-  state.pageColorPickerView.webContents.loadFile(path.join(__dirname, 'renderer', 'page-color-picker.html'), { query: { lang: appLang } })
-    .then(() => {
-      state.isPageColorPickerLoaded = true;
-      if (state.pendingPageColorPicker) {
-        const pending = state.pendingPageColorPicker;
-        state.pendingPageColorPicker = null;
-        showPageColorPicker(win, state, pending.view, pending.shot);
-      }
-    })
-    .catch((err) => {
-      console.error('[PageColorPicker] Failed to load overlay:', err);
-      state.pageColorPickerView = null;
-      state.isPageColorPickerVisible = false;
-    });
-
-  return state.pageColorPickerView;
-}
-
-function showPageColorPicker(win, state, view, shot) {
-  if (!win || win.isDestroyed() || !state || !view) return;
-  clearOverlayTeardown(state, 'pageColor');
-  const overlay = ensurePageColorPickerOverlay(win, state);
-  if (!overlay) return;
-  if (!state.isPageColorPickerLoaded) {
-    state.pendingPageColorPicker = { view, shot };
-    return;
-  }
-
-  let bounds;
-  try { bounds = view.getBounds(); } catch (e) { bounds = null; }
-  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
-    try { bounds = state.lastViewportBounds; } catch (e) { bounds = null; }
-  }
-  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
-
-  if (win.contentView && win.contentView.children) {
-    if (!win.contentView.children.includes(overlay)) {
-      win.contentView.addChildView(overlay);
-    } else {
-      const idx = win.contentView.children.indexOf(overlay);
-      if (idx !== win.contentView.children.length - 1) {
-        win.contentView.addChildView(overlay);
-      }
-    }
-  }
-  if (typeof overlay.setIgnoreMouseEvents === 'function') {
-    overlay.setIgnoreMouseEvents(false);
-  }
-  overlay.setBounds(bounds);
-  state.isPageColorPickerVisible = true;
-  state.pageColorPickerUrl = shot && shot.url ? shot.url : '';
-
-  const payload = JSON.stringify(shot || {});
-  // Build the call without a template literal: a URL containing a backtick must
-  // not be able to terminate the injected script.
-  overlay.webContents.executeJavaScript('window.showShot && window.showShot(' + payload + ');').catch((err) => {
-    console.error('[PageColorPicker] Failed to show screenshot:', err);
-  });
-}
-
-function hidePageColorPicker(win, state) {
-  if (!win || win.isDestroyed() || !state || !state.pageColorPickerView) return;
-  const wasVisible = !!state.isPageColorPickerVisible;
-  state.isPageColorPickerVisible = false;
-  state.pageColorPickerUrl = '';
-  state.pendingPageColorPicker = null;
-  try {
-    state.pageColorPickerView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-    if (typeof state.pageColorPickerView.setIgnoreMouseEvents === 'function') {
-      state.pageColorPickerView.setIgnoreMouseEvents(true, { forward: true });
-    }
-  } catch (e) {}
-  if (wasVisible) {
-    const activeView = getActiveView(win);
-    if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
-      try { activeView.webContents.focus(); } catch (e) {}
-    }
-  }
-  scheduleOverlayTeardown(win, state, 'pageColor');
-}
-
-// ---- Site permission prompts (camera, microphone, notifications, location) ----
-// The card is a WebContentsView floating above the page, like the eyedropper
-// overlay, so it is never covered by the native page view and never affects
-// page layout. Requests are queued per window: one prompt is visible at a time.
-let permissionPromptSequence = 0;
-
-function initPermissionPromptOverlay(win, state) {
-  if (state.permissionPromptView && state.permissionPromptView.webContents && !state.permissionPromptView.webContents.isDestroyed()) return;
-  state.permissionPromptView = null;
-  state.isPermissionPromptLoaded = false;
-  state.permissionPromptHeight = 0;
-  state.permissionPromptQueue = [];
-  state.activePermissionPrompt = null;
-}
-
-function ensurePermissionPromptOverlay(win, state) {
-  if (state.permissionPromptView && state.permissionPromptView.webContents && !state.permissionPromptView.webContents.isDestroyed()) {
-    return state.permissionPromptView;
-  }
-  if (!win || win.isDestroyed() || !win.contentView) return null;
-
-  const view = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  });
-  state.permissionPromptView = view;
-  state.isPermissionPromptLoaded = false;
-  view.setBackgroundColor('#00000000');
-  try { view.setBorderRadius(16); } catch (e) {}
-  view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-  win.contentView.addChildView(view);
-
-  view.webContents.loadFile(path.join(__dirname, 'renderer', 'permission-prompt.html'), { query: { lang: appLang } })
-    .then(() => {
-      if (state.permissionPromptView !== view) return;
-      state.isPermissionPromptLoaded = true;
-      sendActivePermissionPrompt(win, state);
-    })
-    .catch((err) => {
-      console.error('[PermissionPrompt] Failed to load overlay:', err);
-      if (state.permissionPromptView === view) {
-        state.permissionPromptView = null;
-        state.isPermissionPromptLoaded = false;
-      }
-      cancelActivePermissionPrompt(win, state);
-    });
-
-  return view;
-}
-
-function isPermissionPromptWebContents(target) {
-  if (!target) return false;
-  for (const win of browserWindows) {
-    if (win.isDestroyed()) continue;
-    const state = getWindowState(win);
-    if (state && state.permissionPromptView && !state.permissionPromptView.webContents.isDestroyed()
-      && state.permissionPromptView.webContents === target) return true;
-  }
-  return false;
-}
-
-function permissionPromptLabel(kind, names) {
-  if (kind === 'camera') {
-    return names.includes('microphone')
-      ? { label: t('permission_use_camera_and_microphone'), template: '' }
-      : { label: t('permission_use_cameras', { count: 1 }), template: t('permission_use_cameras', { count: '{count}' }) };
-  }
-  if (kind === 'microphone') {
-    return { label: t('permission_use_microphones', { count: 1 }), template: t('permission_use_microphones', { count: '{count}' }) };
-  }
-  if (kind === 'notifications') return { label: t('permission_show_notifications'), template: '' };
-  if (kind === 'geolocation') return { label: t('permission_know_location'), template: '' };
-  if (kind === 'clipboard') return { label: t('permission_read_clipboard'), template: '' };
-  return { label: '', template: '' };
-}
-
-function buildPermissionPromptPayload(request) {
-  const config = permissionPrompts.PERMISSION_KINDS[request.prompt.kind] || {};
-  const text = permissionPromptLabel(request.prompt.kind, request.prompt.names);
-  return {
-    requestId: request.id,
-    host: request.host,
-    kind: request.prompt.kind,
-    deviceKind: config.deviceKind || '',
-    choices: request.prompt.choices || config.choices || ['block', 'allow'],
-    label: text.label,
-    labelTemplate: text.template,
-    labels: {
-      wantsTo: t('permission_wants_to'),
-      allow: t('permission_allow'),
-      block: t('permission_block'),
-      allowWhileVisiting: t('permission_allow_while_visiting'),
-      allowOnce: t('permission_allow_once'),
-      neverAllow: t('permission_never_allow'),
-      preview: t('permission_preview'),
-      stopPreview: t('permission_stop_preview'),
-      systemDefault: t('permission_system_default'),
-      camera: t('permission_camera'),
-      microphone: t('permission_microphone'),
-      device: t('permission_device'),
-      close: t('permission_prompt_close')
-    }
-  };
-}
-
-function sendActivePermissionPrompt(win, state) {
-  const view = state.permissionPromptView;
-  const request = state.activePermissionPrompt;
-  if (!win || win.isDestroyed() || !view || !request) return;
-  if (!state.isPermissionPromptLoaded || view.webContents.isDestroyed()) return;
-  try {
-    view.webContents.send('permission-prompt:show', buildPermissionPromptPayload(request));
-  } catch (e) {
-    return;
-  }
-  layoutPermissionPrompt(win, state);
-  try { view.webContents.focus(); } catch (e) {}
-}
-
-function layoutPermissionPrompt(win, state) {
-  const view = state.permissionPromptView;
-  if (!win || win.isDestroyed() || !view || !state.activePermissionPrompt) return;
-
-  let base = null;
-  const activeView = getActiveView(win);
-  if (activeView) {
-    try { base = activeView.getBounds(); } catch (e) { base = null; }
-  }
-  if (!base && state.lastViewportBounds) base = state.lastViewportBounds;
-  if (!base) {
-    const bounds = win.getContentBounds();
-    base = { x: 0, y: 52, width: bounds.width, height: Math.max(1, bounds.height - 64) };
-  }
-  if (!base || base.width <= 0 || base.height <= 0) return;
-
-  const width = Math.min(372, Math.max(240, base.width - 16));
-  const measured = Number(state.permissionPromptHeight) || 240;
-  const height = Math.max(160, Math.min(measured, Math.max(160, base.height - 16)));
-  const x = Math.max(base.x + 8, base.x + base.width - width - 8);
-  const y = base.y + 8;
-
-  try {
-    if (win.contentView && win.contentView.children) {
-      const children = win.contentView.children;
-      if (!children.includes(view) || children[children.length - 1] !== view) {
-        win.contentView.addChildView(view);
-      }
-    }
-    view.setBounds({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
-  } catch (e) {}
-}
-
-function destroyPermissionPromptView(win, state) {
-  const view = state.permissionPromptView;
-  state.permissionPromptView = null;
-  state.isPermissionPromptLoaded = false;
-  state.permissionPromptHeight = 0;
-  if (!view) return;
-  try {
-    if (win && !win.isDestroyed() && win.contentView && win.contentView.children && win.contentView.children.includes(view)) {
-      win.contentView.removeChildView(view);
-    }
-  } catch (e) {}
-  try {
-    if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
-  } catch (e) {}
-  if (win && !win.isDestroyed()) {
-    const active = getActiveView(win);
-    if (active && active.webContents && !active.webContents.isDestroyed()) {
-      try { active.webContents.focus(); } catch (e) {}
-    }
-  }
-}
-
-function showNextPermissionPrompt(win, state) {
-  if (!win || win.isDestroyed() || !state) return;
-  if (state.activePermissionPrompt) return;
-
-  // An earlier answer in the same batch (or in Settings) may already cover the
-  // queued request; resolve those instead of asking the same question twice.
-  while (state.permissionPromptQueue.length > 0) {
-    const next = state.permissionPromptQueue.shift();
-    if (!next || next.settled) continue;
-    const decision = storedPermissionDecision(next.origin, next.prompt.names, next.containerId);
-    if (decision === 'block') {
-      settlePermissionRequest(next, false);
-      continue;
-    }
-    if (decision === 'allow' || hasEphemeralPermission(next.webContents, next.origin, next.prompt.names)) {
-      for (const name of next.prompt.names) recordSitePermission(next.origin, name, next.containerId, 'allow');
-      settlePermissionRequest(next, true);
-      continue;
-    }
-    state.activePermissionPrompt = next;
-    break;
-  }
-
-  if (!state.activePermissionPrompt) {
-    destroyPermissionPromptView(win, state);
-    return;
-  }
-  ensurePermissionPromptOverlay(win, state);
-  if (state.isPermissionPromptLoaded) sendActivePermissionPrompt(win, state);
-}
-
-function settlePermissionRequest(request, granted) {
-  if (!request || request.settled) return false;
-  request.settled = true;
-  if (request.cleanup) {
-    try { request.cleanup(); } catch (e) {}
-    request.cleanup = null;
-  }
-  try { request.resolve(!!granted); } catch (e) {}
-  return true;
-}
-
-function cleanupPermissionRequest(request) {
-  return settlePermissionRequest(request, false);
-}
-
-function cancelPermissionRequest(request) {
-  if (!request || request.settled) return;
-  const win = request.win;
-  const state = win && !win.isDestroyed() ? getWindowState(win) : null;
-
-  if (state && state.activePermissionPrompt === request) {
-    state.activePermissionPrompt = null;
-    cleanupPermissionRequest(request);
-    destroyPermissionPromptView(win, state);
-    showNextPermissionPrompt(win, state);
-    return;
-  }
-  if (state) {
-    const index = state.permissionPromptQueue.indexOf(request);
-    if (index !== -1) state.permissionPromptQueue.splice(index, 1);
-  }
-  cleanupPermissionRequest(request);
-}
-
-function cancelActivePermissionPrompt(win, state) {
-  if (!state || !state.activePermissionPrompt) return;
-  const request = state.activePermissionPrompt;
-  state.activePermissionPrompt = null;
-  cleanupPermissionRequest(request);
-  destroyPermissionPromptView(win, state);
-  showNextPermissionPrompt(win, state);
-}
-
-function requestSitePermissionDecision(win, webContents, origin, containerId, prompt) {
-  return new Promise((resolve) => {
-    const state = getWindowState(win);
-    if (!state) {
-      resolve(false);
-      return;
-    }
-    const request = {
-      id: ++permissionPromptSequence,
-      win,
-      webContents,
-      origin,
-      host: siteData.normalizeHost(origin),
-      containerId,
-      prompt,
-      resolve,
-      settled: false,
-      cleanup: null
-    };
-
-    const onNavigate = (event, url, isInPlace, isMainFrame) => {
-      if (isMainFrame) cancelPermissionRequest(request);
-    };
-    const onDestroyed = () => cancelPermissionRequest(request);
-    request.cleanup = () => {
-      try { webContents.removeListener('did-start-navigation', onNavigate); } catch (e) {}
-      try { webContents.removeListener('destroyed', onDestroyed); } catch (e) {}
-    };
-    try { webContents.on('did-start-navigation', onNavigate); } catch (e) {}
-    try { webContents.once('destroyed', onDestroyed); } catch (e) {}
-
-    state.permissionPromptQueue.push(request);
-    showNextPermissionPrompt(win, state);
-  });
-}
-
-function respondToPermissionPrompt(win, state, payload) {
-  const request = state && state.activePermissionPrompt;
-  if (!request || !payload) return;
-  if (Number(payload.requestId) !== request.id) return;
-  if (!permissionPrompts.isValidAnswer(payload.choice, request.prompt.kind)) return;
-
-  let granted = false;
-  const names = request.prompt.names || [];
-  if (payload.choice === 'allow') {
-    for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'allow');
-    granted = true;
-  } else if (payload.choice === 'once') {
-    grantEphemeralPermission(request.webContents, request.origin, names);
-    granted = true;
-  } else if (payload.choice === 'block') {
-    for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'block');
-  }
-
-  state.activePermissionPrompt = null;
-  settlePermissionRequest(request, granted);
-  destroyPermissionPromptView(win, state);
-  showNextPermissionPrompt(win, state);
-  return granted;
-}
-
-ipcMain.on('permission-prompt:respond', (event, payload) => {
-  const win = getWindowFromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state || !state.permissionPromptView) return;
-  if (event.sender !== state.permissionPromptView.webContents) return;
-  respondToPermissionPrompt(win, state, payload);
+// Overlay subsystem (context menu, omnibar popup, colour picker, permission
+// prompts) and the IPC channels it owns. State stays in main.js; the module
+// receives the few window/tab references it needs.
+const overlays = require('./main/overlays')({
+  WebContentsView,
+  ipcMain,
+  path,
+  MENU_GEOMETRY,
+  menuOuterHeight,
+  menuOuterWidth,
+  menuDepth,
+  menuChainWidth,
+  browserWindows,
+  sitePalette,
+  siteData,
+  permissionPrompts,
+  getDesignSystemCss,
+  escapeHtml,
+  t,
+  getAppLang: () => appLang,
+  getDownloadHistory: () => downloadHistory,
+  getMainWindow,
+  getWindowFromWebContents,
+  getWindowState,
+  getActiveView,
+  hideExtensionPopup,
+  resolveStoredThemeColor,
+  isWelcomeUrl,
+  recordSitePermission,
+  storedPermissionDecision,
+  grantEphemeralPermission,
+  hasEphemeralPermission,
+  getContextMenuActions: () => contextMenuActions,
+  setContextMenuTarget: (target) => { currentContextMenuTarget = target; }
 });
-
-ipcMain.on('permission-prompt:resize', (event, height) => {
-  const win = getWindowFromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state || !state.permissionPromptView) return;
-  if (event.sender !== state.permissionPromptView.webContents) return;
-  const value = Number(height);
-  if (!Number.isFinite(value) || value <= 0) return;
-  state.permissionPromptHeight = Math.round(value);
-  layoutPermissionPrompt(win, state);
-});
-
-function getPageActionTarget(event) {
-  const win = getWindowFromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return null;
-  const state = getWindowState(win);
-  const view = getActiveView(win);
-  if (!state || !view || !view.webContents || view.webContents.isDestroyed()) return null;
-  let url = '';
-  try { url = view.webContents.getURL(); } catch (e) {}
-  if (!url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:')) return null;
-  return { win, state, view, url };
-}
+const {
+  hideSuggestionsView,
+  hideContextMenu,
+  hideOmnibarPopup,
+  dismissPagePopups,
+  clearOverlayTeardown,
+  initOmnibarPopupOverlay,
+  showOmnibarPopup,
+  initContextMenuOverlay,
+  showCustomContextMenu,
+  initPageColorPickerOverlay,
+  showPageColorPicker,
+  hidePageColorPicker,
+  initPermissionPromptOverlay,
+  isPermissionPromptWebContents,
+  layoutPermissionPrompt,
+  requestSitePermissionDecision,
+  getPageActionTarget
+} = overlays;
 
 // ---------------------------------------------------------------------------
 // Reader Mode (issue #107)
@@ -1723,335 +396,47 @@ async function refreshReaderModeState(tabId, contents) {
   }
 }
 
-ipcMain.handle('start-page-color-pick', async (event) => {
-  const target = getPageActionTarget(event);
-  if (!target) return { error: 'Open a website tab first, then pick a color from it.' };
-  const { win, state, view, url } = target;
-  try {
-    hideContextMenu(win);
-    hideOmnibarPopup(win);
-    const image = await view.webContents.capturePage();
-    if (!image || image.isEmpty()) {
-      return { error: 'The page could not be captured. Open a website tab and try again.' };
-    }
-    const size = image.getSize();
-    const existingRule = customBackgroundRules.findRuleForUrl(readCustomBackgroundRules(), url);
-    showPageColorPicker(win, state, view, {
-      dataUrl: image.toDataURL(),
-      url,
-      width: size.width,
-      height: size.height,
-      includeSubdomains: !!(existingRule && existingRule.includeSubdomains)
-    });
-    return { ok: true };
-  } catch (e) {
-    return { error: 'The page could not be captured. Open a website tab and try again.' };
-  }
+// Three-dot page menu and reader mode IPC.
+require('./main/ipc/page-actions')({
+  ipcMain,
+  getPageActionTarget,
+  getWindowFromWebContents,
+  getWindowState,
+  getWindowByTabId,
+  getTabContainerId,
+  hideContextMenu,
+  hideOmnibarPopup,
+  showPageColorPicker,
+  hidePageColorPicker,
+  customBackgroundRules,
+  readCustomBackgroundRules,
+  getSetting,
+  getCustomPageBackground,
+  tabThemeColors,
+  resolveCachedThemeColor,
+  resolveStoredThemeColor,
+  tabViews,
+  t,
+  buildReaderModeScript,
+  readReaderModePreferences,
+  saveReaderModePreferences,
+  sendReaderModeState,
+  findTabIdForWebContents
 });
 
-ipcMain.on('finish-page-color-pick', (event, payload) => {
-  const win = getWindowFromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state || !state.pageColorPickerView) return;
-  if (event.sender !== state.pageColorPickerView.webContents) return;
-  const color = customBackgroundRules.normalizeColor(payload && payload.color);
-  if (!color) return;
-  const url = state.pageColorPickerUrl || '';
-  if (!url) return;
-  hidePageColorPicker(win, state);
-  try {
-    win.webContents.send('page-color-picked', {
-      url,
-      color,
-      includeSubdomains: !!(payload && payload.includeSubdomains)
-    });
-  } catch (e) {}
-});
-
-ipcMain.on('cancel-page-color-pick', (event) => {
-  const win = getWindowFromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state || !state.pageColorPickerView) return;
-  if (event.sender !== state.pageColorPickerView.webContents) return;
-  hidePageColorPicker(win, state);
-});
-
-ipcMain.handle('inspect-active-tab', (event) => {
-  const target = getPageActionTarget(event);
-  if (!target) return false;
-  try {
-    const contents = target.view.webContents;
-    if (typeof contents.isDevToolsOpened === 'function' && contents.isDevToolsOpened()) {
-      contents.focus();
-      return true;
-    }
-    contents.openDevTools({ mode: 'detach' });
-    return true;
-  } catch (e) {
-    return false;
-  }
-});
-
-ipcMain.handle('page-actions-view-source', (event) => {
-  const target = getPageActionTarget(event);
-  if (!target) return false;
-  try {
-    const sourceUrl = /^(https?|file):/i.test(target.url) ? `view-source:${target.url}` : target.url;
-    target.win.webContents.send('open-url-in-new-tab', {
-      url: sourceUrl,
-      containerId: getTabContainerId(target.state.activeTabId)
-    });
-    return true;
-  } catch (e) {
-    return false;
-  }
-});
-
-ipcMain.handle('page-actions-save-as', (event) => {
-  const target = getPageActionTarget(event);
-  if (!target) return false;
-  try {
-    target.view.webContents.downloadURL(target.url);
-    return true;
-  } catch (e) {
-    return false;
-  }
-});
-
-// The tone the reader view should adopt: a custom per-site rule wins, then the
-// tone the page already reported. The master Dynamic Background toggle turns
-// the whole thing off, exactly like the chrome tint.
-function getReaderThemeColor(tabId, contents) {
-  try {
-    if (getSetting('dynamicBackground', true) === false) return null;
-  } catch (e) {}
-  let url = '';
-  try { url = contents.getURL(); } catch (e) {}
-  const customColor = getCustomPageBackground(url);
-  if (customColor) return customColor;
-  if (tabThemeColors.has(tabId)) return tabThemeColors.get(tabId) || null;
-  try {
-    const cached = resolveCachedThemeColor(url);
-    if (cached !== undefined) return cached;
-  } catch (e) {}
-  return null;
-}
-
-// Reader mode paints its own surface over the page, so the window's dynamic
-// background follows the reading tone while it is open and returns to the
-// page's own tone afterwards. The reading tone lives on the view so it is
-// dropped together with the tab that owned it.
-function applyReaderChromeTint(win, tabId, view) {
-  if (!tabId) return;
-  const targetWin = win && !win.isDestroyed() ? win : getWindowByTabId(tabId);
-  const targetView = view || tabViews.get(tabId);
-  const readerTone = targetView && targetView._naptureReaderThemeColor;
-  const color = readerTone || resolveStoredThemeColor(tabId);
-  if (color === undefined) return;
-  if (targetView && typeof targetView._naptureSetMaskColor === 'function') {
-    try { targetView._naptureSetMaskColor(color || 'transparent'); } catch (e) {}
-  }
-  if (targetWin && !targetWin.isDestroyed()) {
-    try { targetWin.webContents.send('theme-color-updated', { tabId, color: color || null }); } catch (e) {}
-  }
-}
-
-ipcMain.handle('page-actions-toggle-reader-mode', async (event) => {
-  const target = getPageActionTarget(event);
-  if (!target) return { ok: false, active: false, available: false, error: 'no-page' };
-  const contents = target.view.webContents;
-  const tabId = findTabIdForWebContents(contents);
-  try {
-    const labels = {
-      view: t('reader_mode'),
-      exit: t('reader_mode_exit'),
-      by: t('reader_mode_by'),
-      readingTime: t('reader_mode_reading_time'),
-      fontSize: t('reader_mode_font_size'),
-      fontSmaller: t('reader_mode_font_smaller'),
-      fontLarger: t('reader_mode_font_larger'),
-      theme: t('reader_mode_theme'),
-      themeAuto: t('reader_mode_theme_auto'),
-      themeLight: t('reader_mode_theme_light'),
-      themeSepia: t('reader_mode_theme_sepia'),
-      themeDark: t('reader_mode_theme_dark')
-    };
-    // The reader surface picks up the page's dynamic background tone, so the
-    // reading view and the window stay in step instead of clashing.
-    const readerTone = tabId ? getReaderThemeColor(tabId, contents) : null;
-    const result = await contents.executeJavaScript(
-      buildReaderModeScript(
-        'window.NaptureReaderMode.toggleReaderMode(document, { labels: ' + JSON.stringify(labels) +
-        ', themeColor: ' + JSON.stringify(readerTone) +
-        ', preferences: ' + JSON.stringify(readReaderModePreferences()) + ' })'
-      ),
-      false
-    );
-    if (tabId && result) {
-      target.view._naptureReaderThemeColor = result.active ? (result.themeColor || null) : null;
-      sendReaderModeState(tabId, {
-        available: result.available !== false,
-        active: !!result.active
-      });
-      applyReaderChromeTint(target.win || getWindowByTabId(tabId), tabId, target.view);
-    }
-    return result || { ok: false, active: false, available: false };
-  } catch (err) {
-    return { ok: false, active: false, available: false, error: String((err && err.message) || err) };
-  }
-});
-
-// The reader view also closes itself (exit button, Esc); keep the menu label
-// and the window tint in sync when that happens.
-ipcMain.on('reader-mode-view-closed', (event) => {
-  const tabId = findTabIdForWebContents(event.sender);
-  if (!tabId) return;
-  const view = tabViews.get(tabId);
-  if (view) view._naptureReaderThemeColor = null;
-  sendReaderModeState(tabId, { available: true, active: false });
-  applyReaderChromeTint(getWindowByTabId(tabId), tabId, view);
-});
-
-// Text size or theme changed inside the view: remember it, and let the window
-// tint follow the surface the reader actually chose.
-ipcMain.on('reader-mode-prefs', (event, detail) => {
-  saveReaderModePreferences(detail);
-  const tabId = findTabIdForWebContents(event.sender);
-  if (!tabId) return;
-  const view = tabViews.get(tabId);
-  if (view) view._naptureReaderThemeColor = (detail && detail.themeColor) || null;
-  applyReaderChromeTint(getWindowByTabId(tabId), tabId, view);
-});
-
-ipcMain.on('show-tab-context-menu', (event, items, coords) => {
-  try {
-    const win = getWindowFromWebContents(event.sender) || getMainWindow();
-    if (!win || win.isDestroyed() || !Array.isArray(items)) return;
-    const menuState = getWindowState(win);
-    if (menuState && menuState.isPageColorPickerVisible) hidePageColorPicker(win, menuState);
-
-    const buildTemplate = (menuItems) => menuItems.map(item => {
-      if (!item) return null;
-      if (item.type === 'separator') return { type: 'separator' };
-      const entry = {
-        label: item.label,
-        enabled: item.enabled !== false,
-        icon: typeof item.icon === 'string' ? item.icon : null,
-        accelerator: item.accelerator || null
-      };
-      if (Array.isArray(item.submenu) && item.submenu.length > 0) {
-        entry.submenu = buildTemplate(item.submenu);
-        return entry;
-      }
-      entry.click = () => {
-        try {
-          if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-            win.webContents.send('tab-context-menu-action', item.action, item.payload);
-          }
-        } catch (err) {
-          console.error('[ContextMenu] tab-context-menu-action click error:', err);
-        }
-      };
-      return entry;
-    }).filter(Boolean);
-
-    const template = buildTemplate(items);
-
-    showCustomContextMenu(template, coords ? coords.x : null, coords ? coords.y : null, event.sender);
-  } catch (err) {
-    console.error('[ContextMenu] show-tab-context-menu error:', err);
-  }
-});
-
-ipcMain.on('show-toolbar-folder-menu', (event, data) => {
-  try {
-    const win = getWindowFromWebContents(event.sender) || getMainWindow();
-    if (!win || win.isDestroyed() || !data || !Array.isArray(data.items)) return;
-
-    const template = data.items.map((child) => {
-      if (!child) return null;
-      if (child.type === 'separator') return { type: 'separator' };
-      return {
-        label: child.name || child.id || t('item'),
-        click: () => {
-          try {
-            if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-              win.webContents.send('toolbar-folder-item-clicked', child);
-            }
-          } catch (err) {
-            console.error('[ContextMenu] toolbar-folder-item-clicked error:', err);
-          }
-        }
-      };
-    }).filter(Boolean);
-
-    showCustomContextMenu(template, data.x, data.y, event.sender);
-  } catch (err) {
-    console.error('[ContextMenu] show-toolbar-folder-menu error:', err);
-  }
-});
-
-// Runs an edit role (cut/copy/paste/...) against the webContents the menu was
-// opened over. The menu overlay holds focus while it is up, so the target is
-// focused again first and the command runs on the next tick.
-function executeContextMenuRole(item, target) {
-  if (!item || !item.role) return;
-  if (!target || target.isDestroyed() || (typeof target.isCrashed === 'function' && target.isCrashed())) return;
-
-  const applyEdit = () => {
-    if (!target || target.isDestroyed() || (typeof target.isCrashed === 'function' && target.isCrashed())) return;
-    try {
-      switch (item.role.toLowerCase()) {
-        case 'cut': if (typeof target.cut === 'function') target.cut(); break;
-        case 'copy': if (typeof target.copy === 'function') target.copy(); break;
-        case 'paste': if (typeof target.paste === 'function') target.paste(); break;
-        case 'selectall': if (typeof target.selectAll === 'function') target.selectAll(); break;
-        case 'undo': if (typeof target.undo === 'function') target.undo(); break;
-        case 'redo': if (typeof target.redo === 'function') target.redo(); break;
-      }
-    } catch (err) {
-      console.error('[ContextMenu] Role action error:', err);
-    }
-  };
-
-  try {
-    if (typeof target.focus === 'function') target.focus();
-  } catch (err) {
-    console.error('[ContextMenu] Role focus error:', err);
-  }
-  setTimeout(applyEdit, 0);
-}
-
-// Middle-click paste in the address bar reads the clipboard before navigating.
-ipcMain.handle('clipboard:read-text', () => {
-  try {
-    return clipboard.readText();
-  } catch (err) {
-    return '';
-  }
-});
-
-ipcMain.on('context-menu-action', (event, index) => {
-  try {
-    const targetWin = getWindowFromWebContents(event.sender) || getMainWindow();
-    // hideContextMenu() drops the shared target, so keep it for the edit roles.
-    const menuTarget = currentContextMenuTarget;
-    if (targetWin && !targetWin.isDestroyed()) {
-      hideContextMenu(targetWin);
-    }
-    if (index === -1 || typeof index !== 'number') return;
-    const item = contextMenuActions.get(index);
-    if (item && item.click) {
-      try {
-        item.click();
-      } catch (err) {
-        console.error('[ContextMenu] Action click error:', err);
-      }
-    }
-    executeContextMenuRole(item, menuTarget);
-  } catch (err) {
-    console.error('[ContextMenu] context-menu-action error:', err);
-  }
+// Context menu and clipboard IPC.
+require('./main/ipc/context-menu')({
+  ipcMain,
+  clipboard,
+  getWindowFromWebContents,
+  getMainWindow,
+  getWindowState,
+  hidePageColorPicker,
+  hideContextMenu,
+  showCustomContextMenu,
+  t,
+  contextMenuActions,
+  getCurrentContextMenuTarget: () => currentContextMenuTarget
 });
 
 const handleContextMenu = (e, params, targetWebContents) => {
@@ -2442,65 +827,6 @@ const handleContextMenu = (e, params, targetWebContents) => {
   }
 };
 
-function getMainWindow() {
-  return BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0] || null;
-}
-
-function getWindowByTabId(tabId) {
-  for (const win of browserWindows) {
-    const state = getWindowState(win);
-    if (state && state.tabs.has(tabId)) {
-      return win;
-    }
-  }
-  return null;
-}
-
-function getWindowFromWebContents(webContents) {
-  if (!webContents) return null;
-  let win = BrowserWindow.fromWebContents(webContents);
-  if (win && !win.isDestroyed()) return win;
-  for (const w of browserWindows) {
-    if (w.isDestroyed()) continue;
-    if (w.webContents === webContents) return w;
-    const state = getWindowState(w);
-    if (state) {
-      if (state.suggestionsView && !state.suggestionsView.webContents.isDestroyed() && state.suggestionsView.webContents === webContents) return w;
-      if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === webContents) return w;
-      if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === webContents) return w;
-      if (state.pageColorPickerView && !state.pageColorPickerView.webContents.isDestroyed() && state.pageColorPickerView.webContents === webContents) return w;
-      if (state.permissionPromptView && !state.permissionPromptView.webContents.isDestroyed() && state.permissionPromptView.webContents === webContents) return w;
-      if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === webContents) return w;
-      if (state.tabs) {
-        for (const tabId of state.tabs) {
-          const view = tabViews.get(tabId);
-          if (view && !view.webContents.isDestroyed() && view.webContents === webContents) return w;
-        }
-      }
-    }
-  }
-  return getMainWindow();
-}
-
-function getWindowState(win) {
-  if (!win) return null;
-  return windowStates.get(win) || null;
-}
-
-function getActiveView(win) {
-  const state = getWindowState(win);
-  if (!state || !state.activeTabId) return null;
-  // A remote placeholder (tab focused in another window) sets activeTabId but is
-  // deliberately NOT in this window's `tabs`. Its WebContentsView belongs to the
-  // owner window, so returning it here would let this window resize/park someone
-  // else's page (which made the real page disappear until it was refocused).
-  if (!state.tabs.has(state.activeTabId)) return null;
-  const view = tabViews.get(state.activeTabId);
-  if (!view || !view.webContents || view.webContents.isDestroyed()) return null;
-  if (typeof view.webContents.isCrashed === 'function' && view.webContents.isCrashed()) return null;
-  return view;
-}
-
 // A link to another application on the machine (a desktop client's login
 // callback included) is handed to the OS, like Chrome and Firefox do. Electron
 // never does that by itself, so a browser-based login could not return to the
@@ -2881,74 +1207,16 @@ function openInAppPopup(win, openerContents, payload) {
   return popup;
 }
 
-ipcMain.on('napture-popup:open', (event, payload) => {
-  const openerContents = event.sender;
-  const win = getWindowFromWebContents(openerContents);
-  const url = payload && typeof payload.url === 'string' ? payload.url.trim() : '';
-  // A sign-in popup belongs to the page that opened it: the identity provider
-  // hands the result back through `window.opener`, and Google's Sign in with
-  // Google picker (`accounts.google.com/gsi/select`) needs a real window there.
-  // A view drawn inside the Napture window can only offer the stand-in from
-  // popup-preload, which left the picker on an empty grey card (issue #121).
-  // Answering null lets the page's own window.open() run, and
-  // setWindowOpenHandler already keeps auth endpoints in a real popup window
-  // with a real opener.
-  if (isAuthOrSensitiveUrl(url)) {
-    event.returnValue = null;
-    return;
-  }
-  const popup = openInAppPopup(win, openerContents, payload || {});
-  event.returnValue = popup ? { id: popup.id, url: popup.url } : null;
-});
-
-ipcMain.on('napture-popup:post', (event, payload) => {
-  const popup = inAppPopupById(payload && payload.id);
-  if (!popup || popup.closed || popup.openerContents !== event.sender) return;
-  const contents = popup.contentView && popup.contentView.webContents;
-  if (!contents || contents.isDestroyed()) return;
-  const openerUrl = popup.openerContents.getURL ? popup.openerContents.getURL() : '';
-  try {
-    contents.send('napture-popup:deliver', {
-      data: payload.data,
-      origin: popupUrlOrigin(openerUrl)
-    });
-  } catch (e) {}
-});
-
-ipcMain.on('napture-popup:to-opener', (event, payload) => {
-  const popup = inAppPopupById(payload && payload.id);
-  if (!popup || popup.closed) return;
-  const contents = popup.contentView && popup.contentView.webContents;
-  if (!contents || contents.isDestroyed() || contents !== event.sender) return;
-  notifyInAppPopupOpener(popup, {
-    hasData: true,
-    data: payload.data,
-    origin: popupUrlOrigin(contents.getURL())
-  });
-});
-
-ipcMain.on('napture-popup:close', (event, payload) => {
-  const popup = inAppPopupById(payload && payload.id);
-  if (!popup || popup.closed) return;
-  const fromOpener = popup.openerContents === event.sender;
-  const fromPopup = popup.contentView && popup.contentView.webContents === event.sender;
-  const fromFrame = popup.backdropView && popup.backdropView.webContents === event.sender;
-  if (!fromOpener && !fromPopup && !fromFrame) return;
-  destroyInAppPopup(popup);
-});
-
-ipcMain.on('napture-popup:focus', (event, payload) => {
-  const popup = inAppPopupById(payload && payload.id);
-  if (!popup || popup.closed || popup.openerContents !== event.sender) return;
-  try { popup.contentView.webContents.focus(); } catch (e) {}
-});
-
-ipcMain.on('napture-popup:navigate', (event, payload) => {
-  const popup = inAppPopupById(payload && payload.id);
-  if (!popup || popup.closed || popup.openerContents !== event.sender) return;
-  const target = payload && typeof payload.url === 'string' ? payload.url : '';
-  if (!/^https?:/i.test(target)) return;
-  try { popup.contentView.webContents.loadURL(target).catch(() => {}); } catch (e) {}
+// In-app popup IPC.
+require('./main/ipc/in-app-popups')({
+  ipcMain,
+  getWindowFromWebContents,
+  isAuthOrSensitiveUrl,
+  openInAppPopup,
+  inAppPopupById,
+  popupUrlOrigin,
+  notifyInAppPopupOpener,
+  destroyInAppPopup
 });
 
 // Ensure we eat up the original pendingOpenUrl
@@ -3157,10 +1425,12 @@ function injectRoundingElements(webContents) {
   // WebContentsView now natively clips corners via setBorderRadius(12)
 }
 
-const tabViews = new Map(); // tabId -> WebContentsView
-const tabContainers = new Map(); // tabId -> container id (none = default session)
-const tabFavicons = new Map(); // tabId -> last favicon URL seen (for cross-window UI)
-const tabThemeColors = new Map(); // tabId -> last auto-detected dynamic-background colour (null = none)
+const {
+  tabViews,
+  tabContainers,
+  tabFavicons,
+  tabThemeColors
+} = require('./main/tab-registry');
 
 // Custom per-domain rules override the automatically extracted tone. The parsed
 // list is cached against the raw stored value so navigation stays cheap.
@@ -4958,12 +3228,7 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId, activa
   const view = getPooledView(tabContainerId);
   setTimeout(() => replenishViewPool(tabContainerId), 500);
 
-  const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
-  if (isInternalUrl) {
-    view.setBackgroundColor('#00000000');
-  } else {
-    view.setBackgroundColor('#ffffff');
-  }
+  applyTabBackgroundForUrl(view, url);
   tabViews.set(tabId, view);
 
   // Show the view before the first navigation. A deferred tab stays unloaded
@@ -4995,12 +3260,7 @@ ipcMain.on('warmup-tab', (event, { tabId, url }) => {
     const warmContainerId = getTabContainerId(tabId);
     view = getPooledView(warmContainerId);
     setTimeout(() => replenishViewPool(warmContainerId), 500);
-    const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
-    if (isInternalUrl) {
-      view.setBackgroundColor('#00000000');
-    } else {
-      view.setBackgroundColor('#ffffff');
-    }
+    applyTabBackgroundForUrl(view, url);
     view._isWarmingUp = true;
     tabViews.set(tabId, view);
     setupTabView(view, tabId, win);
@@ -6317,12 +4577,7 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
     const tabContainerId = getTabContainerId(tabId);
     newActiveView = getPooledView(tabContainerId);
     setTimeout(() => replenishViewPool(tabContainerId), 500);
-    const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
-    if (isInternalUrl) {
-      newActiveView.setBackgroundColor('#00000000');
-    } else {
-      newActiveView.setBackgroundColor('#ffffff');
-    }
+    applyTabBackgroundForUrl(newActiveView, url);
     tabViews.set(tabId, newActiveView);
     // A restored tab hydrates its first document below; present the view first
     // so streaming pages initialize while visible (issue #60).
@@ -6476,68 +4731,16 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   try { if (cachedMediaInfo) broadcastMediaState({ tabId: cachedMediaInfo.tabId, state: cachedMediaInfo.playing ? 'playing' : 'paused', mediaInfo: cachedMediaInfo }); } catch (e) {}
 });
 
-// Frameless Window Control Handlers
-ipcMain.on('window-minimize', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (win && !win.isDestroyed()) {
-    win.minimize();
-  }
-});
-
-ipcMain.on('window-maximize', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (win && !win.isDestroyed()) {
-    if (win.isMaximized()) {
-      win.unmaximize();
-    } else {
-      win.maximize();
-    }
-  }
-});
-
-ipcMain.on('window-close', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (win && !win.isDestroyed()) {
-    win.close();
-  }
-});
-
-ipcMain.on('resize-view-contents', (event, bounds) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state) return;
-  if (!bounds || typeof bounds !== 'object') return;
-  if (bounds.width <= 0 || bounds.height <= 0) return;
-  state.lastViewportBounds = bounds;
-  // Keep the sidebar offset around: it is the fallback used after tab switches
-  // (which deliberately drop the cached viewport bounds).
-  if (Number.isFinite(bounds.x)) state.sidebarWidth = Math.round(bounds.x);
-  resizeActiveView(win);
-  if (state.isPageColorPickerVisible && state.pageColorPickerView) {
-    const activeView = getActiveView(win);
-    if (activeView) {
-      try { state.pageColorPickerView.setBounds(activeView.getBounds()); } catch (e) {}
-    }
-  }
-  if (state.activePermissionPrompt) layoutPermissionPrompt(win, state);
-  if (state.inAppPopup) layoutInAppPopup(state.inAppPopup);
-});
-
-ipcMain.on('address-bar-focused', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-  const state = getWindowState(win);
-  if (!state) return;
-
-  if (!state.suggestionsView) {
-    initSuggestionsView(win, state);
-  }
-});
-
-ipcMain.on('set-suggestions-height', () => {});
-
-ipcMain.on('set-dragging-state', (event, isDragging) => {
-  // No-op: views are positioned from the renderer's measured viewport bounds.
+// Frameless window control IPC.
+require('./main/ipc/window-controls')({
+  ipcMain,
+  BrowserWindow,
+  getWindowState,
+  getActiveView,
+  resizeActiveView,
+  layoutPermissionPrompt,
+  layoutInAppPopup,
+  initSuggestionsView
 });
 
 // The page is a native view layered above the chrome, so it swallows pointer
@@ -7573,8 +5776,16 @@ function closeSecondaryWindows(exceptWindow = null) {
   }
 }
 
-ipcMain.on('close-secondary-windows', () => {
-  closeSecondaryWindows();
+// Secondary windows, external links and language IPC.
+require('./main/ipc/windows')({
+  ipcMain,
+  shell,
+  getSetting,
+  closeSecondaryWindows,
+  openShortcutsWindow,
+  openAboutWindow,
+  openSettingsWindow,
+  createBrowserWindow
 });
 
 function openShortcutsWindow() {
@@ -7610,16 +5821,6 @@ function openShortcutsWindow() {
   });
 }
 
-ipcMain.on('open-shortcuts-window', () => {
-  openShortcutsWindow();
-});
-
-// Opens a fresh browser window from the sidebar drag gesture. The window is
-// marked detached so it starts on its own welcome tab instead of restoring
-// (and duplicating) the session tabs in the original window.
-ipcMain.on('open-new-window', () => {
-  createBrowserWindow({ isDetached: true });
-});
 
 let aboutWindow = null;
 
@@ -7785,9 +5986,6 @@ function openAboutWindow() {
   });
 }
 
-ipcMain.on('open-about-window', () => {
-  openAboutWindow();
-});
 
 let settingsWindow = null;
 let adblockCustomFilterReloader = null;
@@ -7848,32 +6046,6 @@ function openSettingsWindow(options) {
   });
 }
 
-ipcMain.on('open-settings-window', (event, options) => {
-  openSettingsWindow(options);
-});
-
-// Opens http(s) links from the settings window (manual update downloads) in the
-// user's real browser instead of navigating the settings page away.
-ipcMain.handle('open-external', async (event, url) => {
-  const target = typeof url === 'string' ? url.trim() : '';
-  if (!/^https?:\/\//i.test(target)) {
-    throw new Error('Refusing to open a non-http(s) URL');
-  }
-  await shell.openExternal(target);
-  return true;
-});
-
-// The chrome renderer asks for the saved language while its preload boots, so
-// its first paint is already translated instead of flashing English.
-ipcMain.on('get-language', (event) => {
-  let language = 'en-US';
-  try {
-    language = getSetting('language', 'en-US') || 'en-US';
-  } catch (e) {
-    language = 'en-US';
-  }
-  event.returnValue = language;
-});
 
 // Chrome windows re-render their strings in place, so a language change does
 // not need a reload of every open window.
@@ -7904,31 +6076,6 @@ function broadcastSettingChanged(key, value) {
   }
 }
 
-ipcMain.handle('get-settings', () => {
-  const settings = getAllSettings();
-  try {
-    settings.containers = containerStore.getContainers();
-    settings.containerSites = containerStore.readSites();
-  } catch (e) {}
-  return settings;
-});
-
-// Used by the Settings > About Widevine row. The EME probe itself runs in the
-// settings renderer, which is a secure file:// context.
-ipcMain.handle('get-widevine-status', () => getWidevineStatus());
-
-ipcMain.handle('trigger-toolbar-customize', () => {
-  const targetWin = Array.from(browserWindows)[0] || BrowserWindow.getFocusedWindow();
-  if (targetWin && !targetWin.isDestroyed()) {
-    if (settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.close();
-    }
-    targetWin.focus();
-    targetWin.webContents.send('start-toolbar-customize');
-    return true;
-  }
-  return false;
-});
 
 function ensureLinuxDesktopFile() {
   if (process.platform !== 'linux') return;
@@ -7993,226 +6140,8 @@ Categories=Network;WebBrowser;
   }
 }
 
-ipcMain.handle('is-default-browser', async () => {
-  try {
-    if (app.isDefaultProtocolClient('http')) {
-      return true;
-    }
-    if (process.platform !== 'linux') {
-      return false;
-    }
 
-    const { execFile } = require('child_process');
-    const query = (command, args) => new Promise((resolve) => {
-      execFile(command, args, { encoding: 'utf8', timeout: 1500 }, (err, stdout) => {
-        resolve(err ? '' : String(stdout || ''));
-      });
-    });
 
-    const currentBrowser = (await query('xdg-settings', ['get', 'default-web-browser'])).trim().toLowerCase();
-    if (currentBrowser.includes('napture')) {
-      return true;
-    }
-
-    const currentMime = (await query('xdg-mime', ['query', 'default', 'x-scheme-handler/http'])).trim().toLowerCase();
-    if (currentMime.includes('napture')) {
-      return true;
-    }
-
-    const gioMime = (await query('gio', ['mime', 'x-scheme-handler/http'])).toLowerCase();
-    return gioMime.includes('napture.desktop');
-  } catch (e) {
-    return false;
-  }
-});
-
-ipcMain.handle('make-default-browser', async () => {
-  try {
-    if (process.platform === 'win32') {
-      registerWindowsBrowser();
-      if (process.defaultApp) {
-        if (process.argv.length >= 2) {
-          app.setAsDefaultProtocolClient('http', process.execPath, [path.resolve(process.argv[1])]);
-          app.setAsDefaultProtocolClient('https', process.execPath, [path.resolve(process.argv[1])]);
-        }
-      } else {
-        app.setAsDefaultProtocolClient('http');
-        app.setAsDefaultProtocolClient('https');
-      }
-      shell.openExternal('ms-settings:defaultapps');
-      return true;
-    }
-
-    if (process.platform === 'linux') {
-      ensureLinuxDesktopFile();
-      const desktopName = 'napture.desktop';
-      const os = require('os');
-      const homeDir = os.homedir();
-
-      const mimeTargetFiles = [
-        path.join(homeDir, '.config', 'mimeapps.list'),
-        path.join(homeDir, '.config', 'kde-mimeapps.list'),
-        path.join(homeDir, '.config', 'kdedefaults', 'mimeapps.list'),
-        path.join(homeDir, '.config', 'kdedefaults', 'kde-mimeapps.list'),
-        path.join(homeDir, '.local', 'share', 'applications', 'mimeapps.list')
-      ];
-
-      for (const mimePath of mimeTargetFiles) {
-        try {
-          fs.mkdirSync(path.dirname(mimePath), { recursive: true });
-          let content = fs.existsSync(mimePath) ? fs.readFileSync(mimePath, 'utf8') : '';
-          const lines = content.split(/\r?\n/);
-          const defaultLines = [];
-          const addedLines = [];
-          let currentSection = '';
-
-          for (const l of lines) {
-            const trim = l.trim();
-            if (trim.startsWith('[')) {
-              currentSection = trim;
-            } else if (currentSection === '[Default Applications]') {
-              if (!trim.startsWith('x-scheme-handler/http') &&
-                  !trim.startsWith('x-scheme-handler/https') &&
-                  !trim.startsWith('text/html') &&
-                  !trim.startsWith('application/xhtml+xml') &&
-                  trim.length > 0) {
-                defaultLines.push(trim);
-              }
-            } else if (currentSection === '[Added Associations]') {
-              if (!trim.startsWith('x-scheme-handler/http') &&
-                  !trim.startsWith('x-scheme-handler/https') &&
-                  !trim.startsWith('text/html') &&
-                  !trim.startsWith('application/xhtml+xml') &&
-                  trim.length > 0) {
-                addedLines.push(trim);
-              }
-            }
-          }
-
-          defaultLines.unshift(
-            `x-scheme-handler/http=${desktopName}`,
-            `x-scheme-handler/https=${desktopName}`,
-            `text/html=${desktopName}`,
-            `application/xhtml+xml=${desktopName}`
-          );
-
-          addedLines.unshift(
-            `x-scheme-handler/http=${desktopName};`,
-            `x-scheme-handler/https=${desktopName};`,
-            `text/html=${desktopName};`,
-            `application/xhtml+xml=${desktopName};`
-          );
-
-          const isDesktopSpecific = path.basename(mimePath).includes('kde-');
-          const out = isDesktopSpecific
-            ? `[Default Applications]\n${defaultLines.join('\n')}\n`
-            : `[Default Applications]\n${defaultLines.join('\n')}\n\n[Added Associations]\n${addedLines.join('\n')}\n`;
-          fs.writeFileSync(mimePath, out, 'utf8');
-        } catch (e) {}
-      }
-
-      const { execSync } = require('child_process');
-      // KDE Plasma
-      try { execSync(`kwriteconfig6 --file kdeglobals --group General --key BrowserApplication ${desktopName} 2>/dev/null || true`); } catch (e) {}
-      try { execSync(`kwriteconfig5 --file kdeglobals --group General --key BrowserApplication ${desktopName} 2>/dev/null || true`); } catch (e) {}
-
-      // GIO / GNOME
-      try {
-        execSync(`gio mime x-scheme-handler/http ${desktopName} 2>/dev/null || true`);
-        execSync(`gio mime x-scheme-handler/https ${desktopName} 2>/dev/null || true`);
-        execSync(`gio mime text/html ${desktopName} 2>/dev/null || true`);
-      } catch (e) {}
-
-      // XDG
-      try {
-        execSync(`xdg-settings set default-web-browser ${desktopName} 2>/dev/null || true`);
-        execSync(`xdg-mime default ${desktopName} x-scheme-handler/http x-scheme-handler/https text/html application/xhtml+xml 2>/dev/null || true`);
-      } catch (e) {}
-
-      if (process.defaultApp) {
-        if (process.argv.length >= 2) {
-          app.setAsDefaultProtocolClient('http', process.execPath, [path.resolve(process.argv[1])]);
-          app.setAsDefaultProtocolClient('https', process.execPath, [path.resolve(process.argv[1])]);
-        }
-      } else {
-        app.setAsDefaultProtocolClient('http');
-        app.setAsDefaultProtocolClient('https');
-      }
-      return true;
-    }
-
-    // macOS & other platforms
-    if (process.defaultApp) {
-      if (process.argv.length >= 2) {
-        app.setAsDefaultProtocolClient('http', process.execPath, [path.resolve(process.argv[1])]);
-        app.setAsDefaultProtocolClient('https', process.execPath, [path.resolve(process.argv[1])]);
-      }
-    } else {
-      app.setAsDefaultProtocolClient('http');
-      app.setAsDefaultProtocolClient('https');
-    }
-    return app.isDefaultProtocolClient('http');
-  } catch (e) {
-    console.error('Failed to set Napture as default browser:', e);
-    return false;
-  }
-});
-
-ipcMain.handle('save-setting', (event, { key, value }) => {
-  if (key === 'customBackgroundRules') {
-    value = customBackgroundRules.serializeRules(value);
-  }
-  const res = setSetting(key, value);
-  setSetting('settings_last_modified', Date.now());
-  if (key === 'performanceMode') {
-    setSetting('batterySaver', value === 'battery_saver');
-    applyPerformanceMode(value);
-  }
-  if (key === 'batterySaver') {
-    const derived = value ? 'battery_saver' : 'balanced';
-    setSetting('performanceMode', derived);
-    applyPerformanceMode(derived);
-  }
-  if (key === 'customFilters' && typeof adblockCustomFilterReloader === 'function') {
-    adblockCustomFilterReloader(value);
-  }
-  if (key === 'spellCheck') {
-    for (const targetSession of getAllBrowserSessions()) {
-      try { targetSession.setSpellCheckerEnabled(Boolean(value)); } catch (e) {}
-    }
-  }
-  if (key === 'defaultZoom') {
-    const factor = parseInt(value, 10) / 100;
-    if (!isNaN(factor) && typeof tabViews !== 'undefined') {
-      for (const view of tabViews.values()) {
-        if (view && view.webContents && !view.webContents.isDestroyed()) {
-          view.webContents.setZoomFactor(factor);
-        }
-      }
-    }
-  }
-  // Sidebar collapsed/width are per-window. Persist as the default for new
-  // windows but do not broadcast to other open windows.
-  const PER_WINDOW_SETTINGS = new Set(['sidebarCollapsed', 'sidebarWidth']);
-  if (!PER_WINDOW_SETTINGS.has(key)) {
-    broadcastSettingChanged(key, value);
-  } else if (event && event.sender && !event.sender.isDestroyed()) {
-    // Echo back to the sender only so its UI stays in sync without
-    // affecting other windows.
-    try { event.sender.send('setting-changed', { key, value }); } catch (e) {}
-  }
-  if (key === 'language') {
-    i18n.setActiveLanguage(value);
-    broadcastLanguageChanged(value);
-  }
-  if (key === 'customBackgroundRules') {
-    refreshAllTabBackgrounds();
-  }
-  if (typeof scheduleDebouncedSyncPush === 'function') {
-    scheduleDebouncedSyncPush();
-  }
-  return res;
-});
 
 // --- Chrome extensions ---
 function readToolbarLayoutSetting() {
@@ -8587,32 +6516,6 @@ function resumeExtensionPopup(parentWin, extensionId, rect, containerId) {
   try { view.webContents.send('extensions:popup-measure'); } catch (e) {}
   return true;
 }
-
-ipcMain.on('extensions:popup-resize', (event, measurement) => {
-  if (extensionPopupView && extensionPopupView.webContents === event.sender) {
-    fitExtensionPopupToContent(measurement);
-    return;
-  }
-  // A suspended popup may still move to a different screen while hidden;
-  // remember the new size so it reopens at the right height.
-  for (const record of suspendedExtensionPopups.values()) {
-    if (record.view && record.view.webContents === event.sender) {
-      record.size = extensionPopupSizeFor(measurement, record.zoom) || record.size;
-      return;
-    }
-  }
-});
-
-ipcMain.on('extensions:popup-zoom', (event) => {
-  event.returnValue = extensionPopupView && extensionPopupView.webContents === event.sender
-    ? extensionPopupZoomFactor
-    : 1;
-});
-
-ipcMain.on('hide-extension-popup', (event) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (win && !win.isDestroyed()) hideExtensionPopup(win);
-});
 
 function openExtensionPopup(event, payload) {
   const extensionId = payload && payload.extensionId;
@@ -9230,206 +7133,72 @@ function openExtensionTab(props, senderWebContents) {
   return tab;
 }
 
-ipcMain.handle('extensions:tabs-create', (event, props) => openExtensionTab(props, event.sender));
-
-// chrome.windows.create is how extensions open a persistent popout: Bitwarden
-// routes its import page through one, so a missing method left the menu item
-// looking dead. Napture opens that page in a tab, the same mapping used for
-// extension sign-in and settings links; the page outlives the toolbar popup
-// closing itself and the extension gets back the window descriptor it asked for.
-ipcMain.handle('extensions:windows-create', (event, options) => {
-  const request = options && typeof options === 'object' ? options : {};
-  const win = getExtensionTargetWindow(event.sender) || BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return null;
-  const tab = openExtensionTab(
-    { url: typeof request.url === 'string' ? request.url : '' },
-    event.sender
-  );
-  const windowInfo = collectExtensionWindows(false).find((entry) => entry.id === win.id) || null;
-  if (!windowInfo) return null;
-  windowInfo.tabs = getWindowTabsSnapshot(win).concat(tab ? [tab] : []);
-  return windowInfo;
+// Extension popup, tabs/windows bridge and store IPC.
+require('./main/ipc/extensions')({
+  ipcMain,
+  BrowserWindow,
+  browserWindows,
+  getWindowFromWebContents,
+  getWindowState,
+  tabViews,
+  extensionHost,
+  openExtensionTab,
+  openExtensionPopup,
+  getExtensionTargetWindow,
+  collectExtensionTabs,
+  collectExtensionWindows,
+  getWindowTabsSnapshot,
+  extensionIdFromWebContents,
+  refreshExtensionContextMenus,
+  extensionTabs,
+  findRealTabLocation,
+  tabMatchesQuery,
+  addExtensionToolbarButton,
+  removeExtensionToolbarButton,
+  broadcastExtensionsChanged,
+  destroyExtensionPopupsForExtension,
+  extensionContextMenus,
+  extensionMenuSyncAt,
+  fitExtensionPopupToContent,
+  extensionPopupSizeFor,
+  hideExtensionPopup,
+  suspendedExtensionPopups,
+  getExtensionPopupView: () => extensionPopupView,
+  getExtensionPopupZoomFactor: () => extensionPopupZoomFactor
 });
 
-ipcMain.on('extensions:context-menus-changed', (event) => {
-  const extensionId = extensionIdFromWebContents(event.sender);
-  if (!extensionId) return;
-  refreshExtensionContextMenus(extensionId).catch(() => {});
-});
 
-ipcMain.handle('extensions:tabs-update', (event, { id, props }) => {
-  const request = props || {};
-  const synthetic = extensionTabs.get(id);
-  if (synthetic) {
-    const nextUrl = typeof request.url === 'string' ? request.url : '';
-    if (nextUrl && nextUrl !== synthetic.url) {
-      synthetic.url = nextUrl;
-      const win = getExtensionTargetWindow(event.sender);
-      if (win && !win.isDestroyed()) {
-        if (win.isMinimized()) win.restore();
-        win.show();
-        win.focus();
-        win.webContents.send('open-url-in-new-tab', { url: nextUrl });
-      }
-    }
-    return synthetic;
-  }
 
-  const location = findRealTabLocation(id);
-  if (!location) return null;
-  if (typeof request.url === 'string' && request.url && location.view) {
-    try { location.view.webContents.loadURL(request.url); } catch (e) {}
-  }
-  if (request.active === true) {
-    try {
-      if (location.win.isMinimized()) location.win.restore();
-      location.win.show();
-      location.win.focus();
-      location.win.webContents.send('activate-tab', { tabId: id });
-    } catch (e) {}
-  }
-  return collectExtensionTabs().find((tab) => tab.id === id) || null;
-});
-
-ipcMain.handle('extensions:tabs-get', (event, id) => {
-  return collectExtensionTabs().find((tab) => tab.id === id) || null;
-});
-
-// Chrome returns undefined from tabs.getCurrent() outside a tab (popup) and the
-// calling tab itself when the extension page runs in a normal tab.
-ipcMain.handle('extensions:tabs-get-current', (event) => {
-  const win = getWindowFromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return null;
-  const state = getWindowState(win);
-  if (!state) return null;
-  for (const tabId of state.tabs) {
-    const view = tabViews.get(tabId);
-    if (view && view.webContents === event.sender) {
-      return getWindowTabsSnapshot(win).find((tab) => tab.id === tabId) || null;
-    }
-  }
-  return null;
-});
-
-ipcMain.handle('extensions:tabs-reload', (event, id) => {
-  const location = findRealTabLocation(id);
-  if (!location || !location.view || !location.view.webContents || location.view.webContents.isDestroyed()) return false;
-  try { location.view.webContents.reload(); } catch (e) { return false; }
-  return true;
-});
-
-ipcMain.handle('extensions:tabs-query', (event, query) => {
-  const senderWin = getWindowFromWebContents(event.sender);
-  const focusedWin = BrowserWindow.getFocusedWindow();
-  const context = {
-    currentWindowId: senderWin && !senderWin.isDestroyed() ? senderWin.id : -1,
-    lastFocusedWindowId: focusedWin && !focusedWin.isDestroyed() ? focusedWin.id : -1
-  };
-  return collectExtensionTabs().filter((tab) => tabMatchesQuery(tab, query || {}, context));
-});
-
-// Service workers cannot reach the tab bridge. Extension popups publish this
-// snapshot into the extension's own storage while they are open, which lets the
-// worker's chrome.tabs shim answer background queries (Proton Pass asks its
-// worker about the active tab when the popup opens).
-ipcMain.on('extensions:tabs-snapshot', (event) => {
-  const win = getWindowFromWebContents(event.sender);
-  event.returnValue = win && !win.isDestroyed()
-    ? { windowId: win.id, updatedAt: Date.now(), tabs: getWindowTabsSnapshot(win) }
-    : { windowId: null, updatedAt: Date.now(), tabs: [] };
-});
-
-ipcMain.handle('extensions:window-update', (event, { id, props }) => {
-  const win = BrowserWindow.fromId(id);
-  if (!win || win.isDestroyed()) return null;
-  if (!props || props.focused !== false) win.focus();
-  return { id: win.id, focused: true };
-});
-
-ipcMain.handle('extensions:windows-get-all', (event, options) => {
-  return collectExtensionWindows(!!(options && options.populate));
-});
-
-ipcMain.handle('extensions:windows-get', (event, request) => {
-  const id = request && typeof request === 'object' ? request.id : request;
-  const options = request && typeof request === 'object' ? request.options : null;
-  const windows = collectExtensionWindows(!!(options && options.populate));
-  if (id === -2) return windows.find((win) => win.focused) || windows[0] || null;
-  return windows.find((win) => win.id === id) || null;
-});
-
-ipcMain.handle('extensions:windows-get-last-focused', (event, options) => {
-  const windows = collectExtensionWindows(!!(options && options.populate));
-  return windows.find((win) => win.focused) || windows[0] || null;
-});
-
-ipcMain.handle('extensions:list', () => extensionHost.list());
-
-ipcMain.handle('extensions:install', async (event, input) => {
-  const ext = await extensionHost.installFromStore(input);
-  addExtensionToolbarButton(ext);
-  broadcastExtensionsChanged();
-  refreshExtensionContextMenus(ext.id).catch(() => {});
-  return ext;
-});
-
-ipcMain.handle('extensions:remove', async (event, extensionId) => {
-  const list = await extensionHost.remove(extensionId);
-  destroyExtensionPopupsForExtension(extensionId);
-  removeExtensionToolbarButton(extensionId);
-  extensionContextMenus.delete(extensionId);
-  extensionMenuSyncAt.delete(extensionId);
-  broadcastExtensionsChanged();
-  return list;
-});
-
-ipcMain.on('extensions:open-popup', (event, payload) => {
-  openExtensionPopup(event, payload);
-});
-
-ipcMain.handle('save-all-settings', (event, settings) => {
-  if (settings && settings.customBackgroundRules !== undefined) {
-    settings = { ...settings, customBackgroundRules: customBackgroundRules.serializeRules(settings.customBackgroundRules) };
-  }
-  const res = saveAllSettings(settings);
-  setSetting('settings_last_modified', Date.now());
-  if (settings) {
-    if (settings.performanceMode !== undefined) {
-      applyPerformanceMode(settings.performanceMode);
-    } else if (settings.batterySaver !== undefined) {
-      applyPerformanceMode(settings.batterySaver ? 'battery_saver' : 'balanced');
-    }
-    if (settings.spellCheck !== undefined) {
-      for (const targetSession of getAllBrowserSessions()) {
-        try { targetSession.setSpellCheckerEnabled(Boolean(settings.spellCheck)); } catch (e) {}
-      }
-    }
-  }
-  broadcastSettingChanged('ALL', settings);
-  if (settings && settings.customBackgroundRules !== undefined) {
-    refreshAllTabBackgrounds();
-  }
-  if (typeof scheduleDebouncedSyncPush === 'function') {
-    scheduleDebouncedSyncPush();
-  }
-  return res;
-});
-
-ipcMain.handle('select-download-directory', async () => {
-  const res = await dialog.showOpenDialog(settingsWindow || (BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0]), {
-    properties: ['openDirectory', 'createDirectory'],
-    title: t('select_download_location')
-  });
-  if (!res.canceled && res.filePaths.length > 0) {
-    const pathSelected = res.filePaths[0];
-    setSetting('downloadPath', pathSelected);
-    const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (focusedWindow && !focusedWindow.isDestroyed()) {
-      getMainWindow().webContents.send('setting-changed', { key: 'downloadPath', value: pathSelected });
-    }
-    return pathSelected;
-  }
-  return null;
+// Preference read/write, default browser and Widevine IPC.
+require('./main/ipc/preferences')({
+  ipcMain,
+  app,
+  BrowserWindow,
+  shell,
+  dialog,
+  fs,
+  path,
+  getAllSettings,
+  containerStore,
+  getWidevineStatus,
+  browserWindows,
+  tabViews,
+  customBackgroundRules,
+  setSetting,
+  saveAllSettings,
+  applyPerformanceMode,
+  getAllBrowserSessions,
+  broadcastSettingChanged,
+  broadcastLanguageChanged,
+  refreshAllTabBackgrounds,
+  scheduleDebouncedSyncPush,
+  i18n,
+  t,
+  getMainWindow,
+  ensureLinuxDesktopFile,
+  registerWindowsBrowser,
+  getSettingsWindow: () => settingsWindow,
+  getAdblockCustomFilterReloader: () => adblockCustomFilterReloader
 });
 
 let importerWindow = null;
@@ -10341,27 +8110,14 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
   };
 });
 
-ipcMain.handle('add-bookmark', (event, { title, url, parentId, isFolder }) => {
-  return require('./db/history').addBookmark(title, url, parentId, isFolder);
-});
-ipcMain.handle('remove-bookmark', (event, id) => {
-  return require('./db/history').removeBookmark(id);
-});
-ipcMain.handle('get-bookmarks', () => {
-  return require('./db/history').getBookmarks();
-});
-ipcMain.handle('get-bookmarks-tree', () => {
-  const tree = getSetting('bookmarks_tree', null);
-  return Array.isArray(tree) ? tree : null;
-});
-ipcMain.handle('init-empty-bookmarks-tree', () => {
-  const historyDb = require('./db/history');
-  if (Array.isArray(getSetting('bookmarks_tree', null))) return false;
-  const flat = historyDb.getBookmarks();
-  if (Array.isArray(flat) && flat.length > 0) return false;
-  // Do not mark bookmarks as modified or push: this only records that the
-  // profile has no local bookmark tree, avoiding a sync of empty data.
-  return historyDb.setSetting('bookmarks_tree', []);
+// Bookmark, session and pinned-site IPC.
+require('./main/ipc/bookmarks')({
+  ipcMain,
+  BrowserWindow,
+  getWindowState,
+  getSetting,
+  db: require('./db/history'),
+  scheduleDebouncedSyncPush
 });
 
 function isWelcomeUrl(url) {
@@ -10434,73 +8190,22 @@ function saveCurrentSessionFromMain() {
   }
 }
 
-ipcMain.handle('save-session', (event, tabs) => {
-  return require('./db/history').saveSession(tabs);
-});
-ipcMain.handle('load-session', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (state && state.isDetached) {
-    return [];
-  }
-  return require('./db/history').loadSession();
-});
-
 // ---- Container tabs ----
 // Firefox's context identities are extension metadata plus an isolated cookie
 // store. Napture owns both sides natively: these handlers manage the metadata,
 // while WebContentsViews are created with a per-container persistent partition.
-ipcMain.handle('containers:get-state', () => getContainerState());
-
-ipcMain.handle('containers:create', (event, data) => {
-  const created = containerStore.createContainer(data || {});
-  // Load the extensions into the new container's session now, so its first tab
-  // already has content scripts (a password manager icon on the login field)
-  // instead of racing the page load.
-  try {
-    if (created && created.id) registerExtensionsForSession(containerStore.getSessionForContainer(created.id));
-  } catch (e) {}
-  broadcastContainersChanged();
-  return getContainerState();
+// Container tab IPC.
+require('./main/ipc/containers')({
+  ipcMain,
+  containerStore,
+  getContainerState,
+  registerExtensionsForSession,
+  broadcastContainersChanged,
+  closeTabsInContainer,
+  destroyViewPool,
+  ensureContainerSessionConfigured
 });
 
-ipcMain.handle('containers:update', (event, { id, patch } = {}) => {
-  containerStore.updateContainer(id, patch || {});
-  broadcastContainersChanged();
-  return getContainerState();
-});
-
-ipcMain.handle('containers:delete', async (event, { id } = {}) => {
-  const containerId = containerStore.normalizeContainerId(id);
-  closeTabsInContainer(containerId);
-  try {
-    const targetSession = containerStore.getSessionForContainer(containerId);
-    await targetSession.clearStorageData();
-    try { await targetSession.clearCache(); } catch (e) {}
-  } catch (e) {}
-  destroyViewPool(containerId);
-  containerStore.deleteContainer(containerId);
-  broadcastContainersChanged();
-  return getContainerState();
-});
-
-ipcMain.handle('containers:set-site', (event, { url, containerId } = {}) => {
-  containerStore.setSiteContainer(url, containerId);
-  broadcastContainersChanged();
-  return getContainerState();
-});
-
-ipcMain.handle('containers:clear-data', async (event, { id } = {}) => {
-  const containerId = containerStore.normalizeContainerId(id);
-  if (containerId === containerStore.DEFAULT_CONTAINER_ID) {
-    throw new Error('Use Clear Browsing Data for the default container.');
-  }
-  if (!containerStore.getContainer(containerId)) throw new Error('Container not found.');
-  const targetSession = ensureContainerSessionConfigured(containerId);
-  await targetSession.clearStorageData();
-  try { await targetSession.clearCache(); } catch (e) {}
-  return { ok: true };
-});
 ipcMain.handle('consume-update-restart', () => {
   try {
     const marker = readUpdateRestart(app.getPath('userData'));
@@ -10564,349 +8269,46 @@ ipcMain.handle('clear-browsing-data', async (event, options = {}) => {
 // Each container has its own cookie jar and storage, so the site list, cache
 // and permission records are scoped to the selected container. Browsing history
 // is shared by the whole browser and is only shown for the default profile.
-function resolveSiteContainerId(containerId) {
-  const id = containerStore.normalizeContainerId(containerId);
-  return id !== containerStore.DEFAULT_CONTAINER_ID && containerStore.getContainer(id)
-    ? id
-    : containerStore.DEFAULT_CONTAINER_ID;
-}
-
-function getSessionForSiteContainer(containerId) {
-  try {
-    return containerStore.getSessionForContainer(resolveSiteContainerId(containerId));
-  } catch (e) {
-    return session.defaultSession;
-  }
-}
-
-async function buildSiteDataPayload(containerId) {
-  const resolvedContainerId = resolveSiteContainerId(containerId);
-  const targetSession = getSessionForSiteContainer(resolvedContainerId);
-  const isDefaultProfile = resolvedContainerId === containerStore.DEFAULT_CONTAINER_ID;
-  let cookies = [];
-  try { cookies = await targetSession.cookies.get({}); } catch (e) {}
-  let historyRows = [];
-  if (isDefaultProfile) {
-    try { historyRows = require('./db/history').getAllHistory(); } catch (e) {}
-  }
-
-  return {
-    container: { id: resolvedContainerId, name: containerStore.getContainer(resolvedContainerId).name },
-    supported: {
-      cookies: true,
-      cache: typeof targetSession.clearData === 'function',
-      history: isDefaultProfile,
-      permissions: true
-    },
-    sites: siteData.buildSiteSummaries({
-      historyRows,
-      cookieHosts: siteData.summarizeCookies(cookies),
-      permissions: siteData.permissionsForContainer(readSitePermissions(), resolvedContainerId)
-    })
-  };
-}
-
-async function clearSiteStorageData(targetSession, origins, dataTypes) {
-  if (!targetSession || !Array.isArray(origins) || origins.length === 0) return;
-  if (typeof targetSession.clearData === 'function') {
-    await targetSession.clearData({ dataTypes, origins });
-    return;
-  }
-  // Older Electron builds can only filter storage (not cache) by origin.
-  if (dataTypes.includes('cache')) return;
-  const storages = ['cookies', 'localStorage', 'sessionStorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage'];
-  for (const origin of origins) {
-    try { await targetSession.clearStorageData({ origin, storages }); } catch (e) {}
-  }
-}
-
-// clearData's origin filter follows the cookie's origin, but a cookie set on a
-// parent domain (example.com for www.example.com) must be removed explicitly.
-async function removeCookiesForHost(targetSession, host) {
-  if (!targetSession || !targetSession.cookies) return;
-  let cookies = [];
-  try { cookies = await targetSession.cookies.get({}); } catch (e) { return; }
-  for (const cookie of cookies) {
-    if (!cookie || !cookie.name || !siteData.cookieMatchesHost(cookie.domain, host)) continue;
-    const cookieHost = String(cookie.domain || '').replace(/^\./, '');
-    if (!cookieHost) continue;
-    const protocol = cookie.secure ? 'https:' : 'http:';
-    const cookiePath = cookie.path && cookie.path.startsWith('/') ? cookie.path : '/';
-    try { await targetSession.cookies.remove(`${protocol}//${cookieHost}${cookiePath}`, cookie.name); } catch (e) {}
-  }
-}
-
-ipcMain.handle('site-data:list', (event, payload = {}) => buildSiteDataPayload(payload && payload.containerId));
-
-ipcMain.handle('site-data:clear', async (event, payload = {}) => {
-  const containerId = resolveSiteContainerId(payload && payload.containerId);
-  const host = siteData.normalizeHost(payload && payload.host);
-  if (!host) throw new Error('Unknown site.');
-  const categories = new Set(Array.isArray(payload.categories) ? payload.categories : []);
-  const isDefaultProfile = containerId === containerStore.DEFAULT_CONTAINER_ID;
-  const targetSession = getSessionForSiteContainer(containerId);
-
-  let siteHistoryRows = [];
-  if (isDefaultProfile) {
-    let historyRows = [];
-    try { historyRows = require('./db/history').getAllHistory(); } catch (e) {}
-    siteHistoryRows = historyRows.filter((row) => siteData.hostFromUrl(row && row.url) === host);
-  }
-  const origins = siteData.originsForHost(host, siteHistoryRows.map((row) => row.url));
-
-  if (categories.has('cookies')) {
-    await clearSiteStorageData(targetSession, origins, ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems']);
-    await removeCookiesForHost(targetSession, host);
-    try { await targetSession.cookies.flushStore(); } catch (e) {}
-  }
-
-  if (categories.has('cache')) {
-    await clearSiteStorageData(targetSession, origins, ['cache']);
-  }
-
-  if (categories.has('history') && isDefaultProfile) {
-    const ids = siteHistoryRows.map((row) => row.id);
-    if (ids.length > 0) deleteHistoryItems(ids);
-  }
-
-  if (categories.has('permissions')) {
-    const permissionName = String((payload && payload.permission) || '').trim();
-    if (permissionName && siteData.PERMISSION_LABELS[permissionName]) {
-      const cleaned = siteData.removePermissionForHost(readSitePermissions(), host, permissionName, containerId);
-      writeSitePermissions(cleaned.permissions);
-    } else {
-      const cleaned = siteData.removePermissionsForHost(readSitePermissions(), host, containerId);
-      writeSitePermissions(cleaned.permissions);
-    }
-  }
-
-  broadcastSiteDataChanged();
-  return buildSiteDataPayload(containerId);
+require('./main/ipc/site-data')({
+  ipcMain,
+  session,
+  containerStore,
+  siteData,
+  historyDb: require('./db/history'),
+  deleteHistoryItems,
+  clearAllHistory,
+  readSitePermissions,
+  writeSitePermissions,
+  broadcastSiteDataChanged,
+  getPageActionTarget
 });
-
-ipcMain.handle('site-data:clear-all', async (event, payload = {}) => {
-  const containerId = resolveSiteContainerId(payload && payload.containerId);
-  const targetSession = getSessionForSiteContainer(containerId);
-  const dataTypes = ['cache', 'cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers'];
-  try {
-    if (typeof targetSession.clearData === 'function') {
-      await targetSession.clearData({ dataTypes });
-    } else {
-      await targetSession.clearStorageData({
-        storages: ['cookies', 'localStorage', 'sessionStorage', 'appcache', 'shadercache', 'cachestorage', 'serviceworkers', 'indexdb', 'websql']
-      });
-      await targetSession.clearCache();
-    }
-    try { await targetSession.cookies.flushStore(); } catch (e) {}
-  } catch (e) {
-    console.error('Error clearing site data:', e);
-  }
-
-  if (containerId === containerStore.DEFAULT_CONTAINER_ID) clearAllHistory();
-
-  // Only this container's permission records are forgotten.
-  const store = readSitePermissions();
-  const next = {};
-  for (const [key, record] of Object.entries(store)) {
-    if (siteData.parsePermissionStoreKey(key).containerId === containerId) continue;
-    next[key] = record;
-  }
-  writeSitePermissions(next);
-  broadcastSiteDataChanged();
-  return buildSiteDataPayload(containerId);
-});
-
-// Three-dot page menu: clear cache or cookies/site data for the current page's
-// site in the tab's own container, without touching other sites.
-ipcMain.handle('page-actions-clear-site-data', async (event, payload = {}) => {
-  const target = getPageActionTarget(event);
-  if (!target) return { ok: false, error: 'Open a website tab first.' };
-  const host = siteData.hostFromUrl(target.url);
-  if (!host) return { ok: false, error: 'This page has no site data.' };
-  const category = payload && payload.category;
-  if (category !== 'cookies' && category !== 'cache') {
-    return { ok: false, error: 'Unknown site data type.' };
-  }
-  const targetSession = target.view.webContents.session;
-  const origins = siteData.originsForHost(host, [target.url]);
-  try {
-    if (category === 'cookies') {
-      await clearSiteStorageData(targetSession, origins, ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems']);
-      await removeCookiesForHost(targetSession, host);
-      try { await targetSession.cookies.flushStore(); } catch (e) {}
-    } else {
-      await clearSiteStorageData(targetSession, origins, ['cache']);
-    }
-    broadcastSiteDataChanged();
-    return { ok: true, host };
-  } catch (e) {
-    return { ok: false, error: (e && e.message) || 'Could not clear site data.' };
-  }
-});
-
-function getDefaultSettings() {
-  return {
-    profileName: 'Default User',
-    theme: 'dark',
-    dynamicBackground: true,
-    customBackgroundRules: '[]',
-    roundedCorners: true,
-    enableAnimations: true,
-    showHomeBtn: true,
-    sidebarWidth: 240,
-    sidebarCollapsed: false,
-    homeUrl: 'napture://welcome',
-    toolbarLayout: JSON.stringify([
-      { id: 'home-btn', type: 'system', name: 'Home Button', enabled: true },
-      { id: 'sep-1', type: 'separator', name: 'Fixed Separator', enabled: true },
-      { id: 'back-btn', type: 'system', name: 'Back Button', enabled: true },
-      { id: 'forward-btn', type: 'system', name: 'Forward Button', enabled: true },
-      { id: 'reload-btn', type: 'system', name: 'Reload Button', enabled: true },
-      { id: 'margin-1', type: 'margin', name: 'Flexible Space', enabled: true },
-      { id: 'address-container', type: 'system', name: 'Address Bar & Search', enabled: true }
-    ]),
-    sidebarBottomLayout: JSON.stringify([
-      { id: 'downloads-btn', type: 'system', name: 'Recent Downloads', enabled: true },
-      { id: 'history-btn', type: 'system', name: 'Browsing History', enabled: true },
-      { id: 'newtab-btn', type: 'system', name: 'New Tab', enabled: true }
-    ]),
-    defaultZoom: '100',
-    folderHoverOpen: false,
-    switchToExistingTab: true,
-    fontFamily: 'Inter, Outfit, sans-serif',
-    fontSize: 'medium',
-    searchEngine: 'duckduckgo',
-    addressSuggestions: true,
-    inlineAutocomplete: true,
-    showFullUrl: false,
-    safeBrowsing: 'standard',
-    blockCookies: 'incognito',
-    doNotTrack: false,
-    httpsOnly: false,
-    adBlock: true,
-    customFilters: '',
-    startupMode: 'restore_all',
-    downloadPath: app.getPath('downloads'),
-    askSaveLocation: false,
-    showDownloadsOverlay: true,
-    language: 'en-US',
-    spellCheck: true,
-    offerTranslate: true,
-    memorySaver: true,
-    memoryTarget: DEFAULT_MEMORY_TARGET_MB,
-    batterySaver: false,
-    performanceMode: 'balanced',
-    hardwareAcceleration: true,
-    liveCaptions: false,
-    caretBrowsing: false,
-    highContrastOutline: false
-  };
-}
-
-ipcMain.handle('reset-all-settings', () => {
-  const defaults = getDefaultSettings();
-  // Containers and their site assignments are browsing data, not display
-  // preferences. Keep them when resetting preference values.
-  const savedContainers = getSetting('containers', null);
-  const savedContainerSites = getSetting('containerSites', null);
-  resetAllSettings(defaults);
-  try {
-    if (savedContainers !== null) setSetting('containers', savedContainers);
-    if (savedContainerSites !== null) setSetting('containerSites', savedContainerSites);
-  } catch (e) {}
-  refreshAllTabBackgrounds();
-  const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (focusedWindow && !focusedWindow.isDestroyed()) {
-    getMainWindow().webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
-  }
-  return defaults;
-});
-
-ipcMain.handle('reset-all-data', async () => {
-  const defaults = getDefaultSettings();
-  const containerIdsBeforeReset = containerStore.getContainers().map((container) => container.id);
-  resetAllData(defaults);
-
-  // Sleep archives can contain page state; reset-all-data must remove them.
-  try {
-    const archiveDir = getArchivePath();
-    for (const name of fs.readdirSync(archiveDir)) {
-      if (!name.endsWith('.json')) continue;
-      try { fs.unlinkSync(path.join(archiveDir, name)); } catch (e) {}
-    }
-  } catch (e) {}
-
-  // Clear download history
-  downloadHistory = [];
-  saveDownloadHistory();
-
-  // Reset cookie sync state
-  if (syncEngine && typeof syncEngine.resetCookiesSyncState === 'function') {
-    syncEngine.resetCookiesSyncState();
-  }
-
-  // Clear session storage data (cookies, storage, cache) in every container.
-  const resetSessions = getAllBrowserSessions();
-  for (const containerId of containerIdsBeforeReset) {
-    try { resetSessions.push(containerStore.getSessionForContainer(containerId)); } catch (e) {}
-  }
-  for (const targetSession of resetSessions) {
-    try {
-      await targetSession.clearStorageData({
-        storages: ['cookies', 'localStorage', 'sessionStorage', 'appcache', 'shadercache', 'cachestorage', 'serviceworkers', 'indexdb', 'websql']
-      });
-      await targetSession.cookies.flushStore();
-      await targetSession.clearCache();
-      await targetSession.clearHostResolverCache();
-    } catch (e) {
-      console.error('Error clearing session storage data:', e);
-    }
-  }
-  tabContainers.clear();
-  destroyViewPool();
-
-  // Reset tab views and state across all open browser windows
-  if (typeof browserWindows !== 'undefined' && browserWindows) {
-    for (const win of browserWindows) {
-      if (!win || win.isDestroyed()) continue;
-      const state = getWindowState(win);
-      if (state) {
-        for (const tabId of Array.from(state.tabs)) {
-          const view = tabViews.get(tabId);
-          if (view) {
-            try {
-              if (state.activeTabId === tabId) {
-                win.contentView.removeChildView(view);
-              }
-              view.webContents.destroy();
-            } catch (err) {}
-            tabViews.delete(tabId);
-          }
-        }
-        state.tabs.clear();
-        state.mruTabs = [];
-        state.pinnedTabs.clear();
-        state.sleptTabs.clear();
-        state.sleepingTabInfo.clear();
-        state.activeTabId = null;
-      }
-      if (!win.isDestroyed()) {
-        win.webContents.send('reset-all-completed');
-        win.webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
-      }
-    }
-  }
-
-  if (settingsWindow && !settingsWindow.isDestroyed()) {
-    settingsWindow.webContents.send('reset-all-completed');
-    settingsWindow.webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
-  }
-
-  return defaults;
-});
-
-ipcMain.handle('optimize-database', () => {
-  return optimizeDatabase();
+// Settings reset and database maintenance IPC.
+require('./main/ipc/settings')({
+  ipcMain,
+  app,
+  BrowserWindow,
+  fs,
+  path,
+  DEFAULT_MEMORY_TARGET_MB,
+  getSetting,
+  setSetting,
+  resetAllSettings,
+  resetAllData,
+  optimizeDatabase,
+  refreshAllTabBackgrounds,
+  getMainWindow,
+  containerStore,
+  getArchivePath,
+  saveDownloadHistory,
+  setDownloadHistory: (history) => { downloadHistory = history; },
+  syncEngine,
+  getAllBrowserSessions,
+  tabContainers,
+  destroyViewPool,
+  browserWindows,
+  getWindowState,
+  tabViews,
+  getSettingsWindow: () => settingsWindow
 });
 
 function calculateRemainingTimeStr(receivedBytes, totalBytes, startTime) {
@@ -10957,114 +8359,21 @@ function broadcastDownloadUpdated() {
   }
 }
 
-ipcMain.handle('get-file-icon', async (event, filePath) => {
-  if (!filePath || typeof filePath !== 'string') return null;
-  try {
-    if (app && typeof app.getFileIcon === 'function') {
-      const nativeImg = await app.getFileIcon(filePath, { size: 'normal' });
-      if (nativeImg && !nativeImg.isEmpty()) {
-        return nativeImg.toDataURL();
-      }
-    }
-  } catch (e) {}
-  return null;
-});
-
-ipcMain.handle('get-recent-downloads', () => {
-  return downloadHistory;
-});
-
-ipcMain.handle('pause-download', (event, id) => {
-  const item = activeDownloadItems.get(id);
-  if (item && !item.isPaused()) {
-    try { item.pause(); } catch (e) {}
-    const record = downloadHistory.find(i => i.id === id);
-    if (record) {
-      record.paused = true;
-      record.timeStr = t('status_paused');
-    }
-    broadcastDownloadUpdated();
-    return true;
-  }
-  return false;
-});
-
-ipcMain.handle('resume-download', (event, id) => {
-  const item = activeDownloadItems.get(id);
-  if (item && item.isPaused()) {
-    try { item.resume(); } catch (e) {}
-    const record = downloadHistory.find(i => i.id === id);
-    if (record) {
-      record.paused = false;
-      record.timeStr = t('status_resuming');
-    }
-    broadcastDownloadUpdated();
-    return true;
-  }
-  return false;
-});
-
-ipcMain.handle('cancel-download', (event, id) => {
-  // yt-dlp media downloads are processes, not DownloadItems.
-  const mediaTask = activeMediaDownloads.get(id);
-  if (mediaTask) {
-    mediaTask.cancelled = true;
-    try { mediaTask.child.kill(); } catch (e) {}
-    const mediaRecord = mediaTask.record;
-    if (mediaRecord) {
-      mediaRecord.cancelled = true;
-      mediaRecord.failed = false;
-      mediaRecord.completed = false;
-      mediaRecord.paused = false;
-      mediaRecord.timeStr = t('status_cancelled');
-    }
-    saveDownloadHistory();
-    broadcastDownloadUpdated();
-    return true;
-  }
-
-  const item = activeDownloadItems.get(id);
-  if (item) {
-    try { item.cancel(); } catch (e) {}
-    activeDownloadItems.delete(id);
-  }
-  const record = downloadHistory.find(i => i.id === id);
-  if (record) {
-    record.cancelled = true;
-    record.completed = false;
-    record.paused = false;
-    record.timeStr = t('status_cancelled');
-  }
-  saveDownloadHistory();
-  broadcastDownloadUpdated();
-  return true;
-});
-
-ipcMain.handle('clear-downloads-history', () => {
-  downloadHistory = downloadHistory.filter(item => !item.completed && !item.cancelled);
-  saveDownloadHistory();
-  broadcastDownloadUpdated();
-  return true;
-});
-
-ipcMain.handle('delete-download-item', (event, id) => {
-  const mediaTask = activeMediaDownloads.get(id);
-  if (mediaTask) {
-    mediaTask.cancelled = true;
-    try { mediaTask.child.kill(); } catch (e) {}
-    activeMediaDownloads.delete(id);
-  }
-  downloadHistory = downloadHistory.filter(i => i.id !== id);
-  saveDownloadHistory();
-  broadcastDownloadUpdated();
-  return true;
-});
-
-ipcMain.handle('open-downloads-folder', () => {
-  const configuredDir = getSetting('downloadPath', app.getPath('downloads'));
-  const targetDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
-  shell.openPath(targetDir);
-  return true;
+// Download IPC (history, pause/resume/cancel, file reveal).
+require('./main/ipc/downloads')({
+  ipcMain,
+  app,
+  fs,
+  path,
+  shell,
+  t,
+  getSetting,
+  saveDownloadHistory,
+  broadcastDownloadUpdated,
+  activeDownloadItems,
+  activeMediaDownloads,
+  getDownloadHistory: () => downloadHistory,
+  setDownloadHistory: (next) => { downloadHistory = next; }
 });
 
 // --- Built-in media downloader (yt-dlp backend, issue #36) ---
@@ -11338,20 +8647,13 @@ ipcMain.handle('start-media-download', (event, payload) => {
   return { ok: true, id, name: record.name };
 });
 
-ipcMain.handle('get-history', (event, query) => {
-  return searchHistory(query);
-});
-
-ipcMain.handle('delete-history-item', (event, id) => {
-  return deleteHistoryItem(id);
-});
-
-ipcMain.handle('delete-history-items', (event, ids) => {
-  return deleteHistoryItems(ids);
-});
-
-ipcMain.handle('clear-all-history', () => {
-  return clearAllHistory();
+// History IPC.
+require('./main/ipc/history')({
+  ipcMain,
+  searchHistory,
+  deleteHistoryItem,
+  deleteHistoryItems,
+  clearAllHistory
 });
 
 // --- Napture Zero-Knowledge Sync IPC Handlers ---
@@ -11450,32 +8752,6 @@ function scheduleDebouncedSyncPush() {
 }
 setHistoryChangeListener(scheduleDebouncedSyncPush);
 
-ipcMain.handle('save-bookmarks-tree', (event, tree) => {
-  if (Array.isArray(tree)) {
-    const historyDb = require('./db/history');
-    const now = Date.now();
-    historyDb.setSetting('bookmarks_tree', tree);
-    historyDb.setSetting('bookmarks_last_modified', now);
-    try {
-      historyDb.clearAllBookmarks();
-      historyDb.addBookmarksBatch(tree, 0);
-    } catch (e) {}
-    scheduleDebouncedSyncPush();
-  }
-  return true;
-});
-
-ipcMain.handle('save-pinned-sites', (event, sites) => {
-  if (Array.isArray(sites)) {
-    const historyDb = require('./db/history');
-    const now = Date.now();
-    historyDb.setSetting('pinned_sites_sync', sites);
-    historyDb.setSetting('pinned_sites_last_modified', now);
-    scheduleDebouncedSyncPush();
-  }
-  return true;
-});
-
 // Configure real-time sync broadcast to all active windows
 syncEngine.setSyncUpdateNotifier((data) => {
   const { BrowserWindow, session } = require('electron');
@@ -11516,164 +8792,33 @@ syncEngine.setSyncUpdateNotifier((data) => {
   });
 });
 
-ipcMain.handle('sync:get-status', async () => {
-  return await syncEngine.getSyncStatus();
+// Zero-knowledge sync IPC.
+require('./main/ipc/sync')({
+  ipcMain,
+  syncEngine,
+  getCookiesForSync
 });
 
-ipcMain.handle('sync:init-group', async (event, name) => {
-  return await syncEngine.initSyncGroup(name);
-});
-
-ipcMain.handle('sync:generate-code', async () => {
-  return await syncEngine.generatePairingCode();
-});
-
-ipcMain.handle('sync:join-group', async (event, { code, name }) => {
-  return await syncEngine.joinWithPairingCode(code, name);
-});
-
-ipcMain.handle('sync:unlink-device', async (event, deviceId) => {
-  return await syncEngine.unlinkDevice(deviceId);
-});
-
-ipcMain.handle('sync:rename-device', async (event, { deviceId, name }) => {
-  return await syncEngine.renameDevice(deviceId, name);
-});
-
-ipcMain.handle('sync:leave-group', () => {
-  return syncEngine.leaveSyncGroup();
-});
-
-ipcMain.handle('sync:sync-now', async () => {
-  return await syncEngine.syncData(getCookiesForSync);
-});
-
-ipcMain.handle('sync:set-option', (event, options) => {
-  return syncEngine.setSyncOptions(options);
-});
-
-function resolveDownloadItemPath(itemData) {
-  const configuredDir = getSetting('downloadPath', app.getPath('downloads'));
-  const fallbackDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
-  if (!itemData) return { targetPath: null, fallbackDir };
-  let targetPath = typeof itemData === 'string' ? itemData : itemData.path;
-  if (!targetPath && itemData && itemData.name) {
-    targetPath = path.join(fallbackDir, itemData.name);
-  }
-  return { targetPath, fallbackDir };
-}
-
-function handleOpenFile(itemData) {
-  const { targetPath, fallbackDir } = resolveDownloadItemPath(itemData);
-  if (targetPath && fs.existsSync(targetPath)) {
-    shell.openPath(targetPath);
-  } else {
-    shell.openPath(fallbackDir);
-  }
-}
-
-function handleShowInFolder(itemData) {
-  const { targetPath, fallbackDir } = resolveDownloadItemPath(itemData);
-  if (targetPath && fs.existsSync(targetPath)) {
-    shell.showItemInFolder(targetPath);
-  } else {
-    shell.openPath(fallbackDir);
-  }
-}
-
-ipcMain.on('open-downloaded-file', (event, itemData) => {
-  handleOpenFile(itemData);
-});
-
-ipcMain.handle('open-downloaded-file', (event, itemData) => {
-  handleOpenFile(itemData);
-  return true;
-});
-
-ipcMain.on('show-downloaded-file-in-folder', (event, itemData) => {
-  handleShowInFolder(itemData);
-});
-
-ipcMain.handle('show-downloaded-file-in-folder', (event, itemData) => {
-  handleShowInFolder(itemData);
-  return true;
-});
-
-ipcMain.on('toggle-omnibar-popup', (event, { type, rect, data } = {}) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (!win || win.isDestroyed()) return;
-  const state = getWindowState(win);
-  if (!state) return;
-
-  if (state.isOmnibarPopupVisible && state.activeOmnibarPopupType === type) {
-    hideOmnibarPopup(win);
-    return;
-  }
-
-  const themeColor = resolveStoredThemeColor(state.activeTabId);
-  const pagePalette = sitePalette.buildSitePalette(themeColor);
-  const isLight = pagePalette ? pagePalette.isLight : !nativeTheme.shouldUseDarkColors;
-  showOmnibarPopup(win, type, rect, isLight, pagePalette ? pagePalette.tokens : null, data || null);
-});
-
-ipcMain.on('hide-omnibar-popup', (event) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (win && !win.isDestroyed()) {
-    hideOmnibarPopup(win);
-  }
-});
-
-ipcMain.on('set-omnibar-popup-height', (event, height) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (!win || win.isDestroyed()) return;
-  const state = getWindowState(win);
-  if (!state || !state.omnibarPopupView || !state.isOmnibarPopupVisible) return;
-
-  const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
-  const currentBounds = state.omnibarPopupView.getBounds();
-  const maxHeight = Math.max(100, winContentBounds.height - currentBounds.y - 12);
-  const clampedHeight = Math.min(Math.max(Math.round(height), 80), maxHeight);
-
-  state.omnibarPopupView.setBounds({
-    x: currentBounds.x,
-    y: currentBounds.y,
-    width: currentBounds.width,
-    height: clampedHeight
-  });
-});
-
-ipcMain.on('omnibar-popup-action', (event, { action, data }) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (win && !win.isDestroyed()) {
-    hideOmnibarPopup(win);
-    if (action === 'open-download') {
-      let targetPath = data && data.path;
-      if (!targetPath && data && data.name) {
-        targetPath = path.join(app.getPath('downloads'), data.name);
-      }
-      if (targetPath && fs.existsSync(targetPath)) {
-        shell.openPath(targetPath);
-      } else {
-        shell.openPath(app.getPath('downloads'));
-      }
-    } else if (action === 'open-downloads-folder') {
-      shell.openPath(app.getPath('downloads'));
-    } else if (action === 'clear-downloads') {
-      downloadHistory = [];
-      saveDownloadHistory();
-      win.webContents.send('download-updated', []);
-    } else if (action === 'clear-history') {
-      clearAllHistory();
-      win.webContents.send('omnibar-popup-action', { action, data });
-    } else {
-      win.webContents.send('omnibar-popup-action', { action, data });
-    }
-  }
-});
-
-ipcMain.on('page-clicked', (event) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  dismissPagePopups(win);
+// Omnibar popup and page-click IPC.
+require('./main/ipc/omnibar-popup')({
+  ipcMain,
+  app,
+  fs,
+  path,
+  shell,
+  nativeTheme,
+  BrowserWindow,
+  browserWindows,
+  getWindowFromWebContents,
+  getWindowState,
+  showOmnibarPopup,
+  hideOmnibarPopup,
+  dismissPagePopups,
+  resolveStoredThemeColor,
+  sitePalette,
+  setDownloadHistory: (history) => { downloadHistory = history; },
+  saveDownloadHistory,
+  clearAllHistory
 });
 
 // Broadcast close-all-popups when user clicks inside any WebContentsView page

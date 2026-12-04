@@ -8,7 +8,10 @@ const vm = require('vm');
 const { JSDOM } = require('jsdom');
 
 const root = path.join(__dirname, '..', '..');
-const main = fs.readFileSync(path.join(root, 'napture', 'main.js'), 'utf8');
+// The menu builder lives in the extracted overlay module, which is part of the
+// main process; read both so the source assertions keep their full coverage.
+const main = fs.readFileSync(path.join(root, 'napture', 'main.js'), 'utf8')
+  + fs.readFileSync(path.join(root, 'napture', 'main', 'overlays.js'), 'utf8');
 const { menuDepth } = require(path.join(root, 'napture', 'styles', 'design-tokens.js'));
 
 const QUALITY = (label, kind, quality) => ({
@@ -57,9 +60,12 @@ function renderMenuHtml(template) {
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
 
+  // The builder reaches menu actions through the overlay module's accessor.
+  const contextMenuActions = new Map();
   const sandbox = {
     submenus: [],
-    contextMenuActions: new Map(),
+    contextMenuActions,
+    getContextMenuActions: () => contextMenuActions,
     nextActionIndex: 0,
     escapeHtml: (value) => String(value == null ? '' : value),
     menuOuterHeight: () => 30

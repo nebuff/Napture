@@ -1,0 +1,1472 @@
+// Overlay subsystem: the views Napture floats above a page (context menu,
+// omnibar popup, page colour picker and permission prompts) plus the IPC
+// channels they own. The main process supplies window/tab state through the
+// factory contract so this module never reaches back into main.js.
+module.exports = function createOverlays(deps) {
+  const {
+    WebContentsView,
+    ipcMain,
+    path,
+    MENU_GEOMETRY,
+    menuOuterHeight,
+    menuOuterWidth,
+    menuDepth,
+    menuChainWidth,
+    browserWindows,
+    sitePalette,
+    siteData,
+    permissionPrompts,
+    getDesignSystemCss,
+    escapeHtml,
+    t,
+    getAppLang,
+    getDownloadHistory,
+    getMainWindow,
+    getWindowFromWebContents,
+    getWindowState,
+    getActiveView,
+    hideExtensionPopup,
+    resolveStoredThemeColor,
+    isWelcomeUrl,
+    recordSitePermission,
+    storedPermissionDecision,
+    grantEphemeralPermission,
+    hasEphemeralPermission,
+    getContextMenuActions,
+    setContextMenuTarget
+  } = deps;
+
+function hideSuggestionsView(win) {
+  if (!win) return;
+  const state = getWindowState(win);
+  if (state && state.suggestionsView) {
+    state.suggestionsView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    if (win.contentView && win.contentView.children.includes(state.suggestionsView)) {
+      win.contentView.removeChildView(state.suggestionsView);
+    }
+    scheduleOverlayTeardown(win, state, 'suggestions');
+  }
+}
+
+function hideContextMenu(win) {
+  if (!win) win = getMainWindow();
+  if (!win) return;
+  const state = getWindowState(win);
+  if (state && state.contextMenuView) {
+    const wasVisible = !!state.isContextMenuVisible;
+    state.isContextMenuVisible = false;
+    state.pendingContextMenu = null;
+    try {
+      state.contextMenuView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+      if (typeof state.contextMenuView.setIgnoreMouseEvents === 'function') {
+        state.contextMenuView.setIgnoreMouseEvents(true, { forward: true });
+      }
+      if (wasVisible && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) {
+        state.contextMenuView.webContents.executeJavaScript("if (window.hideContent) window.hideContent();").catch(() => {});
+        try {
+          if (!win.isDestroyed && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+            win.webContents.send('context-menu-closed');
+          }
+        } catch (e) {}
+      }
+    } catch (e) {
+      console.error('[ContextMenu] hideContextMenu error:', e);
+    }
+    scheduleOverlayTeardown(win, state, 'contextMenu');
+  }
+  setContextMenuTarget(null);
+}
+
+function hideOmnibarPopup(win) {
+  if (!win) win = getMainWindow();
+  if (!win || win.isDestroyed()) return;
+  const state = getWindowState(win);
+  if (state && state.omnibarPopupView) {
+    const wasVisible = !!state.isOmnibarPopupVisible;
+    state.isOmnibarPopupVisible = false;
+    state.activeOmnibarPopupType = null;
+    state.pendingOmnibarPopup = null;
+    try {
+      state.omnibarPopupView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+      if (typeof state.omnibarPopupView.setIgnoreMouseEvents === 'function') {
+        state.omnibarPopupView.setIgnoreMouseEvents(true, { forward: true });
+      }
+      if (wasVisible && state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) {
+        state.omnibarPopupView.webContents.executeJavaScript("if (window.hidePopup) window.hidePopup();").catch(() => {});
+      }
+    } catch (e) {
+      console.error('[OmnibarPopup] hideOmnibarPopup error:', e);
+    }
+    scheduleOverlayTeardown(win, state, 'omnibar');
+  }
+}
+
+// Popups that float above the page (context menu, omnibar popup, extension
+// popup, chrome menus) close whenever the user presses inside the page itself.
+// The page preload reports presses from the main frame, and before-mouse-event
+// reports presses from every frame, so this is the one dismissal path.
+function dismissPagePopups(win) {
+  if (!win || win.isDestroyed()) return;
+  hideContextMenu(win);
+  hideOmnibarPopup(win);
+  hideExtensionPopup(win);
+  try {
+    if (win.webContents && !win.webContents.isDestroyed()) {
+      win.webContents.send('close-all-popups');
+    }
+  } catch (e) {}
+}
+
+function clearOverlayTeardown(state, key) {
+  if (!state || !state._overlayTeardownTimers) return;
+  const timer = state._overlayTeardownTimers[key];
+  if (timer) {
+    clearTimeout(timer);
+    delete state._overlayTeardownTimers[key];
+  }
+}
+
+// Hidden overlay views keep a whole renderer process alive. Tear them down after
+// a minute of disuse; they are recreated on the next click.
+function scheduleOverlayTeardown(win, state, key, delayMs = 60000) {
+  if (!win || win.isDestroyed() || !state) return;
+  state._overlayTeardownTimers = state._overlayTeardownTimers || {};
+  clearOverlayTeardown(state, key);
+
+  const timer = setTimeout(() => {
+    if (!state._overlayTeardownTimers || state._overlayTeardownTimers[key] !== timer) return;
+    delete state._overlayTeardownTimers[key];
+    if (!win || win.isDestroyed()) return;
+
+    const view = key === 'omnibar'
+      ? state.omnibarPopupView
+      : key === 'suggestions'
+        ? state.suggestionsView
+        : key === 'pageColor'
+          ? state.pageColorPickerView
+          : state.contextMenuView;
+    if (!view) return;
+    if (key === 'omnibar' && state.isOmnibarPopupVisible) return;
+    if (key === 'pageColor' && state.isPageColorPickerVisible) return;
+
+    try {
+      if (win.contentView && win.contentView.children && win.contentView.children.includes(view)) {
+        win.contentView.removeChildView(view);
+      }
+    } catch (e) {}
+    try {
+      if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
+    } catch (e) {}
+
+    if (key === 'omnibar') {
+      state.omnibarPopupView = null;
+      state.isOmnibarPopupViewLoaded = false;
+      state.pendingOmnibarPopup = null;
+    } else if (key === 'suggestions') {
+      state.suggestionsView = null;
+      state.isSuggestionsViewLoaded = false;
+    } else if (key === 'pageColor') {
+      state.pageColorPickerView = null;
+      state.isPageColorPickerLoaded = false;
+      state.pendingPageColorPicker = null;
+    } else {
+      state.contextMenuView = null;
+      state.isContextMenuViewLoaded = false;
+      state.pendingContextMenu = null;
+    }
+  }, delayMs);
+  if (timer.unref) timer.unref();
+  state._overlayTeardownTimers[key] = timer;
+}
+
+// Overlay renderers are created lazily: every WebContentsView costs a full
+// renderer process, and most windows never open the omnibar popup.
+function initOmnibarPopupOverlay(win, state) {
+  if (state.omnibarPopupView && state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) return;
+  state.omnibarPopupView = null;
+  state.isOmnibarPopupVisible = false;
+  state.activeOmnibarPopupType = null;
+  state.isOmnibarPopupViewLoaded = false;
+  state.pendingOmnibarPopup = null;
+  state.lastOmnibarPopupRect = null;
+}
+
+function ensureOmnibarPopupOverlay(win, state) {
+  if (state.omnibarPopupView && state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) return state.omnibarPopupView;
+  clearOverlayTeardown(state, 'omnibar');
+  state.isOmnibarPopupViewLoaded = false;
+
+  state.omnibarPopupView = new WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  state.omnibarPopupView.setBackgroundColor('#00000000');
+  if (typeof state.omnibarPopupView.setIgnoreMouseEvents === 'function') {
+    state.omnibarPopupView.setIgnoreMouseEvents(true, { forward: true });
+  }
+  state.isOmnibarPopupVisible = false;
+  state.activeOmnibarPopupType = null;
+  state.isOmnibarPopupViewLoaded = false;
+  state.pendingOmnibarPopup = null;
+  state.lastOmnibarPopupRect = null;
+
+  state.omnibarPopupView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+  if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.omnibarPopupView)) {
+    win.contentView.addChildView(state.omnibarPopupView);
+  }
+  state.omnibarPopupView.webContents.loadFile(path.join(__dirname, 'renderer', 'omnibar-popup.html'), { query: { lang: getAppLang() } })
+    .then(() => {
+      state.isOmnibarPopupViewLoaded = true;
+      if (state.pendingOmnibarPopup) {
+        const { type, rect, isLight, paletteTokens, popupData } = state.pendingOmnibarPopup;
+        state.pendingOmnibarPopup = null;
+        showOmnibarPopup(win, type, rect, isLight, paletteTokens, popupData);
+      }
+    })
+    .catch((err) => {
+      console.error('[OmnibarPopup] Failed to load omnibar popup:', err);
+    });
+
+  return state.omnibarPopupView;
+}
+
+function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupData = null) {
+  if (!win || win.isDestroyed()) return;
+  const state = getWindowState(win);
+  if (!state) return;
+
+  clearOverlayTeardown(state, 'omnibar');
+  if (!state.omnibarPopupView || !state.omnibarPopupView.webContents || state.omnibarPopupView.webContents.isDestroyed()) {
+    state.omnibarPopupView = null;
+    ensureOmnibarPopupOverlay(win, state);
+  }
+
+  state.lastOmnibarPopupRect = rect;
+  const omnibarPopupView = state.omnibarPopupView;
+  if (!omnibarPopupView || !omnibarPopupView.webContents || omnibarPopupView.webContents.isDestroyed()) return;
+
+  if (!state.isOmnibarPopupViewLoaded) {
+    state.pendingOmnibarPopup = { type, rect, isLight, paletteTokens, popupData };
+    return;
+  }
+
+  const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
+
+  let htmlItems = '';
+  let menuItemCount = 0;
+  let menuDividerCount = 0;
+
+  if (type === 'downloads') {
+    const recent = (getDownloadHistory() || []).slice(0, 5);
+    if (recent.length === 0) {
+      htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_downloads'))}</span></button>`;
+      menuItemCount++;
+    } else {
+      recent.forEach((item) => {
+        const safeName = escapeHtml(item.name || t('download'));
+        let metaText = t('status_done');
+        if (item.failed) {
+          metaText = t('status_failed');
+        } else if (!item.completed && !item.cancelled) {
+          metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : t('status_downloading'));
+        } else if (item.cancelled) {
+          metaText = t('status_cancelled');
+        } else if (item.sizeStr) {
+          metaText = item.sizeStr;
+        }
+        const payloadStr = encodeURIComponent(JSON.stringify({ id: item.id || '', path: item.path || '', name: item.name || '' }));
+        const iconMarkup = item.iconUrl
+          ? `<img src="${item.iconUrl}" width="16" height="16" alt="" />`
+          : `<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>`;
+        htmlItems += `
+          <button class="nb-menu__item" role="menuitem" data-action="open-download" data-payload="${payloadStr}">
+            <span class="nb-menu__icon">${iconMarkup}</span>
+            <span class="nb-menu__label">${safeName}</span>
+            <span class="nb-menu__meta">${escapeHtml(metaText)}</span>
+          </button>
+        `;
+        menuItemCount++;
+      });
+    }
+
+    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
+    menuDividerCount++;
+
+    const showAllDownloadsPayload = encodeURIComponent(JSON.stringify({ url: 'napture://downloads', newTab: true }));
+    htmlItems += `
+      <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${showAllDownloadsPayload}">
+        <span class="nb-menu__icon">
+          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+        </span>
+        <span class="nb-menu__label">${escapeHtml(t('show_all_downloads'))}</span>
+        <span class="nb-menu__meta">Ctrl+J</span>
+      </button>
+    `;
+    menuItemCount++;
+  } else if (type === 'history') {
+    const historyList = (typeof searchHistory === 'function' ? searchHistory('') : []) || [];
+    const recent = historyList.slice(0, 5);
+    if (recent.length === 0) {
+      htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_history'))}</span></button>`;
+      menuItemCount++;
+    } else {
+      recent.forEach((item) => {
+        const safeTitle = escapeHtml(item.title || item.url || t('history_item'));
+        let domain = '';
+        try {
+          if (item.url) domain = new URL(item.url).hostname;
+        } catch(e) {}
+        const faviconUrl = item.favicon_url || (domain ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32` : '');
+        const iconMarkup = faviconUrl
+          ? `<img src="${faviconUrl}" width="15" height="15" alt="" onerror="this.style.display='none'" />`
+          : `<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>`;
+        let timeStr = '';
+        const timestamp = item.last_visited_timestamp || item.timestamp;
+        if (timestamp) {
+          try {
+            timeStr = new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          } catch(e) {}
+        }
+        const itemPayloadStr = encodeURIComponent(JSON.stringify({ url: item.url, newTab: false }));
+        htmlItems += `
+          <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${itemPayloadStr}">
+            <span class="nb-menu__icon">${iconMarkup}</span>
+            <span class="nb-menu__label">${safeTitle}</span>
+            ${timeStr ? `<span class="nb-menu__meta">${escapeHtml(timeStr)}</span>` : ''}
+          </button>
+        `;
+        menuItemCount++;
+      });
+    }
+
+    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
+    menuDividerCount++;
+
+    const showAllHistoryPayload = encodeURIComponent(JSON.stringify({ url: 'napture://history', newTab: true }));
+    htmlItems += `
+      <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${showAllHistoryPayload}">
+        <span class="nb-menu__icon">
+          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+        </span>
+        <span class="nb-menu__label">${escapeHtml(t('show_all_history'))}</span>
+        <span class="nb-menu__meta">Ctrl+H</span>
+      </button>
+      <button class="nb-menu__item" role="menuitem" data-action="clear-history">
+        <span class="nb-menu__icon">
+          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+          </svg>
+        </span>
+        <span class="nb-menu__label">${escapeHtml(t('clear_recent_history'))}</span>
+      </button>
+    `;
+    menuItemCount += 2;
+  } else if (type === 'containers') {
+    const containers = popupData && Array.isArray(popupData.containers) ? popupData.containers : [];
+    const currentId = popupData && popupData.currentId ? String(popupData.currentId) : 'none';
+    const assignedId = popupData && popupData.assignedId ? String(popupData.assignedId) : null;
+    const isAssign = !!(popupData && popupData.mode === 'assign');
+
+    const containerChoice = (id, name, color) => {
+      const payload = encodeURIComponent(JSON.stringify({ containerId: id }));
+      const hint = isAssign
+        ? (assignedId === id ? t('assigned') : '')
+        : (currentId === id ? t('current') : '');
+      const swatch = id === 'none'
+        ? '<span class="container-swatch is-none"></span>'
+        : `<span class="container-swatch" style="background:${escapeHtml(color || 'transparent')}"></span>`;
+      htmlItems += `
+        <button class="nb-menu__item" role="menuitem" data-action="container-pick" data-payload="${payload}">
+          <span class="nb-menu__icon">${swatch}</span>
+          <span class="nb-menu__label">${escapeHtml(name)}</span>
+          ${hint ? `<span class="nb-menu__meta">${hint}</span>` : ''}
+        </button>
+      `;
+      menuItemCount++;
+    };
+
+    containerChoice('none', t('no_container'), null);
+    containers.forEach((container) => {
+      containerChoice(String(container.id), container.name || container.id, container.color);
+    });
+
+    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
+    menuDividerCount++;
+    htmlItems += `
+      <button class="nb-menu__item" role="menuitem" data-action="container-manage">
+        <span class="nb-menu__label">${escapeHtml(t('manage_containers'))}</span>
+      </button>
+    `;
+    menuItemCount++;
+  }
+
+  const menuWidth = type === 'containers' ? 260 : 300;
+  const menuHeight = menuOuterHeight(menuItemCount, menuDividerCount);
+
+  let x = winContentBounds.width - menuWidth - 10;
+  let y = 54;
+
+  if (rect) {
+    if (typeof rect.left === 'number' && rect.left < 150) {
+      // Sidebar button: position popup as a flyout to the right of the sidebar button
+      x = Math.round(rect.right + 6);
+      y = Math.round(rect.top);
+    } else if (typeof rect.right === 'number') {
+      // Toolbar button. The container chooser opens from the badge toward the
+      // right so it reads as attached to the badge; other toolbar popups keep
+      // their right-aligned placement.
+      x = type === 'containers' ? Math.round(rect.left) : Math.round(rect.right - menuWidth);
+      y = Math.round(rect.bottom + 4);
+    }
+  }
+
+  if (y + menuHeight > winContentBounds.height - 8) {
+    if (rect && typeof rect.top === 'number' && rect.left >= 150) {
+      y = Math.max(8, Math.round(rect.top - menuHeight - 4));
+    } else {
+      y = Math.max(8, winContentBounds.height - menuHeight - 8);
+    }
+  }
+  if (x + menuWidth > winContentBounds.width - 8) {
+    x = Math.max(8, winContentBounds.width - menuWidth - 8);
+  }
+  if (x < 8) x = 8;
+
+  if (win.contentView && win.contentView.children) {
+    if (!win.contentView.children.includes(omnibarPopupView)) {
+      win.contentView.addChildView(omnibarPopupView);
+    } else {
+      const idx = win.contentView.children.indexOf(omnibarPopupView);
+      if (idx !== win.contentView.children.length - 1) {
+        win.contentView.addChildView(omnibarPopupView);
+      }
+    }
+  }
+
+  if (typeof omnibarPopupView.setIgnoreMouseEvents === 'function') {
+    omnibarPopupView.setIgnoreMouseEvents(false);
+  }
+
+  omnibarPopupView.setBounds({ x, y, width: menuWidth, height: menuHeight });
+  state.isOmnibarPopupVisible = true;
+  state.activeOmnibarPopupType = type;
+
+  const argsArray = [htmlItems, isLight, paletteTokens];
+
+  const updateScript = `(function() {
+    const args = ${JSON.stringify(argsArray)};
+    if (window.updateContent) {
+      window.updateContent.apply(null, args);
+    } else {
+      window.pendingUpdate = args;
+      let attempts = 0;
+      const interval = setInterval(function() {
+        attempts++;
+        if (window.updateContent) {
+          clearInterval(interval);
+          window.updateContent.apply(null, window.pendingUpdate || args);
+        } else if (attempts >= 20) {
+          clearInterval(interval);
+        }
+      }, 10);
+    }
+  })();`;
+
+  omnibarPopupView.webContents.executeJavaScript(updateScript).catch((err) => {
+    console.error('[OmnibarPopup] executeJavaScript failed:', err);
+    state.omnibarPopupView = null;
+    hideOmnibarPopup(win);
+  });
+}
+
+function initContextMenuOverlay(win, state) {
+  if (state.contextMenuView && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) return;
+  state.contextMenuView = null;
+  state.isContextMenuViewLoaded = false;
+  state.isContextMenuVisible = false;
+  state.pendingContextMenu = null;
+}
+
+function ensureContextMenuOverlay(win, state) {
+  if (state.contextMenuView && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) return state.contextMenuView;
+  clearOverlayTeardown(state, 'contextMenu');
+  state.isContextMenuViewLoaded = false;
+  state.contextMenuView = new WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  state.contextMenuView.setBackgroundColor('#00000000');
+  if (typeof state.contextMenuView.setIgnoreMouseEvents === 'function') {
+    state.contextMenuView.setIgnoreMouseEvents(true, { forward: true });
+  }
+  state.isContextMenuViewLoaded = false;
+
+  const popupHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:;">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    /* Tokens and components: napture/styles/design-system.css */
+    ${getDesignSystemCss()}
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+      margin: 0;
+      padding: 0;
+    }
+    #menuRoot {
+      position: absolute;
+      inset: 0;
+    }
+    /* The overlay is sized to the parent menu plus its nested panel. */
+    .nb-menu {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: ${MENU_GEOMETRY.width}px;
+      height: auto;
+      transform-origin: top left;
+      animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
+    }
+    .nb-menu--submenu {
+      left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
+      z-index: 1;
+    }
+    .nb-menu__icon .container-swatch {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: var(--nb-radius-full);
+    }
+    .nb-menu__icon .container-swatch.is-none {
+      background: transparent;
+      border: 1px dashed var(--nb-border-strong);
+    }
+    /* Near the right edge the parent stays under the pointer and the nested
+       panel opens to its left. */
+    body[data-submenu-side="left"] .nb-menu {
+      left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
+    }
+    body[data-submenu-side="left"] .nb-menu--submenu {
+      left: 0;
+    }
+    .nb-menu.is-hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="menuRoot">
+    <div class="nb-menu" id="menuContainer" role="menu"></div>
+    <div class="nb-menu nb-menu--submenu is-hidden" id="submenuContainer" role="menu"></div>
+  </div>
+  <script>
+    const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
+    const MENU_STEP = ${MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width};
+    let menuDepthLevels = 0;
+
+    function triggerAction(index) {
+      if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
+        window.naptureAPI.contextMenuAction(index);
+      }
+    }
+    // Every nesting level gets its own panel, so Download Media › Audio › MP3 ›
+    // 192 kbps works. Panels are created on demand and positioned from the
+    // depth the main process reserved room for.
+    function rootMenu() {
+      return document.getElementById('menuContainer');
+    }
+    function panelForLevel(level) {
+      if (level <= 0) return rootMenu();
+      return document.getElementById(level === 1 ? 'submenuContainer' : 'submenuContainer' + level);
+    }
+    function panelFor(level) {
+      const existing = panelForLevel(level);
+      if (existing) return existing;
+      const host = document.getElementById('menuRoot');
+      if (!host) return null;
+      const panel = document.createElement('div');
+      panel.className = 'nb-menu nb-menu--submenu is-hidden';
+      panel.id = 'submenuContainer' + level;
+      panel.setAttribute('role', 'menu');
+      host.appendChild(panel);
+      return panel;
+    }
+    function placePanel(panel, level) {
+      if (!panel) return;
+      panel.dataset.level = String(level);
+      const side = document.body.getAttribute('data-submenu-side') === 'left' ? 'left' : 'right';
+      const left = side === 'left' ? (menuDepthLevels - level) * MENU_STEP : level * MENU_STEP;
+      panel.style.left = left + 'px';
+    }
+    function levelOf(item) {
+      const panel = item ? item.closest('.nb-menu') : null;
+      return panel && panel.dataset.level ? Number(panel.dataset.level) : 0;
+    }
+    function clearExpanded() {
+      document.querySelectorAll('.nb-menu__item[aria-expanded="true"]').forEach(function(el) {
+        el.setAttribute('aria-expanded', 'false');
+      });
+    }
+    function closeFrom(level) {
+      for (let l = Math.max(1, level); l <= menuDepthLevels; l++) {
+        const panel = panelForLevel(l);
+        if (!panel) continue;
+        panel.classList.add('is-hidden');
+        panel.innerHTML = '';
+      }
+      clearExpanded();
+    }
+    function closeSubmenu() {
+      closeFrom(1);
+    }
+    function openSubmenu(index, item) {
+      const data = (window.__submenus || [])[index];
+      const level = levelOf(item);
+      const panel = panelFor(level + 1);
+      if (!data || !panel) return;
+      if (item.getAttribute('aria-expanded') === 'true') return;
+      closeFrom(level + 2);
+      panel.innerHTML = data.html;
+      placePanel(panel, level + 1);
+      panel.classList.remove('is-hidden');
+      // Line the panel up with the row that opened it, inside this overlay.
+      const parentTop = level > 0 ? panelForLevel(level).offsetTop : 0;
+      const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight);
+      panel.style.top = Math.max(0, Math.min(parentTop + item.offsetTop, maxTop)) + 'px';
+      clearExpanded();
+      item.setAttribute('aria-expanded', 'true');
+    }
+    window.hideContent = function() {
+      const container = document.getElementById('menuContainer');
+      closeSubmenu();
+      if (container) container.classList.add('is-hidden');
+    };
+    window.__submenus = [];
+    window.pendingUpdate = null;
+    // The design system owns the skin; the palette carries the page tone.
+    window.updateContent = function(html, isLight, palette, submenus, submenuSide, depth) {
+      window.pendingUpdate = null;
+      const container = document.getElementById('menuContainer');
+      if (!container) return;
+
+      document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
+      document.body.setAttribute('data-submenu-side', submenuSide === 'left' ? 'left' : 'right');
+      POPUP_TOKENS.forEach(function(name) {
+        document.documentElement.style.removeProperty(name);
+      });
+      if (palette) {
+        Object.keys(palette).forEach(function(name) {
+          document.documentElement.style.setProperty(name, palette[name]);
+        });
+      }
+
+      window.__submenus = Array.isArray(submenus) ? submenus : [];
+      menuDepthLevels = Number(depth) > 0 ? Number(depth) : (window.__submenus.length ? 1 : 0);
+      // Panels left over from a deeper previous menu must not resurface.
+      for (let l = menuDepthLevels + 1; l <= 8; l++) {
+        const stale = panelForLevel(l);
+        if (!stale) continue;
+        stale.classList.add('is-hidden');
+        stale.innerHTML = '';
+      }
+      closeSubmenu();
+      container.innerHTML = html;
+      container.classList.remove('is-hidden');
+      placePanel(container, 0);
+    };
+    if (window.pendingUpdate) {
+      window.updateContent.apply(null, window.pendingUpdate);
+    }
+
+    // One listener covers the parent menu and every nested panel.
+    const menuRoot = document.getElementById('menuRoot');
+    if (menuRoot) {
+      menuRoot.addEventListener('pointerover', function(event) {
+        const item = event.target.closest('.nb-menu__item');
+        if (!item) return;
+        if (item.classList.contains('is-disabled')) {
+          closeFrom(levelOf(item) + 1);
+          return;
+        }
+        if (item.dataset.submenu !== undefined) {
+          openSubmenu(Number(item.dataset.submenu), item);
+        } else {
+          closeFrom(levelOf(item) + 1);
+        }
+      });
+      menuRoot.addEventListener('click', function(event) {
+        const item = event.target.closest('.nb-menu__item.has-submenu');
+        if (!item) return;
+        event.preventDefault();
+        if (item.getAttribute('aria-expanded') === 'true') {
+          closeFrom(levelOf(item) + 1);
+        } else {
+          openSubmenu(Number(item.dataset.submenu), item);
+        }
+      });
+    }
+
+    document.addEventListener('keydown', function(e) {
+      if (e.key !== 'Escape') return;
+      let deepest = 0;
+      for (let l = menuDepthLevels; l >= 1; l--) {
+        const panel = panelForLevel(l);
+        if (panel && !panel.classList.contains('is-hidden')) {
+          deepest = l;
+          break;
+        }
+      }
+      if (deepest > 0) closeFrom(deepest);
+      else triggerAction(-1);
+    });
+    document.addEventListener('pointerdown', function(e) {
+      if (!e.target.closest('.nb-menu__item')) {
+        triggerAction(-1);
+      }
+    });
+    document.addEventListener('contextmenu', function(e) {
+      e.preventDefault();
+      if (!e.target.closest('.nb-menu__item')) {
+        triggerAction(-1);
+      }
+    });
+  </script>
+</body>
+</html>`;
+
+  state.contextMenuView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+  if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.contextMenuView)) {
+    win.contentView.addChildView(state.contextMenuView);
+  }
+  state.contextMenuView.webContents.once('did-finish-load', () => {
+    state.isContextMenuViewLoaded = true;
+    const pending = state.pendingContextMenu;
+    state.pendingContextMenu = null;
+    if (pending) {
+      showCustomContextMenu(pending.template, pending.x, pending.y, pending.target);
+    }
+  });
+  state.contextMenuView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(popupHtml));
+}
+
+function showCustomContextMenu(template, x, y, webContentsTarget) {
+  try {
+    const win = getWindowFromWebContents(webContentsTarget) || getMainWindow();
+    if (!win || win.isDestroyed() || !Array.isArray(template) || template.length === 0) return;
+    const state = getWindowState(win);
+    if (!state) return;
+
+    hideExtensionPopup(win);
+    clearOverlayTeardown(state, 'contextMenu');
+    if (!state.contextMenuView || !state.contextMenuView.webContents || state.contextMenuView.webContents.isDestroyed()) {
+      state.contextMenuView = null;
+      ensureContextMenuOverlay(win, state);
+    }
+    if (!state.isContextMenuViewLoaded) {
+      state.pendingContextMenu = { template, x, y, target: webContentsTarget };
+      return;
+    }
+    const contextMenuView = state.contextMenuView;
+    if (!contextMenuView || !contextMenuView.webContents || contextMenuView.webContents.isDestroyed()) return;
+
+    setContextMenuTarget(webContentsTarget);
+    getContextMenuActions().clear();
+
+    const submenus = [];
+    let nextActionIndex = 0;
+
+    const renderItems = (items) => {
+      let html = '';
+      let itemCount = 0;
+      let dividerCount = 0;
+
+      items.forEach((item) => {
+        if (!item) return;
+        if (item.type === 'separator') {
+          dividerCount++;
+          html += '<div class="nb-menu__divider" role="separator"></div>';
+          return;
+        }
+
+        itemCount++;
+        let label = item.label;
+        if (!label && item.role) {
+          if (item.role === 'selectAll') label = 'Select All';
+          else label = item.role.charAt(0).toUpperCase() + item.role.slice(1);
+        }
+        if (!label) label = 'Item';
+        const isDisabled = item.enabled === false;
+        const children = Array.isArray(item.submenu) ? item.submenu.filter(Boolean) : [];
+        const iconHtml = typeof item.icon === 'string' && item.icon
+          ? `<span class="nb-menu__icon" aria-hidden="true">${item.icon}</span>`
+          : '';
+
+        if (children.length > 0) {
+          // Reserve this panel's slot before rendering its rows: deeper panels
+          // claim their own slots first, so capturing the index afterwards would
+          // point every level at the same (deepest) panel.
+          const submenuIndex = submenus.length;
+          submenus.push({ html: '', height: 0 });
+          const submenu = renderItems(children);
+          submenus[submenuIndex] = { html: submenu.html, height: submenu.height };
+          html += `
+            <button type="button" class="nb-menu__item has-submenu${isDisabled ? ' is-disabled' : ''}" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-submenu="${submenuIndex}"${isDisabled ? ' aria-disabled="true"' : ''}>
+              ${iconHtml}
+              <span class="nb-menu__label">${escapeHtml(label)}</span>
+              <span class="nb-menu__chevron" aria-hidden="true"></span>
+            </button>
+          `;
+          return;
+        }
+
+        const actionIndex = nextActionIndex++;
+        getContextMenuActions().set(actionIndex, item);
+        const accelHtml = item.accelerator
+          ? `<span class="nb-menu__meta">${escapeHtml(item.accelerator)}</span>`
+          : '';
+
+        html += `
+          <button type="button" class="nb-menu__item${isDisabled ? ' is-disabled' : ''}" role="menuitem"${isDisabled ? ' aria-disabled="true"' : ''} onclick="if(!this.classList.contains('is-disabled')) { triggerAction(${actionIndex}); }">
+            ${iconHtml}
+            <span class="nb-menu__label">${escapeHtml(label)}</span>
+            ${accelHtml}
+          </button>
+        `;
+      });
+
+      return {
+        html,
+        itemCount,
+        dividerCount,
+        height: menuOuterHeight(itemCount, dividerCount)
+      };
+    };
+
+    const parentMenu = renderItems(template);
+    const menuDepthCount = menuDepth(template);
+    const hasSubmenus = menuDepthCount > 0;
+    const menuStep = MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width;
+    const menuWidth = menuDepthCount > 1 ? menuChainWidth(menuDepthCount) : menuOuterWidth(hasSubmenus);
+    const menuHeight = Math.max(
+      parentMenu.height,
+      ...submenus.map((submenu) => submenu.height)
+    );
+
+    const themeColor = resolveStoredThemeColor(state.activeTabId);
+    const pagePalette = sitePalette.buildSitePalette(themeColor);
+    const isLight = pagePalette ? pagePalette.isLight : !nativeTheme.shouldUseDarkColors;
+    const paletteTokens = pagePalette ? pagePalette.tokens : null;
+
+    const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
+    const parentWidth = MENU_GEOMETRY.width;
+    let finalX = typeof x === 'number' ? Math.round(x) : 100;
+    let finalY = typeof y === 'number' ? Math.round(y) : 100;
+    let submenuSide = 'right';
+
+    // Keep the parent menu under the pointer. If a nested panel would run off
+    // the right edge, reserve its width on the left instead.
+    finalX = Math.max(8, Math.min(finalX, winContentBounds.width - parentWidth - 8));
+    if (hasSubmenus && finalX + menuWidth > winContentBounds.width - 8) {
+      const leftViewX = finalX - menuDepthCount * menuStep;
+      if (leftViewX >= 8) {
+        submenuSide = 'left';
+        finalX = leftViewX;
+      } else {
+        finalX = Math.max(8, winContentBounds.width - menuWidth - 8);
+      }
+    }
+    if (finalY + menuHeight > winContentBounds.height) {
+      finalY = Math.max(8, winContentBounds.height - menuHeight - 8);
+    }
+
+    if (win.contentView && win.contentView.children) {
+      if (!win.contentView.children.includes(contextMenuView)) {
+        win.contentView.addChildView(contextMenuView);
+      } else {
+        const idx = win.contentView.children.indexOf(contextMenuView);
+        if (idx !== win.contentView.children.length - 1) {
+          win.contentView.addChildView(contextMenuView);
+        }
+      }
+    }
+    if (typeof contextMenuView.setIgnoreMouseEvents === 'function') {
+      contextMenuView.setIgnoreMouseEvents(false);
+    }
+    contextMenuView.setBounds({ x: finalX, y: finalY, width: menuWidth, height: menuHeight });
+    state.isContextMenuVisible = true;
+    if (typeof contextMenuView.webContents.invalidate === 'function') {
+      try { contextMenuView.webContents.invalidate(); } catch(e) {}
+    }
+
+    const argsArray = [
+      parentMenu.html,
+      isLight,
+      paletteTokens,
+      submenus.map((submenu) => ({ html: submenu.html })),
+      submenuSide,
+      menuDepthCount
+    ];
+
+    const updateScript = `(function() {
+      const args = ${JSON.stringify(argsArray)};
+      if (window.updateContent) {
+        window.updateContent.apply(null, args);
+      } else {
+        window.pendingUpdate = args;
+        let attempts = 0;
+        const interval = setInterval(function() {
+          attempts++;
+          if (window.updateContent) {
+            clearInterval(interval);
+            window.updateContent.apply(null, window.pendingUpdate || args);
+          } else if (attempts >= 20) {
+            clearInterval(interval);
+            if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
+              window.naptureAPI.contextMenuAction(-1);
+            }
+          }
+        }, 10);
+      }
+    })();`;
+
+    contextMenuView.webContents.executeJavaScript(updateScript).catch((err) => {
+      console.error('[ContextMenu] executeJavaScript failed:', err);
+      state.contextMenuView = null;
+      hideContextMenu(win);
+    });
+  } catch (err) {
+    console.error('[ContextMenu] showCustomContextMenu error:', err);
+    hideContextMenu(win);
+  }
+}
+
+// ---- Link-bar page actions: screenshot eyedropper overlay ----
+// Settings has its own eyedropper, but the Page Actions menu lives in the chrome
+// above the native page view. This overlay is a WebContentsView that sits in the
+// tab's exact bounds, shows a frozen screenshot of the page, and reports the
+// clicked pixel. That keeps sampling working regardless of page CSP, canvas
+// tainting or cross-origin restrictions.
+function initPageColorPickerOverlay(win, state) {
+  if (state.pageColorPickerView && state.pageColorPickerView.webContents && !state.pageColorPickerView.webContents.isDestroyed()) return;
+  state.pageColorPickerView = null;
+  state.isPageColorPickerVisible = false;
+  state.isPageColorPickerLoaded = false;
+  state.pendingPageColorPicker = null;
+  state.pageColorPickerUrl = '';
+}
+
+function ensurePageColorPickerOverlay(win, state) {
+  if (state.pageColorPickerView && state.pageColorPickerView.webContents && !state.pageColorPickerView.webContents.isDestroyed()) {
+    return state.pageColorPickerView;
+  }
+  clearOverlayTeardown(state, 'pageColor');
+  state.isPageColorPickerLoaded = false;
+
+  state.pageColorPickerView = new WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  state.pageColorPickerView.setBackgroundColor('#00000000');
+  if (typeof state.pageColorPickerView.setIgnoreMouseEvents === 'function') {
+    state.pageColorPickerView.setIgnoreMouseEvents(true, { forward: true });
+  }
+  state.pageColorPickerView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+  if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.pageColorPickerView)) {
+    win.contentView.addChildView(state.pageColorPickerView);
+  }
+
+  state.pageColorPickerView.webContents.loadFile(path.join(__dirname, 'renderer', 'page-color-picker.html'), { query: { lang: getAppLang() } })
+    .then(() => {
+      state.isPageColorPickerLoaded = true;
+      if (state.pendingPageColorPicker) {
+        const pending = state.pendingPageColorPicker;
+        state.pendingPageColorPicker = null;
+        showPageColorPicker(win, state, pending.view, pending.shot);
+      }
+    })
+    .catch((err) => {
+      console.error('[PageColorPicker] Failed to load overlay:', err);
+      state.pageColorPickerView = null;
+      state.isPageColorPickerVisible = false;
+    });
+
+  return state.pageColorPickerView;
+}
+
+function showPageColorPicker(win, state, view, shot) {
+  if (!win || win.isDestroyed() || !state || !view) return;
+  clearOverlayTeardown(state, 'pageColor');
+  const overlay = ensurePageColorPickerOverlay(win, state);
+  if (!overlay) return;
+  if (!state.isPageColorPickerLoaded) {
+    state.pendingPageColorPicker = { view, shot };
+    return;
+  }
+
+  let bounds;
+  try { bounds = view.getBounds(); } catch (e) { bounds = null; }
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+    try { bounds = state.lastViewportBounds; } catch (e) { bounds = null; }
+  }
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+
+  if (win.contentView && win.contentView.children) {
+    if (!win.contentView.children.includes(overlay)) {
+      win.contentView.addChildView(overlay);
+    } else {
+      const idx = win.contentView.children.indexOf(overlay);
+      if (idx !== win.contentView.children.length - 1) {
+        win.contentView.addChildView(overlay);
+      }
+    }
+  }
+  if (typeof overlay.setIgnoreMouseEvents === 'function') {
+    overlay.setIgnoreMouseEvents(false);
+  }
+  overlay.setBounds(bounds);
+  state.isPageColorPickerVisible = true;
+  state.pageColorPickerUrl = shot && shot.url ? shot.url : '';
+
+  const payload = JSON.stringify(shot || {});
+  // Build the call without a template literal: a URL containing a backtick must
+  // not be able to terminate the injected script.
+  overlay.webContents.executeJavaScript('window.showShot && window.showShot(' + payload + ');').catch((err) => {
+    console.error('[PageColorPicker] Failed to show screenshot:', err);
+  });
+}
+
+function hidePageColorPicker(win, state) {
+  if (!win || win.isDestroyed() || !state || !state.pageColorPickerView) return;
+  const wasVisible = !!state.isPageColorPickerVisible;
+  state.isPageColorPickerVisible = false;
+  state.pageColorPickerUrl = '';
+  state.pendingPageColorPicker = null;
+  try {
+    state.pageColorPickerView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    if (typeof state.pageColorPickerView.setIgnoreMouseEvents === 'function') {
+      state.pageColorPickerView.setIgnoreMouseEvents(true, { forward: true });
+    }
+  } catch (e) {}
+  if (wasVisible) {
+    const activeView = getActiveView(win);
+    if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
+      try { activeView.webContents.focus(); } catch (e) {}
+    }
+  }
+  scheduleOverlayTeardown(win, state, 'pageColor');
+}
+
+// ---- Site permission prompts (camera, microphone, notifications, location) ----
+// The card is a WebContentsView floating above the page, like the eyedropper
+// overlay, so it is never covered by the native page view and never affects
+// page layout. Requests are queued per window: one prompt is visible at a time.
+let permissionPromptSequence = 0;
+
+function initPermissionPromptOverlay(win, state) {
+  if (state.permissionPromptView && state.permissionPromptView.webContents && !state.permissionPromptView.webContents.isDestroyed()) return;
+  state.permissionPromptView = null;
+  state.isPermissionPromptLoaded = false;
+  state.permissionPromptHeight = 0;
+  state.permissionPromptQueue = [];
+  state.activePermissionPrompt = null;
+}
+
+function ensurePermissionPromptOverlay(win, state) {
+  if (state.permissionPromptView && state.permissionPromptView.webContents && !state.permissionPromptView.webContents.isDestroyed()) {
+    return state.permissionPromptView;
+  }
+  if (!win || win.isDestroyed() || !win.contentView) return null;
+
+  const view = new WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  state.permissionPromptView = view;
+  state.isPermissionPromptLoaded = false;
+  view.setBackgroundColor('#00000000');
+  try { view.setBorderRadius(16); } catch (e) {}
+  view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+  win.contentView.addChildView(view);
+
+  view.webContents.loadFile(path.join(__dirname, 'renderer', 'permission-prompt.html'), { query: { lang: getAppLang() } })
+    .then(() => {
+      if (state.permissionPromptView !== view) return;
+      state.isPermissionPromptLoaded = true;
+      sendActivePermissionPrompt(win, state);
+    })
+    .catch((err) => {
+      console.error('[PermissionPrompt] Failed to load overlay:', err);
+      if (state.permissionPromptView === view) {
+        state.permissionPromptView = null;
+        state.isPermissionPromptLoaded = false;
+      }
+      cancelActivePermissionPrompt(win, state);
+    });
+
+  return view;
+}
+
+function isPermissionPromptWebContents(target) {
+  if (!target) return false;
+  for (const win of browserWindows) {
+    if (win.isDestroyed()) continue;
+    const state = getWindowState(win);
+    if (state && state.permissionPromptView && !state.permissionPromptView.webContents.isDestroyed()
+      && state.permissionPromptView.webContents === target) return true;
+  }
+  return false;
+}
+
+function permissionPromptLabel(kind, names) {
+  if (kind === 'camera') {
+    return names.includes('microphone')
+      ? { label: t('permission_use_camera_and_microphone'), template: '' }
+      : { label: t('permission_use_cameras', { count: 1 }), template: t('permission_use_cameras', { count: '{count}' }) };
+  }
+  if (kind === 'microphone') {
+    return { label: t('permission_use_microphones', { count: 1 }), template: t('permission_use_microphones', { count: '{count}' }) };
+  }
+  if (kind === 'notifications') return { label: t('permission_show_notifications'), template: '' };
+  if (kind === 'geolocation') return { label: t('permission_know_location'), template: '' };
+  if (kind === 'clipboard') return { label: t('permission_read_clipboard'), template: '' };
+  return { label: '', template: '' };
+}
+
+function buildPermissionPromptPayload(request) {
+  const config = permissionPrompts.PERMISSION_KINDS[request.prompt.kind] || {};
+  const text = permissionPromptLabel(request.prompt.kind, request.prompt.names);
+  return {
+    requestId: request.id,
+    host: request.host,
+    kind: request.prompt.kind,
+    deviceKind: config.deviceKind || '',
+    choices: request.prompt.choices || config.choices || ['block', 'allow'],
+    label: text.label,
+    labelTemplate: text.template,
+    labels: {
+      wantsTo: t('permission_wants_to'),
+      allow: t('permission_allow'),
+      block: t('permission_block'),
+      allowWhileVisiting: t('permission_allow_while_visiting'),
+      allowOnce: t('permission_allow_once'),
+      neverAllow: t('permission_never_allow'),
+      preview: t('permission_preview'),
+      stopPreview: t('permission_stop_preview'),
+      systemDefault: t('permission_system_default'),
+      camera: t('permission_camera'),
+      microphone: t('permission_microphone'),
+      device: t('permission_device'),
+      close: t('permission_prompt_close')
+    }
+  };
+}
+
+function sendActivePermissionPrompt(win, state) {
+  const view = state.permissionPromptView;
+  const request = state.activePermissionPrompt;
+  if (!win || win.isDestroyed() || !view || !request) return;
+  if (!state.isPermissionPromptLoaded || view.webContents.isDestroyed()) return;
+  try {
+    view.webContents.send('permission-prompt:show', buildPermissionPromptPayload(request));
+  } catch (e) {
+    return;
+  }
+  layoutPermissionPrompt(win, state);
+  try { view.webContents.focus(); } catch (e) {}
+}
+
+function layoutPermissionPrompt(win, state) {
+  const view = state.permissionPromptView;
+  if (!win || win.isDestroyed() || !view || !state.activePermissionPrompt) return;
+
+  let base = null;
+  const activeView = getActiveView(win);
+  if (activeView) {
+    try { base = activeView.getBounds(); } catch (e) { base = null; }
+  }
+  if (!base && state.lastViewportBounds) base = state.lastViewportBounds;
+  if (!base) {
+    const bounds = win.getContentBounds();
+    base = { x: 0, y: 52, width: bounds.width, height: Math.max(1, bounds.height - 64) };
+  }
+  if (!base || base.width <= 0 || base.height <= 0) return;
+
+  const width = Math.min(372, Math.max(240, base.width - 16));
+  const measured = Number(state.permissionPromptHeight) || 240;
+  const height = Math.max(160, Math.min(measured, Math.max(160, base.height - 16)));
+  const x = Math.max(base.x + 8, base.x + base.width - width - 8);
+  const y = base.y + 8;
+
+  try {
+    if (win.contentView && win.contentView.children) {
+      const children = win.contentView.children;
+      if (!children.includes(view) || children[children.length - 1] !== view) {
+        win.contentView.addChildView(view);
+      }
+    }
+    view.setBounds({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
+  } catch (e) {}
+}
+
+function destroyPermissionPromptView(win, state) {
+  const view = state.permissionPromptView;
+  state.permissionPromptView = null;
+  state.isPermissionPromptLoaded = false;
+  state.permissionPromptHeight = 0;
+  if (!view) return;
+  try {
+    if (win && !win.isDestroyed() && win.contentView && win.contentView.children && win.contentView.children.includes(view)) {
+      win.contentView.removeChildView(view);
+    }
+  } catch (e) {}
+  try {
+    if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
+  } catch (e) {}
+  if (win && !win.isDestroyed()) {
+    const active = getActiveView(win);
+    if (active && active.webContents && !active.webContents.isDestroyed()) {
+      try { active.webContents.focus(); } catch (e) {}
+    }
+  }
+}
+
+function showNextPermissionPrompt(win, state) {
+  if (!win || win.isDestroyed() || !state) return;
+  if (state.activePermissionPrompt) return;
+
+  // An earlier answer in the same batch (or in Settings) may already cover the
+  // queued request; resolve those instead of asking the same question twice.
+  while (state.permissionPromptQueue.length > 0) {
+    const next = state.permissionPromptQueue.shift();
+    if (!next || next.settled) continue;
+    const decision = storedPermissionDecision(next.origin, next.prompt.names, next.containerId);
+    if (decision === 'block') {
+      settlePermissionRequest(next, false);
+      continue;
+    }
+    if (decision === 'allow' || hasEphemeralPermission(next.webContents, next.origin, next.prompt.names)) {
+      for (const name of next.prompt.names) recordSitePermission(next.origin, name, next.containerId, 'allow');
+      settlePermissionRequest(next, true);
+      continue;
+    }
+    state.activePermissionPrompt = next;
+    break;
+  }
+
+  if (!state.activePermissionPrompt) {
+    destroyPermissionPromptView(win, state);
+    return;
+  }
+  ensurePermissionPromptOverlay(win, state);
+  if (state.isPermissionPromptLoaded) sendActivePermissionPrompt(win, state);
+}
+
+function settlePermissionRequest(request, granted) {
+  if (!request || request.settled) return false;
+  request.settled = true;
+  if (request.cleanup) {
+    try { request.cleanup(); } catch (e) {}
+    request.cleanup = null;
+  }
+  try { request.resolve(!!granted); } catch (e) {}
+  return true;
+}
+
+function cleanupPermissionRequest(request) {
+  return settlePermissionRequest(request, false);
+}
+
+function cancelPermissionRequest(request) {
+  if (!request || request.settled) return;
+  const win = request.win;
+  const state = win && !win.isDestroyed() ? getWindowState(win) : null;
+
+  if (state && state.activePermissionPrompt === request) {
+    state.activePermissionPrompt = null;
+    cleanupPermissionRequest(request);
+    destroyPermissionPromptView(win, state);
+    showNextPermissionPrompt(win, state);
+    return;
+  }
+  if (state) {
+    const index = state.permissionPromptQueue.indexOf(request);
+    if (index !== -1) state.permissionPromptQueue.splice(index, 1);
+  }
+  cleanupPermissionRequest(request);
+}
+
+function cancelActivePermissionPrompt(win, state) {
+  if (!state || !state.activePermissionPrompt) return;
+  const request = state.activePermissionPrompt;
+  state.activePermissionPrompt = null;
+  cleanupPermissionRequest(request);
+  destroyPermissionPromptView(win, state);
+  showNextPermissionPrompt(win, state);
+}
+
+function requestSitePermissionDecision(win, webContents, origin, containerId, prompt) {
+  return new Promise((resolve) => {
+    const state = getWindowState(win);
+    if (!state) {
+      resolve(false);
+      return;
+    }
+    const request = {
+      id: ++permissionPromptSequence,
+      win,
+      webContents,
+      origin,
+      host: siteData.normalizeHost(origin),
+      containerId,
+      prompt,
+      resolve,
+      settled: false,
+      cleanup: null
+    };
+
+    const onNavigate = (event, url, isInPlace, isMainFrame) => {
+      if (isMainFrame) cancelPermissionRequest(request);
+    };
+    const onDestroyed = () => cancelPermissionRequest(request);
+    request.cleanup = () => {
+      try { webContents.removeListener('did-start-navigation', onNavigate); } catch (e) {}
+      try { webContents.removeListener('destroyed', onDestroyed); } catch (e) {}
+    };
+    try { webContents.on('did-start-navigation', onNavigate); } catch (e) {}
+    try { webContents.once('destroyed', onDestroyed); } catch (e) {}
+
+    state.permissionPromptQueue.push(request);
+    showNextPermissionPrompt(win, state);
+  });
+}
+
+function respondToPermissionPrompt(win, state, payload) {
+  const request = state && state.activePermissionPrompt;
+  if (!request || !payload) return;
+  if (Number(payload.requestId) !== request.id) return;
+  if (!permissionPrompts.isValidAnswer(payload.choice, request.prompt.kind)) return;
+
+  let granted = false;
+  const names = request.prompt.names || [];
+  if (payload.choice === 'allow') {
+    for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'allow');
+    granted = true;
+  } else if (payload.choice === 'once') {
+    grantEphemeralPermission(request.webContents, request.origin, names);
+    granted = true;
+  } else if (payload.choice === 'block') {
+    for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'block');
+  }
+
+  state.activePermissionPrompt = null;
+  settlePermissionRequest(request, granted);
+  destroyPermissionPromptView(win, state);
+  showNextPermissionPrompt(win, state);
+  return granted;
+}
+
+ipcMain.on('permission-prompt:respond', (event, payload) => {
+  const win = getWindowFromWebContents(event.sender);
+  const state = getWindowState(win);
+  if (!win || !state || !state.permissionPromptView) return;
+  if (event.sender !== state.permissionPromptView.webContents) return;
+  respondToPermissionPrompt(win, state, payload);
+});
+
+ipcMain.on('permission-prompt:resize', (event, height) => {
+  const win = getWindowFromWebContents(event.sender);
+  const state = getWindowState(win);
+  if (!win || !state || !state.permissionPromptView) return;
+  if (event.sender !== state.permissionPromptView.webContents) return;
+  const value = Number(height);
+  if (!Number.isFinite(value) || value <= 0) return;
+  state.permissionPromptHeight = Math.round(value);
+  layoutPermissionPrompt(win, state);
+});
+
+function getPageActionTarget(event) {
+  const win = getWindowFromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return null;
+  const state = getWindowState(win);
+  const view = getActiveView(win);
+  if (!state || !view || !view.webContents || view.webContents.isDestroyed()) return null;
+  let url = '';
+  try { url = view.webContents.getURL(); } catch (e) {}
+  if (!url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:')) return null;
+  return { win, state, view, url };
+}
+
+  return {
+    hideSuggestionsView,
+    hideContextMenu,
+    hideOmnibarPopup,
+    dismissPagePopups,
+    clearOverlayTeardown,
+    scheduleOverlayTeardown,
+    initOmnibarPopupOverlay,
+    ensureOmnibarPopupOverlay,
+    showOmnibarPopup,
+    initContextMenuOverlay,
+    ensureContextMenuOverlay,
+    showCustomContextMenu,
+    initPageColorPickerOverlay,
+    ensurePageColorPickerOverlay,
+    showPageColorPicker,
+    hidePageColorPicker,
+    initPermissionPromptOverlay,
+    ensurePermissionPromptOverlay,
+    isPermissionPromptWebContents,
+    permissionPromptLabel,
+    buildPermissionPromptPayload,
+    sendActivePermissionPrompt,
+    layoutPermissionPrompt,
+    destroyPermissionPromptView,
+    showNextPermissionPrompt,
+    settlePermissionRequest,
+    cleanupPermissionRequest,
+    cancelPermissionRequest,
+    cancelActivePermissionPrompt,
+    requestSitePermissionDecision,
+    respondToPermissionPrompt,
+    getPageActionTarget
+  };
+};

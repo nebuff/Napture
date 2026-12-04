@@ -1,6 +1,19 @@
 // Napture Renderer Controller
 // Napture Browser Renderer - Main UI controller, tabs, webviews, and events
 
+// Shared DOM helpers (napture/renderer/dom-utils.js). Classic scripts share a
+// single global scope, so the browser reads what dom-utils.js published, while
+// CommonJS hosts (jsdom tests, tooling) resolve the module directly.
+const rendererDomUtils = (typeof require === 'function')
+  ? require('./dom-utils')
+  : window.NaptureDomUtils;
+
+// Escapes every character that can terminate an HTML attribute as well as text,
+// so the result is safe in both contexts.
+function escapeHtml(str) {
+  return rendererDomUtils.escapeHtml(str);
+}
+
 // Polyfill/Mock for non-Electron environment (e.g., standard browser testing or static visual verification)
 if (typeof window !== 'undefined' && !window.naptureAPI) {
   window.naptureAPI = {
@@ -3546,17 +3559,6 @@ function renderAddressSuggestions() {
       palette: popupPalette
     });
   }
-}
-
-// Escapes every character that can terminate an HTML attribute as well as
-// text, so the result is safe in both contexts.
-function escapeHtml(str) {
-  return String(str == null ? '' : str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
 }
 
 const welcomeSearch = document.getElementById('welcome-search');

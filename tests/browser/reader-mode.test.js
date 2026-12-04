@@ -9,6 +9,7 @@ const {
   sendTabContextMenuAction,
   sendReaderModeState
 } = require('./helpers/renderer-fixture');
+const { readMainSource } = require('./helpers/main-source');
 
 const root = path.join(__dirname, '..', '..');
 const readerMode = require(path.join(root, 'napture', 'reader-mode.js'));
@@ -429,7 +430,7 @@ describe('reader-mode entry in the page actions menu', () => {
 
 describe('reader-mode wiring', () => {
   const renderer = read('napture/renderer/renderer.js');
-  const main = read('napture/main.js');
+  const main = readMainSource();
   const preload = read('napture/preload.js');
   const tabPreload = read('napture/tab-preload.js');
 

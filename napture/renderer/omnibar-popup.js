@@ -22,14 +22,13 @@ const popupT = (key) => {
 let currentPopupType = null;
 let allHistoryItems = [];
 
+// Escaping is shared with the main renderer; omnibar-popup.html loads
+// dom-utils.js before this script.
+const popupDomUtils = (typeof require === 'function')
+  ? require('./dom-utils')
+  : window.NaptureDomUtils;
 function escapeHtml(str) {
-  if (typeof str !== 'string') return '';
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
+  return popupDomUtils.escapeHtml(str);
 }
 
 function getFaviconForUrl(url) {

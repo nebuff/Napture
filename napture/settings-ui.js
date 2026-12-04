@@ -16,16 +16,14 @@ if (typeof require !== 'undefined') {
   containerStore = require('./containers');
 }
 
-// The single global design system (napture/styles/design-system.css).
-let _designSystemCss = null;
+// The single global design system (napture/styles/design-system.css). The
+// shared-ui module owns the cache; keep the local name for the template sites.
 function getDesignSystemCss() {
-  if (_designSystemCss !== null) return _designSystemCss;
   try {
-    _designSystemCss = require('./src/components/shared-ui').getSharedThemeCss();
+    return require('./src/components/shared-ui').getSharedThemeCss();
   } catch (e) {
-    _designSystemCss = '';
+    return '';
   }
-  return _designSystemCss;
 }
 
 // The release-notes renderer is injected into the settings page script so it

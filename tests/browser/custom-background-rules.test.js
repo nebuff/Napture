@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { readMainSource } = require('./helpers/main-source');
 
 jest.mock('electron', () => ({
   app: { getPath: jest.fn(() => require('os').tmpdir()) }
@@ -145,7 +146,7 @@ describe('Custom page colors storage', () => {
   });
 
   it('keeps the rules module wired into the main process', () => {
-    const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const mainSource = readMainSource();
 
     expect(mainSource).toContain("require('./custom-background-rules')");
     expect(mainSource).toContain('getCustomPageBackground(');

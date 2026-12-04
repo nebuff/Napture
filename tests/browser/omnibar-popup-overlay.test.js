@@ -16,7 +16,7 @@ describe('Omnibar Popup WebContentsView Overlay (Downloads & History)', () => {
   let popupJsContent;
 
   beforeAll(() => {
-    mainJsContent = fs.readFileSync(mainJsPath, 'utf8');
+    mainJsContent = require('./helpers/main-source').readMainSource();
     preloadJsContent = fs.readFileSync(preloadJsPath, 'utf8');
     rendererJsContent = fs.readFileSync(rendererJsPath, 'utf8');
     popupHtmlContent = fs.readFileSync(popupHtmlPath, 'utf8');
