@@ -150,7 +150,8 @@ fi
   });
 
   test('main process detects every install kind and has a native action for each', () => {
-    const source = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8');
+    const source = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8')
+      + fs.readFileSync(path.resolve(__dirname, '../../napture/main/updater.js'), 'utf8');
     expect(source).toContain("return 'appimage'");
     expect(source).toContain('PORTABLE_EXECUTABLE_FILE');
     expect(source).toContain("'nsis'");

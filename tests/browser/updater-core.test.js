@@ -59,9 +59,10 @@ describe('updater-core version handling', () => {
   });
 
   test('main process no longer talks to the old update server', () => {
-    const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8');
+    const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8')
+      + fs.readFileSync(path.resolve(__dirname, '../../napture/main/updater.js'), 'utf8');
     expect(mainSource).not.toContain('updates.nebuff.xyz');
-    expect(mainSource).toContain("require('./updater-core')");
+    expect(mainSource).toContain("require('../updater-core')");
   });
 });
 

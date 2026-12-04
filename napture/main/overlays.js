@@ -13,6 +13,8 @@ module.exports = function createOverlays(deps) {
     menuDepth,
     menuChainWidth,
     browserWindows,
+    nativeTheme,
+    searchHistory,
     sitePalette,
     siteData,
     permissionPrompts,

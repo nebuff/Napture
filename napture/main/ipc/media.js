@@ -2,6 +2,8 @@
 // favicon image loading, video streams and yt-dlp media downloads. The media
 // state and downloader stay in the main process; the reassigned bookkeeping
 // values are reached through getter/setter pairs.
+const { spawn } = require('child_process');
+
 module.exports = function registerMediaIpc(deps) {
   const {
     ipcMain,
@@ -28,7 +30,6 @@ module.exports = function registerMediaIpc(deps) {
     mediaDownloader,
     path,
     saveDownloadHistory,
-    spawn,
     startMediaVideoStream,
     stopMediaVideoStream,
     syncMediaStateToWindows,

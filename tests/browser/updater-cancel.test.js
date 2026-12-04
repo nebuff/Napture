@@ -5,7 +5,7 @@ const REPO_ROOT = path.resolve(__dirname, '../..');
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
 describe('update cancellation', () => {
-  const main = read('napture/main.js');
+  const main = read('napture/main.js') + read('napture/main/updater.js');
 
   function slice(startMarker, endMarker) {
     const start = main.indexOf(startMarker);
