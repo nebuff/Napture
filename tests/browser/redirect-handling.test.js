@@ -1,4 +1,14 @@
-const { unwrapRedirectUrl, isAuthOrSensitiveUrl } = require('../../napture/shared-utils');
+const fs = require('fs');
+const path = require('path');
+const {
+  unwrapRedirectUrl,
+  isAuthOrSensitiveUrl,
+  parsePopupFeatures,
+  isPopupWindowRequest,
+  popupWindowBounds
+} = require('../../napture/shared-utils');
+
+const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
 
 describe('Redirect Handling & Window/Tab Routing Logic', () => {
   describe('unwrapRedirectUrl', () => {
@@ -112,30 +122,110 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
     });
   });
 
+  describe('Popup window classification', () => {
+    it('treats a window.open() request with geometry as a real window', () => {
+      expect(parsePopupFeatures('width=500,height=600,menubar=no')).toEqual({
+        requested: true, width: 500, height: 600, left: null, top: null
+      });
+      expect(isPopupWindowRequest({
+        url: 'https://example.com/checkout/popup',
+        disposition: 'new-window',
+        frameName: '',
+        features: 'width=500,height=600,menubar=no'
+      })).toBe(true);
+    });
+
+    it('recognises the zero-valued legacy features OAuth dialogs still send', () => {
+      const gleamAuthFeatures = 'width=780,height=410,toolbar=0,scrollbars=0,status=0,resizable=0,location=0,menuBar=0,left=10,top=10';
+      const details = {
+        url: 'about:blank',
+        disposition: 'new-window',
+        frameName: 'gleamAuthWindow',
+        features: gleamAuthFeatures
+      };
+      expect(parsePopupFeatures(gleamAuthFeatures).requested).toBe(true);
+      expect(isPopupWindowRequest(details)).toBe(true);
+      expect(popupWindowBounds(gleamAuthFeatures)).toEqual({
+        width: 780, height: 410, x: 10, y: 10
+      });
+    });
+
+    it('treats a named browsing context as a real window even without features', () => {
+      // Electron reports the same `foreground-tab` disposition here as for a
+      // plain target="_blank" click, and window.open() returns null when the
+      // open is denied.
+      expect(isPopupWindowRequest({
+        url: 'https://example.com/redirect',
+        disposition: 'foreground-tab',
+        frameName: 'gleamAuthWindow',
+        features: ''
+      })).toBe(true);
+    });
+
+    it('treats a blank window the page fills afterwards as a real window', () => {
+      // Gleam's OAuth helper opens an empty named window and posts a form into
+      // it; an entry flow that keeps the handle needs a window, not a tab.
+      expect(isPopupWindowRequest({
+        url: 'about:blank',
+        disposition: 'foreground-tab',
+        frameName: '',
+        features: ''
+      })).toBe(true);
+      expect(isPopupWindowRequest({
+        url: '',
+        disposition: 'foreground-tab',
+        frameName: '',
+        features: ''
+      })).toBe(true);
+    });
+
+    it('keeps a plain target="_blank" click opening in a tab', () => {
+      expect(isPopupWindowRequest({
+        url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript',
+        disposition: 'foreground-tab',
+        frameName: '',
+        features: ''
+      })).toBe(false);
+      expect(isPopupWindowRequest({
+        url: 'https://example.com/page',
+        disposition: 'background-tab',
+        frameName: '_blank',
+        features: ''
+      })).toBe(false);
+    });
+
+    it('keeps a featureless window.open(url) in a tab like Chromium does', () => {
+      expect(isPopupWindowRequest({
+        url: 'https://example.com/page',
+        disposition: 'foreground-tab',
+        frameName: '',
+        features: ''
+      })).toBe(false);
+      expect(isPopupWindowRequest({
+        url: 'https://example.com/page',
+        disposition: 'foreground-tab',
+        frameName: '_blank',
+        features: 'noopener'
+      })).toBe(false);
+    });
+
+    it('clamps popup geometry instead of trusting the page', () => {
+      expect(popupWindowBounds('width=9000,height=1')).toEqual({
+        width: 1600, height: 200, x: null, y: null
+      });
+      expect(popupWindowBounds('')).toEqual({ width: 600, height: 700, x: null, y: null });
+    });
+  });
+
   describe('setWindowOpenHandler Dispatch Simulation', () => {
+    // Mirrors the routing in napture/main.js: real windows for requests the
+    // page keeps a handle to, tabs for ordinary target="_blank" links.
     function simulateWindowOpenHandler(details, targetWin) {
       const targetUrl = unwrapRedirectUrl(details.url);
-
-      const hasPopupFeatures = typeof details.features === 'string' && details.features.length > 0 && (
-        details.features.includes('width=') ||
-        details.features.includes('height=') ||
-        details.features.includes('popup') ||
-        details.features.includes('menubar=no') ||
-        details.features.includes('toolbar=no') ||
-        details.features.includes('location=no') ||
-        details.features.includes('status=no') ||
-        details.features.includes('resizable=no')
-      );
-
       const isAuthEndpoint = isAuthOrSensitiveUrl(targetUrl) || isAuthOrSensitiveUrl(details.url);
-      const isPopup = hasPopupFeatures || (isAuthEndpoint && details.disposition === 'new-window');
 
-      if (isPopup) {
-        return {
-          action: 'allow',
-          isPopup: true,
-          targetUrl
-        };
+      if (isPopupWindowRequest(details) || isAuthEndpoint) {
+        return { action: 'allow', isPopup: true, targetUrl };
       }
 
       if (targetWin && !targetWin.isDestroyed()) {
@@ -144,17 +234,17 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
       return { action: 'deny', isPopup: false, targetUrl };
     }
 
-    it('denies window creation and dispatches Google redirects to open-url-in-new-tab with unwrapped URL', () => {
-      const mockWin = {
-        isDestroyed: () => false,
-        webContents: {
-          send: jest.fn()
-        }
-      };
+    const liveWindow = () => ({
+      isDestroyed: () => false,
+      webContents: { send: jest.fn() }
+    });
 
+    it('denies window creation and dispatches Google redirects to open-url-in-new-tab with unwrapped URL', () => {
+      const mockWin = liveWindow();
       const details = {
         url: 'https://www.google.com/url?sa=t&url=https%3A%2F%2Fgithub.com%2Fnebuff%2FNaptureDEV',
-        disposition: 'new-window', // Chromium default for target="_blank"
+        disposition: 'foreground-tab',
+        frameName: '',
         features: ''
       };
 
@@ -168,16 +258,11 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
     });
 
     it('opens regular target="_blank" links in a new tab, NOT a new window', () => {
-      const mockWin = {
-        isDestroyed: () => false,
-        webContents: {
-          send: jest.fn()
-        }
-      };
-
+      const mockWin = liveWindow();
       const details = {
         url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript',
-        disposition: 'new-window',
+        disposition: 'foreground-tab',
+        frameName: '',
         features: ''
       };
 
@@ -191,14 +276,11 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
     });
 
     it('allows popup windows when explicit window popup geometry is specified', () => {
-      const mockWin = {
-        isDestroyed: () => false,
-        webContents: { send: jest.fn() }
-      };
-
+      const mockWin = liveWindow();
       const details = {
         url: 'https://example.com/checkout/popup',
         disposition: 'new-window',
+        frameName: '',
         features: 'width=500,height=600,menubar=no'
       };
 
@@ -209,15 +291,28 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
       expect(mockWin.webContents.send).not.toHaveBeenCalled();
     });
 
-    it('allows OAuth popups when opened with new-window disposition or features', () => {
-      const mockWin = {
-        isDestroyed: () => false,
-        webContents: { send: jest.fn() }
+    it('allows the blank named window Gleam opens for its OAuth hand-off', () => {
+      const mockWin = liveWindow();
+      const details = {
+        url: 'about:blank',
+        disposition: 'foreground-tab',
+        frameName: 'gleamAuthWindow',
+        features: 'width=780,height=410,toolbar=0,scrollbars=0,status=0,resizable=0,location=0,menuBar=0,left=10,top=10'
       };
 
+      const result = simulateWindowOpenHandler(details, mockWin);
+
+      expect(result.action).toBe('allow');
+      expect(result.isPopup).toBe(true);
+      expect(mockWin.webContents.send).not.toHaveBeenCalled();
+    });
+
+    it('allows a named window without geometry so window.open() returns a handle', () => {
+      const mockWin = liveWindow();
       const details = {
-        url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test',
-        disposition: 'new-window',
+        url: 'https://gleam.io/redirect/entry',
+        disposition: 'foreground-tab',
+        frameName: 'facebook_share',
         features: ''
       };
 
@@ -226,6 +321,76 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
       expect(result.action).toBe('allow');
       expect(result.isPopup).toBe(true);
       expect(mockWin.webContents.send).not.toHaveBeenCalled();
+    });
+
+    it('allows OAuth popups when opened with new-window disposition or features', () => {
+      const mockWin = liveWindow();
+      const details = {
+        url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test',
+        disposition: 'new-window',
+        frameName: '',
+        features: ''
+      };
+
+      const result = simulateWindowOpenHandler(details, mockWin);
+
+      expect(result.action).toBe('allow');
+      expect(result.isPopup).toBe(true);
+      expect(mockWin.webContents.send).not.toHaveBeenCalled();
+    });
+
+    it('allows an auth endpoint opened as a plain link too, so the callback stays in a window', () => {
+      const mockWin = liveWindow();
+      const details = {
+        url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test',
+        disposition: 'foreground-tab',
+        frameName: '',
+        features: ''
+      };
+
+      expect(simulateWindowOpenHandler(details, mockWin).isPopup).toBe(true);
+    });
+  });
+
+  describe('main process popup wiring', () => {
+    const popupOptionsStart = mainSource.indexOf('function popupWindowOptions(');
+    const popupOptionsSource = popupOptionsStart === -1
+      ? ''
+      : mainSource.slice(popupOptionsStart, mainSource.indexOf('\n}\n', popupOptionsStart) + 3);
+
+    it('sizes and positions the window from the features the page asked for', () => {
+      expect(mainSource).toContain('overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)');
+      expect(popupOptionsSource).toContain('popupWindowBounds(features)');
+      expect(popupOptionsSource).toContain('width: bounds.width');
+      expect(popupOptionsSource).toContain('height: bounds.height');
+    });
+
+    it('keeps the window in the profile that opened it and uses the browser user agent', () => {
+      expect(popupOptionsSource).toContain('containerStore.getPartitionForContainer(containerId)');
+      expect(popupOptionsSource).toContain('userAgent: cleanUserAgent');
+    });
+
+    it('applies the same window-open rules inside a popup', () => {
+      expect(mainSource).toContain('childWindow.webContents.setWindowOpenHandler((details) => {');
+      expect(mainSource).toContain('isPopupWindowRequest(details) || isAuthEndpoint');
+    });
+  });
+
+  describe('script-initiated window.open', () => {
+    const preloadSource = fs.readFileSync(path.join(__dirname, '../../napture/tab-preload.js'), 'utf8');
+
+    // Gleam's newer auth flow calls window.open(placeholderUrl, '_blank') with
+    // no features and keeps the returned window for its postMessage handshake.
+    // Electron reports that call exactly like a target="_blank" link click, so
+    // the preload has to mark it before the main process can keep a window.
+    it('marks script opens so the page keeps a window handle', () => {
+      expect(preloadSource).toContain('installInAppPopups(contextBridge)');
+      expect(preloadSource).toContain('executeInMainWorld');
+      expect(preloadSource).toContain('__naptureScriptOpen');
+    });
+
+    it('only substitutes a feature when the page did not request one', () => {
+      expect(preloadSource).toContain("hasFeatures ? features : 'popup'");
     });
   });
 

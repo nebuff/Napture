@@ -9,7 +9,15 @@ const { app, BrowserWindow, WebContentsView, View, webContents, ipcMain, session
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { unwrapRedirectUrl, isAuthOrSensitiveUrl, isBlurBackgroundEnabled, stripTrackingParams } = require('./shared-utils');
+const {
+  unwrapRedirectUrl,
+  isAuthOrSensitiveUrl,
+  isBlurBackgroundEnabled,
+  stripTrackingParams,
+  isPopupWindowRequest,
+  popupWindowBounds,
+  authPopupLayout
+} = require('./shared-utils');
 const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -2559,6 +2567,348 @@ function watchExternalProtocols(contents, getWindow) {
   contents.on('will-redirect', handler);
 }
 
+// Options for a window a page opened and keeps a handle to. The window belongs
+// to the profile of the page that opened it, not to the container a fresh tab
+// for the URL would get: the opener polls its own cookies and localStorage to
+// finish the flow, and window.open() children otherwise inherit that session
+// anyway. The sanitized Chrome UA is set here as well, because a popup's first
+// request (Google's OAuth endpoints especially) can start before
+// did-create-window runs and must never carry the Electron user agent.
+function popupWindowOptions(features, containerId) {
+  const bounds = popupWindowBounds(features);
+  const partition = containerStore.getPartitionForContainer(containerId);
+  return {
+    autoHideMenuBar: true,
+    width: bounds.width,
+    height: bounds.height,
+    ...(bounds.x == null ? {} : { x: bounds.x }),
+    ...(bounds.y == null ? {} : { y: bounds.y }),
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      userAgent: cleanUserAgent,
+      preload: path.join(__dirname, 'tab-preload.js'),
+      ...(partition ? { partition } : {})
+    }
+  };
+}
+
+// ---- In-app popups (window.open) ----
+// A script-opened popup is drawn inside the Napture window instead of in a
+// separate OS window: a dimmed backdrop with a header the browser paints, and
+// the page in a view below it. The opener never sees that layout, so the tab
+// preload hands it a stand-in handle and the popup preload hands the page a
+// stand-in opener; the main process relays messages between the two, which is
+// what keeps close(), closed, postMessage() and window.close() working for
+// flows like Gleam's giveaway login.
+const inAppPopups = new Map();
+let nextInAppPopupId = 0;
+
+function inAppPopupById(id) {
+  return typeof id === 'string' && id ? inAppPopups.get(id) || null : null;
+}
+
+function inAppPopupViewport(win) {
+  const state = getWindowState(win);
+  const activeView = state ? getActiveView(win) : null;
+  if (activeView) {
+    try {
+      const bounds = activeView.getBounds();
+      if (bounds && bounds.width > 0 && bounds.height > 0) return bounds;
+    } catch (e) {}
+  }
+  if (state && state.lastViewportBounds && state.lastViewportBounds.width > 0 && state.lastViewportBounds.height > 0) {
+    return state.lastViewportBounds;
+  }
+  try {
+    const [width, height] = win.getContentSize();
+    if (width > 0 && height > 0) return { x: 0, y: 0, width, height };
+  } catch (e) {}
+  return { x: 0, y: 0, width: 900, height: 700 };
+}
+
+function popupUrlOrigin(url) {
+  try { return new URL(String(url)).origin; } catch (e) { return ''; }
+}
+
+function layoutInAppPopup(popup) {
+  if (!popup || popup.closed) return;
+  const win = popup.win;
+  if (!win || win.isDestroyed()) return;
+  const viewport = inAppPopupViewport(win);
+  popup.viewport = viewport;
+  const layout = authPopupLayout(viewport, popup.requested);
+  popup.layout = layout;
+  const relative = (rect) => ({
+    x: rect.x - viewport.x,
+    y: rect.y - viewport.y,
+    width: rect.width,
+    height: rect.height
+  });
+  try {
+    popup.backdropView.setBounds({ x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height });
+  } catch (e) {}
+  try { popup.contentView.setBounds(layout.content); } catch (e) {}
+  try {
+    popup.backdropView.webContents.send('napture-popup:layout', {
+      card: relative(layout.card),
+      header: relative(layout.header)
+    });
+  } catch (e) {}
+}
+
+function notifyInAppPopupOpener(popup, payload) {
+  const contents = popup && popup.openerContents;
+  if (!contents || contents.isDestroyed()) return;
+  try { contents.send('napture-popup:event', Object.assign({ id: popup.id }, payload)); } catch (e) {}
+}
+
+function updateInAppPopupChrome(popup) {
+  if (!popup || popup.closed) return;
+  const contents = popup.contentView && popup.contentView.webContents;
+  if (!contents || contents.isDestroyed()) return;
+  const url = contents.getURL();
+  try {
+    popup.backdropView.webContents.send('napture-popup:update', {
+      title: contents.getTitle() || url || popup.url,
+      url: url || popup.url,
+      favicon: popup.favicon || ''
+    });
+  } catch (e) {}
+  if (url && url !== popup.url) {
+    popup.url = url;
+    // The opener may read `popup.location.href`; same-origin flows check it.
+    notifyInAppPopupOpener(popup, { url });
+  }
+}
+
+function destroyInAppPopup(popup, options) {
+  if (!popup || popup.closed) return;
+  popup.closed = true;
+  inAppPopups.delete(popup.id);
+  const win = popup.win;
+  const state = win && !win.isDestroyed() ? getWindowState(win) : null;
+  if (state && state.inAppPopup === popup) state.inAppPopup = null;
+  try {
+    if (popup.resizeHandler && win && !win.isDestroyed()) win.removeListener('resize', popup.resizeHandler);
+  } catch (e) {}
+  popup.resizeHandler = null;
+  try {
+    if (popup.openerDestroyedHandler && popup.openerContents && !popup.openerContents.isDestroyed()) {
+      popup.openerContents.removeListener('destroyed', popup.openerDestroyedHandler);
+    }
+  } catch (e) {}
+  popup.openerDestroyedHandler = null;
+  try {
+    if (win && !win.isDestroyed() && win.contentView) {
+      if (win.contentView.children.includes(popup.contentView)) win.contentView.removeChildView(popup.contentView);
+      if (win.contentView.children.includes(popup.backdropView)) win.contentView.removeChildView(popup.backdropView);
+    }
+  } catch (e) {}
+  try {
+    if (popup.contentView && popup.contentView.webContents && !popup.contentView.webContents.isDestroyed()) {
+      popup.contentView.webContents.destroy();
+    }
+  } catch (e) {}
+  try {
+    if (popup.backdropView && popup.backdropView.webContents && !popup.backdropView.webContents.isDestroyed()) {
+      popup.backdropView.webContents.destroy();
+    }
+  } catch (e) {}
+  notifyInAppPopupOpener(popup, { closed: true });
+  const opener = popup.openerContents;
+  if (!(options && options.keepFocus) && opener && !opener.isDestroyed()) {
+    try { opener.focus(); } catch (e) {}
+  }
+}
+
+function destroyInAppPopupsForWindow(win) {
+  if (!win) return;
+  for (const popup of Array.from(inAppPopups.values())) {
+    if (popup && popup.win === win) destroyInAppPopup(popup, { keepFocus: true });
+  }
+}
+
+function openInAppPopup(win, openerContents, payload) {
+  if (!win || win.isDestroyed() || !openerContents || openerContents.isDestroyed()) return null;
+  const url = payload && typeof payload.url === 'string' ? payload.url.trim() : '';
+  if (!/^https?:/i.test(url)) return null;
+  const state = getWindowState(win);
+  if (!state) return null;
+
+  // One popup at a time per window, like a modal: a second open replaces the
+  // first instead of stacking cards.
+  if (state.inAppPopup) destroyInAppPopup(state.inAppPopup, { keepFocus: true });
+
+  const id = 'napture-popup-' + (++nextInAppPopupId);
+  const bounds = popupWindowBounds(payload && payload.features);
+
+  const backdropView = new WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, 'popup-chrome-preload.js')
+    }
+  });
+  backdropView.setBackgroundColor('#00000000');
+  backdropView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+
+  const contentView = new WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true,
+      userAgent: cleanUserAgent,
+      // Same session as the page that opened it: the popup has to see the
+      // cookies and storage that page just wrote, and the callback has to write
+      // back into the same jar.
+      session: openerContents.session,
+      preload: path.join(__dirname, 'popup-preload.js'),
+      additionalArguments: [
+        '--napture-popup-id=' + id,
+        '--napture-popup-opener-url=' + encodeURIComponent(openerContents.getURL() || '')
+      ]
+    }
+  });
+  contentView.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1b1c22' : '#ffffff');
+  if (typeof contentView.setBorderRadius === 'function') contentView.setBorderRadius(10);
+
+  const popup = {
+    id,
+    win,
+    openerContents,
+    backdropView,
+    contentView,
+    url,
+    favicon: '',
+    requested: { width: bounds.width, height: bounds.height },
+    viewport: null,
+    layout: null,
+    resizeHandler: null,
+    openerDestroyedHandler: null,
+    closed: false
+  };
+  inAppPopups.set(id, popup);
+  state.inAppPopup = popup;
+
+  try {
+    win.contentView.addChildView(backdropView);
+    win.contentView.addChildView(contentView);
+  } catch (e) {
+    destroyInAppPopup(popup, { keepFocus: true });
+    return null;
+  }
+
+  layoutInAppPopup(popup);
+
+  backdropView.webContents.loadFile(path.join(__dirname, 'renderer', 'auth-popup.html'), {
+    query: { popup: id, dark: nativeTheme.shouldUseDarkColors ? '1' : '0' }
+  }).catch((err) => console.error('[Popups] Failed to load the popup frame:', err));
+
+  const contents = contentView.webContents;
+  contents.setUserAgent(cleanUserAgent);
+  watchExternalProtocols(contents, () => win);
+  contents.setWindowOpenHandler((details) => {
+    if (externalProtocols.parseExternalProtocol(details.url)) {
+      openExternalProtocol(win, details.url);
+      return { action: 'deny' };
+    }
+    const targetUrl = unwrapRedirectUrl(details.url);
+    if (targetUrl && targetUrl !== 'about:blank' && win && !win.isDestroyed()) {
+      win.webContents.send('open-url-in-new-tab', { url: targetUrl });
+    }
+    return { action: 'deny' };
+  });
+
+  contents.on('page-title-updated', () => updateInAppPopupChrome(popup));
+  contents.on('did-navigate', () => updateInAppPopupChrome(popup));
+  contents.on('did-navigate-in-page', () => updateInAppPopupChrome(popup));
+  contents.on('page-favicon-updated', (event, favicons) => {
+    if (Array.isArray(favicons) && favicons[0]) {
+      popup.favicon = favicons[0];
+      updateInAppPopupChrome(popup);
+    }
+  });
+  contents.on('before-input-event', (event, input) => {
+    if (input && input.type === 'keyDown' && input.key === 'Escape') destroyInAppPopup(popup);
+  });
+  backdropView.webContents.on('before-input-event', (event, input) => {
+    if (input && input.type === 'keyDown' && input.key === 'Escape') destroyInAppPopup(popup);
+  });
+  contents.once('destroyed', () => destroyInAppPopup(popup, { keepFocus: true }));
+
+  popup.resizeHandler = () => layoutInAppPopup(popup);
+  win.on('resize', popup.resizeHandler);
+  popup.openerDestroyedHandler = () => destroyInAppPopup(popup, { keepFocus: true });
+  openerContents.once('destroyed', popup.openerDestroyedHandler);
+
+  contents.loadURL(url).catch((err) => {
+    console.error('[Popups] Failed to load', url, err && err.message);
+  });
+  try { contents.focus(); } catch (e) {}
+
+  return popup;
+}
+
+ipcMain.on('napture-popup:open', (event, payload) => {
+  const openerContents = event.sender;
+  const win = getWindowFromWebContents(openerContents);
+  const popup = openInAppPopup(win, openerContents, payload || {});
+  event.returnValue = popup ? { id: popup.id, url: popup.url } : null;
+});
+
+ipcMain.on('napture-popup:post', (event, payload) => {
+  const popup = inAppPopupById(payload && payload.id);
+  if (!popup || popup.closed || popup.openerContents !== event.sender) return;
+  const contents = popup.contentView && popup.contentView.webContents;
+  if (!contents || contents.isDestroyed()) return;
+  const openerUrl = popup.openerContents.getURL ? popup.openerContents.getURL() : '';
+  try {
+    contents.send('napture-popup:deliver', {
+      data: payload.data,
+      origin: popupUrlOrigin(openerUrl)
+    });
+  } catch (e) {}
+});
+
+ipcMain.on('napture-popup:to-opener', (event, payload) => {
+  const popup = inAppPopupById(payload && payload.id);
+  if (!popup || popup.closed) return;
+  const contents = popup.contentView && popup.contentView.webContents;
+  if (!contents || contents.isDestroyed() || contents !== event.sender) return;
+  notifyInAppPopupOpener(popup, {
+    hasData: true,
+    data: payload.data,
+    origin: popupUrlOrigin(contents.getURL())
+  });
+});
+
+ipcMain.on('napture-popup:close', (event, payload) => {
+  const popup = inAppPopupById(payload && payload.id);
+  if (!popup || popup.closed) return;
+  const fromOpener = popup.openerContents === event.sender;
+  const fromPopup = popup.contentView && popup.contentView.webContents === event.sender;
+  const fromFrame = popup.backdropView && popup.backdropView.webContents === event.sender;
+  if (!fromOpener && !fromPopup && !fromFrame) return;
+  destroyInAppPopup(popup);
+});
+
+ipcMain.on('napture-popup:focus', (event, payload) => {
+  const popup = inAppPopupById(payload && payload.id);
+  if (!popup || popup.closed || popup.openerContents !== event.sender) return;
+  try { popup.contentView.webContents.focus(); } catch (e) {}
+});
+
+ipcMain.on('napture-popup:navigate', (event, payload) => {
+  const popup = inAppPopupById(payload && payload.id);
+  if (!popup || popup.closed || popup.openerContents !== event.sender) return;
+  const target = payload && typeof payload.url === 'string' ? payload.url : '';
+  if (!/^https?:/i.test(target)) return;
+  try { popup.contentView.webContents.loadURL(target).catch(() => {}); } catch (e) {}
+});
+
 // Ensure we eat up the original pendingOpenUrl
 let pendingOpenUrl = null;
 
@@ -3229,6 +3579,7 @@ function claimWarmWindow(x, y, width, height) {
     saveCurrentSessionFromMain();
   });
   win.on('closed', () => {
+    destroyInAppPopupsForWindow(win);
     destroySuspendedExtensionPopupsForWindow(win);
     browserWindows.delete(win);
     const state = getWindowState(win);
@@ -4310,7 +4661,8 @@ function setupTabView(view, tabId, win) {
   // is handed to the OS instead of failing as an unknown URL scheme.
   watchExternalProtocols(webContents, () => getTargetWin() || win);
 
-  // Capture link clicks configured with target="_blank" and open them in a tab, while allowing popup windows
+  // Capture link clicks configured with target="_blank" and open them in a tab,
+  // while windows the page keeps a handle to stay real windows.
   webContents.setWindowOpenHandler((details) => {
     // A page may also try to open another application directly; hand that to
     // the OS instead of leaving an unopenable window.
@@ -4321,60 +4673,66 @@ function setupTabView(view, tabId, win) {
 
     const targetUrl = unwrapRedirectUrl(details.url);
     const sourceContainerId = getTabContainerId(tabId);
-    const destinationContainerId = containerStore.resolveOpenContainerId(targetUrl, sourceContainerId);
-    const destinationPartition = containerStore.getPartitionForContainer(destinationContainerId);
-
-    // Determine if this is a genuine programmatic popup window (e.g. OAuth dialog or custom popup with explicit geometry/features)
-    const hasPopupFeatures = typeof details.features === 'string' && details.features.length > 0 && (
-      details.features.includes('width=') ||
-      details.features.includes('height=') ||
-      details.features.includes('popup') ||
-      details.features.includes('menubar=no') ||
-      details.features.includes('toolbar=no') ||
-      details.features.includes('location=no') ||
-      details.features.includes('status=no') ||
-      details.features.includes('resizable=no')
-    );
-
     const isAuthEndpoint = isAuthOrSensitiveUrl(targetUrl) || isAuthOrSensitiveUrl(details.url);
-    const isPopup = hasPopupFeatures || (isAuthEndpoint && details.disposition === 'new-window');
 
-    if (isPopup) {
+    // Denying the open would hand the page null instead of a window handle, and
+    // redirect-based entry flows (Gleam's giveaway actions and OAuth hand-off)
+    // poll and write into that handle, so they would stop halfway.
+    if (isPopupWindowRequest(details) || isAuthEndpoint) {
       return {
         action: 'allow',
-        overrideBrowserWindowOptions: {
-          parent: win && !win.isDestroyed() ? win : undefined,
-          modal: false,
-          autoHideMenuBar: true,
-          width: 600,
-          height: 700,
-          webPreferences: {
-            nodeIntegration: false,
-            contextIsolation: true,
-            sandbox: true,
-            preload: path.join(__dirname, 'tab-preload.js'),
-            ...(destinationPartition ? { partition: destinationPartition } : {})
-          }
-        }
+        overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)
       };
     }
 
+    const destinationContainerId = containerStore.resolveOpenContainerId(targetUrl, sourceContainerId);
     const targetWin = getTargetWin() || getMainWindow();
     if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.webContents.send('open-url-in-new-tab', { url: targetUrl, containerId: destinationContainerId });
+      targetWin.webContents.send('open-url-in-new-tab', {
+        url: targetUrl,
+        containerId: destinationContainerId
+      });
     }
     return { action: 'deny' };
   });
 
   webContents.on('did-create-window', (childWindow) => {
-    if (childWindow && !childWindow.isDestroyed()) {
-      try {
-        childWindow.webContents.setUserAgent(cleanUserAgent);
-        childWindow.setMenuBarVisibility(false);
-        childWindow.setAutoHideMenuBar(true);
-      } catch (e) {}
-      watchExternalProtocols(childWindow.webContents, () => childWindow);
-    }
+    if (!childWindow || childWindow.isDestroyed()) return;
+
+    try {
+      childWindow.webContents.setUserAgent(cleanUserAgent);
+      childWindow.setMenuBarVisibility(false);
+      childWindow.setAutoHideMenuBar(true);
+    } catch (e) {}
+    watchExternalProtocols(childWindow.webContents, () => childWindow);
+
+    // A popup that opens another window used to fall through to Electron's
+    // default BrowserWindow: a bare window outside Napture with none of the
+    // browser's rules and no way back into a tab. Apply the same routing the
+    // tab uses, so the popup's links behave like every other link.
+    childWindow.webContents.setWindowOpenHandler((details) => {
+      if (externalProtocols.parseExternalProtocol(details.url)) {
+        openExternalProtocol(childWindow, details.url);
+        return { action: 'deny' };
+      }
+
+      const childUrl = unwrapRedirectUrl(details.url);
+      const sourceContainerId = getTabContainerId(tabId);
+      const isAuthEndpoint = isAuthOrSensitiveUrl(childUrl) || isAuthOrSensitiveUrl(details.url);
+
+      if (isPopupWindowRequest(details) || isAuthEndpoint) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)
+        };
+      }
+
+      const targetWin = getTargetWin() || getMainWindow();
+      if (targetWin && !targetWin.isDestroyed()) {
+        targetWin.webContents.send('open-url-in-new-tab', { url: childUrl });
+      }
+      return { action: 'deny' };
+    });
   });
 
   // HTML Fullscreen support (YouTube, Vimeo, etc.)
@@ -6010,6 +6368,7 @@ ipcMain.on('resize-view-contents', (event, bounds) => {
     }
   }
   if (state.activePermissionPrompt) layoutPermissionPrompt(win, state);
+  if (state.inAppPopup) layoutInAppPopup(state.inAppPopup);
 });
 
 ipcMain.on('address-bar-focused', (event) => {

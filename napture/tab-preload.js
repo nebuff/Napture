@@ -6,6 +6,148 @@
 // sanitized to standard Google Chrome.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
+// Chrome returns a WindowProxy to every script-initiated window.open(), even
+// when the open carries no features and lands in a tab. Electron reports such a
+// call exactly like a target="_blank" link click, so Napture used to route it to
+// a tab and deny it, handing the page null. Scripts that keep and poll that
+// handle (Gleam's giveaway auth opens a placeholder window, pings it every
+// 100 ms and waits for a reply) stopped halfway.
+//
+// Popups are drawn inside the Napture window now, so the call goes to the main
+// process, which opens a view and answers with an id. The page cannot see that
+// view, so it gets a stand-in handle with the parts a page actually uses
+// (closed, close(), focus(), postMessage()) and an event target for the replies
+// it receives. Ordinary link clicks still open a tab; a blank URL still gets a
+// real window, because pages write into that one before navigating it.
+function installInAppPopups(bridge) {
+  const markOpenedWindows = () => {
+    const nativeOpen = window.open;
+    if (typeof nativeOpen !== 'function' || nativeOpen.__naptureScriptOpen) return;
+
+    const bridgeApi = window.__napturePopupBridge;
+    const popups = new Map();
+    const NO_WINDOW_TARGETS = { _self: true, _top: true, _parent: true };
+
+    const originOf = (url) => {
+      try { return new URL(url).origin; } catch (e) { return ''; }
+    };
+
+    const createHandle = (id, url) => {
+      const state = { closed: false, url: url || 'about:blank' };
+      const location = {
+        get href() { return state.url; },
+        set href(value) { try { bridgeApi.navigate(id, String(value)); } catch (e) {} },
+        get origin() { return originOf(state.url); },
+        get host() { try { return new URL(state.url).host; } catch (e) { return ''; } },
+        get protocol() { try { return new URL(state.url).protocol; } catch (e) { return ''; } },
+        assign(value) { this.href = value; },
+        replace(value) { this.href = value; },
+        reload() {},
+        toString() { return state.url; }
+      };
+      const handle = {
+        close() { try { bridgeApi.close(id); } catch (e) {} },
+        focus() { try { bridgeApi.focus(id); } catch (e) {} },
+        blur() {},
+        postMessage(data, targetOrigin) {
+          try { bridgeApi.post(id, data, String(targetOrigin == null ? '*' : targetOrigin)); } catch (e) {}
+        },
+        get closed() { return state.closed; },
+        get location() { return location; },
+        get document() { return null; },
+        get name() { return ''; },
+        get length() { return 1; },
+        get self() { return handle; },
+        get window() { return handle; },
+        get top() { return handle; },
+        toString() { return '[object Window]'; }
+      };
+      popups.set(id, { handle, state });
+      return handle;
+    };
+
+    const dispatchMessage = (id, data, origin) => {
+      const entry = popups.get(id);
+      if (!entry) return;
+      const event = new MessageEvent('message', { data, origin: origin || '*' });
+      // The receiving script checks `event.source === popup`, which only holds
+      // for the handle it was given, so replace the read-only source.
+      try { Object.defineProperty(event, 'source', { value: entry.handle, configurable: true }); } catch (e) {}
+      window.dispatchEvent(event);
+    };
+
+    const markedOpen = function (url, target, features) {
+      const hasFeatures = typeof features === 'string' && features.trim() !== '';
+      const nextFeatures = hasFeatures ? features : 'popup';
+      const rawUrl = url == null ? '' : String(url);
+      // Pages often pass a path (Gleam's giveaway opens
+      // "/contestant_backdoor/.../placeholder/twitchtv"); resolve it the way a
+      // real window.open would, against this document.
+      let absoluteUrl = '';
+      try { absoluteUrl = rawUrl ? new URL(rawUrl, document.baseURI).href : ''; } catch (e) { absoluteUrl = ''; }
+      const wantsOwnWindow = !absoluteUrl || !/^https?:/i.test(absoluteUrl) || NO_WINDOW_TARGETS[target] === true;
+      if (!wantsOwnWindow && bridgeApi) {
+        try {
+          const opened = bridgeApi.open(absoluteUrl, target == null ? '_blank' : String(target), nextFeatures);
+          if (opened && opened.id) return createHandle(opened.id, opened.url || absoluteUrl);
+        } catch (e) {}
+      }
+      return nativeOpen.call(window, url, target, nextFeatures);
+    };
+    markedOpen.__naptureScriptOpen = true;
+    try { window.open = markedOpen; } catch (e) {}
+
+    // Answers from the main process land here: a reply for the page, a new URL
+    // for the handle, or the popup closing.
+    try {
+      Object.defineProperty(window, '__napturePopupEvents', {
+        configurable: true,
+        value: {
+          deliver(payload) {
+            if (!payload || !payload.id) return;
+            const entry = popups.get(payload.id);
+            if (!entry) return;
+            if (typeof payload.url === 'string' && payload.url) entry.state.url = payload.url;
+            if (payload.closed) entry.state.closed = true;
+            if (payload.hasData) dispatchMessage(payload.id, payload.data, payload.origin);
+          }
+        }
+      });
+    } catch (e) {}
+  };
+
+  try {
+    if (bridge && typeof bridge.executeInMainWorld === 'function') {
+      bridge.executeInMainWorld({ func: markOpenedWindows });
+      return;
+    }
+  } catch (e) {}
+  // Older Electron builds cannot run a function in the main world directly.
+  try { webFrame.executeJavaScript(`(${markOpenedWindows.toString()})()`); } catch (e) {}
+}
+
+try {
+  contextBridge.exposeInMainWorld('__napturePopupBridge', {
+    open: (url, target, features) => ipcRenderer.sendSync('napture-popup:open', { url, target, features }),
+    navigate: (id, url) => ipcRenderer.send('napture-popup:navigate', { id, url }),
+    post: (id, data, targetOrigin) => ipcRenderer.send('napture-popup:post', { id, data, targetOrigin }),
+    close: (id) => ipcRenderer.send('napture-popup:close', { id }),
+    focus: (id) => ipcRenderer.send('napture-popup:focus', { id })
+  });
+} catch (e) {}
+
+ipcRenderer.on('napture-popup:event', (event, payload) => {
+  try {
+    contextBridge.executeInMainWorld({
+      func: (data) => {
+        if (window.__napturePopupEvents) window.__napturePopupEvents.deliver(data);
+      },
+      args: [payload]
+    });
+  } catch (e) {}
+});
+
+installInAppPopups(contextBridge);
 
 const isExtensionPage = () => {
   try {
