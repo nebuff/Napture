@@ -21,7 +21,7 @@ module.exports = function registerImportIpc(deps) {
   } = deps;
 
 ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
-  const { parseBookmarkFile } = require('./bookmark-parser');
+  const { parseBookmarkFile } = require('../../bookmark-parser');
   let filePath = customFilePath;
 
   if (!filePath) {
@@ -67,7 +67,7 @@ ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
       return { success: false, error: t('no_valid_bookmarks'), importedBookmarksCount: 0 };
     }
 
-    const { addBookmarksBatch, setSetting } = require('./db/history');
+    const { addBookmarksBatch, setSetting } = require('../../db/history');
     const importedCount = addBookmarksBatch(nodes, 0);
     setSetting('bookmarks_last_modified', Date.now());
 
@@ -117,7 +117,7 @@ ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
 ipcMain.handle('import-browser-data', async (event, browserName, options) => {
   const os = require('os');
   const Database = require('better-sqlite3');
-  const { copySqliteWithWal, removeSqliteCopy } = require('./sqlite-copy');
+  const { copySqliteWithWal, removeSqliteCopy } = require('../../sqlite-copy');
   const winAppData = process.env.LOCALAPPDATA || '';
   const appData = process.env.APPDATA || '';
   const homeDir = os.homedir();
@@ -243,8 +243,8 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
   let importedHistoryCount = 0;
   let importedBookmarkNodes = [];
 
-  const { addBookmark, addBookmarksBatch, addHistory } = require('./db/history');
-  const { parseBookmarkJson } = require('./bookmark-parser');
+  const { addBookmark, addBookmarksBatch, addHistory } = require('../../db/history');
+  const { parseBookmarkJson } = require('../../bookmark-parser');
 
   const processChromiumBookmarks = async () => {
     for (const bPath of bookmarkPaths) {
@@ -413,7 +413,7 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
       }
     }
 
-    const { parseFirefoxPlacesTree } = require('./bookmark-parser');
+    const { parseFirefoxPlacesTree } = require('../../bookmark-parser');
 
     for (const profDir of candidateProfiles) {
       const placesPath = path.join(profDir, 'places.sqlite');

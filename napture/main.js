@@ -75,6 +75,13 @@ const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, i
 const containerStore = require('./containers');
 containerStore.setSessionModule(session);
 
+const {
+  tabViews,
+  tabContainers,
+  tabFavicons,
+  tabThemeColors
+} = require('./main/tab-registry');
+
 let downloadHistory = [];
 const activeDownloadItems = new Map();
 
@@ -1424,12 +1431,6 @@ function injectRoundingElements(webContents) {
   // WebContentsView now natively clips corners via setBorderRadius(12)
 }
 
-const {
-  tabViews,
-  tabContainers,
-  tabFavicons,
-  tabThemeColors
-} = require('./main/tab-registry');
 
 // Custom per-domain rules override the automatically extracted tone. The parsed
 // list is cached against the raw stored value so navigation stays cheap.
@@ -6352,6 +6353,7 @@ function createImporterWindow(browserName) {
 
 // Bookmark file and browser data import IPC.
 require('./main/ipc/import')({
+  ipcMain,
   BrowserWindow,
   browserWindows,
   createBrowserWindow,
@@ -6514,16 +6516,6 @@ require('./main/ipc/containers')({
   ensureContainerSessionConfigured
 });
 
-// Certificate overrides and browsing-data clearing IPC.
-require('./main/ipc/privacy')({
-  ipcMain,
-  allowedCertificateOrigins,
-  clearAllHistory,
-  containerStore,
-  saveDownloadHistory,
-  setDownloadHistory: (value) => { downloadHistory = value; },
-  syncEngine
-});
 
 // ---- Per-site data (Settings > Site settings) ----
 // Each container has its own cookie jar and storage, so the site list, cache

@@ -201,7 +201,7 @@ function ensureOmnibarPopupOverlay(win, state) {
   state.omnibarPopupView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, '..', 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
@@ -220,7 +220,7 @@ function ensureOmnibarPopupOverlay(win, state) {
   if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.omnibarPopupView)) {
     win.contentView.addChildView(state.omnibarPopupView);
   }
-  state.omnibarPopupView.webContents.loadFile(path.join(__dirname, 'renderer', 'omnibar-popup.html'), { query: { lang: getAppLang() } })
+  state.omnibarPopupView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'omnibar-popup.html'), { query: { lang: getAppLang() } })
     .then(() => {
       state.isOmnibarPopupViewLoaded = true;
       if (state.pendingOmnibarPopup) {
@@ -515,7 +515,7 @@ function ensureContextMenuOverlay(win, state) {
   state.contextMenuView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, '..', 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
@@ -783,8 +783,9 @@ function ensureContextMenuOverlay(win, state) {
 }
 
 function showCustomContextMenu(template, x, y, webContentsTarget) {
+  let win = null;
   try {
-    const win = getWindowFromWebContents(webContentsTarget) || getMainWindow();
+    win = getWindowFromWebContents(webContentsTarget) || getMainWindow();
     if (!win || win.isDestroyed() || !Array.isArray(template) || template.length === 0) return;
     const state = getWindowState(win);
     if (!state) return;
@@ -969,7 +970,7 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
     });
   } catch (err) {
     console.error('[ContextMenu] showCustomContextMenu error:', err);
-    hideContextMenu(win);
+    if (win) hideContextMenu(win);
   }
 }
 
@@ -998,7 +999,7 @@ function ensurePageColorPickerOverlay(win, state) {
   state.pageColorPickerView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, '..', 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
@@ -1012,7 +1013,7 @@ function ensurePageColorPickerOverlay(win, state) {
     win.contentView.addChildView(state.pageColorPickerView);
   }
 
-  state.pageColorPickerView.webContents.loadFile(path.join(__dirname, 'renderer', 'page-color-picker.html'), { query: { lang: getAppLang() } })
+  state.pageColorPickerView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'page-color-picker.html'), { query: { lang: getAppLang() } })
     .then(() => {
       state.isPageColorPickerLoaded = true;
       if (state.pendingPageColorPicker) {
@@ -1117,7 +1118,7 @@ function ensurePermissionPromptOverlay(win, state) {
   const view = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, '..', 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
@@ -1129,7 +1130,7 @@ function ensurePermissionPromptOverlay(win, state) {
   view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
   win.contentView.addChildView(view);
 
-  view.webContents.loadFile(path.join(__dirname, 'renderer', 'permission-prompt.html'), { query: { lang: getAppLang() } })
+  view.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'permission-prompt.html'), { query: { lang: getAppLang() } })
     .then(() => {
       if (state.permissionPromptView !== view) return;
       state.isPermissionPromptLoaded = true;
