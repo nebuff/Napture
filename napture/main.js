@@ -5262,6 +5262,42 @@ const PAGE_MEDIA_HELPERS = `
     }
     return null;
   }
+  // The page's own transport controls. A site that publishes a now-playing
+  // session keeps playback state in its own player: pausing the element it
+  // happens to expose stops the sound pipe without moving the site's queue
+  // (Spotify's engine is a hidden encrypted element), and a player that lives
+  // in a child frame has no element here at all. Pressing the control the user
+  // would press keeps the queue, engine and player UI in sync, and it is the
+  // only control that reaches a page whose audio engine is out of reach
+  // (issue #111). The site-internal selectors come first; the label-based ones
+  // are the generic fallback the previous/next control already used.
+  function playerControlSelectors(action) {
+    if (action === 'next') {
+      return ['.ytp-next-button', '[data-testid="control-button-skip-forward"]', '[aria-label*="Next"]', '[title*="Next"]'];
+    }
+    if (action === 'previous') {
+      return ['.ytp-prev-button', '[data-testid="control-button-skip-back"]', '[aria-label*="Previous"]', '[title*="Previous"]'];
+    }
+    return ['.ytp-play-button', '[data-testid="control-button-playpause"]'];
+  }
+  function findPlayerControl(action) {
+    for (const selector of playerControlSelectors(action)) {
+      let el = null;
+      try { el = document.querySelector(selector); } catch (e) {}
+      if (el && typeof el.click === 'function') return el;
+    }
+    return null;
+  }
+  function clickPlayerControl(action) {
+    const control = findPlayerControl(action);
+    if (!control) return false;
+    try {
+      control.click();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
   function isDecorative(el) {
     // A thumbnail's hover preview is page decoration whatever its classes say:
     // the site stops it the moment the pointer leaves the card.
@@ -5447,25 +5483,40 @@ ${PAGE_MEDIA_HELPERS}
                  elements.find(el => el.duration > 0) ||
                  elements[0];
         }
+        // A streaming service that publishes a now-playing session owns its
+        // playback: press the control the user would press instead of pausing
+        // an engine element the site does not follow (issue #111).
+        if (hasActiveMediaSession() && clickPlayerControl('play-pause')) return 'dispatched';
         const v = findMedia();
         if (v) {
-          if (v.paused) { v.play(); } else { v.pause(); }
-          return !v.paused;
+          const wasPaused = v.paused;
+          try {
+            if (wasPaused) { v.play(); } else { v.pause(); }
+          } catch (e) {}
+          if (v.paused !== wasPaused) return !v.paused;
         }
+        // No element, or one that refused the toggle: the player is driven
+        // somewhere this script cannot reach, so use the page's own control.
+        if (clickPlayerControl('play-pause')) return 'dispatched';
         return null;
       })()
-    `).then(async (isPlaying) => {
-      if (isPlaying !== null) {
-        await updateCachedMediaInfo(wc, tabId, isPlaying, win);
-        broadcastMediaState({ tabId, state: isPlaying ? 'playing' : 'paused', mediaInfo: cachedMediaInfo });
+    `).then(async (result) => {
+      if (typeof result === 'boolean') {
+        await updateCachedMediaInfo(wc, tabId, result, win);
+        broadcastMediaState({ tabId, state: result ? 'playing' : 'paused', mediaInfo: cachedMediaInfo });
         return;
       }
       // A player that only exposes a Media Session has no element to pause:
       // its audio engine is WebAudio, a hidden player library, or a frame the
-      // page script cannot reach. Route the control through the media-key path
-      // next/previous already use, then re-read the session state (#105).
-      wc.sendInputEvent({ type: 'keyDown', keyCode: 'MediaPlayPause' });
-      wc.sendInputEvent({ type: 'keyUp', keyCode: 'MediaPlayPause' });
+      // page script cannot reach. The page's own control was already pressed
+      // when there was one; otherwise route the control through the media-key
+      // path next/previous already use. Either way the player answers a moment
+      // later, so re-read the session state (#105, #111).
+      if (result !== 'dispatched') {
+        if (!wc || wc.isDestroyed()) return;
+        wc.sendInputEvent({ type: 'keyDown', keyCode: 'MediaPlayPause' });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: 'MediaPlayPause' });
+      }
       setTimeout(async () => {
         if (!wc || wc.isDestroyed()) return;
         await updateCachedMediaInfo(wc, tabId, undefined, win);
@@ -5474,23 +5525,30 @@ ${PAGE_MEDIA_HELPERS}
       }, 250);
     }).catch(() => {});
   } else if (action === 'next') {
-    wc.executeJavaScript(`
+    // The page's own control moves the queue that the site actually plays;
+    // streaming services (Spotify) never react to the media key. Only fall back
+    // to the key when no control was reachable, so a click is not doubled.
+    executeMediaScript(wc, tabId, `
       (function() {
-        const nextBtn = document.querySelector('.ytp-next-button, [aria-label*="Next"], [title*="Next"]');
-        if (nextBtn) nextBtn.click();
+${PAGE_MEDIA_HELPERS}
+        return clickPlayerControl('next') ? true : null;
       })()
-    `).catch(() => {});
-    wc.sendInputEvent({ type: 'keyDown', keyCode: 'MediaNextTrack' });
-    wc.sendInputEvent({ type: 'keyUp', keyCode: 'MediaNextTrack' });
+    `).then((clicked) => {
+      if (clicked || !wc || wc.isDestroyed()) return;
+      wc.sendInputEvent({ type: 'keyDown', keyCode: 'MediaNextTrack' });
+      wc.sendInputEvent({ type: 'keyUp', keyCode: 'MediaNextTrack' });
+    }).catch(() => {});
   } else if (action === 'previous') {
-    wc.executeJavaScript(`
+    executeMediaScript(wc, tabId, `
       (function() {
-        const prevBtn = document.querySelector('.ytp-prev-button, [aria-label*="Previous"], [title*="Previous"]');
-        if (prevBtn) prevBtn.click();
+${PAGE_MEDIA_HELPERS}
+        return clickPlayerControl('previous') ? true : null;
       })()
-    `).catch(() => {});
-    wc.sendInputEvent({ type: 'keyDown', keyCode: 'MediaPreviousTrack' });
-    wc.sendInputEvent({ type: 'keyUp', keyCode: 'MediaPreviousTrack' });
+    `).then((clicked) => {
+      if (clicked || !wc || wc.isDestroyed()) return;
+      wc.sendInputEvent({ type: 'keyDown', keyCode: 'MediaPreviousTrack' });
+      wc.sendInputEvent({ type: 'keyUp', keyCode: 'MediaPreviousTrack' });
+    }).catch(() => {});
   } else if (action === 'volume' || action === 'set-volume') {
     const isAbsolute = (action === 'set-volume');
     const change = typeof value === 'number' ? value : 0.05;
