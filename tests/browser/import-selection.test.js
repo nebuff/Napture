@@ -38,7 +38,8 @@ describe('Browser import data-type selection', () => {
   });
 
   it('honours the selection and imports cookies in the main process', () => {
-    const main = fs.readFileSync(path.join(rootDir, 'napture/main.js'), 'utf8');
+    const main = fs.readFileSync(path.join(rootDir, 'napture/main.js'), 'utf8')
+      + fs.readFileSync(path.join(rootDir, 'napture/main/ipc/import.js'), 'utf8');
     expect(main).toContain("ipcMain.handle('import-browser-data', async (event, browserName, options)");
     expect(main).toContain('const wantCookies = requestedTypes.cookies === true');
     expect(main).toContain('if (wantBookmarks) {');
