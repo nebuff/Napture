@@ -1031,19 +1031,24 @@ body.dragging-tab .shortcuts-grid {
 }
 
 /* Return control for a pinned tab that navigated away from its pinned page.
-   Same circle and hover treatment as the close button on a regular tab. */
+   A small, fully rounded icon chip sitting right in the card's top-right
+   corner: the hitbox stays tiny so the rest of the card keeps opening the
+   pin. It matches the corner controls on rail entries. */
 .shortcut-return-btn {
   position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 18px;
-  height: 18px;
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  padding: 0;
   border-radius: 50%;
+  background-color: var(--bg-active);
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--text-secondary);
-  font-size: 14px;
+  font-size: 10px;
   line-height: 1;
   opacity: 0;
   z-index: 2;
@@ -1056,7 +1061,7 @@ body.dragging-tab .shortcuts-grid {
 }
 
 .shortcut-return-btn:hover {
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: rgba(255, 255, 255, 0.18);
   color: var(--text-primary);
 }
 
@@ -3905,55 +3910,37 @@ body.sidebar-collapsed .tab-title {
   display: none !important;
 }
 
-/* Regular tabs get a compact close button pinned to the top-right corner.
+/* Every top-right corner control on a rail entry - the tab close button and
+   the pinned/bookmark returns - is the same small, fully rounded chip flushed
+   into the corner, so it never grows into the entry's own click target.
    Bookmarked and pinned entries never render a close button. */
-body.sidebar-collapsed #tabs-container .tab .tab-close {
+body.sidebar-collapsed #tabs-container .tab .tab-close,
+body.sidebar-collapsed .shortcut-btn .shortcut-return-btn,
+body.sidebar-collapsed .bookmark-item .bookmark-revert-btn {
   position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 14px;
-  height: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  padding: 0;
   border-radius: 50%;
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1;
   background-color: var(--bg-active);
   opacity: 0;
   z-index: 2;
 }
 
-body.sidebar-collapsed #tabs-container .tab:hover .tab-close {
+body.sidebar-collapsed #tabs-container .tab:hover .tab-close,
+body.sidebar-collapsed .shortcut-btn:hover .shortcut-return-btn,
+body.sidebar-collapsed .bookmark-item:hover .bookmark-revert-btn {
   opacity: 1;
 }
 
 body.sidebar-collapsed .bookmark-item .tab-close,
 body.sidebar-collapsed .shortcut-btn .tab-close {
   display: none !important;
-}
-
-/* The rail has room for only the corner control, so bookmarked and pinned
-   entries share the tab close button's compact presentation. */
-body.sidebar-collapsed .shortcut-btn .shortcut-return-btn,
-body.sidebar-collapsed .bookmark-item .bookmark-revert-btn {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  border-radius: 50%;
-  font-size: 11px;
-  line-height: 1;
-  background-color: var(--bg-active);
-  opacity: 0;
-  z-index: 2;
-}
-
-body.sidebar-collapsed .shortcut-btn:hover .shortcut-return-btn,
-body.sidebar-collapsed .bookmark-item:hover .bookmark-revert-btn {
-  opacity: 1;
 }
 
 body.sidebar-collapsed .tabs-empty {
