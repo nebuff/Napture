@@ -2884,6 +2884,19 @@ function openInAppPopup(win, openerContents, payload) {
 ipcMain.on('napture-popup:open', (event, payload) => {
   const openerContents = event.sender;
   const win = getWindowFromWebContents(openerContents);
+  const url = payload && typeof payload.url === 'string' ? payload.url.trim() : '';
+  // A sign-in popup belongs to the page that opened it: the identity provider
+  // hands the result back through `window.opener`, and Google's Sign in with
+  // Google picker (`accounts.google.com/gsi/select`) needs a real window there.
+  // A view drawn inside the Napture window can only offer the stand-in from
+  // popup-preload, which left the picker on an empty grey card (issue #121).
+  // Answering null lets the page's own window.open() run, and
+  // setWindowOpenHandler already keeps auth endpoints in a real popup window
+  // with a real opener.
+  if (isAuthOrSensitiveUrl(url)) {
+    event.returnValue = null;
+    return;
+  }
   const popup = openInAppPopup(win, openerContents, payload || {});
   event.returnValue = popup ? { id: popup.id, url: popup.url } : null;
 });
