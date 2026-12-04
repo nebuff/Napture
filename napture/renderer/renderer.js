@@ -1018,11 +1018,54 @@ function savePinnedSites() {
     localStorage.setItem('pinned-sites', newSavedStr);
   }
   if (window.naptureAPI && window.naptureAPI.syncPinnedTabs) {
-    window.naptureAPI.syncPinnedTabs(pinnedSites.map(p => p.tabId).filter(id => id != null));
+    // Publish the URL alongside the id: another window showing the same pin is
+    // the same pinned tab, so it can reuse this id and open it as a "Focus
+    // here" placeholder instead of loading a second copy of the page.
+    window.naptureAPI.syncPinnedTabs(
+      pinnedSites
+        .filter(p => p && p.tabId != null && p.url)
+        .map(p => ({ tabId: p.tabId, url: p.url, containerId: p.containerId || 'none' }))
+    );
   }
   if (window.naptureAPI && window.naptureAPI.savePinnedSites) {
     window.naptureAPI.savePinnedSites(toSave);
   }
+}
+
+// Main shares every window's live pin ids by URL. Adopting the id a pin is
+// already open with elsewhere is what makes the cross-window "Focus here"
+// screen appear for pinned tabs (issue #127), the same way bookmarked tabs
+// share their tab id. Pins this window is already displaying keep their id.
+function applySharedPinnedTabs(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return false;
+  const sharedByUrl = new Map();
+  for (const entry of entries) {
+    if (!entry || entry.tabId == null || !entry.url) continue;
+    if (tabs.some(tab => tab && tab.id === entry.tabId)) continue;
+    sharedByUrl.set(normalizePinnedUrl(entry.url), entry.tabId);
+  }
+  if (sharedByUrl.size === 0) return false;
+
+  let changed = false;
+  for (const pinnedSite of pinnedSites) {
+    if (!pinnedSite || !pinnedSite.url) continue;
+    if (pinnedSite.tabId != null && tabs.some(tab => tab && tab.id === pinnedSite.tabId)) continue;
+    const sharedId = sharedByUrl.get(normalizePinnedUrl(pinnedSite.url));
+    if (sharedId == null || pinnedSite.tabId === sharedId) continue;
+    pinnedSite.tabId = sharedId;
+    changed = true;
+  }
+  if (changed) {
+    renderPinnedSites();
+    renderTabsAnimated();
+  }
+  return changed;
+}
+
+if (window.naptureAPI && typeof window.naptureAPI.onPinnedTabsShared === 'function') {
+  try {
+    window.naptureAPI.onPinnedTabsShared((entries) => { applySharedPinnedTabs(entries); });
+  } catch (e) {}
 }
 
 // existingTabId: the id of an already-open tab to adopt as the pinned tab.
@@ -1173,6 +1216,12 @@ function openPinnedSite(pinnedSite) {
     pinnedSite.tabId = existingTab.id;
     savePinnedSites();
     switchTab(pinnedSite.tabId);
+  } else if (pinnedSite.tabId) {
+    // The pin is already open in another window. Reuse that tab id so main
+    // answers with the remote tab and the "Focus here" screen appears
+    // (issue #127) instead of loading a second copy of the pinned page. A
+    // stale id (its window closed) just opens as a normal tab.
+    createTab(pinnedSite.url, true, pinnedSite.tabId, false, false, pinContainerId);
   } else {
     // forceNew bypasses the bookmark/switch-to-existing lookups: those can
     // hand back a tab id owned by another window, which made the shortcut
@@ -5169,6 +5218,15 @@ if (headerBarEl) {
 // App Startup
 loadPinnedSites();
 
+// Pins already open in another window: mirror their tab ids before the user
+// can click them, so the first click shows "Focus here" (issue #127).
+if (window.naptureAPI && typeof window.naptureAPI.getSharedPinnedTabs === 'function') {
+  const sharedPins = window.naptureAPI.getSharedPinnedTabs();
+  if (sharedPins && typeof sharedPins.then === 'function') {
+    sharedPins.then(applySharedPinnedTabs).catch(() => {});
+  }
+}
+
 (async () => {
   // Yield once before startup so every later `let` declaration in this file is
   // initialized. The preload bridge's getSettings() await normally provides
@@ -8741,6 +8799,7 @@ if (typeof module !== 'undefined' && module.exports) {
     startToolbarCustomizing,
     stopToolbarCustomizing,
     openPinnedSite,
+    applySharedPinnedTabs,
     addPinnedSite,
     unpinPinnedSite,
     movePinnedSiteToTabs,

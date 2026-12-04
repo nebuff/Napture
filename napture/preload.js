@@ -69,7 +69,13 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   loadFaviconImage: (url) => ipcRenderer.invoke('load-favicon-image', url),
   getTabOwnerByUrl: (url) => ipcRenderer.invoke('get-tab-owner-by-url', { url }),
   warmupTab: (data) => ipcRenderer.send('warmup-tab', data),
-  syncPinnedTabs: (ids) => ipcRenderer.send('sync-pinned-tabs', ids),
+  syncPinnedTabs: (pinnedTabs) => ipcRenderer.send('sync-pinned-tabs', pinnedTabs),
+  getSharedPinnedTabs: () => ipcRenderer.invoke('get-shared-pinned-tabs'),
+  onPinnedTabsShared: (callback) => {
+    const subscription = (event, entries) => callback(entries);
+    ipcRenderer.on('pinned-tabs-shared', subscription);
+    return () => ipcRenderer.removeListener('pinned-tabs-shared', subscription);
+  },
   syncBookmarkTabs: (ids) => ipcRenderer.send('sync-bookmark-tabs', ids),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
