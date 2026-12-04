@@ -9,6 +9,7 @@ const {
   sendTabContextMenuAction,
   sendPageColorPicked
 } = require('./helpers/renderer-fixture');
+const { readMainSource } = require('./helpers/main-source');
 
 const root = path.join(__dirname, '..', '..');
 const pageActions = require(path.join(root, 'napture', 'page-actions.js'));
@@ -282,7 +283,7 @@ describe('link-bar page actions integration', () => {
 describe('link-bar page actions wiring', () => {
   const shell = read('napture/renderer/index.html');
   const renderer = read('napture/renderer/renderer.js');
-  const main = read('napture/main.js');
+  const main = readMainSource();
   const preload = read('napture/preload.js');
   const css = read('napture/newebx/chrome/userChrome.css');
   const picker = read('napture/renderer/page-color-picker.html');

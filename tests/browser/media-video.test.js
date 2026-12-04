@@ -504,7 +504,9 @@ describe('Video Multimedia Activity Widget', () => {
     let rendererJs;
 
     beforeAll(() => {
-      mainJs = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8');
+      mainJs = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8')
+        + fs.readFileSync(path.resolve(__dirname, '../../napture/main/ipc/tabs.js'), 'utf8')
+        + fs.readFileSync(path.resolve(__dirname, '../../napture/main/ipc/media.js'), 'utf8');
       rendererJs = fs.readFileSync(path.resolve(__dirname, '../../napture/renderer/renderer.js'), 'utf8');
     });
 
@@ -536,7 +538,9 @@ describe('Video Multimedia Activity Widget', () => {
 // Napture window took the shared media preview", hiding the video and
 // stopping the frame stream.
 describe('Multimedia widget keeps playing while another application is focused (issue #25)', () => {
-  const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8');
+  const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8')
+    + fs.readFileSync(path.resolve(__dirname, '../../napture/main/ipc/tabs.js'), 'utf8')
+    + fs.readFileSync(path.resolve(__dirname, '../../napture/main/ipc/media.js'), 'utf8');
   const rendererSource = fs.readFileSync(path.resolve(__dirname, '../../napture/renderer/renderer.js'), 'utf8');
 
   // Same brace-matching extractor used by main-process-logic.test.js, minus the

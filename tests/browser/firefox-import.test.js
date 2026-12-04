@@ -264,7 +264,8 @@ describe('Firefox WAL-mode profile import', () => {
 });
 
 describe('Firefox import wiring in the main process', () => {
-  const main = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+  const main = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8')
+    + fs.readFileSync(path.join(__dirname, '../../napture/main/ipc/import.js'), 'utf8');
 
   it('copies places.sqlite with its write-ahead log before reading it', () => {
     expect(main).toContain('copySqliteWithWal(placesPath, tmpFile)');

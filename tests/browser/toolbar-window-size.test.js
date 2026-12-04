@@ -10,7 +10,8 @@ describe('Toolbar Visibility Logic and Window Minimum Size Constraints', () => {
 
   describe('Main Process: Native View Layering', () => {
     test('keeps the active page view below renderer-owned browser popups', () => {
-      const mainContent = fs.readFileSync(mainJsPath, 'utf8');
+      const mainContent = fs.readFileSync(mainJsPath, 'utf8')
+        + fs.readFileSync(path.join(__dirname, '../../napture/main/ipc/tabs.js'), 'utf8');
 
       expect(mainContent).toContain('win.contentView.addChildView(newActiveView, 0);');
       expect(mainContent).toContain('win.contentView.addChildView(activeView, 0);');
@@ -20,7 +21,8 @@ describe('Toolbar Visibility Logic and Window Minimum Size Constraints', () => {
 
   describe('Main Process: Minimum Window Dimensions', () => {
     test('enforces minWidth and minHeight in createWarmWindow and createBrowserWindow', () => {
-      const mainContent = fs.readFileSync(mainJsPath, 'utf8');
+      const mainContent = fs.readFileSync(mainJsPath, 'utf8')
+        + fs.readFileSync(path.join(__dirname, '../../napture/main/ipc/tabs.js'), 'utf8');
 
       // createWarmWindow must configure minWidth and minHeight
       expect(mainContent).toMatch(/function createWarmWindow\(\)[\s\S]*?minWidth:\s*640/);

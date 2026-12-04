@@ -71,7 +71,8 @@ describe('Downloads Protocol & IPC Integration', () => {
 
   it('registers clear-downloads-history, delete-download-item, and open-downloads-folder IPC in main.js', () => {
     const mainPath = path.join(__dirname, '../../napture/main.js');
-    const mainContent = fs.readFileSync(mainPath, 'utf8');
+    const mainContent = fs.readFileSync(mainPath, 'utf8')
+      + fs.readFileSync(path.join(__dirname, '../../napture/main/ipc/downloads.js'), 'utf8');
 
     expect(mainContent).toContain("ipcMain.handle('clear-downloads-history'");
     expect(mainContent).toContain("ipcMain.handle('delete-download-item'");
@@ -89,7 +90,8 @@ describe('Downloads Protocol & IPC Integration', () => {
 
   it('correctly imports webContents and guards broadcastDownloadUpdated against ReferenceError in main.js', () => {
     const mainPath = path.join(__dirname, '../../napture/main.js');
-    const mainContent = fs.readFileSync(mainPath, 'utf8');
+    const mainContent = fs.readFileSync(mainPath, 'utf8')
+      + fs.readFileSync(path.join(__dirname, '../../napture/main/ipc/downloads.js'), 'utf8');
 
     expect(mainContent).toMatch(/const\s*\{[^}]*webContents[^}]*\}\s*=\s*require\(['"]electron['"]\)/);
     expect(mainContent).toContain('function broadcastDownloadUpdated()');
@@ -97,7 +99,8 @@ describe('Downloads Protocol & IPC Integration', () => {
 
   it('safely broadcasts download updates across webContents without throwing when webContents is mocked or empty', () => {
     const mainPath = path.join(__dirname, '../../napture/main.js');
-    const mainContent = fs.readFileSync(mainPath, 'utf8');
+    const mainContent = fs.readFileSync(mainPath, 'utf8')
+      + fs.readFileSync(path.join(__dirname, '../../napture/main/ipc/downloads.js'), 'utf8');
 
     const fnMatch = mainContent.match(/function broadcastDownloadUpdated\(\)\s*\{[\s\S]*?\n\}/);
     expect(fnMatch).toBeTruthy();

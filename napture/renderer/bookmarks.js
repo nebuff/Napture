@@ -21,14 +21,13 @@ function t(key, params) {
 }
 
 // Escapes every character that can terminate an HTML attribute as well as
-// text, so the result is safe in both contexts.
+// text, so the result is safe in both contexts. The implementation lives in
+// dom-utils.js, which index.html loads before this script.
+const bookmarksDomUtils = (typeof require === 'function')
+  ? require('./dom-utils')
+  : window.NaptureDomUtils;
 function escapeHtml(str) {
-  return String(str == null ? '' : str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+  return bookmarksDomUtils.escapeHtml(str);
 }
 let customBookmarks = [];
 if (typeof window !== 'undefined') {

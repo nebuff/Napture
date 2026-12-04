@@ -1,9 +1,10 @@
 const fs = require('fs');
 const path = require('path');
+const { readMainSource } = require('./helpers/main-source');
 
 describe('Context Menu Handling', () => {
   it('dismisses open menus on a press anywhere in the page, including iframes', () => {
-    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const mainJsContent = readMainSource();
 
     // Page preloads only cover the main frame; the main process listens to the
     // input event so presses inside iframes close the menu too.
@@ -258,16 +259,14 @@ describe('Context Menu Handling', () => {
   });
 
   it('keeps the edit-menu target after the menu is hidden', () => {
-    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
-    const start = mainJsContent.indexOf("ipcMain.on('context-menu-action'");
-    expect(start).toBeGreaterThan(-1);
-    const end = mainJsContent.indexOf('const handleContextMenu', start);
-    expect(end).toBeGreaterThan(start);
-    const handler = mainJsContent.slice(start, end);
+    // The handler lives in its own IPC module now; read it directly so the
+    // slice below stays a single, bounded handler.
+    const handler = fs.readFileSync(path.join(__dirname, '../../napture/main/ipc/context-menu.js'), 'utf8');
+    expect(handler).toContain("ipcMain.on('context-menu-action'");
 
     // hideContextMenu() clears currentContextMenuTarget, so the handler has to
     // capture it before hiding or cut/copy/paste run against nothing.
-    const capture = handler.indexOf('const menuTarget = currentContextMenuTarget;');
+    const capture = handler.indexOf('const menuTarget = getCurrentContextMenuTarget();');
     expect(capture).toBeGreaterThan(-1);
     expect(capture).toBeLessThan(handler.indexOf('hideContextMenu(targetWin)'));
     expect(handler).toContain('executeContextMenuRole(item, menuTarget)');
@@ -448,7 +447,7 @@ describe('Context Menu Handling', () => {
   });
 
   it('offers Copy clean link on link menus', () => {
-    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const mainJsContent = readMainSource();
     const start = mainJsContent.indexOf("label: t('copy_link_address')");
     expect(start).toBeGreaterThan(-1);
     const end = mainJsContent.indexOf("label: t('open_image_new_tab')", start);
@@ -462,7 +461,7 @@ describe('Context Menu Handling', () => {
   });
 
   it('offers Copy Image for image targets and copies pixels instead of the URL', () => {
-    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const mainJsContent = readMainSource();
     const start = mainJsContent.indexOf("if (params && params.mediaType === 'image')");
     const end = mainJsContent.indexOf("if (params && !params.linkURL && params.mediaType === 'none'", start);
     expect(start).toBeGreaterThan(-1);
@@ -484,7 +483,7 @@ describe('Context Menu Handling', () => {
   });
 
   it('offers the full video menu: open, save frame, copy frame and copy address', () => {
-    const mainJsContent = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const mainJsContent = readMainSource();
     const start = mainJsContent.indexOf("if (params && params.mediaType === 'video')");
     const end = mainJsContent.indexOf("if (params && !params.linkURL && params.mediaType === 'none'", start);
     expect(start).toBeGreaterThan(-1);

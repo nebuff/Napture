@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const { loadRendererFixture } = require('./helpers/renderer-fixture');
+const { readMainSource } = require('./helpers/main-source');
 
 const REPO_ROOT = path.join(__dirname, '..', '..');
 const SIDEBAR_RECT = { left: 0, top: 0, right: 240, bottom: 800, width: 240, height: 800 };
@@ -134,7 +135,7 @@ describe('Sidebar drag to new window', () => {
 });
 
 describe('New window IPC wiring', () => {
-  const mainJs = fs.readFileSync(path.join(REPO_ROOT, 'napture', 'main.js'), 'utf8');
+  const mainJs = readMainSource();
   const preloadJs = fs.readFileSync(path.join(REPO_ROOT, 'napture', 'preload.js'), 'utf8');
 
   it('exposes openNewWindow through the chrome preload bridge', () => {

@@ -172,7 +172,8 @@ describe('Linux elevation that survives no_new_privs', () => {
   });
 
   test('the main process retries without pkexec when the kernel blocked it', () => {
-    const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8')
+      + fs.readFileSync(path.join(__dirname, '../../napture/main/updater.js'), 'utf8');
     const start = mainSource.indexOf('async function installLinuxPackage(');
     const end = mainSource.indexOf('\n// macOS cannot replace', start);
     expect(start).toBeGreaterThan(-1);
@@ -202,7 +203,8 @@ describe('Linux elevation that survives no_new_privs', () => {
   });
 
   test('the main process offers the manual command in a copyable dialog', () => {
-    const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8')
+      + fs.readFileSync(path.join(__dirname, '../../napture/main/updater.js'), 'utf8');
     const start = mainSource.indexOf('async function showManualInstallDialog(');
     const end = mainSource.indexOf('\n// deb/rpm upgrades', start);
     expect(start).toBeGreaterThan(-1);
@@ -309,7 +311,8 @@ describe('Windows NSIS installs', () => {
   });
 
   test('the main process hands the installer the folder this copy runs from', () => {
-    const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8')
+      + fs.readFileSync(path.join(__dirname, '../../napture/main/updater.js'), 'utf8');
     const start = mainSource.indexOf('function installWindowsNsis(');
     const body = mainSource.slice(start, mainSource.indexOf('\nipcMain.handle(', start));
 

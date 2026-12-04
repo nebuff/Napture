@@ -5,7 +5,7 @@ const { authPopupLayout } = require('../../napture/shared-utils');
 const read = (file) => fs.readFileSync(path.join(__dirname, '../../napture', file), 'utf8');
 
 describe('In-app popups', () => {
-  const mainSource = read('main.js');
+  const mainSource = read('main.js') + read('main/ipc/window-controls.js') + read('main/ipc/in-app-popups.js');
   const tabPreload = read('tab-preload.js');
   const popupPreload = read('popup-preload.js');
   const chromePreload = read('popup-chrome-preload.js');

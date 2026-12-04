@@ -11,7 +11,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8');
+const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8')
+  + fs.readFileSync(path.resolve(__dirname, '../../napture/main/ipc/media.js'), 'utf8');
 
 // The page-side helpers are defined once in main.js and interpolated into each
 // injected script; inline them so the extracted scripts can be evaluated.

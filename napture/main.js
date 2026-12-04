@@ -35,17 +35,12 @@ const faviconContrast = require('./favicon-contrast');
 const mediaDownloader = require('./media-download-options');
 const { getWidevineStatus, registerWidevineCdm, startWidevineComponents } = require('./widevine');
 // The global design system, inlined into standalone overlay documents that are
-// loaded from a data URL or a temp path where relative stylesheets cannot resolve.
-let _designSystemCss = null;
+// loaded from a data URL or a temp path where relative stylesheets cannot
+// resolve. shared-ui owns the file lookup and cache.
+const { getSharedThemeCss } = require('./src/components/shared-ui');
+
 function getDesignSystemCss() {
-  if (_designSystemCss !== null) return _designSystemCss;
-  try {
-    _designSystemCss = fs.readFileSync(path.join(__dirname, 'styles', 'design-system.css'), 'utf8');
-  } catch (e) {
-    console.error('[DesignSystem] Failed to load design-system.css:', e);
-    _designSystemCss = '';
-  }
-  return _designSystemCss;
+  return getSharedThemeCss();
 }
 const { initTelemetry } = require('./src/telemetry/telemetryClient');
 
@@ -75,10 +70,17 @@ function isWindows11() {
 }
 
 let db = null;
-const { initDB, searchHistory, addHistory, getSetting, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, clearAllSessions, optimizeDatabase, setHistoryChangeListener, getBookmarks } = require('./db/history');
+const { initDB, searchHistory, addHistory, getSetting, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, optimizeDatabase, setHistoryChangeListener, getBookmarks } = require('./db/history');
 const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const containerStore = require('./containers');
 containerStore.setSessionModule(session);
+
+const {
+  tabViews,
+  tabContainers,
+  tabFavicons,
+  tabThemeColors
+} = require('./main/tab-registry');
 
 let downloadHistory = [];
 const activeDownloadItems = new Map();
@@ -196,8 +198,15 @@ function hasEphemeralPermission(webContents, origin, names) {
 const activeMediaDownloads = new Map();
 const downloadHistoryPath = () => path.join(app.getPath('userData'), 'downloads.json');
 
-const browserWindows = new Set();
-const windowStates = new WeakMap();
+const {
+  browserWindows,
+  windowStates,
+  getMainWindow,
+  getWindowByTabId,
+  getWindowFromWebContents,
+  getWindowState,
+  getActiveView
+} = require('./main/window-registry');
 
 let contextMenuActions = new Map();
 let currentContextMenuTarget = null;
@@ -207,1404 +216,77 @@ function escapeHtml(str) {
   return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
 }
 
-function hideSuggestionsView(win) {
-  if (!win) return;
-  const state = getWindowState(win);
-  if (state && state.suggestionsView) {
-    state.suggestionsView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-    if (win.contentView && win.contentView.children.includes(state.suggestionsView)) {
-      win.contentView.removeChildView(state.suggestionsView);
-    }
-    scheduleOverlayTeardown(win, state, 'suggestions');
+// A view for one of the browser's own pages (new tab, settings, error pages)
+// stays transparent so the chrome behind it shows; a web view is white until
+// its first paint so switching tabs never flashes black.
+function isInternalBrowserUrl(url) {
+  return !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
+}
+
+function applyTabBackgroundForUrl(view, url) {
+  if (isInternalBrowserUrl(url)) {
+    view.setBackgroundColor('#00000000');
+  } else {
+    view.setBackgroundColor('#ffffff');
   }
 }
 
-function hideContextMenu(win) {
-  if (!win) win = getMainWindow();
-  if (!win) return;
-  const state = getWindowState(win);
-  if (state && state.contextMenuView) {
-    const wasVisible = !!state.isContextMenuVisible;
-    state.isContextMenuVisible = false;
-    state.pendingContextMenu = null;
-    try {
-      state.contextMenuView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-      if (typeof state.contextMenuView.setIgnoreMouseEvents === 'function') {
-        state.contextMenuView.setIgnoreMouseEvents(true, { forward: true });
-      }
-      if (wasVisible && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) {
-        state.contextMenuView.webContents.executeJavaScript("if (window.hideContent) window.hideContent();").catch(() => {});
-        try {
-          if (!win.isDestroyed && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-            win.webContents.send('context-menu-closed');
-          }
-        } catch (e) {}
-      }
-    } catch (e) {
-      console.error('[ContextMenu] hideContextMenu error:', e);
-    }
-    scheduleOverlayTeardown(win, state, 'contextMenu');
-  }
-  currentContextMenuTarget = null;
-}
-
-function hideOmnibarPopup(win) {
-  if (!win) win = getMainWindow();
-  if (!win || win.isDestroyed()) return;
-  const state = getWindowState(win);
-  if (state && state.omnibarPopupView) {
-    const wasVisible = !!state.isOmnibarPopupVisible;
-    state.isOmnibarPopupVisible = false;
-    state.activeOmnibarPopupType = null;
-    state.pendingOmnibarPopup = null;
-    try {
-      state.omnibarPopupView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-      if (typeof state.omnibarPopupView.setIgnoreMouseEvents === 'function') {
-        state.omnibarPopupView.setIgnoreMouseEvents(true, { forward: true });
-      }
-      if (wasVisible && state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) {
-        state.omnibarPopupView.webContents.executeJavaScript("if (window.hidePopup) window.hidePopup();").catch(() => {});
-      }
-    } catch (e) {
-      console.error('[OmnibarPopup] hideOmnibarPopup error:', e);
-    }
-    scheduleOverlayTeardown(win, state, 'omnibar');
-  }
-}
-
-// Popups that float above the page (context menu, omnibar popup, extension
-// popup, chrome menus) close whenever the user presses inside the page itself.
-// The page preload reports presses from the main frame, and before-mouse-event
-// reports presses from every frame, so this is the one dismissal path.
-function dismissPagePopups(win) {
-  if (!win || win.isDestroyed()) return;
-  hideContextMenu(win);
-  hideOmnibarPopup(win);
-  hideExtensionPopup(win);
-  try {
-    if (win.webContents && !win.webContents.isDestroyed()) {
-      win.webContents.send('close-all-popups');
-    }
-  } catch (e) {}
-}
-
-function clearOverlayTeardown(state, key) {
-  if (!state || !state._overlayTeardownTimers) return;
-  const timer = state._overlayTeardownTimers[key];
-  if (timer) {
-    clearTimeout(timer);
-    delete state._overlayTeardownTimers[key];
-  }
-}
-
-// Hidden overlay views keep a whole renderer process alive. Tear them down after
-// a minute of disuse; they are recreated on the next click.
-function scheduleOverlayTeardown(win, state, key, delayMs = 60000) {
-  if (!win || win.isDestroyed() || !state) return;
-  state._overlayTeardownTimers = state._overlayTeardownTimers || {};
-  clearOverlayTeardown(state, key);
-
-  const timer = setTimeout(() => {
-    if (!state._overlayTeardownTimers || state._overlayTeardownTimers[key] !== timer) return;
-    delete state._overlayTeardownTimers[key];
-    if (!win || win.isDestroyed()) return;
-
-    const view = key === 'omnibar'
-      ? state.omnibarPopupView
-      : key === 'suggestions'
-        ? state.suggestionsView
-        : key === 'pageColor'
-          ? state.pageColorPickerView
-          : state.contextMenuView;
-    if (!view) return;
-    if (key === 'omnibar' && state.isOmnibarPopupVisible) return;
-    if (key === 'pageColor' && state.isPageColorPickerVisible) return;
-
-    try {
-      if (win.contentView && win.contentView.children && win.contentView.children.includes(view)) {
-        win.contentView.removeChildView(view);
-      }
-    } catch (e) {}
-    try {
-      if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
-    } catch (e) {}
-
-    if (key === 'omnibar') {
-      state.omnibarPopupView = null;
-      state.isOmnibarPopupViewLoaded = false;
-      state.pendingOmnibarPopup = null;
-    } else if (key === 'suggestions') {
-      state.suggestionsView = null;
-      state.isSuggestionsViewLoaded = false;
-    } else if (key === 'pageColor') {
-      state.pageColorPickerView = null;
-      state.isPageColorPickerLoaded = false;
-      state.pendingPageColorPicker = null;
-    } else {
-      state.contextMenuView = null;
-      state.isContextMenuViewLoaded = false;
-      state.pendingContextMenu = null;
-    }
-  }, delayMs);
-  if (timer.unref) timer.unref();
-  state._overlayTeardownTimers[key] = timer;
-}
-
-// Overlay renderers are created lazily: every WebContentsView costs a full
-// renderer process, and most windows never open the omnibar popup.
-function initOmnibarPopupOverlay(win, state) {
-  if (state.omnibarPopupView && state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) return;
-  state.omnibarPopupView = null;
-  state.isOmnibarPopupVisible = false;
-  state.activeOmnibarPopupType = null;
-  state.isOmnibarPopupViewLoaded = false;
-  state.pendingOmnibarPopup = null;
-  state.lastOmnibarPopupRect = null;
-}
-
-function ensureOmnibarPopupOverlay(win, state) {
-  if (state.omnibarPopupView && state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) return state.omnibarPopupView;
-  clearOverlayTeardown(state, 'omnibar');
-  state.isOmnibarPopupViewLoaded = false;
-
-  state.omnibarPopupView = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  });
-  state.omnibarPopupView.setBackgroundColor('#00000000');
-  if (typeof state.omnibarPopupView.setIgnoreMouseEvents === 'function') {
-    state.omnibarPopupView.setIgnoreMouseEvents(true, { forward: true });
-  }
-  state.isOmnibarPopupVisible = false;
-  state.activeOmnibarPopupType = null;
-  state.isOmnibarPopupViewLoaded = false;
-  state.pendingOmnibarPopup = null;
-  state.lastOmnibarPopupRect = null;
-
-  state.omnibarPopupView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-  if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.omnibarPopupView)) {
-    win.contentView.addChildView(state.omnibarPopupView);
-  }
-  state.omnibarPopupView.webContents.loadFile(path.join(__dirname, 'renderer', 'omnibar-popup.html'), { query: { lang: appLang } })
-    .then(() => {
-      state.isOmnibarPopupViewLoaded = true;
-      if (state.pendingOmnibarPopup) {
-        const { type, rect, isLight, paletteTokens, popupData } = state.pendingOmnibarPopup;
-        state.pendingOmnibarPopup = null;
-        showOmnibarPopup(win, type, rect, isLight, paletteTokens, popupData);
-      }
-    })
-    .catch((err) => {
-      console.error('[OmnibarPopup] Failed to load omnibar popup:', err);
-    });
-
-  return state.omnibarPopupView;
-}
-
-function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupData = null) {
-  if (!win || win.isDestroyed()) return;
-  const state = getWindowState(win);
-  if (!state) return;
-
-  clearOverlayTeardown(state, 'omnibar');
-  if (!state.omnibarPopupView || !state.omnibarPopupView.webContents || state.omnibarPopupView.webContents.isDestroyed()) {
-    state.omnibarPopupView = null;
-    ensureOmnibarPopupOverlay(win, state);
-  }
-
-  state.lastOmnibarPopupRect = rect;
-  const omnibarPopupView = state.omnibarPopupView;
-  if (!omnibarPopupView || !omnibarPopupView.webContents || omnibarPopupView.webContents.isDestroyed()) return;
-
-  if (!state.isOmnibarPopupViewLoaded) {
-    state.pendingOmnibarPopup = { type, rect, isLight, paletteTokens, popupData };
-    return;
-  }
-
-  const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
-
-  let htmlItems = '';
-  let menuItemCount = 0;
-  let menuDividerCount = 0;
-
-  if (type === 'downloads') {
-    const recent = (downloadHistory || []).slice(0, 5);
-    if (recent.length === 0) {
-      htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_downloads'))}</span></button>`;
-      menuItemCount++;
-    } else {
-      recent.forEach((item) => {
-        const safeName = escapeHtml(item.name || t('download'));
-        let metaText = t('status_done');
-        if (item.failed) {
-          metaText = t('status_failed');
-        } else if (!item.completed && !item.cancelled) {
-          metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : t('status_downloading'));
-        } else if (item.cancelled) {
-          metaText = t('status_cancelled');
-        } else if (item.sizeStr) {
-          metaText = item.sizeStr;
-        }
-        const payloadStr = encodeURIComponent(JSON.stringify({ id: item.id || '', path: item.path || '', name: item.name || '' }));
-        const iconMarkup = item.iconUrl
-          ? `<img src="${item.iconUrl}" width="16" height="16" alt="" />`
-          : `<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
-            </svg>`;
-        htmlItems += `
-          <button class="nb-menu__item" role="menuitem" data-action="open-download" data-payload="${payloadStr}">
-            <span class="nb-menu__icon">${iconMarkup}</span>
-            <span class="nb-menu__label">${safeName}</span>
-            <span class="nb-menu__meta">${escapeHtml(metaText)}</span>
-          </button>
-        `;
-        menuItemCount++;
-      });
-    }
-
-    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
-    menuDividerCount++;
-
-    const showAllDownloadsPayload = encodeURIComponent(JSON.stringify({ url: 'napture://downloads', newTab: true }));
-    htmlItems += `
-      <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${showAllDownloadsPayload}">
-        <span class="nb-menu__icon">
-          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
-          </svg>
-        </span>
-        <span class="nb-menu__label">${escapeHtml(t('show_all_downloads'))}</span>
-        <span class="nb-menu__meta">Ctrl+J</span>
-      </button>
-    `;
-    menuItemCount++;
-  } else if (type === 'history') {
-    const historyList = (typeof searchHistory === 'function' ? searchHistory('') : []) || [];
-    const recent = historyList.slice(0, 5);
-    if (recent.length === 0) {
-      htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_history'))}</span></button>`;
-      menuItemCount++;
-    } else {
-      recent.forEach((item) => {
-        const safeTitle = escapeHtml(item.title || item.url || t('history_item'));
-        let domain = '';
-        try {
-          if (item.url) domain = new URL(item.url).hostname;
-        } catch(e) {}
-        const faviconUrl = item.favicon_url || (domain ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32` : '');
-        const iconMarkup = faviconUrl
-          ? `<img src="${faviconUrl}" width="15" height="15" alt="" onerror="this.style.display='none'" />`
-          : `<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10"></circle>
-              <polyline points="12 6 12 12 16 14"></polyline>
-            </svg>`;
-        let timeStr = '';
-        const timestamp = item.last_visited_timestamp || item.timestamp;
-        if (timestamp) {
-          try {
-            timeStr = new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-          } catch(e) {}
-        }
-        const itemPayloadStr = encodeURIComponent(JSON.stringify({ url: item.url, newTab: false }));
-        htmlItems += `
-          <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${itemPayloadStr}">
-            <span class="nb-menu__icon">${iconMarkup}</span>
-            <span class="nb-menu__label">${safeTitle}</span>
-            ${timeStr ? `<span class="nb-menu__meta">${escapeHtml(timeStr)}</span>` : ''}
-          </button>
-        `;
-        menuItemCount++;
-      });
-    }
-
-    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
-    menuDividerCount++;
-
-    const showAllHistoryPayload = encodeURIComponent(JSON.stringify({ url: 'napture://history', newTab: true }));
-    htmlItems += `
-      <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${showAllHistoryPayload}">
-        <span class="nb-menu__icon">
-          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
-            <circle cx="12" cy="12" r="10"></circle>
-            <polyline points="12 6 12 12 16 14"></polyline>
-          </svg>
-        </span>
-        <span class="nb-menu__label">${escapeHtml(t('show_all_history'))}</span>
-        <span class="nb-menu__meta">Ctrl+H</span>
-      </button>
-      <button class="nb-menu__item" role="menuitem" data-action="clear-history">
-        <span class="nb-menu__icon">
-          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-          </svg>
-        </span>
-        <span class="nb-menu__label">${escapeHtml(t('clear_recent_history'))}</span>
-      </button>
-    `;
-    menuItemCount += 2;
-  } else if (type === 'containers') {
-    const containers = popupData && Array.isArray(popupData.containers) ? popupData.containers : [];
-    const currentId = popupData && popupData.currentId ? String(popupData.currentId) : 'none';
-    const assignedId = popupData && popupData.assignedId ? String(popupData.assignedId) : null;
-    const isAssign = !!(popupData && popupData.mode === 'assign');
-
-    const containerChoice = (id, name, color) => {
-      const payload = encodeURIComponent(JSON.stringify({ containerId: id }));
-      const hint = isAssign
-        ? (assignedId === id ? t('assigned') : '')
-        : (currentId === id ? t('current') : '');
-      const swatch = id === 'none'
-        ? '<span class="container-swatch is-none"></span>'
-        : `<span class="container-swatch" style="background:${escapeHtml(color || 'transparent')}"></span>`;
-      htmlItems += `
-        <button class="nb-menu__item" role="menuitem" data-action="container-pick" data-payload="${payload}">
-          <span class="nb-menu__icon">${swatch}</span>
-          <span class="nb-menu__label">${escapeHtml(name)}</span>
-          ${hint ? `<span class="nb-menu__meta">${hint}</span>` : ''}
-        </button>
-      `;
-      menuItemCount++;
-    };
-
-    containerChoice('none', t('no_container'), null);
-    containers.forEach((container) => {
-      containerChoice(String(container.id), container.name || container.id, container.color);
-    });
-
-    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
-    menuDividerCount++;
-    htmlItems += `
-      <button class="nb-menu__item" role="menuitem" data-action="container-manage">
-        <span class="nb-menu__label">${escapeHtml(t('manage_containers'))}</span>
-      </button>
-    `;
-    menuItemCount++;
-  }
-
-  const menuWidth = type === 'containers' ? 260 : 300;
-  const menuHeight = menuOuterHeight(menuItemCount, menuDividerCount);
-
-  let x = winContentBounds.width - menuWidth - 10;
-  let y = 54;
-
-  if (rect) {
-    if (typeof rect.left === 'number' && rect.left < 150) {
-      // Sidebar button: position popup as a flyout to the right of the sidebar button
-      x = Math.round(rect.right + 6);
-      y = Math.round(rect.top);
-    } else if (typeof rect.right === 'number') {
-      // Toolbar button. The container chooser opens from the badge toward the
-      // right so it reads as attached to the badge; other toolbar popups keep
-      // their right-aligned placement.
-      x = type === 'containers' ? Math.round(rect.left) : Math.round(rect.right - menuWidth);
-      y = Math.round(rect.bottom + 4);
-    }
-  }
-
-  if (y + menuHeight > winContentBounds.height - 8) {
-    if (rect && typeof rect.top === 'number' && rect.left >= 150) {
-      y = Math.max(8, Math.round(rect.top - menuHeight - 4));
-    } else {
-      y = Math.max(8, winContentBounds.height - menuHeight - 8);
-    }
-  }
-  if (x + menuWidth > winContentBounds.width - 8) {
-    x = Math.max(8, winContentBounds.width - menuWidth - 8);
-  }
-  if (x < 8) x = 8;
-
-  if (win.contentView && win.contentView.children) {
-    if (!win.contentView.children.includes(omnibarPopupView)) {
-      win.contentView.addChildView(omnibarPopupView);
-    } else {
-      const idx = win.contentView.children.indexOf(omnibarPopupView);
-      if (idx !== win.contentView.children.length - 1) {
-        win.contentView.addChildView(omnibarPopupView);
-      }
-    }
-  }
-
-  if (typeof omnibarPopupView.setIgnoreMouseEvents === 'function') {
-    omnibarPopupView.setIgnoreMouseEvents(false);
-  }
-
-  omnibarPopupView.setBounds({ x, y, width: menuWidth, height: menuHeight });
-  state.isOmnibarPopupVisible = true;
-  state.activeOmnibarPopupType = type;
-
-  const argsArray = [htmlItems, isLight, paletteTokens];
-
-  const updateScript = `(function() {
-    const args = ${JSON.stringify(argsArray)};
-    if (window.updateContent) {
-      window.updateContent.apply(null, args);
-    } else {
-      window.pendingUpdate = args;
-      let attempts = 0;
-      const interval = setInterval(function() {
-        attempts++;
-        if (window.updateContent) {
-          clearInterval(interval);
-          window.updateContent.apply(null, window.pendingUpdate || args);
-        } else if (attempts >= 20) {
-          clearInterval(interval);
-        }
-      }, 10);
-    }
-  })();`;
-
-  omnibarPopupView.webContents.executeJavaScript(updateScript).catch((err) => {
-    console.error('[OmnibarPopup] executeJavaScript failed:', err);
-    state.omnibarPopupView = null;
-    hideOmnibarPopup(win);
-  });
-}
-
-function initContextMenuOverlay(win, state) {
-  if (state.contextMenuView && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) return;
-  state.contextMenuView = null;
-  state.isContextMenuViewLoaded = false;
-  state.isContextMenuVisible = false;
-  state.pendingContextMenu = null;
-}
-
-function ensureContextMenuOverlay(win, state) {
-  if (state.contextMenuView && state.contextMenuView.webContents && !state.contextMenuView.webContents.isDestroyed()) return state.contextMenuView;
-  clearOverlayTeardown(state, 'contextMenu');
-  state.isContextMenuViewLoaded = false;
-  state.contextMenuView = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  });
-  state.contextMenuView.setBackgroundColor('#00000000');
-  if (typeof state.contextMenuView.setIgnoreMouseEvents === 'function') {
-    state.contextMenuView.setIgnoreMouseEvents(true, { forward: true });
-  }
-  state.isContextMenuViewLoaded = false;
-
-  const popupHtml = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:;">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
-    /* Tokens and components: napture/styles/design-system.css */
-    ${getDesignSystemCss()}
-    html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: transparent !important;
-      margin: 0;
-      padding: 0;
-    }
-    #menuRoot {
-      position: absolute;
-      inset: 0;
-    }
-    /* The overlay is sized to the parent menu plus its nested panel. */
-    .nb-menu {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: ${MENU_GEOMETRY.width}px;
-      height: auto;
-      transform-origin: top left;
-      animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
-    }
-    .nb-menu--submenu {
-      left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
-      z-index: 1;
-    }
-    .nb-menu__icon .container-swatch {
-      display: inline-block;
-      width: 10px;
-      height: 10px;
-      border-radius: var(--nb-radius-full);
-    }
-    .nb-menu__icon .container-swatch.is-none {
-      background: transparent;
-      border: 1px dashed var(--nb-border-strong);
-    }
-    /* Near the right edge the parent stays under the pointer and the nested
-       panel opens to its left. */
-    body[data-submenu-side="left"] .nb-menu {
-      left: ${MENU_GEOMETRY.width + MENU_GEOMETRY.submenuGap}px;
-    }
-    body[data-submenu-side="left"] .nb-menu--submenu {
-      left: 0;
-    }
-    .nb-menu.is-hidden {
-      display: none !important;
-    }
-  </style>
-</head>
-<body>
-  <div id="menuRoot">
-    <div class="nb-menu" id="menuContainer" role="menu"></div>
-    <div class="nb-menu nb-menu--submenu is-hidden" id="submenuContainer" role="menu"></div>
-  </div>
-  <script>
-    const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
-    const MENU_STEP = ${MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width};
-    let menuDepthLevels = 0;
-
-    function triggerAction(index) {
-      if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
-        window.naptureAPI.contextMenuAction(index);
-      }
-    }
-    // Every nesting level gets its own panel, so Download Media › Audio › MP3 ›
-    // 192 kbps works. Panels are created on demand and positioned from the
-    // depth the main process reserved room for.
-    function rootMenu() {
-      return document.getElementById('menuContainer');
-    }
-    function panelForLevel(level) {
-      if (level <= 0) return rootMenu();
-      return document.getElementById(level === 1 ? 'submenuContainer' : 'submenuContainer' + level);
-    }
-    function panelFor(level) {
-      const existing = panelForLevel(level);
-      if (existing) return existing;
-      const host = document.getElementById('menuRoot');
-      if (!host) return null;
-      const panel = document.createElement('div');
-      panel.className = 'nb-menu nb-menu--submenu is-hidden';
-      panel.id = 'submenuContainer' + level;
-      panel.setAttribute('role', 'menu');
-      host.appendChild(panel);
-      return panel;
-    }
-    function placePanel(panel, level) {
-      if (!panel) return;
-      panel.dataset.level = String(level);
-      const side = document.body.getAttribute('data-submenu-side') === 'left' ? 'left' : 'right';
-      const left = side === 'left' ? (menuDepthLevels - level) * MENU_STEP : level * MENU_STEP;
-      panel.style.left = left + 'px';
-    }
-    function levelOf(item) {
-      const panel = item ? item.closest('.nb-menu') : null;
-      return panel && panel.dataset.level ? Number(panel.dataset.level) : 0;
-    }
-    function clearExpanded() {
-      document.querySelectorAll('.nb-menu__item[aria-expanded="true"]').forEach(function(el) {
-        el.setAttribute('aria-expanded', 'false');
-      });
-    }
-    function closeFrom(level) {
-      for (let l = Math.max(1, level); l <= menuDepthLevels; l++) {
-        const panel = panelForLevel(l);
-        if (!panel) continue;
-        panel.classList.add('is-hidden');
-        panel.innerHTML = '';
-      }
-      clearExpanded();
-    }
-    function closeSubmenu() {
-      closeFrom(1);
-    }
-    function openSubmenu(index, item) {
-      const data = (window.__submenus || [])[index];
-      const level = levelOf(item);
-      const panel = panelFor(level + 1);
-      if (!data || !panel) return;
-      if (item.getAttribute('aria-expanded') === 'true') return;
-      closeFrom(level + 2);
-      panel.innerHTML = data.html;
-      placePanel(panel, level + 1);
-      panel.classList.remove('is-hidden');
-      // Line the panel up with the row that opened it, inside this overlay.
-      const parentTop = level > 0 ? panelForLevel(level).offsetTop : 0;
-      const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight);
-      panel.style.top = Math.max(0, Math.min(parentTop + item.offsetTop, maxTop)) + 'px';
-      clearExpanded();
-      item.setAttribute('aria-expanded', 'true');
-    }
-    window.hideContent = function() {
-      const container = document.getElementById('menuContainer');
-      closeSubmenu();
-      if (container) container.classList.add('is-hidden');
-    };
-    window.__submenus = [];
-    window.pendingUpdate = null;
-    // The design system owns the skin; the palette carries the page tone.
-    window.updateContent = function(html, isLight, palette, submenus, submenuSide, depth) {
-      window.pendingUpdate = null;
-      const container = document.getElementById('menuContainer');
-      if (!container) return;
-
-      document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
-      document.body.setAttribute('data-submenu-side', submenuSide === 'left' ? 'left' : 'right');
-      POPUP_TOKENS.forEach(function(name) {
-        document.documentElement.style.removeProperty(name);
-      });
-      if (palette) {
-        Object.keys(palette).forEach(function(name) {
-          document.documentElement.style.setProperty(name, palette[name]);
-        });
-      }
-
-      window.__submenus = Array.isArray(submenus) ? submenus : [];
-      menuDepthLevels = Number(depth) > 0 ? Number(depth) : (window.__submenus.length ? 1 : 0);
-      // Panels left over from a deeper previous menu must not resurface.
-      for (let l = menuDepthLevels + 1; l <= 8; l++) {
-        const stale = panelForLevel(l);
-        if (!stale) continue;
-        stale.classList.add('is-hidden');
-        stale.innerHTML = '';
-      }
-      closeSubmenu();
-      container.innerHTML = html;
-      container.classList.remove('is-hidden');
-      placePanel(container, 0);
-    };
-    if (window.pendingUpdate) {
-      window.updateContent.apply(null, window.pendingUpdate);
-    }
-
-    // One listener covers the parent menu and every nested panel.
-    const menuRoot = document.getElementById('menuRoot');
-    if (menuRoot) {
-      menuRoot.addEventListener('pointerover', function(event) {
-        const item = event.target.closest('.nb-menu__item');
-        if (!item) return;
-        if (item.classList.contains('is-disabled')) {
-          closeFrom(levelOf(item) + 1);
-          return;
-        }
-        if (item.dataset.submenu !== undefined) {
-          openSubmenu(Number(item.dataset.submenu), item);
-        } else {
-          closeFrom(levelOf(item) + 1);
-        }
-      });
-      menuRoot.addEventListener('click', function(event) {
-        const item = event.target.closest('.nb-menu__item.has-submenu');
-        if (!item) return;
-        event.preventDefault();
-        if (item.getAttribute('aria-expanded') === 'true') {
-          closeFrom(levelOf(item) + 1);
-        } else {
-          openSubmenu(Number(item.dataset.submenu), item);
-        }
-      });
-    }
-
-    document.addEventListener('keydown', function(e) {
-      if (e.key !== 'Escape') return;
-      let deepest = 0;
-      for (let l = menuDepthLevels; l >= 1; l--) {
-        const panel = panelForLevel(l);
-        if (panel && !panel.classList.contains('is-hidden')) {
-          deepest = l;
-          break;
-        }
-      }
-      if (deepest > 0) closeFrom(deepest);
-      else triggerAction(-1);
-    });
-    document.addEventListener('pointerdown', function(e) {
-      if (!e.target.closest('.nb-menu__item')) {
-        triggerAction(-1);
-      }
-    });
-    document.addEventListener('contextmenu', function(e) {
-      e.preventDefault();
-      if (!e.target.closest('.nb-menu__item')) {
-        triggerAction(-1);
-      }
-    });
-  </script>
-</body>
-</html>`;
-
-  state.contextMenuView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-  if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.contextMenuView)) {
-    win.contentView.addChildView(state.contextMenuView);
-  }
-  state.contextMenuView.webContents.once('did-finish-load', () => {
-    state.isContextMenuViewLoaded = true;
-    const pending = state.pendingContextMenu;
-    state.pendingContextMenu = null;
-    if (pending) {
-      showCustomContextMenu(pending.template, pending.x, pending.y, pending.target);
-    }
-  });
-  state.contextMenuView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(popupHtml));
-}
-
-function showCustomContextMenu(template, x, y, webContentsTarget) {
-  try {
-    const win = getWindowFromWebContents(webContentsTarget) || getMainWindow();
-    if (!win || win.isDestroyed() || !Array.isArray(template) || template.length === 0) return;
-    const state = getWindowState(win);
-    if (!state) return;
-
-    hideExtensionPopup(win);
-    clearOverlayTeardown(state, 'contextMenu');
-    if (!state.contextMenuView || !state.contextMenuView.webContents || state.contextMenuView.webContents.isDestroyed()) {
-      state.contextMenuView = null;
-      ensureContextMenuOverlay(win, state);
-    }
-    if (!state.isContextMenuViewLoaded) {
-      state.pendingContextMenu = { template, x, y, target: webContentsTarget };
-      return;
-    }
-    const contextMenuView = state.contextMenuView;
-    if (!contextMenuView || !contextMenuView.webContents || contextMenuView.webContents.isDestroyed()) return;
-
-    currentContextMenuTarget = webContentsTarget;
-    contextMenuActions.clear();
-
-    const submenus = [];
-    let nextActionIndex = 0;
-
-    const renderItems = (items) => {
-      let html = '';
-      let itemCount = 0;
-      let dividerCount = 0;
-
-      items.forEach((item) => {
-        if (!item) return;
-        if (item.type === 'separator') {
-          dividerCount++;
-          html += '<div class="nb-menu__divider" role="separator"></div>';
-          return;
-        }
-
-        itemCount++;
-        let label = item.label;
-        if (!label && item.role) {
-          if (item.role === 'selectAll') label = 'Select All';
-          else label = item.role.charAt(0).toUpperCase() + item.role.slice(1);
-        }
-        if (!label) label = 'Item';
-        const isDisabled = item.enabled === false;
-        const children = Array.isArray(item.submenu) ? item.submenu.filter(Boolean) : [];
-        const iconHtml = typeof item.icon === 'string' && item.icon
-          ? `<span class="nb-menu__icon" aria-hidden="true">${item.icon}</span>`
-          : '';
-
-        if (children.length > 0) {
-          // Reserve this panel's slot before rendering its rows: deeper panels
-          // claim their own slots first, so capturing the index afterwards would
-          // point every level at the same (deepest) panel.
-          const submenuIndex = submenus.length;
-          submenus.push({ html: '', height: 0 });
-          const submenu = renderItems(children);
-          submenus[submenuIndex] = { html: submenu.html, height: submenu.height };
-          html += `
-            <button type="button" class="nb-menu__item has-submenu${isDisabled ? ' is-disabled' : ''}" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-submenu="${submenuIndex}"${isDisabled ? ' aria-disabled="true"' : ''}>
-              ${iconHtml}
-              <span class="nb-menu__label">${escapeHtml(label)}</span>
-              <span class="nb-menu__chevron" aria-hidden="true"></span>
-            </button>
-          `;
-          return;
-        }
-
-        const actionIndex = nextActionIndex++;
-        contextMenuActions.set(actionIndex, item);
-        const accelHtml = item.accelerator
-          ? `<span class="nb-menu__meta">${escapeHtml(item.accelerator)}</span>`
-          : '';
-
-        html += `
-          <button type="button" class="nb-menu__item${isDisabled ? ' is-disabled' : ''}" role="menuitem"${isDisabled ? ' aria-disabled="true"' : ''} onclick="if(!this.classList.contains('is-disabled')) { triggerAction(${actionIndex}); }">
-            ${iconHtml}
-            <span class="nb-menu__label">${escapeHtml(label)}</span>
-            ${accelHtml}
-          </button>
-        `;
-      });
-
-      return {
-        html,
-        itemCount,
-        dividerCount,
-        height: menuOuterHeight(itemCount, dividerCount)
-      };
-    };
-
-    const parentMenu = renderItems(template);
-    const menuDepthCount = menuDepth(template);
-    const hasSubmenus = menuDepthCount > 0;
-    const menuStep = MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width;
-    const menuWidth = menuDepthCount > 1 ? menuChainWidth(menuDepthCount) : menuOuterWidth(hasSubmenus);
-    const menuHeight = Math.max(
-      parentMenu.height,
-      ...submenus.map((submenu) => submenu.height)
-    );
-
-    const themeColor = resolveStoredThemeColor(state.activeTabId);
-    const pagePalette = sitePalette.buildSitePalette(themeColor);
-    const isLight = pagePalette ? pagePalette.isLight : !nativeTheme.shouldUseDarkColors;
-    const paletteTokens = pagePalette ? pagePalette.tokens : null;
-
-    const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
-    const parentWidth = MENU_GEOMETRY.width;
-    let finalX = typeof x === 'number' ? Math.round(x) : 100;
-    let finalY = typeof y === 'number' ? Math.round(y) : 100;
-    let submenuSide = 'right';
-
-    // Keep the parent menu under the pointer. If a nested panel would run off
-    // the right edge, reserve its width on the left instead.
-    finalX = Math.max(8, Math.min(finalX, winContentBounds.width - parentWidth - 8));
-    if (hasSubmenus && finalX + menuWidth > winContentBounds.width - 8) {
-      const leftViewX = finalX - menuDepthCount * menuStep;
-      if (leftViewX >= 8) {
-        submenuSide = 'left';
-        finalX = leftViewX;
-      } else {
-        finalX = Math.max(8, winContentBounds.width - menuWidth - 8);
-      }
-    }
-    if (finalY + menuHeight > winContentBounds.height) {
-      finalY = Math.max(8, winContentBounds.height - menuHeight - 8);
-    }
-
-    if (win.contentView && win.contentView.children) {
-      if (!win.contentView.children.includes(contextMenuView)) {
-        win.contentView.addChildView(contextMenuView);
-      } else {
-        const idx = win.contentView.children.indexOf(contextMenuView);
-        if (idx !== win.contentView.children.length - 1) {
-          win.contentView.addChildView(contextMenuView);
-        }
-      }
-    }
-    if (typeof contextMenuView.setIgnoreMouseEvents === 'function') {
-      contextMenuView.setIgnoreMouseEvents(false);
-    }
-    contextMenuView.setBounds({ x: finalX, y: finalY, width: menuWidth, height: menuHeight });
-    state.isContextMenuVisible = true;
-    if (typeof contextMenuView.webContents.invalidate === 'function') {
-      try { contextMenuView.webContents.invalidate(); } catch(e) {}
-    }
-
-    const argsArray = [
-      parentMenu.html,
-      isLight,
-      paletteTokens,
-      submenus.map((submenu) => ({ html: submenu.html })),
-      submenuSide,
-      menuDepthCount
-    ];
-
-    const updateScript = `(function() {
-      const args = ${JSON.stringify(argsArray)};
-      if (window.updateContent) {
-        window.updateContent.apply(null, args);
-      } else {
-        window.pendingUpdate = args;
-        let attempts = 0;
-        const interval = setInterval(function() {
-          attempts++;
-          if (window.updateContent) {
-            clearInterval(interval);
-            window.updateContent.apply(null, window.pendingUpdate || args);
-          } else if (attempts >= 20) {
-            clearInterval(interval);
-            if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
-              window.naptureAPI.contextMenuAction(-1);
-            }
-          }
-        }, 10);
-      }
-    })();`;
-
-    contextMenuView.webContents.executeJavaScript(updateScript).catch((err) => {
-      console.error('[ContextMenu] executeJavaScript failed:', err);
-      state.contextMenuView = null;
-      hideContextMenu(win);
-    });
-  } catch (err) {
-    console.error('[ContextMenu] showCustomContextMenu error:', err);
-    hideContextMenu(win);
-  }
-}
-
-// ---- Link-bar page actions: screenshot eyedropper overlay ----
-// Settings has its own eyedropper, but the Page Actions menu lives in the chrome
-// above the native page view. This overlay is a WebContentsView that sits in the
-// tab's exact bounds, shows a frozen screenshot of the page, and reports the
-// clicked pixel. That keeps sampling working regardless of page CSP, canvas
-// tainting or cross-origin restrictions.
-function initPageColorPickerOverlay(win, state) {
-  if (state.pageColorPickerView && state.pageColorPickerView.webContents && !state.pageColorPickerView.webContents.isDestroyed()) return;
-  state.pageColorPickerView = null;
-  state.isPageColorPickerVisible = false;
-  state.isPageColorPickerLoaded = false;
-  state.pendingPageColorPicker = null;
-  state.pageColorPickerUrl = '';
-}
-
-function ensurePageColorPickerOverlay(win, state) {
-  if (state.pageColorPickerView && state.pageColorPickerView.webContents && !state.pageColorPickerView.webContents.isDestroyed()) {
-    return state.pageColorPickerView;
-  }
-  clearOverlayTeardown(state, 'pageColor');
-  state.isPageColorPickerLoaded = false;
-
-  state.pageColorPickerView = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  });
-  state.pageColorPickerView.setBackgroundColor('#00000000');
-  if (typeof state.pageColorPickerView.setIgnoreMouseEvents === 'function') {
-    state.pageColorPickerView.setIgnoreMouseEvents(true, { forward: true });
-  }
-  state.pageColorPickerView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-  if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.pageColorPickerView)) {
-    win.contentView.addChildView(state.pageColorPickerView);
-  }
-
-  state.pageColorPickerView.webContents.loadFile(path.join(__dirname, 'renderer', 'page-color-picker.html'), { query: { lang: appLang } })
-    .then(() => {
-      state.isPageColorPickerLoaded = true;
-      if (state.pendingPageColorPicker) {
-        const pending = state.pendingPageColorPicker;
-        state.pendingPageColorPicker = null;
-        showPageColorPicker(win, state, pending.view, pending.shot);
-      }
-    })
-    .catch((err) => {
-      console.error('[PageColorPicker] Failed to load overlay:', err);
-      state.pageColorPickerView = null;
-      state.isPageColorPickerVisible = false;
-    });
-
-  return state.pageColorPickerView;
-}
-
-function showPageColorPicker(win, state, view, shot) {
-  if (!win || win.isDestroyed() || !state || !view) return;
-  clearOverlayTeardown(state, 'pageColor');
-  const overlay = ensurePageColorPickerOverlay(win, state);
-  if (!overlay) return;
-  if (!state.isPageColorPickerLoaded) {
-    state.pendingPageColorPicker = { view, shot };
-    return;
-  }
-
-  let bounds;
-  try { bounds = view.getBounds(); } catch (e) { bounds = null; }
-  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
-    try { bounds = state.lastViewportBounds; } catch (e) { bounds = null; }
-  }
-  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
-
-  if (win.contentView && win.contentView.children) {
-    if (!win.contentView.children.includes(overlay)) {
-      win.contentView.addChildView(overlay);
-    } else {
-      const idx = win.contentView.children.indexOf(overlay);
-      if (idx !== win.contentView.children.length - 1) {
-        win.contentView.addChildView(overlay);
-      }
-    }
-  }
-  if (typeof overlay.setIgnoreMouseEvents === 'function') {
-    overlay.setIgnoreMouseEvents(false);
-  }
-  overlay.setBounds(bounds);
-  state.isPageColorPickerVisible = true;
-  state.pageColorPickerUrl = shot && shot.url ? shot.url : '';
-
-  const payload = JSON.stringify(shot || {});
-  // Build the call without a template literal: a URL containing a backtick must
-  // not be able to terminate the injected script.
-  overlay.webContents.executeJavaScript('window.showShot && window.showShot(' + payload + ');').catch((err) => {
-    console.error('[PageColorPicker] Failed to show screenshot:', err);
-  });
-}
-
-function hidePageColorPicker(win, state) {
-  if (!win || win.isDestroyed() || !state || !state.pageColorPickerView) return;
-  const wasVisible = !!state.isPageColorPickerVisible;
-  state.isPageColorPickerVisible = false;
-  state.pageColorPickerUrl = '';
-  state.pendingPageColorPicker = null;
-  try {
-    state.pageColorPickerView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-    if (typeof state.pageColorPickerView.setIgnoreMouseEvents === 'function') {
-      state.pageColorPickerView.setIgnoreMouseEvents(true, { forward: true });
-    }
-  } catch (e) {}
-  if (wasVisible) {
-    const activeView = getActiveView(win);
-    if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
-      try { activeView.webContents.focus(); } catch (e) {}
-    }
-  }
-  scheduleOverlayTeardown(win, state, 'pageColor');
-}
-
-// ---- Site permission prompts (camera, microphone, notifications, location) ----
-// The card is a WebContentsView floating above the page, like the eyedropper
-// overlay, so it is never covered by the native page view and never affects
-// page layout. Requests are queued per window: one prompt is visible at a time.
-let permissionPromptSequence = 0;
-
-function initPermissionPromptOverlay(win, state) {
-  if (state.permissionPromptView && state.permissionPromptView.webContents && !state.permissionPromptView.webContents.isDestroyed()) return;
-  state.permissionPromptView = null;
-  state.isPermissionPromptLoaded = false;
-  state.permissionPromptHeight = 0;
-  state.permissionPromptQueue = [];
-  state.activePermissionPrompt = null;
-}
-
-function ensurePermissionPromptOverlay(win, state) {
-  if (state.permissionPromptView && state.permissionPromptView.webContents && !state.permissionPromptView.webContents.isDestroyed()) {
-    return state.permissionPromptView;
-  }
-  if (!win || win.isDestroyed() || !win.contentView) return null;
-
-  const view = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  });
-  state.permissionPromptView = view;
-  state.isPermissionPromptLoaded = false;
-  view.setBackgroundColor('#00000000');
-  try { view.setBorderRadius(16); } catch (e) {}
-  view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-  win.contentView.addChildView(view);
-
-  view.webContents.loadFile(path.join(__dirname, 'renderer', 'permission-prompt.html'), { query: { lang: appLang } })
-    .then(() => {
-      if (state.permissionPromptView !== view) return;
-      state.isPermissionPromptLoaded = true;
-      sendActivePermissionPrompt(win, state);
-    })
-    .catch((err) => {
-      console.error('[PermissionPrompt] Failed to load overlay:', err);
-      if (state.permissionPromptView === view) {
-        state.permissionPromptView = null;
-        state.isPermissionPromptLoaded = false;
-      }
-      cancelActivePermissionPrompt(win, state);
-    });
-
-  return view;
-}
-
-function isPermissionPromptWebContents(target) {
-  if (!target) return false;
-  for (const win of browserWindows) {
-    if (win.isDestroyed()) continue;
-    const state = getWindowState(win);
-    if (state && state.permissionPromptView && !state.permissionPromptView.webContents.isDestroyed()
-      && state.permissionPromptView.webContents === target) return true;
-  }
-  return false;
-}
-
-function permissionPromptLabel(kind, names) {
-  if (kind === 'camera') {
-    return names.includes('microphone')
-      ? { label: t('permission_use_camera_and_microphone'), template: '' }
-      : { label: t('permission_use_cameras', { count: 1 }), template: t('permission_use_cameras', { count: '{count}' }) };
-  }
-  if (kind === 'microphone') {
-    return { label: t('permission_use_microphones', { count: 1 }), template: t('permission_use_microphones', { count: '{count}' }) };
-  }
-  if (kind === 'notifications') return { label: t('permission_show_notifications'), template: '' };
-  if (kind === 'geolocation') return { label: t('permission_know_location'), template: '' };
-  if (kind === 'clipboard') return { label: t('permission_read_clipboard'), template: '' };
-  return { label: '', template: '' };
-}
-
-function buildPermissionPromptPayload(request) {
-  const config = permissionPrompts.PERMISSION_KINDS[request.prompt.kind] || {};
-  const text = permissionPromptLabel(request.prompt.kind, request.prompt.names);
-  return {
-    requestId: request.id,
-    host: request.host,
-    kind: request.prompt.kind,
-    deviceKind: config.deviceKind || '',
-    choices: request.prompt.choices || config.choices || ['block', 'allow'],
-    label: text.label,
-    labelTemplate: text.template,
-    labels: {
-      wantsTo: t('permission_wants_to'),
-      allow: t('permission_allow'),
-      block: t('permission_block'),
-      allowWhileVisiting: t('permission_allow_while_visiting'),
-      allowOnce: t('permission_allow_once'),
-      neverAllow: t('permission_never_allow'),
-      preview: t('permission_preview'),
-      stopPreview: t('permission_stop_preview'),
-      systemDefault: t('permission_system_default'),
-      camera: t('permission_camera'),
-      microphone: t('permission_microphone'),
-      device: t('permission_device'),
-      close: t('permission_prompt_close')
-    }
-  };
-}
-
-function sendActivePermissionPrompt(win, state) {
-  const view = state.permissionPromptView;
-  const request = state.activePermissionPrompt;
-  if (!win || win.isDestroyed() || !view || !request) return;
-  if (!state.isPermissionPromptLoaded || view.webContents.isDestroyed()) return;
-  try {
-    view.webContents.send('permission-prompt:show', buildPermissionPromptPayload(request));
-  } catch (e) {
-    return;
-  }
-  layoutPermissionPrompt(win, state);
-  try { view.webContents.focus(); } catch (e) {}
-}
-
-function layoutPermissionPrompt(win, state) {
-  const view = state.permissionPromptView;
-  if (!win || win.isDestroyed() || !view || !state.activePermissionPrompt) return;
-
-  let base = null;
-  const activeView = getActiveView(win);
-  if (activeView) {
-    try { base = activeView.getBounds(); } catch (e) { base = null; }
-  }
-  if (!base && state.lastViewportBounds) base = state.lastViewportBounds;
-  if (!base) {
-    const bounds = win.getContentBounds();
-    base = { x: 0, y: 52, width: bounds.width, height: Math.max(1, bounds.height - 64) };
-  }
-  if (!base || base.width <= 0 || base.height <= 0) return;
-
-  const width = Math.min(372, Math.max(240, base.width - 16));
-  const measured = Number(state.permissionPromptHeight) || 240;
-  const height = Math.max(160, Math.min(measured, Math.max(160, base.height - 16)));
-  const x = Math.max(base.x + 8, base.x + base.width - width - 8);
-  const y = base.y + 8;
-
-  try {
-    if (win.contentView && win.contentView.children) {
-      const children = win.contentView.children;
-      if (!children.includes(view) || children[children.length - 1] !== view) {
-        win.contentView.addChildView(view);
-      }
-    }
-    view.setBounds({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
-  } catch (e) {}
-}
-
-function destroyPermissionPromptView(win, state) {
-  const view = state.permissionPromptView;
-  state.permissionPromptView = null;
-  state.isPermissionPromptLoaded = false;
-  state.permissionPromptHeight = 0;
-  if (!view) return;
-  try {
-    if (win && !win.isDestroyed() && win.contentView && win.contentView.children && win.contentView.children.includes(view)) {
-      win.contentView.removeChildView(view);
-    }
-  } catch (e) {}
-  try {
-    if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
-  } catch (e) {}
-  if (win && !win.isDestroyed()) {
-    const active = getActiveView(win);
-    if (active && active.webContents && !active.webContents.isDestroyed()) {
-      try { active.webContents.focus(); } catch (e) {}
-    }
-  }
-}
-
-function showNextPermissionPrompt(win, state) {
-  if (!win || win.isDestroyed() || !state) return;
-  if (state.activePermissionPrompt) return;
-
-  // An earlier answer in the same batch (or in Settings) may already cover the
-  // queued request; resolve those instead of asking the same question twice.
-  while (state.permissionPromptQueue.length > 0) {
-    const next = state.permissionPromptQueue.shift();
-    if (!next || next.settled) continue;
-    const decision = storedPermissionDecision(next.origin, next.prompt.names, next.containerId);
-    if (decision === 'block') {
-      settlePermissionRequest(next, false);
-      continue;
-    }
-    if (decision === 'allow' || hasEphemeralPermission(next.webContents, next.origin, next.prompt.names)) {
-      for (const name of next.prompt.names) recordSitePermission(next.origin, name, next.containerId, 'allow');
-      settlePermissionRequest(next, true);
-      continue;
-    }
-    state.activePermissionPrompt = next;
-    break;
-  }
-
-  if (!state.activePermissionPrompt) {
-    destroyPermissionPromptView(win, state);
-    return;
-  }
-  ensurePermissionPromptOverlay(win, state);
-  if (state.isPermissionPromptLoaded) sendActivePermissionPrompt(win, state);
-}
-
-function settlePermissionRequest(request, granted) {
-  if (!request || request.settled) return false;
-  request.settled = true;
-  if (request.cleanup) {
-    try { request.cleanup(); } catch (e) {}
-    request.cleanup = null;
-  }
-  try { request.resolve(!!granted); } catch (e) {}
-  return true;
-}
-
-function cleanupPermissionRequest(request) {
-  return settlePermissionRequest(request, false);
-}
-
-function cancelPermissionRequest(request) {
-  if (!request || request.settled) return;
-  const win = request.win;
-  const state = win && !win.isDestroyed() ? getWindowState(win) : null;
-
-  if (state && state.activePermissionPrompt === request) {
-    state.activePermissionPrompt = null;
-    cleanupPermissionRequest(request);
-    destroyPermissionPromptView(win, state);
-    showNextPermissionPrompt(win, state);
-    return;
-  }
-  if (state) {
-    const index = state.permissionPromptQueue.indexOf(request);
-    if (index !== -1) state.permissionPromptQueue.splice(index, 1);
-  }
-  cleanupPermissionRequest(request);
-}
-
-function cancelActivePermissionPrompt(win, state) {
-  if (!state || !state.activePermissionPrompt) return;
-  const request = state.activePermissionPrompt;
-  state.activePermissionPrompt = null;
-  cleanupPermissionRequest(request);
-  destroyPermissionPromptView(win, state);
-  showNextPermissionPrompt(win, state);
-}
-
-function requestSitePermissionDecision(win, webContents, origin, containerId, prompt) {
-  return new Promise((resolve) => {
-    const state = getWindowState(win);
-    if (!state) {
-      resolve(false);
-      return;
-    }
-    const request = {
-      id: ++permissionPromptSequence,
-      win,
-      webContents,
-      origin,
-      host: siteData.normalizeHost(origin),
-      containerId,
-      prompt,
-      resolve,
-      settled: false,
-      cleanup: null
-    };
-
-    const onNavigate = (event, url, isInPlace, isMainFrame) => {
-      if (isMainFrame) cancelPermissionRequest(request);
-    };
-    const onDestroyed = () => cancelPermissionRequest(request);
-    request.cleanup = () => {
-      try { webContents.removeListener('did-start-navigation', onNavigate); } catch (e) {}
-      try { webContents.removeListener('destroyed', onDestroyed); } catch (e) {}
-    };
-    try { webContents.on('did-start-navigation', onNavigate); } catch (e) {}
-    try { webContents.once('destroyed', onDestroyed); } catch (e) {}
-
-    state.permissionPromptQueue.push(request);
-    showNextPermissionPrompt(win, state);
-  });
-}
-
-function respondToPermissionPrompt(win, state, payload) {
-  const request = state && state.activePermissionPrompt;
-  if (!request || !payload) return;
-  if (Number(payload.requestId) !== request.id) return;
-  if (!permissionPrompts.isValidAnswer(payload.choice, request.prompt.kind)) return;
-
-  let granted = false;
-  const names = request.prompt.names || [];
-  if (payload.choice === 'allow') {
-    for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'allow');
-    granted = true;
-  } else if (payload.choice === 'once') {
-    grantEphemeralPermission(request.webContents, request.origin, names);
-    granted = true;
-  } else if (payload.choice === 'block') {
-    for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'block');
-  }
-
-  state.activePermissionPrompt = null;
-  settlePermissionRequest(request, granted);
-  destroyPermissionPromptView(win, state);
-  showNextPermissionPrompt(win, state);
-  return granted;
-}
-
-ipcMain.on('permission-prompt:respond', (event, payload) => {
-  const win = getWindowFromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state || !state.permissionPromptView) return;
-  if (event.sender !== state.permissionPromptView.webContents) return;
-  respondToPermissionPrompt(win, state, payload);
+// Overlay subsystem (context menu, omnibar popup, colour picker, permission
+// prompts) and the IPC channels it owns. State stays in main.js; the module
+// receives the few window/tab references it needs.
+const overlays = require('./main/overlays')({
+  WebContentsView,
+  ipcMain,
+  path,
+  MENU_GEOMETRY,
+  menuOuterHeight,
+  menuOuterWidth,
+  menuDepth,
+  menuChainWidth,
+  browserWindows,
+  nativeTheme,
+  searchHistory,
+  sitePalette,
+  siteData,
+  permissionPrompts,
+  getDesignSystemCss,
+  escapeHtml,
+  t,
+  getAppLang: () => appLang,
+  getDownloadHistory: () => downloadHistory,
+  getMainWindow,
+  getWindowFromWebContents,
+  getWindowState,
+  getActiveView,
+  hideExtensionPopup,
+  resolveStoredThemeColor,
+  isWelcomeUrl,
+  recordSitePermission,
+  storedPermissionDecision,
+  grantEphemeralPermission,
+  hasEphemeralPermission,
+  getContextMenuActions: () => contextMenuActions,
+  setContextMenuTarget: (target) => { currentContextMenuTarget = target; }
 });
-
-ipcMain.on('permission-prompt:resize', (event, height) => {
-  const win = getWindowFromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state || !state.permissionPromptView) return;
-  if (event.sender !== state.permissionPromptView.webContents) return;
-  const value = Number(height);
-  if (!Number.isFinite(value) || value <= 0) return;
-  state.permissionPromptHeight = Math.round(value);
-  layoutPermissionPrompt(win, state);
-});
-
-function getPageActionTarget(event) {
-  const win = getWindowFromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return null;
-  const state = getWindowState(win);
-  const view = getActiveView(win);
-  if (!state || !view || !view.webContents || view.webContents.isDestroyed()) return null;
-  let url = '';
-  try { url = view.webContents.getURL(); } catch (e) {}
-  if (!url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:')) return null;
-  return { win, state, view, url };
-}
+const {
+  hideSuggestionsView,
+  hideContextMenu,
+  hideOmnibarPopup,
+  dismissPagePopups,
+  clearOverlayTeardown,
+  initOmnibarPopupOverlay,
+  showOmnibarPopup,
+  initContextMenuOverlay,
+  showCustomContextMenu,
+  initPageColorPickerOverlay,
+  showPageColorPicker,
+  hidePageColorPicker,
+  initPermissionPromptOverlay,
+  isPermissionPromptWebContents,
+  layoutPermissionPrompt,
+  requestSitePermissionDecision,
+  getPageActionTarget
+} = overlays;
 
 // ---------------------------------------------------------------------------
 // Reader Mode (issue #107)
@@ -1723,335 +405,47 @@ async function refreshReaderModeState(tabId, contents) {
   }
 }
 
-ipcMain.handle('start-page-color-pick', async (event) => {
-  const target = getPageActionTarget(event);
-  if (!target) return { error: 'Open a website tab first, then pick a color from it.' };
-  const { win, state, view, url } = target;
-  try {
-    hideContextMenu(win);
-    hideOmnibarPopup(win);
-    const image = await view.webContents.capturePage();
-    if (!image || image.isEmpty()) {
-      return { error: 'The page could not be captured. Open a website tab and try again.' };
-    }
-    const size = image.getSize();
-    const existingRule = customBackgroundRules.findRuleForUrl(readCustomBackgroundRules(), url);
-    showPageColorPicker(win, state, view, {
-      dataUrl: image.toDataURL(),
-      url,
-      width: size.width,
-      height: size.height,
-      includeSubdomains: !!(existingRule && existingRule.includeSubdomains)
-    });
-    return { ok: true };
-  } catch (e) {
-    return { error: 'The page could not be captured. Open a website tab and try again.' };
-  }
+// Three-dot page menu and reader mode IPC.
+require('./main/ipc/page-actions')({
+  ipcMain,
+  getPageActionTarget,
+  getWindowFromWebContents,
+  getWindowState,
+  getWindowByTabId,
+  getTabContainerId,
+  hideContextMenu,
+  hideOmnibarPopup,
+  showPageColorPicker,
+  hidePageColorPicker,
+  customBackgroundRules,
+  readCustomBackgroundRules,
+  getSetting,
+  getCustomPageBackground,
+  tabThemeColors,
+  resolveCachedThemeColor,
+  resolveStoredThemeColor,
+  tabViews,
+  t,
+  buildReaderModeScript,
+  readReaderModePreferences,
+  saveReaderModePreferences,
+  sendReaderModeState,
+  findTabIdForWebContents
 });
 
-ipcMain.on('finish-page-color-pick', (event, payload) => {
-  const win = getWindowFromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state || !state.pageColorPickerView) return;
-  if (event.sender !== state.pageColorPickerView.webContents) return;
-  const color = customBackgroundRules.normalizeColor(payload && payload.color);
-  if (!color) return;
-  const url = state.pageColorPickerUrl || '';
-  if (!url) return;
-  hidePageColorPicker(win, state);
-  try {
-    win.webContents.send('page-color-picked', {
-      url,
-      color,
-      includeSubdomains: !!(payload && payload.includeSubdomains)
-    });
-  } catch (e) {}
-});
-
-ipcMain.on('cancel-page-color-pick', (event) => {
-  const win = getWindowFromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state || !state.pageColorPickerView) return;
-  if (event.sender !== state.pageColorPickerView.webContents) return;
-  hidePageColorPicker(win, state);
-});
-
-ipcMain.handle('inspect-active-tab', (event) => {
-  const target = getPageActionTarget(event);
-  if (!target) return false;
-  try {
-    const contents = target.view.webContents;
-    if (typeof contents.isDevToolsOpened === 'function' && contents.isDevToolsOpened()) {
-      contents.focus();
-      return true;
-    }
-    contents.openDevTools({ mode: 'detach' });
-    return true;
-  } catch (e) {
-    return false;
-  }
-});
-
-ipcMain.handle('page-actions-view-source', (event) => {
-  const target = getPageActionTarget(event);
-  if (!target) return false;
-  try {
-    const sourceUrl = /^(https?|file):/i.test(target.url) ? `view-source:${target.url}` : target.url;
-    target.win.webContents.send('open-url-in-new-tab', {
-      url: sourceUrl,
-      containerId: getTabContainerId(target.state.activeTabId)
-    });
-    return true;
-  } catch (e) {
-    return false;
-  }
-});
-
-ipcMain.handle('page-actions-save-as', (event) => {
-  const target = getPageActionTarget(event);
-  if (!target) return false;
-  try {
-    target.view.webContents.downloadURL(target.url);
-    return true;
-  } catch (e) {
-    return false;
-  }
-});
-
-// The tone the reader view should adopt: a custom per-site rule wins, then the
-// tone the page already reported. The master Dynamic Background toggle turns
-// the whole thing off, exactly like the chrome tint.
-function getReaderThemeColor(tabId, contents) {
-  try {
-    if (getSetting('dynamicBackground', true) === false) return null;
-  } catch (e) {}
-  let url = '';
-  try { url = contents.getURL(); } catch (e) {}
-  const customColor = getCustomPageBackground(url);
-  if (customColor) return customColor;
-  if (tabThemeColors.has(tabId)) return tabThemeColors.get(tabId) || null;
-  try {
-    const cached = resolveCachedThemeColor(url);
-    if (cached !== undefined) return cached;
-  } catch (e) {}
-  return null;
-}
-
-// Reader mode paints its own surface over the page, so the window's dynamic
-// background follows the reading tone while it is open and returns to the
-// page's own tone afterwards. The reading tone lives on the view so it is
-// dropped together with the tab that owned it.
-function applyReaderChromeTint(win, tabId, view) {
-  if (!tabId) return;
-  const targetWin = win && !win.isDestroyed() ? win : getWindowByTabId(tabId);
-  const targetView = view || tabViews.get(tabId);
-  const readerTone = targetView && targetView._naptureReaderThemeColor;
-  const color = readerTone || resolveStoredThemeColor(tabId);
-  if (color === undefined) return;
-  if (targetView && typeof targetView._naptureSetMaskColor === 'function') {
-    try { targetView._naptureSetMaskColor(color || 'transparent'); } catch (e) {}
-  }
-  if (targetWin && !targetWin.isDestroyed()) {
-    try { targetWin.webContents.send('theme-color-updated', { tabId, color: color || null }); } catch (e) {}
-  }
-}
-
-ipcMain.handle('page-actions-toggle-reader-mode', async (event) => {
-  const target = getPageActionTarget(event);
-  if (!target) return { ok: false, active: false, available: false, error: 'no-page' };
-  const contents = target.view.webContents;
-  const tabId = findTabIdForWebContents(contents);
-  try {
-    const labels = {
-      view: t('reader_mode'),
-      exit: t('reader_mode_exit'),
-      by: t('reader_mode_by'),
-      readingTime: t('reader_mode_reading_time'),
-      fontSize: t('reader_mode_font_size'),
-      fontSmaller: t('reader_mode_font_smaller'),
-      fontLarger: t('reader_mode_font_larger'),
-      theme: t('reader_mode_theme'),
-      themeAuto: t('reader_mode_theme_auto'),
-      themeLight: t('reader_mode_theme_light'),
-      themeSepia: t('reader_mode_theme_sepia'),
-      themeDark: t('reader_mode_theme_dark')
-    };
-    // The reader surface picks up the page's dynamic background tone, so the
-    // reading view and the window stay in step instead of clashing.
-    const readerTone = tabId ? getReaderThemeColor(tabId, contents) : null;
-    const result = await contents.executeJavaScript(
-      buildReaderModeScript(
-        'window.NaptureReaderMode.toggleReaderMode(document, { labels: ' + JSON.stringify(labels) +
-        ', themeColor: ' + JSON.stringify(readerTone) +
-        ', preferences: ' + JSON.stringify(readReaderModePreferences()) + ' })'
-      ),
-      false
-    );
-    if (tabId && result) {
-      target.view._naptureReaderThemeColor = result.active ? (result.themeColor || null) : null;
-      sendReaderModeState(tabId, {
-        available: result.available !== false,
-        active: !!result.active
-      });
-      applyReaderChromeTint(target.win || getWindowByTabId(tabId), tabId, target.view);
-    }
-    return result || { ok: false, active: false, available: false };
-  } catch (err) {
-    return { ok: false, active: false, available: false, error: String((err && err.message) || err) };
-  }
-});
-
-// The reader view also closes itself (exit button, Esc); keep the menu label
-// and the window tint in sync when that happens.
-ipcMain.on('reader-mode-view-closed', (event) => {
-  const tabId = findTabIdForWebContents(event.sender);
-  if (!tabId) return;
-  const view = tabViews.get(tabId);
-  if (view) view._naptureReaderThemeColor = null;
-  sendReaderModeState(tabId, { available: true, active: false });
-  applyReaderChromeTint(getWindowByTabId(tabId), tabId, view);
-});
-
-// Text size or theme changed inside the view: remember it, and let the window
-// tint follow the surface the reader actually chose.
-ipcMain.on('reader-mode-prefs', (event, detail) => {
-  saveReaderModePreferences(detail);
-  const tabId = findTabIdForWebContents(event.sender);
-  if (!tabId) return;
-  const view = tabViews.get(tabId);
-  if (view) view._naptureReaderThemeColor = (detail && detail.themeColor) || null;
-  applyReaderChromeTint(getWindowByTabId(tabId), tabId, view);
-});
-
-ipcMain.on('show-tab-context-menu', (event, items, coords) => {
-  try {
-    const win = getWindowFromWebContents(event.sender) || getMainWindow();
-    if (!win || win.isDestroyed() || !Array.isArray(items)) return;
-    const menuState = getWindowState(win);
-    if (menuState && menuState.isPageColorPickerVisible) hidePageColorPicker(win, menuState);
-
-    const buildTemplate = (menuItems) => menuItems.map(item => {
-      if (!item) return null;
-      if (item.type === 'separator') return { type: 'separator' };
-      const entry = {
-        label: item.label,
-        enabled: item.enabled !== false,
-        icon: typeof item.icon === 'string' ? item.icon : null,
-        accelerator: item.accelerator || null
-      };
-      if (Array.isArray(item.submenu) && item.submenu.length > 0) {
-        entry.submenu = buildTemplate(item.submenu);
-        return entry;
-      }
-      entry.click = () => {
-        try {
-          if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-            win.webContents.send('tab-context-menu-action', item.action, item.payload);
-          }
-        } catch (err) {
-          console.error('[ContextMenu] tab-context-menu-action click error:', err);
-        }
-      };
-      return entry;
-    }).filter(Boolean);
-
-    const template = buildTemplate(items);
-
-    showCustomContextMenu(template, coords ? coords.x : null, coords ? coords.y : null, event.sender);
-  } catch (err) {
-    console.error('[ContextMenu] show-tab-context-menu error:', err);
-  }
-});
-
-ipcMain.on('show-toolbar-folder-menu', (event, data) => {
-  try {
-    const win = getWindowFromWebContents(event.sender) || getMainWindow();
-    if (!win || win.isDestroyed() || !data || !Array.isArray(data.items)) return;
-
-    const template = data.items.map((child) => {
-      if (!child) return null;
-      if (child.type === 'separator') return { type: 'separator' };
-      return {
-        label: child.name || child.id || t('item'),
-        click: () => {
-          try {
-            if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-              win.webContents.send('toolbar-folder-item-clicked', child);
-            }
-          } catch (err) {
-            console.error('[ContextMenu] toolbar-folder-item-clicked error:', err);
-          }
-        }
-      };
-    }).filter(Boolean);
-
-    showCustomContextMenu(template, data.x, data.y, event.sender);
-  } catch (err) {
-    console.error('[ContextMenu] show-toolbar-folder-menu error:', err);
-  }
-});
-
-// Runs an edit role (cut/copy/paste/...) against the webContents the menu was
-// opened over. The menu overlay holds focus while it is up, so the target is
-// focused again first and the command runs on the next tick.
-function executeContextMenuRole(item, target) {
-  if (!item || !item.role) return;
-  if (!target || target.isDestroyed() || (typeof target.isCrashed === 'function' && target.isCrashed())) return;
-
-  const applyEdit = () => {
-    if (!target || target.isDestroyed() || (typeof target.isCrashed === 'function' && target.isCrashed())) return;
-    try {
-      switch (item.role.toLowerCase()) {
-        case 'cut': if (typeof target.cut === 'function') target.cut(); break;
-        case 'copy': if (typeof target.copy === 'function') target.copy(); break;
-        case 'paste': if (typeof target.paste === 'function') target.paste(); break;
-        case 'selectall': if (typeof target.selectAll === 'function') target.selectAll(); break;
-        case 'undo': if (typeof target.undo === 'function') target.undo(); break;
-        case 'redo': if (typeof target.redo === 'function') target.redo(); break;
-      }
-    } catch (err) {
-      console.error('[ContextMenu] Role action error:', err);
-    }
-  };
-
-  try {
-    if (typeof target.focus === 'function') target.focus();
-  } catch (err) {
-    console.error('[ContextMenu] Role focus error:', err);
-  }
-  setTimeout(applyEdit, 0);
-}
-
-// Middle-click paste in the address bar reads the clipboard before navigating.
-ipcMain.handle('clipboard:read-text', () => {
-  try {
-    return clipboard.readText();
-  } catch (err) {
-    return '';
-  }
-});
-
-ipcMain.on('context-menu-action', (event, index) => {
-  try {
-    const targetWin = getWindowFromWebContents(event.sender) || getMainWindow();
-    // hideContextMenu() drops the shared target, so keep it for the edit roles.
-    const menuTarget = currentContextMenuTarget;
-    if (targetWin && !targetWin.isDestroyed()) {
-      hideContextMenu(targetWin);
-    }
-    if (index === -1 || typeof index !== 'number') return;
-    const item = contextMenuActions.get(index);
-    if (item && item.click) {
-      try {
-        item.click();
-      } catch (err) {
-        console.error('[ContextMenu] Action click error:', err);
-      }
-    }
-    executeContextMenuRole(item, menuTarget);
-  } catch (err) {
-    console.error('[ContextMenu] context-menu-action error:', err);
-  }
+// Context menu and clipboard IPC.
+require('./main/ipc/context-menu')({
+  ipcMain,
+  clipboard,
+  getWindowFromWebContents,
+  getMainWindow,
+  getWindowState,
+  hidePageColorPicker,
+  hideContextMenu,
+  showCustomContextMenu,
+  t,
+  contextMenuActions,
+  getCurrentContextMenuTarget: () => currentContextMenuTarget
 });
 
 const handleContextMenu = (e, params, targetWebContents) => {
@@ -2442,65 +836,6 @@ const handleContextMenu = (e, params, targetWebContents) => {
   }
 };
 
-function getMainWindow() {
-  return BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0] || null;
-}
-
-function getWindowByTabId(tabId) {
-  for (const win of browserWindows) {
-    const state = getWindowState(win);
-    if (state && state.tabs.has(tabId)) {
-      return win;
-    }
-  }
-  return null;
-}
-
-function getWindowFromWebContents(webContents) {
-  if (!webContents) return null;
-  let win = BrowserWindow.fromWebContents(webContents);
-  if (win && !win.isDestroyed()) return win;
-  for (const w of browserWindows) {
-    if (w.isDestroyed()) continue;
-    if (w.webContents === webContents) return w;
-    const state = getWindowState(w);
-    if (state) {
-      if (state.suggestionsView && !state.suggestionsView.webContents.isDestroyed() && state.suggestionsView.webContents === webContents) return w;
-      if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === webContents) return w;
-      if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === webContents) return w;
-      if (state.pageColorPickerView && !state.pageColorPickerView.webContents.isDestroyed() && state.pageColorPickerView.webContents === webContents) return w;
-      if (state.permissionPromptView && !state.permissionPromptView.webContents.isDestroyed() && state.permissionPromptView.webContents === webContents) return w;
-      if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === webContents) return w;
-      if (state.tabs) {
-        for (const tabId of state.tabs) {
-          const view = tabViews.get(tabId);
-          if (view && !view.webContents.isDestroyed() && view.webContents === webContents) return w;
-        }
-      }
-    }
-  }
-  return getMainWindow();
-}
-
-function getWindowState(win) {
-  if (!win) return null;
-  return windowStates.get(win) || null;
-}
-
-function getActiveView(win) {
-  const state = getWindowState(win);
-  if (!state || !state.activeTabId) return null;
-  // A remote placeholder (tab focused in another window) sets activeTabId but is
-  // deliberately NOT in this window's `tabs`. Its WebContentsView belongs to the
-  // owner window, so returning it here would let this window resize/park someone
-  // else's page (which made the real page disappear until it was refocused).
-  if (!state.tabs.has(state.activeTabId)) return null;
-  const view = tabViews.get(state.activeTabId);
-  if (!view || !view.webContents || view.webContents.isDestroyed()) return null;
-  if (typeof view.webContents.isCrashed === 'function' && view.webContents.isCrashed()) return null;
-  return view;
-}
-
 // A link to another application on the machine (a desktop client's login
 // callback included) is handed to the OS, like Chrome and Firefox do. Electron
 // never does that by itself, so a browser-based login could not return to the
@@ -2881,74 +1216,16 @@ function openInAppPopup(win, openerContents, payload) {
   return popup;
 }
 
-ipcMain.on('napture-popup:open', (event, payload) => {
-  const openerContents = event.sender;
-  const win = getWindowFromWebContents(openerContents);
-  const url = payload && typeof payload.url === 'string' ? payload.url.trim() : '';
-  // A sign-in popup belongs to the page that opened it: the identity provider
-  // hands the result back through `window.opener`, and Google's Sign in with
-  // Google picker (`accounts.google.com/gsi/select`) needs a real window there.
-  // A view drawn inside the Napture window can only offer the stand-in from
-  // popup-preload, which left the picker on an empty grey card (issue #121).
-  // Answering null lets the page's own window.open() run, and
-  // setWindowOpenHandler already keeps auth endpoints in a real popup window
-  // with a real opener.
-  if (isAuthOrSensitiveUrl(url)) {
-    event.returnValue = null;
-    return;
-  }
-  const popup = openInAppPopup(win, openerContents, payload || {});
-  event.returnValue = popup ? { id: popup.id, url: popup.url } : null;
-});
-
-ipcMain.on('napture-popup:post', (event, payload) => {
-  const popup = inAppPopupById(payload && payload.id);
-  if (!popup || popup.closed || popup.openerContents !== event.sender) return;
-  const contents = popup.contentView && popup.contentView.webContents;
-  if (!contents || contents.isDestroyed()) return;
-  const openerUrl = popup.openerContents.getURL ? popup.openerContents.getURL() : '';
-  try {
-    contents.send('napture-popup:deliver', {
-      data: payload.data,
-      origin: popupUrlOrigin(openerUrl)
-    });
-  } catch (e) {}
-});
-
-ipcMain.on('napture-popup:to-opener', (event, payload) => {
-  const popup = inAppPopupById(payload && payload.id);
-  if (!popup || popup.closed) return;
-  const contents = popup.contentView && popup.contentView.webContents;
-  if (!contents || contents.isDestroyed() || contents !== event.sender) return;
-  notifyInAppPopupOpener(popup, {
-    hasData: true,
-    data: payload.data,
-    origin: popupUrlOrigin(contents.getURL())
-  });
-});
-
-ipcMain.on('napture-popup:close', (event, payload) => {
-  const popup = inAppPopupById(payload && payload.id);
-  if (!popup || popup.closed) return;
-  const fromOpener = popup.openerContents === event.sender;
-  const fromPopup = popup.contentView && popup.contentView.webContents === event.sender;
-  const fromFrame = popup.backdropView && popup.backdropView.webContents === event.sender;
-  if (!fromOpener && !fromPopup && !fromFrame) return;
-  destroyInAppPopup(popup);
-});
-
-ipcMain.on('napture-popup:focus', (event, payload) => {
-  const popup = inAppPopupById(payload && payload.id);
-  if (!popup || popup.closed || popup.openerContents !== event.sender) return;
-  try { popup.contentView.webContents.focus(); } catch (e) {}
-});
-
-ipcMain.on('napture-popup:navigate', (event, payload) => {
-  const popup = inAppPopupById(payload && payload.id);
-  if (!popup || popup.closed || popup.openerContents !== event.sender) return;
-  const target = payload && typeof payload.url === 'string' ? payload.url : '';
-  if (!/^https?:/i.test(target)) return;
-  try { popup.contentView.webContents.loadURL(target).catch(() => {}); } catch (e) {}
+// In-app popup IPC.
+require('./main/ipc/in-app-popups')({
+  ipcMain,
+  getWindowFromWebContents,
+  isAuthOrSensitiveUrl,
+  openInAppPopup,
+  inAppPopupById,
+  popupUrlOrigin,
+  notifyInAppPopupOpener,
+  destroyInAppPopup
 });
 
 // Ensure we eat up the original pendingOpenUrl
@@ -2980,7 +1257,7 @@ if (!gotTheLock) {
   app.quit();
 } else {
   app.on('second-instance', (event, commandLine, workingDirectory) => {
-    isUpdating = false;
+    updater.setIsUpdating(false);
     let win = getMainWindow();
     if (!win || win.isDestroyed()) {
       win = createBrowserWindow();
@@ -3139,28 +1416,21 @@ app.on('certificate-error', (event, webContents, url, error, certificate, callba
   callback(false);
 });
 
-ipcMain.handle('allow-certificate-error', (event, targetUrl) => {
-  if (!targetUrl) return false;
-  try {
-    const parsed = new URL(targetUrl);
-    allowedCertificateOrigins.add(parsed.origin);
-    allowedCertificateOrigins.add(parsed.hostname);
-    allowedCertificateOrigins.add(targetUrl);
-    return true;
-  } catch (e) {
-    allowedCertificateOrigins.add(targetUrl);
-    return true;
-  }
+// Certificate overrides and browsing-data clearing IPC.
+require('./main/ipc/privacy')({
+  ipcMain,
+  allowedCertificateOrigins,
+  clearAllHistory,
+  containerStore,
+  saveDownloadHistory,
+  setDownloadHistory: (value) => { downloadHistory = value; },
+  syncEngine
 });
 
 function injectRoundingElements(webContents) {
   // WebContentsView now natively clips corners via setBorderRadius(12)
 }
 
-const tabViews = new Map(); // tabId -> WebContentsView
-const tabContainers = new Map(); // tabId -> container id (none = default session)
-const tabFavicons = new Map(); // tabId -> last favicon URL seen (for cross-window UI)
-const tabThemeColors = new Map(); // tabId -> last auto-detected dynamic-background colour (null = none)
 
 // Custom per-domain rules override the automatically extracted tone. The parsed
 // list is cached against the raw stored value so navigation stays cheap.
@@ -3657,7 +1927,7 @@ function claimWarmWindow(x, y, width, height) {
         try { flushSessionData(tabSession); } catch (e) {}
       }
     }
-    if (browserWindows.size === 0 && !isUpdating && !isImporting) {
+    if (browserWindows.size === 0 && !updater.isUpdating() && !isImporting) {
       tabViews.clear();
       tabContainers.clear();
       destroyViewPool();
@@ -3845,7 +2115,7 @@ function createBrowserWindow(options = {}) {
           try { flushSessionData(closedTabSession); } catch (e) {}
         }
       }
-      if (browserWindows.size === 0 && !isUpdating && !isImporting) {
+      if (browserWindows.size === 0 && !updater.isUpdating() && !isImporting) {
         tabViews.clear();
         destroyViewPool();
         if (warmWindow && !warmWindow.isDestroyed()) {
@@ -4916,148 +3186,10 @@ function presentTabView(win, state, tabId, view) {
   return true;
 }
 
-ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId, activate }) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state) return;
-  if (!getMainWindow()) return;
 
-  // If another window already owns this tab id (shared bookmark/pinned id),
-  // do not create a duplicate WebContentsView. The requester should show the
-  // remote-focus overlay instead.
-  if (tabViews.has(tabId)) {
-    let otherOwner = null;
-    for (const w of browserWindows) {
-      if (w === win || w.isDestroyed()) continue;
-      const st = getWindowState(w);
-      if (st && st.tabs.has(tabId)) { otherOwner = w; break; }
-    }
-    if (otherOwner) {
-      try { win.webContents.send('tab-remote-focus', { tabId }); } catch (e) {}
-      return;
-    }
-  }
 
-  const tabContainerId = rememberTabContainer(tabId, containerId);
-  state.tabs.add(tabId);
-  const mruIndex = state.mruTabs.indexOf(tabId);
-  if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
-  state.mruTabs.unshift(tabId);
 
-  state.sleptTabs.delete(tabId);
-  state.sleepingTabInfo.delete(tabId);
 
-  // Lazy session restore: register the tab now, but do not spend a renderer
-  // process on it until the user actually activates it.
-  if (defer) {
-    state.sleptTabs.add(tabId);
-    state.sleepingTabInfo.set(tabId, { url, title: title || 'New Tab', containerId: tabContainerId });
-    return;
-  }
-
-  const view = getPooledView(tabContainerId);
-  setTimeout(() => replenishViewPool(tabContainerId), 500);
-
-  const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
-  if (isInternalUrl) {
-    view.setBackgroundColor('#00000000');
-  } else {
-    view.setBackgroundColor('#ffffff');
-  }
-  tabViews.set(tabId, view);
-
-  // Show the view before the first navigation. A deferred tab stays unloaded
-  // until it is activated, so only a tab opened for the user right now is
-  // presented up front.
-  if (activate) presentTabView(win, state, tabId, view);
-
-  setupTabView(view, tabId, win);
-  view._lastActiveAt = Date.now();
-
-  // Load the initial page
-  view.webContents.loadURL(url);
-});
-
-ipcMain.on('warmup-tab', (event, { tabId, url }) => {
-  const warmWin = BrowserWindow.fromWebContents(event.sender);
-  const warmState = getWindowState(warmWin);
-  // Hover-prewarming a slept tab would immediately undo the memory saving.
-  if (warmState && warmState.sleptTabs && warmState.sleptTabs.has(tabId)) return;
-
-  let view = tabViews.get(tabId);
-  if (view && (!view.webContents || view.webContents.isDestroyed() || (typeof view.webContents.isCrashed === 'function' && view.webContents.isCrashed()))) {
-    tabViews.delete(tabId);
-    view = null;
-  }
-  if (!view) {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (!win) return;
-    const warmContainerId = getTabContainerId(tabId);
-    view = getPooledView(warmContainerId);
-    setTimeout(() => replenishViewPool(warmContainerId), 500);
-    const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
-    if (isInternalUrl) {
-      view.setBackgroundColor('#00000000');
-    } else {
-      view.setBackgroundColor('#ffffff');
-    }
-    view._isWarmingUp = true;
-    tabViews.set(tabId, view);
-    setupTabView(view, tabId, win);
-
-    view.webContents.once('did-finish-load', () => {
-      view._isWarmingUp = false;
-    });
-
-    if (fs.existsSync(path.join(getArchivePath(), `${tabId}.json`))) {
-      rehydrateArchivedTab(view, tabId, url);
-    } else {
-      view.webContents.loadURL(url);
-    }
-  }
-
-  // Preemptively wake up frozen view
-  if (view && view.webContents) {
-    try {
-      setViewBackgroundThrottled(view, false);
-      view.webContents.setAudioMuted(false);
-      view.webContents.executeJavaScript('if (typeof window.__naptureResume === "function") window.__naptureResume();').catch(()=>{});
-    } catch(e) {}
-  }
-});
-
-ipcMain.on('set-toolbar-customizing', (event, isCustomizing) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (state) {
-    state.isToolbarCustomizing = isCustomizing;
-    resizeActiveView(win);
-  }
-});
-
-ipcMain.on('sync-pinned-tabs', (event, pinnedTabIds) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (state) {
-    state.pinnedTabs = new Set(pinnedTabIds);
-  }
-});
-
-ipcMain.on('toggle-mute-tab', (event, tabId) => {
-  const browserWindow = BrowserWindow.fromWebContents(event.sender);
-  if (!browserWindow) return;
-  const view = tabViews.get(tabId);
-  if (view && view.webContents) {
-    const isMuted = view.webContents.isAudioMuted();
-    view.webContents.setAudioMuted(!isMuted);
-    browserWindow.webContents.send('tab-navigated', {
-      tabId,
-      url: view.webContents.getURL(),
-      title: view.webContents.getTitle(),
-      isMuted: !isMuted
-    });
-  }
-});
 
 // Shared media state: every window shows the same widget so media playing in
 // one window (e.g. YouTube on a second monitor) can be controlled from any
@@ -5536,159 +3668,7 @@ function isPlayingTabVisibleAnywhere(tabId) {
   }
   return false;
 }
-ipcMain.handle('is-media-tab-visible', (event, { tabId }) => {
-  try { return isPlayingTabVisibleAnywhere(tabId); } catch (e) { return false; }
-});
 
-ipcMain.on('control-media', async (event, { action, value }) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-  const mediaTarget = getMediaView(win);
-  if (!mediaTarget || !mediaTarget.view.webContents || mediaTarget.view.webContents.isDestroyed()) return;
-  const wc = mediaTarget.view.webContents;
-  const tabId = mediaTarget.tabId;
-
-  if (action === 'play-pause') {
-    executeMediaScript(wc, tabId, `
-      (function() {
-${PAGE_MEDIA_HELPERS}
-        function findMedia() {
-          const elements = findMediaElements().filter(el => !isDecorative(el));
-          if (elements.length === 0) return null;
-          return elements.find(el => !el.paused && (el.currentTime > 0 || isStreamingSource(el))) ||
-                 findMainPlayer() ||
-                 elements.find(el => el.duration > 0) ||
-                 elements[0];
-        }
-        // A streaming service that publishes a now-playing session owns its
-        // playback: press the control the user would press instead of pausing
-        // an engine element the site does not follow (issue #111).
-        if (hasActiveMediaSession() && clickPlayerControl('play-pause')) return 'dispatched';
-        const v = findMedia();
-        if (v) {
-          const wasPaused = v.paused;
-          try {
-            if (wasPaused) { v.play(); } else { v.pause(); }
-          } catch (e) {}
-          if (v.paused !== wasPaused) return !v.paused;
-        }
-        // No element, or one that refused the toggle: the player is driven
-        // somewhere this script cannot reach, so use the page's own control.
-        if (clickPlayerControl('play-pause')) return 'dispatched';
-        return null;
-      })()
-    `).then(async (result) => {
-      if (typeof result === 'boolean') {
-        await updateCachedMediaInfo(wc, tabId, result, win);
-        broadcastMediaState({ tabId, state: result ? 'playing' : 'paused', mediaInfo: cachedMediaInfo });
-        return;
-      }
-      // A player that only exposes a Media Session has no element to pause:
-      // its audio engine is WebAudio, a hidden player library, or a frame the
-      // page script cannot reach. The page's own control was already pressed
-      // when there was one; otherwise route the control through the media-key
-      // path next/previous already use. Either way the player answers a moment
-      // later, so re-read the session state (#105, #111).
-      if (result !== 'dispatched') {
-        if (!wc || wc.isDestroyed()) return;
-        wc.sendInputEvent({ type: 'keyDown', keyCode: 'MediaPlayPause' });
-        wc.sendInputEvent({ type: 'keyUp', keyCode: 'MediaPlayPause' });
-      }
-      setTimeout(async () => {
-        if (!wc || wc.isDestroyed()) return;
-        await updateCachedMediaInfo(wc, tabId, undefined, win);
-        const stillPlaying = !!(cachedMediaInfo && cachedMediaInfo.tabId === tabId && cachedMediaInfo.playing);
-        broadcastMediaState({ tabId, state: stillPlaying ? 'playing' : 'paused', mediaInfo: cachedMediaInfo });
-      }, 250);
-    }).catch(() => {});
-  } else if (action === 'next') {
-    // The page's own control moves the queue that the site actually plays;
-    // streaming services (Spotify) never react to the media key. Only fall back
-    // to the key when no control was reachable, so a click is not doubled.
-    executeMediaScript(wc, tabId, `
-      (function() {
-${PAGE_MEDIA_HELPERS}
-        return clickPlayerControl('next') ? true : null;
-      })()
-    `).then((clicked) => {
-      if (clicked || !wc || wc.isDestroyed()) return;
-      wc.sendInputEvent({ type: 'keyDown', keyCode: 'MediaNextTrack' });
-      wc.sendInputEvent({ type: 'keyUp', keyCode: 'MediaNextTrack' });
-    }).catch(() => {});
-  } else if (action === 'previous') {
-    executeMediaScript(wc, tabId, `
-      (function() {
-${PAGE_MEDIA_HELPERS}
-        return clickPlayerControl('previous') ? true : null;
-      })()
-    `).then((clicked) => {
-      if (clicked || !wc || wc.isDestroyed()) return;
-      wc.sendInputEvent({ type: 'keyDown', keyCode: 'MediaPreviousTrack' });
-      wc.sendInputEvent({ type: 'keyUp', keyCode: 'MediaPreviousTrack' });
-    }).catch(() => {});
-  } else if (action === 'volume' || action === 'set-volume') {
-    const isAbsolute = (action === 'set-volume');
-    const change = typeof value === 'number' ? value : 0.05;
-    executeMediaScript(wc, tabId, `
-      (function() {
-${PAGE_MEDIA_HELPERS}
-        function findMedia() {
-          const elements = findMediaElements().filter(el => !isDecorative(el));
-          if (elements.length === 0) return null;
-          return elements.find(el => !el.paused && (el.currentTime > 0 || isStreamingSource(el))) ||
-                 findMainPlayer() ||
-                 elements.find(el => el.duration > 0) ||
-                 elements[0];
-        }
-        const v = findMedia();
-        if (v) {
-          let targetVol;
-          if (${isAbsolute}) {
-            targetVol = Math.max(0, Math.min(1, Math.round((${change}) * 100) / 100));
-          } else {
-            targetVol = Math.max(0, Math.min(1, Math.round((v.volume + (${change})) * 100) / 100));
-          }
-          v.volume = targetVol;
-          if (v.volume > 0 && v.muted) {
-            v.muted = false;
-          }
-          return { volume: v.volume, muted: v.muted };
-        }
-        return null;
-      })()
-    `).then(res => {
-      if (res) {
-        if (cachedMediaInfo) {
-          cachedMediaInfo.volume = res.volume;
-          cachedMediaInfo.muted = res.muted;
-          syncMediaStateToWindows();
-        }
-        if (res.muted === false && wc.isAudioMuted()) {
-          wc.setAudioMuted(false);
-        }
-        for (const w of browserWindows) {
-          try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', res); } catch (e) {}
-        }
-      }
-    }).catch(() => {});
-  } else if (action === 'toggle-mute') {
-    // Mute the tab's audio output rather than the <video>/<audio> element.
-    // An element-level mute looks identical to an autoplay ad or GIF-style clip
-    // to page-side media detection, which would close the widget (and take the
-    // unmute button with it) the moment the user muted from here.
-    const isMuted = !wc.isAudioMuted();
-    wc.setAudioMuted(isMuted);
-    let volume = 1;
-    if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
-      cachedMediaInfo.muted = isMuted;
-      if (typeof cachedMediaInfo.volume === 'number') volume = cachedMediaInfo.volume;
-      syncMediaStateToWindows();
-    }
-    for (const w of browserWindows) {
-      try { if (w && !w.isDestroyed()) w.webContents.send('media-volume-updated', { muted: isMuted, volume }); } catch (e) {}
-    }
-  }
-});
 
 const themeColorCache = new Map();
 
@@ -5727,47 +3707,8 @@ function loadFaviconImageDataUrl(url) {
   }).catch(() => null).finally(() => clearTimeout(timer));
 }
 
-ipcMain.handle('load-favicon-image', (event, faviconUrl) => {
-  const url = typeof faviconUrl === 'string' ? faviconUrl : '';
-  if (!url) return null;
-  if (faviconImageCache.has(url)) return faviconImageCache.get(url);
 
-  const probe = loadFaviconImageDataUrl(url);
-  if (faviconImageCache.size >= FAVICON_IMAGE_CACHE_LIMIT) {
-    const oldest = faviconImageCache.keys().next().value;
-    if (oldest !== undefined) faviconImageCache.delete(oldest);
-  }
-  faviconImageCache.set(url, probe);
-  return probe;
-});
 
-ipcMain.handle('get-active-media-info', async (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) return null;
-  const ms = getMediaState(win);
-  const mediaTarget = getMediaView(win);
-  if (mediaTarget && mediaTarget.view && mediaTarget.view.webContents && !mediaTarget.view.webContents.isDestroyed()) {
-    await updateCachedMediaInfo(mediaTarget.view.webContents, mediaTarget.tabId, undefined, win);
-  } else if (!cachedMediaInfo) {
-    if (ms) ms.cachedMediaInfo = null;
-  }
-  // Shared: only discard when the tab is gone everywhere, not just in this window.
-  if (cachedMediaInfo && cachedMediaInfo.tabId && !tabViews.has(cachedMediaInfo.tabId)) {
-    cachedMediaInfo = null;
-    syncMediaStateToWindows();
-  }
-  return cachedMediaInfo;
-});
-
-ipcMain.handle('get-os-window-focused', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  try {
-    const focused = win ? win.isFocused() : true;
-    return { focused, appFocused: focused || isAnyBrowserWindowFocused() };
-  } catch (e) {
-    return { focused: true, appFocused: true };
-  }
-});
 
 // Streaming services can publish what is playing through the Media Session API
 // while their audio engine stays out of reach: a hidden <audio> built by their
@@ -6193,351 +4134,19 @@ ${PAGE_MEDIA_HELPERS}
   }, 40);
 }
 
-ipcMain.on('start-media-video-stream', (event, { tabId }) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (win && tabId) {
-    startMediaVideoStream(win, tabId);
-  }
-});
 
-ipcMain.on('stop-media-video-stream', (event, { tabId }) => {
-  const w = BrowserWindow.fromWebContents(event.sender);
-  stopMediaVideoStream(tabId, w || undefined);
-});
 
-ipcMain.on('switch-tab', (event, { tabId, url }) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (win && !win.isDestroyed()) {
-    hideContextMenu(win);
-    hideOmnibarPopup(win);
-    hideExtensionPopup(win);
-    if (state && state.isPageColorPickerVisible) hidePageColorPicker(win, state);
-  }
-  if (!win || !state) return;
-  if (!getMainWindow()) return;
 
-  // Remote tab: owned by another window. Park the current view so the
-  // renderer's blurred overlay is visible, and track the remote id without
-  // stealing the WebContentsView.
-  if (!state.tabs.has(tabId)) {
-    let remoteOwner = null;
-    for (const w of browserWindows) {
-      if (w === win || w.isDestroyed()) continue;
-      const st = getWindowState(w);
-      if (st && st.tabs.has(tabId)) { remoteOwner = w; break; }
-    }
-    if (remoteOwner) {
-      try {
-        const prevId = state.activeTabId;
-        // Only park a view this window actually owns. A remote placeholder id
-        // resolves to the *other* window's live WebContentsView.
-        if (prevId && state.tabs.has(prevId)) {
-          const prevView = tabViews.get(prevId);
-          if (prevView && prevView.webContents && !prevView.webContents.isDestroyed()) {
-            try {
-              const b = typeof prevView.getBounds === 'function' ? prevView.getBounds() : null;
-              const w0 = (b && b.width > 0) ? b.width : 800;
-              const h0 = (b && b.height > 0) ? b.height : 600;
-              prevView.setBounds({ x: -10000, y: -10000, width: w0, height: h0 });
-              if (win.contentView && win.contentView.children.includes(prevView)) {
-                try { win.contentView.removeChildView(prevView); } catch (e) {}
-              }
-            } catch (e) {}
-          }
-        }
-      } catch (e) {}
-      state.activeTabId = tabId;
-      try { win.webContents.send('tab-remote-focus', { tabId }); } catch (e) {}
-      try { if (cachedMediaInfo) broadcastMediaState({ tabId: cachedMediaInfo.tabId, state: cachedMediaInfo.playing ? 'playing' : 'paused', mediaInfo: cachedMediaInfo }); } catch (e) {}
-      return;
-    }
-  }
-
-  // Ownership mismatch (a close raced with a switch): if this window has no
-  // record of the tab, adopt it only when a live view still exists. A truly
-  // stale id must not leave the window with an active tab that can never render.
-  if (!state.tabs.has(tabId)) {
-    if (!tabViews.has(tabId)) return;
-    state.tabs.add(tabId);
-  }
-
-  // Activating a slept tab hydrates it below from its archive (or URL).
-  state.sleptTabs.delete(tabId);
-  state.sleepingTabInfo.delete(tabId);
-
-  // Stop video stream immediately when switching to the streaming tab to return video to the page
-  stopMediaVideoStream(tabId, win);
-
-  // Track MRU
-  const mruIndex = state.mruTabs.indexOf(tabId);
-  if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
-  state.mruTabs.unshift(tabId);
-
-  // Only the previously active view needs to be parked offscreen. Every other
-  // background view is already offscreen, so tab switching stays O(1) rather
-  // than issuing two native calls for every open tab.
-  const previousActiveId = state.activeTabId;
-  // Skip remote placeholders: their id maps to the owner window's view, and
-  // parking it here hid the page in the other window until it was refocused.
-  if (previousActiveId && previousActiveId !== tabId && state.tabs.has(previousActiveId)) {
-    const previousView = tabViews.get(previousActiveId);
-    if (previousView && previousView.webContents && !previousView.webContents.isDestroyed()) {
-      // The user was just using this tab; its idle clock starts now.
-      previousView._lastActiveAt = Date.now();
-      try {
-        const b = typeof previousView.getBounds === 'function' ? previousView.getBounds() : null;
-        const w = (b && b.width > 0) ? b.width : 800;
-        const h = (b && b.height > 0) ? b.height : 600;
-        previousView.setBounds({ x: -10000, y: -10000, width: w, height: h });
-      } catch (e) {}
-    }
-  }
-
-  state.tabs.forEach(tId => {
-    if (tId === tabId) return;
-    const otherView = tabViews.get(tId);
-    if (!otherView || !otherView.webContents || otherView.webContents.isDestroyed()) return;
-    // Already-throttled tabs cannot be playing media; only the previous active
-    // tab and media tabs are still unthrottled at this point, so the native
-    // isCurrentlyAudible() probe is limited to those.
-    try { const _swMs = getMediaState(win); if (otherView._backgroundThrottled === true && _swMs && _swMs.activeStreamingTabId !== tId && activeStreamingTabId !== tId) return; } catch (e) { if (otherView._backgroundThrottled === true && activeStreamingTabId !== tId) return; }
-    const isAudible = typeof otherView.webContents.isCurrentlyAudible === 'function' && otherView.webContents.isCurrentlyAudible();
-    let isStreaming = (activeStreamingTabId === tId);
-    try { const _swMs2 = getMediaState(win); if (_swMs2 && _swMs2.activeStreamingTabId === tId) isStreaming = true; } catch (e) {}
-    setViewBackgroundThrottled(otherView, !(isAudible || isStreaming));
-  });
-
-  state.activeTabId = tabId;
-  state.lastViewportBounds = null;
-  let newActiveView = getActiveView(win);
-
-  // Recreate discarded or destroyed view in the tab's own container session.
-  if (!newActiveView) {
-    const tabContainerId = getTabContainerId(tabId);
-    newActiveView = getPooledView(tabContainerId);
-    setTimeout(() => replenishViewPool(tabContainerId), 500);
-    const isInternalUrl = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
-    if (isInternalUrl) {
-      newActiveView.setBackgroundColor('#00000000');
-    } else {
-      newActiveView.setBackgroundColor('#ffffff');
-    }
-    tabViews.set(tabId, newActiveView);
-    // A restored tab hydrates its first document below; present the view first
-    // so streaming pages initialize while visible (issue #60).
-    presentTabView(win, state, tabId, newActiveView);
-    setupTabView(newActiveView, tabId, win);
-
-    const targetUrl = (url && url !== 'about:blank') ? url : 'napture://welcome';
-    if (fs.existsSync(path.join(getArchivePath(), `${tabId}.json`))) {
-      rehydrateArchivedTab(newActiveView, tabId, targetUrl);
-    } else {
-      newActiveView.webContents.once('did-finish-load', () => {
-          newActiveView.webContents.executeJavaScript(`if (typeof window.__naptureResume === "function") window.__naptureResume("${tabId}");`).catch(()=>{});
-      });
-      newActiveView.webContents.loadURL(targetUrl);
-    }
-  } else if (newActiveView && newActiveView.webContents) {
-    // Resume frozen view
-    try {
-      setViewBackgroundThrottled(newActiveView, false);
-      newActiveView.webContents.setAudioMuted(false);
-      const isCrashed = typeof newActiveView.webContents.isCrashed === 'function' ? newActiveView.webContents.isCrashed() : false;
-      const currentUrl = newActiveView.webContents.getURL();
-      if (isCrashed || !currentUrl || currentUrl === 'about:blank') {
-        const targetUrl = (url && url !== 'about:blank') ? url : 'napture://welcome';
-        newActiveView.webContents.loadURL(targetUrl).catch(() => {});
-      }
-    } catch(e) {}
-  }
-
-  if (newActiveView && newActiveView.webContents && !newActiveView.webContents.isDestroyed()) {
-    newActiveView._isWarmingUp = false;
-    newActiveView._lastActiveAt = Date.now();
-    // Authoritative loading state for the tab that just became active. An
-    // earlier start/stop pair may have been missed or routed to another window,
-    // so re-sync here instead of trusting a stale `isLoading` flag.
-    try {
-      win.webContents.send('tab-loading-state', { tabId, isLoading: !!newActiveView.webContents.isLoading() });
-    } catch (e) {}
-    if (typeof newActiveView.setVisible === 'function') {
-      newActiveView.setVisible(true);
-    }
-    setViewBackgroundThrottled(newActiveView, false);
-    // Also report the tab's own level: the navigation payload only arrives once
-    // the view has a URL, and a welcome tab still needs the badge reset.
-    notifyZoomChanged(win, newActiveView, tabId);
-    hideSuggestionsView(win);
-
-    // Apply valid viewport bounds BEFORE mounting to contentView so Chromium initializes with correct dimensions
-    resizeActiveView(win, true, true);
-    restoreTabVideoDisplay(tabId);
-
-    if (win.contentView) {
-      if (!win.contentView.children.includes(newActiveView)) {
-        // Keep page content below the renderer-owned browser chrome and its HTML popups.
-        win.contentView.addChildView(newActiveView, 0);
-      } else {
-        // Re-add at the bottom of the z-order without detaching the frame sink.
-        win.contentView.addChildView(newActiveView, 0);
-      }
-      // Re-append active popups to ensure they render on top of tab view
-      if (state.suggestionsView && win.contentView.children.includes(state.suggestionsView)) {
-        win.contentView.removeChildView(state.suggestionsView);
-        win.contentView.addChildView(state.suggestionsView);
-      }
-      if (state.contextMenuView && win.contentView.children.includes(state.contextMenuView)) {
-        win.contentView.addChildView(state.contextMenuView);
-      }
-      if (state.omnibarPopupView && win.contentView.children.includes(state.omnibarPopupView)) {
-        win.contentView.addChildView(state.omnibarPopupView);
-      }
-    }
-    resizeActiveView(win, true, true);
-    // If live bounds yielded empty width/height (e.g. window minimized or race condition), enforce fallback minimum layout
-    try {
-      const currentBounds = typeof newActiveView.getBounds === 'function' ? newActiveView.getBounds() : null;
-      if (currentBounds && (currentBounds.width <= 0 || currentBounds.height <= 0)) {
-        const { width: winW, height: winH } = win.getContentBounds();
-        const fallbackX = Number.isFinite(state.sidebarWidth) ? state.sidebarWidth : 240;
-        const fallbackW = Math.max(100, winW - fallbackX - 12);
-        const fallbackH = Math.max(100, winH - 48 - 4 - 12);
-        if (typeof newActiveView.setBorderRadius === 'function') {
-          try { newActiveView.setBorderRadius(state.isHtmlFullscreen ? 0 : 12); } catch (e) {}
-        }
-        newActiveView.setBounds({ x: fallbackX, y: 52, width: fallbackW - 1, height: fallbackH });
-        newActiveView.setBounds({ x: fallbackX, y: 52, width: fallbackW, height: fallbackH });
-      }
-    } catch (e) {}
-    newActiveView.webContents.focus();
-
-    // Trigger resume script and repaint nudge after remounting and un-throttling
-    try {
-      newActiveView.webContents.executeJavaScript(`
-        if (typeof window.__naptureResume === "function") window.__naptureResume("${tabId}");
-        if (document.body) {
-          const oldOp = document.body.style.opacity;
-          document.body.style.opacity = '0.9999';
-          requestAnimationFrame(() => {
-            document.body.style.opacity = oldOp;
-          });
-        }
-        document.querySelectorAll("video").forEach(v => {
-          if (!v.paused) {
-            v.dispatchEvent(new Event("timeupdate"));
-          }
-        });
-      `).catch(()=>{});
-    } catch(e) {}
-
-    if (typeof newActiveView.webContents.invalidate === 'function') {
-      try { newActiveView.webContents.invalidate(); } catch(e) {}
-    }
-
-    // Schedule secondary delayed resize tick and invalidate call to force Chromium compositor surface repaints
-    setTimeout(() => {
-      if (!win.isDestroyed() && state.activeTabId === tabId) {
-        resizeActiveView(win, true);
-        if (newActiveView && newActiveView.webContents && !newActiveView.webContents.isDestroyed()) {
-          if (typeof newActiveView.webContents.invalidate === 'function') {
-            try { newActiveView.webContents.invalidate(); } catch(e) {}
-          }
-        }
-      }
-    }, 50);
-
-    // Scrollbar styling is injected once per document by setupTabView. Do not
-    // insert another stylesheet on every switch; that forced a full style
-    // recalc and accumulated duplicate CSS in long-lived pages.
-    injectRoundingElements(newActiveView.webContents);
-
-    // Sync the switched view's URL/history state to the address bar
-    const viewUrl = newActiveView.webContents.getURL();
-    const effectiveNavUrl = (viewUrl && viewUrl !== 'about:blank') ? viewUrl : ((url && url !== 'about:blank') ? url : '');
-    if (effectiveNavUrl) {
-      win.webContents.send('tab-navigated', {
-        tabId,
-        url: effectiveNavUrl,
-        title: newActiveView.webContents.getTitle() || 'New Tab',
-        canGoBack: newActiveView.webContents.navigationHistory ? newActiveView.webContents.navigationHistory.canGoBack() : false,
-        canGoForward: newActiveView.webContents.navigationHistory ? newActiveView.webContents.navigationHistory.canGoForward() : false,
-        zoomPercent: zoomPercentFor(newActiveView)
-      });
-    }
-  }
-  // Re-apply this tab's own dynamic-background tone. Without this, switching to
-  // a tab that was moved here (or adding one) left the previous tab's tint in
-  // place until the page happened to navigate again.
-  applyStoredThemeColorToWindow(win, tabId);
-
-  // Tab visibility changed: re-evaluate the global video-popup suppression
-  // (popup shows only when NO window is displaying the playing tab).
-  try { if (cachedMediaInfo) broadcastMediaState({ tabId: cachedMediaInfo.tabId, state: cachedMediaInfo.playing ? 'playing' : 'paused', mediaInfo: cachedMediaInfo }); } catch (e) {}
-});
-
-// Frameless Window Control Handlers
-ipcMain.on('window-minimize', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (win && !win.isDestroyed()) {
-    win.minimize();
-  }
-});
-
-ipcMain.on('window-maximize', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (win && !win.isDestroyed()) {
-    if (win.isMaximized()) {
-      win.unmaximize();
-    } else {
-      win.maximize();
-    }
-  }
-});
-
-ipcMain.on('window-close', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (win && !win.isDestroyed()) {
-    win.close();
-  }
-});
-
-ipcMain.on('resize-view-contents', (event, bounds) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state) return;
-  if (!bounds || typeof bounds !== 'object') return;
-  if (bounds.width <= 0 || bounds.height <= 0) return;
-  state.lastViewportBounds = bounds;
-  // Keep the sidebar offset around: it is the fallback used after tab switches
-  // (which deliberately drop the cached viewport bounds).
-  if (Number.isFinite(bounds.x)) state.sidebarWidth = Math.round(bounds.x);
-  resizeActiveView(win);
-  if (state.isPageColorPickerVisible && state.pageColorPickerView) {
-    const activeView = getActiveView(win);
-    if (activeView) {
-      try { state.pageColorPickerView.setBounds(activeView.getBounds()); } catch (e) {}
-    }
-  }
-  if (state.activePermissionPrompt) layoutPermissionPrompt(win, state);
-  if (state.inAppPopup) layoutInAppPopup(state.inAppPopup);
-});
-
-ipcMain.on('address-bar-focused', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-  const state = getWindowState(win);
-  if (!state) return;
-
-  if (!state.suggestionsView) {
-    initSuggestionsView(win, state);
-  }
-});
-
-ipcMain.on('set-suggestions-height', () => {});
-
-ipcMain.on('set-dragging-state', (event, isDragging) => {
-  // No-op: views are positioned from the renderer's measured viewport bounds.
+// Frameless window control IPC.
+require('./main/ipc/window-controls')({
+  ipcMain,
+  BrowserWindow,
+  getWindowState,
+  getActiveView,
+  resizeActiveView,
+  layoutPermissionPrompt,
+  layoutInAppPopup,
+  initSuggestionsView
 });
 
 // The page is a native view layered above the chrome, so it swallows pointer
@@ -6577,417 +4186,19 @@ function stopSidebarResizeTracking(state) {
   state.sidebarResizeLastWidth = null;
 }
 
-ipcMain.on('set-sidebar-resizing', (event, payload) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return;
-  const state = getWindowState(win);
-  if (!state) return;
 
-  stopSidebarResizeTracking(state);
 
-  const isResizing = payload && typeof payload === 'object' ? payload.isResizing : payload;
-  if (!isResizing) return;
 
-  const activeView = getActiveView(win);
-  if (!activeView || !activeView.webContents || activeView.webContents.isDestroyed()) return;
 
-  const startWidth = clampSidebarWidth(payload && payload.width, win);
-  const rawStartClientX = payload && payload.clientX;
-  const startClientX = rawStartClientX !== null && rawStartClientX !== undefined && Number.isFinite(Number(rawStartClientX))
-    ? Number(rawStartClientX)
-    : NaN;
 
-  const sendWidth = (clientX) => {
-    if (!Number.isFinite(clientX)) return;
-    const width = Number.isFinite(startClientX)
-      ? startWidth + (clientX - startClientX)
-      : clientX;
-    // Send the raw width: the renderer clamps the maximum and treats values
-    // below the minimum as a request to collapse into the icon rail.
-    const rounded = Math.round(width);
-    if (rounded === state.sidebarResizeLastWidth) return;
-    state.sidebarResizeLastWidth = rounded;
-    win.webContents.send('sidebar-resize-move', rounded);
-  };
 
-  const finish = () => {
-    if (!win.isDestroyed()) {
-      win.webContents.send('sidebar-resize-end');
-    }
-    stopSidebarResizeTracking(state);
-  };
 
-  const mouseHandler = (mouseEvent, mouse) => {
-    if (!mouse) return;
-    // A mouse-down over the page means any previous drag already ended without
-    // us seeing its mouse-up; let this fresh click through and stop tracking.
-    if (mouse.type === 'mouseDown') {
-      finish();
-      return;
-    }
-    // While the user is dragging the resizer, the page must not react to the
-    // pointer (text selection, link clicks, hover/scroll).
-    if (mouseEvent && typeof mouseEvent.preventDefault === 'function') {
-      mouseEvent.preventDefault();
-    }
-    if (mouse.type === 'mouseUp') {
-      finish();
-      return;
-    }
-    if (mouse.type !== 'mouseMove') return;
 
-    // `globalX` is in screen DIP coordinates, so subtracting the content
-    // origin yields the same window-relative X the chrome sees as `clientX`.
-    // Reject out-of-window values: some platforms leave it unset (0), and a
-    // bogus value must not snap the sidebar to its minimum.
-    let clientX = NaN;
-    try {
-      const contentBounds = win.getContentBounds();
-      if (Number.isFinite(mouse.globalX)) {
-        const candidate = mouse.globalX - contentBounds.x;
-        if (candidate >= -1 && candidate <= contentBounds.width + 1) {
-          clientX = candidate;
-        }
-      }
-    } catch (e) {}
-    if (!Number.isFinite(clientX) && typeof mouse.x === 'number' && typeof activeView.getBounds === 'function') {
-      const bounds = activeView.getBounds();
-      if (bounds) clientX = bounds.x + mouse.x;
-    }
-    sendWidth(clientX);
-  };
-
-  state.sidebarResizeWebContents = activeView.webContents;
-  state.sidebarResizeMouseHandler = mouseHandler;
-  state.sidebarResizeLastWidth = null;
-  activeView.webContents.on('before-mouse-event', mouseHandler);
-
-  // Safety net in case the matching mouse-up never reaches us (for example the
-  // drag was released outside the window).
-  state.sidebarResizeTimeout = setTimeout(finish, 60000);
-  if (state.sidebarResizeTimeout.unref) state.sidebarResizeTimeout.unref();
-});
-
-ipcMain.on('close-tab', (event, tabId) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state) return;
-  if (!state.tabs.has(tabId)) return; // Security check to prevent race conditions across windows
-
-  state.sleptTabs.delete(tabId);
-  state.sleepingTabInfo.delete(tabId);
-
-  const mruIndex = state.mruTabs.indexOf(tabId);
-  if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
-  state.tabs.delete(tabId);
-
-  // Clear shared media tracking if it belongs to the closing tab.
-  mediaSessionTabIds.delete(tabId);
-  mediaFrameByTabId.delete(tabId);
-  if (cachedMediaInfo && cachedMediaInfo.tabId === tabId) {
-    cachedMediaInfo = null;
-  }
-  if (lastActiveMediaTabId === tabId) {
-    lastActiveMediaTabId = null;
-  }
-  try { stopMediaVideoStream(tabId); } catch (e) {}
-  syncMediaStateToWindows();
-  broadcastMediaState({ tabId, state: 'stopped', mediaInfo: null });
-
-  tabFavicons.delete(tabId);
-  tabThemeColors.delete(tabId);
-  tabContainers.delete(tabId);
-
-  // Another window may be showing this tab purely as a remote placeholder.
-  // Its active id is now dead; clear it so layout/navigation cannot latch onto
-  // the id of a tab that no longer exists anywhere. Runs for slept tabs too,
-  // which have no view and return below.
-  for (const other of browserWindows) {
-    if (other === win || other.isDestroyed()) continue;
-    const otherState = getWindowState(other);
-    if (otherState && otherState.activeTabId === tabId && !otherState.tabs.has(tabId)) {
-      otherState.activeTabId = null;
-      try { other.webContents.send('tab-remote-focus', { tabId: null }); } catch (e) {}
-    }
-  }
-
-  const view = tabViews.get(tabId);
-  if (!view) {
-    // The tab was asleep/lazy and has no renderer; drop its archive too.
-    try { fs.unlinkSync(path.join(getArchivePath(), `${tabId}.json`)); } catch (e) {}
-    return;
-  }
-
-  if (state.activeTabId === tabId) {
-    state.activeTabId = null;
-  }
-
-  if (win && !win.isDestroyed() && win.contentView && win.contentView.children.includes(view)) {
-    try {
-      win.contentView.removeChildView(view);
-    } catch (e) {}
-  }
-
-  try {
-    view.webContents.destroy();
-  } catch (e) {}
-
-  tabViews.delete(tabId);
-});
-
-ipcMain.on('navigate', (event, url) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
-  if (win && !win.isDestroyed()) {
-    hideContextMenu(win);
-    hideOmnibarPopup(win);
-    hideExtensionPopup(win);
-  }
-  const state = getWindowState(win);
-  if (!win || !state) return;
-  let activeView = getActiveView(win);
-  // Never mint a view for a remote placeholder: its id already belongs to the
-  // owner window's live view, and overwriting `tabViews` would orphan that page
-  // (it vanished until the owner window was refocused). Navigating is a no-op
-  // while this window is showing "this tab is already focused elsewhere".
-  const ownsActiveTab = !!(state.activeTabId && state.tabs.has(state.activeTabId));
-  if (!activeView && state.activeTabId && ownsActiveTab) {
-    const tabContainerId = getTabContainerId(state.activeTabId);
-    activeView = getPooledView(tabContainerId);
-    setTimeout(() => replenishViewPool(tabContainerId), 500);
-    tabViews.set(state.activeTabId, activeView);
-    setupTabView(activeView, state.activeTabId, win);
-    if (typeof activeView.setVisible === 'function') {
-      activeView.setVisible(true);
-    }
-    resizeActiveView(win);
-    if (win.contentView) {
-      // Keep the loaded page below the renderer-owned browser chrome and its HTML popups.
-      win.contentView.addChildView(activeView, 0);
-      if (state.suggestionsView && win.contentView.children.includes(state.suggestionsView)) {
-        win.contentView.removeChildView(state.suggestionsView);
-        win.contentView.addChildView(state.suggestionsView);
-      }
-      if (state.contextMenuView && win.contentView.children.includes(state.contextMenuView)) {
-        win.contentView.addChildView(state.contextMenuView);
-      }
-      if (state.omnibarPopupView && win.contentView.children.includes(state.omnibarPopupView)) {
-        win.contentView.addChildView(state.omnibarPopupView);
-      }
-    }
-    resizeActiveView(win);
-  }
-  if (activeView && !activeView.webContents.isDestroyed()) {
-    activeView.webContents.loadURL(url).catch(err => {
-      console.error(`Failed to load URL: ${url}`, err);
-    });
-  }
-});
-
-ipcMain.on('go-back', (event) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-  const activeView = getActiveView(win);
-  if (activeView && !activeView.webContents.isDestroyed() && activeView.webContents.navigationHistory.canGoBack()) {
-    activeView.webContents.navigationHistory.goBack();
-  }
-});
-
-ipcMain.on('go-forward', (event) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-  const activeView = getActiveView(win);
-  if (activeView && !activeView.webContents.isDestroyed() && activeView.webContents.navigationHistory.canGoForward()) {
-    activeView.webContents.navigationHistory.goForward();
-  }
-});
-
-ipcMain.on('reload', (event) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-  const activeView = getActiveView(win);
-  if (activeView && !activeView.webContents.isDestroyed()) {
-    // Swallow duplicate reload requests (double click, key repeat, shortcut and
-    // button firing together) so a burst cannot turn into a reload loop.
-    const now = Date.now();
-    const lastReload = activeView._lastReloadAt || 0;
-    if (now - lastReload < 400) return;
-    activeView._lastReloadAt = now;
-    activeView.webContents.reload();
-  }
-});
-
-ipcMain.handle('get-suggestions', async (event, query) => {
-  const value = String(query == null ? '' : query).trim();
-  if (!value) return ['', []];
-
-  // Domain completion follows inlineAutocomplete; the search-engine list
-  // follows the Search Engine Suggestions setting. Either one on its own is
-  // enough to answer, so turning off inline completion does not hide the list.
-  const inlineEnabled = getSetting('inlineAutocomplete', true) !== false;
-  // Same default as the Settings toggle, so a profile that never saved the
-  // setting does not show it enabled while the provider stays off.
-  const providerEnabled = isProviderSuggestionsEnabled(getSetting('addressSuggestions', true));
-  if (!inlineEnabled && !providerEnabled) return [value, []];
-
-  // Local history and bookmarks always rank first and never leave the device.
-  // A local match is a bare host name that starts with the typed text, so it can
-  // also be used for inline completion. Wrap the DB reads so a locked database
-  // cannot break the bar while the user is typing.
-  let local = [];
-  if (inlineEnabled) {
-    try {
-      local = buildDomainSuggestions(value, {
-        history: searchHistory(value, 200) || [],
-        bookmarks: getBookmarks() || []
-      }, 5);
-    } catch (e) {
-      local = [];
-    }
-  }
-
-  // Provider completions are optional and only requested when the user enabled
-  // search-engine suggestions. They are phrases, not domains, so they are added
-  // to the dropdown after the local domains instead of filtering them out.
-  let remote = [];
-  if (providerEnabled && value.length >= 2) {
-    try {
-      remote = await fetchProviderSuggestions(value, {
-        engine: getSetting('searchEngine', 'duckduckgo'),
-        timeoutMs: 400
-      });
-    } catch (e) {
-      remote = [];
-    }
-  }
-
-  return [value, buildSuggestionList(local, remote, 5)];
-});
-
-ipcMain.on('select-suggestion', (event, sug) => {
-  const win = getWindowFromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state) return;
-  if (state.suggestionsView) {
-    state.suggestionsView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-  }
-  if (!win.isDestroyed()) {
-    win.webContents.send('suggestion-selected', sug);
-  }
-});
-
-ipcMain.on('adopt-tab-to-window', (event, { tabId }) => {
-  const targetWin = BrowserWindow.fromWebContents(event.sender);
-  let sourceWin = null;
-  for (const win of browserWindows) {
-    const state = getWindowState(win);
-    if (state && state.tabs.has(tabId)) {
-      sourceWin = win;
-      break;
-    }
-  }
-
-  if (sourceWin && sourceWin !== targetWin) {
-    const sourceState = getWindowState(sourceWin);
-    if (sourceState) {
-      sourceState.tabs.delete(tabId);
-      const mruIndex = sourceState.mruTabs.indexOf(tabId);
-      if (mruIndex > -1) sourceState.mruTabs.splice(mruIndex, 1);
-      if (sourceState.activeTabId === tabId) {
-        sourceState.activeTabId = null;
-      }
-    }
-    const view = tabViews.get(tabId);
-    if (view && sourceWin.contentView) {
-      try { sourceWin.contentView.removeChildView(view); } catch(e) {}
-    }
-    
-    if (!sourceWin.isDestroyed()) {
-      sourceWin.webContents.send('tab-adopted-by-another-window', tabId);
-    }
-  }
-
-  const targetState = getWindowState(targetWin);
-  if (targetState) {
-    targetState.tabs.add(tabId);
-  }
-});
 
 // Cross-window tab ownership: lets a window show a premium placeholder
 // when the user tries to open a pinned/bookmark tab focused elsewhere.
-ipcMain.handle('get-tab-owner', (event, { tabId }) => {
-  const reqWin = BrowserWindow.fromWebContents(event.sender);
-  let ownerWin = null;
-  for (const w of browserWindows) {
-    if (w.isDestroyed()) continue;
-    const st = getWindowState(w);
-    if (st && st.tabs.has(tabId)) { ownerWin = w; break; }
-  }
-  if (!ownerWin) return { found: false, ownedByRequester: false, activeInOwner: false, url: null, title: null, favicon: null };
-  const ownerState = getWindowState(ownerWin);
-  const view = tabViews.get(tabId);
-  let url = null, title = null;
-  try {
-    if (view && view.webContents && !view.webContents.isDestroyed()) {
-      url = view.webContents.getURL();
-      title = view.webContents.getTitle();
-    }
-  } catch (e) {}
-  return {
-    found: true,
-    ownedByRequester: ownerWin === reqWin,
-    activeInOwner: !!(ownerState && ownerState.activeTabId === tabId),
-    url, title,
-    favicon: tabFavicons.get(tabId) || null
-  };
-});
 
-ipcMain.handle('get-tab-owner-by-url', (event, { url }) => {
-  try {
-    const reqWin = BrowserWindow.fromWebContents(event.sender);
-    if (!url) return { found: false };
-    const cleanTarget = String(url).trim().toLowerCase().replace(/\/+$/, '');
-    if (!cleanTarget) return { found: false };
-    for (const w of browserWindows) {
-      if (w.isDestroyed()) continue;
-      const st = getWindowState(w);
-      if (!st) continue;
-      for (const tid of st.tabs) {
-        const v = tabViews.get(tid);
-        if (!v || !v.webContents || v.webContents.isDestroyed()) continue;
-        try {
-          const vu = String(v.webContents.getURL() || '').trim().toLowerCase().replace(/\/+$/, '');
-          if (vu === cleanTarget) {
-            return {
-              found: true,
-              ownedByRequester: w === reqWin,
-              activeInOwner: !!(st && st.activeTabId === tid),
-              tabId: tid,
-              favicon: tabFavicons.get(tid) || null,
-              title: (() => { try { return v.webContents.getTitle(); } catch (e) { return null; } })(),
-              url: (() => { try { return v.webContents.getURL(); } catch (e) { return url; } })()
-            };
-          }
-        } catch (e) {}
-      }
-    }
-    return { found: false };
-  } catch (e) { return { found: false }; }
-});
 
-ipcMain.handle('get-tab-preview', async (event, { tabId }) => {
-  try {
-    const view = tabViews.get(tabId);
-    if (!view || !view.webContents || view.webContents.isDestroyed()) return null;
-    const img = await view.webContents.capturePage();
-    if (!img || img.isEmpty()) return null;
-    try {
-      const resized = img.resize({ width: 640, quality: 'good' });
-      return resized.toDataURL();
-    } catch (e) {
-      return img.toDataURL();
-    }
-  } catch (e) { return null; }
-});
 
 // Reads the tone a tab is already known to have. Returns undefined when the
 // page has not reported one yet (the load-time extractor will fill it in).
@@ -7117,93 +4328,7 @@ function adoptDetachedTabIntoWindow(newWin, tabId, url, title) {
   }
 }
 
-ipcMain.on('detach-tab', (event, { tabId, url, title, x, y, width, height }) => {
-  if (!tabId) return;
-  const sourceWin = BrowserWindow.fromWebContents(event.sender);
 
-  // A duplicate drag-end must not spawn a second window for the same tab.
-  for (const w of browserWindows) {
-    if (w === sourceWin || w.isDestroyed()) continue;
-    const st = getWindowState(w);
-    if (st && st.tabs.has(tabId)) return;
-  }
-
-  const state = getWindowState(sourceWin);
-  if (state) {
-    state.tabs.delete(tabId);
-    const mruIndex = state.mruTabs.indexOf(tabId);
-    if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
-    if (state.activeTabId === tabId) {
-      state.activeTabId = null;
-    }
-    const view = tabViews.get(tabId);
-    if (view && sourceWin) {
-      try { sourceWin.contentView.removeChildView(view); } catch(e) {}
-    }
-  }
-
-  // Try to use a pre-warmed window for instant detachment
-  let newWin = (warmWindowReady) ? claimWarmWindow(x, y, width, height) : null;
-
-  if (newWin) {
-    adoptDetachedTabIntoWindow(newWin, tabId, url, title);
-  } else {
-    // Fallback: cold-create a window
-    newWin = createBrowserWindow({ x, y, width, height, isDetached: true });
-    if (!newWin || newWin.isDestroyed()) return;
-    newWin.show();
-    adoptDetachedTabIntoWindow(newWin, tabId, url, title);
-  }
-});
-
-ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight, selectedIndex = -1, palette = null }) => {
-  const win = getWindowFromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (!win || !state) return;
-  
-  if (!state.suggestionsView) {
-    initSuggestionsView(win, state);
-  }
-  clearOverlayTeardown(state, 'suggestions');
-  const suggestionsView = state.suggestionsView;
-
-  if (!suggestions || suggestions.length === 0) {
-    hideSuggestionsView(win);
-    return;
-  }
-
-  const paddingOffset = 16;
-  const cardHeight = suggestions.length * 30 + 12;
-  const height = cardHeight + (paddingOffset * 2);
-  const x = Math.round(bounds.x - paddingOffset);
-  const y = Math.round(bounds.y + 4 - paddingOffset);
-  const width = Math.round(bounds.width + (paddingOffset * 2));
-
-  const itemsHtml = suggestions.map((sug, idx) => {
-    const isSelected = idx === selectedIndex;
-    const escaped = sug.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const jsEscaped = escaped.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r');
-    const isUrl = /^(https?:\/\/|[a-zA-Z0-9-]+\.[a-zA-Z]{2,})/i.test(sug);
-    const iconSvg = isUrl
-      ? `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>`
-      : `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>`;
-
-    return `
-      <div class="nb-list-item${isSelected ? ' is-highlighted' : ''}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" data-index="${idx}" onmousedown="event.preventDefault(); selectSug('${jsEscaped}')" onclick="selectSug('${jsEscaped}')">
-        <span class="nb-list-item__icon">${iconSvg}</span>
-        <span class="nb-list-item__title">${escaped}</span>
-      </div>
-    `;
-  }).join('');
-
-  if (!win.contentView.children.includes(suggestionsView)) {
-    win.contentView.addChildView(suggestionsView);
-  }
-  suggestionsView.setBounds({ x, y, width, height });
-
-  const script = `if (window.updateContent) { window.updateContent(${JSON.stringify(itemsHtml)}, ${isLight ? 'true' : 'false'}, ${JSON.stringify(palette)}); }`;
-  suggestionsView.webContents.executeJavaScript(script).catch(() => {});
-});
 
 function setupKeyboardShortcuts(targetWebContents) {
   if (!targetWebContents || targetWebContents.isDestroyed()) return;
@@ -7343,50 +4468,10 @@ function notifyZoomChanged(win, view, tabId) {
   } catch (e) {}
 }
 
-ipcMain.on('zoom-in', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-  const activeView = getActiveView(win);
-  if (activeView && activeView.webContents) {
-    const current = activeView.webContents.getZoomFactor();
-    activeView.webContents.setZoomFactor(Math.min(current + 0.1, 3.0));
-  }
-  notifyZoomChanged(win, activeView);
-});
 
-ipcMain.on('zoom-out', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-  const activeView = getActiveView(win);
-  if (activeView && activeView.webContents) {
-    const current = activeView.webContents.getZoomFactor();
-    activeView.webContents.setZoomFactor(Math.max(current - 0.1, 0.5));
-  }
-  notifyZoomChanged(win, activeView);
-});
 
-ipcMain.on('zoom-reset', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-  const activeView = getActiveView(win);
-  if (activeView && activeView.webContents) {
-    activeView.webContents.setZoomFactor(1.0);
-  }
-  notifyZoomChanged(win, activeView);
-});
 
 // Wheel stepping over the toolbar badge sends an exact ladder level.
-ipcMain.on('zoom-set', (event, percent) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-  const value = Number(percent);
-  if (!Number.isFinite(value) || value <= 0) return;
-  const activeView = getActiveView(win);
-  if (activeView && activeView.webContents) {
-    activeView.webContents.setZoomFactor(Math.min(Math.max(value / 100, 0.5), 3.0));
-  }
-  notifyZoomChanged(win, activeView);
-});
 
 let shortcutsWindow = null;
 
@@ -7573,8 +4658,16 @@ function closeSecondaryWindows(exceptWindow = null) {
   }
 }
 
-ipcMain.on('close-secondary-windows', () => {
-  closeSecondaryWindows();
+// Secondary windows, external links and language IPC.
+require('./main/ipc/windows')({
+  ipcMain,
+  shell,
+  getSetting,
+  closeSecondaryWindows,
+  openShortcutsWindow,
+  openAboutWindow,
+  openSettingsWindow,
+  createBrowserWindow
 });
 
 function openShortcutsWindow() {
@@ -7610,16 +4703,6 @@ function openShortcutsWindow() {
   });
 }
 
-ipcMain.on('open-shortcuts-window', () => {
-  openShortcutsWindow();
-});
-
-// Opens a fresh browser window from the sidebar drag gesture. The window is
-// marked detached so it starts on its own welcome tab instead of restoring
-// (and duplicating) the session tabs in the original window.
-ipcMain.on('open-new-window', () => {
-  createBrowserWindow({ isDetached: true });
-});
 
 let aboutWindow = null;
 
@@ -7785,9 +4868,6 @@ function openAboutWindow() {
   });
 }
 
-ipcMain.on('open-about-window', () => {
-  openAboutWindow();
-});
 
 let settingsWindow = null;
 let adblockCustomFilterReloader = null;
@@ -7848,32 +4928,6 @@ function openSettingsWindow(options) {
   });
 }
 
-ipcMain.on('open-settings-window', (event, options) => {
-  openSettingsWindow(options);
-});
-
-// Opens http(s) links from the settings window (manual update downloads) in the
-// user's real browser instead of navigating the settings page away.
-ipcMain.handle('open-external', async (event, url) => {
-  const target = typeof url === 'string' ? url.trim() : '';
-  if (!/^https?:\/\//i.test(target)) {
-    throw new Error('Refusing to open a non-http(s) URL');
-  }
-  await shell.openExternal(target);
-  return true;
-});
-
-// The chrome renderer asks for the saved language while its preload boots, so
-// its first paint is already translated instead of flashing English.
-ipcMain.on('get-language', (event) => {
-  let language = 'en-US';
-  try {
-    language = getSetting('language', 'en-US') || 'en-US';
-  } catch (e) {
-    language = 'en-US';
-  }
-  event.returnValue = language;
-});
 
 // Chrome windows re-render their strings in place, so a language change does
 // not need a reload of every open window.
@@ -7904,31 +4958,6 @@ function broadcastSettingChanged(key, value) {
   }
 }
 
-ipcMain.handle('get-settings', () => {
-  const settings = getAllSettings();
-  try {
-    settings.containers = containerStore.getContainers();
-    settings.containerSites = containerStore.readSites();
-  } catch (e) {}
-  return settings;
-});
-
-// Used by the Settings > About Widevine row. The EME probe itself runs in the
-// settings renderer, which is a secure file:// context.
-ipcMain.handle('get-widevine-status', () => getWidevineStatus());
-
-ipcMain.handle('trigger-toolbar-customize', () => {
-  const targetWin = Array.from(browserWindows)[0] || BrowserWindow.getFocusedWindow();
-  if (targetWin && !targetWin.isDestroyed()) {
-    if (settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.close();
-    }
-    targetWin.focus();
-    targetWin.webContents.send('start-toolbar-customize');
-    return true;
-  }
-  return false;
-});
 
 function ensureLinuxDesktopFile() {
   if (process.platform !== 'linux') return;
@@ -7993,226 +5022,8 @@ Categories=Network;WebBrowser;
   }
 }
 
-ipcMain.handle('is-default-browser', async () => {
-  try {
-    if (app.isDefaultProtocolClient('http')) {
-      return true;
-    }
-    if (process.platform !== 'linux') {
-      return false;
-    }
 
-    const { execFile } = require('child_process');
-    const query = (command, args) => new Promise((resolve) => {
-      execFile(command, args, { encoding: 'utf8', timeout: 1500 }, (err, stdout) => {
-        resolve(err ? '' : String(stdout || ''));
-      });
-    });
 
-    const currentBrowser = (await query('xdg-settings', ['get', 'default-web-browser'])).trim().toLowerCase();
-    if (currentBrowser.includes('napture')) {
-      return true;
-    }
-
-    const currentMime = (await query('xdg-mime', ['query', 'default', 'x-scheme-handler/http'])).trim().toLowerCase();
-    if (currentMime.includes('napture')) {
-      return true;
-    }
-
-    const gioMime = (await query('gio', ['mime', 'x-scheme-handler/http'])).toLowerCase();
-    return gioMime.includes('napture.desktop');
-  } catch (e) {
-    return false;
-  }
-});
-
-ipcMain.handle('make-default-browser', async () => {
-  try {
-    if (process.platform === 'win32') {
-      registerWindowsBrowser();
-      if (process.defaultApp) {
-        if (process.argv.length >= 2) {
-          app.setAsDefaultProtocolClient('http', process.execPath, [path.resolve(process.argv[1])]);
-          app.setAsDefaultProtocolClient('https', process.execPath, [path.resolve(process.argv[1])]);
-        }
-      } else {
-        app.setAsDefaultProtocolClient('http');
-        app.setAsDefaultProtocolClient('https');
-      }
-      shell.openExternal('ms-settings:defaultapps');
-      return true;
-    }
-
-    if (process.platform === 'linux') {
-      ensureLinuxDesktopFile();
-      const desktopName = 'napture.desktop';
-      const os = require('os');
-      const homeDir = os.homedir();
-
-      const mimeTargetFiles = [
-        path.join(homeDir, '.config', 'mimeapps.list'),
-        path.join(homeDir, '.config', 'kde-mimeapps.list'),
-        path.join(homeDir, '.config', 'kdedefaults', 'mimeapps.list'),
-        path.join(homeDir, '.config', 'kdedefaults', 'kde-mimeapps.list'),
-        path.join(homeDir, '.local', 'share', 'applications', 'mimeapps.list')
-      ];
-
-      for (const mimePath of mimeTargetFiles) {
-        try {
-          fs.mkdirSync(path.dirname(mimePath), { recursive: true });
-          let content = fs.existsSync(mimePath) ? fs.readFileSync(mimePath, 'utf8') : '';
-          const lines = content.split(/\r?\n/);
-          const defaultLines = [];
-          const addedLines = [];
-          let currentSection = '';
-
-          for (const l of lines) {
-            const trim = l.trim();
-            if (trim.startsWith('[')) {
-              currentSection = trim;
-            } else if (currentSection === '[Default Applications]') {
-              if (!trim.startsWith('x-scheme-handler/http') &&
-                  !trim.startsWith('x-scheme-handler/https') &&
-                  !trim.startsWith('text/html') &&
-                  !trim.startsWith('application/xhtml+xml') &&
-                  trim.length > 0) {
-                defaultLines.push(trim);
-              }
-            } else if (currentSection === '[Added Associations]') {
-              if (!trim.startsWith('x-scheme-handler/http') &&
-                  !trim.startsWith('x-scheme-handler/https') &&
-                  !trim.startsWith('text/html') &&
-                  !trim.startsWith('application/xhtml+xml') &&
-                  trim.length > 0) {
-                addedLines.push(trim);
-              }
-            }
-          }
-
-          defaultLines.unshift(
-            `x-scheme-handler/http=${desktopName}`,
-            `x-scheme-handler/https=${desktopName}`,
-            `text/html=${desktopName}`,
-            `application/xhtml+xml=${desktopName}`
-          );
-
-          addedLines.unshift(
-            `x-scheme-handler/http=${desktopName};`,
-            `x-scheme-handler/https=${desktopName};`,
-            `text/html=${desktopName};`,
-            `application/xhtml+xml=${desktopName};`
-          );
-
-          const isDesktopSpecific = path.basename(mimePath).includes('kde-');
-          const out = isDesktopSpecific
-            ? `[Default Applications]\n${defaultLines.join('\n')}\n`
-            : `[Default Applications]\n${defaultLines.join('\n')}\n\n[Added Associations]\n${addedLines.join('\n')}\n`;
-          fs.writeFileSync(mimePath, out, 'utf8');
-        } catch (e) {}
-      }
-
-      const { execSync } = require('child_process');
-      // KDE Plasma
-      try { execSync(`kwriteconfig6 --file kdeglobals --group General --key BrowserApplication ${desktopName} 2>/dev/null || true`); } catch (e) {}
-      try { execSync(`kwriteconfig5 --file kdeglobals --group General --key BrowserApplication ${desktopName} 2>/dev/null || true`); } catch (e) {}
-
-      // GIO / GNOME
-      try {
-        execSync(`gio mime x-scheme-handler/http ${desktopName} 2>/dev/null || true`);
-        execSync(`gio mime x-scheme-handler/https ${desktopName} 2>/dev/null || true`);
-        execSync(`gio mime text/html ${desktopName} 2>/dev/null || true`);
-      } catch (e) {}
-
-      // XDG
-      try {
-        execSync(`xdg-settings set default-web-browser ${desktopName} 2>/dev/null || true`);
-        execSync(`xdg-mime default ${desktopName} x-scheme-handler/http x-scheme-handler/https text/html application/xhtml+xml 2>/dev/null || true`);
-      } catch (e) {}
-
-      if (process.defaultApp) {
-        if (process.argv.length >= 2) {
-          app.setAsDefaultProtocolClient('http', process.execPath, [path.resolve(process.argv[1])]);
-          app.setAsDefaultProtocolClient('https', process.execPath, [path.resolve(process.argv[1])]);
-        }
-      } else {
-        app.setAsDefaultProtocolClient('http');
-        app.setAsDefaultProtocolClient('https');
-      }
-      return true;
-    }
-
-    // macOS & other platforms
-    if (process.defaultApp) {
-      if (process.argv.length >= 2) {
-        app.setAsDefaultProtocolClient('http', process.execPath, [path.resolve(process.argv[1])]);
-        app.setAsDefaultProtocolClient('https', process.execPath, [path.resolve(process.argv[1])]);
-      }
-    } else {
-      app.setAsDefaultProtocolClient('http');
-      app.setAsDefaultProtocolClient('https');
-    }
-    return app.isDefaultProtocolClient('http');
-  } catch (e) {
-    console.error('Failed to set Napture as default browser:', e);
-    return false;
-  }
-});
-
-ipcMain.handle('save-setting', (event, { key, value }) => {
-  if (key === 'customBackgroundRules') {
-    value = customBackgroundRules.serializeRules(value);
-  }
-  const res = setSetting(key, value);
-  setSetting('settings_last_modified', Date.now());
-  if (key === 'performanceMode') {
-    setSetting('batterySaver', value === 'battery_saver');
-    applyPerformanceMode(value);
-  }
-  if (key === 'batterySaver') {
-    const derived = value ? 'battery_saver' : 'balanced';
-    setSetting('performanceMode', derived);
-    applyPerformanceMode(derived);
-  }
-  if (key === 'customFilters' && typeof adblockCustomFilterReloader === 'function') {
-    adblockCustomFilterReloader(value);
-  }
-  if (key === 'spellCheck') {
-    for (const targetSession of getAllBrowserSessions()) {
-      try { targetSession.setSpellCheckerEnabled(Boolean(value)); } catch (e) {}
-    }
-  }
-  if (key === 'defaultZoom') {
-    const factor = parseInt(value, 10) / 100;
-    if (!isNaN(factor) && typeof tabViews !== 'undefined') {
-      for (const view of tabViews.values()) {
-        if (view && view.webContents && !view.webContents.isDestroyed()) {
-          view.webContents.setZoomFactor(factor);
-        }
-      }
-    }
-  }
-  // Sidebar collapsed/width are per-window. Persist as the default for new
-  // windows but do not broadcast to other open windows.
-  const PER_WINDOW_SETTINGS = new Set(['sidebarCollapsed', 'sidebarWidth']);
-  if (!PER_WINDOW_SETTINGS.has(key)) {
-    broadcastSettingChanged(key, value);
-  } else if (event && event.sender && !event.sender.isDestroyed()) {
-    // Echo back to the sender only so its UI stays in sync without
-    // affecting other windows.
-    try { event.sender.send('setting-changed', { key, value }); } catch (e) {}
-  }
-  if (key === 'language') {
-    i18n.setActiveLanguage(value);
-    broadcastLanguageChanged(value);
-  }
-  if (key === 'customBackgroundRules') {
-    refreshAllTabBackgrounds();
-  }
-  if (typeof scheduleDebouncedSyncPush === 'function') {
-    scheduleDebouncedSyncPush();
-  }
-  return res;
-});
 
 // --- Chrome extensions ---
 function readToolbarLayoutSetting() {
@@ -8587,32 +5398,6 @@ function resumeExtensionPopup(parentWin, extensionId, rect, containerId) {
   try { view.webContents.send('extensions:popup-measure'); } catch (e) {}
   return true;
 }
-
-ipcMain.on('extensions:popup-resize', (event, measurement) => {
-  if (extensionPopupView && extensionPopupView.webContents === event.sender) {
-    fitExtensionPopupToContent(measurement);
-    return;
-  }
-  // A suspended popup may still move to a different screen while hidden;
-  // remember the new size so it reopens at the right height.
-  for (const record of suspendedExtensionPopups.values()) {
-    if (record.view && record.view.webContents === event.sender) {
-      record.size = extensionPopupSizeFor(measurement, record.zoom) || record.size;
-      return;
-    }
-  }
-});
-
-ipcMain.on('extensions:popup-zoom', (event) => {
-  event.returnValue = extensionPopupView && extensionPopupView.webContents === event.sender
-    ? extensionPopupZoomFactor
-    : 1;
-});
-
-ipcMain.on('hide-extension-popup', (event) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (win && !win.isDestroyed()) hideExtensionPopup(win);
-});
 
 function openExtensionPopup(event, payload) {
   const extensionId = payload && payload.extensionId;
@@ -9230,206 +6015,72 @@ function openExtensionTab(props, senderWebContents) {
   return tab;
 }
 
-ipcMain.handle('extensions:tabs-create', (event, props) => openExtensionTab(props, event.sender));
-
-// chrome.windows.create is how extensions open a persistent popout: Bitwarden
-// routes its import page through one, so a missing method left the menu item
-// looking dead. Napture opens that page in a tab, the same mapping used for
-// extension sign-in and settings links; the page outlives the toolbar popup
-// closing itself and the extension gets back the window descriptor it asked for.
-ipcMain.handle('extensions:windows-create', (event, options) => {
-  const request = options && typeof options === 'object' ? options : {};
-  const win = getExtensionTargetWindow(event.sender) || BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return null;
-  const tab = openExtensionTab(
-    { url: typeof request.url === 'string' ? request.url : '' },
-    event.sender
-  );
-  const windowInfo = collectExtensionWindows(false).find((entry) => entry.id === win.id) || null;
-  if (!windowInfo) return null;
-  windowInfo.tabs = getWindowTabsSnapshot(win).concat(tab ? [tab] : []);
-  return windowInfo;
+// Extension popup, tabs/windows bridge and store IPC.
+require('./main/ipc/extensions')({
+  ipcMain,
+  BrowserWindow,
+  browserWindows,
+  getWindowFromWebContents,
+  getWindowState,
+  tabViews,
+  extensionHost,
+  openExtensionTab,
+  openExtensionPopup,
+  getExtensionTargetWindow,
+  collectExtensionTabs,
+  collectExtensionWindows,
+  getWindowTabsSnapshot,
+  extensionIdFromWebContents,
+  refreshExtensionContextMenus,
+  extensionTabs,
+  findRealTabLocation,
+  tabMatchesQuery,
+  addExtensionToolbarButton,
+  removeExtensionToolbarButton,
+  broadcastExtensionsChanged,
+  destroyExtensionPopupsForExtension,
+  extensionContextMenus,
+  extensionMenuSyncAt,
+  fitExtensionPopupToContent,
+  extensionPopupSizeFor,
+  hideExtensionPopup,
+  suspendedExtensionPopups,
+  getExtensionPopupView: () => extensionPopupView,
+  getExtensionPopupZoomFactor: () => extensionPopupZoomFactor
 });
 
-ipcMain.on('extensions:context-menus-changed', (event) => {
-  const extensionId = extensionIdFromWebContents(event.sender);
-  if (!extensionId) return;
-  refreshExtensionContextMenus(extensionId).catch(() => {});
-});
 
-ipcMain.handle('extensions:tabs-update', (event, { id, props }) => {
-  const request = props || {};
-  const synthetic = extensionTabs.get(id);
-  if (synthetic) {
-    const nextUrl = typeof request.url === 'string' ? request.url : '';
-    if (nextUrl && nextUrl !== synthetic.url) {
-      synthetic.url = nextUrl;
-      const win = getExtensionTargetWindow(event.sender);
-      if (win && !win.isDestroyed()) {
-        if (win.isMinimized()) win.restore();
-        win.show();
-        win.focus();
-        win.webContents.send('open-url-in-new-tab', { url: nextUrl });
-      }
-    }
-    return synthetic;
-  }
 
-  const location = findRealTabLocation(id);
-  if (!location) return null;
-  if (typeof request.url === 'string' && request.url && location.view) {
-    try { location.view.webContents.loadURL(request.url); } catch (e) {}
-  }
-  if (request.active === true) {
-    try {
-      if (location.win.isMinimized()) location.win.restore();
-      location.win.show();
-      location.win.focus();
-      location.win.webContents.send('activate-tab', { tabId: id });
-    } catch (e) {}
-  }
-  return collectExtensionTabs().find((tab) => tab.id === id) || null;
-});
-
-ipcMain.handle('extensions:tabs-get', (event, id) => {
-  return collectExtensionTabs().find((tab) => tab.id === id) || null;
-});
-
-// Chrome returns undefined from tabs.getCurrent() outside a tab (popup) and the
-// calling tab itself when the extension page runs in a normal tab.
-ipcMain.handle('extensions:tabs-get-current', (event) => {
-  const win = getWindowFromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return null;
-  const state = getWindowState(win);
-  if (!state) return null;
-  for (const tabId of state.tabs) {
-    const view = tabViews.get(tabId);
-    if (view && view.webContents === event.sender) {
-      return getWindowTabsSnapshot(win).find((tab) => tab.id === tabId) || null;
-    }
-  }
-  return null;
-});
-
-ipcMain.handle('extensions:tabs-reload', (event, id) => {
-  const location = findRealTabLocation(id);
-  if (!location || !location.view || !location.view.webContents || location.view.webContents.isDestroyed()) return false;
-  try { location.view.webContents.reload(); } catch (e) { return false; }
-  return true;
-});
-
-ipcMain.handle('extensions:tabs-query', (event, query) => {
-  const senderWin = getWindowFromWebContents(event.sender);
-  const focusedWin = BrowserWindow.getFocusedWindow();
-  const context = {
-    currentWindowId: senderWin && !senderWin.isDestroyed() ? senderWin.id : -1,
-    lastFocusedWindowId: focusedWin && !focusedWin.isDestroyed() ? focusedWin.id : -1
-  };
-  return collectExtensionTabs().filter((tab) => tabMatchesQuery(tab, query || {}, context));
-});
-
-// Service workers cannot reach the tab bridge. Extension popups publish this
-// snapshot into the extension's own storage while they are open, which lets the
-// worker's chrome.tabs shim answer background queries (Proton Pass asks its
-// worker about the active tab when the popup opens).
-ipcMain.on('extensions:tabs-snapshot', (event) => {
-  const win = getWindowFromWebContents(event.sender);
-  event.returnValue = win && !win.isDestroyed()
-    ? { windowId: win.id, updatedAt: Date.now(), tabs: getWindowTabsSnapshot(win) }
-    : { windowId: null, updatedAt: Date.now(), tabs: [] };
-});
-
-ipcMain.handle('extensions:window-update', (event, { id, props }) => {
-  const win = BrowserWindow.fromId(id);
-  if (!win || win.isDestroyed()) return null;
-  if (!props || props.focused !== false) win.focus();
-  return { id: win.id, focused: true };
-});
-
-ipcMain.handle('extensions:windows-get-all', (event, options) => {
-  return collectExtensionWindows(!!(options && options.populate));
-});
-
-ipcMain.handle('extensions:windows-get', (event, request) => {
-  const id = request && typeof request === 'object' ? request.id : request;
-  const options = request && typeof request === 'object' ? request.options : null;
-  const windows = collectExtensionWindows(!!(options && options.populate));
-  if (id === -2) return windows.find((win) => win.focused) || windows[0] || null;
-  return windows.find((win) => win.id === id) || null;
-});
-
-ipcMain.handle('extensions:windows-get-last-focused', (event, options) => {
-  const windows = collectExtensionWindows(!!(options && options.populate));
-  return windows.find((win) => win.focused) || windows[0] || null;
-});
-
-ipcMain.handle('extensions:list', () => extensionHost.list());
-
-ipcMain.handle('extensions:install', async (event, input) => {
-  const ext = await extensionHost.installFromStore(input);
-  addExtensionToolbarButton(ext);
-  broadcastExtensionsChanged();
-  refreshExtensionContextMenus(ext.id).catch(() => {});
-  return ext;
-});
-
-ipcMain.handle('extensions:remove', async (event, extensionId) => {
-  const list = await extensionHost.remove(extensionId);
-  destroyExtensionPopupsForExtension(extensionId);
-  removeExtensionToolbarButton(extensionId);
-  extensionContextMenus.delete(extensionId);
-  extensionMenuSyncAt.delete(extensionId);
-  broadcastExtensionsChanged();
-  return list;
-});
-
-ipcMain.on('extensions:open-popup', (event, payload) => {
-  openExtensionPopup(event, payload);
-});
-
-ipcMain.handle('save-all-settings', (event, settings) => {
-  if (settings && settings.customBackgroundRules !== undefined) {
-    settings = { ...settings, customBackgroundRules: customBackgroundRules.serializeRules(settings.customBackgroundRules) };
-  }
-  const res = saveAllSettings(settings);
-  setSetting('settings_last_modified', Date.now());
-  if (settings) {
-    if (settings.performanceMode !== undefined) {
-      applyPerformanceMode(settings.performanceMode);
-    } else if (settings.batterySaver !== undefined) {
-      applyPerformanceMode(settings.batterySaver ? 'battery_saver' : 'balanced');
-    }
-    if (settings.spellCheck !== undefined) {
-      for (const targetSession of getAllBrowserSessions()) {
-        try { targetSession.setSpellCheckerEnabled(Boolean(settings.spellCheck)); } catch (e) {}
-      }
-    }
-  }
-  broadcastSettingChanged('ALL', settings);
-  if (settings && settings.customBackgroundRules !== undefined) {
-    refreshAllTabBackgrounds();
-  }
-  if (typeof scheduleDebouncedSyncPush === 'function') {
-    scheduleDebouncedSyncPush();
-  }
-  return res;
-});
-
-ipcMain.handle('select-download-directory', async () => {
-  const res = await dialog.showOpenDialog(settingsWindow || (BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0]), {
-    properties: ['openDirectory', 'createDirectory'],
-    title: t('select_download_location')
-  });
-  if (!res.canceled && res.filePaths.length > 0) {
-    const pathSelected = res.filePaths[0];
-    setSetting('downloadPath', pathSelected);
-    const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (focusedWindow && !focusedWindow.isDestroyed()) {
-      getMainWindow().webContents.send('setting-changed', { key: 'downloadPath', value: pathSelected });
-    }
-    return pathSelected;
-  }
-  return null;
+// Preference read/write, default browser and Widevine IPC.
+require('./main/ipc/preferences')({
+  ipcMain,
+  app,
+  BrowserWindow,
+  shell,
+  dialog,
+  fs,
+  path,
+  getAllSettings,
+  containerStore,
+  getWidevineStatus,
+  browserWindows,
+  tabViews,
+  customBackgroundRules,
+  setSetting,
+  saveAllSettings,
+  applyPerformanceMode,
+  getAllBrowserSessions,
+  broadcastSettingChanged,
+  broadcastLanguageChanged,
+  refreshAllTabBackgrounds,
+  scheduleDebouncedSyncPush,
+  i18n,
+  t,
+  getMainWindow,
+  ensureLinuxDesktopFile,
+  registerWindowsBrowser,
+  getSettingsWindow: () => settingsWindow,
+  getAdblockCustomFilterReloader: () => adblockCustomFilterReloader
 });
 
 let importerWindow = null;
@@ -9700,98 +6351,23 @@ function createImporterWindow(browserName) {
   });
 }
 
-ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
-  const { parseBookmarkFile } = require('./bookmark-parser');
-  let filePath = customFilePath;
-
-  if (!filePath) {
-    const focusedWindow = BrowserWindow.getFocusedWindow() || (typeof getMainWindow === 'function' ? getMainWindow() : null);
-    const res = await dialog.showOpenDialog(focusedWindow || undefined, {
-      title: t('import_bookmarks_file'),
-      properties: ['openFile'],
-      filters: [
-        { name: t('filter_bookmark_files'), extensions: ['html', 'htm', 'json'] },
-        { name: t('filter_html_files'), extensions: ['html', 'htm'] },
-        { name: t('filter_json_files'), extensions: ['json'] },
-        { name: t('filter_all_files'), extensions: ['*'] }
-      ]
-    });
-    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
-      return { success: false, canceled: true, importedBookmarksCount: 0 };
-    }
-    filePath = res.filePaths[0];
-  }
-
-  if (!fs.existsSync(filePath)) {
-    return { success: false, error: t('file_does_not_exist'), importedBookmarksCount: 0 };
-  }
-
-  // 1. Open importer window first and wait until completely loaded and painted
-  isImporting = true;
-  const impWin = await createImporterWindow('file');
-  await new Promise(r => setTimeout(r, 100));
-
-  // 2. Close main and settings windows so main process frees memory & webviews
-  const activeMainWindows = Array.from(browserWindows);
-  activeMainWindows.forEach(win => { if (win && win !== impWin && !win.isDestroyed()) win.close(); });
-  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close();
-
-  try {
-    await new Promise(r => setTimeout(r, 20));
-    const content = await fs.promises.readFile(filePath, 'utf8');
-    const nodes = parseBookmarkFile(content);
-    if (!nodes || nodes.length === 0) {
-      if (impWin && !impWin.isDestroyed()) impWin.close();
-      isImporting = false;
-      createBrowserWindow();
-      return { success: false, error: t('no_valid_bookmarks'), importedBookmarksCount: 0 };
-    }
-
-    const { addBookmarksBatch, setSetting } = require('./db/history');
-    const importedCount = addBookmarksBatch(nodes, 0);
-    setSetting('bookmarks_last_modified', Date.now());
-
-    if (impWin && !impWin.isDestroyed()) {
-      impWin.webContents.send('import-progress', {
-        title: t('import_completed'),
-        subtitle: t('import_bookmarks_summary', { count: importedCount }),
-        count: importedCount,
-        isComplete: true
-      });
-    }
-
-    await new Promise(r => setTimeout(r, 1400));
-    if (impWin && !impWin.isDestroyed()) impWin.close();
-
-    // Re-open fresh main window
-    isImporting = false;
-    const newMainWin = createBrowserWindow();
-    if (newMainWin && newMainWin.webContents) {
-      newMainWin.webContents.once('did-finish-load', () => {
-        newMainWin.webContents.send('browser-data-imported', {
-          browser: 'File',
-          importedBookmarks: nodes,
-          importedBookmarksCount: importedCount,
-          importedHistoryCount: 0
-        });
-      });
-    }
-
-    return {
-      success: true,
-      browser: 'File',
-      importedBookmarks: nodes,
-      importedBookmarksCount: importedCount,
-      importedHistoryCount: 0,
-      importedCount: importedCount
-    };
-  } catch (e) {
-    console.error('Error importing bookmarks file:', e);
-    if (impWin && !impWin.isDestroyed()) impWin.close();
-    isImporting = false;
-    createBrowserWindow();
-    return { success: false, error: e.message, importedBookmarksCount: 0 };
-  }
+// Bookmark file and browser data import IPC.
+require('./main/ipc/import')({
+  ipcMain,
+  BrowserWindow,
+  browserWindows,
+  createBrowserWindow,
+  createImporterWindow,
+  decryptChromiumCookieValue,
+  dialog,
+  findDirsWithFile,
+  fs,
+  getMainWindow,
+  path,
+  session,
+  t,
+  getSettingsWindow: () => settingsWindow,
+  setIsImporting: (value) => { isImporting = value; }
 });
 
 // Chromium stores readable cookie values as plaintext on Linux unless a keyring is
@@ -9843,525 +6419,15 @@ function findDirsWithFile(rootDir, fileName, maxDepth = 4) {
   return dirs;
 }
 
-ipcMain.handle('import-browser-data', async (event, browserName, options) => {
-  const os = require('os');
-  const Database = require('better-sqlite3');
-  const { copySqliteWithWal, removeSqliteCopy } = require('./sqlite-copy');
-  const winAppData = process.env.LOCALAPPDATA || '';
-  const appData = process.env.APPDATA || '';
-  const homeDir = os.homedir();
-  const osTemp = os.tmpdir();
-  const platform = process.platform;
 
-  // 1. Open dedicated importer window first and wait until completely painted
-  isImporting = true;
-  const impWin = await createImporterWindow(browserName);
-  await new Promise(r => setTimeout(r, 100));
-
-  // 2. Close main and settings windows to free resources and prevent not-responding freeze
-  const activeMainWindows = Array.from(browserWindows);
-  activeMainWindows.forEach(win => { if (win && win !== impWin && !win.isDestroyed()) win.close(); });
-  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close();
-
-  let bookmarkPaths = [];
-  let historyPaths = [];
-  let cookiePaths = [];
-  let firefoxCookiePaths = [];
-  let isFirefox = false;
-
-  const browserLower = (browserName || 'chrome').toLowerCase();
-
-  // Older callers pass no options: import bookmarks + history and leave cookies out.
-  const requestedTypes = options && typeof options === 'object' ? options : {};
-  const wantBookmarks = requestedTypes.bookmarks !== false;
-  const wantHistory = requestedTypes.history !== false;
-  const wantCookies = requestedTypes.cookies === true;
-
-  // Helper to resolve profiles for Chromium-based browsers
-  const resolveChromiumPaths = (baseDir) => {
-    if (!baseDir || !fs.existsSync(baseDir)) return;
-    try {
-      const subdirs = fs.readdirSync(baseDir);
-      for (const d of subdirs) {
-        const fullDir = path.join(baseDir, d);
-        try {
-          if (fs.statSync(fullDir).isDirectory()) {
-            const bmFile = path.join(fullDir, 'Bookmarks');
-            const histFile = path.join(fullDir, 'History');
-            const cookieFile = path.join(fullDir, 'Cookies');
-            const networkCookieFile = path.join(fullDir, 'Network', 'Cookies');
-            if (fs.existsSync(bmFile) && !bookmarkPaths.includes(bmFile)) bookmarkPaths.push(bmFile);
-            if (fs.existsSync(histFile) && !historyPaths.includes(histFile)) historyPaths.push(histFile);
-            if (fs.existsSync(cookieFile) && !cookiePaths.includes(cookieFile)) cookiePaths.push(cookieFile);
-            if (fs.existsSync(networkCookieFile) && !cookiePaths.includes(networkCookieFile)) cookiePaths.push(networkCookieFile);
-          }
-        } catch (e) {}
-      }
-    } catch (e) {}
-  };
-
-  const resolveAllBrowserPaths = () => {
-    if (platform === 'win32') {
-      resolveChromiumPaths(path.join(winAppData, 'Google', 'Chrome', 'User Data'));
-      resolveChromiumPaths(path.join(appData, 'Google', 'Chrome', 'User Data'));
-      resolveChromiumPaths(path.join(winAppData, 'Microsoft', 'Edge', 'User Data'));
-      resolveChromiumPaths(path.join(winAppData, 'BraveSoftware', 'Brave-Browser', 'User Data'));
-      resolveChromiumPaths(path.join(appData, 'Opera Software', 'Opera Stable'));
-      resolveChromiumPaths(path.join(appData, 'Opera Software', 'Opera GX Stable'));
-      resolveChromiumPaths(path.join(winAppData, 'Vivaldi', 'User Data'));
-      resolveChromiumPaths(path.join(winAppData, 'Arc', 'User Data'));
-    } else if (platform === 'darwin') {
-      resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'Google', 'Chrome'));
-      resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'Microsoft Edge'));
-      resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'BraveSoftware', 'Brave-Browser'));
-      resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'com.operasoftware.Opera'));
-      resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'Vivaldi'));
-      resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'Arc', 'User Data'));
-    } else {
-      resolveChromiumPaths(path.join(homeDir, '.config', 'google-chrome'));
-      resolveChromiumPaths(path.join(homeDir, '.config', 'microsoft-edge'));
-      resolveChromiumPaths(path.join(homeDir, '.config', 'BraveSoftware', 'Brave-Browser'));
-      resolveChromiumPaths(path.join(homeDir, '.config', 'vivaldi'));
-    }
-  };
-
-  if (browserLower === 'chrome') {
-    if (platform === 'win32') {
-      resolveChromiumPaths(path.join(winAppData, 'Google', 'Chrome', 'User Data'));
-      resolveChromiumPaths(path.join(appData, 'Google', 'Chrome', 'User Data'));
-      resolveChromiumPaths(path.join(winAppData, 'Chromium', 'User Data'));
-      resolveChromiumPaths(path.join(winAppData, 'Google', 'Chrome SxS', 'User Data'));
-    } else if (platform === 'darwin') {
-      resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'Google', 'Chrome'));
-      resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'Chromium'));
-    } else {
-      resolveChromiumPaths(path.join(homeDir, '.config', 'google-chrome'));
-      resolveChromiumPaths(path.join(homeDir, '.config', 'chromium'));
-    }
-  } else if (browserLower === 'edge') {
-    if (platform === 'win32') resolveChromiumPaths(path.join(winAppData, 'Microsoft', 'Edge', 'User Data'));
-    else if (platform === 'darwin') resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'Microsoft Edge'));
-    else resolveChromiumPaths(path.join(homeDir, '.config', 'microsoft-edge'));
-  } else if (browserLower === 'brave') {
-    if (platform === 'win32') resolveChromiumPaths(path.join(winAppData, 'BraveSoftware', 'Brave-Browser', 'User Data'));
-    else if (platform === 'darwin') resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'BraveSoftware', 'Brave-Browser'));
-    else resolveChromiumPaths(path.join(homeDir, '.config', 'BraveSoftware', 'Brave-Browser'));
-  } else if (browserLower === 'opera') {
-    if (platform === 'win32') {
-      resolveChromiumPaths(path.join(appData, 'Opera Software', 'Opera Stable'));
-      resolveChromiumPaths(path.join(appData, 'Opera Software', 'Opera GX Stable'));
-    } else if (platform === 'darwin') {
-      resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'com.operasoftware.Opera'));
-    }
-  } else if (browserLower === 'vivaldi') {
-    if (platform === 'win32') resolveChromiumPaths(path.join(winAppData, 'Vivaldi', 'User Data'));
-    else if (platform === 'darwin') resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'Vivaldi'));
-    else resolveChromiumPaths(path.join(homeDir, '.config', 'vivaldi'));
-  } else if (browserLower === 'arc') {
-    if (platform === 'win32') resolveChromiumPaths(path.join(winAppData, 'Arc', 'User Data'));
-    else if (platform === 'darwin') resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'Arc', 'User Data'));
-  } else if (browserLower === 'firefox') {
-    isFirefox = true;
-  } else {
-    resolveAllBrowserPaths();
-  }
-
-  await new Promise(r => setTimeout(r, 20));
-
-  let importedBookmarksCount = 0;
-  let importedHistoryCount = 0;
-  let importedBookmarkNodes = [];
-
-  const { addBookmark, addBookmarksBatch, addHistory } = require('./db/history');
-  const { parseBookmarkJson } = require('./bookmark-parser');
-
-  const processChromiumBookmarks = async () => {
-    for (const bPath of bookmarkPaths) {
-      if (fs.existsSync(bPath)) {
-        try {
-          const raw = await fs.promises.readFile(bPath, 'utf8');
-          const nodes = parseBookmarkJson(raw);
-          if (nodes && nodes.length > 0) {
-            const count = addBookmarksBatch(nodes, 0);
-            importedBookmarksCount += count;
-            importedBookmarkNodes.push(...nodes);
-          }
-        } catch (e) {
-          console.error('Failed reading chromium bookmarks:', e);
-        }
-      }
-    }
-  };
-
-  if (!isFirefox) {
-    if (wantBookmarks) {
-      await processChromiumBookmarks();
-      if (importedBookmarksCount === 0) {
-        resolveAllBrowserPaths();
-        await processChromiumBookmarks();
-      }
-    }
-
-    // 2. Process History for Chromium-based browsers
-    for (const hPath of (wantHistory ? historyPaths : [])) {
-      if (fs.existsSync(hPath)) {
-        const tmpFile = path.join(osTemp, `napture_import_hist_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.db`);
-        try {
-          copySqliteWithWal(hPath, tmpFile);
-          const tempDb = new Database(tmpFile);
-          const rows = tempDb.prepare(`
-            SELECT url, title, visit_count
-            FROM urls
-            WHERE url IS NOT NULL
-              AND url NOT LIKE 'chrome%'
-              AND url NOT LIKE 'edge%'
-              AND url NOT LIKE 'about%'
-            ORDER BY last_visit_time DESC
-            LIMIT 1500
-          `).all();
-          tempDb.close();
-
-          for (const row of rows) {
-            if (row.url) {
-              addHistory(row.url, row.title || row.url, '');
-              importedHistoryCount++;
-            }
-          }
-        } catch (e) {
-          console.error('Failed reading chromium history db:', e);
-        } finally {
-          removeSqliteCopy(tmpFile);
-        }
-        if (importedHistoryCount > 0) break;
-      }
-    }
-  } else {
-    // Firefox
-    const ffSearchRoots = [];
-    if (platform === 'win32') {
-      if (appData) ffSearchRoots.push(path.join(appData, 'Mozilla', 'Firefox'));
-      if (winAppData) ffSearchRoots.push(path.join(winAppData, 'Mozilla', 'Firefox'));
-    } else if (platform === 'darwin') {
-      ffSearchRoots.push(path.join(homeDir, 'Library', 'Application Support', 'Firefox'));
-      ffSearchRoots.push(path.join(homeDir, 'Library', 'Mozilla', 'Firefox'));
-      // Sandboxed Firefox builds keep their profile inside the app container.
-      for (const containerId of ['org.mozilla.firefox', 'org.mozilla.firefox.esr', 'org.mozilla.firefoxdeveloperedition']) {
-        const containerLibrary = path.join(homeDir, 'Library', 'Containers', containerId, 'Data', 'Library');
-        ffSearchRoots.push(path.join(containerLibrary, 'Application Support', 'Firefox'));
-        ffSearchRoots.push(path.join(containerLibrary, 'Mozilla', 'Firefox'));
-      }
-    } else {
-      // Linux: Modern XDG standard (~/.config) + legacy (~/.mozilla) + Flatpak + Snap
-      ffSearchRoots.push(path.join(homeDir, '.config', 'mozilla', 'firefox'));
-      ffSearchRoots.push(path.join(homeDir, '.mozilla', 'firefox'));
-      ffSearchRoots.push(path.join(homeDir, '.var', 'app', 'org.mozilla.firefox', '.mozilla', 'firefox'));
-      ffSearchRoots.push(path.join(homeDir, '.var', 'app', 'org.mozilla.firefox', '.config', 'mozilla', 'firefox'));
-      ffSearchRoots.push(path.join(homeDir, 'snap', 'firefox', 'common', '.mozilla', 'firefox'));
-    }
-
-    const candidateProfiles = [];
-
-    for (const rootDir of ffSearchRoots) {
-      if (!fs.existsSync(rootDir)) continue;
-
-      // 1. Check profiles.ini in rootDir to prioritize default profile
-      const iniFile = path.join(rootDir, 'profiles.ini');
-      if (fs.existsSync(iniFile)) {
-        try {
-          const iniText = await fs.promises.readFile(iniFile, 'utf8');
-          const lines = iniText.split(/\r?\n/);
-          let currentPath = '';
-          let isRel = true;
-          let isDefault = false;
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (trimmed.startsWith('[')) {
-              if (currentPath) {
-                const fullP = isRel ? path.join(rootDir, currentPath) : currentPath;
-                if (isDefault) candidateProfiles.unshift(fullP);
-                else if (!candidateProfiles.includes(fullP)) candidateProfiles.push(fullP);
-              }
-              currentPath = '';
-              isRel = true;
-              isDefault = false;
-            } else if (trimmed.startsWith('Path=')) {
-              currentPath = trimmed.substring(5).trim();
-            } else if (trimmed.startsWith('IsRelative=')) {
-              isRel = trimmed.substring(11).trim() === '1';
-            } else if (trimmed.startsWith('Default=1')) {
-              isDefault = true;
-            }
-          }
-          if (currentPath) {
-            const fullP = isRel ? path.join(rootDir, currentPath) : currentPath;
-            if (isDefault) candidateProfiles.unshift(fullP);
-            else if (!candidateProfiles.includes(fullP)) candidateProfiles.push(fullP);
-          }
-        } catch (e) {}
-      }
-
-      // Also check subdirectories directly (e.g. Profiles/ or *.default-release)
-      try {
-        const subs = fs.readdirSync(rootDir);
-        for (const sub of subs) {
-          const p = path.join(rootDir, sub);
-          try {
-            if (fs.statSync(p).isDirectory() && !candidateProfiles.includes(p)) {
-              candidateProfiles.push(p);
-            }
-          } catch (e) {}
-        }
-      } catch (e) {}
-
-      const subProfilesDir = path.join(rootDir, 'Profiles');
-      if (fs.existsSync(subProfilesDir)) {
-        try {
-          const subs = fs.readdirSync(subProfilesDir);
-          for (const sub of subs) {
-            const p = path.join(subProfilesDir, sub);
-            try {
-              if (fs.statSync(p).isDirectory() && !candidateProfiles.includes(p)) {
-                candidateProfiles.push(p);
-              }
-            } catch (e) {}
-          }
-        } catch (e) {}
-      }
-    }
-
-    // Some installations (notably sandboxed Firefox inside the macOS app
-    // container) keep profiles where profiles.ini does not point, so fall back
-    // to a bounded walk for places.sqlite before giving up.
-    if (!candidateProfiles.some(dir => fs.existsSync(path.join(dir, 'places.sqlite')))) {
-      for (const rootDir of ffSearchRoots) {
-        if (!fs.existsSync(rootDir)) continue;
-        for (const dir of findDirsWithFile(rootDir, 'places.sqlite')) {
-          if (!candidateProfiles.includes(dir)) candidateProfiles.push(dir);
-        }
-      }
-    }
-
-    const { parseFirefoxPlacesTree } = require('./bookmark-parser');
-
-    for (const profDir of candidateProfiles) {
-      const placesPath = path.join(profDir, 'places.sqlite');
-      if (fs.existsSync(placesPath)) {
-        const tmpFile = path.join(osTemp, `napture_import_ff_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.db`);
-        let tempDb = null;
-        try {
-          // Firefox keeps uncheckpointed places.sqlite pages in its -wal file,
-          // so the copy has to bring that journal along or it reads as empty.
-          copySqliteWithWal(placesPath, tmpFile);
-          tempDb = new Database(tmpFile);
-
-          const { bookmarkNodes, historyRows } = parseFirefoxPlacesTree(tempDb);
-
-          if (wantHistory && historyRows && historyRows.length > 0) {
-            for (const h of historyRows) {
-              addHistory(h.url, h.title, '');
-              importedHistoryCount++;
-            }
-          }
-
-          if (wantBookmarks && bookmarkNodes && bookmarkNodes.length > 0) {
-            const count = addBookmarksBatch(bookmarkNodes, 0);
-            importedBookmarksCount += count;
-            importedBookmarkNodes.push(...bookmarkNodes);
-          }
-        } catch (e) {
-          console.error('Failed reading firefox places.sqlite:', e);
-        } finally {
-          try { if (tempDb) tempDb.close(); } catch (e) {}
-          removeSqliteCopy(tmpFile);
-        }
-
-        if (importedBookmarksCount > 0 || importedHistoryCount > 0) {
-          break;
-        }
-      }
-    }
-
-    if (importedBookmarksCount === 0 && importedHistoryCount === 0) {
-      console.warn('[Import] No Firefox bookmarks or history found. Profiles checked:', candidateProfiles.length ? candidateProfiles : ffSearchRoots);
-    }
-
-    if (wantCookies) {
-      for (const profDir of candidateProfiles) {
-        const cPath = path.join(profDir, 'cookies.sqlite');
-        if (fs.existsSync(cPath) && !firefoxCookiePaths.includes(cPath)) firefoxCookiePaths.push(cPath);
-      }
-    }
-  }
-
-  // 3. Cookies (Chromium and Firefox stores, best effort - see decryptChromiumCookieValue)
-  let importedCookiesCount = 0;
-  let skippedCookiesCount = 0;
-
-  if (wantCookies) {
-    const chromSameSite = { '-1': 'unspecified', '0': 'no_restriction', '1': 'lax', '2': 'strict' };
-    const firefoxSameSite = { 0: 'no_restriction', 1: 'lax', 2: 'strict' };
-    const activeSession = session.defaultSession;
-
-    const saveCookie = async (details) => {
-      try {
-        await activeSession.cookies.set(details);
-        importedCookiesCount++;
-      } catch (e) {
-        skippedCookiesCount++;
-      }
-    };
-
-    for (const cPath of cookiePaths) {
-      const tmpFile = path.join(osTemp, `napture_import_cookies_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.db`);
-      try {
-        copySqliteWithWal(cPath, tmpFile);
-        const tempDb = new Database(tmpFile);
-        const rows = tempDb.prepare('SELECT * FROM cookies').all();
-        tempDb.close();
-
-        for (const row of rows) {
-          const host = row.host_key;
-          const name = row.name;
-          if (!host || !name) { skippedCookiesCount++; continue; }
-
-          let value = row.value ? String(row.value) : '';
-          if (!value && row.encrypted_value) {
-            value = decryptChromiumCookieValue(row.encrypted_value, host);
-          }
-          if (!value) { skippedCookiesCount++; continue; }
-
-          const secure = Boolean(row.is_secure);
-          const cookiePath = row.path || '/';
-          const details = {
-            url: `${secure ? 'https' : 'http'}://${String(host).replace(/^\./, '')}${cookiePath}`,
-            name: String(name),
-            value: value,
-            domain: String(host),
-            path: cookiePath,
-            secure: secure,
-            httpOnly: Boolean(row.is_httponly),
-            sameSite: chromSameSite[String(row.samesite)] || 'unspecified'
-          };
-          const expirySeconds = Number(row.expires_utc) > 0 ? Math.round(Number(row.expires_utc) / 1000000 - 11644473600) : 0;
-          if (expirySeconds > Math.floor(Date.now() / 1000)) details.expirationDate = expirySeconds;
-          await saveCookie(details);
-        }
-      } catch (e) {
-        console.error('Failed reading chromium cookies db:', e);
-      } finally {
-        removeSqliteCopy(tmpFile);
-      }
-    }
-
-    for (const cPath of firefoxCookiePaths) {
-      const tmpFile = path.join(osTemp, `napture_import_ff_cookies_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.db`);
-      try {
-        copySqliteWithWal(cPath, tmpFile);
-        const tempDb = new Database(tmpFile);
-        const rows = tempDb.prepare('SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite FROM cookies').all();
-        tempDb.close();
-
-        for (const row of rows) {
-          if (!row.host || !row.name || !row.value) { skippedCookiesCount++; continue; }
-          const secure = Boolean(row.isSecure);
-          const cookiePath = row.path || '/';
-          const details = {
-            url: `${secure ? 'https' : 'http'}://${String(row.host).replace(/^\./, '')}${cookiePath}`,
-            name: String(row.name),
-            value: String(row.value),
-            domain: String(row.host),
-            path: cookiePath,
-            secure: secure,
-            httpOnly: Boolean(row.isHttpOnly),
-            sameSite: firefoxSameSite[row.sameSite] || 'unspecified'
-          };
-          const expirySeconds = Number(row.expiry) || 0;
-          if (expirySeconds > Math.floor(Date.now() / 1000)) details.expirationDate = expirySeconds;
-          await saveCookie(details);
-        }
-      } catch (e) {
-        console.error('Failed reading firefox cookies db:', e);
-      } finally {
-        removeSqliteCopy(tmpFile);
-      }
-    }
-  }
-
-  const totalCount = importedBookmarksCount + importedHistoryCount + importedCookiesCount;
-
-  // 3. Show completion status on importer window
-  if (impWin && !impWin.isDestroyed()) {
-    const subtitleParts = [];
-    if (importedBookmarksCount > 0) subtitleParts.push(t('import_count_bookmarks', { count: importedBookmarksCount }));
-    if (importedHistoryCount > 0) subtitleParts.push(t('import_count_history', { count: importedHistoryCount }));
-    if (importedCookiesCount > 0) subtitleParts.push(t('import_count_cookies', { count: importedCookiesCount }));
-    const subtitleMsg = totalCount > 0
-      ? t('import_summary', { items: subtitleParts.join(', ') })
-      : t('import_no_data');
-    impWin.webContents.send('import-progress', {
-      title: totalCount > 0 ? t('import_completed') : t('import_finished'),
-      subtitle: subtitleMsg,
-      count: totalCount,
-      isComplete: true
-    });
-  }
-
-  await new Promise(r => setTimeout(r, 1400));
-
-  if (impWin && !impWin.isDestroyed()) {
-    impWin.close();
-  }
-
-  // 4. Open fresh main window
-  isImporting = false;
-  const newMainWin = createBrowserWindow();
-  if (newMainWin && newMainWin.webContents) {
-    newMainWin.webContents.once('did-finish-load', () => {
-      newMainWin.webContents.send('browser-data-imported', {
-        browser: browserName,
-        importedBookmarks: importedBookmarkNodes,
-        importedBookmarksCount,
-        importedHistoryCount,
-        importedCookiesCount,
-        skippedCookiesCount
-      });
-    });
-  }
-
-  return {
-    success: true,
-    browser: browserName,
-    importedBookmarks: importedBookmarkNodes,
-    importedBookmarksCount,
-    importedHistoryCount,
-    importedCookiesCount,
-    skippedCookiesCount,
-    importedCount: totalCount
-  };
-});
-
-ipcMain.handle('add-bookmark', (event, { title, url, parentId, isFolder }) => {
-  return require('./db/history').addBookmark(title, url, parentId, isFolder);
-});
-ipcMain.handle('remove-bookmark', (event, id) => {
-  return require('./db/history').removeBookmark(id);
-});
-ipcMain.handle('get-bookmarks', () => {
-  return require('./db/history').getBookmarks();
-});
-ipcMain.handle('get-bookmarks-tree', () => {
-  const tree = getSetting('bookmarks_tree', null);
-  return Array.isArray(tree) ? tree : null;
-});
-ipcMain.handle('init-empty-bookmarks-tree', () => {
-  const historyDb = require('./db/history');
-  if (Array.isArray(getSetting('bookmarks_tree', null))) return false;
-  const flat = historyDb.getBookmarks();
-  if (Array.isArray(flat) && flat.length > 0) return false;
-  // Do not mark bookmarks as modified or push: this only records that the
-  // profile has no local bookmark tree, avoiding a sync of empty data.
-  return historyDb.setSetting('bookmarks_tree', []);
+// Bookmark, session and pinned-site IPC.
+require('./main/ipc/bookmarks')({
+  ipcMain,
+  BrowserWindow,
+  getWindowState,
+  getSetting,
+  db: require('./db/history'),
+  scheduleDebouncedSyncPush
 });
 
 function isWelcomeUrl(url) {
@@ -10434,479 +6500,67 @@ function saveCurrentSessionFromMain() {
   }
 }
 
-ipcMain.handle('save-session', (event, tabs) => {
-  return require('./db/history').saveSession(tabs);
-});
-ipcMain.handle('load-session', (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const state = getWindowState(win);
-  if (state && state.isDetached) {
-    return [];
-  }
-  return require('./db/history').loadSession();
-});
-
 // ---- Container tabs ----
 // Firefox's context identities are extension metadata plus an isolated cookie
 // store. Napture owns both sides natively: these handlers manage the metadata,
 // while WebContentsViews are created with a per-container persistent partition.
-ipcMain.handle('containers:get-state', () => getContainerState());
-
-ipcMain.handle('containers:create', (event, data) => {
-  const created = containerStore.createContainer(data || {});
-  // Load the extensions into the new container's session now, so its first tab
-  // already has content scripts (a password manager icon on the login field)
-  // instead of racing the page load.
-  try {
-    if (created && created.id) registerExtensionsForSession(containerStore.getSessionForContainer(created.id));
-  } catch (e) {}
-  broadcastContainersChanged();
-  return getContainerState();
+// Container tab IPC.
+require('./main/ipc/containers')({
+  ipcMain,
+  containerStore,
+  getContainerState,
+  registerExtensionsForSession,
+  broadcastContainersChanged,
+  closeTabsInContainer,
+  destroyViewPool,
+  ensureContainerSessionConfigured
 });
 
-ipcMain.handle('containers:update', (event, { id, patch } = {}) => {
-  containerStore.updateContainer(id, patch || {});
-  broadcastContainersChanged();
-  return getContainerState();
-});
-
-ipcMain.handle('containers:delete', async (event, { id } = {}) => {
-  const containerId = containerStore.normalizeContainerId(id);
-  closeTabsInContainer(containerId);
-  try {
-    const targetSession = containerStore.getSessionForContainer(containerId);
-    await targetSession.clearStorageData();
-    try { await targetSession.clearCache(); } catch (e) {}
-  } catch (e) {}
-  destroyViewPool(containerId);
-  containerStore.deleteContainer(containerId);
-  broadcastContainersChanged();
-  return getContainerState();
-});
-
-ipcMain.handle('containers:set-site', (event, { url, containerId } = {}) => {
-  containerStore.setSiteContainer(url, containerId);
-  broadcastContainersChanged();
-  return getContainerState();
-});
-
-ipcMain.handle('containers:clear-data', async (event, { id } = {}) => {
-  const containerId = containerStore.normalizeContainerId(id);
-  if (containerId === containerStore.DEFAULT_CONTAINER_ID) {
-    throw new Error('Use Clear Browsing Data for the default container.');
-  }
-  if (!containerStore.getContainer(containerId)) throw new Error('Container not found.');
-  const targetSession = ensureContainerSessionConfigured(containerId);
-  await targetSession.clearStorageData();
-  try { await targetSession.clearCache(); } catch (e) {}
-  return { ok: true };
-});
-ipcMain.handle('consume-update-restart', () => {
-  try {
-    const marker = readUpdateRestart(app.getPath('userData'));
-    const restored = consumeUpdateRestart(app.getPath('userData'));
-    try {
-      // Only a confirmed update (the relaunched version is the version that
-      // was being installed) makes the leftover package files safe to delete.
-      const runningVersion = String(app.getVersion() || '').replace(/^v/i, '').trim();
-      if (restored && marker && marker.targetVersion === runningVersion) {
-        cleanupStaleUpdatePartials(app.getPath('temp'));
-      }
-    } catch (e) {
-      // Cleanup must never prevent the post-update tab restore.
-    }
-    return restored;
-  } catch (e) {
-    return false;
-  }
-});
-
-ipcMain.handle('clear-browsing-data', async (event, options = {}) => {
-  if (options.history) {
-    clearAllHistory();
-  }
-  if (options.cookies || options.cache) {
-    const types = [];
-    if (options.cookies) {
-      types.push('cookies', 'localStorage', 'sessionStorage');
-      if (syncEngine && typeof syncEngine.resetCookiesSyncState === 'function') {
-        syncEngine.resetCookiesSyncState();
-      }
-    }
-    if (options.cache) types.push('appcache', 'shadercache', 'cachestorage', 'serviceworkers');
-    const { session } = require('electron');
-    const targetSessions = [];
-    if (session && session.defaultSession) targetSessions.push(session.defaultSession);
-    for (const container of containerStore.getContainers()) {
-      try { targetSessions.push(containerStore.getSessionForContainer(container.id)); } catch (e) {}
-    }
-    for (const targetSession of targetSessions) {
-      await targetSession.clearStorageData({ storages: types });
-      if (options.cookies) {
-        try { await targetSession.cookies.flushStore(); } catch (e) {}
-      }
-      if (options.cache) {
-        try {
-          await targetSession.clearCache();
-          await targetSession.clearHostResolverCache();
-        } catch (e) {}
-      }
-    }
-  }
-  if (options.downloads) {
-    downloadHistory = [];
-    saveDownloadHistory();
-  }
-  return true;
-});
 
 // ---- Per-site data (Settings > Site settings) ----
 // Each container has its own cookie jar and storage, so the site list, cache
 // and permission records are scoped to the selected container. Browsing history
 // is shared by the whole browser and is only shown for the default profile.
-function resolveSiteContainerId(containerId) {
-  const id = containerStore.normalizeContainerId(containerId);
-  return id !== containerStore.DEFAULT_CONTAINER_ID && containerStore.getContainer(id)
-    ? id
-    : containerStore.DEFAULT_CONTAINER_ID;
-}
-
-function getSessionForSiteContainer(containerId) {
-  try {
-    return containerStore.getSessionForContainer(resolveSiteContainerId(containerId));
-  } catch (e) {
-    return session.defaultSession;
-  }
-}
-
-async function buildSiteDataPayload(containerId) {
-  const resolvedContainerId = resolveSiteContainerId(containerId);
-  const targetSession = getSessionForSiteContainer(resolvedContainerId);
-  const isDefaultProfile = resolvedContainerId === containerStore.DEFAULT_CONTAINER_ID;
-  let cookies = [];
-  try { cookies = await targetSession.cookies.get({}); } catch (e) {}
-  let historyRows = [];
-  if (isDefaultProfile) {
-    try { historyRows = require('./db/history').getAllHistory(); } catch (e) {}
-  }
-
-  return {
-    container: { id: resolvedContainerId, name: containerStore.getContainer(resolvedContainerId).name },
-    supported: {
-      cookies: true,
-      cache: typeof targetSession.clearData === 'function',
-      history: isDefaultProfile,
-      permissions: true
-    },
-    sites: siteData.buildSiteSummaries({
-      historyRows,
-      cookieHosts: siteData.summarizeCookies(cookies),
-      permissions: siteData.permissionsForContainer(readSitePermissions(), resolvedContainerId)
-    })
-  };
-}
-
-async function clearSiteStorageData(targetSession, origins, dataTypes) {
-  if (!targetSession || !Array.isArray(origins) || origins.length === 0) return;
-  if (typeof targetSession.clearData === 'function') {
-    await targetSession.clearData({ dataTypes, origins });
-    return;
-  }
-  // Older Electron builds can only filter storage (not cache) by origin.
-  if (dataTypes.includes('cache')) return;
-  const storages = ['cookies', 'localStorage', 'sessionStorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage'];
-  for (const origin of origins) {
-    try { await targetSession.clearStorageData({ origin, storages }); } catch (e) {}
-  }
-}
-
-// clearData's origin filter follows the cookie's origin, but a cookie set on a
-// parent domain (example.com for www.example.com) must be removed explicitly.
-async function removeCookiesForHost(targetSession, host) {
-  if (!targetSession || !targetSession.cookies) return;
-  let cookies = [];
-  try { cookies = await targetSession.cookies.get({}); } catch (e) { return; }
-  for (const cookie of cookies) {
-    if (!cookie || !cookie.name || !siteData.cookieMatchesHost(cookie.domain, host)) continue;
-    const cookieHost = String(cookie.domain || '').replace(/^\./, '');
-    if (!cookieHost) continue;
-    const protocol = cookie.secure ? 'https:' : 'http:';
-    const cookiePath = cookie.path && cookie.path.startsWith('/') ? cookie.path : '/';
-    try { await targetSession.cookies.remove(`${protocol}//${cookieHost}${cookiePath}`, cookie.name); } catch (e) {}
-  }
-}
-
-ipcMain.handle('site-data:list', (event, payload = {}) => buildSiteDataPayload(payload && payload.containerId));
-
-ipcMain.handle('site-data:clear', async (event, payload = {}) => {
-  const containerId = resolveSiteContainerId(payload && payload.containerId);
-  const host = siteData.normalizeHost(payload && payload.host);
-  if (!host) throw new Error('Unknown site.');
-  const categories = new Set(Array.isArray(payload.categories) ? payload.categories : []);
-  const isDefaultProfile = containerId === containerStore.DEFAULT_CONTAINER_ID;
-  const targetSession = getSessionForSiteContainer(containerId);
-
-  let siteHistoryRows = [];
-  if (isDefaultProfile) {
-    let historyRows = [];
-    try { historyRows = require('./db/history').getAllHistory(); } catch (e) {}
-    siteHistoryRows = historyRows.filter((row) => siteData.hostFromUrl(row && row.url) === host);
-  }
-  const origins = siteData.originsForHost(host, siteHistoryRows.map((row) => row.url));
-
-  if (categories.has('cookies')) {
-    await clearSiteStorageData(targetSession, origins, ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems']);
-    await removeCookiesForHost(targetSession, host);
-    try { await targetSession.cookies.flushStore(); } catch (e) {}
-  }
-
-  if (categories.has('cache')) {
-    await clearSiteStorageData(targetSession, origins, ['cache']);
-  }
-
-  if (categories.has('history') && isDefaultProfile) {
-    const ids = siteHistoryRows.map((row) => row.id);
-    if (ids.length > 0) deleteHistoryItems(ids);
-  }
-
-  if (categories.has('permissions')) {
-    const permissionName = String((payload && payload.permission) || '').trim();
-    if (permissionName && siteData.PERMISSION_LABELS[permissionName]) {
-      const cleaned = siteData.removePermissionForHost(readSitePermissions(), host, permissionName, containerId);
-      writeSitePermissions(cleaned.permissions);
-    } else {
-      const cleaned = siteData.removePermissionsForHost(readSitePermissions(), host, containerId);
-      writeSitePermissions(cleaned.permissions);
-    }
-  }
-
-  broadcastSiteDataChanged();
-  return buildSiteDataPayload(containerId);
+require('./main/ipc/site-data')({
+  ipcMain,
+  session,
+  containerStore,
+  siteData,
+  historyDb: require('./db/history'),
+  deleteHistoryItems,
+  clearAllHistory,
+  readSitePermissions,
+  writeSitePermissions,
+  broadcastSiteDataChanged,
+  getPageActionTarget
 });
-
-ipcMain.handle('site-data:clear-all', async (event, payload = {}) => {
-  const containerId = resolveSiteContainerId(payload && payload.containerId);
-  const targetSession = getSessionForSiteContainer(containerId);
-  const dataTypes = ['cache', 'cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers'];
-  try {
-    if (typeof targetSession.clearData === 'function') {
-      await targetSession.clearData({ dataTypes });
-    } else {
-      await targetSession.clearStorageData({
-        storages: ['cookies', 'localStorage', 'sessionStorage', 'appcache', 'shadercache', 'cachestorage', 'serviceworkers', 'indexdb', 'websql']
-      });
-      await targetSession.clearCache();
-    }
-    try { await targetSession.cookies.flushStore(); } catch (e) {}
-  } catch (e) {
-    console.error('Error clearing site data:', e);
-  }
-
-  if (containerId === containerStore.DEFAULT_CONTAINER_ID) clearAllHistory();
-
-  // Only this container's permission records are forgotten.
-  const store = readSitePermissions();
-  const next = {};
-  for (const [key, record] of Object.entries(store)) {
-    if (siteData.parsePermissionStoreKey(key).containerId === containerId) continue;
-    next[key] = record;
-  }
-  writeSitePermissions(next);
-  broadcastSiteDataChanged();
-  return buildSiteDataPayload(containerId);
-});
-
-// Three-dot page menu: clear cache or cookies/site data for the current page's
-// site in the tab's own container, without touching other sites.
-ipcMain.handle('page-actions-clear-site-data', async (event, payload = {}) => {
-  const target = getPageActionTarget(event);
-  if (!target) return { ok: false, error: 'Open a website tab first.' };
-  const host = siteData.hostFromUrl(target.url);
-  if (!host) return { ok: false, error: 'This page has no site data.' };
-  const category = payload && payload.category;
-  if (category !== 'cookies' && category !== 'cache') {
-    return { ok: false, error: 'Unknown site data type.' };
-  }
-  const targetSession = target.view.webContents.session;
-  const origins = siteData.originsForHost(host, [target.url]);
-  try {
-    if (category === 'cookies') {
-      await clearSiteStorageData(targetSession, origins, ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems']);
-      await removeCookiesForHost(targetSession, host);
-      try { await targetSession.cookies.flushStore(); } catch (e) {}
-    } else {
-      await clearSiteStorageData(targetSession, origins, ['cache']);
-    }
-    broadcastSiteDataChanged();
-    return { ok: true, host };
-  } catch (e) {
-    return { ok: false, error: (e && e.message) || 'Could not clear site data.' };
-  }
-});
-
-function getDefaultSettings() {
-  return {
-    profileName: 'Default User',
-    theme: 'dark',
-    dynamicBackground: true,
-    customBackgroundRules: '[]',
-    roundedCorners: true,
-    enableAnimations: true,
-    showHomeBtn: true,
-    sidebarWidth: 240,
-    sidebarCollapsed: false,
-    homeUrl: 'napture://welcome',
-    toolbarLayout: JSON.stringify([
-      { id: 'home-btn', type: 'system', name: 'Home Button', enabled: true },
-      { id: 'sep-1', type: 'separator', name: 'Fixed Separator', enabled: true },
-      { id: 'back-btn', type: 'system', name: 'Back Button', enabled: true },
-      { id: 'forward-btn', type: 'system', name: 'Forward Button', enabled: true },
-      { id: 'reload-btn', type: 'system', name: 'Reload Button', enabled: true },
-      { id: 'margin-1', type: 'margin', name: 'Flexible Space', enabled: true },
-      { id: 'address-container', type: 'system', name: 'Address Bar & Search', enabled: true }
-    ]),
-    sidebarBottomLayout: JSON.stringify([
-      { id: 'downloads-btn', type: 'system', name: 'Recent Downloads', enabled: true },
-      { id: 'history-btn', type: 'system', name: 'Browsing History', enabled: true },
-      { id: 'newtab-btn', type: 'system', name: 'New Tab', enabled: true }
-    ]),
-    defaultZoom: '100',
-    folderHoverOpen: false,
-    switchToExistingTab: true,
-    fontFamily: 'Inter, Outfit, sans-serif',
-    fontSize: 'medium',
-    searchEngine: 'duckduckgo',
-    addressSuggestions: true,
-    inlineAutocomplete: true,
-    showFullUrl: false,
-    safeBrowsing: 'standard',
-    blockCookies: 'incognito',
-    doNotTrack: false,
-    httpsOnly: false,
-    adBlock: true,
-    customFilters: '',
-    startupMode: 'restore_all',
-    downloadPath: app.getPath('downloads'),
-    askSaveLocation: false,
-    showDownloadsOverlay: true,
-    language: 'en-US',
-    spellCheck: true,
-    offerTranslate: true,
-    memorySaver: true,
-    memoryTarget: DEFAULT_MEMORY_TARGET_MB,
-    batterySaver: false,
-    performanceMode: 'balanced',
-    hardwareAcceleration: true,
-    liveCaptions: false,
-    caretBrowsing: false,
-    highContrastOutline: false
-  };
-}
-
-ipcMain.handle('reset-all-settings', () => {
-  const defaults = getDefaultSettings();
-  // Containers and their site assignments are browsing data, not display
-  // preferences. Keep them when resetting preference values.
-  const savedContainers = getSetting('containers', null);
-  const savedContainerSites = getSetting('containerSites', null);
-  resetAllSettings(defaults);
-  try {
-    if (savedContainers !== null) setSetting('containers', savedContainers);
-    if (savedContainerSites !== null) setSetting('containerSites', savedContainerSites);
-  } catch (e) {}
-  refreshAllTabBackgrounds();
-  const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (focusedWindow && !focusedWindow.isDestroyed()) {
-    getMainWindow().webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
-  }
-  return defaults;
-});
-
-ipcMain.handle('reset-all-data', async () => {
-  const defaults = getDefaultSettings();
-  const containerIdsBeforeReset = containerStore.getContainers().map((container) => container.id);
-  resetAllData(defaults);
-
-  // Sleep archives can contain page state; reset-all-data must remove them.
-  try {
-    const archiveDir = getArchivePath();
-    for (const name of fs.readdirSync(archiveDir)) {
-      if (!name.endsWith('.json')) continue;
-      try { fs.unlinkSync(path.join(archiveDir, name)); } catch (e) {}
-    }
-  } catch (e) {}
-
-  // Clear download history
-  downloadHistory = [];
-  saveDownloadHistory();
-
-  // Reset cookie sync state
-  if (syncEngine && typeof syncEngine.resetCookiesSyncState === 'function') {
-    syncEngine.resetCookiesSyncState();
-  }
-
-  // Clear session storage data (cookies, storage, cache) in every container.
-  const resetSessions = getAllBrowserSessions();
-  for (const containerId of containerIdsBeforeReset) {
-    try { resetSessions.push(containerStore.getSessionForContainer(containerId)); } catch (e) {}
-  }
-  for (const targetSession of resetSessions) {
-    try {
-      await targetSession.clearStorageData({
-        storages: ['cookies', 'localStorage', 'sessionStorage', 'appcache', 'shadercache', 'cachestorage', 'serviceworkers', 'indexdb', 'websql']
-      });
-      await targetSession.cookies.flushStore();
-      await targetSession.clearCache();
-      await targetSession.clearHostResolverCache();
-    } catch (e) {
-      console.error('Error clearing session storage data:', e);
-    }
-  }
-  tabContainers.clear();
-  destroyViewPool();
-
-  // Reset tab views and state across all open browser windows
-  if (typeof browserWindows !== 'undefined' && browserWindows) {
-    for (const win of browserWindows) {
-      if (!win || win.isDestroyed()) continue;
-      const state = getWindowState(win);
-      if (state) {
-        for (const tabId of Array.from(state.tabs)) {
-          const view = tabViews.get(tabId);
-          if (view) {
-            try {
-              if (state.activeTabId === tabId) {
-                win.contentView.removeChildView(view);
-              }
-              view.webContents.destroy();
-            } catch (err) {}
-            tabViews.delete(tabId);
-          }
-        }
-        state.tabs.clear();
-        state.mruTabs = [];
-        state.pinnedTabs.clear();
-        state.sleptTabs.clear();
-        state.sleepingTabInfo.clear();
-        state.activeTabId = null;
-      }
-      if (!win.isDestroyed()) {
-        win.webContents.send('reset-all-completed');
-        win.webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
-      }
-    }
-  }
-
-  if (settingsWindow && !settingsWindow.isDestroyed()) {
-    settingsWindow.webContents.send('reset-all-completed');
-    settingsWindow.webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
-  }
-
-  return defaults;
-});
-
-ipcMain.handle('optimize-database', () => {
-  return optimizeDatabase();
+// Settings reset and database maintenance IPC.
+require('./main/ipc/settings')({
+  ipcMain,
+  app,
+  BrowserWindow,
+  fs,
+  path,
+  DEFAULT_MEMORY_TARGET_MB,
+  getSetting,
+  setSetting,
+  resetAllSettings,
+  resetAllData,
+  optimizeDatabase,
+  refreshAllTabBackgrounds,
+  getMainWindow,
+  containerStore,
+  getArchivePath,
+  saveDownloadHistory,
+  setDownloadHistory: (history) => { downloadHistory = history; },
+  syncEngine,
+  getAllBrowserSessions,
+  tabContainers,
+  destroyViewPool,
+  browserWindows,
+  getWindowState,
+  tabViews,
+  getSettingsWindow: () => settingsWindow
 });
 
 function calculateRemainingTimeStr(receivedBytes, totalBytes, startTime) {
@@ -10957,114 +6611,21 @@ function broadcastDownloadUpdated() {
   }
 }
 
-ipcMain.handle('get-file-icon', async (event, filePath) => {
-  if (!filePath || typeof filePath !== 'string') return null;
-  try {
-    if (app && typeof app.getFileIcon === 'function') {
-      const nativeImg = await app.getFileIcon(filePath, { size: 'normal' });
-      if (nativeImg && !nativeImg.isEmpty()) {
-        return nativeImg.toDataURL();
-      }
-    }
-  } catch (e) {}
-  return null;
-});
-
-ipcMain.handle('get-recent-downloads', () => {
-  return downloadHistory;
-});
-
-ipcMain.handle('pause-download', (event, id) => {
-  const item = activeDownloadItems.get(id);
-  if (item && !item.isPaused()) {
-    try { item.pause(); } catch (e) {}
-    const record = downloadHistory.find(i => i.id === id);
-    if (record) {
-      record.paused = true;
-      record.timeStr = t('status_paused');
-    }
-    broadcastDownloadUpdated();
-    return true;
-  }
-  return false;
-});
-
-ipcMain.handle('resume-download', (event, id) => {
-  const item = activeDownloadItems.get(id);
-  if (item && item.isPaused()) {
-    try { item.resume(); } catch (e) {}
-    const record = downloadHistory.find(i => i.id === id);
-    if (record) {
-      record.paused = false;
-      record.timeStr = t('status_resuming');
-    }
-    broadcastDownloadUpdated();
-    return true;
-  }
-  return false;
-});
-
-ipcMain.handle('cancel-download', (event, id) => {
-  // yt-dlp media downloads are processes, not DownloadItems.
-  const mediaTask = activeMediaDownloads.get(id);
-  if (mediaTask) {
-    mediaTask.cancelled = true;
-    try { mediaTask.child.kill(); } catch (e) {}
-    const mediaRecord = mediaTask.record;
-    if (mediaRecord) {
-      mediaRecord.cancelled = true;
-      mediaRecord.failed = false;
-      mediaRecord.completed = false;
-      mediaRecord.paused = false;
-      mediaRecord.timeStr = t('status_cancelled');
-    }
-    saveDownloadHistory();
-    broadcastDownloadUpdated();
-    return true;
-  }
-
-  const item = activeDownloadItems.get(id);
-  if (item) {
-    try { item.cancel(); } catch (e) {}
-    activeDownloadItems.delete(id);
-  }
-  const record = downloadHistory.find(i => i.id === id);
-  if (record) {
-    record.cancelled = true;
-    record.completed = false;
-    record.paused = false;
-    record.timeStr = t('status_cancelled');
-  }
-  saveDownloadHistory();
-  broadcastDownloadUpdated();
-  return true;
-});
-
-ipcMain.handle('clear-downloads-history', () => {
-  downloadHistory = downloadHistory.filter(item => !item.completed && !item.cancelled);
-  saveDownloadHistory();
-  broadcastDownloadUpdated();
-  return true;
-});
-
-ipcMain.handle('delete-download-item', (event, id) => {
-  const mediaTask = activeMediaDownloads.get(id);
-  if (mediaTask) {
-    mediaTask.cancelled = true;
-    try { mediaTask.child.kill(); } catch (e) {}
-    activeMediaDownloads.delete(id);
-  }
-  downloadHistory = downloadHistory.filter(i => i.id !== id);
-  saveDownloadHistory();
-  broadcastDownloadUpdated();
-  return true;
-});
-
-ipcMain.handle('open-downloads-folder', () => {
-  const configuredDir = getSetting('downloadPath', app.getPath('downloads'));
-  const targetDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
-  shell.openPath(targetDir);
-  return true;
+// Download IPC (history, pause/resume/cancel, file reveal).
+require('./main/ipc/downloads')({
+  ipcMain,
+  app,
+  fs,
+  path,
+  shell,
+  t,
+  getSetting,
+  saveDownloadHistory,
+  broadcastDownloadUpdated,
+  activeDownloadItems,
+  activeMediaDownloads,
+  getDownloadHistory: () => downloadHistory,
+  setDownloadHistory: (next) => { downloadHistory = next; }
 });
 
 // --- Built-in media downloader (yt-dlp backend, issue #36) ---
@@ -11149,209 +6710,14 @@ function cleanDownloaderError(text) {
   return last.replace(/^ERROR:\s*/i, '').slice(0, 240);
 }
 
-ipcMain.handle('start-media-download', (event, payload) => {
-  const requested = payload && typeof payload === 'object' ? payload : {};
-  const url = typeof requested.url === 'string' ? requested.url.trim() : '';
-  if (!mediaDownloader.isYouTubeVideoUrl(url)) {
-    return { ok: false, error: 'Download Media is only available on YouTube video pages.' };
-  }
 
-  // Check the tools up front: failing here shows a single toast instead of
-  // leaving a cancelled-looking entry in the downloads list.
-  const ytdlp = ytDlpBinary();
-  if (!ytdlp.found) {
-    return { ok: false, error: 'YouTube downloads need yt-dlp, which Napture could not find. Reinstall Napture or set the NAPURE_YTDLP path.' };
-  }
-  const ffmpeg = ffmpegBinary();
-  if (requested.kind === 'audio' && !ffmpeg.found) {
-    return { ok: false, error: 'Saving MP3 needs FFmpeg. Install FFmpeg or drop an ffmpeg binary into Napture\'s bin folder.' };
-  }
-
-  const configuredDir = getSetting('downloadPath', app.getPath('downloads'));
-  const downloadsDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
-  const outputTemplate = path.join(downloadsDir, '%(title).120B [%(id)s].%(ext)s');
-  const args = mediaDownloader.buildYtDlpArgs({
-    url,
-    kind: requested.kind,
-    quality: requested.quality,
-    outputTemplate,
-    // yt-dlp accepts a directory and looks for ffmpeg/ffprobe inside it.
-    ffmpegPath: ffmpeg.found ? path.dirname(ffmpeg.path) : ''
-  });
-  if (!args) return { ok: false, error: t('media_format_unavailable') };
-
-  const id = Date.now().toString() + '_' + Math.random().toString(36).substring(2, 7);
-  const record = {
-    id,
-    name: mediaDownloader.describeDownload(requested.kind, requested.quality),
-    path: '',
-    sizeStr: t('unknown_size'),
-    timeStr: t('status_starting'),
-    type: 'media',
-    completed: false,
-    paused: false,
-    // yt-dlp cannot pause mid-transfer, so the UI offers cancel only.
-    pausable: false,
-    cancelled: false,
-    failed: false,
-    progress: 0,
-    startX: null,
-    startY: null,
-    url,
-    media: { kind: requested.kind, quality: String(requested.quality), url }
-  };
-  downloadHistory.unshift(record);
-  broadcastDownloadUpdated();
-  broadcastToOpenWindows('download-started', record);
-
-  let child;
-  try {
-    child = spawn(ytdlp.path, args, { windowsHide: true });
-  } catch (e) {
-    record.cancelled = true;
-    record.failed = true;
-    record.timeStr = t('status_failed');
-    record.error = t('ytdlp_start_failed');
-    saveDownloadHistory();
-    broadcastDownloadUpdated();
-    broadcastToOpenWindows('media-download-error', { id, message: t('ytdlp_start_failed') });
-    return { ok: false, error: t('ytdlp_missing') };
-  }
-
-  const task = { child, record, cancelled: false, finished: false, stderr: '', lastBroadcastAt: 0, outputPath: '' };
-  activeMediaDownloads.set(id, task);
-
-  const finalize = (outcome, detail) => {
-    if (task.finished) return;
-    task.finished = true;
-    activeMediaDownloads.delete(id);
-    record.paused = false;
-
-    if (outcome === 'completed') {
-      record.completed = true;
-      record.cancelled = false;
-      record.progress = 100;
-      record.timeStr = t('status_just_now');
-      const filePath = task.outputPath || record.path;
-      if (filePath) {
-        record.path = filePath;
-        try { record.name = path.basename(filePath); } catch (e) {}
-        try { record.sizeStr = (fs.statSync(filePath).size / (1024 * 1024)).toFixed(1) + ' MB'; } catch (e) {}
-        try {
-          if (app && typeof app.getFileIcon === 'function') {
-            app.getFileIcon(filePath, { size: 'normal' }).then((icon) => {
-              if (icon && !icon.isEmpty()) {
-                record.iconUrl = icon.toDataURL();
-                broadcastDownloadUpdated();
-              }
-            }).catch(() => {});
-          }
-        } catch (e) {}
-      }
-      broadcastToOpenWindows('media-download-finished', { id, name: record.name, path: record.path });
-    } else if (outcome === 'cancelled' || task.cancelled) {
-      record.cancelled = true;
-      record.completed = false;
-      record.timeStr = t('status_cancelled');
-    } else {
-      // Failures still sit in the cancelled bucket, but the UI labels them
-      // "Failed" so a broken tool is never reported as a user cancel.
-      record.cancelled = true;
-      record.failed = true;
-      record.completed = false;
-      record.timeStr = t('status_failed');
-      const message = detail || t('download_failed');
-      record.error = message;
-      broadcastToOpenWindows('media-download-error', { id, name: record.name, message });
-    }
-
-    saveDownloadHistory();
-    broadcastDownloadUpdated();
-  };
-
-  const handleLine = (line) => {
-    const progress = mediaDownloader.parseProgressLine(line);
-    if (progress) {
-      record.progress = Math.round(progress.percent);
-      if (progress.totalSize) record.sizeStr = progress.totalSize;
-      record.timeStr = progress.eta
-        ? t('download_progress_eta', { progress: record.progress, eta: progress.eta })
-        : `${record.progress}%`;
-      const now = Date.now();
-      if (now - task.lastBroadcastAt >= 300) {
-        task.lastBroadcastAt = now;
-        broadcastDownloadUpdated();
-      }
-      return;
-    }
-    const outputPath = mediaDownloader.extractOutputPath(line);
-    if (outputPath) {
-      task.outputPath = outputPath;
-      record.path = outputPath;
-      try { record.name = path.basename(outputPath); } catch (e) {}
-    }
-  };
-
-  const consume = (stream, isError) => {
-    if (!stream) return;
-    stream.setEncoding('utf8');
-    let buffer = '';
-    stream.on('data', (chunk) => {
-      buffer += chunk;
-      let index = buffer.indexOf('\n');
-      while (index !== -1) {
-        const line = buffer.slice(0, index);
-        buffer = buffer.slice(index + 1);
-        if (isError) task.stderr = task.stderr + '\n' + line;
-        handleLine(line);
-        index = buffer.indexOf('\n');
-      }
-    });
-    stream.on('end', () => {
-      if (!buffer.trim()) return;
-      if (isError) task.stderr = task.stderr + '\n' + buffer;
-      handleLine(buffer);
-    });
-  };
-  consume(child.stdout, false);
-  consume(child.stderr, true);
-
-  child.on('error', (err) => {
-    const missing = err && err.code === 'ENOENT';
-    finalize('failed', missing
-      ? 'yt-dlp was not found. Install yt-dlp and make sure it is on your PATH.'
-      : cleanDownloaderError(err && err.message) || 'Could not start yt-dlp.');
-  });
-
-  child.on('close', (code) => {
-    if (task.cancelled) {
-      finalize('cancelled');
-      return;
-    }
-    if (code === 0) {
-      finalize('completed');
-      return;
-    }
-    finalize('failed', cleanDownloaderError(task.stderr) || `yt-dlp stopped with exit code ${code}.`);
-  });
-
-  return { ok: true, id, name: record.name };
-});
-
-ipcMain.handle('get-history', (event, query) => {
-  return searchHistory(query);
-});
-
-ipcMain.handle('delete-history-item', (event, id) => {
-  return deleteHistoryItem(id);
-});
-
-ipcMain.handle('delete-history-items', (event, ids) => {
-  return deleteHistoryItems(ids);
-});
-
-ipcMain.handle('clear-all-history', () => {
-  return clearAllHistory();
+// History IPC.
+require('./main/ipc/history')({
+  ipcMain,
+  searchHistory,
+  deleteHistoryItem,
+  deleteHistoryItems,
+  clearAllHistory
 });
 
 // --- Napture Zero-Knowledge Sync IPC Handlers ---
@@ -11450,32 +6816,6 @@ function scheduleDebouncedSyncPush() {
 }
 setHistoryChangeListener(scheduleDebouncedSyncPush);
 
-ipcMain.handle('save-bookmarks-tree', (event, tree) => {
-  if (Array.isArray(tree)) {
-    const historyDb = require('./db/history');
-    const now = Date.now();
-    historyDb.setSetting('bookmarks_tree', tree);
-    historyDb.setSetting('bookmarks_last_modified', now);
-    try {
-      historyDb.clearAllBookmarks();
-      historyDb.addBookmarksBatch(tree, 0);
-    } catch (e) {}
-    scheduleDebouncedSyncPush();
-  }
-  return true;
-});
-
-ipcMain.handle('save-pinned-sites', (event, sites) => {
-  if (Array.isArray(sites)) {
-    const historyDb = require('./db/history');
-    const now = Date.now();
-    historyDb.setSetting('pinned_sites_sync', sites);
-    historyDb.setSetting('pinned_sites_last_modified', now);
-    scheduleDebouncedSyncPush();
-  }
-  return true;
-});
-
 // Configure real-time sync broadcast to all active windows
 syncEngine.setSyncUpdateNotifier((data) => {
   const { BrowserWindow, session } = require('electron');
@@ -11516,164 +6856,33 @@ syncEngine.setSyncUpdateNotifier((data) => {
   });
 });
 
-ipcMain.handle('sync:get-status', async () => {
-  return await syncEngine.getSyncStatus();
+// Zero-knowledge sync IPC.
+require('./main/ipc/sync')({
+  ipcMain,
+  syncEngine,
+  getCookiesForSync
 });
 
-ipcMain.handle('sync:init-group', async (event, name) => {
-  return await syncEngine.initSyncGroup(name);
-});
-
-ipcMain.handle('sync:generate-code', async () => {
-  return await syncEngine.generatePairingCode();
-});
-
-ipcMain.handle('sync:join-group', async (event, { code, name }) => {
-  return await syncEngine.joinWithPairingCode(code, name);
-});
-
-ipcMain.handle('sync:unlink-device', async (event, deviceId) => {
-  return await syncEngine.unlinkDevice(deviceId);
-});
-
-ipcMain.handle('sync:rename-device', async (event, { deviceId, name }) => {
-  return await syncEngine.renameDevice(deviceId, name);
-});
-
-ipcMain.handle('sync:leave-group', () => {
-  return syncEngine.leaveSyncGroup();
-});
-
-ipcMain.handle('sync:sync-now', async () => {
-  return await syncEngine.syncData(getCookiesForSync);
-});
-
-ipcMain.handle('sync:set-option', (event, options) => {
-  return syncEngine.setSyncOptions(options);
-});
-
-function resolveDownloadItemPath(itemData) {
-  const configuredDir = getSetting('downloadPath', app.getPath('downloads'));
-  const fallbackDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
-  if (!itemData) return { targetPath: null, fallbackDir };
-  let targetPath = typeof itemData === 'string' ? itemData : itemData.path;
-  if (!targetPath && itemData && itemData.name) {
-    targetPath = path.join(fallbackDir, itemData.name);
-  }
-  return { targetPath, fallbackDir };
-}
-
-function handleOpenFile(itemData) {
-  const { targetPath, fallbackDir } = resolveDownloadItemPath(itemData);
-  if (targetPath && fs.existsSync(targetPath)) {
-    shell.openPath(targetPath);
-  } else {
-    shell.openPath(fallbackDir);
-  }
-}
-
-function handleShowInFolder(itemData) {
-  const { targetPath, fallbackDir } = resolveDownloadItemPath(itemData);
-  if (targetPath && fs.existsSync(targetPath)) {
-    shell.showItemInFolder(targetPath);
-  } else {
-    shell.openPath(fallbackDir);
-  }
-}
-
-ipcMain.on('open-downloaded-file', (event, itemData) => {
-  handleOpenFile(itemData);
-});
-
-ipcMain.handle('open-downloaded-file', (event, itemData) => {
-  handleOpenFile(itemData);
-  return true;
-});
-
-ipcMain.on('show-downloaded-file-in-folder', (event, itemData) => {
-  handleShowInFolder(itemData);
-});
-
-ipcMain.handle('show-downloaded-file-in-folder', (event, itemData) => {
-  handleShowInFolder(itemData);
-  return true;
-});
-
-ipcMain.on('toggle-omnibar-popup', (event, { type, rect, data } = {}) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (!win || win.isDestroyed()) return;
-  const state = getWindowState(win);
-  if (!state) return;
-
-  if (state.isOmnibarPopupVisible && state.activeOmnibarPopupType === type) {
-    hideOmnibarPopup(win);
-    return;
-  }
-
-  const themeColor = resolveStoredThemeColor(state.activeTabId);
-  const pagePalette = sitePalette.buildSitePalette(themeColor);
-  const isLight = pagePalette ? pagePalette.isLight : !nativeTheme.shouldUseDarkColors;
-  showOmnibarPopup(win, type, rect, isLight, pagePalette ? pagePalette.tokens : null, data || null);
-});
-
-ipcMain.on('hide-omnibar-popup', (event) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (win && !win.isDestroyed()) {
-    hideOmnibarPopup(win);
-  }
-});
-
-ipcMain.on('set-omnibar-popup-height', (event, height) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (!win || win.isDestroyed()) return;
-  const state = getWindowState(win);
-  if (!state || !state.omnibarPopupView || !state.isOmnibarPopupVisible) return;
-
-  const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
-  const currentBounds = state.omnibarPopupView.getBounds();
-  const maxHeight = Math.max(100, winContentBounds.height - currentBounds.y - 12);
-  const clampedHeight = Math.min(Math.max(Math.round(height), 80), maxHeight);
-
-  state.omnibarPopupView.setBounds({
-    x: currentBounds.x,
-    y: currentBounds.y,
-    width: currentBounds.width,
-    height: clampedHeight
-  });
-});
-
-ipcMain.on('omnibar-popup-action', (event, { action, data }) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  if (win && !win.isDestroyed()) {
-    hideOmnibarPopup(win);
-    if (action === 'open-download') {
-      let targetPath = data && data.path;
-      if (!targetPath && data && data.name) {
-        targetPath = path.join(app.getPath('downloads'), data.name);
-      }
-      if (targetPath && fs.existsSync(targetPath)) {
-        shell.openPath(targetPath);
-      } else {
-        shell.openPath(app.getPath('downloads'));
-      }
-    } else if (action === 'open-downloads-folder') {
-      shell.openPath(app.getPath('downloads'));
-    } else if (action === 'clear-downloads') {
-      downloadHistory = [];
-      saveDownloadHistory();
-      win.webContents.send('download-updated', []);
-    } else if (action === 'clear-history') {
-      clearAllHistory();
-      win.webContents.send('omnibar-popup-action', { action, data });
-    } else {
-      win.webContents.send('omnibar-popup-action', { action, data });
-    }
-  }
-});
-
-ipcMain.on('page-clicked', (event) => {
-  const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
-  dismissPagePopups(win);
+// Omnibar popup and page-click IPC.
+require('./main/ipc/omnibar-popup')({
+  ipcMain,
+  app,
+  fs,
+  path,
+  shell,
+  nativeTheme,
+  BrowserWindow,
+  browserWindows,
+  getWindowFromWebContents,
+  getWindowState,
+  showOmnibarPopup,
+  hideOmnibarPopup,
+  dismissPagePopups,
+  resolveStoredThemeColor,
+  sitePalette,
+  setDownloadHistory: (history) => { downloadHistory = history; },
+  saveDownloadHistory,
+  clearAllHistory
 });
 
 // Broadcast close-all-popups when user clicks inside any WebContentsView page
@@ -12149,12 +7358,12 @@ app.whenReady().then(async () => {
         for (const container of containerStore.getContainers()) {
           try { registerAdblockPreload(containerStore.getSessionForContainer(container.id)); } catch (e) {}
         }
-        ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (event, url, msg) => {
-          if (!getSetting('adBlock', true)) return { active: false };
-          injectCustomCosmeticFilters(event, url, msg);
-          return adBlocker.onInjectCosmeticFilters(event, url, msg);
+        require('./main/ipc/adblocker')({
+          ipcMain,
+          getSetting,
+          injectCustomCosmeticFilters,
+          getAdBlocker: () => adBlocker
         });
-        ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', () => getSetting('adBlock', true));
       } catch (err) {
         console.error('Cosmetic filtering unavailable:', err && err.message);
       }
@@ -12484,973 +7693,26 @@ app.whenReady().then(async () => {
   });
 });
 
-// --- Auto Updater Logic ---
-const http = require('http');
-const https = require('https');
-const AdmZip = require('adm-zip');
-const { spawn } = require('child_process');
-
-let latestUpdateInfo = null;
-let updaterWindow = null;
-let isUpdating = false;
-let updateCancelRequested = false;
-let updateApplyStarted = false;
-let cancelActiveUpdateDownload = null;
-let lastMeasuredDownloadSpeedBps = 0;
-let lastDownloadSpeedSavedAt = 0;
-const {
-  GITHUB_RELEASES_URL,
-  normalizeChannel,
-  buildUpdateCheckResult,
-  sanitizeInstallerName
-} = require('./updater-core');
-const { downloadUpdateToFile: downloadFile } = require('./update-download');
-const {
-  buildLinuxPackagePlan,
-  buildLinuxFallbackPlan,
-  formatLinuxInstallFailure,
-  pkexecFailedBecauseBlocked,
-  getMacBundlePath,
-  buildMacInstallScript,
-  buildWindowsInstallerScript
-} = require('./update-install');
-const {
-  markUpdateRestart,
-  readUpdateRestart,
-  consumeUpdateRestart,
-  cleanupStaleUpdatePartials
-} = require('./update-session');
-const { flushBrowserData } = require('./update-flush');
-
-let getUpdaterHtml;
-try {
-  ({ getUpdaterHtml } = require('./updater-ui'));
-} catch (e) {
-  console.warn('Failed to load updater-ui module, using built-in fallback:', e);
-  getUpdaterHtml = (logoBase64) => `<!DOCTYPE html><html><body style="background:#0F0F14;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;font-family:sans-serif;"><h3>Updating Napture...</h3></body></html>`;
-}
-
-
-function fetchGitHubReleases() {
-  return new Promise((resolve, reject) => {
-    const req = https.get(GITHUB_RELEASES_URL, {
-      headers: {
-        'User-Agent': `Napture/${app.getVersion()} (+https://github.com/nebuff/Napture)`,
-        'Accept': 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28'
-      }
-    }, (res) => {
-      let data = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk) => { data += chunk; });
-      res.on('end', () => {
-        if (res.statusCode === 403 || res.statusCode === 429) {
-          return reject(new Error('GitHub API rate limit reached. Try again later.'));
-        }
-        if (res.statusCode !== 200) {
-          return reject(new Error(`GitHub release API returned HTTP ${res.statusCode}`));
-        }
-        try {
-          const parsed = JSON.parse(data);
-          if (!Array.isArray(parsed)) {
-            return reject(new Error(parsed && parsed.message ? `GitHub: ${parsed.message}` : 'Unexpected response from GitHub'));
-          }
-          resolve(parsed);
-        } catch (e) {
-          reject(new Error('Invalid response from GitHub release API'));
-        }
-      });
-    });
-
-    req.on('error', (err) => reject(err));
-    req.setTimeout(15000, () => {
-      req.destroy(new Error('Timed out contacting GitHub'));
-    });
-  });
-}
-
-// How this copy was installed decides which artifact can actually replace it:
-// an AppImage dropped next to an rpm/deb install updates nothing. Cached once
-// per run; null means "not packaged / unknown", which keeps the old ordering.
-let cachedInstallKind;
-function detectInstallKind() {
-  if (cachedInstallKind !== undefined) return cachedInstallKind;
-  cachedInstallKind = computeInstallKind();
-  return cachedInstallKind;
-}
-
-function computeInstallKind() {
-  if (!app.isPackaged) return null;
-
-  if (process.platform === 'win32') {
-    // electron-builder's portable target runs from a temp copy and exposes the
-    // real .exe in these vars, so the portable build can be replaced in place.
-    return (process.env.PORTABLE_EXECUTABLE_FILE || process.env.PORTABLE_EXECUTABLE_DIR)
-      ? 'portable'
-      : 'nsis';
-  }
-  if (process.platform === 'darwin') return 'mac';
-  if (process.platform !== 'linux') return null;
-
-  if (process.env.APPIMAGE) return 'appimage';
-  // Sandboxed builds are updated by their store; never hand them a package.
-  if (process.env.SNAP || process.env.FLATPAK_ID || fs.existsSync('/.flatpak-info')) return 'sandbox';
-
-  // rpm and deb packages are owned by the system package manager.
-  const execPath = process.execPath;
-  const owners = [
-    { kind: 'rpm', cmd: 'rpm', args: ['-qf', execPath] },
-    { kind: 'deb', cmd: 'dpkg-query', args: ['-S', execPath] }
-  ];
-  const { execFileSync } = require('child_process');
-  for (const owner of owners) {
-    try {
-      execFileSync(owner.cmd, owner.args, { stdio: 'ignore', timeout: 3000 });
-      return owner.kind;
-    } catch (e) {
-      // ENOENT (manager not installed) or non-zero (file not owned by it).
-    }
-  }
-  // A plain extracted tarball is what is left (Arch and manual installs).
-  return 'tar';
-}
-
-ipcMain.handle('check-for-updates', async () => {
-  const channel = normalizeChannel(getSetting('updateChannel', 'stable'));
-  const currentVersion = app.getVersion();
-
-  try {
-    const releases = await fetchGitHubReleases();
-    const result = buildUpdateCheckResult({
-      releases,
-      channel,
-      currentVersion,
-      platform: process.platform,
-      arch: process.arch,
-      installKind: detectInstallKind(),
-      lastDownloadSpeedBps: getLastDownloadSpeedBps()
-    });
-
-    latestUpdateInfo = result.updateAvailable ? { ...result, currentVersion } : null;
-    return { ...result, currentVersion };
-  } catch (err) {
-    return { error: err.message, channel, currentVersion };
-  }
+// Auto updater: update check, download, install and restart bookkeeping.
+const updater = require('./main/updater')({
+  app,
+  BrowserWindow,
+  ipcMain,
+  shell,
+  dialog,
+  fs,
+  path,
+  clipboard,
+  t,
+  getSetting,
+  setSetting,
+  browserWindows,
+  getAllBrowserSessions,
+  saveCurrentSessionFromMain,
+  getSettingsWindow: () => settingsWindow,
+  getIsImporting: () => isImporting,
+  getAppLang: () => appLang
 });
-
-function openUpdaterWindow() {
-  let logoBase64 = '';
-  try {
-    const logoPath = path.join(__dirname, 'logo.png');
-    if (fs.existsSync(logoPath)) {
-      logoBase64 = fs.readFileSync(logoPath).toString('base64');
-    }
-  } catch (e) {
-    console.error('Failed to read logo.png for updater:', e);
-  }
-
-  const win = new BrowserWindow({
-    width: 460,
-    height: 296,
-    frame: false,
-    // The card paints its own rounded surface; an opaque window would show a
-    // square slab around it on Linux and Windows.
-    transparent: true,
-    resizable: false,
-    center: true,
-    alwaysOnTop: true,
-    backgroundColor: '#00000000',
-    icon: path.join(__dirname, 'logo.png'),
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      sandbox: true,
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  });
-
-  const updaterHtmlPath = path.join(app.getPath('userData'), 'updater.html');
-  try {
-    const version = latestUpdateInfo && latestUpdateInfo.version;
-    fs.writeFileSync(updaterHtmlPath, getUpdaterHtml(logoBase64, version, appLang), 'utf8');
-    win.loadFile(updaterHtmlPath);
-  } catch (e) {
-    console.error('Failed to write/load updater HTML:', e);
-  }
-  return win;
-}
-
-// Remembers the average speed the downloader reports so the next update check
-// can estimate its download time from a real transfer instead of a guess.
-function rememberDownloadSpeed(speedBps) {
-  const value = Number(speedBps);
-  if (!Number.isFinite(value) || value <= 0) return;
-  lastMeasuredDownloadSpeedBps = value;
-  const now = Date.now();
-  if (now - lastDownloadSpeedSavedAt < 1500) return;
-  lastDownloadSpeedSavedAt = now;
-  try {
-    setSetting('lastDownloadSpeedBps', Math.round(value));
-  } catch (e) {
-    // A failed speed preference must never affect the update itself.
-  }
-}
-
-function flushDownloadSpeed() {
-  if (!(lastMeasuredDownloadSpeedBps > 0)) return;
-  try {
-    setSetting('lastDownloadSpeedBps', Math.round(lastMeasuredDownloadSpeedBps));
-  } catch (e) {}
-}
-
-function getLastDownloadSpeedBps() {
-  if (lastMeasuredDownloadSpeedBps > 0) return lastMeasuredDownloadSpeedBps;
-  try {
-    const stored = Number(getSetting('lastDownloadSpeedBps', 0));
-    if (Number.isFinite(stored) && stored > 0) {
-      lastMeasuredDownloadSpeedBps = stored;
-      return stored;
-    }
-  } catch (e) {}
-  return 0;
-}
-
-function sendUpdaterProgress(payload) {
-  if (payload) rememberDownloadSpeed(payload.speedBps);
-  if (updaterWindow && !updaterWindow.isDestroyed()) {
-    updaterWindow.webContents.send('update-download-progress', payload);
-  }
-  // The settings About card downloads manual installers in place, so it needs
-  // the same progress events as the updater window.
-  if (settingsWindow && !settingsWindow.isDestroyed()) {
-    settingsWindow.webContents.send('update-download-progress', payload);
-  }
-}
-
-// The installer helpers need Napture to exit, so the updater card is left as the
-// only visible window with a clear "reopening" message instead of the whole app
-// appearing to vanish at once.
-function hideWindowsForUpdate() {
-  if (!updaterWindow || updaterWindow.isDestroyed()) return;
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win || win === updaterWindow || win.isDestroyed()) continue;
-    try { win.hide(); } catch (e) {}
-  }
-}
-
-function prepareUpdaterInstallScreen(status) {
-  hideWindowsForUpdate();
-  sendUpdaterProgress({
-    percent: 100,
-    receivedBytes: 0,
-    totalBytes: 0,
-    speedBps: 0,
-    remainingSeconds: 0,
-    isExtracting: true,
-    status
-  });
-}
-
-function installingUpdateStatus() {
-  const version = latestUpdateInfo && latestUpdateInfo.version ? ` ${latestUpdateInfo.version}` : '';
-  return `Installing Napture${version}. It will reopen with your tabs.`;
-}
-
-function shellQuote(value) {
-  return `'${String(value).replace(/'/g, "'\\''")}'`;
-}
-
-// Streams an update package into destPath, emitting the same progress events the
-// updater window renders for the zip flow. The retry/resume logic lives in
-// update-download.js so it can be tested without Electron.
-function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
-  downloadFile(url, destPath, done, fail, {
-    ...options,
-    userAgent: `Napture/${app.getVersion()}`,
-    onProgress: sendUpdaterProgress
-  });
-}
-
-// Chromium writes cookies and DOM storage out lazily. Every automatic install
-// path below restarts Napture with app.exit() (or a detached helper that kills
-// the process), which skips the graceful shutdown that normally flushes them,
-// so the profile the new build opened was missing everything written since the
-// last periodic write. Flush every session first: containers included.
-async function flushBrowserDataForUpdate() {
-  try {
-    const result = await flushBrowserData(getAllBrowserSessions());
-    if (result.failed > 0) {
-      console.warn(`[Update] ${result.failed} of ${result.sessions} browser sessions did not flush before the restart${result.timedOut ? ' (timed out)' : ''}.`);
-    }
-    return result;
-  } catch (e) {
-    // A failed flush must never block the update from restarting.
-    console.error('[Update] Failed to flush browser data before the restart:', e);
-    return null;
-  }
-}
-
-// Saves the open tabs and leaves a one-shot marker so the relaunched app
-// restores them even when the startup preference is "new tab page".
-function prepareUpdateRestart() {
-  saveCurrentSessionFromMain();
-  try {
-    markUpdateRestart(
-      app.getPath('userData'),
-      Date.now(),
-      latestUpdateInfo && latestUpdateInfo.version
-    );
-  } catch (e) {
-    console.error('Failed to mark the update restart:', e);
-  }
-}
-
-// AppImages are plain single files the user owns, so the swap needs no root:
-// wait for this process to exit, overwrite the file, relaunch it.
-function replaceAppImage(newFilePath) {
-  const target = process.env.APPIMAGE;
-  if (!target || !fs.existsSync(target)) {
-    throw new Error('This copy is not running from an AppImage, so it cannot be replaced automatically.');
-  }
-  try {
-    fs.accessSync(target, fs.constants.W_OK);
-  } catch (e) {
-    throw new Error(`No permission to replace ${target}. The new AppImage was downloaded to ${newFilePath}.`);
-  }
-
-  // app.exit() below skips before-quit, so snapshot the tabs here; the profile
-  // is flushed in the exit timer, right before the process is replaced.
-  prepareUpdateRestart();
-  const scriptPath = path.join(app.getPath('temp'), 'napture-appimage-update.sh');
-  const script = `#!/bin/bash
-TARGET=${shellQuote(target)}
-NEW=${shellQuote(newFilePath)}
-PID=${process.pid}
-while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
-cp -f "$NEW" "$TARGET" && chmod +x "$TARGET"
-rm -f "$NEW"
-nohup "$TARGET" >/dev/null 2>&1 &
-rm -f "$0"
-`;
-  fs.writeFileSync(scriptPath, script, { mode: 0o755 });
-  const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
-  child.unref();
-  prepareUpdaterInstallScreen(installingUpdateStatus());
-  setTimeout(async () => {
-    // app.exit() skips the graceful shutdown that writes Chromium's cookies
-    // and DOM storage out, so flush the profile right before it goes away.
-    await flushBrowserDataForUpdate();
-    app.exit(0);
-  }, 1800);
-}
-
-// The portable build runs from a temp copy; the file the user launches lives in
-// PORTABLE_EXECUTABLE_FILE, so it can be swapped for the new one and relaunched.
-function replacePortableExecutable(newFilePath) {
-  const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
-  prepareUpdateRestart();
-  const scriptPath = path.join(app.getPath('temp'), 'napture-portable-update.cmd');
-  const script = `@echo off
-setlocal
-set "NEW=${newFilePath}"
-set "TARGET=${target}"
-powershell -NoProfile -WindowStyle Hidden -Command "Wait-Process -Id ${process.pid} -ErrorAction SilentlyContinue"
-move /y "%NEW%" "%TARGET%" >nul 2>&1
-start "" "%TARGET%"
-del /f /q "%~f0"
-`;
-  fs.writeFileSync(scriptPath, script, 'utf8');
-  const child = spawn('cmd.exe', ['/c', scriptPath], { detached: true, stdio: 'ignore', windowsHide: true });
-  child.unref();
-  prepareUpdaterInstallScreen(installingUpdateStatus());
-  setTimeout(async () => {
-    // app.exit() skips the graceful shutdown that writes Chromium's cookies
-    // and DOM storage out, so flush the profile right before it goes away.
-    await flushBrowserDataForUpdate();
-    app.exit(0);
-  }, 1800);
-}
-
-function runCommand(command, args) {
-  return new Promise((resolve) => {
-    let output = '';
-    let child;
-    try {
-      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (e) {
-      resolve({ code: -1, output: e.message });
-      return;
-    }
-    child.stdout.on('data', (chunk) => { output += chunk.toString(); });
-    child.stderr.on('data', (chunk) => { output += chunk.toString(); });
-    child.on('error', (err) => resolve({ code: -1, output: `${output}${err.message}` }));
-    child.on('close', (code) => resolve({ code, output }));
-  });
-}
-
-// When automatic installation still fails (elevation refused, a dependency
-// error, ...), the updater popup closes within seconds: far too short to copy a
-// long command. Keep the exact sudo command in a modal that can copy it.
-async function showManualInstallDialog(err) {
-  const manualCommand = err && err.manualCommand;
-  if (!manualCommand) return false;
-
-  const options = {
-    type: 'error',
-    title: t('update_dialog_title'),
-    message: t('update_manual_message'),
-    detail: t('update_manual_detail', { command: manualCommand }),
-    buttons: [t('copy_command'), t('close')],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true
-  };
-  const parent = updaterWindow && !updaterWindow.isDestroyed() ? updaterWindow : null;
-  const result = parent
-    ? await dialog.showMessageBox(parent, options)
-    : await dialog.showMessageBox(options);
-
-  if (result.response === 0) {
-    clipboard.writeText(manualCommand);
-    return true;
-  }
-  return false;
-}
-
-// deb/rpm upgrades replace files in place; only the relaunch has to wait. The
-// desktop's polkit dialog asks for permission once, then Napture restarts on the
-// installed version with the session saved just before quitting.
-async function installLinuxPackage(installKind, filePath) {
-  const planOptions = {
-    // Running as root (a container, or Napture started with sudo) needs no
-    // elevation and must not open a password dialog.
-    isRoot: typeof process.geteuid === 'function' && process.geteuid() === 0,
-    pid: process.pid
-  };
-  let plan = buildLinuxPackagePlan(installKind, filePath, planOptions);
-  if (plan.error) {
-    const error = new Error(plan.error);
-    if (plan.manualCommand) error.manualCommand = plan.manualCommand;
-    throw error;
-  }
-
-  sendUpdaterProgress({
-    percent: 100, receivedBytes: 0, totalBytes: 0, speedBps: 0, remainingSeconds: 0,
-    isExtracting: true,
-    status: plan.elevation === 'none'
-      ? 'Installing update...'
-      : 'Approve the system prompt to install Napture.'
-  });
-
-  let result = await runCommand(plan.command, plan.args);
-
-  // Chromium marks this process no_new_privs (app.relaunch() does it on Linux
-  // too), and the kernel then ignores pkexec's setuid bit: pkexec exits with
-  // "pkexec must be setuid root" before any password dialog appears. Ask the
-  // system manager instead; it shows the same polkit dialog but runs the
-  // installer as root, outside this process tree.
-  if (result.code !== 0 && pkexecFailedBecauseBlocked(result.output)) {
-    const fallback = buildLinuxFallbackPlan(installKind, filePath, planOptions);
-    if (fallback.error) {
-      const error = new Error(fallback.error);
-      if (fallback.manualCommand) error.manualCommand = fallback.manualCommand;
-      throw error;
-    }
-    plan = fallback;
-    result = await runCommand(plan.command, plan.args);
-  }
-
-  if (result.code !== 0) {
-    const lines = String(result.output || '').split('\n').map((line) => line.trim()).filter(Boolean);
-    const detail = lines[lines.length - 1] || '';
-    const error = new Error(formatLinuxInstallFailure(detail, plan.manualCommand));
-    // The install-update handler turns this into a copyable in-app dialog; the
-    // command also stays on the error so a retry surface can show it again.
-    error.manualCommand = plan.manualCommand || null;
-    throw error;
-  }
-
-  await flushBrowserDataForUpdate();
-  prepareUpdateRestart();
-  const version = latestUpdateInfo && latestUpdateInfo.version ? ` ${latestUpdateInfo.version}` : '';
-  prepareUpdaterInstallScreen(`Restarting Napture${version}. Your tabs will reopen.`);
-  await new Promise((resolve) => setTimeout(resolve, 1600));
-  app.relaunch();
-  app.quit();
-}
-
-// macOS cannot replace its own running bundle. The detached helper waits for
-// the app to exit, mounts the dmg, swaps the .app, and opens it once.
-function installMacDmg(filePath) {
-  const bundlePath = getMacBundlePath(process.execPath);
-  if (!bundlePath) {
-    throw new Error('This copy of Napture is not running from an app bundle, so it cannot replace itself.');
-  }
-  const script = buildMacInstallScript({ dmgPath: filePath, bundlePath, pid: process.pid });
-  prepareUpdateRestart();
-  const scriptPath = path.join(app.getPath('temp'), 'napture-mac-update.sh');
-  fs.writeFileSync(scriptPath, script, { mode: 0o755 });
-  const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
-  child.unref();
-  prepareUpdaterInstallScreen(installingUpdateStatus());
-  setTimeout(async () => {
-    // app.exit() skips the graceful shutdown that writes Chromium's cookies
-    // and DOM storage out, so flush the profile right before it goes away.
-    await flushBrowserDataForUpdate();
-    app.exit(0);
-  }, 1800);
-}
-
-// A detached cmd helper waits for Napture to exit, runs the NSIS installer with
-// /S --force-run (silent install plus one relaunch) and disappears. The install
-// folder comes from this executable's path: left to itself, a silent assisted
-// install falls back to its default directory instead of the one the user chose.
-// A portable copy runs unpacked from a temp folder, so it must never be passed.
-function installWindowsNsis(filePath) {
-  prepareUpdateRestart();
-  const installDir = detectInstallKind() === 'nsis' ? path.dirname(process.execPath) : '';
-  const scriptPath = path.join(app.getPath('temp'), 'napture-nsis-update.cmd');
-  fs.writeFileSync(scriptPath, buildWindowsInstallerScript(), 'utf8');
-  const child = spawn('cmd.exe', ['/c', scriptPath], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    env: {
-      ...process.env,
-      NAPTURE_UPDATE_PID: String(process.pid),
-      NAPTURE_UPDATE_INSTALLER: filePath,
-      NAPTURE_UPDATE_TARGET: process.execPath,
-      NAPTURE_UPDATE_INSTALL_DIR: installDir
-    }
-  });
-  child.unref();
-  prepareUpdaterInstallScreen(installingUpdateStatus());
-  setTimeout(async () => {
-    // app.exit() skips the graceful shutdown that writes Chromium's cookies
-    // and DOM storage out, so flush the profile right before it goes away.
-    await flushBrowserDataForUpdate();
-    app.exit(0);
-  }, 1800);
-}
-
-ipcMain.handle('install-update', async () => {
-  if (!latestUpdateInfo) throw new Error("No update information available. Check for updates first.");
-  if (!latestUpdateInfo.download_url) {
-    throw new Error(`Version ${latestUpdateInfo.version} has no automatic update package for this platform. Download it from ${latestUpdateInfo.release_url || 'https://github.com/nebuff/Napture/releases'}.`);
-  }
-
-  const action = latestUpdateInfo.install_action || 'extract';
-  isUpdating = true;
-  updateCancelRequested = false;
-  updateApplyStarted = false;
-  cancelActiveUpdateDownload = null;
-  updaterWindow = openUpdaterWindow();
-  const thisUpdaterWindow = updaterWindow;
-
-  function cleanupAndCloseUpdater(errMsg = null) {
-    if (updaterWindow === thisUpdaterWindow) {
-      isUpdating = false;
-      updateApplyStarted = false;
-      cancelActiveUpdateDownload = null;
-    }
-    if (thisUpdaterWindow && !thisUpdaterWindow.isDestroyed()) {
-      if (errMsg) {
-        try {
-          thisUpdaterWindow.webContents.send('update-download-error', { error: errMsg });
-        } catch (e) {}
-        setTimeout(() => {
-          if (thisUpdaterWindow && !thisUpdaterWindow.isDestroyed()) {
-            thisUpdaterWindow.close();
-          }
-        }, 3000);
-      } else {
-        thisUpdaterWindow.close();
-      }
-    }
-    if (browserWindows.size === 0 && !isImporting && !isUpdating) {
-      if (process.platform !== 'darwin') {
-        app.quit();
-      }
-    }
-  }
-
-  // Cancellation is a clean no-op update: keep the popup up just long enough
-  // to confirm, then close it without showing an error. Both the cancel path
-  // and the downloader's abort callback can call this, so it stays one-shot.
-  let updateCancelAnnounced = false;
-  function markUpdateCancelled() {
-    if (updateCancelAnnounced) return;
-    updateCancelAnnounced = true;
-    if (updaterWindow === thisUpdaterWindow) {
-      updateCancelRequested = true;
-      updateApplyStarted = false;
-      isUpdating = false;
-      cancelActiveUpdateDownload = null;
-    }
-    if (!thisUpdaterWindow || thisUpdaterWindow.isDestroyed()) return;
-    try {
-      thisUpdaterWindow.webContents.send('update-download-cancelled');
-    } catch (e) {}
-    setTimeout(() => {
-      if (thisUpdaterWindow && !thisUpdaterWindow.isDestroyed()) thisUpdaterWindow.close();
-    }, 900);
-  }
-
-  thisUpdaterWindow.on('closed', () => {
-    // A fast retry can open a new popup before this one finishes closing; only
-    // the current window may clear shared update state.
-    if (updaterWindow === thisUpdaterWindow) {
-      updaterWindow = null;
-      isUpdating = false;
-      updateApplyStarted = false;
-      cancelActiveUpdateDownload = null;
-    }
-    if (browserWindows.size === 0 && !isImporting && !isUpdating) {
-      if (process.platform !== 'darwin') {
-        app.quit();
-      }
-    }
-  });
-
-  // AppImage / portable / installer updates are applied by the platform itself,
-  // so they only need the download, not the zip extraction below.
-  if (action !== 'extract') {
-    return new Promise((resolve, reject) => {
-      const tempDir = app.getPath('temp');
-      const fileName = path.basename(latestUpdateInfo.installer_name || `napture-${latestUpdateInfo.version}-update`);
-      // Version-scoped file: a partial from one release must never be appended
-      // to a different release's package.
-      const versionKey = String(latestUpdateInfo.version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
-      const filePath = path.join(tempDir, `napture-update-${versionKey}-${fileName}`);
-      const controller = new AbortController();
-
-      // Cancel is only offered while bytes are arriving; once the installer is
-      // handed off, interrupting it would be unsafe.
-      cancelActiveUpdateDownload = () => controller.abort();
-
-      downloadUpdateToFile(latestUpdateInfo.download_url, filePath, () => {
-        cancelActiveUpdateDownload = null;
-        updateApplyStarted = true;
-        flushDownloadSpeed();
-        sendUpdaterProgress({ percent: 100, receivedBytes: 0, totalBytes: 0, speedBps: 0, remainingSeconds: 0, isExtracting: true, status: 'Installing update...' });
-        try {
-          if (action === 'appimage') replaceAppImage(filePath);
-          else if (action === 'portable') replacePortableExecutable(filePath);
-          else if (action === 'deb' || action === 'rpm') {
-            installLinuxPackage(action, filePath).then(resolve).catch(async (err) => {
-              // Show the manual sudo command before the popup disappears; a
-              // dialog problem must still close the updater instead of hanging it.
-              try {
-                await showManualInstallDialog(err);
-              } finally {
-                cleanupAndCloseUpdater(err.message || 'Could not install the update');
-                reject(err);
-              }
-            });
-            return;
-          }
-          else if (action === 'dmg') installMacDmg(filePath);
-          else installWindowsNsis(filePath);
-          resolve();
-        } catch (err) {
-          cleanupAndCloseUpdater(err.message || 'Could not apply the update');
-          reject(err);
-        }
-      }, (err) => {
-        cancelActiveUpdateDownload = null;
-        if (updateCancelRequested || (err && err.name === 'AbortError')) {
-          // Keep the partial installer; the next click resumes it.
-          markUpdateCancelled();
-          resolve({ cancelled: true });
-          return;
-        }
-        cleanupAndCloseUpdater(err.message || 'Network download error');
-        reject(err);
-      }, { resume: true, signal: controller.signal });
-    });
-  }
-
-  return new Promise((resolve, reject) => {
-    const url = latestUpdateInfo.download_url;
-    
-    const tempDir = app.getPath('temp');
-    const versionKey = String(latestUpdateInfo.version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
-    const zipPath = path.join(tempDir, `napture-update-${versionKey}.zip`);
-    const extractDir = path.join(tempDir, 'napture-update-files');
-
-    let extractCancelled = false;
-    const controller = new AbortController();
-
-    cancelActiveUpdateDownload = () => {
-      if (extractCancelled) return;
-      extractCancelled = true;
-      try { controller.abort(); } catch (e) {}
-      markUpdateCancelled();
-    };
-
-    // Fetch through the resumable downloader so a cancelled update can keep
-    // its partial zip and pick up with a Range request on the next try.
-    downloadUpdateToFile(url, zipPath, async () => {
-      cancelActiveUpdateDownload = null;
-      updateApplyStarted = true;
-          try {
-            if (updaterWindow && !updaterWindow.isDestroyed()) {
-              updaterWindow.webContents.send('update-download-progress', {
-                percent: 100,
-                receivedBytes: 0,
-                totalBytes: 0,
-                speedBps: 0,
-                remainingSeconds: 0,
-                isExtracting: true
-              });
-            }
-
-            // Extract zip
-            if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
-            fs.mkdirSync(extractDir, { recursive: true });
-            
-            const zip = new AdmZip(zipPath);
-            zip.extractAllTo(extractDir, true);
-
-            flushDownloadSpeed();
-            // The zip flow destroys the browser windows and exits through
-            // app.exit(), so write cookies and DOM storage to the profile
-            // before the tabs go away, then save the session to restore.
-            await flushBrowserDataForUpdate();
-            prepareUpdateRestart();
-
-            // Close/destroy all other active browser and settings windows now that extraction is complete and verified
-            const allWindows = BrowserWindow.getAllWindows();
-            for (const win of allWindows) {
-              if (win !== updaterWindow && !win.isDestroyed()) {
-                win.destroy();
-              }
-            }
-
-            const appPath = app.getAppPath(); // Should be resources/app without asar
-            const execPath = process.execPath;
-            const currentPid = process.pid;
-            const isPackagedStr = app.isPackaged ? 'true' : 'false';
-            
-            if (process.platform === 'win32') {
-              const cmdPath = path.join(tempDir, 'updater.cmd');
-              const winExtractDir = extractDir.replace(/\//g, '\\');
-              const winAppPath = appPath.replace(/\//g, '\\');
-              const winExecPath = execPath.replace(/\//g, '\\');
-
-              const cmdScript = `@echo off
-setlocal
-set "pidToWait=${currentPid}"
-set "sourceDir=${winExtractDir}"
-set "targetDir=${winAppPath}"
-set "execPath=${winExecPath}"
-set "isPackaged=${isPackagedStr}"
-
-ping 127.0.0.1 -n 3 >nul 2>&1
-taskkill /F /PID %pidToWait% >nul 2>&1
-
-:continue_update
-for %%F in ("%execPath%") do set "appName=%%~nxF"
-taskkill /F /IM "%appName%" >nul 2>&1
-ping 127.0.0.1 -n 2 >nul 2>&1
-
-set "testFile=%targetDir%\\.write_test_%RANDOM%"
-echo test > "%testFile%" 2>nul
-if errorlevel 1 (
-    if "%~1"=="ELEVATED" (
-        exit /b
-    )
-    powershell -NoProfile -Command "Start-Process cmd.exe -ArgumentList '/c', '\"\"\"%~f0\"\"\" ELEVATED' -Verb RunAs -WindowStyle Hidden"
-    exit /b
-)
-del "%testFile%" 2>nul
-
-robocopy "%sourceDir%" "%targetDir%" /E /IS /IT /R:3 /W:1 /NP /NDL /NFL /NJH /NJS >nul 2>&1
-if %ERRORLEVEL% GEQ 8 (
-    xcopy "%sourceDir%\\*" "%targetDir%\\" /E /Y /H /R /C >nul 2>&1
-)
-
-if "%isPackaged%"=="true" (
-    start "" "%execPath%"
-) else (
-    start "" "%execPath%" "%targetDir%"
-)
-
-(goto) 2>nul & del /f /q "%~f0"
-`;
-              fs.writeFileSync(cmdPath, cmdScript, 'utf8');
-              const child = spawn('cmd.exe', ['/c', cmdPath], {
-                detached: true,
-                stdio: 'ignore',
-                windowsHide: true
-              });
-              child.unref();
-            } else {
-              const shPath = path.join(tempDir, 'updater.sh');
-              const appImageEnv = process.env.APPIMAGE || '';
-              
-              const shScript = `#!/bin/bash
-# Napture Updater Script for Linux & macOS
-LOG_FILE="/tmp/napture-updater.log"
-echo "[\$(date)] Starting Napture update process..." > "\$LOG_FILE"
-
-# Wait for main process to exit
-WAIT_COUNT=0
-while kill -0 ${currentPid} 2>/dev/null; do
-    if [ \$WAIT_COUNT -ge 20 ]; then
-        echo "[\$(date)] Terminating main PID ${currentPid}..." >> "\$LOG_FILE"
-        kill -9 ${currentPid} 2>/dev/null
-        sleep 1
-        break
-    fi
-    WAIT_COUNT=\$((WAIT_COUNT+1))
-    sleep 0.5
-done
-
-sleep 1
-
-# Handle AppImage update mode
-APPIMAGE_TARGET="${appImageEnv}"
-if [ -n "\$APPIMAGE_TARGET" ] && [ -f "\$APPIMAGE_TARGET" ]; then
-    echo "[\$(date)] AppImage mode detected. Target: \$APPIMAGE_TARGET" >> "\$LOG_FILE"
-    NEW_APPIMAGE=\$(find "${extractDir}" -maxdepth 2 -name "*.AppImage" 2>/dev/null | head -n 1)
-    if [ -n "\$NEW_APPIMAGE" ] && [ -f "\$NEW_APPIMAGE" ]; then
-        echo "[\$(date)] Found new AppImage: \$NEW_APPIMAGE" >> "\$LOG_FILE"
-        cp -f "\$NEW_APPIMAGE" "\$APPIMAGE_TARGET" >> "\$LOG_FILE" 2>&1
-        chmod +x "\$APPIMAGE_TARGET" >> "\$LOG_FILE" 2>&1
-    fi
-    nohup "\$APPIMAGE_TARGET" >/dev/null 2>&1 &
-    rm -rf "${extractDir}" "${zipPath}" "\$0"
-    exit 0
-fi
-
-# Directory update mode (RPM, DEB, or local application folder)
-TARGET_DIR="${appPath}"
-echo "[\$(date)] Target application directory: \$TARGET_DIR" >> "\$LOG_FILE"
-
-if [ -w "\$TARGET_DIR" ]; then
-    echo "[\$(date)] Target directory is directly writable." >> "\$LOG_FILE"
-    cp -rf "${extractDir}"/* "\$TARGET_DIR/" >> "\$LOG_FILE" 2>&1
-else
-    echo "[\$(date)] Target directory requires root elevation..." >> "\$LOG_FILE"
-    if [ "\$(uname)" == "Darwin" ]; then
-        osascript -e "do shell script \\"cp -rf '${extractDir}'/* '\$TARGET_DIR/'\\" with administrator privileges" >> "\$LOG_FILE" 2>&1
-    else
-        # Linux Polkit / sudo elevation
-        if command -v pkexec >/dev/null 2>&1; then
-            echo "[\$(date)] Invoking pkexec authentication..." >> "\$LOG_FILE"
-            pkexec bash -c "cp -rf '${extractDir}'/* '\$TARGET_DIR/' && chmod -R a+rX '\$TARGET_DIR/'" >> "\$LOG_FILE" 2>&1
-        elif command -v kdesu >/dev/null 2>&1; then
-            echo "[\$(date)] Invoking kdesu..." >> "\$LOG_FILE"
-            kdesu -c "cp -rf '${extractDir}'/* '\$TARGET_DIR/' && chmod -R a+rX '\$TARGET_DIR/'" >> "\$LOG_FILE" 2>&1
-        elif command -v gksu >/dev/null 2>&1; then
-            echo "[\$(date)] Invoking gksu..." >> "\$LOG_FILE"
-            gksu "bash -c \\"cp -rf '${extractDir}'/* '\$TARGET_DIR/' && chmod -R a+rX '\$TARGET_DIR/'\\"" >> "\$LOG_FILE" 2>&1
-        elif [ -n "\$SUDO_ASKPASS" ] && command -v sudo >/dev/null 2>&1; then
-            echo "[\$(date)] Invoking sudo -A..." >> "\$LOG_FILE"
-            sudo -A bash -c "cp -rf '${extractDir}'/* '\$TARGET_DIR/' && chmod -R a+rX '\$TARGET_DIR/'" >> "\$LOG_FILE" 2>&1
-        else
-            echo "[\$(date)] Invoking sudo..." >> "\$LOG_FILE"
-            sudo bash -c "cp -rf '${extractDir}'/* '\$TARGET_DIR/' && chmod -R a+rX '\$TARGET_DIR/'" >> "\$LOG_FILE" 2>&1
-        fi
-    fi
-fi
-
-chmod -R a+rX "\$TARGET_DIR/" 2>/dev/null || true
-echo "[\$(date)] Copy finished. Relaunching Napture..." >> "\$LOG_FILE"
-sleep 1
-
-# Relaunch application cleanly
-if [ "\$(uname)" == "Darwin" ] && [ "${isPackagedStr}" == "true" ]; then
-    open -a "${execPath}/../../.."
-else
-    if [ "${isPackagedStr}" == "true" ]; then
-        nohup "${execPath}" >/dev/null 2>&1 &
-    else
-        nohup "${execPath}" "\$TARGET_DIR" >/dev/null 2>&1 &
-    fi
-fi
-
-echo "[\$(date)] Relaunch complete. Cleaning up..." >> "\$LOG_FILE"
-rm -rf "${extractDir}" "${zipPath}" "\$0"
-`;
-              fs.writeFileSync(shPath, shScript, { mode: 0o777 });
-              const child = spawn(shPath, [], { detached: true, stdio: 'ignore' });
-              child.unref();
-            }
-            
-            setTimeout(() => {
-              app.exit(0);
-              resolve();
-            }, 600);
-          } catch (e) {
-            cleanupAndCloseUpdater("Extraction or script creation failed: " + e.message);
-            reject(new Error("Extraction or script creation failed: " + e.message));
-          }
-    }, (err) => {
-      cancelActiveUpdateDownload = null;
-      if (updateCancelRequested || (err && err.name === 'AbortError')) {
-        // The partial zip stays in temp so the next click resumes it.
-        markUpdateCancelled();
-        resolve({ cancelled: true });
-        return;
-      }
-      cleanupAndCloseUpdater(err.message || 'Network download error');
-      reject(err);
-    }, { resume: true, signal: controller.signal });
-  });
-});
-
-// Only a download can be cancelled. Once the package is extracted or handed to
-// the platform installer, stopping halfway would leave the app in a partial
-// state, so the request is refused and the popup hides its cancel control.
-ipcMain.handle('cancel-update', () => {
-  if (updateApplyStarted) return { cancelled: false, reason: 'install-started' };
-  if (!cancelActiveUpdateDownload) return { cancelled: false, reason: 'not-downloading' };
-  updateCancelRequested = true;
-  try {
-    cancelActiveUpdateDownload();
-  } catch (e) {
-    updateCancelRequested = false;
-    return { cancelled: false, reason: 'abort-failed' };
-  }
-  return { cancelled: true };
-});
-
-// Manual updates (deb/rpm/dmg/tar) cannot be applied in place. Instead of
-// handing the asset URL to the system browser (which silently does nothing on
-// machines with no default browser configured), fetch the package itself.
-ipcMain.handle('download-update-package', async () => {
-  if (!latestUpdateInfo) throw new Error('Check for updates first.');
-  // Only a real package is downloaded. When this system has none (snap/flatpak)
-  // the UI falls back to opening the release page instead.
-  const url = latestUpdateInfo.installer_url;
-  if (!url || !/^https?:\/\//i.test(url)) {
-    throw new Error('This release has no downloadable package for your system.');
-  }
-  if (latestUpdateInfo.install_action && latestUpdateInfo.install_action !== 'manual') {
-    throw new Error('This update can be installed automatically.');
-  }
-
-  const downloadDir = app.getPath('downloads');
-  const fileName = sanitizeInstallerName(latestUpdateInfo.installer_name, url);
-  const destPath = path.join(downloadDir, fileName);
-  // Write to .part and rename only when complete, so a half-written file is
-  // never mistaken for an installer. The .part file survives a failure and the
-  // next click resumes from it with a Range request.
-  const partPath = `${destPath}.part`;
-
-  await new Promise((resolve, reject) => {
-    downloadUpdateToFile(url, partPath, resolve, reject, { resume: true });
-  });
-  fs.renameSync(partPath, destPath);
-  flushDownloadSpeed();
-
-  try { shell.showItemInFolder(destPath); } catch (e) {}
-  return { downloaded: true, file_path: destPath, file_name: fileName };
-});
-
-    // --- End Auto Updater Logic ---
 
 app.on('child-process-gone', (event, details) => {
   if (details && (details.reason === 'oom' || details.reason === 'memory-eviction')) {
@@ -13475,7 +7737,7 @@ app.on('will-quit', (event) => {
       if (quitSession && typeof quitSession.flushStorageData === 'function') quitSession.flushStorageData();
     } catch (e) {}
   }
-  flushBrowserData(quitSessions).catch(() => {}).then((result) => {
+  updater.flushBrowserData(quitSessions).catch(() => {}).then((result) => {
     if (result && result.failed > 0) {
       console.warn(`[Quit] ${result.failed} of ${result.sessions} browser sessions did not flush${result.timedOut ? ' (timed out)' : ''}.`);
     }
@@ -13499,7 +7761,112 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !isUpdating && !isImporting) {
+  if (process.platform !== 'darwin' && !updater.isUpdating() && !isImporting) {
     app.quit();
   }
+});
+
+
+// Tab lifecycle and navigation IPC. Registered last so every helper above is
+// initialized before the factory reads its dependencies.
+require('./main/ipc/tabs')({
+  ipcMain,
+  BrowserWindow,
+  adoptDetachedTabIntoWindow,
+  applyStoredThemeColorToWindow,
+  applyTabBackgroundForUrl,
+  broadcastMediaState,
+  browserWindows,
+  buildDomainSuggestions,
+  buildSuggestionList,
+  claimWarmWindow,
+  clampSidebarWidth,
+  clearOverlayTeardown,
+  createBrowserWindow,
+  fetchProviderSuggestions,
+  fs,
+  getActiveView,
+  getArchivePath,
+  getBookmarks,
+  getMainWindow,
+  getMediaState,
+  getPooledView,
+  getSetting,
+  getTabContainerId,
+  getWindowFromWebContents,
+  getWindowState,
+  hideContextMenu,
+  hideExtensionPopup,
+  hideOmnibarPopup,
+  hidePageColorPicker,
+  hideSuggestionsView,
+  initSuggestionsView,
+  injectRoundingElements,
+  isProviderSuggestionsEnabled,
+  mediaFrameByTabId,
+  mediaSessionTabIds,
+  notifyZoomChanged,
+  path,
+  presentTabView,
+  rehydrateArchivedTab,
+  rememberTabContainer,
+  replenishViewPool,
+  resizeActiveView,
+  restoreTabVideoDisplay,
+  searchHistory,
+  setViewBackgroundThrottled,
+  setupTabView,
+  stopMediaVideoStream,
+  stopSidebarResizeTracking,
+  syncMediaStateToWindows,
+  tabContainers,
+  tabFavicons,
+  tabThemeColors,
+  tabViews,
+  zoomPercentFor,
+  getCachedMediaInfo: () => cachedMediaInfo,
+  setCachedMediaInfo: (value) => { cachedMediaInfo = value; },
+  getLastActiveMediaTabId: () => lastActiveMediaTabId,
+  setLastActiveMediaTabId: (value) => { lastActiveMediaTabId = value; },
+  getActiveStreamingTabId: () => activeStreamingTabId,
+  isWarmWindowReady: () => warmWindowReady
+});
+
+
+// Media playback, now-playing and media download IPC.
+require('./main/ipc/media')({
+  ipcMain,
+  BrowserWindow,
+  FAVICON_IMAGE_CACHE_LIMIT,
+  PAGE_MEDIA_HELPERS,
+  activeMediaDownloads,
+  app,
+  broadcastDownloadUpdated,
+  broadcastMediaState,
+  broadcastToOpenWindows,
+  browserWindows,
+  cleanDownloaderError,
+  executeMediaScript,
+  faviconImageCache,
+  ffmpegBinary,
+  fs,
+  getMediaState,
+  getMediaView,
+  getSetting,
+  isAnyBrowserWindowFocused,
+  isPlayingTabVisibleAnywhere,
+  loadFaviconImageDataUrl,
+  mediaDownloader,
+  path,
+  saveDownloadHistory,
+  startMediaVideoStream,
+  stopMediaVideoStream,
+  syncMediaStateToWindows,
+  t,
+  tabViews,
+  updateCachedMediaInfo,
+  ytDlpBinary,
+  getCachedMediaInfo: () => cachedMediaInfo,
+  setCachedMediaInfo: (value) => { cachedMediaInfo = value; },
+  getDownloadHistory: () => downloadHistory
 });

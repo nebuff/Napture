@@ -1,0 +1,75 @@
+// Bookmark tree, session restore and pinned-site persistence IPC. The database
+// module is injected so this file only owns the IPC contract.
+module.exports = function registerBookmarkIpc(deps) {
+  const {
+    ipcMain,
+    BrowserWindow,
+    getWindowState,
+    getSetting,
+    db,
+    scheduleDebouncedSyncPush
+  } = deps;
+
+  ipcMain.handle('add-bookmark', (event, { title, url, parentId, isFolder }) => {
+    return db.addBookmark(title, url, parentId, isFolder);
+  });
+
+  ipcMain.handle('remove-bookmark', (event, id) => {
+    return db.removeBookmark(id);
+  });
+
+  ipcMain.handle('get-bookmarks', () => {
+    return db.getBookmarks();
+  });
+
+  ipcMain.handle('get-bookmarks-tree', () => {
+    const tree = getSetting('bookmarks_tree', null);
+    return Array.isArray(tree) ? tree : null;
+  });
+
+  ipcMain.handle('init-empty-bookmarks-tree', () => {
+    if (Array.isArray(getSetting('bookmarks_tree', null))) return false;
+    const flat = db.getBookmarks();
+    if (Array.isArray(flat) && flat.length > 0) return false;
+    // Do not mark bookmarks as modified or push: this only records that the
+    // profile has no local bookmark tree, avoiding a sync of empty data.
+    return db.setSetting('bookmarks_tree', []);
+  });
+
+  ipcMain.handle('save-session', (event, tabs) => {
+    return db.saveSession(tabs);
+  });
+
+  ipcMain.handle('load-session', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const state = getWindowState(win);
+    if (state && state.isDetached) {
+      return [];
+    }
+    return db.loadSession();
+  });
+
+  ipcMain.handle('save-bookmarks-tree', (event, tree) => {
+    if (Array.isArray(tree)) {
+      const now = Date.now();
+      db.setSetting('bookmarks_tree', tree);
+      db.setSetting('bookmarks_last_modified', now);
+      try {
+        db.clearAllBookmarks();
+        db.addBookmarksBatch(tree, 0);
+      } catch (e) {}
+      scheduleDebouncedSyncPush();
+    }
+    return true;
+  });
+
+  ipcMain.handle('save-pinned-sites', (event, sites) => {
+    if (Array.isArray(sites)) {
+      const now = Date.now();
+      db.setSetting('pinned_sites_sync', sites);
+      db.setSetting('pinned_sites_last_modified', now);
+      scheduleDebouncedSyncPush();
+    }
+    return true;
+  });
+};

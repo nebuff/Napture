@@ -56,7 +56,7 @@ describe('sanitizeInstallerName', () => {
 });
 
 describe('manual update download wiring', () => {
-  const main = read('napture/main.js');
+  const main = read('napture/main.js') + read('napture/main/updater.js');
 
   function handlerSource() {
     const start = main.indexOf("ipcMain.handle('download-update-package'");

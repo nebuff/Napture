@@ -264,7 +264,7 @@ describe('link bar Download Media action', () => {
 describe('media downloader wiring', () => {
   const shell = read('napture/renderer/index.html');
   const renderer = read('napture/renderer/renderer.js');
-  const main = read('napture/main.js');
+  const main = read('napture/main.js') + read('napture/main/ipc/media.js');
   const preload = read('napture/preload.js');
   const css = read('napture/newebx/chrome/userChrome.css');
   const downloadsUi = read('napture/downloads-ui.js');
@@ -289,7 +289,7 @@ describe('media downloader wiring', () => {
   });
 
   it('reports downloads through the existing downloads history and preload bridge', () => {
-    expect(main).toContain('downloadHistory.unshift(record)');
+    expect(main).toContain('getDownloadHistory().unshift(record)');
     expect(main).toContain('broadcastDownloadUpdated()');
     expect(main).toContain('pausable: false');
     expect(preload).toContain('startMediaDownload');
@@ -315,7 +315,7 @@ describe('bundled media tools', () => {
   const pkg = JSON.parse(read('package.json'));
   const fetchScript = read('scripts/fetch-media-tools.js');
   const { tools, ytDlpAsset, ffmpegTag } = require(path.join(root, 'scripts', 'fetch-media-tools.js'));
-  const main = read('napture/main.js');
+  const main = read('napture/main.js') + read('napture/main/ipc/media.js');
 
   it('fetches and ships yt-dlp together with FFmpeg', () => {
     expect(pkg.build.extraResources).toEqual(expect.arrayContaining([

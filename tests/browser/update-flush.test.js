@@ -4,7 +4,8 @@ const path = require('path');
 const { flushBrowserData, flushSession } = require('../../napture/update-flush');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
-const mainSource = fs.readFileSync(path.join(REPO_ROOT, 'napture/main.js'), 'utf8');
+const mainSource = fs.readFileSync(path.join(REPO_ROOT, 'napture/main.js'), 'utf8')
+  + fs.readFileSync(path.join(REPO_ROOT, 'napture/main/updater.js'), 'utf8');
 
 // Returns the body of a top-level function in main.js, stopping at whatever
 // top-level construct follows it.

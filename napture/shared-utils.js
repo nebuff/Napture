@@ -20,42 +20,62 @@ function getLogoDataUrl() {
   return _logoDataUrl;
 }
 
+// versions.json is shipped at the repository root and inside napture/ so the
+// packaged app can read it next to main.js. Resolve whichever copy exists and
+// reload it, because the file can change between launches without a rebuild.
+function resolveVersionsPath() {
+  const localVersions = path.join(__dirname, 'versions.json');
+  const parentVersions = path.join(__dirname, '..', 'versions.json');
+  return fs.existsSync(localVersions) ? localVersions : (fs.existsSync(parentVersions) ? parentVersions : localVersions);
+}
+
+function readVersionsConfig() {
+  try {
+    const versionsPath = resolveVersionsPath();
+    if (!fs.existsSync(versionsPath)) return null;
+    try { delete require.cache[require.resolve(versionsPath)]; } catch (e) { delete require.cache[versionsPath]; }
+    return require(versionsPath) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function readPackageVersion() {
+  try {
+    const localPkg = path.join(__dirname, 'package.json');
+    const parentPkg = path.join(__dirname, '..', 'package.json');
+    const pkgPath = fs.existsSync(localPkg) ? localPkg : (fs.existsSync(parentPkg) ? parentPkg : localPkg);
+    if (!fs.existsSync(pkgPath)) return null;
+    try { delete require.cache[require.resolve(pkgPath)]; } catch (e) { delete require.cache[pkgPath]; }
+    const pkg = require(pkgPath);
+    return pkg && pkg.version ? pkg.version : null;
+  } catch (err) {
+    return null;
+  }
+}
+
 function getAppVersions() {
   let naptureVersion = '1.1.3';
   let newebChromiumVersion = 'v1.3b12';
   let electronVersion = process.versions.electron || 'Unknown';
   let chromiumVersion = process.versions.chrome || 'Unknown';
 
-  try {
-    const localVersions = path.join(__dirname, 'versions.json');
-    const parentVersions = path.join(__dirname, '..', 'versions.json');
-    const versionsPath = fs.existsSync(localVersions) ? localVersions : (fs.existsSync(parentVersions) ? parentVersions : localVersions);
-    if (fs.existsSync(versionsPath)) {
-      try { delete require.cache[require.resolve(versionsPath)]; } catch (e) { delete require.cache[versionsPath]; }
-      const data = require(versionsPath);
-      if (data.napture) naptureVersion = data.napture;
-      if (data.newebxEngine) newebChromiumVersion = data.newebxEngine;
-      else if (data.newebChromium) newebChromiumVersion = data.newebChromium;
-      else if (data.newebEngine) newebChromiumVersion = data.newebEngine;
-      // Runtime versions win: versions.json is shared across platforms and can
-      // lag behind the engine that is actually running (the UA reports runtime).
-      if (!process.versions.electron && data.electronVersion) electronVersion = data.electronVersion;
-      if (!process.versions.chrome && data.chromiumVersion) chromiumVersion = data.chromiumVersion;
-    }
-  } catch (e) {}
+  const data = readVersionsConfig();
+  if (data) {
+    if (data.napture) naptureVersion = data.napture;
+    if (data.newebxEngine) newebChromiumVersion = data.newebxEngine;
+    else if (data.newebChromium) newebChromiumVersion = data.newebChromium;
+    else if (data.newebEngine) newebChromiumVersion = data.newebEngine;
+    // Runtime versions win: versions.json is shared across platforms and can
+    // lag behind the engine that is actually running (the UA reports runtime).
+    if (!process.versions.electron && data.electronVersion) electronVersion = data.electronVersion;
+    if (!process.versions.chrome && data.chromiumVersion) chromiumVersion = data.chromiumVersion;
+  }
 
-  try {
-    if (naptureVersion === '1.1.3') {
-      const localPkg = path.join(__dirname, 'package.json');
-      const parentPkg = path.join(__dirname, '..', 'package.json');
-      const pkgPath = fs.existsSync(localPkg) ? localPkg : (fs.existsSync(parentPkg) ? parentPkg : localPkg);
-      if (fs.existsSync(pkgPath)) {
-        try { delete require.cache[require.resolve(pkgPath)]; } catch (e) { delete require.cache[pkgPath]; }
-        const pkg = require(pkgPath);
-        if (pkg.version) naptureVersion = pkg.version;
-      }
-    }
-  } catch (err) {}
+  if (naptureVersion === '1.1.3') {
+    const pkgVersion = readPackageVersion();
+    if (pkgVersion) naptureVersion = pkgVersion;
+  }
 
   return { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion };
 }
@@ -68,15 +88,9 @@ function isNeProtocolSupported() {
     if (process.env.ENABLE_NE_PROTOCOL === 'true') {
       return true;
     }
-    const localVersions = path.join(__dirname, 'versions.json');
-    const parentVersions = path.join(__dirname, '..', 'versions.json');
-    const versionsPath = fs.existsSync(localVersions) ? localVersions : (fs.existsSync(parentVersions) ? parentVersions : localVersions);
-    if (fs.existsSync(versionsPath)) {
-      try { delete require.cache[require.resolve(versionsPath)]; } catch (e) { delete require.cache[versionsPath]; }
-      const data = require(versionsPath);
-      if (data.enableNeProtocol === false || data.neProtocol === false || data.disableNeProtocol === true) {
-        return false;
-      }
+    const data = readVersionsConfig();
+    if (data && (data.enableNeProtocol === false || data.neProtocol === false || data.disableNeProtocol === true)) {
+      return false;
     }
   } catch (e) {}
   return true;
@@ -159,12 +173,8 @@ function isBlurBackgroundEnabled() {
     if (process.env.ENABLE_WINDOW_BLUR === 'true' || process.env.ENABLE_BLUR_BACKGROUND === 'true') {
       return true;
     }
-    const localVersions = path.join(__dirname, 'versions.json');
-    const parentVersions = path.join(__dirname, '..', 'versions.json');
-    const versionsPath = fs.existsSync(localVersions) ? localVersions : (fs.existsSync(parentVersions) ? parentVersions : localVersions);
-    if (fs.existsSync(versionsPath)) {
-      try { delete require.cache[require.resolve(versionsPath)]; } catch (e) { delete require.cache[versionsPath]; }
-      const data = require(versionsPath);
+    const data = readVersionsConfig();
+    if (data) {
       if (data.enableBlurBackground === false || data.enableWindowBlur === false || data.blurBackground === false || data.disableWindowBlur === true || data.disableBlurBackground === true) {
         return false;
       }

@@ -14,7 +14,8 @@ jest.mock('electron', () => ({
 const history = require('../../napture/db/history');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
-const mainSource = fs.readFileSync(path.join(REPO_ROOT, 'napture/main.js'), 'utf8');
+const { readMainSource } = require('./helpers/main-source');
+const mainSource = readMainSource();
 
 // Everything that runs for an update: install-kind detection, the update check,
 // the download and the platform specific apply steps.

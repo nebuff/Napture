@@ -11,7 +11,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8');
+const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8')
+  + fs.readFileSync(path.resolve(__dirname, '../../napture/main/ipc/tabs.js'), 'utf8');
 const rendererSource = fs.readFileSync(path.resolve(__dirname, '../../napture/renderer/renderer.js'), 'utf8');
 
 // Same brace-matching extractor used by media-stream-restore.test.js.
@@ -56,7 +57,7 @@ const createTabHandler = (() => {
 
 const switchTabHandler = (() => {
   const start = mainSource.indexOf("ipcMain.on('switch-tab'");
-  const end = mainSource.indexOf('// Frameless Window Control Handlers', start);
+  const end = mainSource.indexOf("ipcMain.on('set-sidebar-resizing'", start);
   if (start === -1 || end === -1) throw new Error('switch-tab handler not found');
   return mainSource.slice(start, end);
 })();

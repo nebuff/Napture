@@ -77,9 +77,9 @@ describe('stale update partial cleanup', () => {
   });
 
   test('cleans temporary downloads only after the updated version starts', () => {
-    const main = read('napture/main.js');
+    const main = read('napture/main.js') + read('napture/main/updater.js');
     const start = main.indexOf("ipcMain.handle('consume-update-restart'");
-    const end = main.indexOf("ipcMain.handle('clear-browsing-data'", start);
+    const end = main.indexOf("ipcMain.handle('check-for-updates'", start);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const body = main.slice(start, end);
@@ -106,7 +106,7 @@ describe('update restart restore wiring', () => {
   });
 
   test('an update restart saves tabs and writes the marker', () => {
-    const main = read('napture/main.js');
+    const main = read('napture/main.js') + read('napture/main/updater.js');
     const start = main.indexOf('function prepareUpdateRestart()');
     expect(start).toBeGreaterThan(-1);
     const body = main.slice(start, main.indexOf('\n}', start));

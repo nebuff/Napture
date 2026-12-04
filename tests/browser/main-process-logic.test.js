@@ -11,8 +11,22 @@ const mainJsPath = path.resolve(__dirname, '../../napture/main.js');
 let mainSource = null;
 
 // Read lazily: some suites build their sandbox while the file is being collected.
+// The main process now lives in main.js plus napture/main/**; read them all so
+// helpers keep being found wherever their module is.
 function getMainSource() {
-  if (mainSource === null) mainSource = fs.readFileSync(mainJsPath, 'utf8');
+  if (mainSource === null) {
+    const files = [
+      mainJsPath,
+      path.resolve(__dirname, '../../napture/main/overlays.js'),
+      path.resolve(__dirname, '../../napture/main/window-registry.js'),
+      path.resolve(__dirname, '../../napture/main/tab-registry.js')
+    ];
+    const ipcDir = path.resolve(__dirname, '../../napture/main/ipc');
+    for (const name of fs.readdirSync(ipcDir)) {
+      if (name.endsWith('.js')) files.push(path.join(ipcDir, name));
+    }
+    mainSource = files.map((file) => fs.readFileSync(file, 'utf8')).join('\n\n');
+  }
   return mainSource;
 }
 
