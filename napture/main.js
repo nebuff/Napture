@@ -2683,11 +2683,39 @@ function updateInAppPopupChrome(popup) {
   }
 }
 
+// Chromium writes cookies out every 30 seconds (or 512 operations) and keeps
+// DOM storage in memory until it commits it, so a view that is torn down right
+// after its page signed in can take that write with it. The next launch then
+// opened a profile without the login: a Discord sign-in finishes the OAuth
+// callback and closes its popup in the same breath, and Discord keeps the
+// session in localStorage (issue #115). Flushing the session as the view goes
+// away keeps the profile on disk in step with what the page just stored.
+function flushSessionData(targetSession) {
+  if (!targetSession) return;
+  try {
+    if (typeof targetSession.flushStorageData === 'function') targetSession.flushStorageData();
+  } catch (e) {}
+  try {
+    const cookies = targetSession.cookies;
+    if (cookies && typeof cookies.flushStore === 'function') {
+      Promise.resolve(cookies.flushStore()).catch(() => {});
+    }
+  } catch (e) {}
+}
+
 function destroyInAppPopup(popup, options) {
   if (!popup || popup.closed) return;
   popup.closed = true;
   inAppPopups.delete(popup.id);
   const win = popup.win;
+  // Capture the session before the views are destroyed; a login flow that just
+  // closed the popup has written its cookies/localStorage into it.
+  let popupSession = null;
+  try {
+    if (popup.contentView && popup.contentView.webContents && !popup.contentView.webContents.isDestroyed()) {
+      popupSession = popup.contentView.webContents.session;
+    }
+  } catch (e) {}
   const state = win && !win.isDestroyed() ? getWindowState(win) : null;
   if (state && state.inAppPopup === popup) state.inAppPopup = null;
   try {
@@ -2716,6 +2744,7 @@ function destroyInAppPopup(popup, options) {
       popup.backdropView.webContents.destroy();
     }
   } catch (e) {}
+  try { flushSessionData(popupSession); } catch (e) {}
   notifyInAppPopupOpener(popup, { closed: true });
   const opener = popup.openerContents;
   if (!(options && options.keepFocus) && opener && !opener.isDestroyed()) {
@@ -3584,9 +3613,14 @@ function claimWarmWindow(x, y, width, height) {
     browserWindows.delete(win);
     const state = getWindowState(win);
     if (state) {
+      // The renderers destroyed below hold the tab's DOM storage and pending
+      // cookies. Flush those sessions once every tab is gone so signing in and
+      // closing the window never loses the login on the next start (issue #115).
+      const sessionsToFlush = new Set();
       for (const tabId of state.tabs) {
         const view = tabViews.get(tabId);
         if (view) {
+          try { sessionsToFlush.add(view.webContents.session); } catch (e) {}
           try { view.webContents.destroy(); } catch(e) {}
           tabViews.delete(tabId);
         }
@@ -3605,6 +3639,9 @@ function claimWarmWindow(x, y, width, height) {
       if (state.contextMenuWin && !state.contextMenuWin.isDestroyed()) {
         state.contextMenuWin.destroy();
         state.contextMenuWin = null;
+      }
+      for (const tabSession of sessionsToFlush) {
+        try { flushSessionData(tabSession); } catch (e) {}
       }
     }
     if (browserWindows.size === 0 && !isUpdating && !isImporting) {
@@ -3761,9 +3798,14 @@ function createBrowserWindow(options = {}) {
       const state = getWindowState(win);
       if (state) {
         stopSidebarResizeTracking(state);
+        // Commit the tabs' pending cookies and DOM storage after their
+        // renderers are gone, so a login the page just stored survives the
+        // restart that follows closing the window (issue #115).
+        const closedTabSessions = new Set();
         for (const tabId of state.tabs) {
           const view = tabViews.get(tabId);
           if (view) {
+            try { closedTabSessions.add(view.webContents.session); } catch (e) {}
             try { view.webContents.destroy(); } catch(e) {}
             tabViews.delete(tabId);
           }
@@ -3785,6 +3827,9 @@ function createBrowserWindow(options = {}) {
         if (state.permissionPromptView) {
           try { state.permissionPromptView.webContents.destroy(); } catch(e) {}
           state.permissionPromptView = null;
+        }
+        for (const closedTabSession of closedTabSessions) {
+          try { flushSessionData(closedTabSession); } catch (e) {}
         }
       }
       if (browserWindows.size === 0 && !isUpdating && !isImporting) {
@@ -11717,6 +11762,7 @@ function getTabSleeperRuntime() {
     classifyMemoryPressure,
     rankTabsForDiscard,
     defaultMemoryTargetMB: DEFAULT_MEMORY_TARGET_MB,
+    flushSessionData,
     getActiveStreamingTabId: (winHint) => {
       try {
         if (winHint && getMediaState(winHint)) return getMediaState(winHint).activeStreamingTabId;
@@ -13362,6 +13408,30 @@ app.on('child-process-gone', (event, details) => {
     try { const { session } = require('electron'); session.defaultSession.clearCache(); session.defaultSession.clearHostResolverCache(); } catch(e) {}
     if (app.isReady()) runMemorySaver({ forcedPressure: 'high' });
   }
+});
+
+// Chromium only writes cookies every 30 seconds and commits DOM storage on its
+// own schedule. Closing the last window destroys every tab's renderer before
+// the app quits, so a page that stored its login shortly before the restart
+// could lose that write and the next launch came back signed out (issue #115).
+// Hold the quit open until every session - containers included - has flushed.
+let quitProfileFlushStarted = false;
+app.on('will-quit', (event) => {
+  if (quitProfileFlushStarted) return;
+  quitProfileFlushStarted = true;
+  event.preventDefault();
+  const quitSessions = getAllBrowserSessions();
+  for (const quitSession of quitSessions) {
+    try {
+      if (quitSession && typeof quitSession.flushStorageData === 'function') quitSession.flushStorageData();
+    } catch (e) {}
+  }
+  flushBrowserData(quitSessions).catch(() => {}).then((result) => {
+    if (result && result.failed > 0) {
+      console.warn(`[Quit] ${result.failed} of ${result.sessions} browser sessions did not flush${result.timedOut ? ' (timed out)' : ''}.`);
+    }
+    app.quit();
+  });
 });
 
 app.on('before-quit', () => {
