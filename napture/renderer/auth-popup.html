@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https: http:; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+  <title>Pop-up</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+      font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: default;
+    }
+    :root {
+      --card: #1b1c22;
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #eef1f8;
+      --muted: #98a2b8;
+      --hover: rgba(255, 255, 255, 0.1);
+      --favicon-bg: rgba(255, 255, 255, 0.08);
+      color-scheme: dark;
+    }
+    body.light {
+      --card: #ffffff;
+      --border: rgba(16, 20, 32, 0.14);
+      --text: #171a22;
+      --muted: #667085;
+      --hover: rgba(16, 20, 32, 0.07);
+      --favicon-bg: rgba(16, 20, 32, 0.06);
+      color-scheme: light;
+    }
+    #scrim {
+      position: absolute;
+      inset: 0;
+      background: rgba(8, 9, 14, 0.46);
+    }
+    body.light #scrim { background: rgba(16, 20, 32, 0.28); }
+    #card {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45), 0 2px 10px rgba(0, 0, 0, 0.22);
+      overflow: hidden;
+    }
+    #header {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 10px 0 12px;
+      z-index: 2;
+    }
+    #favicon {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+      border-radius: 4px;
+      background: var(--favicon-bg);
+      object-fit: contain;
+    }
+    #labels {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      line-height: 1.15;
+    }
+    #title {
+      font-size: 12.5px;
+      font-weight: 600;
+      letter-spacing: 0.1px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #url {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #close {
+      flex: 0 0 auto;
+      width: 26px;
+      height: 26px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      border-radius: 50%;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    #close:hover { background: var(--hover); color: var(--text); }
+    #close:active { transform: scale(0.94); }
+    #close:focus-visible { outline: 2px solid #6b8afd; outline-offset: 1px; }
+    #close svg { display: block; }
+    #card::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    body.light #card::after { box-shadow: none; }
+  </style>
+</head>
+<body>
+  <div id="scrim"></div>
+  <div id="card">
+    <div id="header">
+      <img id="favicon" alt="" hidden>
+      <div id="labels">
+        <span id="title">Pop-up</span>
+        <span id="url"></span>
+      </div>
+      <button id="close" type="button" aria-label="Close pop-up" title="Close pop-up">
+        <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
+          <path d="M1 1l9 9M10 1l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const api = window.napturePopupChrome;
+      const params = new URLSearchParams(location.search);
+      const popupId = params.get('popup') || '';
+      if (params.get('dark') !== '1') document.body.classList.add('light');
+
+      const card = document.getElementById('card');
+      const header = document.getElementById('header');
+      const titleEl = document.getElementById('title');
+      const urlEl = document.getElementById('url');
+      const faviconEl = document.getElementById('favicon');
+      const closeEl = document.getElementById('close');
+      if (!api) return;
+
+      api.onLayout((layout) => {
+        if (!layout || !layout.card) return;
+        const { card: cardRect, header: headerRect } = layout;
+        card.style.left = cardRect.x + 'px';
+        card.style.top = cardRect.y + 'px';
+        card.style.width = cardRect.width + 'px';
+        card.style.height = cardRect.height + 'px';
+        if (headerRect) header.style.height = headerRect.height + 'px';
+      });
+
+      api.onUpdate((info) => {
+        if (!info) return;
+        if (typeof info.title === 'string' && info.title) titleEl.textContent = info.title;
+        if (typeof info.url === 'string') {
+          try { urlEl.textContent = new URL(info.url).host || info.url; } catch (e) { urlEl.textContent = info.url; }
+        }
+        if (typeof info.favicon === 'string' && info.favicon) {
+          faviconEl.src = info.favicon;
+          faviconEl.hidden = false;
+        }
+      });
+
+      closeEl.addEventListener('click', () => api.close(popupId));
+    })();
+  </script>
+</body>
+</html>

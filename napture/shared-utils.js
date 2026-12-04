@@ -214,13 +214,134 @@ function stripTrackingParams(rawUrl) {
   return removed ? parsed.toString() : rawUrl;
 }
 
+// A page that calls window.open() keeps the returned handle: it polls .closed,
+// moves the window, writes into it or posts messages through it. Electron hands
+// the page null as soon as the open is denied, which silently kills every flow
+// built that way (Gleam's giveaway entries and their OAuth hand-off poll the
+// handle exactly like this). These helpers decide when a window request needs a
+// real window instead of a Napture tab.
+const POPUP_FEATURE_KEYS = new Set([
+  'popup', 'width', 'height', 'left', 'top', 'screenx', 'screeny',
+  'innerwidth', 'innerheight', 'outerwidth', 'outerheight',
+  'menubar', 'toolbar', 'location', 'status', 'resizable', 'scrollbars',
+  'titlebar', 'alwaysontop'
+]);
+
+// Parses the features string window.open() receives ("width=600,height=700").
+// `requested` is true when the string asks for a window at all, whatever the
+// values are, because Chromium treats any recognised feature as a popup.
+function parsePopupFeatures(features) {
+  const parsed = { requested: false, width: null, height: null, left: null, top: null };
+  if (!features || typeof features !== 'string') return parsed;
+
+  const assign = (key, value) => {
+    if (!Number.isFinite(value) || value <= 0) return;
+    if (key === 'width' || key === 'innerwidth' || key === 'outerwidth') {
+      if (parsed.width === null) parsed.width = value;
+    } else if (key === 'height' || key === 'innerheight' || key === 'outerheight') {
+      if (parsed.height === null) parsed.height = value;
+    } else if (key === 'left' || key === 'screenx') {
+      parsed.left = value;
+    } else if (key === 'top' || key === 'screeny') {
+      parsed.top = value;
+    }
+  };
+
+  for (const part of features.split(',')) {
+    const separator = part.indexOf('=');
+    const key = (separator === -1 ? part : part.slice(0, separator)).trim().toLowerCase();
+    if (!key) continue;
+    if (!POPUP_FEATURE_KEYS.has(key)) continue;
+    parsed.requested = true;
+    assign(key, Number.parseInt(separator === -1 ? '' : part.slice(separator + 1).trim(), 10));
+  }
+  return parsed;
+}
+
+// True when Electron has to build a real window for this request. A plain
+// target="_blank" click and window.open(url) look identical to Electron (both
+// arrive as `foreground-tab` with no features), so the request itself is the
+// only signal: anything the page can keep addressing needs a window.
+function isPopupWindowRequest(details) {
+  const request = details && typeof details === 'object' ? details : {};
+
+  if (request.disposition === 'new-window') return true;
+  if (parsePopupFeatures(request.features).requested) return true;
+
+  // A named browsing context (window.open(url, 'name')) is script-owned: the
+  // page keeps the handle and may later target the window with a form or link.
+  const frameName = typeof request.frameName === 'string' ? request.frameName.trim() : '';
+  if (frameName && frameName.charAt(0) !== '_') return true;
+
+  // A blank window is filled in afterwards (OAuth helpers post a form into it,
+  // checkouts navigate it); a tab could not be handed back to the page.
+  const url = typeof request.url === 'string' ? request.url.trim() : '';
+  if (!url || url === 'about:blank' || url === 'about:blank#blocked') return true;
+
+  return false;
+}
+
+// Popup geometry the page asked for, clamped so a page cannot cover the desktop
+// or collapse the window to nothing. Missing values keep the browser default.
+function popupWindowBounds(features) {
+  const parsed = parsePopupFeatures(features);
+  const clamp = (value, min, max) => (Number.isFinite(value) ? Math.min(Math.max(value, min), max) : null);
+  const width = clamp(parsed.width, 240, 1600);
+  const height = clamp(parsed.height, 200, 1200);
+  return {
+    width: width || 600,
+    height: height || 700,
+    x: clamp(parsed.left, 0, 4000),
+    y: clamp(parsed.top, 0, 4000)
+  };
+}
+
+// Geometry for a popup the browser draws inside its own window instead of in a
+// separate OS window. The card is centered in the page viewport, stays small
+// enough to keep the page visible around it, and reserves a strip at the top for
+// the header the browser paints; the page itself fills the rest.
+function authPopupLayout(viewport, requested) {
+  const area = viewport && typeof viewport === 'object' ? viewport : {};
+  const areaX = Number.isFinite(area.x) ? Math.round(area.x) : 0;
+  const areaY = Number.isFinite(area.y) ? Math.round(area.y) : 0;
+  const areaWidth = Number.isFinite(area.width) && area.width > 0 ? Math.round(area.width) : 900;
+  const areaHeight = Number.isFinite(area.height) && area.height > 0 ? Math.round(area.height) : 700;
+
+  const wantWidth = Number.isFinite(requested && requested.width) ? requested.width : 520;
+  const wantHeight = Number.isFinite(requested && requested.height) ? requested.height : 660;
+  const maxWidth = Math.max(240, areaWidth - 32);
+  const maxHeight = Math.max(220, areaHeight - 32);
+  const width = Math.min(Math.max(Math.round(wantWidth), 300), maxWidth);
+  const height = Math.min(Math.max(Math.round(wantHeight), 320), maxHeight);
+
+  const x = areaX + Math.round((areaWidth - width) / 2);
+  const y = areaY + Math.round((areaHeight - height) / 2);
+  const headerHeight = Math.min(52, Math.max(40, Math.round(height * 0.085)));
+
+  return {
+    card: { x, y, width, height },
+    header: { x, y, width, height: headerHeight },
+    headerHeight,
+    content: {
+      x: x + 1,
+      y: y + headerHeight,
+      width: Math.max(1, width - 2),
+      height: Math.max(1, height - headerHeight - 1)
+    }
+  };
+}
+
 module.exports = {
+  authPopupLayout,
   getLogoDataUrl,
   getAppVersions,
   isNeProtocolSupported,
   isBlurBackgroundEnabled,
   unwrapRedirectUrl,
   isAuthOrSensitiveUrl,
+  parsePopupFeatures,
+  isPopupWindowRequest,
+  popupWindowBounds,
   isTrackingParam,
   stripTrackingParams
 };
