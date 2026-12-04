@@ -232,7 +232,7 @@ describe('Favicon contrast in the chrome', () => {
   });
 
   it('relays favicon bytes through the preload bridge', () => {
-    expect(read('napture', 'main.js')).toContain("ipcMain.handle('load-favicon-image'");
+    expect(read('napture', 'main', 'ipc', 'media.js')).toContain("ipcMain.handle('load-favicon-image'");
     expect(read('napture', 'preload.js')).toContain("ipcRenderer.invoke('load-favicon-image', url)");
     expect(read('napture', 'renderer', 'index.html')).toContain('<script src="../favicon-contrast.js"></script>');
   });
