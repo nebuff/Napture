@@ -175,13 +175,47 @@ ipcMain.on('set-toolbar-customizing', (event, isCustomizing) => {
   }
 });
 
-ipcMain.on('sync-pinned-tabs', (event, pinnedTabIds) => {
+// Pins are the same pinned tab in every window, so their live tab ids are
+// shared by URL: a window that has not opened a pin yet can open it with the
+// id another window already displays and get the "Focus here" screen instead
+// of a second copy of the page (issue #127). Built from the live window states
+// so ids of closed windows disappear on their own.
+function collectSharedPinnedTabs() {
+  const shared = [];
+  for (const w of browserWindows) {
+    if (w.isDestroyed()) continue;
+    const state = getWindowState(w);
+    if (!state || !Array.isArray(state.pinnedTabEntries)) continue;
+    for (const entry of state.pinnedTabEntries) {
+      if (!entry || entry.tabId == null || !entry.url) continue;
+      shared.push({ tabId: entry.tabId, url: entry.url, containerId: entry.containerId || 'none' });
+    }
+  }
+  return shared;
+}
+
+function broadcastSharedPinnedTabs() {
+  const shared = collectSharedPinnedTabs();
+  for (const w of browserWindows) {
+    if (w.isDestroyed()) continue;
+    try { w.webContents.send('pinned-tabs-shared', shared); } catch (e) {}
+  }
+}
+
+ipcMain.on('sync-pinned-tabs', (event, pinnedTabs) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const state = getWindowState(win);
-  if (state) {
-    state.pinnedTabs = new Set(pinnedTabIds);
-  }
+  if (!state) return;
+  // Accepts the url-carrying entries the renderer sends now, plus bare ids.
+  const entries = (Array.isArray(pinnedTabs) ? pinnedTabs : [])
+    .map(entry => (typeof entry === 'string' ? { tabId: entry, url: null } : entry))
+    .filter(entry => entry && entry.tabId != null);
+  state.pinnedTabs = new Set(entries.map(entry => entry.tabId));
+  state.pinnedTabEntries = entries.filter(entry => entry.url);
+  broadcastSharedPinnedTabs();
 });
+
+ipcMain.handle('get-shared-pinned-tabs', () => collectSharedPinnedTabs());
 
 ipcMain.on('toggle-mute-tab', (event, tabId) => {
   const browserWindow = BrowserWindow.fromWebContents(event.sender);

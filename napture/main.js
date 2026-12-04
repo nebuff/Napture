@@ -1806,6 +1806,9 @@ function createWarmWindow() {
     isHtmlFullscreen: false,
     tabs: new Set(),
     pinnedTabs: new Set(),
+    // Live pin ids with their URLs, shared with other windows so a pin opened
+    // there gets the cross-window "Focus here" screen (issue #127).
+    pinnedTabEntries: [],
     // Tabs registered with the window but intentionally running no renderer
     // process (lazy session restore or memory-saver sleep). They hydrate on
     // first activation, like Firefox/Chrome's unloaded tabs.
@@ -1977,6 +1980,9 @@ function createBrowserWindow(options = {}) {
     isHtmlFullscreen: false,
     tabs: new Set(),
     pinnedTabs: new Set(),
+    // Live pin ids with their URLs, shared with other windows so a pin opened
+    // there gets the cross-window "Focus here" screen (issue #127).
+    pinnedTabEntries: [],
     // Tabs registered with the window but intentionally running no renderer
     // process (lazy session restore or memory-saver sleep). They hydrate on
     // first activation, like Firefox/Chrome's unloaded tabs.
