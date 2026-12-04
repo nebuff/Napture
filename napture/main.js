@@ -1409,18 +1409,15 @@ app.on('certificate-error', (event, webContents, url, error, certificate, callba
   callback(false);
 });
 
-ipcMain.handle('allow-certificate-error', (event, targetUrl) => {
-  if (!targetUrl) return false;
-  try {
-    const parsed = new URL(targetUrl);
-    allowedCertificateOrigins.add(parsed.origin);
-    allowedCertificateOrigins.add(parsed.hostname);
-    allowedCertificateOrigins.add(targetUrl);
-    return true;
-  } catch (e) {
-    allowedCertificateOrigins.add(targetUrl);
-    return true;
-  }
+// Certificate overrides and browsing-data clearing IPC.
+require('./main/ipc/privacy')({
+  ipcMain,
+  allowedCertificateOrigins,
+  clearAllHistory,
+  containerStore,
+  saveDownloadHistory,
+  setDownloadHistory: (value) => { downloadHistory = value; },
+  syncEngine
 });
 
 function injectRoundingElements(webContents) {
@@ -6517,43 +6514,15 @@ require('./main/ipc/containers')({
   ensureContainerSessionConfigured
 });
 
-ipcMain.handle('clear-browsing-data', async (event, options = {}) => {
-  if (options.history) {
-    clearAllHistory();
-  }
-  if (options.cookies || options.cache) {
-    const types = [];
-    if (options.cookies) {
-      types.push('cookies', 'localStorage', 'sessionStorage');
-      if (syncEngine && typeof syncEngine.resetCookiesSyncState === 'function') {
-        syncEngine.resetCookiesSyncState();
-      }
-    }
-    if (options.cache) types.push('appcache', 'shadercache', 'cachestorage', 'serviceworkers');
-    const { session } = require('electron');
-    const targetSessions = [];
-    if (session && session.defaultSession) targetSessions.push(session.defaultSession);
-    for (const container of containerStore.getContainers()) {
-      try { targetSessions.push(containerStore.getSessionForContainer(container.id)); } catch (e) {}
-    }
-    for (const targetSession of targetSessions) {
-      await targetSession.clearStorageData({ storages: types });
-      if (options.cookies) {
-        try { await targetSession.cookies.flushStore(); } catch (e) {}
-      }
-      if (options.cache) {
-        try {
-          await targetSession.clearCache();
-          await targetSession.clearHostResolverCache();
-        } catch (e) {}
-      }
-    }
-  }
-  if (options.downloads) {
-    downloadHistory = [];
-    saveDownloadHistory();
-  }
-  return true;
+// Certificate overrides and browsing-data clearing IPC.
+require('./main/ipc/privacy')({
+  ipcMain,
+  allowedCertificateOrigins,
+  clearAllHistory,
+  containerStore,
+  saveDownloadHistory,
+  setDownloadHistory: (value) => { downloadHistory = value; },
+  syncEngine
 });
 
 // ---- Per-site data (Settings > Site settings) ----
@@ -7397,12 +7366,12 @@ app.whenReady().then(async () => {
         for (const container of containerStore.getContainers()) {
           try { registerAdblockPreload(containerStore.getSessionForContainer(container.id)); } catch (e) {}
         }
-        ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (event, url, msg) => {
-          if (!getSetting('adBlock', true)) return { active: false };
-          injectCustomCosmeticFilters(event, url, msg);
-          return adBlocker.onInjectCosmeticFilters(event, url, msg);
+        require('./main/ipc/adblocker')({
+          ipcMain,
+          getSetting,
+          injectCustomCosmeticFilters,
+          getAdBlocker: () => adBlocker
         });
-        ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', () => getSetting('adBlock', true));
       } catch (err) {
         console.error('Cosmetic filtering unavailable:', err && err.message);
       }
