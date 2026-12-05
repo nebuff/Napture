@@ -937,7 +937,7 @@ describe('Settings Software Updater UI & Invariants', () => {
             return {
               updateAvailable: true,
               version: '1.2.0',
-              release_notes: '## What changed\n\n- **Faster** *tabs* with `code`\n- [Docs](https://example.com)',
+              release_notes: '## What changed\n\n- **Faster** *tabs* with `code`\n- [Docs](https://example.com)\n\n```chart\n{"type":"bar","title":"Startup time","unit":"ms","labels":["1.1","1.2"],"values":[820,640]}\n```',
               download_size: 104857600
             };
           }),
@@ -976,6 +976,11 @@ describe('Settings Software Updater UI & Invariants', () => {
     expect(updateCardNotes.innerHTML).toContain('<code>code</code>');
     expect(updateCardNotes.innerHTML).toContain('data-external-url="https://example.com"');
     expect(updateCardNotes.innerHTML).not.toContain('**Faster**');
+    // Charts in the What's new notes render as scalable inline SVG.
+    expect(updateCardNotes.innerHTML).toContain('<figure class="release-chart release-chart-bar">');
+    expect(updateCardNotes.innerHTML).toContain('class="release-chart-svg"');
+    expect(updateCardNotes.innerHTML).toContain('Startup time (ms)');
+    expect(updateCardNotes.innerHTML).not.toContain('```chart');
 
     // 2. Second click: install and restart
     clickHandler();

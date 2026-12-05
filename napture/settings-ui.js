@@ -1682,6 +1682,64 @@ function buildSettingsPage() {
     }
     .update-release-notes strong { color: var(--text-primary); }
 
+    /* Charts embedded in the What's new notes (chart fenced blocks) */
+    .update-release-notes .release-chart {
+      margin: 10px 0;
+      padding: 10px 12px 6px;
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.18);
+    }
+    .update-release-notes .release-chart-title {
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .update-release-notes .release-chart-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      overflow: visible;
+    }
+    .update-release-notes .release-chart-bar { fill: #7f8cff; }
+    .update-release-notes .release-chart-line {
+      fill: none;
+      stroke: #7f8cff;
+      stroke-width: 2;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+    }
+    .update-release-notes .release-chart-point { fill: #7f8cff; }
+    .update-release-notes .release-chart-grid { stroke: rgba(255, 255, 255, 0.09); stroke-width: 1; }
+    .update-release-notes .release-chart-axis { stroke: var(--border-color); stroke-width: 1; }
+    .update-release-notes .release-chart-value,
+    .update-release-notes .release-chart-label {
+      fill: var(--text-muted);
+      font-family: inherit;
+      font-size: 10px;
+    }
+    .update-release-notes .release-chart-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+    .update-release-notes .release-chart-table th,
+    .update-release-notes .release-chart-table td {
+      padding: 4px 6px;
+      border-bottom: 1px solid var(--border-color);
+      text-align: left;
+    }
+    .update-release-notes .release-chart-table td:last-child {
+      text-align: right;
+      color: var(--text-primary);
+    }
+    .update-release-notes .release-chart-note {
+      margin: 6px 0 0;
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+
     .update-status-badge {
       display: inline-flex;
       align-items: center;
