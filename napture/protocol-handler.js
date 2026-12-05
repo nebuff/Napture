@@ -53,6 +53,47 @@ function readStaticFile(filePath) {
   return entry;
 }
 
+// Error pages reflect values that come from the address bar, a redirect or a
+// DNS answer, so they are escaped for the context they land in. Text is escaped
+// for HTML; a value injected into the inline <script> additionally escapes
+// "<" so that "</script>" cannot close the block.
+function escapeHtmlText(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function jsStringLiteral(value) {
+  return JSON.stringify(String(value == null ? '' : value))
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+// Internal pages are privileged origins: their documents talk to the main
+// process through the chrome bridge. The same hardening headers a browser UI
+// would send are applied here instead of leaving the response bare.
+function internalPageHeaders() {
+  return {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-cache, no-store, must-revalidate',
+    'Pragma': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer'
+  };
+}
+
+// Both schemes deliberately keep CSP enforcement switched on. `bypassCSP`
+// would let a document served from napture:// or ne:// ignore its own
+// Content-Security-Policy, which turns any injection on an internal page into
+// script execution in a privileged origin (those pages hold the browser-chrome
+// IPC bridge), and would stop third-party ne:// sites from being able to
+// protect themselves with a policy.
 function registerCustomProtocols() {
   try {
     const privilegedSchemes = [
@@ -63,8 +104,7 @@ function registerCustomProtocols() {
           secure: true,
           supportFetchAPI: true,
           corsEnabled: true,
-          stream: true,
-          bypassCSP: true
+          stream: true
         }
       }
     ];
@@ -77,8 +117,7 @@ function registerCustomProtocols() {
           secure: true,
           supportFetchAPI: true,
           corsEnabled: true,
-          stream: true,
-          bypassCSP: true
+          stream: true
         }
       });
     }
@@ -119,16 +158,60 @@ function getRouteFromUrl(requestUrl) {
   return 'welcome';
 }
 
+// napture://suggest answers with domains taken from the user's history and
+// bookmarks, so only Napture's own internal pages may read it. The new-tab page
+// is napture://welcome and therefore a different origin from napture://suggest,
+// which is why a reflected Access-Control-Allow-Origin is still needed; a web
+// page on https://... gets no CORS header and cannot see the response.
+const INTERNAL_PAGE_HOSTS = new Set([
+  'welcome', 'newtab', 'start', 'settings', 'history', 'about', 'keyboard',
+  'shortcuts', 'downloads', 'logo', 'error', 'suggest'
+]);
+
+function isInternalPageOrigin(origin) {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol === 'napture:') return true;
+    if (parsed.protocol === 'ne:') {
+      return INTERNAL_PAGE_HOSTS.has((parsed.hostname || '').toLowerCase());
+    }
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
+function suggestionResponseHeaders(request) {
+  const headers = {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Vary': 'Origin'
+  };
+  let origin = '';
+  try {
+    if (request && request.headers && typeof request.headers.get === 'function') {
+      origin = request.headers.get('Origin') || '';
+    }
+  } catch (e) {
+    origin = '';
+  }
+  // Same-origin requests carry no Origin header and need no CORS grant.
+  if (origin && isInternalPageOrigin(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+  return headers;
+}
+
 // The new-tab search box asks napture://suggest for the list it shows under the
 // input. History and bookmark domains are ranked locally; provider phrases are
 // optional, only fetched when search-engine suggestions are enabled, and always
 // placed after the local domains.
-async function buildSuggestResponse(rawQuery) {
+async function buildSuggestResponse(rawQuery, request) {
+  const headers = suggestionResponseHeaders(request);
   const query = String(rawQuery || '').trim();
   if (!query) {
-    return new Response(JSON.stringify(['', []]), {
-      headers: { 'Content-Type': 'application/json' }
-    });
+    return new Response(JSON.stringify(['', []]), { headers });
   }
 
   const inlineEnabled = getSetting('inlineAutocomplete', true) !== false;
@@ -136,9 +219,7 @@ async function buildSuggestResponse(rawQuery) {
   // setting does not show it enabled while the provider stays off.
   const providerEnabled = isProviderSuggestionsEnabled(getSetting('addressSuggestions', true));
   if (!inlineEnabled && !providerEnabled) {
-    return new Response(JSON.stringify([query, []]), {
-      headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
-    });
+    return new Response(JSON.stringify([query, []]), { headers });
   }
 
   let local = [];
@@ -165,9 +246,7 @@ async function buildSuggestResponse(rawQuery) {
     }
   }
 
-  return new Response(JSON.stringify([query, buildSuggestionList(local, remote, 5)]), {
-    headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
-  });
+  return new Response(JSON.stringify([query, buildSuggestionList(local, remote, 5)]), { headers });
 }
 
 function handleCustomProtocolRequest(request) {
@@ -271,72 +350,48 @@ function handleCustomProtocolRequest(request) {
     }
 
     if (route === 'suggest') {
-      return buildSuggestResponse(url.searchParams.get('q') || '');
+      return buildSuggestResponse(url.searchParams.get('q') || '', request);
     }
 
     if (route === 'about') {
       const html = buildAboutPage();
       return new Response(html, {
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache'
-        }
+        headers: internalPageHeaders()
       });
     }
 
     if (route === 'settings') {
       const html = buildSettingsPage();
       return new Response(html, {
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache'
-        }
+        headers: internalPageHeaders()
       });
     }
 
     if (route === 'history') {
       const html = buildHistoryPage();
       return new Response(html, {
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache'
-        }
+        headers: internalPageHeaders()
       });
     }
 
     if (route === 'downloads') {
       const html = buildDownloadsPage();
       return new Response(html, {
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache'
-        }
+        headers: internalPageHeaders()
       });
     }
 
     if (route === 'keyboard') {
       const html = buildKeyboardPage();
       return new Response(html, {
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache'
-        }
+        headers: internalPageHeaders()
       });
     }
 
     if (route === 'update-force') {
       const html = buildForceUpdatePage();
       return new Response(html, {
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache'
-        }
+        headers: internalPageHeaders()
       });
     }
 
@@ -346,11 +401,7 @@ function handleCustomProtocolRequest(request) {
       const desc = url.searchParams.get('desc') || '';
       const html = buildWebErrorPage({ url: targetUrl, code, desc });
       return new Response(html, {
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache'
-        }
+        headers: internalPageHeaders()
       });
     }
 
@@ -420,9 +471,10 @@ function proxyHttpRequest(targetUrl, request, customHost) {
               responseHeaders.set(k, v);
             }
           }
-          if (!responseHeaders.has('content-security-policy')) {
-            responseHeaders.set('content-security-policy', "default-src 'self' 'unsafe-inline' ne: data: blob: http: https:;");
-          }
+          // A policy the origin did not send is not invented here. Injecting a
+          // fallback CSP into third-party ne:// responses used to break sites
+          // that rely on resources the fallback does not name (WebSockets in
+          // particular) without adding any real restriction.
           resolve(new Response(buffer, {
             status: res.statusCode || 200,
             statusText: res.statusMessage || 'OK',
@@ -531,16 +583,21 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
     message = t('error_connection_failed', { reason: descStr });
   }
 
-  const safeTargetUrl = (targetUrl || '').replace(/"/g, '&quot;');
-  const safeDomain = domain.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const safeCode = (code || desc ? `${desc || ''} ${code ? `(${code})` : ''}`.trim() : 'ERR_NAME_NOT_RESOLVED (-105)').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const rawCode = code || desc ? `${desc || ''} ${code ? `(${code})` : ''}`.trim() : 'ERR_NAME_NOT_RESOLVED (-105)';
+  // The retry target is untrusted input; it goes through a JavaScript string
+  // literal that also survives HTML parsing so it can never close the script.
+  const safeTargetUrl = jsStringLiteral(targetUrl || '');
+  const safeDomain = escapeHtmlText(domain);
+  const safeReason = escapeHtmlText(rawCode);
+  const safeTitle = escapeHtmlText(title);
+  const safeMessage = escapeHtmlText(message);
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ne: file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: ne: file:; connect-src 'self' http: https: ws: wss:;">
-  <title>${safeDomain} — ${title}</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ne: file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: napture: ne: file:; connect-src 'self' napture: http: https: ws: wss:;">
+  <title>${safeDomain} — ${safeTitle}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -643,9 +700,9 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
       <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
     </div>
     <div class="domain-badge">${safeDomain}</div>
-    <h1>${title}</h1>
-    <p>${message}</p>
-    <div class="reason-box">${safeCode}</div>
+    <h1>${safeTitle}</h1>
+    <p>${safeMessage}</p>
+    <div class="reason-box">${safeReason}</div>
     <div class="btn-group">
       <button class="btn btn-primary" onclick="retry()">${t('error_retry_connection')}</button>
       <button class="btn btn-warning" onclick="continueAnyway()">${t('error_continue_anyway')}</button>
@@ -654,7 +711,7 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
   </div>
   <script>
     function retry() {
-      const target = "${safeTargetUrl}";
+      const target = ${safeTargetUrl};
       if (target) {
         window.location.href = target;
       } else {
@@ -663,7 +720,7 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
     }
 
     async function continueAnyway() {
-      const target = "${safeTargetUrl}";
+      const target = ${safeTargetUrl};
       if (!target) return;
       if (window.naptureAPI && typeof window.naptureAPI.allowCertificateError === 'function') {
         try {
@@ -678,12 +735,15 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
 }
 
 function buildNeErrorPage(domain, reason) {
+  const safeDomain = escapeHtmlText(domain);
+  const safeReason = escapeHtmlText(reason);
+  const safeTitle = escapeHtmlText(t('error_site_unreachable'));
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ne: file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: ne: file:; connect-src 'self' http: https: ws: wss:;">
-  <title>ne://${domain} — ${t('error_site_unreachable')}</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ne: file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: napture: ne: file:; connect-src 'self' napture: http: https: ws: wss:;">
+  <title>ne://${safeDomain} — ${safeTitle}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -771,10 +831,10 @@ function buildNeErrorPage(domain, reason) {
     <div class="icon-wrap">
       <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
     </div>
-    <div class="domain-badge">ne://${domain}</div>
-    <h1>${t('error_site_unreachable')}</h1>
-    <p>${t('error_ne_unreachable_desc')}</p>
-    <div class="reason-box">${reason}</div>
+    <div class="domain-badge">ne://${safeDomain}</div>
+    <h1>${safeTitle}</h1>
+    <p>${escapeHtmlText(t('error_ne_unreachable_desc'))}</p>
+    <div class="reason-box">${safeReason}</div>
     <div class="btn-group">
       <button class="btn btn-primary" onclick="window.location.reload()">${t('error_retry_connection')}</button>
       <a href="napture://welcome" class="btn btn-secondary">${t('error_go_home')}</a>
@@ -838,7 +898,7 @@ function buildWelcomePage() {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' ne: file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: blob: http: https: ne: file:; connect-src \'self\' http: https: ws: wss:;">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' ne: file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: blob: http: https: napture: ne: file:; connect-src \'self\' napture: http: https: ws: wss:;">',
     '<title>' + t('new_tab') + '</title>',
     '<style>',
     '@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }',
@@ -1167,7 +1227,7 @@ function buildAboutPage() {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' ne: file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com; font-src \'self\' https://fonts.gstatic.com data:; img-src \'self\' data: blob: http: https: ne: file:; connect-src \'self\' http: https: ws: wss:;">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' ne: file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com; font-src \'self\' https://fonts.gstatic.com data:; img-src \'self\' data: blob: http: https: napture: ne: file:; connect-src \'self\' napture: http: https: ws: wss:;">',
     '<title>' + t('about_napture') + '</title>',
     '<link rel="preconnect" href="https://fonts.googleapis.com">',
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',

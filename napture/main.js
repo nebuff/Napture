@@ -969,6 +969,10 @@ function popupWindowOptions(features, containerId) {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      experimentalFeatures: false,
+      webviewTag: false,
       userAgent: cleanUserAgent,
       preload: path.join(__dirname, 'tab-preload.js'),
       ...(partition ? { partition } : {})
@@ -2315,7 +2319,14 @@ function createViewForPool(containerId = containerStore.DEFAULT_CONTAINER_ID) {
     contextIsolation: true,
     javascript: true,
     webSecurity: true,
-    safeDialogs: true
+    safeDialogs: true,
+    // Stated rather than inherited: a page may not mix insecure subresources
+    // into an HTTPS document, request experimental web platform features, or
+    // embed a <webview> that would get its own unmanaged process.
+    allowRunningInsecureContent: false,
+    experimentalFeatures: false,
+    webviewTag: false,
+    nodeIntegrationInSubFrames: false
   };
   const partition = containerStore.getPartitionForContainer(normalizedContainerId);
   if (partition) webPreferences.partition = partition;
