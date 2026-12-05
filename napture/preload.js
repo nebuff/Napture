@@ -284,6 +284,9 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   clearSiteData: (payload) => ipcRenderer.invoke('site-data:clear', payload),
   clearAllSiteData: (containerId) => ipcRenderer.invoke('site-data:clear-all', { containerId }),
   clearPageSiteData: (payload) => ipcRenderer.invoke('page-actions-clear-site-data', payload),
+  // Link-bar permission badge and the three-dot Permissions submenu.
+  getSitePermissions: () => ipcRenderer.invoke('permissions:site'),
+  setSitePermission: (payload) => ipcRenderer.invoke('permissions:set', payload),
   // Site permission prompt (camera, microphone, notifications, location, clipboard).
   onPermissionPrompt: (callback) => {
     const subscription = (event, data) => callback(data);

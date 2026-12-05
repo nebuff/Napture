@@ -1560,6 +1560,28 @@ function getContainerForWebContents(contents) {
   return containerStore.DEFAULT_CONTAINER_ID;
 }
 
+// A permission decision is cached by Chromium for the live document, so after
+// the user changes one (or resets it) the site only sees the new answer once it
+// reloads. Reloading the matching tabs is what makes "Allow" take effect.
+function reloadTabsForSite(host, containerId) {
+  const normalizedHost = siteData.normalizeHost(host);
+  if (!normalizedHost) return 0;
+  const container = containerStore.normalizeContainerId(containerId);
+  let reloaded = 0;
+  for (const [tabId, view] of tabViews) {
+    if (!view || !view.webContents || view.webContents.isDestroyed()) continue;
+    if (containerStore.normalizeContainerId(getTabContainerId(tabId)) !== container) continue;
+    let url = '';
+    try { url = view.webContents.getURL(); } catch (e) { continue; }
+    if (siteData.hostFromUrl(url) !== normalizedHost) continue;
+    try {
+      view.webContents.reload();
+      reloaded += 1;
+    } catch (e) {}
+  }
+  return reloaded;
+}
+
 function getAllBrowserSessions() {
   const list = [session.defaultSession];
   for (const container of containerStore.getContainers()) {
@@ -6614,7 +6636,21 @@ require('./main/ipc/site-data')({
   readSitePermissions,
   writeSitePermissions,
   broadcastSiteDataChanged,
-  getPageActionTarget
+  getPageActionTarget,
+  reloadTabsForSite
+});
+// Link-bar permission badges and the three-dot Permissions submenu.
+require('./main/ipc/permissions')({
+  ipcMain,
+  siteData,
+  readSitePermissions,
+  writeSitePermissions,
+  recordSitePermission,
+  getSitePermissionDecision,
+  getPageActionTarget,
+  getContainerForWebContents,
+  broadcastSiteDataChanged,
+  reloadTabsForSite
 });
 // Settings reset and database maintenance IPC.
 require('./main/ipc/settings')({

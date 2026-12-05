@@ -23,7 +23,8 @@
     inspect: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>',
     container: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 9h18"></path><path d="M9 21V9"></path></svg>',
     database: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5v14a9 3 0 0 0 18 0V5"></path><path d="M3 12a9 3 0 0 0 18 0"></path></svg>',
-    reader: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"></path></svg>'
+    reader: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"></path></svg>',
+    permissions: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 6v6c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6z"></path><path d="m9 12 2 2 4-4"></path></svg>'
   };
 
   const DEFAULT_CONTAINER_ID = 'none';
@@ -105,6 +106,55 @@
       choices.push({ label: translate('no_container'), action: 'page-actions-move-container', payload: { containerId: DEFAULT_CONTAINER_ID } });
     }
     return choices;
+  }
+
+  function permissionStateLabel(decision) {
+    if (decision === 'allow') return translate('permission_allowed');
+    if (decision === 'block') return translate('permission_blocked');
+    return translate('permission_ask');
+  }
+
+  /**
+   * Rows for the Permissions submenu: one row per tracked permission with the
+   * current state on the right and the opposite action in its hover submenu.
+   * The same rows back the badge's own menu, so both entry points stay in step.
+   */
+  function buildPermissionSubmenu(permissions) {
+    const list = Array.isArray(permissions) ? permissions : [];
+    const rows = [];
+    for (const permission of list) {
+      if (!permission || !permission.name) continue;
+      const allowed = permission.decision === 'allow';
+      const blocked = permission.decision === 'block';
+      const actions = [];
+      if (!allowed) {
+        actions.push({
+          label: translate('permission_allow'),
+          action: 'page-actions-set-permission',
+          payload: { name: permission.name, decision: 'allow' }
+        });
+      }
+      if (!blocked) {
+        actions.push({
+          label: translate('permission_block'),
+          action: 'page-actions-set-permission',
+          payload: { name: permission.name, decision: 'block' }
+        });
+      }
+      if (allowed || blocked) {
+        actions.push({
+          label: translate('permission_ask_again'),
+          action: 'page-actions-set-permission',
+          payload: { name: permission.name, decision: 'ask' }
+        });
+      }
+      rows.push({
+        label: permission.label || permission.name,
+        accelerator: permissionStateLabel(permission.decision),
+        submenu: actions
+      });
+    }
+    return rows;
   }
 
   /**
@@ -190,6 +240,14 @@
     // Per-site data actions. The tab's own session (and therefore its container)
     // decides which cookie jar and cache are cleared.
     if (host) {
+      const permissionRows = buildPermissionSubmenu(ctx.permissions);
+      if (permissionRows.length > 0) {
+        items.push({
+          label: translate('permissions_menu'),
+          icon: ICONS.permissions,
+          submenu: permissionRows
+        });
+      }
       items.push({
         label: translate('site_data_menu'),
         icon: ICONS.database,
@@ -228,6 +286,8 @@
     ICONS,
     hostFromUrl,
     normalizeContainerId,
+    buildPermissionSubmenu,
+    buildPermissionMenu: buildPermissionSubmenu,
     buildPageActionsMenu
   };
 });

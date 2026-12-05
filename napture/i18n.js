@@ -528,6 +528,15 @@ const TRANSLATIONS = {
     permission_microphone: 'Microphone',
     permission_device: 'Device',
     permission_prompt_close: 'Close',
+    permissions_menu: 'Permissions',
+    permission_blocked: 'Blocked',
+    permission_allowed: 'Allowed',
+    permission_ask: 'Ask',
+    permission_ask_again: 'Ask every time',
+    permission_blocked_badges: 'Blocked permissions',
+    permission_blocked_badge: '{permission} blocked',
+    permission_updated: 'Permissions updated for this site.',
+    permission_update_failed: 'Could not update permissions. Try again.',
 
     // Downloads
     downloads_page_title: 'Downloads - Napture',

@@ -484,6 +484,21 @@ const addressLoadingBar = document.getElementById('address-loading-bar');
 const securityBadge = document.getElementById('security-badge');
 const shortcutsGrid = document.getElementById('shortcuts-grid');
 const pageActionsBtn = document.getElementById('page-actions-btn');
+const permissionBadgesEl = document.getElementById('permission-badges');
+
+// ---- Link-bar permission badges ----
+// The main process owns the permission decisions. This mirror renders only the
+// blocked ones, so a site that lost a permission is always visible in the link
+// bar and one click away from being fixed.
+const PERMISSION_ICONS = {
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"></rect><polygon points="16 10 22 7 22 17 16 14"></polygon></svg>',
+  microphone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>',
+  location: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>',
+  notifications: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.7 21a2 2 0 0 1-3.4 0"></path></svg>',
+  clipboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1"></rect></svg>'
+};
+let sitePermissionsState = { key: '', list: [], token: 0 };
+let permissionBadgeSignature = '';
 
 function updatePageLoadingState(isLoading) {
   const headerBar = document.getElementById('header-bar');
@@ -2261,6 +2276,7 @@ function updateHeaderVisibility(url) {
     document.body.classList.remove('is-welcome-tab');
   }
   updatePageActionsButton(url);
+  refreshSitePermissions();
 }
 
 // The three-dot page menu only makes sense for a real page, not the new-tab
@@ -2301,14 +2317,154 @@ function buildPageActionsMenuItems() {
     containers: choices,
     currentContainerId: normalizeContainerId(activeTab.containerId),
     readerModeAvailable: !!activeTab.readerModeAvailable,
-    readerModeActive: !!activeTab.readerModeActive
+    readerModeActive: !!activeTab.readerModeActive,
+    permissions: sitePermissionsState.list
   });
+}
+
+function activePermissionContext() {
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const url = activeTab ? activeTab.url : '';
+  const host = window.NapturePageActions && typeof window.NapturePageActions.hostFromUrl === 'function'
+    ? window.NapturePageActions.hostFromUrl(url)
+    : '';
+  return { host, containerId: normalizeContainerId(activeTab && activeTab.containerId) };
+}
+
+function renderPermissionBadges() {
+  if (!permissionBadgesEl) return;
+  const blocked = (sitePermissionsState.list || []).filter((permission) => (
+    permission && permission.decision === 'block'
+  ));
+  const signature = blocked.map((permission) => permission.name).join(',');
+  if (signature === permissionBadgeSignature) return;
+  permissionBadgeSignature = signature;
+  permissionBadgesEl.textContent = '';
+  permissionBadgesEl.classList.toggle('hidden', blocked.length === 0);
+
+  blocked.forEach((permission, index) => {
+    const label = String(permission.label || permission.name);
+    const badge = document.createElement('button');
+    badge.type = 'button';
+    badge.className = 'permission-badge is-entering';
+    badge.dataset.permission = permission.name;
+    const title = t('permission_blocked_badge', { permission: label });
+    badge.title = title;
+    badge.setAttribute('aria-label', title);
+
+    const labelEl = document.createElement('span');
+    labelEl.className = 'permission-badge-label';
+    labelEl.textContent = label;
+
+    const stateEl = document.createElement('span');
+    stateEl.className = 'permission-badge-state';
+    stateEl.textContent = t('permission_blocked');
+
+    const iconEl = document.createElement('span');
+    iconEl.className = 'permission-badge-icon';
+    iconEl.innerHTML = PERMISSION_ICONS[permission.name] || PERMISSION_ICONS.notifications;
+    const slashEl = document.createElement('span');
+    slashEl.className = 'permission-badge-slash';
+    iconEl.appendChild(slashEl);
+
+    badge.append(labelEl, stateEl, iconEl);
+    badge.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openPermissionMenu(badge);
+    });
+    permissionBadgesEl.appendChild(badge);
+
+    // Show the permission name next to the icon, then slide the text into the
+    // icon while the slash draws across it. The compact badge stays. Reduced
+    // motion collapses straight away instead of holding the label.
+    const reduceMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => {
+      if (!badge.isConnected) return;
+      badge.classList.remove('is-entering');
+      badge.classList.add('is-collapsed');
+    }, reduceMotion ? 0 : 850 + index * 90);
+  });
+}
+
+function refreshSitePermissions(force) {
+  const context = activePermissionContext();
+  if (!context.host) {
+    sitePermissionsState = { key: '', list: [], token: sitePermissionsState.token };
+    renderPermissionBadges();
+    return Promise.resolve([]);
+  }
+  const key = context.host + '|' + context.containerId;
+  if (!force && key === sitePermissionsState.key) return Promise.resolve(sitePermissionsState.list);
+
+  const api = window.naptureAPI || {};
+  if (typeof api.getSitePermissions !== 'function') return Promise.resolve(sitePermissionsState.list);
+
+  const token = ++sitePermissionsState.token;
+  let request;
+  try {
+    request = api.getSitePermissions();
+  } catch (e) {
+    return Promise.resolve(sitePermissionsState.list);
+  }
+  return Promise.resolve(request)
+    .then((result) => {
+      if (token !== sitePermissionsState.token) return sitePermissionsState.list;
+      if (!result || !Array.isArray(result.permissions)) return sitePermissionsState.list;
+      sitePermissionsState = { key, list: result.permissions, token };
+      renderPermissionBadges();
+      return result.permissions;
+    })
+    .catch(() => sitePermissionsState.list);
+}
+
+// The badge and the three-dot Permissions entry open the same hover menu, so
+// "Allow" or "Block" is never more than one click from the link bar.
+function openPermissionMenu(anchor) {
+  const items = window.NapturePageActions && typeof window.NapturePageActions.buildPermissionMenu === 'function'
+    ? window.NapturePageActions.buildPermissionMenu(sitePermissionsState.list)
+    : [];
+  if (!anchor || !items.length) return;
+  if (typeof closeAllPopups === 'function') closeAllPopups(anchor);
+  if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+    const rect = anchor.getBoundingClientRect();
+    window.naptureAPI.showTabContextMenu(items, {
+      x: Math.max(8, Math.round(rect.left)),
+      y: Math.round(rect.bottom + 6)
+    });
+  }
+}
+
+function updateSitePermission(name, decision) {
+  const api = window.naptureAPI || {};
+  if (!name || typeof api.setSitePermission !== 'function') return Promise.resolve(null);
+  return Promise.resolve(api.setSitePermission({ name, decision }))
+    .then((result) => {
+      if (!result || result.ok === false) {
+        showToast((result && result.error) || t('permission_update_failed'));
+        return null;
+      }
+      if (Array.isArray(result.permissions)) {
+        sitePermissionsState = { key: sitePermissionsState.key, list: result.permissions, token: sitePermissionsState.token };
+        renderPermissionBadges();
+      }
+      refreshSitePermissions(true);
+      showToast(t('permission_updated'));
+      return result;
+    })
+    .catch(() => {
+      showToast(t('permission_update_failed'));
+      return null;
+    });
 }
 
 function openPageActionsMenu() {
   if (!pageActionsBtn || isToolbarCustomizing) return;
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   if (!activeTab || isWelcomeUrl(activeTab.url) || isInternalUrl(activeTab.url)) return;
+  // The cached list is kept current on every navigation and by the
+  // site-data-changed broadcast, so the menu opens without a round trip.
   const items = buildPageActionsMenuItems();
   if (!items.length) return;
 
@@ -2378,6 +2534,9 @@ function handlePageAction(action, payload) {
       setCustomBackgroundRules(api.removeRule(readCustomBackgroundRules(), ruleId));
       break;
     }
+    case 'page-actions-set-permission':
+      updateSitePermission(payload && payload.name, payload && payload.decision);
+      break;
     case 'page-actions-inspect':
       if (window.naptureAPI && window.naptureAPI.inspectActiveTab) window.naptureAPI.inspectActiveTab();
       break;
@@ -2481,6 +2640,12 @@ if (pageActionsBtn) {
     event.stopPropagation();
     openPageActionsMenu();
   });
+}
+
+// A prompt answered (or a Settings reset) changes decisions elsewhere; mirror
+// the new state in the badge row immediately.
+if (window.naptureAPI && typeof window.naptureAPI.onSiteDataChanged === 'function') {
+  window.naptureAPI.onSiteDataChanged(() => { refreshSitePermissions(true); });
 }
 
 function switchTab(tabId) {
