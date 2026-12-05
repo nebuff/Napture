@@ -122,7 +122,7 @@ describe('Design system - tokens', () => {
       '--bg-app', '--bg-sidebar', '--bg-darkest', '--bg-dark', '--bg-surface',
       '--bg-surface-glass', '--bg-surface-glass-solid', '--bg-backdrop',
       '--bg-card', '--bg-input', '--bg-hover', '--bg-active',
-      '--border-color', '--border-overlay', '--border-focus',
+      '--border-color', '--border-overlay', '--border-subtle', '--border-focus',
       '--text-primary', '--text-secondary', '--text-muted',
       '--accent', '--accent-hover', '--danger', '--danger-hover', '--success',
       '--font-main', '--radius-base', '--radius-large', '--shadow-popup',

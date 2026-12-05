@@ -422,6 +422,7 @@ body.light-theme {
 
   --border-color: var(--nb-border-subtle);
   --border-overlay: var(--nb-border-subtle);
+  --border-subtle: var(--nb-border-subtle);
   --border-focus: var(--nb-border-focus);
 
   --text-primary: var(--nb-text-primary);
@@ -473,6 +474,7 @@ body.light-theme,
   --bg-active: var(--nb-bg-active);
   --border-color: var(--nb-border);
   --border-overlay: var(--nb-border);
+  --border-subtle: var(--nb-border);
   --text-primary: var(--nb-text-primary);
   --text-secondary: var(--nb-text-secondary);
   --text-muted: var(--nb-text-muted);

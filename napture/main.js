@@ -1877,6 +1877,7 @@ function createWarmWindow() {
     mruTabs: [],
     activeTabId: null,
     lastViewportBounds: null,
+    viewportInsets: null,
     isHtmlFullscreen: false,
     tabs: new Set(),
     pinnedTabs: new Set(),
@@ -2048,6 +2049,7 @@ function createBrowserWindow(options = {}) {
     mruTabs: [],
     activeTabId: null,
     lastViewportBounds: null,
+    viewportInsets: null,
     isHtmlFullscreen: false,
     tabs: new Set(),
     pinnedTabs: new Set(),
@@ -2250,7 +2252,9 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
 
   // Compute bounds matching #viewport-placeholder. Callers that pass
   // useLiveBounds (window resize, tab switch) rebuild the layout from the
-  // cached sidebar offset; otherwise the renderer's last measured bounds win.
+  // chrome insets last measured by the renderer; otherwise the renderer's
+  // exact last bounds win. The old fixed 52px header fallback ignored custom
+  // top panels, so switching tabs moved the page under the link bar.
   let x, y, w, h;
 
   if (!useLiveBounds && state.lastViewportBounds && state.lastViewportBounds.width > 0 && state.lastViewportBounds.height > 0) {
@@ -2258,9 +2262,14 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     y = Math.max(0, Math.round(state.lastViewportBounds.y));
     w = Math.max(0, Math.min(Math.round(state.lastViewportBounds.width), winW - x));
     h = Math.max(0, Math.min(Math.round(state.lastViewportBounds.height), winH - y));
+  } else if (state.viewportInsets) {
+    const insets = state.viewportInsets;
+    x = Math.max(0, Math.min(Math.round(insets.left), winW));
+    y = Math.max(0, Math.min(Math.round(insets.top), winH));
+    w = Math.max(0, winW - x - Math.max(0, Math.round(insets.right)));
+    h = Math.max(0, winH - y - Math.max(0, Math.round(insets.bottom)));
   } else {
-    // Layout constants: cached sidebar width, right/bottom padding 12px,
-    // header height 48px, top padding 4px.
+    // First launch before the renderer has measured the chrome: legacy layout.
     x = Number.isFinite(state.sidebarWidth) ? state.sidebarWidth : 240;
     y = 52;
     w = Math.max(0, winW - x - 12);

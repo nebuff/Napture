@@ -94,10 +94,44 @@ describe('KDE-style panel and widget chrome', () => {
     expect(layout.panels.some((panel) => panel.widgets.some((widget) => widget.type === 'link'))).toBe(true);
   });
 
+  it('stacks panels on the same edge and reorders them above or below', () => {
+    panelLayout.enterEditMode();
+    const addPanel = (edge) => {
+      document.getElementById('btn-panel-add-panel').click();
+      document.querySelector('#panel-add-panel-menu [data-add-edge="' + edge + '"]').click();
+    };
+
+    addPanel('top');
+    const first = panelLayout.getLayout().panels[panelLayout.getLayout().panels.length - 1];
+    addPanel('top');
+    const second = panelLayout.getLayout().panels[panelLayout.getLayout().panels.length - 1];
+
+    const topOrder = () => panelLayout.getLayout().panels.filter((panel) => panel.edge === 'top').map((panel) => panel.id);
+    const dockOrder = () => Array.from(document.querySelectorAll('#panel-dock-top > .chrome-panel')).map((el) => el.dataset.panelId);
+
+    expect(topOrder()).toEqual(['panel-top', first.id, second.id]);
+    expect(dockOrder()).toEqual(['panel-top', first.id, second.id]);
+
+    // The newly added panel is selected; move it above its neighbour.
+    document.querySelector('#panel-order-switch [data-panel-order="up"]').click();
+    expect(topOrder()).toEqual(['panel-top', second.id, first.id]);
+    expect(dockOrder()).toEqual(['panel-top', second.id, first.id]);
+
+    document.querySelector('#panel-order-switch [data-panel-order="down"]').click();
+    expect(topOrder()).toEqual(['panel-top', first.id, second.id]);
+
+    expect(CHROME_CSS).toMatch(/#panel-dock-top,\s*#panel-dock-bottom\s*\{[^}]*flex-direction:\s*column/s);
+    expect(CHROME_CSS).toMatch(/#panel-dock-left,\s*#panel-dock-right\s*\{[^}]*flex-direction:\s*row/s);
+
+    // Remove the empty extras so later tests start from the core layout.
+    document.getElementById('btn-customizer-restore-defaults').click();
+    expect(panelLayout.getLayout().panels).toHaveLength(2);
+  });
+
   it('moves a widget between panels with drag and drop', () => {
     // Reset first so this test starts from the known default layout.
     document.getElementById('btn-customizer-restore-defaults').click();
-    const source = document.querySelector('#header-bar [data-widget-id="bookmarks-btn"]');
+    const source = document.querySelector('#header-bar [data-widget-id="downloads-btn"]');
     const target = document.querySelector('#sidebar [data-widget-id="pinned"]');
     expect(source).not.toBeNull();
     expect(target).not.toBeNull();
@@ -107,9 +141,29 @@ describe('KDE-style panel and widget chrome', () => {
     target.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, clientY: 1 }));
 
     const layout = panelLayout.getLayout();
-    expect(layout.panels[0].widgets.some((widget) => widget.id === 'bookmarks-btn')).toBe(false);
-    expect(layout.panels[1].widgets.some((widget) => widget.id === 'bookmarks-btn')).toBe(true);
-    expect(document.querySelector('#sidebar [data-widget-id="bookmarks-btn"]')).not.toBeNull();
+    expect(layout.panels[0].widgets.some((widget) => widget.id === 'downloads-btn')).toBe(false);
+    expect(layout.panels[1].widgets.some((widget) => widget.id === 'downloads-btn')).toBe(true);
+    expect(document.querySelector('#sidebar [data-widget-id="downloads-btn"]')).not.toBeNull();
+  });
+
+  it('keeps the bookmarks section mounted when its widget moves to another panel', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const source = document.querySelector('#sidebar [data-widget-id="bookmarks"]');
+    const target = document.querySelector('#header-bar [data-widget-id="address-container"]');
+    expect(source).not.toBeNull();
+    expect(target).not.toBeNull();
+
+    source.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    target.dispatchEvent(new MouseEvent('dragover', { bubbles: true, cancelable: true, clientX: 1, clientY: 1 }));
+    target.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 1, clientY: 1 }));
+
+    expect(document.querySelector('#sidebar [data-widget-id="bookmarks"]')).toBeNull();
+    const moved = document.querySelector('#header-bar [data-widget-id="bookmarks"]');
+    expect(moved).not.toBeNull();
+    expect(moved.querySelector('.bookmarks-section')).not.toBeNull();
+    expect(moved.querySelector('#bookmarks-container')).not.toBeNull();
+
+    document.getElementById('btn-customizer-restore-defaults').click();
   });
 
   it('renders sidebar actions in one bottom row instead of a centered list', () => {
@@ -125,9 +179,105 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/\.sidebar-bottom\.panel-widgets-host\s*\{[^}]*flex-direction:\s*row/s);
   });
 
-  it('top-aligns tab lists instead of centering them in a stretched slot', () => {
-    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--tabs\s*\{[^}]*flex:\s*0 0 auto/s);
+  it('makes tabs the flexible filler and top-aligns the tab list', () => {
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--tabs\s*\{[^}]*flex:\s*1 1 auto/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--tabs #tabs-container\s*\{[^}]*flex:\s*1 1 auto/s);
     expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top > \.panel-widget--tabs[\s\S]*?justify-content:\s*flex-start/s);
+  });
+
+  it('hides empty bookmarks only while no drag is in progress', () => {
+    const hideRule = CHROME_CSS.match(/body:not\(\.panel-edit-mode\)[^{]+\{\s*display:\s*none !important;/s);
+    expect(hideRule).not.toBeNull();
+    expect(hideRule[0]).toContain('.panel-widget--pinned');
+    expect(hideRule[0]).toContain('.panel-widget--bookmarks');
+    // The selector must release the hidden widget as soon as a drag starts.
+    expect(hideRule[0]).toContain(':not(.dragging-tab)');
+    expect(hideRule[0]).toContain(':not(.dragging-pinned-site)');
+    // The layout editor still has to expose the empty widget as a slot.
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.panel-widget--bookmarks \.bookmarks-section\.is-empty\s*\{[^}]*display:\s*flex/s);
+  });
+
+  it('uses tabs as the sidebar spacer and drops the separate bookmarks button', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const layout = panelLayout.getLayout();
+    const topWidgets = layout.panels[0].widgets;
+    const sidebarWidgets = layout.panels[1].widgets;
+
+    expect(topWidgets.some((widget) => widget.id === 'bookmarks-btn')).toBe(false);
+    expect(document.getElementById('bookmarks-btn')).toBeNull();
+
+    const types = sidebarWidgets.map((widget) => widget.type);
+    const tabsIndex = types.indexOf('tabs');
+    expect(tabsIndex).toBeGreaterThan(-1);
+    expect(types).not.toContain('spacer');
+    expect(types).toContain('separator');
+
+    // Every widget after tabs is pushed into the real bottom row.
+    const bottomIds = Array.from(document.querySelectorAll('#sidebar .sidebar-bottom .panel-widget'))
+      .map((widget) => widget.dataset.widgetId);
+    expect(bottomIds).toEqual(sidebarWidgets.slice(tabsIndex + 1).map((widget) => widget.id));
+    expect(bottomIds).toContain('newtab-btn');
+
+    document.getElementById('btn-panel-add-widget').click();
+    expect(document.querySelector('#customizer-palette-grid [data-catalog-id="bookmarks-btn"]')).toBeNull();
+    document.getElementById('btn-panel-widget-sheet-close').click();
+  });
+
+  it('wraps the action row and hides empty pins and bookmarks until a drag', () => {
+    expect(CHROME_CSS).toMatch(/\.sidebar-bottom\.panel-widgets-host\s*\{[^}]*flex-wrap:\s*wrap/s);
+    expect(CHROME_CSS).toMatch(/\.sidebar-bottom\.panel-widgets-host\s*\{[^}]*align-content:\s*flex-end/s);
+    expect(CHROME_CSS).toMatch(/\.panel-widget--pinned:has\(\.pinned-shortcuts\.is-empty:not\(\.is-dragging\)\)/);
+    // Empty bookmarks take no room, but the existing drag rules reveal the
+    // section as a drop target while a tab or pinned site is dragged.
+    expect(CHROME_CSS).toMatch(/\.panel-widget--bookmarks:has\(\.bookmarks-section\.is-empty\)\s*\{[^}]*display:\s*none/s);
+    expect(CHROME_CSS).not.toMatch(/\.bookmarks-empty-hint/);
+    expect(CHROME_CSS).toMatch(/body\.dragging-tab \.bookmarks-section\.is-empty/);
+    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget--bookmarks:has\(\.bookmarks-section\.is-empty\)\)/);
+    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget--pinned:has\(\.pinned-shortcuts\.is-empty/);
+  });
+
+  it('stretches sidebar widget content to the panel width', () => {
+    const widthRule = CHROME_CSS.match(/\.chrome-panel--vertical \.panel-widget--pinned \.pinned-shortcuts,[\s\S]*?\{\s*width:\s*100%/);
+    expect(widthRule).not.toBeNull();
+    expect(widthRule[0]).toContain('.panel-widget--bookmarks .bookmarks-section');
+    expect(widthRule[0]).toContain('.panel-widget--tabs .tabs-section');
+  });
+
+  it('keeps bookmark and tab labels in vertical panels, icons in horizontal ones', () => {
+    expect(CHROME_CSS).not.toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks \.bookmark-item\s*\{[^}]*width:\s*32px/s);
+    expect(CHROME_CSS).not.toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks \.bookmark-item \.tab-title\s*\{[^}]*display:\s*none/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\s*\{[^}]*flex:\s*0 1 auto/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks \.bookmark-item\s*\{[^}]*width:\s*32px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks \.bookmark-item \.tab-title\s*\{[^}]*display:\s*none/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks \.bookmark-folder-group\s*\{[^}]*flex-direction:\s*row/s);
+    // Tabs keep their labels in every orientation.
+    expect(CHROME_CSS).not.toMatch(/\.chrome-panel--vertical \.panel-widget--tabs \.tab\s*\{[^}]*width:\s*32px/s);
+    expect(CHROME_CSS).not.toMatch(/\.chrome-panel--vertical \.panel-widget--tabs \.tab \.tab-title\s*\{[^}]*display:\s*none/s);
+    // An empty bookmarks widget still gets a usable slot in the layout editor.
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.panel-widget--bookmarks \.bookmarks-section\.is-empty\s*\{[^}]*min-width:\s*32px/s);
+  });
+
+  it('reverses the wrapped action row into a corner-preserving rail list', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const sidebar = panelLayout.getLayout().panels[1];
+    sidebar.widgets.push(
+      { id: 'downloads-btn', type: 'system', enabled: true },
+      { id: 'history-btn', type: 'system', enabled: true }
+    );
+    panelLayout.render();
+
+    const readOrder = () => Array.from(document.querySelectorAll('#sidebar .sidebar-bottom .panel-widget'))
+      .map((widget) => widget.dataset.widgetId);
+    const expandedOrder = readOrder();
+    expect(expandedOrder).toEqual(['newtab-btn', 'downloads-btn', 'history-btn']);
+
+    document.body.classList.add('sidebar-collapsed');
+    panelLayout.render();
+    expect(readOrder()).toEqual(['history-btn', 'downloads-btn', 'newtab-btn']);
+
+    document.body.classList.remove('sidebar-collapsed');
+    panelLayout.render();
+    expect(readOrder()).toEqual(expandedOrder);
   });
 
   it('lets the address bar be resized from a drag handle in the editor', () => {
@@ -162,6 +312,49 @@ describe('KDE-style panel and widget chrome', () => {
     expect(sheet.textContent).not.toContain('Panels can sit on every edge');
     expect(sheet.textContent).not.toContain('Click to place');
     expect(document.getElementById('panel-editor-selection')).toBeNull();
+    expect(document.querySelector('#customizer-palette-grid [data-catalog-id="bookmarks-btn"]')).toBeNull();
+  });
+
+  it('removes the sidebar and offers it again from the Add panel menu', () => {
+    panelLayout.enterEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const sidebar = document.getElementById('sidebar');
+    sidebar.querySelector('.sidebar-top').click();
+
+    const deleteBtn = document.getElementById('btn-panel-delete');
+    expect(deleteBtn.classList.contains('is-hidden')).toBe(false);
+    expect(deleteBtn.title).toBe('Remove sidebar');
+    deleteBtn.click();
+
+    expect(panelLayout.getLayout().panels.map((panel) => panel.id)).toEqual(['panel-top']);
+    expect(sidebar.style.display).toBe('none');
+
+    document.getElementById('btn-panel-add-panel').click();
+    const addSidebar = document.getElementById('panel-add-sidebar-option');
+    expect(addSidebar.classList.contains('hidden')).toBe(false);
+    addSidebar.click();
+
+    const restored = panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-sidebar');
+    expect(restored).toBeDefined();
+    expect(restored.edge).toBe('left');
+    expect(restored.widgets.some((widget) => widget.id === 'bookmarks')).toBe(true);
+    expect(document.querySelector('#sidebar [data-widget-id="bookmarks"]')).not.toBeNull();
+    expect(sidebar.style.display).not.toBe('none');
+  });
+
+  it('keeps the link bar visible and clickable on the welcome page', () => {
+    const rule = CHROME_CSS.match(/#header-bar\.is-welcome-tab \.panel-widget--browser\s*\{[^}]*\}/s);
+    expect(rule).not.toBeNull();
+    expect(rule[0]).toContain('opacity: 1 !important');
+    expect(rule[0]).toContain('pointer-events: auto !important');
+    expect(rule[0]).not.toContain('pointer-events: none');
+  });
+
+  it('keeps top tab strips at browser-sized tabs with a divider between bars', () => {
+    expect(CHROME_CSS).toMatch(/#header-bar \.panel-widget--tabs \.tab\s*\{[^}]*width:\s*190px/s);
+    expect(CHROME_CSS).toMatch(/#header-bar \.panel-widget--tabs \.tab\s*\{[^}]*max-width:\s*230px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--tabs\s*\{[^}]*flex:\s*0 1 auto/s);
+    expect(CHROME_CSS).toMatch(/#panel-dock-top > \.chrome-panel--horizontal \+ \.chrome-panel--horizontal\s*\{[^}]*border-top:\s*1px solid var\(--border-subtle\)/s);
   });
 
   it('styles the editor surface like the native Napture menu, without glass or shadow', () => {

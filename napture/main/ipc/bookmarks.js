@@ -10,6 +10,35 @@ module.exports = function registerBookmarkIpc(deps) {
     scheduleDebouncedSyncPush
   } = deps;
 
+  // Older/API bookmark writes only touched the flat table while the UI reads
+  // the authoritative bookmarks_tree setting. Rebuild a tree for those rows so
+  // a bookmark added through add-bookmark is never silently invisible.
+  function treeFromFlatBookmarks(rows) {
+    const nodes = new Map();
+    rows.forEach((row) => {
+      if (!row) return;
+      const isFolder = Number(row.is_folder) === 1;
+      nodes.set(row.id, {
+        id: 'db-' + row.id,
+        type: isFolder ? 'folder' : 'link',
+        title: row.title || (isFolder ? 'Bookmarks Folder' : row.url || 'Bookmark'),
+        url: isFolder ? '' : (row.url || ''),
+        dateAdded: row.date_added || Date.now(),
+        ...(isFolder ? { children: [] } : {})
+      });
+    });
+
+    const roots = [];
+    rows.forEach((row) => {
+      const node = row && nodes.get(row.id);
+      if (!node) return;
+      const parent = row.parent_id ? nodes.get(row.parent_id) : null;
+      if (parent && Array.isArray(parent.children)) parent.children.push(node);
+      else roots.push(node);
+    });
+    return roots;
+  }
+
   ipcMain.handle('add-bookmark', (event, { title, url, parentId, isFolder }) => {
     return db.addBookmark(title, url, parentId, isFolder);
   });
@@ -24,6 +53,9 @@ module.exports = function registerBookmarkIpc(deps) {
 
   ipcMain.handle('get-bookmarks-tree', () => {
     const tree = getSetting('bookmarks_tree', null);
+    if (Array.isArray(tree) && tree.length > 0) return tree;
+    const flat = db.getBookmarks();
+    if (Array.isArray(flat) && flat.length > 0) return treeFromFlatBookmarks(flat);
     return Array.isArray(tree) ? tree : null;
   });
 

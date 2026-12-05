@@ -861,7 +861,7 @@ body.dragging-tab .pinned-shortcuts,
 body.dragging-bookmark .pinned-shortcuts {
   display: flex !important;
   height: auto !important;
-  min-height: 60px !important;
+  min-height: 44px !important;
   margin-bottom: 8px !important;
   opacity: 1 !important;
   overflow: visible !important;
@@ -895,8 +895,9 @@ body.dragging-bookmark .pinned-shortcuts {
   transition: border-color 0.2s, background-color 0.2s, min-height 0.2s;
 }
 
-body.dragging-tab .shortcuts-grid {
-  min-height: 52px !important;
+body.dragging-tab .shortcuts-grid,
+body.dragging-bookmark .shortcuts-grid {
+  min-height: 40px !important;
   width: 100% !important;
   display: grid !important;
   grid-template-columns: repeat(4, 1fr) !important;
@@ -1862,7 +1863,8 @@ body:not(.is-welcome-tab) .welcome-search-wrapper {
   transition: border-color 0.2s, background-color 0.2s;
 }
 
-/* Hide bookmarks section when empty */
+/* Hide the bookmarks section when empty. The drag rules below bring it back
+   as a drop target while a tab, bookmark or pinned site is being dragged. */
 .bookmarks-section.is-empty {
   display: none;
 }
@@ -3475,6 +3477,10 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
 
 .sidebar-bottom.panel-widgets-host {
   flex-direction: row;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  justify-content: flex-start;
+  row-gap: 4px;
 }
 
 .sidebar-bottom.panel-widgets-host.is-empty {
@@ -3986,8 +3992,8 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
 #panel-dock-top,
 #panel-dock-bottom {
   display: flex;
-  flex-direction: row;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   width: 100%;
   flex: 0 0 auto;
   min-height: 0;
@@ -4023,10 +4029,10 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
 #panel-dock-right { order: 2; }
 
 #header-bar {
-  width: auto !important;
+  width: 100% !important;
   max-width: none !important;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   padding: 0 !important;
   height: var(--panel-thickness, var(--header-height));
 }
@@ -4075,12 +4081,19 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
 .chrome-panel.panel-extra.chrome-panel--horizontal {
   display: flex;
   align-items: center;
-  flex: 1 1 0;
+  flex: 0 0 auto;
   width: 100%;
   height: var(--panel-thickness, 44px);
   padding: 0 10px;
-  border-left: 1px solid var(--border-subtle);
+  border-top: none;
+  border-left: none;
   -webkit-app-region: drag;
+}
+
+/* Stacked top panels need a divider between them. The first panel has none so
+   the window edge stays clean, and a second bar reads as its own row. */
+#panel-dock-top > .chrome-panel--horizontal + .chrome-panel--horizontal {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .chrome-panel.panel-extra.chrome-panel--vertical {
@@ -4196,19 +4209,39 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
   min-width: 120px;
 }
 
+/* Tabs are the flexible filler in a vertical panel: they absorb every pixel
+   the pinned and bookmark widgets do not use, so a spacer is redundant. */
 .chrome-panel--vertical .panel-widget--tabs {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
   min-height: 0;
   align-self: stretch;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: flex-start;
 }
 
 .chrome-panel--vertical .panel-widget--tabs .tabs-section {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chrome-panel--vertical .panel-widget--tabs #tabs-container {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The empty-tab card was content-sized with side margins, so it stopped short
+   of the list edges. Fill the strip just like a real tab row. */
+.chrome-panel--vertical .panel-widget--tabs #tabs-container .tabs-empty {
+  width: 100%;
+  margin: 4px 0;
 }
 
 /* Pinned sites, bookmarks and tabs start at the top of the sidebar instead of
@@ -4225,9 +4258,53 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
   flex-shrink: 0;
 }
 
+/* A vertical panel's widget is a row flexbox, so its content would otherwise
+   shrink to its widest row. Let the pinned grid, bookmarks list and tab strip
+   fill the sidebar width, matching their old direct-child layout. */
+.chrome-panel--vertical .panel-widget--pinned .pinned-shortcuts,
+.chrome-panel--vertical .panel-widget--pinned .shortcuts-grid,
+.chrome-panel--vertical .panel-widget--bookmarks .bookmarks-section,
+.chrome-panel--vertical .panel-widget--bookmarks #bookmarks-container,
+.chrome-panel--vertical .panel-widget--tabs .tabs-section {
+  width: 100%;
+  min-width: 0;
+}
+
+/* An empty pinned or bookmarks widget gives its whole slot back instead of
+   leaving a gap. While a tab, bookmark or pinned site is being dragged the
+   drop-row rules bring it back, and the panel editor keeps every widget
+   reachable. */
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging)),
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--bookmarks:has(.bookmarks-section.is-empty) {
+  display: none !important;
+}
+
+/* The layout editor has to show every widget, including an empty bookmarks
+   slot, or it cannot be selected, moved or removed there. */
+body.panel-edit-mode .panel-widget--bookmarks .bookmarks-section.is-empty {
+  display: flex !important;
+  min-width: 32px;
+  min-height: 32px;
+  width: 100%;
+}
+
+/* A divider that only separates two empty widgets adds noise. Hide the
+   separator when both neighbours have nothing to show, in either order. */
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging))
+  + .panel-widget--separator:has(+ .panel-widget--bookmarks:has(.bookmarks-section.is-empty)),
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--bookmarks:has(.bookmarks-section.is-empty)
+  + .panel-widget--separator:has(+ .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging))) {
+  display: none !important;
+}
+
 .chrome-panel--horizontal .panel-widget--bookmarks {
-  flex: 0 1 210px;
-  min-width: 90px;
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 32px;
 }
 
 .panel-widget--spacer {
@@ -4302,6 +4379,14 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
    Orientation-aware widgets: tabs, bookmarks and pinned sites work in a
    vertical sidebar and as a horizontal strip along the top or bottom.
    -------------------------------------------------------------------------- */
+/* A top tab strip hugs its tabs so the new-tab button sits right after the
+   last one, like a regular browser, instead of at the far edge of the bar. */
+.chrome-panel--horizontal .panel-widget--tabs {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
 .chrome-panel--horizontal .panel-widget--tabs .tabs-section,
 .panel-widget--tabs .tabs-section {
   flex: 1 1 auto;
@@ -4322,10 +4407,13 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
 
 .chrome-panel--horizontal #tabs-container,
 #header-bar .panel-widget--tabs #tabs-container {
+  flex: 1 1 auto;
   flex-direction: row;
   align-items: center;
   gap: 3px;
+  min-width: 0;
   min-height: 0;
+  width: 100%;
   height: 100%;
   padding: 4px 2px;
   overflow-x: auto;
@@ -4407,17 +4495,83 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
   display: none;
 }
 
+/* Horizontal panels show bookmarks as favicon tiles. The label would turn the
+   toolbar into a row of truncated text; the favicon plus its native tooltip is
+   enough, and folders expand their children inline as more tiles. Vertical
+   panels keep the full labeled rows. */
 .chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item {
-  width: auto;
-  max-width: 180px;
-  min-width: 60px;
-  flex: 0 0 auto;
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  flex: 0 0 32px;
   height: 32px;
-  padding: 0 8px;
+  padding: 0 !important;
+  justify-content: center;
+  gap: 0;
+  margin: 0;
 }
 
 .chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item .tab-title {
+  display: none !important;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item .bookmark-folder-icon {
+  margin-right: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-folder-group {
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: center;
+  width: auto;
+  gap: 4px;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-children-wrapper {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: auto;
+  overflow: visible;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-children-wrapper.collapsed {
+  display: none;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-children {
+  flex-direction: row;
+  gap: 4px;
+  overflow: visible;
+}
+
+/* Renaming needs a wider field than a 32px tile. */
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item:has(.bookmark-inline-rename) {
+  width: 130px;
+  min-width: 130px;
   max-width: 130px;
+  padding: 0 8px !important;
+}
+
+/* Keep the drift-revert chip inside the tile instead of widening it. */
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-revert-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
+  background-color: var(--bg-active);
+  opacity: 0;
+  z-index: 2;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item:hover .bookmark-revert-btn {
+  opacity: 1;
 }
 
 .chrome-panel--horizontal .panel-widget--pinned {
@@ -4442,12 +4596,14 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
   flex-shrink: 0;
 }
 
-/* Welcome tab keeps the old calm chrome: browser widgets fade out. */
+/* Browser widgets stay visible and clickable on the welcome/new-tab page.
+   The old calm-chrome fade blanked the whole link bar whenever a new tab was
+   active, which made a custom top panel look broken and left every control
+   there unclickable. */
 #header-bar.is-welcome-tab .panel-widget--browser {
-  opacity: 0 !important;
-  pointer-events: none !important;
-  transform: translateY(8px) scale(0.98);
-  transition: opacity 0.24s ease, transform 0.24s ease;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transform: none !important;
 }
 
 /* --------------------------------------------------------------------------
@@ -4972,7 +5128,8 @@ body.is-resizing-panel .chrome-panel {
   flex-shrink: 0;
 }
 
-.panel-edge-switch {
+.panel-edge-switch,
+.panel-order-switch {
   display: flex;
   align-items: center;
   gap: 1px;

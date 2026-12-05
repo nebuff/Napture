@@ -485,7 +485,7 @@ function renderCustomBookmarks() {
       section.classList.remove('is-empty');
     }
   }
-  
+
   function renderList(list, parentEl, level = 0, isParentMinimizedWithActiveDescendant = false) {
     // Bolt Optimization: Batch DOM insertions using DocumentFragment to prevent browser reflows & layout thrashing during iteration
     const fragment = (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function')
@@ -635,6 +635,10 @@ function renderCustomBookmarks() {
         arrow.className = 'bookmark-folder-icon';
         arrow.innerHTML = `<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><path class="folder-open-path" d="M2 12l2 7h16l2-7H2z" stroke="none"></path></svg>`;
         btn.appendChild(arrow);
+        // Horizontal icon tiles still need an accessible name and tooltip.
+        btn.setAttribute('role', 'button');
+        btn.setAttribute('aria-label', item.title || t('bookmarks'));
+        btn.title = item.title || t('bookmarks');
         
         if (item._pendingRename) {
           // Inline rename input instead of title span
@@ -908,7 +912,8 @@ function renderCustomBookmarks() {
         
         btn.setAttribute('role', 'button');
         btn.setAttribute('aria-label', item.title || t('bookmark'));
-        // Native tooltip keeps bookmarked tabs identifiable in the collapsed rail.
+        // Native tooltip keeps bookmarked tabs identifiable in the collapsed rail
+        // and the horizontal icon strip.
         btn.title = item.title || item.url || t('bookmark');
         
         btn.addEventListener('click', (e) => {

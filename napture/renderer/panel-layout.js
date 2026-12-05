@@ -21,14 +21,15 @@
   const EDGES = ['top', 'bottom', 'left', 'right'];
   const HORIZONTAL_EDGES = new Set(['top', 'bottom']);
   const MULTI_TYPES = new Set(['spacer', 'separator', 'link']);
-  const CORE_PANELS = new Set(['panel-top', 'panel-sidebar']);
+  // Only the top bar is mandatory. The sidebar can be removed and added back.
+  const CORE_PANELS = new Set(['panel-top']);
   const REQUIRED_WIDGETS = new Set(['brand-menu-btn', 'address-container']);
   const PANEL_SIZE_MIN = 40;
   const PANEL_SIZE_MAX_HORIZONTAL = 320;
   const PANEL_SIZE_MAX_VERTICAL = 520;
   const WIDGET_WIDTH_MIN = 120;
   const WIDGET_WIDTH_MAX = 900;
-  const LAYOUT_VERSION = 2;
+  const LAYOUT_VERSION = 3;
 
   const ICONS = {
     brand: '<img src="logo.png" class="panel-palette-brand-logo" width="16" height="16" alt="">',
@@ -53,7 +54,11 @@
     sliders: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="17" x2="20" y2="17"></line><circle cx="9" cy="7" r="2"></circle><circle cx="15" cy="17" r="2"></circle></svg>',
     trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>',
     plus: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
-    close: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
+    close: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
+    chevronUp: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"></polyline></svg>',
+    chevronDown: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>',
+    chevronLeft: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>',
+    chevronRight: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>'
   };
 
   const EDGE_ICONS = {
@@ -74,7 +79,6 @@
     { id: 'tabs', type: 'tabs', group: 'Tabs & Bookmarks', name: 'Tabs', desc: 'Your open tabs. Works vertically or as a top tab strip.', icon: ICONS.tabs },
     { id: 'pinned', type: 'pinned', group: 'Tabs & Bookmarks', name: 'Pinned Sites', desc: 'Pinned shortcuts and dragged-in sites.', icon: ICONS.pinned },
     { id: 'bookmarks', type: 'bookmarks', group: 'Tabs & Bookmarks', name: 'Bookmarks', desc: 'The bookmarks list, docks anywhere.', icon: ICONS.bookmark },
-    { id: 'bookmarks-btn', type: 'system', group: 'Tabs & Bookmarks', name: 'Bookmarks Button', desc: 'Show or hide the sidebar.', icon: ICONS.sidebar },
     { id: 'downloads-btn', type: 'system', group: 'Tabs & Bookmarks', name: 'Downloads', desc: 'Recent downloads popup.', icon: ICONS.downloads },
     { id: 'history-btn', type: 'system', group: 'Tabs & Bookmarks', name: 'History', desc: 'Recent browsing history popup.', icon: ICONS.history },
     { id: 'window-controls', type: 'window-controls', group: 'Window', name: 'Window Controls', desc: 'Minimize, maximize and close.', icon: ICONS.window },
@@ -93,6 +97,14 @@
   let pendingLinkTarget = null;
   let paletteSearch = '';
   let counter = 0;
+  let sidebarBottomRows = [];
+  let sidebarBottomOrder = [];
+  // Widget ids the sidebar had when it was removed, so adding it back can pull
+  // them home instead of leaving them in whichever panel they were folded to.
+  let removedSidebarWidgets = null;
+  let sidebarStateObserver = null;
+  let sidebarResizeObserver = null;
+  let lastSidebarCollapsed = null;
 
   const sources = new Map();
   const dynamicNodes = new Map();
@@ -190,7 +202,6 @@
             { id: nextUid('spacer'), type: 'spacer', enabled: true },
             defaultWidget('downloads-btn', 'system'),
             defaultWidget('history-btn', 'system'),
-            defaultWidget('bookmarks-btn', 'system'),
             defaultWidget('window-controls', 'window-controls')
           ]
         },
@@ -200,9 +211,11 @@
           thickness: 240,
           widgets: [
             defaultWidget('pinned', 'pinned'),
+            { id: nextUid('sep'), type: 'separator', enabled: true },
             defaultWidget('bookmarks', 'bookmarks'),
+            // Tabs are the flexible filler: everything after them is pushed
+            // into the bottom action row, so no extra spacer is needed.
             defaultWidget('tabs', 'tabs'),
-            { id: nextUid('spacer'), type: 'spacer', enabled: true },
             defaultWidget('newtab-btn', 'system')
           ]
         }
@@ -332,6 +345,8 @@
       try { input = JSON.parse(input); } catch (e) { input = null; }
     }
     if (!input || typeof input !== 'object' || !Array.isArray(input.panels)) input = defaultLayout();
+    const sourceVersion = Number(input.version);
+    const migrating = !Number.isFinite(sourceVersion) || sourceVersion < LAYOUT_VERSION;
 
     const panels = [];
     const seenPanels = new Set();
@@ -369,6 +384,18 @@
         widgets.push(widget);
       });
 
+      // Tabs became the sidebar's flexible filler in layout v3. A spacer
+      // below them is now redundant and would leave a dead gap in the bottom
+      // action row, so drop one during the upgrade.
+      if (migrating && id === 'panel-sidebar') {
+        const tabsIndex = widgets.findIndex((widget) => widget.type === 'tabs');
+        if (tabsIndex >= 0) {
+          for (let i = widgets.length - 1; i > tabsIndex; i -= 1) {
+            if (widgets[i].type === 'spacer') widgets.splice(i, 1);
+          }
+        }
+      }
+
       panels.push({
         id: id,
         edge: edge,
@@ -383,9 +410,8 @@
     if (!panels.some((panel) => panel.id === 'panel-top')) {
       panels.unshift(defaultLayout().panels[0]);
     }
-    if (!panels.some((panel) => panel.id === 'panel-sidebar')) {
-      panels.push(defaultLayout().panels[1]);
-    }
+    // The sidebar is optional. It is only present when the user's saved layout
+    // includes it, so deleting it survives a reload.
 
     // Required widgets cannot be deleted, only moved.
     const topPanel = panels.find((panel) => panel.id === 'panel-top');
@@ -698,13 +724,6 @@
           icon: ICONS.history,
           onClick: (btn) => ctx.toggleHistory && ctx.toggleHistory(btn)
         };
-      case 'bookmarks-btn':
-        return {
-          elementId: 'bookmarks-btn',
-          title: tOr('bookmarks', 'Bookmarks'),
-          icon: ICONS.bookmark,
-          onClick: () => ctx.toggleBookmarks && ctx.toggleBookmarks()
-        };
       case 'newtab-btn':
         return {
           elementId: 'new-tab-btn',
@@ -815,7 +834,7 @@
     if (item.type === 'system') {
       classes.push('panel-widget--system', 'panel-widget--compact');
       if (['back-btn', 'forward-btn', 'reload-btn', 'home-btn'].includes(item.id)) classes.push('panel-widget--nav');
-      if (['downloads-btn', 'history-btn', 'bookmarks-btn', 'newtab-btn'].includes(item.id)) classes.push('panel-widget--action');
+      if (['downloads-btn', 'history-btn', 'newtab-btn'].includes(item.id)) classes.push('panel-widget--action');
     }
     if (item.type === 'brand') classes.push('panel-widget--brand', 'panel-widget--compact');
     if (item.type === 'urlbar') classes.push('panel-widget--urlbar', 'toolbar-address-wrapper');
@@ -827,7 +846,7 @@
     if (item.type === 'separator') classes.push('panel-widget--separator', 'panel-widget--compact');
     if (item.type === 'link') classes.push('panel-widget--link', 'panel-widget--compact');
     if (item.type === 'extension') classes.push('panel-widget--extension', 'panel-widget--compact');
-    if (['back-btn', 'forward-btn', 'reload-btn', 'home-btn', 'address-container', 'downloads-btn', 'history-btn', 'bookmarks-btn', 'newtab-btn'].includes(item.id)) {
+    if (['back-btn', 'forward-btn', 'reload-btn', 'home-btn', 'address-container', 'downloads-btn', 'history-btn', 'newtab-btn'].includes(item.id)) {
       classes.push('panel-widget--browser');
     }
     return classes;
@@ -1135,6 +1154,170 @@
     window.addEventListener('pointercancel', end);
   }
 
+  function isSidebarCollapsed() {
+    return typeof document !== 'undefined' && document.body
+      ? document.body.classList.contains('sidebar-collapsed')
+      : false;
+  }
+
+  function sidebarWidgetChildren(host) {
+    if (!host) return [];
+    return Array.from(host.children).filter((child) => (
+      child.classList && child.classList.contains('panel-widget')
+    ));
+  }
+
+  function orderSidebarWidgets(host, ids) {
+    if (!host) return;
+    const children = sidebarWidgetChildren(host);
+    const byId = new Map(children.map((child) => [child.dataset.widgetId, child]));
+    const placed = new Set();
+    ids.forEach((id) => {
+      const child = byId.get(id);
+      if (!child || placed.has(id)) return;
+      placed.add(id);
+      host.appendChild(child);
+    });
+    children.forEach((child) => {
+      if (!placed.has(child.dataset.widgetId)) host.appendChild(child);
+    });
+  }
+
+  // The expanded action row wraps into a left-to-right grid. Record which
+  // widget sits in which row so the collapsed rail can re-flow it without
+  // guessing from the rail's one-column width.
+  function captureSidebarBottomRows(host) {
+    if (!host || isSidebarCollapsed()) return;
+    const children = sidebarWidgetChildren(host);
+    const rows = [];
+    let lastCenter = null;
+    children.forEach((child) => {
+      const rects = typeof child.getClientRects === 'function' ? child.getClientRects() : [];
+      if (rects && rects.length === 0) return;
+      const center = Math.round(child.offsetTop + child.offsetHeight / 2);
+      if (!rows.length || center !== lastCenter) {
+        rows.push([]);
+        lastCenter = center;
+      }
+      rows[rows.length - 1].push(child.dataset.widgetId);
+    });
+    sidebarBottomRows = rows;
+  }
+
+  // The rail reads the wrapped grid column by column from the right edge, so
+  // the top-right widget becomes the first rail entry and the bottom-left
+  // widget stays last. A single row simply reverses.
+  // A session can start with the rail already collapsed, before the expanded
+  // row was ever measured. Pack the widgets into the stored expanded width so
+  // the rail still gets the correct column-by-column order.
+  function estimateSidebarBottomRows(host) {
+    const children = sidebarWidgetChildren(host).filter((child) => {
+      const rects = typeof child.getClientRects === 'function' ? child.getClientRects() : [];
+      return !rects || rects.length > 0;
+    });
+    if (!children.length) return [];
+    const width = ctx && ctx.getSidebarWidth ? Number(ctx.getSidebarWidth()) : 240;
+    const available = Math.max(0, (Number.isFinite(width) ? width : 240) - 24);
+    const rows = [[]];
+    let used = 0;
+    children.forEach((child) => {
+      const itemWidth = child.offsetWidth || 32;
+      const row = rows[rows.length - 1];
+      if (row.length && used + 4 + itemWidth > available) {
+        rows.push([]);
+        used = 0;
+      }
+      used += (rows[rows.length - 1].length ? 4 : 0) + itemWidth;
+      rows[rows.length - 1].push(child.dataset.widgetId);
+    });
+    return rows;
+  }
+
+  function orderSidebarBottomCollapsed(host) {
+    const children = sidebarWidgetChildren(host);
+    if (!children.length) return;
+    const present = new Set(children.map((child) => child.dataset.widgetId));
+    let rows = sidebarBottomRows
+      .map((row) => row.filter((id) => present.has(id)))
+      .filter((row) => row.length);
+    if (!rows.length) rows = estimateSidebarBottomRows(host);
+    const ids = [];
+    const queued = new Set();
+    if (!rows.length) {
+      children.slice().reverse().forEach((child) => {
+        if (queued.has(child.dataset.widgetId)) return;
+        queued.add(child.dataset.widgetId);
+        ids.push(child.dataset.widgetId);
+      });
+    } else {
+      const columns = rows.reduce((max, row) => Math.max(max, row.length), 0);
+      for (let column = columns - 1; column >= 0; column -= 1) {
+        rows.forEach((row) => {
+          const id = row[column];
+          if (!id || queued.has(id)) return;
+          queued.add(id);
+          ids.push(id);
+        });
+      }
+      children.forEach((child) => {
+        if (!queued.has(child.dataset.widgetId)) {
+          queued.add(child.dataset.widgetId);
+          ids.push(child.dataset.widgetId);
+        }
+      });
+    }
+    orderSidebarWidgets(host, ids);
+  }
+
+  function orderSidebarBottomExpanded(host) {
+    orderSidebarWidgets(host, sidebarBottomOrder);
+  }
+
+  function observeSidebarBottom(host) {
+    if (typeof ResizeObserver === 'undefined' || !host) return;
+    if (!sidebarResizeObserver) {
+      sidebarResizeObserver = new ResizeObserver(() => {
+        if (!initialized || !ctx || isSidebarCollapsed()) return;
+        const current = document.querySelector('#sidebar .sidebar-bottom.panel-widgets-host');
+        if (current) captureSidebarBottomRows(current);
+      });
+    }
+    sidebarResizeObserver.disconnect();
+    sidebarResizeObserver.observe(host);
+  }
+
+  function refreshSidebarBottom(host) {
+    if (!host) return;
+    if (isSidebarCollapsed()) {
+      orderSidebarBottomCollapsed(host);
+      return;
+    }
+    orderSidebarBottomExpanded(host);
+    captureSidebarBottomRows(host);
+    observeSidebarBottom(host);
+  }
+
+  function observeSidebarCollapse() {
+    if (sidebarStateObserver || typeof MutationObserver === 'undefined' ||
+      typeof document === 'undefined' || !document.body) return;
+    lastSidebarCollapsed = isSidebarCollapsed();
+    sidebarStateObserver = new MutationObserver(() => {
+      if (!initialized || !ctx || !layout) return;
+      const next = isSidebarCollapsed();
+      if (next === lastSidebarCollapsed) return;
+      lastSidebarCollapsed = next;
+      const host = document.querySelector('#sidebar .sidebar-bottom.panel-widgets-host');
+      if (!host) return;
+      if (next) {
+        orderSidebarBottomCollapsed(host);
+        return;
+      }
+      orderSidebarBottomExpanded(host);
+      captureSidebarBottomRows(host);
+    });
+    sidebarStateObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  }
+
   function bindHostDrop(host, panel, horizontal, indexOffset) {
     host.ondragover = (event) => {
       if (!editing || !dragPayload) return;
@@ -1172,16 +1355,21 @@
     const visibleWidgets = panel.widgets.filter((item) => item && item.enabled !== false);
     el.classList.toggle('panel-is-empty', visibleWidgets.length === 0);
 
-    // The sidebar keeps its actions in a real bottom row. Everything after
-    // the last flexible spacer belongs to that row instead of turning into
-    // another vertical list under the tabs.
+    // The sidebar keeps its actions in a real bottom row. Tabs are the
+    // flexible filler, so everything after them is pushed down; without a
+    // tabs widget the last flexible spacer does the same job.
     const sidebar = panel.id === 'panel-sidebar';
     let bottomStart = visibleWidgets.length;
     if (sidebar) {
-      for (let i = visibleWidgets.length - 1; i >= 0; i -= 1) {
-        if (visibleWidgets[i].type === 'spacer') {
-          bottomStart = i + 1;
-          break;
+      const tabsIndex = visibleWidgets.findIndex((item) => item.type === 'tabs');
+      if (tabsIndex >= 0) {
+        bottomStart = tabsIndex + 1;
+      } else {
+        for (let i = visibleWidgets.length - 1; i >= 0; i -= 1) {
+          if (visibleWidgets[i].type === 'spacer') {
+            bottomStart = i + 1;
+            break;
+          }
         }
       }
     }
@@ -1200,9 +1388,15 @@
       bottomHost = getSidebarBottomHost(el);
       bottomHost.innerHTML = '';
       bottomHost.classList.toggle('is-empty', bottomWidgets.length === 0);
+      sidebarBottomOrder = bottomWidgets.map((item) => item.id);
       bottomWidgets.forEach((item, index) => {
         bottomHost.appendChild(buildWidget(panel, item, bottomStart + index));
       });
+      if (bottomWidgets.length) {
+        refreshSidebarBottom(bottomHost);
+      } else {
+        sidebarBottomRows = [];
+      }
     }
 
     el.querySelectorAll(':scope > .panel-empty-hint').forEach((node) => node.remove());
@@ -1258,15 +1452,32 @@
 
     const validIds = new Set(layout.panels.map((panel) => panel.id));
     panelEls.forEach((el, id) => {
-      if (!validIds.has(id) && !el.isConnected) panelEls.delete(id);
-      if (!validIds.has(id) && isCorePanel(id)) return;
-      if (!validIds.has(id) && el && el.parentElement && el.classList.contains('panel-extra')) {
+      if (validIds.has(id)) return;
+      // Keep the real sidebar element alive but detached from the layout, so
+      // the Add panel menu can bring the same sidebar back without rebuilding
+      // its action row or observers.
+      if (id === 'panel-sidebar') return;
+      if (!el.isConnected) {
+        panelEls.delete(id);
+        return;
+      }
+      if (el.parentElement && el.classList.contains('panel-extra')) {
         el.remove();
         panelEls.delete(id);
       }
     });
 
     layout.panels.forEach(renderPanel);
+
+    const sidebarEl = document.getElementById('sidebar');
+    if (sidebarEl) {
+      if (getPanel('panel-sidebar')) {
+        delete sidebarEl.dataset.panelRemoved;
+      } else {
+        sidebarEl.dataset.panelRemoved = 'true';
+        sidebarEl.style.display = 'none';
+      }
+    }
     document.body.classList.toggle('panel-edit-mode', editing);
     updateEditorUI();
     if (ctx.syncViewSize) {
@@ -1431,10 +1642,28 @@
     selectPanel(panel.id);
   }
 
+  function moveSelectedPanelWithinEdge(direction) {
+    const panel = getPanel(selectedPanelId);
+    if (!panel || !layout) return;
+    const step = direction === 'up' ? -1 : 1;
+    const siblings = layout.panels.filter((candidate) => candidate.edge === panel.edge);
+    const index = siblings.indexOf(panel);
+    const swap = siblings[index + step];
+    if (!swap) return;
+    const a = layout.panels.indexOf(panel);
+    const b = layout.panels.indexOf(swap);
+    if (a < 0 || b < 0) return;
+    layout.panels[a] = swap;
+    layout.panels[b] = panel;
+    persist();
+    render();
+    selectPanel(panel.id);
+  }
+
   function addPanel(edge) {
     if (!layout || !EDGES.includes(edge)) return;
     const horizontal = HORIZONTAL_EDGES.has(edge);
-    const number = layout.panels.filter((panel) => !isCorePanel(panel.id)).length + 1;
+    const number = layout.panels.filter((panel) => !isCorePanel(panel.id) && panel.id !== 'panel-sidebar').length + 1;
     const panel = {
       id: nextUid('panel'),
       name: 'Panel ' + number,
@@ -1449,9 +1678,50 @@
     if (ctx.toast) ctx.toast('Panel added on the ' + edge);
   }
 
+  function addSidebarPanel() {
+    if (!layout || getPanel('panel-sidebar')) return;
+    let widgets = [];
+    if (removedSidebarWidgets) {
+      // Pull the widgets the sidebar had before deletion back out of the panel
+      // they were folded into, preserving their order.
+      const wanted = new Set(removedSidebarWidgets);
+      layout.panels.forEach((panel) => {
+        panel.widgets = panel.widgets.filter((widget) => {
+          if (!wanted.has(widget.id)) return true;
+          widgets.push(widget);
+          return false;
+        });
+      });
+      widgets.sort((a, b) => removedSidebarWidgets.indexOf(a.id) - removedSidebarWidgets.indexOf(b.id));
+    } else {
+      // After a restart there is nothing remembered; use the default sidebar
+      // widgets that are not already placed elsewhere.
+      const defaults = defaultLayout().panels.find((panel) => panel.id === 'panel-sidebar');
+      const placed = new Set();
+      layout.panels.forEach((panel) => panel.widgets.forEach((widget) => placed.add(widgetKey(widget))));
+      widgets = defaults.widgets
+        .filter((widget) => isMulti(widget) || !placed.has(widgetKey(widget)))
+        .map((widget) => Object.assign({}, widget));
+    }
+    const width = ctx && ctx.getSidebarWidth ? Number(ctx.getSidebarWidth()) : 240;
+    layout.panels.push({
+      id: 'panel-sidebar',
+      edge: 'left',
+      thickness: clamp(Number.isFinite(width) ? Math.round(width) : 240, PANEL_SIZE_MIN, PANEL_SIZE_MAX_VERTICAL),
+      widgets: widgets
+    });
+    removedSidebarWidgets = null;
+    selectedPanelId = 'panel-sidebar';
+    persist();
+    render();
+    selectPanel('panel-sidebar');
+    if (ctx.toast) ctx.toast('Sidebar added');
+  }
+
   function deleteSelectedPanel() {
     const panel = getPanel(selectedPanelId);
-    if (!panel || isCorePanel(panel.id)) return;
+    if (!panel || panel.id === 'panel-top') return;
+    if (panel.id === 'panel-sidebar') removedSidebarWidgets = panel.widgets.map((widget) => widget.id);
     const fallback = layout.panels.find((candidate) => candidate.id !== panel.id && candidate.edge === panel.edge) ||
       layout.panels.find((candidate) => candidate.id !== panel.id && isHorizontal(candidate) === isHorizontal(panel)) ||
       layout.panels[0];
@@ -1465,11 +1735,12 @@
     selectedPanelId = fallback ? fallback.id : 'panel-top';
     persist();
     render();
-    if (ctx.toast) ctx.toast(panelDisplayName(panel) + ' removed');
+    if (ctx.toast) ctx.toast((panel.id === 'panel-sidebar' ? 'Sidebar' : panelDisplayName(panel)) + ' removed');
   }
 
   function resetLayout() {
     layout = sanitizeLayout(defaultLayout());
+    removedSidebarWidgets = null;
     selectedPanelId = 'panel-top';
     persist();
     render();
@@ -1491,7 +1762,11 @@
       '<span class="panel-add-option-icon">' + EDGE_ICONS[edge] + '</span>' +
       '<span class="panel-add-option-title">' + edge.charAt(0).toUpperCase() + edge.slice(1) + '</span>' +
       '</button>'
-    )).join('');
+    )).join('') +
+      '<button type="button" class="panel-add-option" id="panel-add-sidebar-option" data-add-sidebar role="menuitem">' +
+      '<span class="panel-add-option-icon">' + ICONS.sidebar + '</span>' +
+      '<span class="panel-add-option-title">Sidebar</span>' +
+      '</button>';
 
     return '' +
       '<div class="panel-editor-bar" role="toolbar" aria-label="Panel layout editor">' +
@@ -1503,6 +1778,10 @@
         '<div class="panel-editor-divider" aria-hidden="true"></div>' +
         '<div class="panel-edge-switch" id="panel-edge-switch" role="group" aria-label="Move selected panel">' +
           edgeButtons +
+        '</div>' +
+        '<div class="panel-order-switch" id="panel-order-switch" role="group" aria-label="Reorder selected panel">' +
+          '<button type="button" class="panel-edge-button" data-panel-order="up" title="Move panel above" aria-label="Move panel above">' + ICONS.chevronUp + '</button>' +
+          '<button type="button" class="panel-edge-button" data-panel-order="down" title="Move panel below" aria-label="Move panel below">' + ICONS.chevronDown + '</button>' +
         '</div>' +
         '<div class="panel-editor-divider" aria-hidden="true"></div>' +
         '<button type="button" class="panel-editor-btn" id="btn-panel-add-widget" title="Add widget" aria-label="Add widget">' +
@@ -1575,6 +1854,11 @@
         addMenu.classList.toggle('hidden');
       });
       addMenu.addEventListener('click', (event) => {
+        if (event.target.closest('[data-add-sidebar]')) {
+          addMenu.classList.add('hidden');
+          addSidebarPanel();
+          return;
+        }
         const option = event.target.closest('[data-add-edge]');
         if (!option) return;
         addMenu.classList.add('hidden');
@@ -1591,6 +1875,15 @@
         const button = event.target.closest('[data-panel-edge]');
         if (!button || button.disabled) return;
         moveSelectedPanel(button.dataset.panelEdge);
+      });
+    }
+
+    const orderSwitch = workspace.querySelector('#panel-order-switch');
+    if (orderSwitch) {
+      orderSwitch.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-panel-order]');
+        if (!button || button.disabled) return;
+        moveSelectedPanelWithinEdge(button.dataset.panelOrder);
       });
     }
 
@@ -1826,6 +2119,29 @@
     const panel = getPanel(selectedPanelId) || (layout && layout.panels[0]);
     if (panel && selectedPanelId !== panel.id) selectedPanelId = panel.id;
 
+    const orderSwitch = document.getElementById('panel-order-switch');
+    if (orderSwitch) {
+      const horizontal = panel ? isHorizontal(panel) : true;
+      const siblings = panel && layout ? layout.panels.filter((candidate) => candidate.edge === panel.edge) : [];
+      const index = panel ? siblings.indexOf(panel) : -1;
+      const up = orderSwitch.querySelector('[data-panel-order="up"]');
+      const down = orderSwitch.querySelector('[data-panel-order="down"]');
+      const upTitle = horizontal ? 'Move panel above' : 'Move panel left';
+      const downTitle = horizontal ? 'Move panel below' : 'Move panel right';
+      if (up) {
+        up.disabled = index <= 0;
+        up.innerHTML = horizontal ? ICONS.chevronUp : ICONS.chevronLeft;
+        up.title = upTitle;
+        up.setAttribute('aria-label', upTitle);
+      }
+      if (down) {
+        down.disabled = index < 0 || index >= siblings.length - 1;
+        down.innerHTML = horizontal ? ICONS.chevronDown : ICONS.chevronRight;
+        down.title = downTitle;
+        down.setAttribute('aria-label', downTitle);
+      }
+    }
+
     document.querySelectorAll('#panel-edge-switch [data-panel-edge]').forEach((button) => {
       const edge = button.dataset.panelEdge;
       let allowed = true;
@@ -1844,10 +2160,19 @@
 
     const deleteBtn = document.getElementById('btn-panel-delete');
     if (deleteBtn) {
-      const canDelete = !!panel && !isCorePanel(panel.id);
+      const canDelete = !!panel && panel.id !== 'panel-top';
       deleteBtn.classList.toggle('is-hidden', !canDelete);
       deleteBtn.disabled = !canDelete;
+      if (canDelete) {
+        const label = panel.id === 'panel-sidebar' ? 'Remove sidebar' : 'Remove selected panel';
+        deleteBtn.title = label;
+        deleteBtn.setAttribute('aria-label', label);
+      }
     }
+
+    // Adding a sidebar only makes sense when it is not already docked.
+    const addSidebarOption = document.getElementById('panel-add-sidebar-option');
+    if (addSidebarOption) addSidebarOption.classList.toggle('hidden', !!getPanel('panel-sidebar'));
 
     if (panel) {
       panelEls.forEach((el, id) => {
@@ -1950,6 +2275,7 @@
     layout = loadLayout();
     ensureEditor();
     render();
+    observeSidebarCollapse();
     return api;
   }
 
@@ -1961,6 +2287,18 @@
   function destroy() {
     initialized = false;
     editing = false;
+    if (sidebarStateObserver) {
+      sidebarStateObserver.disconnect();
+      sidebarStateObserver = null;
+    }
+    if (sidebarResizeObserver) {
+      sidebarResizeObserver.disconnect();
+      sidebarResizeObserver = null;
+    }
+    sidebarBottomRows = [];
+    sidebarBottomOrder = [];
+    removedSidebarWidgets = null;
+    lastSidebarCollapsed = null;
     panelEls.clear();
     sources.clear();
     dynamicNodes.clear();

@@ -527,6 +527,16 @@ describe('Sidebar Folder Hover Open / Close Behavior', () => {
     delete global.window;
   });
 
+  it('renders no placeholder rows when the bookmarks list is empty', () => {
+    const { renderCustomBookmarks } = require('../../napture/renderer/bookmarks');
+    window.customBookmarks = [];
+
+    renderCustomBookmarks();
+
+    // The empty widget is hidden by CSS and comes back only as a drag target.
+    expect(mockContainer.children).toHaveLength(0);
+  });
+
   it('should not open folder on mouseenter when folderHoverOpen setting is false', () => {
     const { renderCustomBookmarks } = require('../../napture/renderer/bookmarks');
     window.customBookmarks = [
