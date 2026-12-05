@@ -277,4 +277,32 @@ describe('Protocol Handler Security and Asset Routing', () => {
       delete mockSettings.addressSuggestions;
     }
   });
+
+  it('refuses to hand history suggestions to a cross-origin web page', async () => {
+    mockRows = [{ url: 'https://youtube.com/', title: 'YouTube', visit_count: 10, last_visited_timestamp: Date.now() }];
+    mockSettings.addressSuggestions = false;
+    try {
+      const response = await handleCustomProtocolRequest({
+        url: 'napture://suggest?q=you',
+        method: 'GET',
+        headers: new Headers({ Origin: 'https://evil.example' })
+      });
+
+      expect(response.headers.get('access-control-allow-origin')).toBeNull();
+      expect(response.headers.get('vary')).toContain('Origin');
+    } finally {
+      mockRows = [];
+      delete mockSettings.addressSuggestions;
+    }
+  });
+
+  it('grants the suggestion response to internal pages that ask for it', async () => {
+    const response = await handleCustomProtocolRequest({
+      url: 'napture://suggest?q=',
+      method: 'GET',
+      headers: new Headers({ Origin: 'napture://welcome' })
+    });
+
+    expect(response.headers.get('access-control-allow-origin')).toBe('napture://welcome');
+  });
 });

@@ -59,4 +59,21 @@ describe('Web Error Page Builder', () => {
     expect(html).toContain('Unknown Target');
     expect(html).toContain('Could not resolve server');
   });
+
+  // The error page is served from napture:// and therefore holds the browser
+  // chrome bridge; reflected input must never become markup or break out of the
+  // inline retry script.
+  it('should not let the reflected URL or reason inject markup or script', () => {
+    const html = buildWebErrorPage({
+      url: 'https://evil.example/</script><img src=x onerror=alert(1)>"\'',
+      code: '-105',
+      desc: 'ERR_NAME_NOT_RESOLVED</script><script>alert(1)</script>'
+    });
+
+    expect(html).not.toContain('</script><img');
+    expect(html).not.toContain('</script><script>');
+    expect(html).not.toContain('onerror=alert(1)>\"');
+    expect(html).toContain('\\u003c/script\\u003e');
+    expect(html).toContain('&lt;/script&gt;');
+  });
 });
