@@ -19,7 +19,8 @@ module.exports = function registerUpdaterIpc(deps) {
     saveCurrentSessionFromMain,
     getSettingsWindow,
     getIsImporting,
-    getAppLang
+    getAppLang,
+    getDevUpdateOverride
   } = deps;
 
 const http = require('http');
@@ -41,6 +42,7 @@ const {
   buildUpdateCheckResult,
   sanitizeInstallerName
 } = require('../updater-core');
+const { buildDevUpdateResult } = require('../dev-console');
 const { downloadUpdateToFile: downloadFile } = require('../update-download');
 const {
   buildLinuxPackagePlan,
@@ -175,6 +177,15 @@ ipcMain.handle('consume-update-restart', () => {
 ipcMain.handle('check-for-updates', async () => {
   const channel = normalizeChannel(getSetting('updateChannel', 'stable'));
   const currentVersion = app.getVersion();
+
+  // The dev console can arm a fake release. Returning it here keeps every check
+  // surface (Settings, the update card) on the same path as a real update.
+  const devVersion = typeof getDevUpdateOverride === 'function' ? getDevUpdateOverride() : null;
+  if (devVersion) {
+    const result = buildDevUpdateResult({ version: devVersion, currentVersion });
+    latestUpdateInfo = { ...result, currentVersion };
+    return { ...result, currentVersion };
+  }
 
   try {
     const releases = await fetchGitHubReleases();
@@ -590,7 +601,35 @@ function installWindowsNsis(filePath) {
   }, 1800);
 }
 
+// Development console install: shows the same progress events the updater window
+// renders, then returns without downloading, extracting or restarting anything.
+let devInstallRun = 0;
+async function simulateDevInstall() {
+  const run = ++devInstallRun;
+  const version = latestUpdateInfo && latestUpdateInfo.version ? latestUpdateInfo.version : '';
+  const steps = [
+    { percent: 0, status: 'Simulated update: preparing...' },
+    { percent: 30, status: 'Simulated update: downloading package...' },
+    { percent: 65, status: 'Simulated update: verifying package...' },
+    { percent: 100, status: 'Simulated update: finished. Nothing was changed.' }
+  ];
+  for (const step of steps) {
+    if (run !== devInstallRun) return { simulated: true, cancelled: true };
+    sendUpdaterProgress({
+      percent: step.percent,
+      receivedBytes: 0,
+      totalBytes: 0,
+      speedBps: 0,
+      remainingSeconds: 0,
+      status: step.status
+    });
+    await new Promise((resolve) => setTimeout(resolve, 260));
+  }
+  return { simulated: true, version };
+}
+
 ipcMain.handle('install-update', async () => {
+  if (latestUpdateInfo && latestUpdateInfo.dev) return simulateDevInstall();
   if (!latestUpdateInfo) throw new Error("No update information available. Check for updates first.");
   if (!latestUpdateInfo.download_url) {
     throw new Error(`Version ${latestUpdateInfo.version} has no automatic update package for this platform. Download it from ${latestUpdateInfo.release_url || 'https://github.com/nebuff/Napture/releases'}.`);
@@ -1011,7 +1050,13 @@ ipcMain.handle('download-update-package', async () => {
   return {
     isUpdating: () => isUpdating,
     setIsUpdating: (value) => { isUpdating = value; },
-    flushBrowserData
+    flushBrowserData,
+    // Development console hooks: run the simulated installer, and drop fake
+    // update info so a later install cannot simulate after the override cleared.
+    simulateDevInstall,
+    clearDevUpdate: () => {
+      if (latestUpdateInfo && latestUpdateInfo.dev) latestUpdateInfo = null;
+    }
   };
 };
 

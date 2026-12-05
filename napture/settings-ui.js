@@ -3840,6 +3840,17 @@ ${getReleaseNotesSource()}
 
           if (window.naptureAPI && window.naptureAPI.installUpdate) {
             window.naptureAPI.installUpdate().then((result) => {
+              // The dev console's simulated installer ends without a restart.
+              if (result && result.simulated) {
+                stopProgress();
+                if (progressWrap) progressWrap.style.display = 'none';
+                if (updateCardStatus) {
+                  updateCardStatus.innerHTML = '<span class="update-status-badge success">Simulated update finished. Nothing was changed.</span>';
+                }
+                btnCheckUpdate.disabled = false;
+                if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Install and Update';
+                return;
+              }
               if (!result || !result.cancelled) return;
               stopProgress();
               if (progressWrap) progressWrap.style.display = 'none';

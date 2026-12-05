@@ -1346,7 +1346,7 @@ function cancelActivePermissionPrompt(win, state) {
   showNextPermissionPrompt(win, state);
 }
 
-function requestSitePermissionDecision(win, webContents, origin, containerId, prompt) {
+function requestSitePermissionDecision(win, webContents, origin, containerId, prompt, options) {
   return new Promise((resolve) => {
     const state = getWindowState(win);
     if (!state) {
@@ -1361,6 +1361,9 @@ function requestSitePermissionDecision(win, webContents, origin, containerId, pr
       host: siteData.normalizeHost(origin),
       containerId,
       prompt,
+      // Dev-console previews show the prompt without touching the per-site
+      // decisions Settings displays.
+      dev: !!(options && options.dev),
       resolve,
       settled: false,
       cleanup: null
@@ -1391,13 +1394,17 @@ function respondToPermissionPrompt(win, state, payload) {
   let granted = false;
   const names = request.prompt.names || [];
   if (payload.choice === 'allow') {
-    for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'allow');
+    if (!request.dev) {
+      for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'allow');
+    }
     granted = true;
   } else if (payload.choice === 'once') {
-    grantEphemeralPermission(request.webContents, request.origin, names);
+    if (!request.dev) grantEphemeralPermission(request.webContents, request.origin, names);
     granted = true;
   } else if (payload.choice === 'block') {
-    for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'block');
+    if (!request.dev) {
+      for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'block');
+    }
   }
 
   state.activePermissionPrompt = null;

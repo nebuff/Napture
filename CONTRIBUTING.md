@@ -74,6 +74,29 @@ In development Napture isolates itself: it renames the app to `napture-dev` and 
 
 Packaging is **not** part of a normal contribution. CI and the release workflow build the installers; you only need `--dir` if you are checking packaging itself.
 
+### Dev console
+
+`npm start` attaches a small command console to the terminal for unpackaged builds. It forces browser states that are otherwise slow or awkward to reproduce:
+
+```text
+?                                  Show every command group
+? update                           Show one group (also update:?)
+update:start:0.24.6                Pretend that version is available; every window checks now
+update:install                     Run the simulated installer (nothing is downloaded or changed)
+update:clear                       Drop the fake update
+popup:open:microphoneAsk           Open the microphone permission prompt (also cameraAsk,
+                                   cameraAndMicrophoneAsk, notificationsAsk, locationAsk, clipboardAsk)
+popup:close                        Dismiss the open prompt
+layoutBounds:true|false|toggle     Outline the header, sidebar, page viewport and activity cards
+widget:multiMedia:playing:true     Force the media widget into playing (or :pause:true, :stop:true)
+widget:update:show:true|false      Show or hide the update card
+widget:defaultBrowser:show:true|false
+status                             Show the active overrides
+clear                              Turn every override off
+```
+
+With a fake update armed, Settings → About → Check for updates behaves like a real check, including release notes and the install button.
+
 ## Project layout
 
 ```
@@ -93,6 +116,8 @@ napture/
   tab-sleeper.js          Tab archive/sleep lifecycle
   protocol-handler.js     napture:// pages (settings, history, downloads, bookmarks)
   shared-utils.js         Cross-process helpers (URL unwrapping, guards)
+  dev-console.js          Terminal dev commands (development builds only)
+  main/dev-console.js     Wires those commands to windows, prompts and the updater
 scripts/                  Engine verification, packaging and release automation
 tests/
   browser/                Jest suites for main process, renderer and shared modules

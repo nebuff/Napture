@@ -97,6 +97,13 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     ipcRenderer.on('update-download-cancelled', subscription);
     return () => ipcRenderer.removeListener('update-download-cancelled', subscription);
   },
+  // Development console events (check now, force a widget state). Main only
+  // sends these from an unpackaged build.
+  onDevConsoleEvent: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('dev-console-event', subscription);
+    return () => ipcRenderer.removeListener('dev-console-event', subscription);
+  },
   controlMedia: (action, value) => ipcRenderer.send('control-media', { action, value }),
   getActiveMediaInfo: () => ipcRenderer.invoke('get-active-media-info'),
   onMediaStateChanged: (callback) => {
