@@ -481,6 +481,89 @@ describe('History DB', () => {
     });
   });
 
+  describe('Materialized site history summary', () => {
+    it('tracks per-host counts and latest visit without scanning history', () => {
+      history.addHistory('https://example.com/a', 'A', '', 1000);
+      history.addHistory('https://example.com/b', 'B', '', 2000);
+      history.addHistory('https://other.test/', 'Other', '', 500);
+
+      expect(history.getHistorySiteSummary()).toEqual([
+        { host: 'example.com', history_count: 2, last_visited_timestamp: 2000 },
+        { host: 'other.test', history_count: 1, last_visited_timestamp: 500 }
+      ]);
+
+      // Revisiting an existing URL advances the latest visit, not the count.
+      history.addHistory('https://example.com/a', 'A updated', '', 3000);
+      expect(history.getHistorySiteSummary()[0]).toEqual({
+        host: 'example.com',
+        history_count: 2,
+        last_visited_timestamp: 3000
+      });
+    });
+
+    it('decrements and removes hosts when history entries are deleted', () => {
+      history.addHistory('https://example.com/a', 'A', '', 1000);
+      history.addHistory('https://example.com/b', 'B', '', 2000);
+
+      const first = history.searchHistory('example.com/a', 1)[0];
+      history.deleteHistoryItem(first.id);
+      expect(history.getHistorySiteSummary()).toEqual([
+        { host: 'example.com', history_count: 1, last_visited_timestamp: 2000 }
+      ]);
+
+      const rest = history.searchHistory('example.com/b', 1)[0];
+      history.deleteHistoryItem(rest.id);
+      expect(history.getHistorySiteSummary()).toEqual([]);
+    });
+
+    it('clears the summary with clearAllHistory', () => {
+      history.addHistory('https://example.com', 'Example', '', 1000);
+      history.clearAllHistory();
+      expect(history.getHistorySiteSummary()).toEqual([]);
+    });
+
+    it('deletes only the requested host history', () => {
+      history.addHistory('https://example.com/a', 'A', '', 1000);
+      history.addHistory('https://other.test/', 'Other', '', 2000);
+
+      expect(history.deleteHistoryByHost('example.com')).toBe(true);
+      expect(history.searchHistory('', 10).map((row) => row.url)).toEqual(['https://other.test/']);
+      expect(history.getHistorySiteSummary()).toEqual([
+        { host: 'other.test', history_count: 1, last_visited_timestamp: 2000 }
+      ]);
+    });
+
+    it('backfills hosts for a database created before the summary existed', () => {
+      history.closeDB();
+      fs.rmSync(mockUserDataPath, { recursive: true, force: true });
+      fs.mkdirSync(mockUserDataPath, { recursive: true });
+
+      const legacy = new Database(path.join(mockUserDataPath, 'history.db'));
+      legacy.exec(`CREATE TABLE history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        url TEXT NOT NULL UNIQUE,
+        title TEXT,
+        favicon_url TEXT,
+        visit_count INTEGER DEFAULT 1,
+        last_visited_timestamp INTEGER
+      );`);
+      const insert = legacy.prepare('INSERT INTO history (url, title, last_visited_timestamp) VALUES (?, ?, ?)');
+      insert.run('https://legacy.example/a', 'A', 1000);
+      insert.run('https://legacy.example/b', 'B', 2000);
+      legacy.close();
+
+      history.initDB();
+
+      expect(history.getHistorySiteSummary()).toEqual([
+        { host: 'legacy.example', history_count: 2, last_visited_timestamp: 2000 }
+      ]);
+      expect(history.getHistoryUrlsForHost('legacy.example')).toEqual([
+        'https://legacy.example/a',
+        'https://legacy.example/b'
+      ]);
+    });
+  });
+
   describe('Settings DB', () => {
     it('should save and retrieve individual settings with type preservation', () => {
       expect(history.getSetting('theme', 'dark')).toBe('dark');

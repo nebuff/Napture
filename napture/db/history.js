@@ -7,12 +7,82 @@ const os = require('os');
 let db = null;
 let historyChangeListener = null;
 
+// SQLite compiles a statement on every prepare() call. The history and settings
+// tables sit on the hottest paths in the browser (every page load, every
+// network request, every autocomplete keystroke), so keep one compiled
+// statement per SQL string instead of re-parsing it each time. The cache is
+// dropped whenever the handle behind those statements is replaced.
+const statementCache = new Map();
+
+// Bumped on every change to the settings table. Callers that read a setting on
+// a per-request or per-keystroke path can memoize against this cheap counter
+// and know instantly whether their copy is still current.
+let settingsVersion = 0;
+
 function setHistoryChangeListener(fn) {
   historyChangeListener = fn;
 }
 
+function prepareCached(sql) {
+  let statement = statementCache.get(sql);
+  if (!statement) {
+    statement = db.prepare(sql);
+    statementCache.set(sql, statement);
+  }
+  return statement;
+}
+
+function resetDbCaches() {
+  statementCache.clear();
+  settingsVersion += 1;
+}
+
+function getSettingsVersion() {
+  return settingsVersion;
+}
+
+// Hostname for the history row's URL. Only web pages are stored, so other
+// schemes are left without a host and stay out of the per-host summary.
+function historyHost(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.hostname ? parsed.hostname.toLowerCase() : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// One-time upgrade for profiles that predate the per-host summary. New rows are
+// rolled up by triggers, so only history that existed before the upgrade is read
+// and the upgrade is recorded in user_version.
+function migrateHistorySiteSummary() {
+  let version = 0;
+  try { version = db.pragma('user_version', { simple: true }) || 0; } catch (e) { return; }
+  if (version >= 1) return;
+  try {
+    const rows = db.prepare('SELECT id, url FROM history').all();
+    const updateHost = db.prepare('UPDATE history SET host = ? WHERE id = ?');
+    const rebuild = db.transaction(() => {
+      for (const row of rows) updateHost.run(historyHost(row.url), row.id);
+      db.exec('DELETE FROM history_sites;');
+      db.exec(`
+        INSERT INTO history_sites (host, history_count, last_visited_timestamp)
+        SELECT host, COUNT(*), MAX(last_visited_timestamp) FROM history
+        WHERE host IS NOT NULL
+        GROUP BY host
+      `);
+    });
+    rebuild();
+    db.pragma('user_version = 1');
+  } catch (e) {
+    console.error('Error building site history summary:', e);
+  }
+}
+
 function initDB() {
   recentVisits.clear();
+  resetDbCaches();
   if (db) {
     try { db.close(); } catch (e) {}
   }
@@ -30,6 +100,15 @@ function initDB() {
       title TEXT,
       favicon_url TEXT,
       visit_count INTEGER DEFAULT 1,
+      last_visited_timestamp INTEGER,
+      host TEXT
+    );
+    -- Per-host rollup of the history table. Settings > Site settings reads this
+    -- instead of aggregating every history row; the triggers below keep it
+    -- current on insert, revisit and delete.
+    CREATE TABLE IF NOT EXISTS history_sites (
+      host TEXT PRIMARY KEY,
+      history_count INTEGER NOT NULL DEFAULT 0,
       last_visited_timestamp INTEGER
     );
     CREATE TABLE IF NOT EXISTS settings (
@@ -73,6 +152,50 @@ function initDB() {
   } catch (e) {
     console.error('Error migrating sessions table for containers:', e);
   }
+
+  // Profiles created before the per-host summary have no host column.
+  try {
+    const historyColumns = db.pragma('table_info(history)');
+    if (Array.isArray(historyColumns) && !historyColumns.some((column) => column.name === 'host')) {
+      db.exec('ALTER TABLE history ADD COLUMN host TEXT;');
+    }
+  } catch (e) {
+    console.error('Error migrating history table for site summaries:', e);
+  }
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_history_host ON history(host);
+
+    CREATE TRIGGER IF NOT EXISTS history_sites_after_insert
+    AFTER INSERT ON history
+    WHEN NEW.host IS NOT NULL
+    BEGIN
+      INSERT INTO history_sites (host, history_count, last_visited_timestamp)
+      VALUES (NEW.host, 1, NEW.last_visited_timestamp)
+      ON CONFLICT(host) DO UPDATE SET
+        history_count = history_count + 1,
+        last_visited_timestamp = MAX(COALESCE(last_visited_timestamp, 0), COALESCE(NEW.last_visited_timestamp, 0));
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS history_sites_after_update
+    AFTER UPDATE OF last_visited_timestamp ON history
+    WHEN NEW.host IS NOT NULL
+    BEGIN
+      UPDATE history_sites
+      SET last_visited_timestamp = MAX(COALESCE(last_visited_timestamp, 0), COALESCE(NEW.last_visited_timestamp, 0))
+      WHERE host = NEW.host;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS history_sites_after_delete
+    AFTER DELETE ON history
+    WHEN OLD.host IS NOT NULL
+    BEGIN
+      UPDATE history_sites SET history_count = history_count - 1 WHERE host = OLD.host;
+      DELETE FROM history_sites WHERE host = OLD.host AND history_count <= 0;
+    END;
+  `);
+
+  migrateHistorySiteSummary();
 }
 
 // Keep track of recent visits to avoid duplicate visit_count increments on title/favicon updates
@@ -99,16 +222,17 @@ function addHistory(url, title, faviconUrl, forcedTimestamp = null) {
     }
   }
 
-  const stmt = db.prepare(`
-    INSERT INTO history (url, title, favicon_url, visit_count, last_visited_timestamp)
-    VALUES (?, ?, ?, 1, ?)
+  const stmt = prepareCached(`
+    INSERT INTO history (url, title, favicon_url, visit_count, last_visited_timestamp, host)
+    VALUES (?, ?, ?, 1, ?, ?)
     ON CONFLICT(url) DO UPDATE SET
       title = COALESCE(NULLIF(excluded.title, ''), history.title),
       favicon_url = COALESCE(NULLIF(excluded.favicon_url, ''), history.favicon_url),
+      host = COALESCE(history.host, excluded.host),
       visit_count = history.visit_count + ?,
       last_visited_timestamp = CASE WHEN history.last_visited_timestamp > excluded.last_visited_timestamp THEN history.last_visited_timestamp ELSE excluded.last_visited_timestamp END
   `);
-  stmt.run(url, title || '', faviconUrl || '', now, shouldIncrement);
+  stmt.run(url, title || '', faviconUrl || '', now, historyHost(url), shouldIncrement);
   if (historyChangeListener && (shouldIncrement || forcedTimestamp)) {
     historyChangeListener();
   }
@@ -125,7 +249,7 @@ function searchHistory(query, limit = 50) {
   if (!db) initDB();
 
   if (query) {
-    const stmt = db.prepare(`
+    const stmt = prepareCached(`
       SELECT * FROM history
       WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
       ORDER BY last_visited_timestamp DESC
@@ -134,7 +258,7 @@ function searchHistory(query, limit = 50) {
     const likeQuery = `%${escapeLikePattern(query)}%`;
     return stmt.all(likeQuery, likeQuery, limit);
   } else {
-    const stmt = db.prepare(`
+    const stmt = prepareCached(`
       SELECT * FROM history
       ORDER BY last_visited_timestamp DESC
       LIMIT ?
@@ -144,6 +268,7 @@ function searchHistory(query, limit = 50) {
 }
 
 function closeDB() {
+  resetDbCaches();
   if (db) {
     try { db.close(); } catch (e) {}
     db = null;
@@ -154,7 +279,7 @@ function closeDB() {
 function getSetting(key, defaultValue = null) {
   if (!db) initDB();
   try {
-    const stmt = db.prepare('SELECT value FROM settings WHERE key = ?');
+    const stmt = prepareCached('SELECT value FROM settings WHERE key = ?');
     const row = stmt.get(key);
     if (row && row.value !== undefined) {
       try { return JSON.parse(row.value); } catch (e) { return row.value; }
@@ -169,11 +294,12 @@ function setSetting(key, value) {
   if (!db) initDB();
   try {
     const serialized = JSON.stringify(value);
-    const stmt = db.prepare(`
+    const stmt = prepareCached(`
       INSERT INTO settings (key, value) VALUES (?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `);
     stmt.run(key, serialized);
+    settingsVersion += 1;
     return true;
   } catch (e) {
     console.error('Error saving setting:', key, e);
@@ -185,7 +311,7 @@ function getAllSettings() {
   if (!db) initDB();
   const settings = {};
   try {
-    const stmt = db.prepare('SELECT key, value FROM settings');
+    const stmt = prepareCached('SELECT key, value FROM settings');
     const rows = stmt.all();
     for (const row of rows) {
       try { settings[row.key] = JSON.parse(row.value); } catch (e) { settings[row.key] = row.value; }
@@ -200,7 +326,7 @@ function saveAllSettings(newSettings) {
   if (!db) initDB();
   if (!newSettings || typeof newSettings !== 'object') return false;
   try {
-    const insert = db.prepare(`
+    const insert = prepareCached(`
       INSERT INTO settings (key, value) VALUES (?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `);
@@ -210,6 +336,7 @@ function saveAllSettings(newSettings) {
       }
     });
     transaction(newSettings);
+    settingsVersion += 1;
     return true;
   } catch (e) {
     console.error('Error saving all settings in transaction:', e);
@@ -220,10 +347,49 @@ function saveAllSettings(newSettings) {
 function getAllHistory() {
   if (!db) initDB();
   try {
-    return db.prepare('SELECT * FROM history ORDER BY last_visited_timestamp DESC').all();
+    return prepareCached('SELECT * FROM history ORDER BY last_visited_timestamp DESC').all();
   } catch (e) {
     console.error('Error getting all history:', e);
     return [];
+  }
+}
+
+// O(number of hosts) rollup maintained by the history triggers. Site settings
+// uses this instead of aggregating the whole history table.
+function getHistorySiteSummary() {
+  if (!db) initDB();
+  try {
+    return prepareCached('SELECT host, history_count, last_visited_timestamp FROM history_sites ORDER BY last_visited_timestamp DESC').all();
+  } catch (e) {
+    console.error('Error getting site history summary:', e);
+    return [];
+  }
+}
+
+// Origins for one host come from its own rows (the host index makes this a
+// range read), so clearing cache/storage still covers non-default ports without
+// touching the rest of the history table.
+function getHistoryUrlsForHost(host) {
+  if (!db) initDB();
+  if (!host) return [];
+  try {
+    return prepareCached('SELECT url FROM history WHERE host = ?').all(host).map((row) => row.url);
+  } catch (e) {
+    console.error('Error getting history for site:', e);
+    return [];
+  }
+}
+
+function deleteHistoryByHost(host) {
+  if (!db) initDB();
+  if (!host) return false;
+  try {
+    prepareCached('DELETE FROM history WHERE host = ?').run(host);
+    if (historyChangeListener) historyChangeListener();
+    return true;
+  } catch (e) {
+    console.error('Error deleting history for site:', e);
+    return false;
   }
 }
 
@@ -231,6 +397,7 @@ function clearAllHistory() {
   if (!db) initDB();
   try {
     db.exec('DELETE FROM history;');
+    db.exec('DELETE FROM history_sites;');
     if (historyChangeListener) historyChangeListener();
     return true;
   } catch (e) {
@@ -242,7 +409,7 @@ function clearAllHistory() {
 function deleteHistoryItem(id) {
   if (!db) initDB();
   try {
-    const stmt = db.prepare('DELETE FROM history WHERE id = ?');
+    const stmt = prepareCached('DELETE FROM history WHERE id = ?');
     stmt.run(id);
     if (historyChangeListener) historyChangeListener();
     return true;
@@ -256,7 +423,7 @@ function deleteHistoryItems(ids) {
   if (!db) initDB();
   if (!Array.isArray(ids) || ids.length === 0) return false;
   try {
-    const stmt = db.prepare('DELETE FROM history WHERE id = ?');
+    const stmt = prepareCached('DELETE FROM history WHERE id = ?');
     const transaction = db.transaction((idList) => {
       for (const id of idList) {
         stmt.run(id);
@@ -275,6 +442,7 @@ function resetAllSettings(defaultSettings = {}) {
   if (!db) initDB();
   try {
     db.exec('DELETE FROM settings;');
+    settingsVersion += 1;
     if (Object.keys(defaultSettings).length > 0) {
       saveAllSettings(defaultSettings);
     }
@@ -312,11 +480,12 @@ function resetAllData(defaultSettings = {}) {
   try {
     const transaction = db.transaction(() => {
       db.exec('DELETE FROM history;');
+      db.exec('DELETE FROM history_sites;');
       db.exec('DELETE FROM bookmarks;');
       db.exec('DELETE FROM sessions;');
       db.exec('DELETE FROM settings;');
       if (Object.keys(defaultSettings).length > 0) {
-        const insert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+        const insert = prepareCached('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
         for (const [key, value] of Object.entries(defaultSettings)) {
           const valStr = typeof value === 'object' ? JSON.stringify(value) : String(value);
           insert.run(key, valStr);
@@ -324,6 +493,7 @@ function resetAllData(defaultSettings = {}) {
       }
     });
     transaction();
+    settingsVersion += 1;
     try {
       db.exec('VACUUM;');
     } catch (ve) {}
@@ -339,7 +509,7 @@ function resetAllData(defaultSettings = {}) {
 function addBookmark(title, url, parentId = 0, isFolder = 0) {
   if (!db) initDB();
   try {
-    const stmt = db.prepare('INSERT INTO bookmarks (title, url, date_added, parent_id, is_folder) VALUES (?, ?, ?, ?, ?)');
+    const stmt = prepareCached('INSERT INTO bookmarks (title, url, date_added, parent_id, is_folder) VALUES (?, ?, ?, ?, ?)');
     const info = stmt.run(title, url || '', Date.now(), parentId, isFolder);
     return info.lastInsertRowid;
   } catch (e) {
@@ -352,7 +522,7 @@ function removeBookmark(id) {
   if (!db) initDB();
   try {
     // Delete bookmark and its children if it's a folder (basic recursion or flat delete by parent_id)
-    const stmt = db.prepare('DELETE FROM bookmarks WHERE id = ? OR parent_id = ?');
+    const stmt = prepareCached('DELETE FROM bookmarks WHERE id = ? OR parent_id = ?');
     stmt.run(id, id);
     return true;
   } catch (e) {
@@ -364,7 +534,7 @@ function removeBookmark(id) {
 function getBookmarks() {
   if (!db) initDB();
   try {
-    const stmt = db.prepare('SELECT * FROM bookmarks ORDER BY date_added ASC');
+    const stmt = prepareCached('SELECT * FROM bookmarks ORDER BY date_added ASC');
     return stmt.all();
   } catch (e) {
     console.error('Error getting bookmarks:', e);
@@ -377,7 +547,7 @@ function addBookmarksBatch(nodes, parentId = 0) {
   if (!Array.isArray(nodes) || nodes.length === 0) return 0;
 
   let insertedCount = 0;
-  const insertStmt = db.prepare('INSERT INTO bookmarks (title, url, date_added, parent_id, is_folder) VALUES (?, ?, ?, ?, ?)');
+  const insertStmt = prepareCached('INSERT INTO bookmarks (title, url, date_added, parent_id, is_folder) VALUES (?, ?, ?, ?, ?)');
 
   const processBatch = db.transaction((items, pId) => {
     for (const item of items) {
@@ -407,7 +577,7 @@ function addBookmarksBatch(nodes, parentId = 0) {
 function saveSession(tabs) {
   if (!db) initDB();
   try {
-    const insert = db.prepare('INSERT INTO sessions (tabId, url, title, isPinned, containerId, last_active) VALUES (?, ?, ?, ?, ?, ?)');
+    const insert = prepareCached('INSERT INTO sessions (tabId, url, title, isPinned, containerId, last_active) VALUES (?, ?, ?, ?, ?, ?)');
     const transaction = db.transaction((tabList) => {
       db.exec('DELETE FROM sessions'); // clear old session
       for (const t of tabList) {
@@ -426,7 +596,7 @@ function saveSession(tabs) {
 function loadSession() {
   if (!db) initDB();
   try {
-    const stmt = db.prepare('SELECT * FROM sessions ORDER BY id ASC');
+    const stmt = prepareCached('SELECT * FROM sessions ORDER BY id ASC');
     return stmt.all();
   } catch (e) {
     console.error('Error loading session:', e);
@@ -470,6 +640,10 @@ module.exports = {
   saveSession,
   loadSession,
   setHistoryChangeListener,
+  getSettingsVersion,
+  getHistorySiteSummary,
+  getHistoryUrlsForHost,
+  deleteHistoryByHost,
   runInTransaction: (cb) => {
     if (!db) initDB();
     return db.transaction(cb)();

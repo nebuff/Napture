@@ -922,6 +922,9 @@ if (isExtensionPage()) {
   // Electron swaps window.chrome while an extension starts; re-apply the
   // permission shim so the patched methods stay on the live object.
   const refreshPermissionsShim = () => {
+    // Re-patching only matters while the extension page can run; background
+    // tabs do not need three script injections every two seconds.
+    if (typeof document !== 'undefined' && document.hidden) return;
     try {
       if (contextBridge.executeInMainWorld) {
         contextBridge.executeInMainWorld({ func: installNapturePermissionsShim });

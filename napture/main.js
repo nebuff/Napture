@@ -70,10 +70,34 @@ function isWindows11() {
 }
 
 let db = null;
-const { initDB, searchHistory, addHistory, getSetting, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, optimizeDatabase, setHistoryChangeListener, getBookmarks } = require('./db/history');
+const { initDB, searchHistory, addHistory, getSetting, getSettingsVersion, setSetting, getAllSettings, saveAllSettings, clearAllHistory, deleteHistoryItem, deleteHistoryItems, resetAllSettings, resetAllData, clearAllBookmarks, optimizeDatabase, setHistoryChangeListener, getBookmarks } = require('./db/history');
 const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const containerStore = require('./containers');
 containerStore.setSessionModule(session);
+
+// Network handlers read these settings for every request (blocking, HTTPS-only,
+// Do Not Track) and for every page load (default zoom). Looking them up in
+// SQLite each time put a synchronous main-thread query on the critical path, so
+// keep a copy and refresh it when the settings table reports a change.
+const requestSettingsCache = {
+  version: -1,
+  adBlock: true,
+  httpsOnly: false,
+  doNotTrack: false,
+  defaultZoom: '100'
+};
+
+function getRequestSettings() {
+  const version = getSettingsVersion();
+  if (requestSettingsCache.version !== version) {
+    requestSettingsCache.adBlock = getSetting('adBlock', true);
+    requestSettingsCache.httpsOnly = getSetting('httpsOnly', false);
+    requestSettingsCache.doNotTrack = getSetting('doNotTrack', false);
+    requestSettingsCache.defaultZoom = getSetting('defaultZoom', '100');
+    requestSettingsCache.version = version;
+  }
+  return requestSettingsCache;
+}
 
 const {
   tabViews,
@@ -92,6 +116,32 @@ const activeDownloadItems = new Map();
 function readSitePermissions() {
   const stored = getSetting('sitePermissions', {});
   return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+}
+
+// Permission checks run for every permission a page or frame asks for, and the
+// stored map can hold hundreds of origins. Parsing the JSON and scanning every
+// entry (with a URL parse per entry) on each check is wasted work, so keep a
+// host index tied to the settings version and rebuild it only when the store
+// actually changes.
+let sitePermissionIndex = { version: -1, byHost: new Map() };
+
+function getSitePermissionIndex() {
+  const version = getSettingsVersion();
+  if (sitePermissionIndex.version === version) return sitePermissionIndex;
+
+  const byHost = new Map();
+  for (const [key, record] of Object.entries(readSitePermissions())) {
+    if (!record || typeof record !== 'object') continue;
+    const parsed = siteData.parsePermissionStoreKey(key);
+    const host = siteData.normalizeHost(parsed.origin);
+    if (!host) continue;
+    const bucketKey = parsed.containerId + '|' + host;
+    const bucket = byHost.get(bucketKey);
+    if (bucket) bucket.push(record);
+    else byHost.set(bucketKey, [record]);
+  }
+  sitePermissionIndex = { version, byHost };
+  return sitePermissionIndex;
 }
 
 function writeSitePermissions(permissions) {
@@ -122,12 +172,9 @@ function getSitePermissionDecision(origin, permissionName, containerId = contain
   const host = siteData.normalizeHost(origin);
   if (!host || !permissionName) return null;
   const wantedContainer = containerStore.normalizeContainerId(containerId);
-  const store = readSitePermissions();
-  for (const [key, record] of Object.entries(store)) {
-    if (!record || typeof record !== 'object') continue;
-    const parsed = siteData.parsePermissionStoreKey(key);
-    if (parsed.containerId !== wantedContainer) continue;
-    if (siteData.normalizeHost(parsed.origin) !== host) continue;
+  const records = getSitePermissionIndex().byHost.get(wantedContainer + '|' + host);
+  if (!records) return null;
+  for (const record of records) {
     const entry = record[permissionName];
     if (entry && entry.decision) return entry.decision;
   }
@@ -1869,10 +1916,7 @@ function claimWarmWindow(x, y, width, height) {
   if (isBlurEnabled) applyLinuxWindowBlur(win);
 
   // Wire up standard window events
-  win.on('resize', () => {
-    resizeActiveView(win);
-    if (win) win.webContents.send('trigger-resize');
-  });
+  win.on('resize', () => scheduleViewResize(win));
   wireWindowMoveSync(win);
   win.on('maximize', () => {
     if (win) win.webContents.send('window-maximize-state', true);
@@ -2045,12 +2089,7 @@ function createBrowserWindow(options = {}) {
     }
   });
 
-  win.on('resize', () => {
-    resizeActiveView(win, true);
-    if (win) {
-      win.webContents.send('trigger-resize');
-    }
-  });
+  win.on('resize', () => scheduleViewResize(win));
   wireWindowMoveSync(win);
 
   win.on('maximize', () => {
@@ -2136,6 +2175,23 @@ function createBrowserWindow(options = {}) {
     });
 
   return win;
+}
+
+// Dragging a window edge emits many resize events per frame, and each resync
+// re-lays out a native WebContentsView plus asks the page to repaint. Coalesce
+// the burst into one layout per frame; the last event still wins because the
+// timeout reads the window's live bounds when it runs.
+const pendingViewResizes = new WeakSet();
+
+function scheduleViewResize(win) {
+  if (!win || win.isDestroyed() || pendingViewResizes.has(win)) return;
+  pendingViewResizes.add(win);
+  setTimeout(() => {
+    pendingViewResizes.delete(win);
+    if (!win || win.isDestroyed()) return;
+    try { resizeActiveView(win, true); } catch (e) {}
+    try { win.webContents.send('trigger-resize'); } catch (e) {}
+  }, 16);
 }
 
 function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
@@ -2634,7 +2690,7 @@ function setupTabView(view, tabId, win) {
     // spinner.
     sendTabLoadingState(false);
     try {
-      const zoomSetting = require('./db/history').getSetting('defaultZoom', '100');
+      const zoomSetting = getRequestSettings().defaultZoom;
       const zoomFactor = parseInt(zoomSetting, 10) / 100;
       if (!isNaN(zoomFactor)) {
         webContents.setZoomFactor(zoomFactor);
@@ -2959,8 +3015,14 @@ function setupTabView(view, tabId, win) {
     injectRoundingElements(webContents);
     extractThemeColor();
     // Whether this page has an extractable article decides if the three-dot
-    // menu offers Reader Mode.
-    refreshReaderModeState(tabId, webContents);
+    // menu offers Reader Mode. The probe injects the extractor and scans the
+    // DOM, so let the page finish its own load work first instead of competing
+    // with it; a navigation that lands in the meantime cancels the probe.
+    const readerProbeUrl = webContents.getURL();
+    setTimeout(() => {
+      if (webContents.isDestroyed() || webContents.getURL() !== readerProbeUrl) return;
+      refreshReaderModeState(tabId, webContents);
+    }, 500);
 
     // Add history tracking
     const url = webContents.getURL();
@@ -3187,7 +3249,8 @@ function presentTabView(win, state, tabId, view) {
     } catch (e) {}
   }
 
-  resizeActiveView(win, true, true);
+  // Mounting does not change the bounds computed above, so a second immediate
+  // resize here only repeated the native setBounds calls and invalidate.
   try { webContents.focus(); } catch (e) {}
   return true;
 }
@@ -4021,8 +4084,11 @@ function startMediaVideoStream(win, tabId) {
 
   let isCapturing = false;
   ms.videoStreamInterval = setInterval(async () => {
-    const currentState = win && !win.isDestroyed() ? getWindowState(win) : null;
-    const curMs = win && !win.isDestroyed() ? getMediaState(win) : null;
+    // Nothing on screen to update while minimized or hidden: skip the page
+    // script, the JPEG encode and the IPC round trip entirely.
+    if (!win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return;
+    const currentState = getWindowState(win);
+    const curMs = getMediaState(win);
     const curStreaming = curMs ? curMs.activeStreamingTabId : null;
     if (curStreaming !== tabId || win.isDestroyed() || (currentState && currentState.activeTabId === tabId)) {
       stopMediaVideoStream(tabId, win);
@@ -5121,7 +5187,7 @@ const EXTENSION_POPUP_BORDER_COLOR = 'rgba(128, 128, 128, 0.35)';
 // the pages next to them (zoom already accounts for the display scale factor).
 function getExtensionPopupZoom() {
   try {
-    const factor = parseInt(require('./db/history').getSetting('defaultZoom', '100'), 10) / 100;
+    const factor = parseInt(getRequestSettings().defaultZoom, 10) / 100;
     if (!isNaN(factor) && factor >= 0.5 && factor <= 3) return factor;
   } catch (e) {}
   return 1;
@@ -6533,7 +6599,6 @@ require('./main/ipc/site-data')({
   containerStore,
   siteData,
   historyDb: require('./db/history'),
-  deleteHistoryItems,
   clearAllHistory,
   readSitePermissions,
   writeSitePermissions,
@@ -6599,6 +6664,23 @@ function saveDownloadHistory() {
 }
 
 function broadcastDownloadUpdated() {
+  const now = Date.now();
+  const elapsed = now - (broadcastDownloadUpdated.lastAt || 0);
+  // Chromium reports download progress many times a second and each update
+  // carries the whole history (including file icons). Coalesce bursts to five
+  // a second, and always deliver one trailing publish with the final state.
+  if (elapsed < 200) {
+    if (!broadcastDownloadUpdated.timer) {
+      broadcastDownloadUpdated.timer = setTimeout(() => {
+        broadcastDownloadUpdated.timer = null;
+        broadcastDownloadUpdated();
+      }, 200 - elapsed);
+      if (broadcastDownloadUpdated.timer.unref) broadcastDownloadUpdated.timer.unref();
+    }
+    return;
+  }
+  broadcastDownloadUpdated.lastAt = now;
+
   try {
     const electronModule = require('electron');
     const wcModule = (typeof webContents !== 'undefined' && webContents) || (electronModule && electronModule.webContents);
@@ -6607,9 +6689,12 @@ function broadcastDownloadUpdated() {
       : [];
     for (const wc of allContents) {
       try {
-        if (wc && typeof wc.isDestroyed === 'function' && !wc.isDestroyed()) {
-          wc.send('download-updated', downloadHistory);
-        }
+        if (!wc || (typeof wc.isDestroyed === 'function' && wc.isDestroyed())) continue;
+        // Only the browser chrome and Napture's own pages consume this; sending
+        // the history to every website renderer serialized it for nothing.
+        const url = wc.getURL ? wc.getURL() : '';
+        if (url && /^https?:/i.test(url)) continue;
+        wc.send('download-updated', downloadHistory);
       } catch (e) {}
     }
   } catch (e) {
@@ -7228,7 +7313,7 @@ app.whenReady().then(async () => {
   function applyRequestHeaders(targetSession) {
     targetSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = { ...details.requestHeaders };
-    if (getSetting('doNotTrack', false)) {
+    if (getRequestSettings().doNotTrack) {
       headers['DNT'] = '1';
     }
     
@@ -7382,7 +7467,8 @@ app.whenReady().then(async () => {
   }
 
   function handleBeforeRequest(details, callback) {
-    const adBlockEnabled = getSetting('adBlock', true);
+    const requestSettings = getRequestSettings();
+    const adBlockEnabled = requestSettings.adBlock;
     let allowlisted = false;
 
     if (adBlockEnabled && details.resourceType !== 'mainFrame' && customFiltersEngine && electronDetailsToRequest) {
@@ -7419,7 +7505,7 @@ app.whenReady().then(async () => {
       }
     }
 
-    if (getSetting('httpsOnly', false) && details.url.startsWith('http://')) {
+    if (requestSettings.httpsOnly && details.url.startsWith('http://')) {
       try {
         const urlObj = new URL(details.url);
         const h = urlObj.hostname;
