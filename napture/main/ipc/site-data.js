@@ -12,7 +12,8 @@ module.exports = function registerSiteDataIpc(deps) {
     readSitePermissions,
     writeSitePermissions,
     broadcastSiteDataChanged,
-    getPageActionTarget
+    getPageActionTarget,
+    reloadTabsForSite
   } = deps;
 
   // The per-host rollup is kept current by the history triggers, so listing
@@ -143,6 +144,9 @@ module.exports = function registerSiteDataIpc(deps) {
         const cleaned = siteData.removePermissionsForHost(readSitePermissions(), host, containerId);
         writeSitePermissions(cleaned.permissions);
       }
+      // Chromium keeps the old answer for the open document, so a reset must
+      // reload the site before it can ask again.
+      if (typeof reloadTabsForSite === 'function') reloadTabsForSite(host, containerId);
     }
 
     broadcastSiteDataChanged();

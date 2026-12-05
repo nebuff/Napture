@@ -429,6 +429,11 @@ Badges: 18px pill, uppercase 10px semibold. Variants `--accent/--success/
 --warning/--danger`, `--dot` prefix. Chips: interactive 28px pill.
 Keycaps: bordered, 20px, for shortcut hints.
 
+Chrome only: the link bar's blocked-permission pills (`#permission-badges`)
+use the danger tokens and collapse into a slashed icon after their name slides
+in. They live in `userChrome.css` because they never appear outside the link
+bar, and they open the same Permissions menu as the three-dot page menu.
+
 ### 4.12 Tabs — `.nb-tabs` `.nb-tab`
 
 Underlined horizontal tabs. `aria-selected="true"` / `.is-active` draws the

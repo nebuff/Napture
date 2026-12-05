@@ -1,0 +1,239 @@
+/**
+ * @jest-environment jsdom
+ */
+const fs = require('fs');
+const path = require('path');
+const { loadRendererFixture, setRendererSetting } = require('./helpers/renderer-fixture');
+
+const root = path.join(__dirname, '..', '..');
+const siteData = require(path.join(root, 'napture', 'site-data'));
+const pageActions = require(path.join(root, 'napture', 'page-actions.js'));
+const registerPermissionsIpc = require(path.join(root, 'napture', 'main', 'ipc', 'permissions'));
+
+function read(relPath) {
+  return fs.readFileSync(path.join(root, relPath), 'utf8');
+}
+
+describe('permission submenu model', () => {
+  const blockedMic = [{ name: 'microphone', label: 'Microphone', decision: 'block' }];
+  const allowedCamera = [{ name: 'camera', label: 'Camera', decision: 'allow' }];
+
+  it('offers Allow for a blocked permission and keeps the state visible', () => {
+    const rows = pageActions.buildPermissionMenu(blockedMic);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].label).toBe('Microphone');
+    expect(rows[0].accelerator).toBe('Blocked');
+
+    const allow = rows[0].submenu.find((item) => item.payload && item.payload.decision === 'allow');
+    expect(allow).toEqual(expect.objectContaining({
+      label: 'Allow',
+      action: 'page-actions-set-permission',
+      payload: { name: 'microphone', decision: 'allow' }
+    }));
+    expect(rows[0].submenu.some((item) => item.payload && item.payload.decision === 'ask')).toBe(true);
+  });
+
+  it('offers Block for an allowed permission', () => {
+    const rows = pageActions.buildPermissionMenu(allowedCamera);
+    const block = rows[0].submenu.find((item) => item.payload && item.payload.decision === 'block');
+    expect(block.label).toBe('Block');
+    expect(rows[0].submenu.some((item) => item.payload && item.payload.decision === 'allow')).toBe(false);
+  });
+
+  it('lets an undecided permission be allowed or blocked', () => {
+    const rows = pageActions.buildPermissionMenu([{ name: 'camera', label: 'Camera', decision: 'ask' }]);
+    expect(rows[0].accelerator).toBe('Ask');
+    const decisions = rows[0].submenu.filter((item) => item.payload).map((item) => item.payload.decision);
+    expect(decisions.sort()).toEqual(['allow', 'block']);
+  });
+
+  it('adds a Permissions submenu to the three-dot menu for the active site', () => {
+    const items = pageActions.buildPageActionsMenu({
+      url: 'https://discord.com/channels/1',
+      containers: [],
+      permissions: blockedMic
+    });
+    const permissions = items.find((item) => item.label === 'Permissions');
+    expect(permissions).toBeTruthy();
+    expect(permissions.submenu[0]).toEqual(expect.objectContaining({ label: 'Microphone' }));
+
+    const withoutData = pageActions.buildPageActionsMenu({ url: 'https://discord.com/', containers: [] });
+    expect(withoutData.some((item) => item.label === 'Permissions')).toBe(false);
+  });
+});
+
+function createHarness() {
+  const handlers = new Map();
+  const store = {};
+  const reloads = [];
+
+  function decisionFor(origin, name) {
+    const key = siteData.permissionStoreKey('none', origin);
+    const record = store[key];
+    return record && record[name] ? record[name].decision : null;
+  }
+
+  registerPermissionsIpc({
+    ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
+    siteData,
+    readSitePermissions: () => store,
+    writeSitePermissions: (next) => {
+      for (const key of Object.keys(store)) delete store[key];
+      Object.assign(store, next);
+    },
+    recordSitePermission: (origin, name, containerId, decision) => {
+      const key = siteData.permissionStoreKey(containerId, origin);
+      store[key] = { ...(store[key] || {}), [name]: { decision, updatedAt: 1 } };
+    },
+    getSitePermissionDecision: (origin, name) => decisionFor(origin, name),
+    getPageActionTarget: () => ({ view: { webContents: { id: 1 } }, url: 'https://discord.com/channels/1' }),
+    getContainerForWebContents: () => 'none',
+    broadcastSiteDataChanged: () => {},
+    reloadTabsForSite: (host, containerId) => reloads.push({ host, containerId })
+  });
+
+  return {
+    store,
+    reloads,
+    site: handlers.get('permissions:site'),
+    set: handlers.get('permissions:set')
+  };
+}
+
+describe('permissions IPC', () => {
+  it('lists every tracked permission with its decision', async () => {
+    const harness = createHarness();
+    const payload = await harness.site(null);
+
+    expect(payload.host).toBe('discord.com');
+    expect(payload.permissions.map((permission) => permission.name)).toEqual(siteData.TRACKED_PERMISSIONS);
+    expect(payload.permissions.every((permission) => permission.decision === 'ask')).toBe(true);
+  });
+
+  it('blocks and allows a permission for both schemes', async () => {
+    const harness = createHarness();
+
+    const blocked = await harness.set(null, { name: 'microphone', decision: 'block' });
+    expect(blocked.ok).toBe(true);
+    expect(blocked.permissions.find((permission) => permission.name === 'microphone').decision).toBe('block');
+    // Nothing was granted yet, so the page does not need a reload.
+    expect(harness.reloads).toEqual([]);
+
+    const allowed = await harness.set(null, { name: 'microphone', decision: 'allow' });
+    expect(allowed.permissions.find((permission) => permission.name === 'microphone').decision).toBe('allow');
+    expect(harness.reloads).toEqual([{ host: 'discord.com', containerId: 'none' }]);
+  });
+
+  it('clears a decision so the site asks again', async () => {
+    const harness = createHarness();
+    await harness.set(null, { name: 'microphone', decision: 'block' });
+
+    const reset = await harness.set(null, { name: 'microphone', decision: 'ask' });
+    expect(reset.ok).toBe(true);
+    expect(reset.permissions.find((permission) => permission.name === 'microphone').decision).toBe('ask');
+    expect(harness.store).toEqual({});
+    // The site had a recorded block, so it reloads and is asked again.
+    expect(harness.reloads).toHaveLength(1);
+  });
+
+  it('rejects unknown permissions instead of writing a record', async () => {
+    const harness = createHarness();
+    const result = await harness.set(null, { name: 'usb', decision: 'allow' });
+    expect(result.ok).toBe(false);
+    expect(harness.store).toEqual({});
+    expect(harness.reloads).toEqual([]);
+  });
+});
+
+describe('link-bar permission badge wiring', () => {
+  const shell = read('napture/renderer/index.html');
+  const renderer = read('napture/renderer/renderer.js');
+  const preload = read('napture/preload.js');
+  const main = read('napture/main.js');
+  const css = read('napture/newebx/chrome/userChrome.css');
+
+  it('places the badge row inside the address container', () => {
+    const addressStart = shell.indexOf('id="address-container"');
+    const badgesAt = shell.indexOf('id="permission-badges"');
+    expect(badgesAt).toBeGreaterThan(addressStart);
+    expect(badgesAt).toBeLessThan(shell.indexOf('id="page-actions-btn"'));
+    expect(css).toContain('.permission-badge');
+    expect(css).toContain('@keyframes permissionBadgeIn');
+    expect(css).toContain('.permission-badge-slash');
+  });
+
+  it('renders badges from the main-process decisions and opens the shared menu', () => {
+    expect(renderer).toContain('function renderPermissionBadges()');
+    expect(renderer).toContain('function refreshSitePermissions(force)');
+    expect(renderer).toContain('function openPermissionMenu(anchor)');
+    expect(renderer).toContain('buildPermissionMenu');
+    expect(renderer).toContain('updateSitePermission');
+    expect(renderer).toContain("case 'page-actions-set-permission'");
+    expect(renderer).toContain('permissions: sitePermissionsState.list');
+    expect(preload).toContain('getSitePermissions');
+    expect(preload).toContain('setSitePermission');
+    expect(main).toContain("require('./main/ipc/permissions')");
+    expect(main).toContain('function reloadTabsForSite(');
+  });
+});
+
+describe('permission badges in the chrome renderer', () => {
+  let renderer;
+
+  beforeAll(async () => {
+    jest.useFakeTimers();
+    renderer = loadRendererFixture();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  afterAll(() => {
+    jest.useRealTimers();
+  });
+
+  beforeEach(() => {
+    window.tabs = [];
+    window.activeTabId = null;
+    setRendererSetting('switchToExistingTab', false);
+    window.naptureAPI.createTab = jest.fn();
+    window.naptureAPI.switchTab = jest.fn();
+    window.naptureAPI.saveSetting = jest.fn();
+    window.naptureAPI.showTabContextMenu = jest.fn();
+    window.naptureAPI.setSitePermission = jest.fn(() => Promise.resolve({ ok: true, permissions: [] }));
+    window.naptureAPI.getSitePermissions = jest.fn(() => Promise.resolve({
+      host: 'discord.com',
+      permissions: [
+        { name: 'microphone', label: 'Microphone', decision: 'block' },
+        { name: 'camera', label: 'Camera', decision: 'ask' }
+      ]
+    }));
+  });
+
+  it('shows one badge per blocked permission and hides it for undecided ones', async () => {
+    renderer.createTab('https://discord.com/channels/1', true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const badges = document.getElementById('permission-badges');
+    expect(badges.classList.contains('hidden')).toBe(false);
+    const rows = badges.querySelectorAll('.permission-badge');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].getAttribute('aria-label')).toBe('Microphone blocked');
+    expect(rows[0].classList.contains('is-entering')).toBe(true);
+  });
+
+  it('opens the permission menu from the badge and dispatches the decision', async () => {
+    renderer.createTab('https://discord.com/channels/1', true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const badge = document.getElementById('permission-badges').querySelector('.permission-badge');
+    badge.click();
+
+    const [items] = window.naptureAPI.showTabContextMenu.mock.calls[0];
+    const microphone = items.find((item) => item.label === 'Microphone');
+    expect(microphone.accelerator).toBe('Blocked');
+    const allow = microphone.submenu.find((item) => item.payload && item.payload.decision === 'allow');
+    expect(allow.payload).toEqual({ name: 'microphone', decision: 'allow' });
+  });
+});

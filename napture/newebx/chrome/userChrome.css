@@ -4184,6 +4184,139 @@ body.sidebar-collapsed .sidebar-bottom-container::before {
   display: none;
 }
 
+/* Blocked-permission badges at the right edge of the link bar.
+   Each badge slides in with its name, then the name slides into the icon while
+   a slash draws across it; the compact slashed icon stays for as long as the
+   permission is blocked. Hovering brings the name back, and clicking opens the
+   permission list. */
+.permission-badges {
+  display: flex;
+  align-items: center;
+  gap: var(--nb-space-2);
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag !important;
+}
+
+.permission-badges.hidden {
+  display: none;
+}
+
+.permission-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nb-space-2);
+  height: var(--nb-control-xs);
+  padding: 0 var(--nb-space-3);
+  border: 1px solid var(--nb-danger-soft);
+  border-radius: var(--nb-radius-full);
+  background: var(--nb-danger-soft);
+  color: var(--nb-danger);
+  font: inherit;
+  font-size: var(--nb-text-xs);
+  font-weight: var(--nb-weight-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  -webkit-app-region: no-drag !important;
+  transition: var(--nb-transition-colors), padding var(--nb-duration-base) var(--nb-ease-standard);
+}
+
+.permission-badge:hover,
+.permission-badge:focus-visible {
+  background: var(--nb-danger-soft);
+  border-color: var(--nb-danger);
+  outline: none;
+}
+
+.permission-badge.is-entering {
+  animation: permissionBadgeIn var(--nb-duration-moderate) var(--nb-ease-out) both;
+}
+
+.permission-badge-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: var(--nb-icon-sm);
+  height: var(--nb-icon-sm);
+}
+
+.permission-badge-icon svg {
+  width: var(--nb-icon-sm);
+  height: var(--nb-icon-sm);
+}
+
+.permission-badge-slash {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: var(--nb-radius-full);
+  background: currentColor;
+  opacity: 0;
+  transform: rotate(-45deg) scaleX(0);
+  transform-origin: center;
+  transition: transform var(--nb-duration-slow) var(--nb-ease-spring) var(--nb-space-1), opacity var(--nb-duration-base) ease;
+}
+
+.permission-badge.is-collapsed .permission-badge-slash {
+  opacity: 1;
+  transform: rotate(-45deg) scaleX(1);
+}
+
+.permission-badge-label,
+.permission-badge-state {
+  display: inline-block;
+  max-width: 140px;
+  opacity: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: max-width var(--nb-duration-slow) var(--nb-ease-standard), opacity var(--nb-duration-base) ease, transform var(--nb-duration-slow) var(--nb-ease-standard);
+}
+
+.permission-badge.is-collapsed {
+  padding: 0 var(--nb-space-2);
+}
+
+.permission-badge.is-collapsed .permission-badge-label {
+  max-width: 0;
+  opacity: 0;
+  transform: translateX(14px);
+}
+
+.permission-badge.is-collapsed .permission-badge-state {
+  max-width: 0;
+  opacity: 0;
+  transform: translateX(8px);
+}
+
+.permission-badge.is-collapsed:hover,
+.permission-badge.is-collapsed:focus-visible {
+  padding: 0 var(--nb-space-3);
+}
+
+.permission-badge.is-collapsed:hover .permission-badge-label,
+.permission-badge.is-collapsed:focus-visible .permission-badge-label {
+  max-width: 120px;
+  opacity: 1;
+  transform: none;
+}
+
+@keyframes permissionBadgeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* Transient status toast (media download start/finish/errors). */
 #nb-toast {
   position: fixed;
