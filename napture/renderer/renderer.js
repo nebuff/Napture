@@ -1216,6 +1216,8 @@ function openPinnedSite(pinnedSite) {
     pinnedSite.tabId = existingTab.id;
     savePinnedSites();
     switchTab(pinnedSite.tabId);
+    // The adopted tab now belongs to the pin, so drop its regular row.
+    if (!updateActiveTabHighlight()) renderTabs();
   } else if (pinnedSite.tabId) {
     // The pin is already open in another window. Reuse that tab id so main
     // answers with the remote tab and the "Focus here" screen appears
@@ -1225,13 +1227,36 @@ function openPinnedSite(pinnedSite) {
   } else {
     // forceNew bypasses the bookmark/switch-to-existing lookups: those can
     // hand back a tab id owned by another window, which made the shortcut
-    // look like it had failed to open.
-    pinnedSite.tabId = createTab(pinnedSite.url, true, null, true, false, pinContainerId);
+    // look like it had failed to open. Claim the id before creating the tab:
+    // switchTab() renders the strip during createTab, and a pin without its
+    // tab id would leave a regular row behind for the page it is about to
+    // own (issue #129).
+    pinnedSite.tabId = generateId();
+    createTab(pinnedSite.url, true, pinnedSite.tabId, true, false, pinContainerId);
     savePinnedSites();
   }
 
-  renderPinnedSites();
-  renderTabs();
+  // The pin's tab is now active; repaint the highlight instead of rebuilding
+  // the grid (and flashing every shortcut favicon) under the click (#129).
+  if (!updatePinnedActiveHighlight()) renderPinnedSites();
+}
+
+// Switching tabs only changes which pinned shortcut is highlighted. Rebuilding
+// the whole grid re-created every shortcut's favicon and made the pinned area
+// visibly redraw on each switch (issue #129). Update just the active flags
+// while the DOM still matches the model, and fall back to a full render when
+// it does not.
+function updatePinnedActiveHighlight() {
+  if (!shortcutsGrid) return false;
+  const btnEls = shortcutsGrid.querySelectorAll('.shortcut-btn');
+  if (btnEls.length !== pinnedSites.length) return false;
+  for (let i = 0; i < btnEls.length; i += 1) {
+    const btn = btnEls[i];
+    const pinnedSite = pinnedSites[i];
+    if (!btn || !pinnedSite || btn.dataset.index !== String(i)) return false;
+    btn.classList.toggle('active', !!(pinnedSite.tabId && pinnedSite.tabId === activeTabId));
+  }
+  return true;
 }
 
 function renderPinnedSites() {
@@ -1866,8 +1891,17 @@ function rgbToHsl(r, g, b) {
   };
 }
 
+let lastAppliedThemeKey = null;
 function applyThemeColor(colorStr) {
   const root = document.documentElement;
+
+  // Switching tabs re-applies the activated tab's own tone. When it is already
+  // the tone on screen, re-declaring every theme token and disabling all
+  // transitions (`switching-tabs`) re-ran a document-wide style pass, which
+  // made the chrome flash on every switch (issue #129).
+  const themeKey = `${colorStr || ''}|${currentSettings.dynamicBackground ? 'dynamic' : 'static'}`;
+  if (lastAppliedThemeKey === themeKey) return;
+  lastAppliedThemeKey = themeKey;
 
   // Temporarily disable transition during switch for instant background matching
   document.body.classList.add('switching-tabs');
@@ -2503,8 +2537,10 @@ function switchTab(tabId) {
   refreshMediaInfo();
   setTimeout(refreshMediaInfo, 100);
   setTimeout(refreshMediaInfo, 250);
-  // Update pinned icon highlight to reflect the new active tab
-  renderPinnedSites();
+  // Update pinned icon highlight to reflect the new active tab. A full
+  // rebuild re-created every shortcut's favicon and flashed the pinned area on
+  // each switch, so only repaint the flags (issue #129).
+  if (!updatePinnedActiveHighlight()) renderPinnedSites();
   if (typeof window.updateActiveBookmark === 'function') {
     window.updateActiveBookmark();
   }
@@ -2872,7 +2908,16 @@ function updateActiveTabHighlight() {
     }
   });
 
-  if (!activeSeen) return false;
+  // An active pinned, bookmarked or new-tab page has no row in this strip by
+  // design. That is not a DOM/model mismatch: rebuilding every tab row (and
+  // re-creating each favicon) on those switches flashed the whole strip
+  // (issue #129).
+  if (!activeSeen) {
+    const activeTab = tabs.find(tab => tab.id === activeTabId);
+    const activeOutsideStrip = !!activeTab &&
+      (pinnedTabIds.has(activeTab.id) || bookmarkTabIds.has(activeTab.id) || isWelcomeUrl(activeTab.url));
+    if (!activeOutsideStrip) return false;
+  }
   if (activeEl && typeof activeEl.scrollIntoView === 'function') {
     // Only a strip that overflows can scroll. Calling scrollIntoView on a strip
     // that fits still forces style/layout work on every switch.
@@ -2921,6 +2966,18 @@ const SLEEP_TAB_ICON = '<svg class="tab-sleep-icon" viewBox="0 0 24 24" width="1
 
 function renderTabIcon(tab, iconEl) {
   if (!iconEl) return;
+
+  const faviconUrl = getSafeFaviconUrl(tab.favicon);
+  const iconState = tab.isSleeping
+    ? 'sleeping'
+    : (tab.isLoading ? 'loading' : (faviconUrl ? `favicon:${faviconUrl}` : 'default'));
+  // Switching tabs re-renders the icon of the tab it activates. Rebuilding an
+  // icon that already shows exactly this state throws away its <img>, which
+  // made the favicon flash on every switch (issue #129): only touch the DOM
+  // when the state really changed.
+  if (iconEl.dataset && iconEl.dataset.tabIconState === iconState) return;
+  if (iconEl.dataset) iconEl.dataset.tabIconState = iconState;
+
   applyFaviconContrast(iconEl, null);
 
   if (tab.isSleeping) {
@@ -2928,7 +2985,6 @@ function renderTabIcon(tab, iconEl) {
     return;
   }
 
-  const faviconUrl = getSafeFaviconUrl(tab.favicon);
   if (tab.isLoading) {
     iconEl.innerHTML = '<div class="loading-spinner" style="width: 12px; height: 12px; border-width: 1.5px;"></div>';
   } else if (faviconUrl) {
@@ -3442,7 +3498,10 @@ function updateAddressBarDisplay(url, title) {
     const formatted = formatUrlDisplay(fullUrl, title);
     const domainEscaped = escapeHtml(formatted.domain);
     const nameEscaped = escapeHtml(formatted.name);
-    addressDisplay.innerHTML = `<span class="url-domain">${domainEscaped}</span><span class="url-name">${nameEscaped}</span>`;
+    const markup = `<span class="url-domain">${domainEscaped}</span><span class="url-name">${nameEscaped}</span>`;
+    // Switching tabs re-sends the same URL; re-parsing the address markup
+    // re-created its spans and flashed the address bar (issue #129).
+    if (addressDisplay.innerHTML !== markup) addressDisplay.innerHTML = markup;
   }
 }
 
@@ -4023,6 +4082,10 @@ window.naptureAPI.onTabLoadingState(({ tabId, isLoading }) => {
 
 window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, zoomPercent }) => {
   const tab = tabs.find(t => t.id === tabId);
+  const pinnedSite = tab ? (pinnedSites.find(p => p.tabId === tabId) || null) : null;
+  // Drift is what shows the "return to pinned page" control. Capture it
+  // before the URL update so an unchanged navigation can skip the rebuild.
+  const wasPinnedSiteDrifted = pinnedSite ? isPinnedSiteDrifted(pinnedSite) : false;
   if (tab) {
     if (url && url !== 'about:blank' && !isExplicitWelcomeUrl(url)) {
       tab.url = url;
@@ -4068,8 +4131,10 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
     }
 
     // A pinned tab that navigated away gains the return control; one back on
-    // its pinned page loses it.
-    if (pinnedSites.some(p => p.tabId === tabId)) {
+    // its pinned page loses it. Main re-sends tab-navigated on every switch,
+    // so rebuilding unconditionally re-created every pinned favicon and made
+    // the pinned area flash (issue #129): only rebuild on a real change.
+    if (pinnedSite && isPinnedSiteDrifted(pinnedSite) !== wasPinnedSiteDrifted) {
       renderPinnedSites();
     }
 
@@ -6123,7 +6188,16 @@ function updateVolumeVisualizer(vol, muted) {
 
   // Update Volume Icon
   if (mediaBtnVolume) {
-    const volSvg = mediaBtnVolume.querySelector('svg');
+    const volumeState = isMediaMuted || currentMediaVolume === 0
+      ? 'mute'
+      : (currentMediaVolume < 0.35 ? 'low' : (currentMediaVolume < 0.7 ? 'medium' : 'high'));
+    const volumeKey = `${volumeState}:${pct}`;
+    // Re-writing the icon markup re-created its SVG nodes on every refresh;
+    // switching tabs re-ran this often enough to visibly redraw the widget.
+    const volSvg = mediaBtnVolume.dataset.volumeState === volumeKey
+      ? null
+      : mediaBtnVolume.querySelector('svg');
+    mediaBtnVolume.dataset.volumeState = volumeKey;
     if (volSvg) {
       if (isMediaMuted || currentMediaVolume === 0) {
         volSvg.innerHTML = '<path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73 4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>';
@@ -6471,7 +6545,13 @@ function refreshMediaInfo(infoOverride) {
       // Update Play/Pause Icon: When playing -> show Pause button (||). When paused -> show Play button (>).
       if (mediaBtnPlay) {
         const isPlaying = !!info.playing;
-        const playSvg = mediaBtnPlay.querySelector('svg');
+        const playState = isPlaying ? 'playing' : 'paused';
+        // Re-writing the icon markup re-created its SVG nodes on every
+        // refresh, so the widget visibly redrew on each tab switch (#129).
+        const playSvg = mediaBtnPlay.dataset.playState === playState
+          ? null
+          : mediaBtnPlay.querySelector('svg');
+        mediaBtnPlay.dataset.playState = playState;
         if (playSvg) {
           playSvg.innerHTML = isPlaying
             ? '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>'
@@ -6488,7 +6568,11 @@ function refreshMediaInfo(infoOverride) {
 
       // Update Thumbnail / Artwork
       if (info.artwork && mediaArtworkImg) {
-        mediaArtworkImg.src = info.artwork;
+        // Re-assigning an unchanged src re-requested the artwork and flashed
+        // the widget; only update the image when the track's art changed.
+        if (mediaArtworkImg.getAttribute('src') !== info.artwork) {
+          mediaArtworkImg.src = info.artwork;
+        }
         mediaArtworkImg.classList.remove('hidden');
         if (mediaDefaultIcon) mediaDefaultIcon.style.display = 'none';
       } else {
@@ -8876,6 +8960,7 @@ if (typeof module !== 'undefined' && module.exports) {
     handleAddressSubmit,
     createTab,
     switchTab,
+    renderTabs,
     closeTab,
     applyFaviconContrast,
     escapeHtml,

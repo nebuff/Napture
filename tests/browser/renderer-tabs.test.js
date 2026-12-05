@@ -282,6 +282,122 @@ describe('Renderer tab management', () => {
     });
   });
 
+  // Switching tabs must only change which row is active. Rebuilding the tab
+  // strip or the pinned grid re-created their favicon <img> nodes and made the
+  // whole chrome flash on every switch (issue #129).
+  describe('switching tabs without redrawing the chrome (issue #129)', () => {
+    it('keeps the strip and pinned grid nodes when switching to a pinned tab', () => {
+      renderer.addPinnedSite('GitHub', 'https://github.com', 'https://github.com/favicon.ico');
+      const pinned = window.tabs.find((tab) => tab.url === 'https://github.com');
+      const otherId = renderer.createTab('https://other.example', true);
+
+      // Loaded favicons are what rendered the flashing <img> nodes.
+      pinned.favicon = 'https://github.com/favicon.ico';
+      pinned.isLoading = false;
+      const other = window.tabs.find((tab) => tab.id === otherId);
+      other.favicon = 'https://other.example/favicon.ico';
+      other.isLoading = false;
+      renderer.renderTabs();
+      renderer.renderPinnedSites();
+
+      const otherTabEl = tabsContainer.querySelector(`.tab[data-tab-id="${otherId}"]`);
+      const otherIcon = otherTabEl.querySelector('img');
+      const grid = document.getElementById('shortcuts-grid');
+      const pinBtn = grid.querySelector('.shortcut-btn');
+      const pinIcon = pinBtn.querySelector('img');
+
+      try {
+        renderer.switchTab(pinned.id);
+
+        expect(window.activeTabId).toBe(pinned.id);
+        expect(tabsContainer.querySelector(`.tab[data-tab-id="${otherId}"]`)).toBe(otherTabEl);
+        expect(otherTabEl.querySelector('img')).toBe(otherIcon);
+        expect(grid.querySelector('.shortcut-btn')).toBe(pinBtn);
+        expect(pinBtn.querySelector('img')).toBe(pinIcon);
+        expect(pinBtn.classList.contains('active')).toBe(true);
+      } finally {
+        renderer.unpinPinnedSite({ url: 'https://github.com' });
+      }
+    });
+
+    it('keeps the favicon of the activated tab when switching between tabs', () => {
+      const firstId = renderer.createTab('https://one.example', true);
+      const secondId = renderer.createTab('https://two.example', true);
+      const first = window.tabs.find((tab) => tab.id === firstId);
+      const second = window.tabs.find((tab) => tab.id === secondId);
+      first.favicon = 'https://one.example/favicon.ico';
+      first.isLoading = false;
+      second.favicon = 'https://two.example/favicon.ico';
+      second.isLoading = false;
+      renderer.renderTabs();
+
+      const firstTabEl = tabsContainer.querySelector(`.tab[data-tab-id="${firstId}"]`);
+      const firstIcon = firstTabEl.querySelector('img');
+      renderer.switchTab(firstId);
+      expect(firstTabEl.querySelector('img')).toBe(firstIcon);
+
+      const secondTabEl = tabsContainer.querySelector(`.tab[data-tab-id="${secondId}"]`);
+      const secondIcon = secondTabEl.querySelector('img');
+      renderer.switchTab(secondId);
+      expect(secondTabEl.querySelector('img')).toBe(secondIcon);
+    });
+
+    it('keeps the strip when switching to the new tab page', () => {
+      const pageId = renderer.createTab('https://page.example', true);
+      const page = window.tabs.find((tab) => tab.id === pageId);
+      page.favicon = 'https://page.example/favicon.ico';
+      page.isLoading = false;
+      const welcomeId = renderer.createTab('napture://welcome', true);
+      renderer.switchTab(pageId);
+
+      const pageTabEl = tabsContainer.querySelector(`.tab[data-tab-id="${pageId}"]`);
+      const pageIcon = pageTabEl.querySelector('img');
+
+      renderer.switchTab(welcomeId);
+
+      expect(tabsContainer.querySelector(`.tab[data-tab-id="${pageId}"]`)).toBe(pageTabEl);
+      expect(pageTabEl.querySelector('img')).toBe(pageIcon);
+      expect(tabsContainer.querySelector('.tab.active')).toBeNull();
+    });
+
+    it('does not reload the artwork or rebuild its controls on every switch', async () => {
+      const artwork = 'https://media.example/cover.png';
+      const info = { tabId: 'tab-music', playing: true, artwork, hasVideo: false, volume: 0.5, muted: false };
+      const firstId = renderer.createTab('https://one.example', true);
+      const secondId = renderer.createTab('https://two.example', true);
+      window.naptureAPI.getActiveMediaInfo = () => Promise.resolve(info);
+
+      const artworkImg = document.getElementById('media-artwork-img');
+      const descriptor = Object.getOwnPropertyDescriptor(window.HTMLImageElement.prototype, 'src');
+      let artworkRequests = 0;
+      Object.defineProperty(artworkImg, 'src', {
+        configurable: true,
+        get() { return descriptor.get.call(artworkImg); },
+        set(value) {
+          if (value === artwork) artworkRequests += 1;
+          descriptor.set.call(artworkImg, value);
+        }
+      });
+
+      try {
+        renderer.switchTab(firstId);
+        await Promise.resolve();
+        await Promise.resolve();
+        const playIcon = document.getElementById('media-icon-play');
+        const playPath = playIcon.querySelector('path');
+
+        renderer.switchTab(secondId);
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(artworkRequests).toBe(1);
+        expect(playIcon.querySelector('path')).toBe(playPath);
+      } finally {
+        delete artworkImg.src;
+      }
+    });
+  });
+
   describe('updateNavButtons', () => {
     it('enables and disables both navigation buttons independently', () => {
       renderer.updateNavButtons(true, false);
