@@ -8,13 +8,29 @@ module.exports = function registerSiteDataIpc(deps) {
     containerStore,
     siteData,
     historyDb,
-    deleteHistoryItems,
     clearAllHistory,
     readSitePermissions,
     writeSitePermissions,
     broadcastSiteDataChanged,
     getPageActionTarget
   } = deps;
+
+  // The per-host rollup is kept current by the history triggers, so listing
+  // Site settings is a small table read instead of a scan of every history row.
+  function getHistorySites() {
+    let rows = [];
+    try { rows = historyDb.getHistorySiteSummary(); } catch (e) {}
+    const sites = new Map();
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (!row || !row.host) continue;
+      sites.set(row.host, {
+        host: row.host,
+        historyCount: row.history_count,
+        historyLastVisit: row.last_visited_timestamp
+      });
+    }
+    return sites;
+  }
 
   function resolveSiteContainerId(containerId) {
     const id = containerStore.normalizeContainerId(containerId);
@@ -37,9 +53,9 @@ module.exports = function registerSiteDataIpc(deps) {
     const isDefaultProfile = resolvedContainerId === containerStore.DEFAULT_CONTAINER_ID;
     let cookies = [];
     try { cookies = await targetSession.cookies.get({}); } catch (e) {}
-    let historyRows = [];
+    let historySites = null;
     if (isDefaultProfile) {
-      try { historyRows = historyDb.getAllHistory(); } catch (e) {}
+      try { historySites = getHistorySites(); } catch (e) { historySites = null; }
     }
 
     return {
@@ -51,7 +67,7 @@ module.exports = function registerSiteDataIpc(deps) {
         permissions: true
       },
       sites: siteData.buildSiteSummaries({
-        historyRows,
+        historySites,
         cookieHosts: siteData.summarizeCookies(cookies),
         permissions: siteData.permissionsForContainer(readSitePermissions(), resolvedContainerId)
       })
@@ -98,13 +114,11 @@ module.exports = function registerSiteDataIpc(deps) {
     const isDefaultProfile = containerId === containerStore.DEFAULT_CONTAINER_ID;
     const targetSession = getSessionForSiteContainer(containerId);
 
-    let siteHistoryRows = [];
+    let siteHistoryUrls = [];
     if (isDefaultProfile) {
-      let historyRows = [];
-      try { historyRows = historyDb.getAllHistory(); } catch (e) {}
-      siteHistoryRows = historyRows.filter((row) => siteData.hostFromUrl(row && row.url) === host);
+      try { siteHistoryUrls = historyDb.getHistoryUrlsForHost(host); } catch (e) { siteHistoryUrls = []; }
     }
-    const origins = siteData.originsForHost(host, siteHistoryRows.map((row) => row.url));
+    const origins = siteData.originsForHost(host, siteHistoryUrls);
 
     if (categories.has('cookies')) {
       await clearSiteStorageData(targetSession, origins, ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems']);
@@ -117,8 +131,7 @@ module.exports = function registerSiteDataIpc(deps) {
     }
 
     if (categories.has('history') && isDefaultProfile) {
-      const ids = siteHistoryRows.map((row) => row.id);
-      if (ids.length > 0) deleteHistoryItems(ids);
+      try { historyDb.deleteHistoryByHost(host); } catch (e) {}
     }
 
     if (categories.has('permissions')) {

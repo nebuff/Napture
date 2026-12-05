@@ -457,6 +457,15 @@ describe('Site settings section', () => {
     try {
       await new Promise((resolve) => setTimeout(resolve, 50));
       const document = dom.window.document;
+
+      // The list aggregates every history row, so a restored settings tab must
+      // not request it until Site settings is actually opened.
+      expect(requestedContainers).toEqual([]);
+      expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(0);
+
+      document.querySelector('.nav-item[data-target="sites"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(requestedContainers[0]).toBe('none');
       expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(2);
 
       const containerSelect = document.getElementById('site-container-select');

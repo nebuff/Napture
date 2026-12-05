@@ -149,6 +149,8 @@ describe('Fresh tab starts its first document in a visible view (issue #60)', ()
       expect(setViewBackgroundThrottled).toHaveBeenCalledWith(view, false);
       expect(view.webContents.setAudioMuted).toHaveBeenCalledWith(false);
       expect(resizeActiveView).toHaveBeenCalledWith(win, true, true);
+      // Mounting does not change the bounds, so sizing happens exactly once.
+      expect(resizeActiveView).toHaveBeenCalledTimes(1);
       expect(win.contentView.addChildView).toHaveBeenCalledWith(view, 0);
       expect(view.webContents.focus).toHaveBeenCalled();
 

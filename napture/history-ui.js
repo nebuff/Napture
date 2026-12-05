@@ -341,6 +341,11 @@ function buildHistoryPage() {
       gap: 16px;
       transition: background-color 0.18s ease;
       position: relative;
+      /* Long history lists can start with rows outside the viewport. Skip their
+         layout/paint until they scroll in. 28px content + 24px padding + 1px
+         border matches the measured 53px row height. */
+      content-visibility: auto;
+      contain-intrinsic-size: auto 28px;
     }
 
     .history-row:first-child {
@@ -356,6 +361,9 @@ function buildHistoryPage() {
 
     .history-row.popover-open {
       z-index: 100;
+      /* This row's action menu overflows the row, so it must not be clipped by
+         the content-visibility containment while open. */
+      content-visibility: visible;
     }
 
     .history-row:hover {

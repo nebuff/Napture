@@ -3243,7 +3243,8 @@ function presentTabView(win, state, tabId, view) {
     } catch (e) {}
   }
 
-  resizeActiveView(win, true, true);
+  // Mounting does not change the bounds computed above, so a second immediate
+  // resize here only repeated the native setBounds calls and invalidate.
   try { webContents.focus(); } catch (e) {}
   return true;
 }
@@ -6592,7 +6593,6 @@ require('./main/ipc/site-data')({
   containerStore,
   siteData,
   historyDb: require('./db/history'),
-  deleteHistoryItems,
   clearAllHistory,
   readSitePermissions,
   writeSitePermissions,

@@ -2825,7 +2825,16 @@ function updateActiveTabHighlight() {
 
   if (!activeSeen) return false;
   if (activeEl && typeof activeEl.scrollIntoView === 'function') {
-    try { activeEl.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+    // Only a strip that overflows can scroll. Calling scrollIntoView on a strip
+    // that fits still forces style/layout work on every switch.
+    const scroller = tabsContainer.closest ? tabsContainer.closest('.sidebar-top') : null;
+    // Unknown structure keeps the old always-scroll behaviour.
+    const overflows = !scroller ||
+      scroller.scrollHeight > scroller.clientHeight + 1 ||
+      scroller.scrollWidth > scroller.clientWidth + 1;
+    if (overflows) {
+      try { activeEl.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+    }
   }
   return true;
 }

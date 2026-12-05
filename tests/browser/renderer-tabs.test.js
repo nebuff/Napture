@@ -175,6 +175,38 @@ describe('Renderer tab management', () => {
       expect(tabsContainer.querySelectorAll('.tab')).toHaveLength(2);
     });
 
+    it('only scrolls the tab strip when the sidebar actually overflows', () => {
+      const scroller = document.querySelector('.sidebar-top');
+      const firstId = renderer.createTab('https://one.example', true);
+      const secondId = renderer.createTab('https://two.example', true);
+      const scrollSpy = jest.fn();
+      const original = Object.getOwnPropertyDescriptor(window.Element.prototype, 'scrollIntoView');
+      Object.defineProperty(window.Element.prototype, 'scrollIntoView', {
+        configurable: true,
+        writable: true,
+        value: scrollSpy
+      });
+      const setGeometry = (scrollHeight, clientHeight) => {
+        Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: scrollHeight });
+        Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: clientHeight });
+        Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 200 });
+        Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 200 });
+      };
+
+      try {
+        setGeometry(400, 800);
+        renderer.switchTab(firstId);
+        expect(scrollSpy).not.toHaveBeenCalled();
+
+        setGeometry(1600, 800);
+        renderer.switchTab(secondId);
+        expect(scrollSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        if (original) Object.defineProperty(window.Element.prototype, 'scrollIntoView', original);
+        else delete window.Element.prototype.scrollIntoView;
+      }
+    });
+
     it('shows the welcome chrome when switching to the welcome tab', () => {
       const welcomeId = renderer.createTab('napture://welcome', true);
       renderer.createTab('https://example.com', true);
