@@ -75,11 +75,10 @@ describe('Per-site data helpers', () => {
 
   it('aggregates history, cookies and permissions by host and sorts by recent use', () => {
     const sites = siteData.buildSiteSummaries({
-      historyRows: [
-        { id: 1, url: 'https://example.com/a', last_visited_timestamp: 1000 },
-        { id: 2, url: 'https://example.com/b', last_visited_timestamp: 3000 },
-        { id: 3, url: 'http://old.test/', last_visited_timestamp: 500 }
-      ],
+      historySites: new Map([
+        ['example.com', { host: 'example.com', historyCount: 2, historyLastVisit: 3000 }],
+        ['old.test', { host: 'old.test', historyCount: 1, historyLastVisit: 500 }]
+      ]),
       cookieHosts: [
         { host: 'example.com', count: 2 },
         { host: 'cookies-only.test', count: 1 }
@@ -112,9 +111,26 @@ describe('Per-site data helpers', () => {
     expect(example.permissions[0]).toMatchObject({ decision: 'block', updatedAt: 3500 });
   });
 
+  it('merges the materialized history summary with cookies and permissions', () => {
+    const sites = siteData.buildSiteSummaries({
+      historySites: new Map([
+        ['example.com', { host: 'example.com', historyCount: 2, historyLastVisit: 3000 }]
+      ]),
+      cookieHosts: [{ host: 'example.com', count: 4 }]
+    });
+
+    expect(sites).toHaveLength(1);
+    expect(sites[0]).toMatchObject({
+      host: 'example.com',
+      historyCount: 2,
+      historyLastVisit: 3000,
+      cookieCount: 4
+    });
+  });
+
   it('omits hosts with no data and handles empty input', () => {
     expect(siteData.buildSiteSummaries()).toEqual([]);
-    expect(siteData.buildSiteSummaries({ historyRows: [], cookieHosts: [{ host: 'empty.test', count: 0 }] })).toEqual([]);
+    expect(siteData.buildSiteSummaries({ historySites: new Map(), cookieHosts: [{ host: 'empty.test', count: 0 }] })).toEqual([]);
   });
 
   it('stores permission records per container while keeping old default keys', () => {

@@ -714,6 +714,12 @@ function buildSettingsPage() {
     /* Site data & permissions */
     .site-settings-row {
       cursor: pointer;
+      /* Large histories can produce hundreds of host rows. Let Chromium skip
+         layout/paint for rows outside the viewport instead of laying out the
+         whole list on first render. 41.5px content + 32px padding + 1px border
+         matches the measured 74.5px row height. */
+      content-visibility: auto;
+      contain-intrinsic-size: auto 41.5px;
     }
 
     .site-settings-row-selected {
@@ -5642,6 +5648,18 @@ ${getReleaseNotesSource()}
       });
     }
 
+    function siteSettingsSectionVisible() {
+      const section = document.getElementById('sec-sites');
+      return !!(section && section.classList.contains('active'));
+    }
+
+    // The site list is built from the whole history table, so loading it just
+    // because a settings tab was restored would scan every history row during
+    // startup. Fetch it when the section is actually shown instead.
+    function refreshSiteSettingsIfVisible() {
+      if (siteSettingsSectionVisible()) refreshSiteSettings();
+    }
+
     function clearSiteCategory(host, category) {
       if (!window.naptureAPI || !window.naptureAPI.clearSiteData) return Promise.resolve();
       const labels = {
@@ -5819,7 +5837,7 @@ ${getReleaseNotesSource()}
       if (window.naptureAPI && window.naptureAPI.onContainersChanged) {
         window.naptureAPI.onContainersChanged(function (state) {
           applyContainerChoices(state);
-          refreshSiteSettings();
+          refreshSiteSettingsIfVisible();
         });
       }
 
@@ -5831,13 +5849,15 @@ ${getReleaseNotesSource()}
           if (siteSettingsRefreshTimer) clearTimeout(siteSettingsRefreshTimer);
           siteSettingsRefreshTimer = setTimeout(function () {
             siteSettingsRefreshTimer = null;
-            refreshSiteSettings();
+            refreshSiteSettingsIfVisible();
           }, 150);
         });
       }
 
       renderSiteSettingsList();
-      refreshSiteSettings();
+      // A restored napture://settings#sites tab reaches this point with the
+      // section already active; every other section waits for its nav click.
+      refreshSiteSettingsIfVisible();
 
       const navTarget = document.querySelector('.nav-item[data-target="sites"]');
       if (navTarget) {

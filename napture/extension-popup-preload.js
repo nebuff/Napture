@@ -251,6 +251,7 @@ function installChromeShim() {
 const TABS_SNAPSHOT_KEY = '__napture_tabs_snapshot_v1';
 let tabsSnapshotTimer = null;
 function publishTabsSnapshot() {
+  if (typeof document !== 'undefined' && document.hidden) return;
   try {
     const snapshot = ipcRenderer.sendSync('extensions:tabs-snapshot');
     if (!snapshot || !Array.isArray(snapshot.tabs)) return;
@@ -798,6 +799,7 @@ try { startTabsSnapshotPublisher(); } catch (e) {}
 // Electron swaps window.chrome while an extension starts; re-apply the
 // permission shim so the patched methods stay on the live object.
 function refreshNapturePermissionsShim() {
+  if (typeof document !== 'undefined' && document.hidden) return;
   try {
     if (contextBridge.executeInMainWorld) {
       contextBridge.executeInMainWorld({ func: installNapturePermissionsShim });

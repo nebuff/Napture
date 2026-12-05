@@ -417,7 +417,9 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
         win.contentView.addChildView(state.omnibarPopupView);
       }
     }
-    resizeActiveView(win, true, true);
+    // The view was already sized with the same live bounds before mounting; a
+    // second immediate resize here repeated two native setBounds calls and an
+    // invalidate on every switch. The 50 ms tick below re-checks after mount.
     // If live bounds yielded empty width/height (e.g. window minimized or race condition), enforce fallback minimum layout
     try {
       const currentBounds = typeof newActiveView.getBounds === 'function' ? newActiveView.getBounds() : null;

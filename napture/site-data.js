@@ -1,7 +1,7 @@
 // Per-site data helpers for Settings > Site settings.
 //
-// Everything here is pure so the main process only has to gather history rows,
-// cookies and recorded permissions. Sites are grouped by hostname (the closest
+// Everything here is pure so the main process only has to gather the per-host
+// history summary, cookies and recorded permissions. Sites are grouped by hostname (the closest
 // Chromium equivalent to an origin for cookie data), while every origin seen in
 // history is kept so cache/storage clearing can target the exact schemes.
 
@@ -199,10 +199,10 @@ function removePermissionsForHost(permissions, host, containerId = DEFAULT_CONTA
   return { permissions: next, removed };
 }
 
-// Merges the three sources into the rows the Settings page renders. Sites only
-// appear when they actually have data or recorded activity, and recent use is
-// the strongest sort key the browser knows.
-function buildSiteSummaries({ historyRows = [], cookieHosts = [], permissions = {} } = {}) {
+// Merges the materialized history rollup with the two live Electron sources.
+// Sites only appear when they actually have data or recorded activity, and
+// recent use is the strongest sort key the browser knows.
+function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions = {} } = {}) {
   const sites = new Map();
 
   function ensure(host) {
@@ -220,14 +220,19 @@ function buildSiteSummaries({ historyRows = [], cookieHosts = [], permissions = 
     return sites.get(host);
   }
 
-  for (const row of Array.isArray(historyRows) ? historyRows : []) {
-    const host = hostFromUrl(row && row.url);
+  const historyIndex = historySites instanceof Map ? historySites : new Map();
+  for (const entry of historyIndex.values()) {
+    if (!entry) continue;
+    const host = normalizeHost(entry.host);
     if (!host) continue;
     const site = ensure(host);
-    const origin = normalizeOrigin(row.url);
-    if (origin) site.origins.add(origin);
-    site.historyCount += 1;
-    const visited = Number(row.last_visited_timestamp) || 0;
+    const entryOrigins = entry.origins instanceof Set || Array.isArray(entry.origins) ? entry.origins : [];
+    for (const origin of entryOrigins) {
+      const normalized = normalizeOrigin(origin);
+      if (normalized) site.origins.add(normalized);
+    }
+    site.historyCount += Math.max(0, Number(entry.historyCount) || 0);
+    const visited = Number(entry.historyLastVisit) || 0;
     site.historyLastVisit = Math.max(site.historyLastVisit, visited);
     site.lastUsed = Math.max(site.lastUsed, visited);
   }
