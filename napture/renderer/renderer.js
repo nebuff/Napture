@@ -6590,6 +6590,12 @@ if (updateRestartBtn) {
       updateRestartBtn.disabled = true;
       updateRestartBtn.textContent = t('update_installing');
       window.naptureAPI.installUpdate().then((result) => {
+        // The dev console's simulated installer finishes without a restart.
+        if (result && result.simulated) {
+          updateRestartBtn.disabled = false;
+          updateRestartBtn.textContent = t('install_and_update');
+          return;
+        }
         if (result && result.cancelled) {
           updateRestartBtn.disabled = false;
           updateRestartBtn.textContent = t('install_and_update');
@@ -6627,6 +6633,28 @@ function checkUpdates() {
 // Check for updates on startup and every 30 minutes
 checkUpdates();
 setInterval(checkUpdates, 30 * 60 * 1000);
+
+// Development console overrides: force a sidebar card into view without waiting
+// for the real signal. The cards keep their own dismissed bookkeeping.
+function applyDevWidgetState(widget, visible) {
+  const card = widget === 'update'
+    ? updateCard
+    : (widget === 'defaultBrowser' ? defaultBrowserCard : null);
+  if (!card) return;
+  card.classList.toggle('hidden', !visible);
+  card.classList.toggle('dismissed', !visible);
+  if (widget === 'update') isUpdateAvailable = !!visible;
+  if (widget === 'defaultBrowser') isDefaultBrowserCardActive = !!visible;
+  updateActivityCardsVisibility();
+}
+
+if (window.naptureAPI && window.naptureAPI.onDevConsoleEvent) {
+  window.naptureAPI.onDevConsoleEvent((data) => {
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'check-updates') { checkUpdates(); return; }
+    if (data.type === 'widget') applyDevWidgetState(data.widget, !!data.visible);
+  });
+}
 
 // 3. Multimedia Controls & Artwork
 // Rapid refreshes (focus moves, media events) can overlap; only the newest

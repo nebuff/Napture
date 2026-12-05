@@ -1,0 +1,368 @@
+// Development console: the terminal commands available from `npm start`.
+// The parser/help and the main-process handlers are both exercised here without
+// Electron, so a command that silently stops matching a window is caught.
+
+const {
+  GROUPS,
+  POPUP_PRESETS,
+  buildDevUpdateResult,
+  createDevConsole,
+  formatHelp,
+  normalizeDevVersion,
+  parseDevConsoleLine
+} = require('../../napture/dev-console');
+const {
+  createDevConsoleHandlers,
+  DEV_MEDIA_TAB_ID
+} = require('../../napture/main/dev-console');
+
+function captureConsole(handlers) {
+  const chunks = [];
+  const api = createDevConsole({ handlers, write: (text) => chunks.push(text) });
+  return { api, chunks, text: () => chunks.join('') };
+}
+
+describe('dev console parsing and help', () => {
+  test('? prints the overview with every group', () => {
+    const parsed = parseDevConsoleLine('?');
+    expect(parsed).toEqual({ kind: 'help' });
+
+    const help = formatHelp().join('\n');
+    for (const group of GROUPS) {
+      expect(help).toContain(group.name);
+      expect(help).toContain(group.summary);
+    }
+    expect(help).toContain('update:start:0.24.6');
+    expect(help).toContain('popup:open:microphoneAsk');
+    expect(help).toContain('widget:multiMedia:playing:true');
+  });
+
+  test('? <group> and <group>:? both show group help', () => {
+    expect(parseDevConsoleLine('? widget')).toEqual({ kind: 'group-help', group: 'widget' });
+    expect(parseDevConsoleLine('update:?')).toEqual({ kind: 'group-help', group: 'update' });
+    expect(parseDevConsoleLine('layoutBounds:?')).toEqual({ kind: 'group-help', group: 'layoutBounds' });
+    expect(parseDevConsoleLine('popup:?')).toEqual({ kind: 'group-help', group: 'popup' });
+  });
+
+  test('update commands carry the version value', () => {
+    expect(parseDevConsoleLine('update:start:0.24.6')).toEqual({
+      kind: 'command',
+      key: 'update:start',
+      args: { action: 'start', value: '0.24.6' }
+    });
+    expect(parseDevConsoleLine('update:check')).toEqual({
+      kind: 'command',
+      key: 'update:check',
+      args: { action: 'check', value: '' }
+    });
+  });
+
+  test('widget, popup and layout bounds commands parse into handler keys', () => {
+    expect(parseDevConsoleLine('widget:multiMedia:playing:true')).toEqual({
+      kind: 'command',
+      key: 'widget:multiMedia',
+      args: { action: 'playing', value: 'true' }
+    });
+    expect(parseDevConsoleLine('widget:update:show:false')).toEqual({
+      kind: 'command',
+      key: 'widget:update',
+      args: { action: 'show', value: 'false' }
+    });
+    expect(parseDevConsoleLine('popup:open:microphoneAsk')).toEqual({
+      kind: 'command',
+      key: 'popup:open',
+      args: { action: 'open', value: 'microphoneAsk' }
+    });
+    expect(parseDevConsoleLine('layoutBounds:true')).toEqual({
+      kind: 'command',
+      key: 'layoutBounds:set',
+      args: { action: 'true', value: 'true' }
+    });
+    expect(parseDevConsoleLine('status')).toEqual({ kind: 'command', key: 'status', args: {} });
+  });
+
+  test('unknown commands and groups are reported instead of executed', () => {
+    expect(parseDevConsoleLine('nonsense').kind).toBe('error');
+    expect(parseDevConsoleLine('unknown:thing').kind).toBe('error');
+    const unknownGroup = parseDevConsoleLine('? nope');
+    expect(unknownGroup).toEqual({ kind: 'group-help', group: 'nope' });
+
+    const { api, text } = captureConsole({});
+    api.run('? nope');
+    expect(text()).toContain('Unknown command group');
+  });
+
+  test('command output is printed and handler failures are reported', async () => {
+    const calls = [];
+    const { api, text } = captureConsole({
+      status: (args) => {
+        calls.push(args);
+        return ['status line'];
+      },
+      'update:check': () => {
+        throw new Error('boom');
+      }
+    });
+
+    const ok = await api.run('status');
+    expect(ok.ok).toBe(true);
+    expect(calls).toEqual([{}]);
+    expect(text()).toContain('status line');
+
+    await api.run('update:check');
+    expect(text()).toContain('Command failed: boom');
+
+    await api.run('widget:nothing:here');
+    expect(text()).toContain('Unknown command');
+  });
+
+  test('version normalization accepts releases and rejects junk', () => {
+    expect(normalizeDevVersion('0.24.6')).toBe('0.24.6');
+    expect(normalizeDevVersion('v1.2.3')).toBe('1.2.3');
+    expect(normalizeDevVersion('0.25.0-beta.2')).toBe('0.25.0-beta.2');
+    expect(normalizeDevVersion('0.24')).toBe('');
+    expect(normalizeDevVersion('latest')).toBe('');
+    expect(normalizeDevVersion('')).toBe('');
+  });
+
+  test('the fake update result looks like a real check result', () => {
+    const result = buildDevUpdateResult({ version: '0.24.6', currentVersion: '0.24.9-beta' });
+    expect(result).toMatchObject({
+      updateAvailable: true,
+      version: '0.24.6',
+      currentVersion: '0.24.9-beta',
+      manual: false,
+      dev: true
+    });
+    expect(result.release_notes).toContain('Simulated update 0.24.6');
+    expect(result.release_url).toMatch(/^https:\/\/github\.com\/nebuff\/Napture\/releases$/);
+  });
+
+  test('the prompt presets cover every documented popup name', () => {
+    expect(Object.keys(POPUP_PRESETS).sort()).toEqual([
+      'cameraAndMicrophoneAsk',
+      'cameraAsk',
+      'clipboardAsk',
+      'locationAsk',
+      'microphoneAsk',
+      'notificationsAsk'
+    ]);
+  });
+});
+
+function makeHandlerDeps() {
+  const writes = [];
+  const sent = [];
+  const insertCSS = jest.fn(async () => 'css-key');
+  const removeInsertedCSS = jest.fn(async () => {});
+  const webContents = {
+    id: 1,
+    isDestroyed: () => false,
+    insertCSS,
+    removeInsertedCSS,
+    send: jest.fn((channel, payload) => sent.push({ channel, payload }))
+  };
+  const win = { isDestroyed: () => false, webContents };
+  const browserWindows = new Set([win]);
+  const broadcastMediaState = jest.fn();
+  const simulateUpdateInstall = jest.fn(async () => ({ simulated: true }));
+  const clearDevUpdate = jest.fn();
+  const requestSitePermissionDecision = jest.fn(async () => true);
+  const cancelActivePermissionPrompt = jest.fn();
+  const devState = { fakeUpdateVersion: null, layoutBounds: false, widgets: new Set() };
+
+  const handlers = createDevConsoleHandlers({
+    app: { getVersion: () => '0.24.9-beta' },
+    browserWindows,
+    getMainWindow: () => win,
+    getFocusedWindow: () => win,
+    getActiveView: () => null,
+    getWindowState: () => ({}),
+    broadcastMediaState,
+    tabViews: new Map(),
+    devState,
+    requestSitePermissionDecision,
+    cancelActivePermissionPrompt,
+    simulateUpdateInstall,
+    clearDevUpdate,
+    write: (text) => writes.push(text)
+  }).handlers;
+
+  return {
+    handlers,
+    devState,
+    sent,
+    writes,
+    win,
+    webContents,
+    broadcastMediaState,
+    simulateUpdateInstall,
+    clearDevUpdate,
+    requestSitePermissionDecision,
+    cancelActivePermissionPrompt,
+    insertCSS,
+    removeInsertedCSS
+  };
+}
+
+describe('dev console main-process commands', () => {
+  test('update:start arms the fake update and asks windows to check', async () => {
+    const deps = makeHandlerDeps();
+    const lines = await deps.handlers['update:start']({ value: '0.24.6' });
+    expect(deps.devState.fakeUpdateVersion).toBe('0.24.6');
+    expect(lines.join(' ')).toContain('Fake update 0.24.6 armed');
+    expect(deps.sent).toContainEqual({
+      channel: 'dev-console-event',
+      payload: { type: 'check-updates' }
+    });
+  });
+
+  test('update:start rejects an invalid version', async () => {
+    const deps = makeHandlerDeps();
+    const lines = await deps.handlers['update:start']({ value: 'not-a-version' });
+    expect(deps.devState.fakeUpdateVersion).toBeNull();
+    expect(lines.join(' ')).toContain('Usage: update:start');
+  });
+
+  test('update:clear drops the fake update and the updater state', async () => {
+    const deps = makeHandlerDeps();
+    await deps.handlers['update:start']({ value: '0.24.6' });
+    const lines = await deps.handlers['update:clear']();
+    expect(deps.devState.fakeUpdateVersion).toBeNull();
+    expect(deps.clearDevUpdate).toHaveBeenCalled();
+    expect(lines.join(' ')).toContain('cleared');
+  });
+
+  test('update:install runs the simulated installer only', async () => {
+    const deps = makeHandlerDeps();
+    const lines = await deps.handlers['update:install']();
+    expect(deps.simulateUpdateInstall).toHaveBeenCalledTimes(1);
+    expect(lines.join(' ')).toContain('Nothing on disk changed');
+  });
+
+  test('media widget commands force playing, paused and stopped states', async () => {
+    const deps = makeHandlerDeps();
+
+    await deps.handlers['widget:multiMedia']({ action: 'playing', value: 'true' });
+    let payload = deps.broadcastMediaState.mock.calls[0][0];
+    expect(payload).toMatchObject({
+      tabId: DEV_MEDIA_TAB_ID,
+      state: 'playing',
+      mediaInfo: { playing: true, tabId: DEV_MEDIA_TAB_ID }
+    });
+    expect(payload.mediaInfo.artwork).toContain('data:image/svg+xml');
+    expect(deps.devState.widgets.has('multiMedia')).toBe(true);
+
+    await deps.handlers['widget:multiMedia']({ action: 'pause', value: 'true' });
+    payload = deps.broadcastMediaState.mock.calls[1][0];
+    expect(payload.state).toBe('paused');
+    expect(payload.mediaInfo.playing).toBe(false);
+
+    await deps.handlers['widget:multiMedia']({ action: 'stop', value: 'true' });
+    payload = deps.broadcastMediaState.mock.calls[2][0];
+    expect(payload).toMatchObject({ tabId: DEV_MEDIA_TAB_ID, state: 'stopped', mediaInfo: null });
+    expect(deps.devState.widgets.has('multiMedia')).toBe(false);
+  });
+
+  test('card widgets are shown and hidden through the renderer event', async () => {
+    const deps = makeHandlerDeps();
+    await deps.handlers['widget:update']({ action: 'show', value: 'true' });
+    expect(deps.sent).toContainEqual({
+      channel: 'dev-console-event',
+      payload: { type: 'widget', widget: 'update', visible: true }
+    });
+
+    await deps.handlers['widget:defaultBrowser']({ action: 'show', value: 'false' });
+    expect(deps.sent).toContainEqual({
+      channel: 'dev-console-event',
+      payload: { type: 'widget', widget: 'defaultBrowser', visible: false }
+    });
+  });
+
+  test('layout bounds insert and then remove CSS from chrome windows', async () => {
+    const deps = makeHandlerDeps();
+    const on = await deps.handlers['layoutBounds:set']({ value: 'true' });
+    expect(deps.devState.layoutBounds).toBe(true);
+    expect(deps.insertCSS).toHaveBeenCalledTimes(1);
+    expect(deps.insertCSS.mock.calls[0][1]).toEqual({ cssOrigin: 'user' });
+    expect(on.join(' ')).toContain('Layout bounds on');
+
+    const off = await deps.handlers['layoutBounds:set']({ value: 'toggle' });
+    expect(deps.devState.layoutBounds).toBe(false);
+    expect(deps.removeInsertedCSS).toHaveBeenCalledWith('css-key');
+    expect(off.join(' ')).toContain('Layout bounds off');
+  });
+
+  test('popup:open sends a dev prompt without recording a site decision', async () => {
+    const deps = makeHandlerDeps();
+    const lines = await deps.handlers['popup:open']({ value: 'microphoneAsk' });
+    expect(lines.join(' ')).toContain('microphoneAsk');
+    expect(deps.requestSitePermissionDecision).toHaveBeenCalledTimes(1);
+
+    const [win, contents, origin, containerId, prompt, options] =
+      deps.requestSitePermissionDecision.mock.calls[0];
+    expect(win).toBe(deps.win);
+    expect(contents).toBe(deps.webContents);
+    expect(origin).toBe('https://dev-console.napture.test');
+    expect(containerId).toBe('none');
+    expect(prompt).toEqual({
+      kind: 'microphone',
+      names: ['microphone'],
+      choices: ['allow', 'once', 'block']
+    });
+    expect(options).toEqual({ dev: true });
+
+    // The answer is printed asynchronously once the popup resolves.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(deps.writes.join('')).toContain('microphoneAsk prompt answered: allowed');
+  });
+
+  test('popup:close dismisses the active prompt and unknown names are listed', async () => {
+    const deps = makeHandlerDeps();
+    const unknown = await deps.handlers['popup:open']({ value: 'wat' });
+    expect(unknown.join(' ')).toContain('Unknown popup "wat"');
+
+    const noPrompt = await deps.handlers['popup:close']();
+    expect(noPrompt.join(' ')).toContain('No permission prompt is open');
+
+    const active = makeHandlerDeps();
+    const handlers = createDevConsoleHandlers({
+      app: { getVersion: () => '0.24.9-beta' },
+      browserWindows: new Set([active.win]),
+      getMainWindow: () => active.win,
+      getFocusedWindow: () => active.win,
+      getActiveView: () => null,
+      getWindowState: () => ({ activePermissionPrompt: {} }),
+      broadcastMediaState: active.broadcastMediaState,
+      tabViews: new Map(),
+      devState: active.devState,
+      requestSitePermissionDecision: active.requestSitePermissionDecision,
+      cancelActivePermissionPrompt: active.cancelActivePermissionPrompt,
+      simulateUpdateInstall: active.simulateUpdateInstall,
+      clearDevUpdate: active.clearDevUpdate,
+      write: () => {}
+    }).handlers;
+
+    const closed = await handlers['popup:close']();
+    expect(active.cancelActivePermissionPrompt).toHaveBeenCalled();
+    expect(closed.join(' ')).toContain('Closed the permission prompt');
+  });
+
+  test('status reports the armed overrides and clear resets them', async () => {
+    const deps = makeHandlerDeps();
+    await deps.handlers['update:start']({ value: '0.24.6' });
+    await deps.handlers['widget:multiMedia']({ action: 'playing', value: 'true' });
+
+    const status = (await deps.handlers.status()).join('\n');
+    expect(status).toContain('0.24.9-beta');
+    expect(status).toContain('fake update:    0.24.6');
+    expect(status).toContain('multiMedia');
+
+    const cleared = await deps.handlers.clear();
+    expect(deps.devState.fakeUpdateVersion).toBeNull();
+    expect(deps.devState.widgets.size).toBe(0);
+    expect(deps.devState.layoutBounds).toBe(false);
+    expect(cleared.join(' ')).toContain('All dev overrides cleared');
+  });
+});

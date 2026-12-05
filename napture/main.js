@@ -332,6 +332,7 @@ const {
   isPermissionPromptWebContents,
   layoutPermissionPrompt,
   requestSitePermissionDecision,
+  cancelActivePermissionPrompt,
   getPageActionTarget
 } = overlays;
 
@@ -7832,6 +7833,10 @@ app.whenReady().then(async () => {
   });
 });
 
+// Development-only overrides driven by the terminal console that `npm start`
+// attaches to. The updater reads the fake version from this shared object.
+const devConsoleState = { fakeUpdateVersion: null, layoutBounds: false, widgets: new Set() };
+
 // Auto updater: update check, download, install and restart bookkeeping.
 const updater = require('./main/updater')({
   app,
@@ -7850,8 +7855,33 @@ const updater = require('./main/updater')({
   saveCurrentSessionFromMain,
   getSettingsWindow: () => settingsWindow,
   getIsImporting: () => isImporting,
-  getAppLang: () => appLang
+  getAppLang: () => appLang,
+  getDevUpdateOverride: () => devConsoleState.fakeUpdateVersion
 });
+
+// Terminal dev console. Only unpackaged runs get it, and startDevConsole skips
+// piped stdin so CI launches are unaffected.
+if (!app.isPackaged) {
+  try {
+    require('./main/dev-console')({
+      app,
+      browserWindows,
+      getMainWindow,
+      getFocusedWindow: () => BrowserWindow.getFocusedWindow(),
+      getActiveView,
+      getWindowState,
+      broadcastMediaState,
+      tabViews,
+      devState: devConsoleState,
+      requestSitePermissionDecision,
+      cancelActivePermissionPrompt,
+      simulateUpdateInstall: () => updater.simulateDevInstall(),
+      clearDevUpdate: () => updater.clearDevUpdate()
+    });
+  } catch (err) {
+    console.warn('[DevConsole] Failed to start:', err);
+  }
+}
 
 app.on('child-process-gone', (event, details) => {
   if (details && (details.reason === 'oom' || details.reason === 'memory-eviction')) {

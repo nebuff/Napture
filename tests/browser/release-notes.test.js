@@ -77,3 +77,120 @@ describe('release note markdown', () => {
     expect(renderReleaseNotesMarkdown(null)).toBe('<p>Performance improvements and bug fixes.</p>');
   });
 });
+
+describe('release note charts', () => {
+  const chartFence = (json) => ['```chart', json, '```'].join('\n');
+
+  test('renders a bar chart from a chart fence', () => {
+    const html = renderReleaseNotesMarkdown([
+      '## What changed',
+      '',
+      chartFence(JSON.stringify({
+        type: 'bar',
+        title: 'Startup time',
+        unit: 'ms',
+        labels: ['0.23', '0.24'],
+        values: [820, 640]
+      })),
+      '',
+      'Faster than ever.'
+    ].join('\n'));
+
+    expect(html).toContain('<figure class="release-chart release-chart-bar">');
+    expect(html).toContain('<svg class="release-chart-svg" viewBox="0 0 640 220"');
+    expect(html).toContain('preserveAspectRatio="xMidYMid meet"');
+    expect(html).toContain('role="img"');
+    expect(html).toContain('<figcaption class="release-chart-title">Startup time (ms)</figcaption>');
+    expect(html).toContain('>0.23<');
+    expect(html).toContain('>0.24<');
+    expect(html).toContain('>820<');
+    expect(html).toContain('<p>Faster than ever.</p>');
+    expect((html.match(/class="release-chart-bar"/g) || []).length).toBe(2);
+    expect(html).not.toContain('```');
+  });
+
+  test('renders a line chart from a chart fence', () => {
+    const html = renderReleaseNotesMarkdown(chartFence(JSON.stringify({
+      type: 'line',
+      title: 'Memory use',
+      labels: ['Mon', 'Tue', 'Wed'],
+      values: [120, 260, 190]
+    })));
+
+    expect(html).toContain('<figure class="release-chart release-chart-line">');
+    expect(html).toContain('<polyline class="release-chart-line"');
+    expect((html.match(/class="release-chart-point"/g) || []).length).toBe(3);
+    expect(html).toContain('aria-label="Memory use chart \u2014 Mon: 120, Tue: 260, Wed: 190"');
+  });
+
+  test('accepts numeric strings and defaults a missing type to bars', () => {
+    const html = renderReleaseNotesMarkdown(chartFence('{"labels":["a","b"],"values":["3","5"]}'));
+
+    expect(html).toContain('release-chart-bar');
+    expect(html).toContain('>3<');
+    expect(html).toContain('>5<');
+  });
+
+  test('falls back to a table when the data cannot be charted', () => {
+    const html = renderReleaseNotesMarkdown(chartFence(JSON.stringify({
+      title: 'Open tabs',
+      labels: ['Pinned', 'Regular'],
+      values: ['many', null]
+    })));
+
+    expect(html).toContain('<figure class="release-chart release-chart-fallback">');
+    expect(html).toContain('<table class="release-chart-table">');
+    expect(html).toContain('<td>Pinned</td><td>many</td>');
+    expect(html).toContain('<td>Regular</td><td></td>');
+    expect(html).toContain('Chart data is shown as a table.');
+    expect(html).not.toContain('<svg');
+  });
+
+  test('keeps the raw chart data readable when the JSON is invalid', () => {
+    const html = renderReleaseNotesMarkdown(chartFence('{"values": [1, 2}'));
+
+    expect(html).toContain('release-chart-fallback');
+    expect(html).toContain('<pre class="release-chart-source">');
+    expect(html).toContain('&quot;values&quot;: [1, 2}');
+    expect(html).toContain('Chart data is shown as text.');
+  });
+
+  test('escapes chart labels and titles', () => {
+    const html = renderReleaseNotesMarkdown(chartFence(JSON.stringify({
+      title: '<img src=x onerror=alert(1)>',
+      labels: ['<script>alert(1)</script>'],
+      values: [4]
+    })));
+
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+  });
+
+  test('an unclosed chart fence still renders a chart', () => {
+    const html = renderReleaseNotesMarkdown('```chart\n{"values":[1,2]}');
+
+    expect(html).toContain('release-chart');
+    expect(html).not.toContain('<pre><code>');
+  });
+
+  test('charts do not swallow the markdown around them', () => {
+    const html = renderReleaseNotesMarkdown([
+      chartFence('{"values":[1,2]}'),
+      '',
+      '- one',
+      '- two'
+    ].join('\n'));
+
+    expect(html).toContain('</figure><ul>');
+    expect(html).toContain('<li>one</li>');
+  });
+
+  test('still renders ordinary fenced code as code', () => {
+    const html = renderReleaseNotesMarkdown('```chartlike\n{"values":[1,2]}\n```');
+
+    expect(html).toContain('<pre><code>');
+    expect(html).not.toContain('release-chart');
+  });
+});
