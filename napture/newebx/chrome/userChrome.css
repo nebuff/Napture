@@ -1073,19 +1073,6 @@ body.dragging-tab .shortcuts-grid {
   position: relative;
 }
 
-.sidebar-bottom-container::before {
-  content: '';
-  position: absolute;
-  top: calc(-1 * var(--overlay-panel-height, 0px));
-  left: 8px;
-  right: 8px;
-  height: 1px;
-  background-color: var(--popup-divider);
-  transition: top 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
-  z-index: 60;
-  pointer-events: none;
-}
-
 .sidebar-bottom {
   display: flex;
   align-items: center;
@@ -3473,50 +3460,30 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   z-index: 100;
 }
 
-#btn-customizer-restore-defaults {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  border: 1px solid var(--border-overlay);
-  padding: 7px 16px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-#btn-customizer-restore-defaults:hover {
-  background: var(--bg-active);
-  border-color: var(--accent);
-}
-
-.btn-done {
-  background: var(--accent, #7f8cff) !important;
-  color: var(--text-primary) !important;
-  font-weight: 600 !important;
-  padding: 7px 22px !important;
-  border-radius: 8px !important;
-  border: none !important;
-  font-size: 12px !important;
-  box-shadow: 0 2px 10px rgba(127, 140, 255, 0.35);
-  transition: all 0.15s ease;
-  cursor: pointer;
-}
-
-.btn-done:hover {
-  filter: brightness(1.1);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(127, 140, 255, 0.5);
-}
-
-/* Sidebar Bottom Customizer & 3-Button Limit Layout */
+/* Sidebar action row. Widgets after the last flexible spacer are rendered
+   here by panel-layout.js so they stay in one horizontal row. */
 .sidebar-bottom {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  min-height: 52px;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 8px 0 0;
+  min-height: 0;
+  flex: 0 0 auto;
   box-sizing: border-box;
+}
+
+.sidebar-bottom.panel-widgets-host {
+  flex-direction: row;
+}
+
+.sidebar-bottom.panel-widgets-host.is-empty {
+  display: none;
+}
+
+.sidebar-bottom.panel-widgets-host > .panel-widget {
+  width: auto;
+  flex: 0 0 auto;
 }
 
 .toolbar-customizing .sidebar-bottom {
@@ -3833,28 +3800,30 @@ body.sidebar-collapsed .header-left {
 /* Keep the Napture mark visible in the rail; its label appears as a floating
    pill so revealing it never shifts the toolbar. The negative margin cancels
    the header's 16px inset so the mark centers over the 52px rail. */
-body.sidebar-collapsed .brand-menu-btn {
+body.sidebar-collapsed .brand-menu-btn:where(#header-bar *, #sidebar *) {
   margin-left: -5px;
   padding: 2px 4px;
 }
 
-body.sidebar-collapsed .brand-logo {
+body.sidebar-collapsed .brand-logo:where(#header-bar *, #sidebar *) {
   opacity: 1;
   transform: scale(1) rotate(0deg);
 }
 
-/* The rail mark never expands on hover; only the intro text is hidden. */
-body.sidebar-collapsed .brand-badge .brand-text-group {
+/* The rail mark never expands on hover; only the intro text is hidden. A
+   brand moved into an extra panel keeps its normal expanded appearance. */
+body.sidebar-collapsed .brand-badge .brand-text-group:where(#header-bar *, #sidebar *) {
   max-width: 0;
   opacity: 0;
   transform: translateX(-14px);
   margin-left: -8px;
 }
 
-/* Section dividers stay in the rail so pinned shortcuts, bookmarks and
-   regular tabs read as separate groups, just like the expanded sidebar. */
-body.sidebar-collapsed .pinned-divider,
-body.sidebar-collapsed .bookmarks-divider {
+/* Rail-only widgets. These rules must stay scoped to #sidebar: tabs, pins and
+   bookmarks can be moved into the top bar or an extra panel, where the normal
+   horizontal/expanded styling has to apply even while the rail is collapsed. */
+body.sidebar-collapsed #sidebar .pinned-divider,
+body.sidebar-collapsed #sidebar .bookmarks-divider {
   display: block;
   height: 1px;
   margin: 4px;
@@ -3863,31 +3832,31 @@ body.sidebar-collapsed .bookmarks-divider {
 
 /* Bookmarked tabs stay reachable in the rail: the favicon replaces the label,
    matching the tab list directly below. */
-body.sidebar-collapsed .bookmarks-section {
+body.sidebar-collapsed #sidebar .bookmarks-section {
   flex-shrink: 0;
 }
 
-body.sidebar-collapsed .shortcuts-grid {
+body.sidebar-collapsed #sidebar .shortcuts-grid {
   grid-template-columns: 1fr;
   gap: 4px;
   min-height: 0;
   padding: 4px 0;
 }
 
-body.sidebar-collapsed .pinned-shortcuts {
+body.sidebar-collapsed #sidebar .pinned-shortcuts {
   margin-bottom: 0;
 }
 
-body.sidebar-collapsed #tabs-container,
-body.sidebar-collapsed #bookmarks-container {
+body.sidebar-collapsed #sidebar #tabs-container,
+body.sidebar-collapsed #sidebar #bookmarks-container {
   padding: 4px 0;
 }
 
 /* Every rail entry is the same 32px square. The list borders plus the auto
    margins center it over the 4px-inset section dividers. */
-body.sidebar-collapsed .shortcut-btn,
-body.sidebar-collapsed .tab,
-body.sidebar-collapsed .bookmark-item {
+body.sidebar-collapsed #sidebar .shortcut-btn,
+body.sidebar-collapsed #sidebar .tab,
+body.sidebar-collapsed #sidebar .bookmark-item {
   width: 32px;
   height: 32px;
   min-height: 32px;
@@ -3895,18 +3864,18 @@ body.sidebar-collapsed .bookmark-item {
   margin-right: auto;
 }
 
-body.sidebar-collapsed .tab {
+body.sidebar-collapsed #sidebar .tab {
   justify-content: center;
   padding: 0;
   gap: 0;
 }
 
 /* Nested bookmarks keep their order but lose the expanded indent. */
-body.sidebar-collapsed .bookmark-item {
+body.sidebar-collapsed #sidebar .bookmark-item {
   padding-left: 0 !important;
 }
 
-body.sidebar-collapsed .tab-title {
+body.sidebar-collapsed #sidebar .tab-title {
   display: none !important;
 }
 
@@ -3914,9 +3883,9 @@ body.sidebar-collapsed .tab-title {
    the pinned/bookmark returns - is the same small, fully rounded chip flushed
    into the corner, so it never grows into the entry's own click target.
    Bookmarked and pinned entries never render a close button. */
-body.sidebar-collapsed #tabs-container .tab .tab-close,
-body.sidebar-collapsed .shortcut-btn .shortcut-return-btn,
-body.sidebar-collapsed .bookmark-item .bookmark-revert-btn {
+body.sidebar-collapsed #sidebar #tabs-container .tab .tab-close,
+body.sidebar-collapsed #sidebar .shortcut-btn .shortcut-return-btn,
+body.sidebar-collapsed #sidebar .bookmark-item .bookmark-revert-btn {
   position: absolute;
   top: 0;
   right: 0;
@@ -3932,18 +3901,18 @@ body.sidebar-collapsed .bookmark-item .bookmark-revert-btn {
   z-index: 2;
 }
 
-body.sidebar-collapsed #tabs-container .tab:hover .tab-close,
-body.sidebar-collapsed .shortcut-btn:hover .shortcut-return-btn,
-body.sidebar-collapsed .bookmark-item:hover .bookmark-revert-btn {
+body.sidebar-collapsed #sidebar #tabs-container .tab:hover .tab-close,
+body.sidebar-collapsed #sidebar .shortcut-btn:hover .shortcut-return-btn,
+body.sidebar-collapsed #sidebar .bookmark-item:hover .bookmark-revert-btn {
   opacity: 1;
 }
 
-body.sidebar-collapsed .bookmark-item .tab-close,
-body.sidebar-collapsed .shortcut-btn .tab-close {
+body.sidebar-collapsed #sidebar .bookmark-item .tab-close,
+body.sidebar-collapsed #sidebar .shortcut-btn .tab-close {
   display: none !important;
 }
 
-body.sidebar-collapsed .tabs-empty {
+body.sidebar-collapsed #sidebar .tabs-empty {
   justify-content: center;
   width: 32px;
   height: 32px;
@@ -3951,18 +3920,22 @@ body.sidebar-collapsed .tabs-empty {
   padding: 0;
 }
 
-body.sidebar-collapsed .tabs-empty span {
+body.sidebar-collapsed #sidebar .tabs-empty span {
   display: none;
 }
 
 /* The expanded sidebar's cards and panels do not fit in the rail. */
-body.sidebar-collapsed .activity-cards-container,
-body.sidebar-collapsed #downloads-panel,
-body.sidebar-collapsed #history-panel {
+body.sidebar-collapsed #sidebar .activity-cards-container,
+body.sidebar-collapsed #sidebar #downloads-panel,
+body.sidebar-collapsed #sidebar #history-panel {
   display: none !important;
 }
 
 /* The bottom action bar stacks vertically inside the rail. */
+body.sidebar-collapsed .sidebar-bottom.panel-widgets-host.is-empty {
+  display: none !important;
+}
+
 body.sidebar-collapsed .sidebar-bottom {
   display: flex !important;
   flex-direction: column;
@@ -3997,13 +3970,1533 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
   min-width: 0 !important;
 }
 
-/* Keep the divider above the rail's bottom action buttons, inset to match
-   the section dividers in the tab list. */
-body.sidebar-collapsed .sidebar-bottom-container::before {
+/* ==========================================================================
+   Napture Panels & Widgets (KDE-style chrome)
+   --------------------------------------------------------------------------
+   The header bar and the sidebar are ordinary panels. Any number of extra
+   panels can dock to any edge, and every control is a widget that can be
+   dragged from one panel to another while the panel editor is open.
+   ========================================================================== */
+
+#app {
+  display: flex;
+  flex-direction: column;
+}
+
+#panel-dock-top,
+#panel-dock-bottom {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  flex: 0 0 auto;
+  min-height: 0;
+  position: relative;
+  z-index: 10000;
+}
+
+#panel-dock-bottom {
+  z-index: 9900;
+}
+
+#main-container {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto !important;
+  width: 100%;
+  overflow: hidden;
+}
+
+#panel-dock-left,
+#panel-dock-right {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  height: 100%;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+#panel-dock-left { order: 0; }
+#viewport-container { order: 1; }
+#panel-dock-right { order: 2; }
+
+#header-bar {
+  width: auto !important;
+  max-width: none !important;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0 !important;
+  height: var(--panel-thickness, var(--header-height));
+}
+
+#header-bar > .panel-widgets {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  gap: 4px;
+  padding: 0 14px;
+  overflow: visible;
+  -webkit-app-region: drag;
+}
+
+#header-bar > .panel-widgets > .panel-widget {
+  -webkit-app-region: no-drag;
+}
+
+/* Spacers are deliberately empty stretches of the toolbar. Treat them as
+   window-drag handles instead of dead no-drag zones; the editor restores
+   no-drag so the spacer can be grabbed as a widget there. */
+#header-bar > .panel-widgets > .panel-widget--spacer,
+.chrome-panel--horizontal > .panel-widgets > .panel-widget--spacer {
+  -webkit-app-region: drag !important;
+}
+
+body.panel-edit-mode #header-bar > .panel-widgets > .panel-widget--spacer,
+body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget--spacer {
+  -webkit-app-region: no-drag !important;
+}
+
+.chrome-panel {
+  position: relative;
+}
+
+.chrome-panel.panel-extra {
+  background-color: var(--bg-darkest);
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.chrome-panel.panel-extra.chrome-panel--horizontal {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  width: 100%;
+  height: var(--panel-thickness, 44px);
+  padding: 0 10px;
+  border-left: 1px solid var(--border-subtle);
+  -webkit-app-region: drag;
+}
+
+.chrome-panel.panel-extra.chrome-panel--vertical {
+  display: flex;
+  flex-direction: column;
+  width: var(--panel-thickness, 220px);
+  height: 100%;
+  padding: 12px 10px;
+  background-color: var(--bg-darkest);
+  border-left: 1px solid var(--border-subtle);
+  -webkit-app-region: no-drag;
+}
+
+#panel-dock-left .chrome-panel.panel-extra {
+  border-left: none;
+  border-right: 1px solid var(--border-subtle);
+}
+
+#panel-dock-right .chrome-panel.panel-extra {
+  border-left: 1px solid var(--border-subtle);
+  border-right: none;
+}
+
+.chrome-panel.panel-extra.chrome-panel--horizontal > .panel-widgets {
+  -webkit-app-region: drag;
+}
+
+.panel-extra .panel-widget {
+  -webkit-app-region: no-drag;
+}
+
+.panel-widgets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.panel-widgets--horizontal {
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.panel-widgets--vertical {
+  flex-direction: column;
+  align-items: stretch;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.panel-widgets--vertical::-webkit-scrollbar {
+  display: none;
+}
+
+/* The sidebar's `.sidebar-top` is the widget host for the sidebar panel. */
+#sidebar {
+  overflow: visible;
+}
+
+#sidebar .sidebar-top {
+  gap: 4px;
+  padding: 0;
+}
+
+#sidebar .sidebar-top > .panel-widget {
+  width: 100%;
+  flex-shrink: 0;
+  justify-content: center;
+}
+
+.panel-widget {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.chrome-panel--horizontal .panel-widget {
+  height: 100%;
+}
+
+.chrome-panel--vertical .panel-widget {
+  width: 100%;
+}
+
+.panel-widget--compact {
+  flex-shrink: 0;
+}
+
+.panel-widget--urlbar {
+  flex: 1 1 240px;
+  min-width: 100px;
+}
+
+.panel-widget--urlbar #address-container {
+  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chrome-panel--vertical .panel-widget--urlbar {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.panel-widget--tabs {
+  flex: 1 1 260px;
+  min-width: 120px;
+}
+
+.chrome-panel--vertical .panel-widget--tabs {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  align-self: stretch;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.chrome-panel--vertical .panel-widget--tabs .tabs-section {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+/* Pinned sites, bookmarks and tabs start at the top of the sidebar instead of
+   floating in the middle of their slot. */
+#sidebar .sidebar-top > .panel-widget--pinned,
+#sidebar .sidebar-top > .panel-widget--bookmarks,
+#sidebar .sidebar-top > .panel-widget--tabs {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.panel-widget--pinned,
+.panel-widget--bookmarks {
+  flex-shrink: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks {
+  flex: 0 1 210px;
+  min-width: 90px;
+}
+
+.panel-widget--spacer {
+  flex: 1 1 auto;
+  min-width: 8px;
+  align-self: stretch;
+}
+
+.chrome-panel--vertical .panel-widget--spacer,
+#sidebar .panel-widget--spacer {
+  flex: 1 1 8px;
+  min-width: 0;
+  min-height: 8px;
+  width: 100%;
+}
+
+.panel-widget--separator {
+  flex-shrink: 0;
+  align-self: stretch;
+  justify-content: center;
+}
+
+.panel-separator-line {
   display: block;
+  width: 1px;
+  height: 20px;
+  border-radius: 2px;
+  background-color: var(--border-subtle);
+}
+
+.chrome-panel--vertical > .panel-widgets .panel-separator-line,
+#sidebar .sidebar-top .panel-separator-line {
+  width: 100%;
+  height: 1px;
+  margin: 4px 0;
+}
+
+.panel-widget--window .window-controls {
+  height: 100%;
+}
+
+.chrome-panel--vertical .window-controls {
+  flex-direction: column;
+  width: 100%;
+}
+
+.panel-brand-content {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.panel-link-btn {
+  overflow: hidden;
+}
+
+.panel-link-fallback {
+  display: inline-flex;
+}
+
+/* Address bar in the sidebar: full-width, still comfortable. */
+.chrome-panel--vertical .panel-widget--urlbar #address-container {
+  height: 34px;
+}
+
+/* Window controls kept flush to the trailing edge of horizontal panels. */
+.chrome-panel--horizontal .panel-widget--window {
+  margin-left: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   Orientation-aware widgets: tabs, bookmarks and pinned sites work in a
+   vertical sidebar and as a horizontal strip along the top or bottom.
+   -------------------------------------------------------------------------- */
+.chrome-panel--horizontal .panel-widget--tabs .tabs-section,
+.panel-widget--tabs .tabs-section {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#header-bar .panel-widget--tabs {
+  height: 100%;
+  align-self: stretch;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tabs-section,
+#header-bar .panel-widget--tabs .tabs-section {
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.chrome-panel--horizontal #tabs-container,
+#header-bar .panel-widget--tabs #tabs-container {
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  min-height: 0;
+  height: 100%;
+  padding: 4px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.chrome-panel--horizontal #tabs-container::-webkit-scrollbar,
+#header-bar .panel-widget--tabs #tabs-container::-webkit-scrollbar {
+  display: none;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tab,
+#header-bar .panel-widget--tabs .tab {
+  width: 190px;
+  min-width: 76px;
+  max-width: 230px;
+  flex: 0 1 190px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  gap: 6px;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tabs-empty,
+#header-bar .panel-widget--tabs .tabs-empty {
+  width: 170px;
+  height: 32px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tab .tab-close {
+  margin-left: auto;
+}
+
+/* Horizontal tabs need horizontal insertion markers. */
+.chrome-panel--horizontal .panel-widget--tabs .tab.drop-target-left::before,
+.chrome-panel--horizontal .panel-widget--tabs .tab.drop-target-right::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+  z-index: 1000;
+  pointer-events: none;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tab.drop-target-left::before {
+  left: -2px;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tab.drop-target-right::after {
+  right: -2px;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks {
+  align-self: stretch;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmarks-section {
+  width: 100%;
+  min-width: 0;
+  max-height: 100%;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks #bookmarks-container {
+  flex-direction: row;
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 2px;
+  scrollbar-width: none;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks #bookmarks-container::-webkit-scrollbar {
+  display: none;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item {
+  width: auto;
+  max-width: 180px;
+  min-width: 60px;
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 8px;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item .tab-title {
+  max-width: 130px;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned {
+  align-self: stretch;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned .pinned-shortcuts {
+  margin: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned .shortcuts-grid {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 0;
+  padding: 2px;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned .shortcut-btn {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+}
+
+/* Welcome tab keeps the old calm chrome: browser widgets fade out. */
+#header-bar.is-welcome-tab .panel-widget--browser {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translateY(8px) scale(0.98);
+  transition: opacity 0.24s ease, transform 0.24s ease;
+}
+
+/* --------------------------------------------------------------------------
+   Panel editor
+   -------------------------------------------------------------------------- */
+body.panel-edit-mode #viewport-container {
+  display: flex !important;
+  opacity: 0.42;
+  transition: opacity 0.2s ease;
+}
+
+body.panel-edit-mode #viewport-placeholder {
+  border-color: var(--border-overlay) !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+body.panel-edit-mode #sidebar .activity-cards-container,
+body.panel-edit-mode #sidebar #downloads-panel,
+body.panel-edit-mode #sidebar #history-panel {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* The old customizer dimmed the whole sidebar; panels stay interactive now.
+   Only the host gets restored: forcing opacity on every descendant made all
+   remove badges visible at once and stole the grab cursor from the shields. */
+body.panel-edit-mode #sidebar .sidebar-top {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  cursor: default;
+}
+
+body.panel-edit-mode #sidebar .sidebar-top * {
+  pointer-events: auto !important;
+}
+
+body.panel-edit-mode #header-bar .panel-widgets > *,
+body.panel-edit-mode #sidebar .sidebar-top > * {
+  opacity: 1 !important;
+}
+
+/* The welcome tab fades browser widgets; the editor needs them back so the
+   address bar and navigation can still be dragged. */
+body.panel-edit-mode #header-bar .panel-widget--browser {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transform: none !important;
+}
+
+/* The old customizer dimmed and disabled the brand button; in the panel editor
+   it is a required, draggable widget. */
+body.panel-edit-mode .brand-menu-btn {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  cursor: grab !important;
+}
+
+body.panel-edit-mode .chrome-panel {
+  outline: 1px dashed rgba(127, 140, 255, 0.45);
+  outline-offset: -1px;
+  transition: outline-color 0.15s ease, box-shadow 0.2s ease;
+}
+
+body.panel-edit-mode .chrome-panel:hover {
+  outline-color: rgba(127, 140, 255, 0.75);
+}
+
+body.panel-edit-mode .chrome-panel.panel-selected {
+  outline: 2px solid var(--nb-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+  z-index: 10050;
+}
+
+body.panel-edit-mode .chrome-panel::before {
+  content: attr(data-panel-label);
+  position: absolute;
   top: 0;
-  left: 4px;
+  left: 50%;
+  transform: translate(-50%, -1px);
+  padding: 2px 7px 3px;
+  border-radius: 4px;
+  background: var(--nb-popup-bg, #161720);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  color: var(--nb-popup-text, #fff);
+  font-family: var(--nb-font-sans);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 20;
+  transition: opacity 0.15s ease;
+}
+
+body.panel-edit-mode .chrome-panel.panel-selected::before {
+  opacity: 1;
+}
+
+/* Horizontal panels carry their label on the outer edge, clear of the address
+   bar and the window controls they contain. */
+body.panel-edit-mode .chrome-panel--horizontal::before {
+  top: auto;
+  bottom: -6px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+}
+
+body.panel-edit-mode .chrome-panel--horizontal[data-edge="bottom"]::before {
+  top: -6px;
+  bottom: auto;
+  transform: translateX(-50%);
+  border-radius: 4px;
+}
+
+body.panel-edit-mode .panel-widget {
+  border-radius: 9px;
+  cursor: grab;
+}
+
+body.panel-edit-mode .panel-widget:hover {
+  outline: 1px dashed var(--nb-border-strong);
+  outline-offset: 1px;
+  background-color: var(--nb-accent-softer);
+}
+
+body.panel-edit-mode .panel-widget.is-dragging {
+  opacity: 0.35;
+}
+
+.panel-widget-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  border-radius: inherit;
+  cursor: grab;
+}
+
+.panel-widget:active .panel-widget-shield {
+  cursor: grabbing;
+}
+
+/* Compact widgets get a centred remove badge so it is never clipped by the
+   panel's overflow. Hovering the widget turns the badge into the target. */
+body.panel-edit-mode .panel-widget--compact .panel-widget-remove {
+  top: 50%;
+  right: 50%;
+  transform: translate(50%, -50%) scale(0.78);
+  width: 20px;
+  height: 20px;
+}
+
+body.panel-edit-mode .panel-widget--compact:hover .panel-widget-remove {
+  opacity: 1;
+  transform: translate(50%, -50%) scale(1);
+}
+
+/* Wide widgets in side and extra panels keep their remove badge inside the
+   panel, where scrolling overflow cannot clip it. */
+body.panel-edit-mode .chrome-panel--vertical .panel-widget:not(.panel-widget--compact) .panel-widget-remove,
+body.panel-edit-mode .chrome-panel.panel-extra .panel-widget:not(.panel-widget--compact) .panel-widget-remove {
+  top: 4px;
   right: 4px;
+  transform: scale(0.8);
+}
+
+body.panel-edit-mode .chrome-panel--vertical .panel-widget:not(.panel-widget--compact):hover .panel-widget-remove,
+body.panel-edit-mode .chrome-panel.panel-extra .panel-widget:not(.panel-widget--compact):hover .panel-widget-remove {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Keep editor toasts above the floating bar. */
+body.panel-edit-mode #nb-toast {
+  bottom: 92px;
+}
+
+body.panel-edit-mode .panel-widget.is-required {
+  cursor: grab;
+}
+
+.panel-widget-remove {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: var(--nb-bg-surface, #1b1c26);
+  color: var(--nb-text-secondary, #a9b1d6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.8);
+  z-index: 30;
+  -webkit-app-region: no-drag;
+  transition: opacity 0.12s ease, transform 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+body.panel-edit-mode .panel-widget:hover .panel-widget-remove {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.panel-widget-remove:hover {
+  background: var(--nb-danger, #f7768e);
+  border-color: var(--nb-danger, #f7768e);
+  color: var(--nb-white, #fff);
+}
+
+body.panel-edit-mode .panel-widget.drop-before::before,
+body.panel-edit-mode .panel-widget.drop-after::after {
+  content: '';
+  position: absolute;
+  border-radius: 2px;
+  background: var(--nb-accent);
+  pointer-events: none;
+  z-index: 40;
+}
+
+body.panel-edit-mode .chrome-panel--horizontal .panel-widget.drop-before::before,
+body.panel-edit-mode .chrome-panel--horizontal .panel-widget.drop-after::after {
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+}
+
+body.panel-edit-mode .chrome-panel--horizontal .panel-widget.drop-before::before { left: -3px; }
+body.panel-edit-mode .chrome-panel--horizontal .panel-widget.drop-after::after { right: -3px; }
+
+body.panel-edit-mode .chrome-panel--vertical .panel-widget.drop-before::before,
+body.panel-edit-mode .chrome-panel--vertical .panel-widget.drop-after::after {
+  left: 6px;
+  right: 6px;
+  height: 2px;
+}
+
+body.panel-edit-mode .chrome-panel--vertical .panel-widget.drop-before::before { top: -3px; }
+body.panel-edit-mode .chrome-panel--vertical .panel-widget.drop-after::after { bottom: -3px; }
+
+/* The sidebar's bottom action row runs horizontally. */
+body.panel-edit-mode .sidebar-bottom.panel-widgets-host .panel-widget.drop-before::before,
+body.panel-edit-mode .sidebar-bottom.panel-widgets-host .panel-widget.drop-after::after {
+  top: 5px;
+  bottom: 5px;
+  left: auto;
+  right: auto;
+  width: 2px;
+  height: auto;
+}
+
+body.panel-edit-mode .sidebar-bottom.panel-widgets-host .panel-widget.drop-before::before { left: -3px; }
+body.panel-edit-mode .sidebar-bottom.panel-widgets-host .panel-widget.drop-after::after { right: -3px; }
+
+body.panel-edit-mode .panel-widgets-host.drop-target {
+  outline: 2px dashed var(--nb-accent);
+  outline-offset: 2px;
+  background-color: var(--nb-accent-softer);
+  border-radius: 10px;
+}
+
+body.panel-edit-mode .panel-is-empty {
+  min-width: 180px;
+  min-height: 44px;
+}
+
+.panel-empty-hint {
+  position: absolute;
+  inset: 6px;
+  border: 1.5px dashed rgba(127, 140, 255, 0.4);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--nb-text-muted, #71717a);
+  font-family: var(--nb-font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Panel resize handles */
+.panel-resizer {
+  position: absolute;
+  z-index: 60;
+  background: transparent;
+  -webkit-app-region: no-drag;
+  touch-action: none;
+}
+
+.panel-resizer::after {
+  content: '';
+  position: absolute;
+  background: var(--nb-accent);
+  opacity: 0;
+  border-radius: 2px;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.panel-resizer:hover::after,
+body.panel-edit-mode .panel-resizer::after {
+  opacity: 0.75;
+}
+
+.panel-resizer--top {
+  left: 0;
+  right: 0;
+  bottom: -3px;
+  height: 6px;
+  cursor: row-resize;
+}
+
+.panel-resizer--top::after {
+  left: 16px;
+  right: 16px;
+  bottom: 2px;
+  height: 2px;
+}
+
+.panel-resizer--bottom {
+  left: 0;
+  right: 0;
+  top: -3px;
+  height: 6px;
+  cursor: row-resize;
+}
+
+.panel-resizer--bottom::after {
+  left: 16px;
+  right: 16px;
+  top: 2px;
+  height: 2px;
+}
+
+.panel-resizer--left {
+  top: 0;
+  bottom: 0;
+  right: -3px;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.panel-resizer--left::after {
+  top: 16px;
+  bottom: 16px;
+  right: 2px;
+  width: 2px;
+}
+
+.panel-resizer--right {
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.panel-resizer--right::after {
+  top: 16px;
+  bottom: 16px;
+  left: 2px;
+  width: 2px;
+}
+
+/* Address bar width handle, shown only while laying out a horizontal panel. */
+.panel-widget-width-resizer {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  right: -4px;
+  width: 8px;
+  z-index: 45;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.panel-widget-width-resizer::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: var(--nb-accent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.panel-widget-width-resizer:hover::after,
+body.panel-edit-mode .panel-widget-width-resizer::after {
+  opacity: 0.75;
+}
+
+body.is-resizing-widget {
+  user-select: none;
+}
+
+body.is-resizing-widget * {
+  cursor: col-resize !important;
+}
+
+body.is-resizing-panel {
+  user-select: none;
+}
+
+body.is-resizing-panel .chrome-panel {
+  transition: none !important;
+}
+
+/* Sidebar docked to the right edge: move the handle to the inner edge. */
+#sidebar[data-edge="right"] .sidebar-resizer {
+  right: auto;
+  left: 0;
+  cursor: col-resize;
+}
+
+#sidebar[data-edge="right"] {
+  border-right: none;
+  border-left: 1px solid var(--border-subtle);
+}
+
+/* A bottom-docked header flips its divider to the top edge. */
+#header-bar[data-edge="bottom"] {
+  border-bottom: none;
+  border-top: 1px solid var(--border-subtle);
+}
+
+#panel-dock-bottom .chrome-panel.panel-extra {
+  border-top: 1px solid var(--border-subtle);
+  border-left: none;
+}
+
+/* --------------------------------------------------------------------------
+   Floating panel editor shell
+   -------------------------------------------------------------------------- */
+#toolbar-customizer-workspace {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 250000 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  margin: 0 !important;
+  padding: 0 18px calc(20px + var(--panel-editor-bottom-offset, 0px)) !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+  font-family: var(--nb-font-sans) !important;
+}
+
+#toolbar-customizer-workspace.hidden {
+  display: none !important;
+}
+
+#toolbar-customizer-workspace > * {
+  pointer-events: auto;
+}
+
+.panel-editor-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: var(--panel-editor-left-offset, 0px);
+  margin-right: var(--panel-editor-right-offset, 0px);
+  max-width: calc(100vw - 36px - var(--panel-editor-left-offset, 0px) - var(--panel-editor-right-offset, 0px));
+  padding: 4px;
+  border-radius: var(--nb-radius-lg);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  background: var(--nb-popup-bg, #161720);
+  color: var(--nb-popup-text, #fff);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
+}
+
+.panel-editor-heading {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+}
+
+.panel-editor-heading-text {
+  display: flex;
+  min-width: 0;
+}
+
+.panel-editor-title {
+  color: var(--nb-popup-text, #fff);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.panel-editor-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--nb-popup-divider, rgba(255, 255, 255, 0.08));
+  flex-shrink: 0;
+}
+
+.panel-edge-switch {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.panel-edge-button {
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.panel-edge-button:hover:not(:disabled) {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+  color: var(--nb-popup-text, #fff);
+}
+
+.panel-edge-button.is-active {
+  background: var(--nb-accent);
+  color: var(--nb-text-on-accent, #fff);
+}
+
+.panel-edge-button:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.panel-editor-btn {
+  height: 29px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text, #fff);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.panel-editor-btn:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+}
+
+.panel-editor-btn-icon {
+  display: inline-flex;
+  color: var(--nb-popup-icon, #a9b1d6);
+}
+
+.panel-editor-btn:hover .panel-editor-btn-icon {
+  color: var(--nb-popup-accent, var(--nb-accent));
+}
+
+.panel-editor-btn--primary {
+  background: var(--nb-accent);
+  color: var(--nb-text-on-accent, #fff);
+  padding: 0 14px;
+}
+
+.panel-editor-btn--primary:hover {
+  background: var(--nb-accent-hover, #8f9aff);
+  color: var(--nb-text-on-accent, #fff);
+}
+
+.panel-editor-btn--ghost {
+  color: var(--nb-popup-text-muted, #8b8fa3);
+}
+
+.panel-editor-btn--danger {
+  color: var(--nb-danger, #f7768e);
+  padding: 0 7px;
+}
+
+.panel-editor-btn--danger .panel-editor-btn-icon {
+  color: currentColor;
+}
+
+.panel-editor-btn--danger:hover {
+  background: var(--nb-danger-soft, rgba(247, 118, 142, 0.14));
+  color: var(--nb-danger, #f7768e);
+}
+
+.panel-editor-btn.is-hidden {
+  display: none;
+}
+
+/* Add-panel popover */
+.panel-add-menu {
+  position: absolute;
+  left: 50%;
+  bottom: calc(60px + var(--panel-editor-bottom-offset, 0px));
+  transform: translateX(-50%);
+  width: 168px;
+  padding: 4px;
+  border-radius: var(--nb-radius-lg);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  background: var(--nb-popup-bg, #161720);
+  box-shadow: none;
+  z-index: 2;
+  animation: panelAddMenuIn var(--nb-duration-fast) var(--nb-ease-out);
+}
+
+@keyframes panelAddMenuIn {
+  from { opacity: 0; transform: translate(-50%, -2px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.panel-add-menu.hidden {
+  display: none !important;
+}
+
+.panel-add-menu-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.panel-add-option {
+  height: 30px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text, #fff);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.panel-add-option:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+}
+
+.panel-add-option-icon {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--nb-popup-icon, #a9b1d6);
+  flex-shrink: 0;
+}
+
+.panel-add-option:hover .panel-add-option-icon {
+  color: var(--nb-popup-accent, var(--nb-accent));
+}
+
+.panel-add-option-title {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* Add-widget sheet */
+.panel-sheet {
+  position: absolute;
+  right: 20px;
+  top: 58px;
+  bottom: 76px;
+  width: 300px;
+  max-width: calc(100vw - 40px);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: var(--nb-radius-lg);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  background: var(--nb-popup-bg, #161720);
+  box-shadow: none;
+  overflow: hidden;
+  z-index: 3;
+  animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
+}
+
+.panel-sheet.hidden {
+  display: none !important;
+}
+
+.panel-sheet--left {
+  right: auto;
+  left: 20px;
+}
+
+.panel-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px 4px;
+}
+
+.panel-sheet-title {
+  color: var(--nb-popup-text, #fff);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.panel-sheet-close {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.panel-sheet-close:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+  color: var(--nb-popup-text, #fff);
+}
+
+.panel-sheet-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 2px 2px 6px;
+  padding: 0 8px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.1));
+  background: var(--nb-bg-input, rgba(255, 255, 255, 0.04));
+  color: var(--nb-popup-text-muted, #8b8fa3);
+}
+
+.panel-sheet-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--nb-popup-text, #fff);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.panel-palette-groups {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.panel-palette-group + .panel-palette-group {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--nb-popup-divider, rgba(255, 255, 255, 0.08));
+}
+
+.panel-palette-group-title {
+  padding: 4px 9px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+}
+
+.panel-palette-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.panel-palette-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text, #fff);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.panel-palette-card:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+}
+
+.panel-palette-card:active {
+  cursor: grabbing;
+}
+
+.panel-palette-card.is-dragging {
+  opacity: 0.4;
+}
+
+.panel-palette-card.is-placed {
+  cursor: default;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+}
+
+.panel-palette-card.is-placed:hover {
+  background: transparent;
+}
+
+.panel-palette-card.is-placed .panel-palette-name,
+.panel-palette-card.is-placed .panel-palette-icon {
+  opacity: 0.55;
+}
+
+.panel-palette-icon {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--nb-popup-icon, #a9b1d6);
+}
+
+.panel-palette-card:hover .panel-palette-icon {
+  color: var(--nb-popup-accent, var(--nb-accent));
+}
+
+.panel-palette-card.is-placed .panel-palette-icon {
+  color: inherit;
+}
+
+.panel-palette-brand-logo {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  opacity: 0.85;
+}
+
+body.has-light-theme .panel-palette-brand-logo {
+  filter: brightness(0.25);
+}
+
+.panel-palette-name {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-palette-badge {
+  margin-left: auto;
+  padding: 0;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  font-size: 8.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.panel-palette-empty {
+  padding: 24px 10px;
+  text-align: center;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  font-size: 12px;
+}
+
+/* Custom link modal */
+.panel-link-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--nb-bg-scrim, rgba(0, 0, 0, 0.62));
+}
+
+.panel-link-overlay.hidden {
+  display: none !important;
+}
+
+.panel-link-card {
+  width: 380px;
+  max-width: calc(100vw - 40px);
+  padding: 16px;
+  border-radius: var(--nb-radius-lg);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  background: var(--nb-popup-bg, #161720);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
+}
+
+.panel-link-title {
+  color: var(--nb-popup-text, #fff);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.panel-link-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+}
+
+.panel-link-field em {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--nb-text-muted, #8b8fa3);
+}
+
+.panel-link-field input {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  background: var(--nb-bg-input, rgba(255, 255, 255, 0.05));
+  color: var(--nb-popup-text, #fff);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.panel-link-field input:focus {
+  border-color: var(--nb-accent);
+  box-shadow: var(--nb-shadow-focus, 0 0 0 3px rgba(127, 140, 255, 0.18));
+}
+
+.panel-link-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.panel-link-cancel,
+.panel-link-save {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.panel-link-cancel {
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  background: transparent;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+}
+
+.panel-link-cancel:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+  color: var(--nb-popup-text, #fff);
+}
+
+.panel-link-save {
+  border: none;
+  background: var(--nb-accent);
+  color: var(--nb-text-on-accent, #fff);
+}
+
+.panel-link-save:hover {
+  background: var(--nb-accent-hover, #8f9aff);
+}
+
+/* Keep the top bar usable at the minimum window width: compact branding and
+   drop the secondary action buttons before the address field gets squeezed. */
+@media (max-width: 900px) {
+  #header-bar .brand-badge .brand-text-group {
+    display: none;
+  }
+
+  #header-bar .panel-widget--action {
+    display: none;
+  }
+}
+
+@media (max-width: 980px) {
+  .panel-editor-btn span:not(.panel-editor-btn-icon) {
+    display: none;
+  }
+
+  .panel-editor-btn--primary,
+  .panel-editor-btn--ghost {
+    padding: 0 10px;
+  }
+
+  .panel-editor-btn--primary span:not(.panel-editor-btn-icon),
+  .panel-editor-btn--ghost span:not(.panel-editor-btn-icon) {
+    display: inline;
+  }
+
+  .panel-sheet {
+    top: 54px;
+    bottom: 70px;
+    width: 280px;
+  }
 }
 
 /* ---- Multi-account container tabs (Napture design system) ---- */

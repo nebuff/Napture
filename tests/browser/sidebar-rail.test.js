@@ -414,31 +414,29 @@ describe('Collapsed rail tab affordances', () => {
   });
 
   it('keeps bookmarked tabs visible while the rail is collapsed', () => {
-    expect(cssContent).not.toMatch(/body\.sidebar-collapsed \.bookmarks-section[^{]*\{[^}]*display:\s*none/s);
-    expect(cssContent).toContain('body.sidebar-collapsed .bookmarks-section');
-    expect(cssContent).toContain('body.sidebar-collapsed #bookmarks-container');
+    expect(cssContent).not.toMatch(/body\.sidebar-collapsed #sidebar \.bookmarks-section[^{]*\{[^}]*display:\s*none/s);
+    expect(cssContent).toContain('body.sidebar-collapsed #sidebar .bookmarks-section');
+    expect(cssContent).toContain('body.sidebar-collapsed #sidebar #bookmarks-container');
   });
 
   it('gives every rail entry the same square size', () => {
-    expect(cssContent).toMatch(/body\.sidebar-collapsed \.shortcut-btn,\s*body\.sidebar-collapsed \.tab,\s*body\.sidebar-collapsed \.bookmark-item\s*\{[^}]*width:\s*32px/s);
-    expect(cssContent).toMatch(/body\.sidebar-collapsed \.shortcut-btn,\s*body\.sidebar-collapsed \.tab,\s*body\.sidebar-collapsed \.bookmark-item\s*\{[^}]*height:\s*32px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar \.shortcut-btn,\s*body\.sidebar-collapsed #sidebar \.tab,\s*body\.sidebar-collapsed #sidebar \.bookmark-item\s*\{[^}]*width:\s*32px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar \.shortcut-btn,\s*body\.sidebar-collapsed #sidebar \.tab,\s*body\.sidebar-collapsed #sidebar \.bookmark-item\s*\{[^}]*height:\s*32px/s);
   });
 
   it('gives the rail bookmark list equal top and bottom padding', () => {
-    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container,\s*body\.sidebar-collapsed #bookmarks-container\s*\{\s*padding:\s*4px 0;/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar #tabs-container,\s*body\.sidebar-collapsed #sidebar #bookmarks-container\s*\{\s*padding:\s*4px 0;/s);
   });
 
-  it('shows a divider above the rail bottom action buttons', () => {
-    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom-container::before\s*\{[^}]*display:\s*block/s);
-    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom-container::before\s*\{[^}]*top:\s*0/s);
-    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom-container::before\s*\{[^}]*left:\s*4px/s);
+  it('keeps the rail action row at the bottom without a CSS-only divider', () => {
+    expect(cssContent).not.toContain('.sidebar-bottom-container::before');
     expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom\s*\{[^}]*padding:\s*4px 0 0/s);
   });
 
   it('keeps dividers between pinned, bookmarks, and regular tabs in the rail', () => {
-    expect(cssContent).not.toMatch(/body\.sidebar-collapsed \.bookmarks-divider[^{]*\{[^}]*display:\s*none/s);
-    expect(cssContent).toMatch(/body\.sidebar-collapsed \.pinned-divider,\s*body\.sidebar-collapsed \.bookmarks-divider\s*\{[^}]*height:\s*1px/s);
-    expect(cssContent).toMatch(/body\.sidebar-collapsed \.pinned-divider,\s*body\.sidebar-collapsed \.bookmarks-divider\s*\{[^}]*margin:/s);
+    expect(cssContent).not.toMatch(/body\.sidebar-collapsed #sidebar \.bookmarks-divider[^{]*\{[^}]*display:\s*none/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar \.pinned-divider,\s*body\.sidebar-collapsed #sidebar \.bookmarks-divider\s*\{[^}]*height:\s*1px/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar \.pinned-divider,\s*body\.sidebar-collapsed #sidebar \.bookmarks-divider\s*\{[^}]*margin:/s);
   });
 
   it('places a divider after the pinned section and after the bookmarks section', () => {
@@ -456,7 +454,7 @@ describe('Collapsed rail tab affordances', () => {
   });
 
   it('pins a small rounded close chip to the tab top-right corner on hover', () => {
-    const match = cssContent.match(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close,[\s\S]*?\{([^}]*)\}/);
+    const match = cssContent.match(/body\.sidebar-collapsed #sidebar #tabs-container \.tab \.tab-close,[\s\S]*?\{([^}]*)\}/);
     expect(match).not.toBeNull();
     expect(match[1]).toMatch(/position:\s*absolute/);
     expect(match[1]).toMatch(/top:\s*0/);
@@ -465,12 +463,12 @@ describe('Collapsed rail tab affordances', () => {
     expect(match[1]).toMatch(/height:\s*12px/);
     expect(match[1]).toMatch(/border-radius:\s*50%/);
     expect(match[1]).toMatch(/font-size:\s*10px/);
-    expect(cssContent).toMatch(/body\.sidebar-collapsed #tabs-container \.tab:hover \.tab-close,[\s\S]*?\{[^}]*opacity:\s*1/);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar #tabs-container \.tab:hover \.tab-close,[\s\S]*?\{[^}]*opacity:\s*1/);
   });
 
   it('never shows the close button on bookmarked or pinned entries', () => {
-    expect(cssContent).toMatch(/body\.sidebar-collapsed \.bookmark-item \.tab-close[^{]*\{[^}]*display:\s*none/s);
-    expect(cssContent).toMatch(/body\.sidebar-collapsed \.shortcut-btn \.tab-close[^{]*\{[^}]*display:\s*none/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar \.bookmark-item \.tab-close[^{]*\{[^}]*display:\s*none/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar \.shortcut-btn \.tab-close[^{]*\{[^}]*display:\s*none/s);
     expect(tabsContainer.querySelectorAll('.bookmark-item .tab-close')).toHaveLength(0);
     expect(tabsContainer.querySelectorAll('.shortcut-btn .tab-close')).toHaveLength(0);
   });

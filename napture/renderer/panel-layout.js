@@ -1,0 +1,2013 @@
+// Napture Panel & Widget Layout Engine
+//
+// The browser chrome is built from panels docked to any window edge. Every
+// control (address bar, tabs, navigation buttons, bookmarks, the app menu,
+// window controls, spacers, custom links) is a widget that can live in any
+// panel and be dragged between panels while the panel editor is open.
+//
+// This file is a classic script in the renderer (it publishes
+// window.NapturePanelLayout) and a CommonJS module for tests/tooling. The
+// controller in renderer.js owns browser state; this module only builds the
+// chrome and asks the controller to perform browser actions through `ctx`.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.NapturePanelLayout = factory();
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const EDGES = ['top', 'bottom', 'left', 'right'];
+  const HORIZONTAL_EDGES = new Set(['top', 'bottom']);
+  const MULTI_TYPES = new Set(['spacer', 'separator', 'link']);
+  const CORE_PANELS = new Set(['panel-top', 'panel-sidebar']);
+  const REQUIRED_WIDGETS = new Set(['brand-menu-btn', 'address-container']);
+  const PANEL_SIZE_MIN = 40;
+  const PANEL_SIZE_MAX_HORIZONTAL = 320;
+  const PANEL_SIZE_MAX_VERTICAL = 520;
+  const WIDGET_WIDTH_MIN = 120;
+  const WIDGET_WIDTH_MAX = 900;
+  const LAYOUT_VERSION = 2;
+
+  const ICONS = {
+    brand: '<img src="logo.png" class="panel-palette-brand-logo" width="16" height="16" alt="">',
+    back: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>',
+    forward: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>',
+    reload: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path></svg>',
+    home: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>',
+    urlbar: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="7"></circle><line x1="21" y1="21" x2="16.2" y2="16.2"></line></svg>',
+    newtab: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
+    downloads: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>',
+    history: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>',
+    bookmark: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>',
+    tabs: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"></rect><path d="M2.5 9.5h19"></path><path d="M8 5v4.5"></path><path d="M13 5v4.5"></path></svg>',
+    pinned: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>',
+    window: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2"></rect><path d="M2.5 8h19"></path><circle cx="5.6" cy="6" r="0.7" fill="currentColor" stroke="none"></circle><circle cx="8" cy="6" r="0.7" fill="currentColor" stroke="none"></circle></svg>',
+    spacer: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><polyline points="8 7 3 12 8 17"></polyline><polyline points="16 7 21 12 16 17"></polyline></svg>',
+    separator: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="4" x2="12" y2="20"></line></svg>',
+    link: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>',
+    extension: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v4a3 3 0 1 0 0 6v4H9v-4a3 3 0 1 0 0-6z"></path></svg>',
+    sidebar: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line></svg>',
+    panel: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="12" y1="9" x2="12" y2="15"></line><line x1="9" y1="12" x2="15" y2="12"></line></svg>',
+    sliders: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="17" x2="20" y2="17"></line><circle cx="9" cy="7" r="2"></circle><circle cx="15" cy="17" r="2"></circle></svg>',
+    trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>',
+    plus: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
+    close: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
+  };
+
+  const EDGE_ICONS = {
+    top: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line></svg>',
+    bottom: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="15" x2="21" y2="15"></line></svg>',
+    left: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line></svg>',
+    right: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="15" y1="4" x2="15" y2="20"></line></svg>'
+  };
+
+  const BASE_CATALOG = [
+    { id: 'brand-menu-btn', type: 'brand', group: 'Navigation', name: 'Napture Menu', desc: 'App logo, main menu and settings.', icon: ICONS.brand, required: true },
+    { id: 'back-btn', type: 'system', group: 'Navigation', name: 'Back', desc: 'Go back in the current tab.', icon: ICONS.back },
+    { id: 'forward-btn', type: 'system', group: 'Navigation', name: 'Forward', desc: 'Go forward in the current tab.', icon: ICONS.forward },
+    { id: 'reload-btn', type: 'system', group: 'Navigation', name: 'Reload', desc: 'Reload the current page.', icon: ICONS.reload },
+    { id: 'home-btn', type: 'system', group: 'Navigation', name: 'Home', desc: 'Open your home page.', icon: ICONS.home },
+    { id: 'address-container', type: 'urlbar', group: 'Navigation', name: 'Address & Search', desc: 'The link bar. Put it anywhere: top, side or bottom.', icon: ICONS.urlbar, required: true },
+    { id: 'newtab-btn', type: 'system', group: 'Navigation', name: 'New Tab', desc: 'Open a fresh tab.', icon: ICONS.newtab },
+    { id: 'tabs', type: 'tabs', group: 'Tabs & Bookmarks', name: 'Tabs', desc: 'Your open tabs. Works vertically or as a top tab strip.', icon: ICONS.tabs },
+    { id: 'pinned', type: 'pinned', group: 'Tabs & Bookmarks', name: 'Pinned Sites', desc: 'Pinned shortcuts and dragged-in sites.', icon: ICONS.pinned },
+    { id: 'bookmarks', type: 'bookmarks', group: 'Tabs & Bookmarks', name: 'Bookmarks', desc: 'The bookmarks list, docks anywhere.', icon: ICONS.bookmark },
+    { id: 'bookmarks-btn', type: 'system', group: 'Tabs & Bookmarks', name: 'Bookmarks Button', desc: 'Show or hide the sidebar.', icon: ICONS.sidebar },
+    { id: 'downloads-btn', type: 'system', group: 'Tabs & Bookmarks', name: 'Downloads', desc: 'Recent downloads popup.', icon: ICONS.downloads },
+    { id: 'history-btn', type: 'system', group: 'Tabs & Bookmarks', name: 'History', desc: 'Recent browsing history popup.', icon: ICONS.history },
+    { id: 'window-controls', type: 'window-controls', group: 'Window', name: 'Window Controls', desc: 'Minimize, maximize and close.', icon: ICONS.window },
+    { id: 'template-spacer', type: 'spacer', group: 'Layout', name: 'Flexible Space', desc: 'Pushes neighbouring widgets apart.', icon: ICONS.spacer, multi: true },
+    { id: 'template-separator', type: 'separator', group: 'Layout', name: 'Separator', desc: 'A thin divider between widgets.', icon: ICONS.separator, multi: true },
+    { id: 'template-link', type: 'link', group: 'Layout', name: 'Custom Link', desc: 'A button that opens any site.', icon: ICONS.link, multi: true, customLink: true }
+  ];
+
+  let ctx = null;
+  let layout = null;
+  let editing = false;
+  let initialized = false;
+  let selectedPanelId = null;
+  let editorBuilt = false;
+  let dragPayload = null;
+  let pendingLinkTarget = null;
+  let paletteSearch = '';
+  let counter = 0;
+
+  const sources = new Map();
+  const dynamicNodes = new Map();
+  const panelEls = new Map();
+
+  // ---------------------------------------------------------------------------
+  // Small helpers
+  // ---------------------------------------------------------------------------
+  function tOr(key, fallback) {
+    try {
+      const value = ctx && ctx.t ? ctx.t(key) : key;
+      return value && value !== key ? value : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function esc(value) {
+    return ctx && ctx.escapeHtml ? ctx.escapeHtml(value) : String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function cleanId(value, fallback) {
+    const id = String(value == null ? '' : value).trim().replace(/[^a-zA-Z0-9_-]/g, '-');
+    return id || fallback;
+  }
+
+  function nextUid(prefix) {
+    counter += 1;
+    return prefix + '-' + Date.now().toString(36) + '-' + counter;
+  }
+
+  function isHorizontal(panel) {
+    return HORIZONTAL_EDGES.has(panel && panel.edge);
+  }
+
+  function isCorePanel(id) {
+    return CORE_PANELS.has(id);
+  }
+
+  function isMulti(item) {
+    return !!item && (item.multi === true || MULTI_TYPES.has(item.type));
+  }
+
+  function isRequired(item) {
+    return !!item && (REQUIRED_WIDGETS.has(item.id) || item.required === true);
+  }
+
+  function widgetKey(item) {
+    if (!item) return '';
+    if (item.type === 'extension') return 'ext:' + (item.extensionId || item.id);
+    return item.id || item.type;
+  }
+
+  function sizeLimits(panel) {
+    return {
+      min: PANEL_SIZE_MIN,
+      max: isHorizontal(panel) ? PANEL_SIZE_MAX_HORIZONTAL : PANEL_SIZE_MAX_VERTICAL
+    };
+  }
+
+  function defaultPanelSize(panel) {
+    if (!panel) return 48;
+    if (isHorizontal(panel)) return panel.id === 'panel-top' ? 48 : 44;
+    return panel.id === 'panel-sidebar' ? (ctx && ctx.getSidebarWidth ? ctx.getSidebarWidth() : 240) : 220;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Model
+  // ---------------------------------------------------------------------------
+  function defaultWidget(id, type) {
+    return { id: id, type: type, enabled: true };
+  }
+
+  function defaultLayout() {
+    return {
+      version: LAYOUT_VERSION,
+      panels: [
+        {
+          id: 'panel-top',
+          edge: 'top',
+          thickness: 48,
+          widgets: [
+            defaultWidget('brand-menu-btn', 'brand'),
+            defaultWidget('back-btn', 'system'),
+            defaultWidget('forward-btn', 'system'),
+            defaultWidget('reload-btn', 'system'),
+            defaultWidget('home-btn', 'system'),
+            defaultWidget('address-container', 'urlbar'),
+            { id: nextUid('spacer'), type: 'spacer', enabled: true },
+            defaultWidget('downloads-btn', 'system'),
+            defaultWidget('history-btn', 'system'),
+            defaultWidget('bookmarks-btn', 'system'),
+            defaultWidget('window-controls', 'window-controls')
+          ]
+        },
+        {
+          id: 'panel-sidebar',
+          edge: 'left',
+          thickness: 240,
+          widgets: [
+            defaultWidget('pinned', 'pinned'),
+            defaultWidget('bookmarks', 'bookmarks'),
+            defaultWidget('tabs', 'tabs'),
+            { id: nextUid('spacer'), type: 'spacer', enabled: true },
+            defaultWidget('newtab-btn', 'system')
+          ]
+        }
+      ]
+    };
+  }
+
+  function widgetFromOldItem(item) {
+    if (!item || typeof item !== 'object') return null;
+    const type = String(item.type || '').toLowerCase();
+    if (type === 'margin' || type === 'spacer') return { id: nextUid('spacer'), type: 'spacer', enabled: true };
+    if (type === 'separator') return { id: nextUid('sep'), type: 'separator', enabled: true };
+    if (type === 'link') {
+      return { id: item.id || nextUid('link'), type: 'link', name: item.name || item.url || 'Link', url: item.url || '', favicon: item.favicon, enabled: true };
+    }
+    if (type === 'extension' && item.extensionId) {
+      return { id: item.id || 'ext:' + item.extensionId, type: 'extension', extensionId: item.extensionId, name: item.name || 'Extension', enabled: true };
+    }
+    const entry = BASE_CATALOG.find((candidate) => candidate.id === item.id);
+    if (!entry) return null;
+    return { id: entry.id, type: entry.type, enabled: true };
+  }
+
+  function migrateFromLegacy(settings) {
+    const base = defaultLayout();
+    try {
+      const rawToolbar = settings && settings.toolbarLayout;
+      const parsedToolbar = typeof rawToolbar === 'string' ? JSON.parse(rawToolbar) : rawToolbar;
+      if (Array.isArray(parsedToolbar) && parsedToolbar.length) {
+        const widgets = [];
+        parsedToolbar.forEach((item) => {
+          const widget = widgetFromOldItem(item);
+          if (widget) widgets.push(widget);
+        });
+        // Brand and window controls used to live outside the customisable list.
+        if (!widgets.some((widget) => widget.id === 'brand-menu-btn')) {
+          widgets.unshift(defaultWidget('brand-menu-btn', 'brand'));
+        }
+        if (!widgets.some((widget) => widget.id === 'window-controls')) {
+          widgets.push(defaultWidget('window-controls', 'window-controls'));
+        }
+        base.panels[0].widgets = widgets;
+      }
+    } catch (e) {}
+    try {
+      const rawBottom = settings && settings.sidebarBottomLayout;
+      const parsedBottom = typeof rawBottom === 'string' ? JSON.parse(rawBottom) : rawBottom;
+      if (Array.isArray(parsedBottom) && parsedBottom.length) {
+        const sidebar = base.panels[1];
+        const existing = new Set(sidebar.widgets.map(widgetKey));
+        parsedBottom.forEach((item) => {
+          const widget = widgetFromOldItem(item);
+          if (!widget) return;
+          const key = widgetKey(widget);
+          if (existing.has(key)) return;
+          existing.add(key);
+          if (widget.type === 'spacer') {
+            sidebar.widgets.splice(sidebar.widgets.length - 1, 0, widget);
+          } else {
+            sidebar.widgets.push(widget);
+          }
+        });
+      }
+    } catch (e) {}
+    return base;
+  }
+
+  function normalizeWidget(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    let type = String(raw.type || '').toLowerCase();
+    const entry = BASE_CATALOG.find((candidate) => candidate.id === raw.id);
+    if (!type && entry) type = entry.type;
+    if (type === 'margin') type = 'spacer';
+    if (type === 'custom-link') type = 'link';
+
+    if (type === 'spacer' || type === 'separator') {
+      return { id: cleanId(raw.id, nextUid(type)), type: type, enabled: raw.enabled !== false };
+    }
+    if (type === 'link') {
+      const url = typeof raw.url === 'string' ? raw.url.trim() : '';
+      if (!url) return null;
+      const name = typeof raw.name === 'string' && raw.name.trim()
+        ? raw.name.trim()
+        : (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return 'Link'; } })();
+      return {
+        id: cleanId(raw.id, nextUid('link')),
+        type: 'link',
+        name: name,
+        url: url,
+        favicon: raw.favicon || (ctx && ctx.getFaviconForUrl ? ctx.getFaviconForUrl(url) : null),
+        enabled: raw.enabled !== false
+      };
+    }
+    if (type === 'extension') {
+      const extensionId = String(raw.extensionId || String(raw.id || '').replace(/^ext:/, '')).trim();
+      if (!extensionId) return null;
+      return {
+        id: cleanId(raw.id, 'ext:' + extensionId),
+        type: 'extension',
+        extensionId: extensionId,
+        name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Extension',
+        enabled: raw.enabled !== false
+      };
+    }
+    if (type === 'system' || type === 'brand' || type === 'urlbar' || type === 'tabs' || type === 'pinned' || type === 'bookmarks' || type === 'window-controls') {
+      const known = BASE_CATALOG.find((candidate) => candidate.id === raw.id);
+      if (!known && type !== 'extension') {
+        if (type === 'system') return null;
+      }
+      const normalized = {
+        id: cleanId(raw.id, nextUid(type)),
+        type: known ? known.type : type,
+        enabled: raw.enabled !== false
+      };
+      if (normalized.type === 'urlbar') {
+        const width = Number(raw.width);
+        if (Number.isFinite(width)) normalized.width = clamp(Math.round(width), WIDGET_WIDTH_MIN, WIDGET_WIDTH_MAX);
+      }
+      return normalized;
+    }
+    return null;
+  }
+
+  function sanitizeLayout(raw) {
+    let input = raw;
+    if (typeof input === 'string') {
+      try { input = JSON.parse(input); } catch (e) { input = null; }
+    }
+    if (!input || typeof input !== 'object' || !Array.isArray(input.panels)) input = defaultLayout();
+
+    const panels = [];
+    const seenPanels = new Set();
+    const usedWidgets = new Set();
+
+    input.panels.forEach((rawPanel) => {
+      if (!rawPanel || typeof rawPanel !== 'object') return;
+      let id = cleanId(rawPanel.id, '');
+      if (!id) return;
+      if (seenPanels.has(id)) return;
+      seenPanels.add(id);
+
+      let edge = EDGES.includes(rawPanel.edge) ? rawPanel.edge : 'top';
+      if (id === 'panel-top' && !HORIZONTAL_EDGES.has(edge)) edge = 'top';
+      if (id === 'panel-sidebar' && HORIZONTAL_EDGES.has(edge)) edge = 'left';
+
+      const probe = { id: id, edge: edge };
+      const limits = sizeLimits(probe);
+      let thickness = Number(rawPanel.thickness);
+      if (!Number.isFinite(thickness) || thickness <= 0) thickness = defaultPanelSize(probe);
+      thickness = clamp(Math.round(thickness), limits.min, limits.max);
+
+      const widgets = [];
+      (Array.isArray(rawPanel.widgets) ? rawPanel.widgets : []).forEach((rawWidget) => {
+        const widget = normalizeWidget(rawWidget);
+        if (!widget) return;
+        const key = widgetKey(widget);
+        if (!isMulti(widget)) {
+          if (usedWidgets.has(key)) return;
+          usedWidgets.add(key);
+        } else if (widgets.some((existing) => existing.id === widget.id)) {
+          widget.id = nextUid(widget.type);
+        }
+        widget.enabled = true;
+        widgets.push(widget);
+      });
+
+      panels.push({
+        id: id,
+        edge: edge,
+        thickness: thickness,
+        name: typeof rawPanel.name === 'string' && rawPanel.name.trim() ? rawPanel.name.trim() : undefined,
+        widgets: widgets
+      });
+    });
+
+    // The main chrome panels always exist; losing them would leave no reliable
+    // way back into the editor.
+    if (!panels.some((panel) => panel.id === 'panel-top')) {
+      panels.unshift(defaultLayout().panels[0]);
+    }
+    if (!panels.some((panel) => panel.id === 'panel-sidebar')) {
+      panels.push(defaultLayout().panels[1]);
+    }
+
+    // Required widgets cannot be deleted, only moved.
+    const topPanel = panels.find((panel) => panel.id === 'panel-top');
+    const allWidgets = () => panels.reduce((list, panel) => list.concat(panel.widgets), []);
+
+    if (!allWidgets().some((widget) => widget.id === 'brand-menu-btn')) {
+      const target = panels.find(isHorizontal) || topPanel;
+      target.widgets.unshift(defaultWidget('brand-menu-btn', 'brand'));
+    }
+    if (!allWidgets().some((widget) => widget.id === 'address-container')) {
+      const target = panels.find(isHorizontal) || topPanel;
+      const brandIndex = target.widgets.findIndex((widget) => widget.id === 'brand-menu-btn');
+      target.widgets.splice(brandIndex >= 0 ? brandIndex + 1 : 0, 0, defaultWidget('address-container', 'urlbar'));
+    }
+
+    // Remove singleton duplicates that could appear after merging core panels.
+    const finalSeen = new Set();
+    panels.forEach((panel) => {
+      panel.widgets = panel.widgets.filter((widget) => {
+        if (isMulti(widget)) return true;
+        const key = widgetKey(widget);
+        if (finalSeen.has(key)) return false;
+        finalSeen.add(key);
+        return true;
+      });
+    });
+
+    return { version: LAYOUT_VERSION, panels: panels };
+  }
+
+  function loadLayout() {
+    const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
+    let raw = null;
+    try {
+      if (settings && settings.panelLayout) {
+        raw = typeof settings.panelLayout === 'string' ? JSON.parse(settings.panelLayout) : settings.panelLayout;
+      }
+    } catch (e) { raw = null; }
+    if (!raw && typeof localStorage !== 'undefined') {
+      try {
+        const stored = localStorage.getItem('napture-panel-layout');
+        if (stored) raw = JSON.parse(stored);
+      } catch (e) { raw = null; }
+    }
+    if (!raw) {
+      const legacyIsDefault = ctx && typeof ctx.isLegacyToolbarDefault === 'function'
+        ? ctx.isLegacyToolbarDefault()
+        : false;
+      raw = legacyIsDefault ? defaultLayout() : migrateFromLegacy(settings);
+    }
+    return sanitizeLayout(raw);
+  }
+
+  function serialize() {
+    if (!layout) layout = defaultLayout();
+    return JSON.stringify(layout);
+  }
+
+  function persist() {
+    if (!layout) return;
+    const json = serialize();
+    if (ctx && ctx.getSettings) {
+      const settings = ctx.getSettings();
+      if (settings) settings.panelLayout = json;
+    }
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('napture-panel-layout', json);
+    } catch (e) {}
+    if (ctx && ctx.saveSetting) {
+      try {
+        const pending = ctx.saveSetting('panelLayout', json);
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch (e) {}
+    }
+  }
+
+  function syncFromSettings() {
+    if (!ctx) return;
+    const settings = ctx.getSettings ? ctx.getSettings() : null;
+    if (!settings) return;
+    let next = null;
+    if (settings.panelLayout) {
+      try {
+        next = sanitizeLayout(settings.panelLayout);
+      } catch (e) {
+        return;
+      }
+    } else if (typeof ctx.isLegacyToolbarDefault === 'function' && !ctx.isLegacyToolbarDefault()) {
+      // The first run after upgrading: adopt the user's old customized toolbar
+      // instead of dropping it for the new defaults.
+      next = sanitizeLayout(migrateFromLegacy(settings));
+    } else {
+      return;
+    }
+    if (layout && JSON.stringify(layout) === JSON.stringify(next)) return;
+    layout = next;
+    if (editing && !layout.panels.some((panel) => panel.id === selectedPanelId)) {
+      selectedPanelId = 'panel-top';
+    }
+    persist();
+    render();
+  }
+
+  function getPanel(panelId) {
+    if (!layout) return null;
+    return layout.panels.find((panel) => panel.id === panelId) || null;
+  }
+
+  function findPanelOfWidget(widgetId) {
+    if (!layout) return null;
+    return layout.panels.find((panel) => panel.widgets.some((widget) => widget.id === widgetId)) || null;
+  }
+
+  function panelDisplayName(panel) {
+    if (!panel) return tOr('panel_layout_title', 'Panel');
+    if (panel.id === 'panel-top') return tOr('panel_name_top', 'Top bar');
+    if (panel.id === 'panel-sidebar') return tOr('panel_name_sidebar', 'Sidebar');
+    return panel.name || tOr('panel_name_default', 'Panel');
+  }
+
+  function edgeLabel(edge) {
+    return tOr('panel_edge_' + edge, edge.charAt(0).toUpperCase() + edge.slice(1));
+  }
+
+  // ---------------------------------------------------------------------------
+  // DOM scaffold
+  // ---------------------------------------------------------------------------
+  function makeDiv(className) {
+    const el = document.createElement('div');
+    el.className = className;
+    return el;
+  }
+
+  function ensureDocks() {
+    const app = document.getElementById('app');
+    const main = document.getElementById('main-container');
+    if (!app || !main) return null;
+
+    let top = document.getElementById('panel-dock-top');
+    if (!top) {
+      top = makeDiv('panel-dock panel-dock--top');
+      top.id = 'panel-dock-top';
+      top.dataset.edge = 'top';
+      app.insertBefore(top, app.firstChild);
+    }
+
+    let bottom = document.getElementById('panel-dock-bottom');
+    if (!bottom) {
+      bottom = makeDiv('panel-dock panel-dock--bottom');
+      bottom.id = 'panel-dock-bottom';
+      bottom.dataset.edge = 'bottom';
+      app.appendChild(bottom);
+    }
+
+    const viewport = document.getElementById('viewport-container');
+    let left = document.getElementById('panel-dock-left');
+    if (!left) {
+      left = makeDiv('panel-dock panel-dock--left');
+      left.id = 'panel-dock-left';
+      left.dataset.edge = 'left';
+      main.insertBefore(left, viewport || main.firstChild);
+    }
+
+    let right = document.getElementById('panel-dock-right');
+    if (!right) {
+      right = makeDiv('panel-dock panel-dock--right');
+      right.id = 'panel-dock-right';
+      right.dataset.edge = 'right';
+      if (viewport && viewport.parentElement === main) {
+        main.insertBefore(right, viewport.nextSibling);
+      } else {
+        main.appendChild(right);
+      }
+    }
+
+    const header = document.getElementById('header-bar');
+    if (header && header.parentElement !== top) top.appendChild(header);
+    const sidebar = document.getElementById('sidebar');
+    if (sidebar && sidebar.parentElement !== left) left.appendChild(sidebar);
+
+    const workspace = document.getElementById('toolbar-customizer-workspace');
+    if (workspace && workspace.parentElement !== app) app.appendChild(workspace);
+
+    return { app: app, main: main, top: top, bottom: bottom, left: left, right: right };
+  }
+
+  function collectSources() {
+    if (sources.size) return;
+
+    const brand = document.getElementById('brand-menu-btn');
+    const menu = document.getElementById('napture-main-menu');
+    if (brand) {
+      const brandContent = makeDiv('panel-brand-content');
+      brandContent.appendChild(brand);
+      if (menu) brandContent.appendChild(menu);
+      sources.set('brand-menu-btn', brandContent);
+    }
+
+    ['back-btn', 'forward-btn', 'reload-btn', 'home-btn'].forEach((id) => {
+      const node = document.getElementById(id);
+      if (node) sources.set(id, node);
+    });
+
+    const address = document.getElementById('address-container');
+    if (address) sources.set('address-container', address);
+
+    const windowControls = document.querySelector('.window-controls');
+    if (windowControls) sources.set('window-controls', windowControls);
+
+    const tabs = document.querySelector('.tabs-section');
+    if (tabs) sources.set('tabs', tabs);
+
+    const pinned = document.getElementById('pinned-shortcuts');
+    if (pinned) sources.set('pinned', pinned);
+
+    const bookmarks = document.querySelector('.bookmarks-section');
+    if (bookmarks) sources.set('bookmarks', bookmarks);
+  }
+
+  function stripLegacyChrome() {
+    const header = document.getElementById('header-bar');
+    if (header) {
+      ['.header-left', '.header-center', '.header-right'].forEach((selector) => {
+        const wrapper = header.querySelector(selector);
+        if (wrapper) wrapper.remove();
+      });
+    }
+    const sidebar = document.getElementById('sidebar');
+    if (sidebar) {
+      sidebar.querySelectorAll('.pinned-divider, .bookmarks-divider').forEach((node) => node.remove());
+      const legacyBottom = document.getElementById('sidebar-bottom');
+      if (legacyBottom) legacyBottom.remove();
+    }
+  }
+
+  function getSidebarBottomHost(el) {
+    let container = el.querySelector(':scope > .sidebar-bottom-container');
+    if (!container) {
+      container = makeDiv('sidebar-bottom-container');
+      el.appendChild(container);
+    }
+    let host = container.querySelector(':scope > .sidebar-bottom');
+    if (!host) {
+      host = makeDiv('sidebar-bottom');
+      container.appendChild(host);
+    }
+    host.classList.add('panel-widgets-host');
+    host.dataset.panelId = 'panel-sidebar';
+    return host;
+  }
+
+  function getHost(panel, el) {
+    if (panel.id === 'panel-sidebar') {
+      let host = el.querySelector('.sidebar-top');
+      if (!host) {
+        host = makeDiv('sidebar-top');
+        el.insertBefore(host, el.firstChild);
+      }
+      host.classList.add('panel-widgets-host');
+      host.dataset.panelId = panel.id;
+      return host;
+    }
+    let host = el.querySelector(':scope > .panel-widgets');
+    if (!host) {
+      host = makeDiv('panel-widgets');
+      el.insertBefore(host, el.firstChild);
+    }
+    host.classList.add('panel-widgets-host');
+    host.dataset.panelId = panel.id;
+    return host;
+  }
+
+  function getPanelElement(panel) {
+    let el = panelEls.get(panel.id);
+    if (el && !el.isConnected) {
+      panelEls.delete(panel.id);
+      el = null;
+    }
+    if (!el) {
+      if (panel.id === 'panel-top') el = document.getElementById('header-bar');
+      else if (panel.id === 'panel-sidebar') el = document.getElementById('sidebar');
+    }
+    if (!el) {
+      el = makeDiv('chrome-panel panel-extra');
+      el.id = 'napture-panel-' + panel.id;
+      panelEls.set(panel.id, el);
+    } else {
+      panelEls.set(panel.id, el);
+    }
+    el.classList.add('chrome-panel');
+    return el;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Widget content
+  // ---------------------------------------------------------------------------
+  function actionButtonConfig(id) {
+    switch (id) {
+      case 'downloads-btn':
+        return {
+          elementId: 'downloads-btn',
+          title: tOr('nav_downloads', 'Downloads'),
+          icon: ICONS.downloads,
+          onClick: (btn) => ctx.toggleDownloads && ctx.toggleDownloads(btn)
+        };
+      case 'history-btn':
+        return {
+          elementId: 'history-btn',
+          title: tOr('history', 'History'),
+          icon: ICONS.history,
+          onClick: (btn) => ctx.toggleHistory && ctx.toggleHistory(btn)
+        };
+      case 'bookmarks-btn':
+        return {
+          elementId: 'bookmarks-btn',
+          title: tOr('bookmarks', 'Bookmarks'),
+          icon: ICONS.bookmark,
+          onClick: () => ctx.toggleBookmarks && ctx.toggleBookmarks()
+        };
+      case 'newtab-btn':
+        return {
+          elementId: 'new-tab-btn',
+          title: tOr('new_tab', 'New Tab'),
+          icon: ICONS.newtab,
+          onClick: () => ctx.createTab && ctx.createTab('napture://welcome', true)
+        };
+      default:
+        return null;
+    }
+  }
+
+  function getActionButton(id) {
+    const cacheKey = 'button:' + id;
+    if (dynamicNodes.has(cacheKey)) return dynamicNodes.get(cacheKey);
+    const config = actionButtonConfig(id);
+    if (!config) return null;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = config.elementId;
+    btn.className = 'nav-btn panel-action-btn';
+    btn.title = config.title;
+    btn.setAttribute('aria-label', config.title);
+    btn.innerHTML = config.icon;
+    btn.addEventListener('click', (event) => {
+      if (editing) return;
+      event.stopPropagation();
+      config.onClick(btn);
+    });
+    dynamicNodes.set(cacheKey, btn);
+    return btn;
+  }
+
+  function getLinkButton(item) {
+    const cacheKey = 'link:' + item.id;
+    let btn = dynamicNodes.get(cacheKey);
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nav-btn panel-action-btn panel-link-btn';
+      dynamicNodes.set(cacheKey, btn);
+    }
+    btn.id = 'panel-link-' + item.id;
+    btn.title = (item.name || tOr('link', 'Link')) + (item.url ? ' — ' + item.url : '');
+    btn.setAttribute('aria-label', item.name || tOr('link', 'Link'));
+    const favicon = item.favicon || (ctx.getFaviconForUrl ? ctx.getFaviconForUrl(item.url) : null);
+    if (favicon) {
+      btn.innerHTML = '<img src="' + esc(favicon) + '" width="16" height="16" alt="" onerror="this.style.display=\'none\';if(this.nextElementSibling)this.nextElementSibling.classList.remove(\'hidden\');"><span class="panel-link-fallback hidden">' + ICONS.link + '</span>';
+    } else {
+      btn.innerHTML = ICONS.link;
+    }
+    btn.onclick = (event) => {
+      if (editing) return;
+      event.stopPropagation();
+      if (ctx.createTab) ctx.createTab(item.url, true);
+      else if (ctx.navigate) ctx.navigate(item.url);
+    };
+    return btn;
+  }
+
+  function getExtensionButton(item) {
+    const cacheKey = 'extnode:' + item.id;
+    let btn = dynamicNodes.get(cacheKey);
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nav-btn panel-action-btn panel-extension-btn';
+      dynamicNodes.set(cacheKey, btn);
+    }
+    const descriptor = ctx.getExtensionDescriptor ? ctx.getExtensionDescriptor(item.extensionId) : null;
+    const name = (descriptor && descriptor.name) || item.name || 'Extension';
+    btn.title = name;
+    btn.setAttribute('aria-label', name);
+    btn.innerHTML = ctx.extensionIconMarkup ? ctx.extensionIconMarkup(descriptor, 16) : ICONS.extension;
+    btn.onclick = (event) => {
+      if (editing) return;
+      event.stopPropagation();
+      if (!ctx.openExtensionPopup) return;
+      const rect = btn.getBoundingClientRect();
+      ctx.openExtensionPopup(item.extensionId, {
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        top: Math.round(rect.top),
+        bottom: Math.round(rect.bottom)
+      });
+    };
+    return btn;
+  }
+
+  function getWidgetContent(item) {
+    if (item.type === 'system') {
+      if (sources.has(item.id)) return sources.get(item.id);
+      return getActionButton(item.id);
+    }
+    if (item.type === 'brand') return sources.get('brand-menu-btn') || null;
+    if (item.type === 'urlbar') return sources.get('address-container') || null;
+    if (item.type === 'window-controls') return sources.get('window-controls') || null;
+    if (item.type === 'tabs') return sources.get('tabs') || null;
+    if (item.type === 'pinned') return sources.get('pinned') || null;
+    if (item.type === 'bookmarks') return sources.get('bookmarks') || null;
+    if (item.type === 'link') return getLinkButton(item);
+    if (item.type === 'extension') return getExtensionButton(item);
+    return null;
+  }
+
+  function widgetClassNames(item) {
+    const classes = [];
+    if (item.type === 'system') {
+      classes.push('panel-widget--system', 'panel-widget--compact');
+      if (['back-btn', 'forward-btn', 'reload-btn', 'home-btn'].includes(item.id)) classes.push('panel-widget--nav');
+      if (['downloads-btn', 'history-btn', 'bookmarks-btn', 'newtab-btn'].includes(item.id)) classes.push('panel-widget--action');
+    }
+    if (item.type === 'brand') classes.push('panel-widget--brand', 'panel-widget--compact');
+    if (item.type === 'urlbar') classes.push('panel-widget--urlbar', 'toolbar-address-wrapper');
+    if (item.type === 'window-controls') classes.push('panel-widget--window', 'panel-widget--compact');
+    if (item.type === 'tabs') classes.push('panel-widget--tabs');
+    if (item.type === 'pinned') classes.push('panel-widget--pinned');
+    if (item.type === 'bookmarks') classes.push('panel-widget--bookmarks');
+    if (item.type === 'spacer') classes.push('panel-widget--spacer');
+    if (item.type === 'separator') classes.push('panel-widget--separator', 'panel-widget--compact');
+    if (item.type === 'link') classes.push('panel-widget--link', 'panel-widget--compact');
+    if (item.type === 'extension') classes.push('panel-widget--extension', 'panel-widget--compact');
+    if (['back-btn', 'forward-btn', 'reload-btn', 'home-btn', 'address-container', 'downloads-btn', 'history-btn', 'bookmarks-btn', 'newtab-btn'].includes(item.id)) {
+      classes.push('panel-widget--browser');
+    }
+    return classes;
+  }
+
+  function applyWidgetWidth(wrapper, item, panel) {
+    if (!wrapper) return;
+    if (item.type !== 'urlbar' || !isHorizontal(panel) || !item.width) {
+      wrapper.style.removeProperty('flex');
+      wrapper.style.removeProperty('width');
+      return;
+    }
+    const width = clamp(Math.round(Number(item.width) || 0), WIDGET_WIDTH_MIN, WIDGET_WIDTH_MAX);
+    wrapper.style.flex = '0 1 ' + width + 'px';
+    wrapper.style.width = width + 'px';
+  }
+
+  function beginWidgetWidthResize(event, handle, panelId, widgetId) {
+    if (event.button !== undefined && event.button !== 0) return;
+    const panel = getPanel(panelId);
+    if (!panel) return;
+    const item = panel.widgets.find((widget) => widget.id === widgetId);
+    if (!item) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const wrapper = handle.parentElement;
+    const startWidth = item.width || Math.round(wrapper.getBoundingClientRect().width) || 240;
+    const startX = event.clientX;
+    try { handle.setPointerCapture(event.pointerId); } catch (e) {}
+    document.body.classList.add('is-resizing-widget');
+
+    const move = (moveEvent) => {
+      item.width = clamp(Math.round(startWidth + (moveEvent.clientX - startX)), WIDGET_WIDTH_MIN, WIDGET_WIDTH_MAX);
+      applyWidgetWidth(wrapper, item, panel);
+    };
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      document.body.classList.remove('is-resizing-widget');
+      try { handle.releasePointerCapture(event.pointerId); } catch (e) {}
+      persist();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
+
+  function buildWidget(panel, item, index) {
+    const wrapper = makeDiv('panel-widget');
+    wrapper.dataset.widgetId = item.id;
+    wrapper.dataset.widgetType = item.type;
+    wrapper.dataset.index = String(index);
+    widgetClassNames(item).forEach((className) => wrapper.classList.add(className));
+    applyWidgetWidth(wrapper, item, panel);
+
+    if (editing) {
+      wrapper.classList.add('is-editable');
+      wrapper.setAttribute('draggable', 'true');
+      wrapper.setAttribute('role', 'group');
+      wrapper.setAttribute('aria-label', widgetLabel(item));
+      wrapper.title = widgetLabel(item);
+
+      // Edit mode is layout-only: a transparent shield keeps the real control
+      // (address input, bookmark, window buttons) from firing while dragging.
+      wrapper.appendChild(makeDiv('panel-widget-shield'));
+
+      if (item.type === 'urlbar' && isHorizontal(panel)) {
+        const widthHandle = makeDiv('panel-widget-width-resizer');
+        widthHandle.setAttribute('role', 'separator');
+        widthHandle.setAttribute('aria-orientation', 'vertical');
+        widthHandle.title = tOr('panel_resize_address_tip', 'Drag to resize the address bar. Double-click to reset.');
+        widthHandle.setAttribute('aria-label', tOr('panel_resize_address', 'Resize address bar'));
+        widthHandle.addEventListener('pointerdown', (event) => beginWidgetWidthResize(event, widthHandle, panel.id, item.id));
+        widthHandle.addEventListener('dblclick', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const target = getPanel(panel.id);
+          const widget = target && target.widgets.find((candidate) => candidate.id === item.id);
+          if (!widget) return;
+          delete widget.width;
+          persist();
+          render();
+          selectPanel(panel.id);
+        });
+        wrapper.appendChild(widthHandle);
+      }
+
+      wrapper.addEventListener('dragstart', (event) => {
+        if (!editing) { event.preventDefault(); return; }
+        // Resizing the address bar must not start a widget drag.
+        if (event.target && event.target.closest && event.target.closest('.panel-widget-width-resizer')) {
+          event.preventDefault();
+          return;
+        }
+        dragPayload = { kind: 'widget', panelId: panel.id, widgetId: item.id };
+        wrapper.classList.add('is-dragging');
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', 'napture-panel-widget:' + item.id);
+        }
+      });
+      wrapper.addEventListener('dragend', () => {
+        wrapper.classList.remove('is-dragging');
+        dragPayload = null;
+        clearDropIndicators();
+      });
+      wrapper.addEventListener('contextmenu', (event) => {
+        // Right-clicking a widget while laying out should select its panel, not
+        // open the normal browser/toolbar menu underneath the editor.
+        event.preventDefault();
+        event.stopPropagation();
+        selectPanel(panel.id);
+      });
+      wrapper.addEventListener('dragover', (event) => {
+        if (!dragPayload) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        const rect = wrapper.getBoundingClientRect();
+        const horizontal = isHorizontal(panel);
+        const before = horizontal
+          ? event.clientX < rect.left + rect.width / 2
+          : event.clientY < rect.top + rect.height / 2;
+        wrapper.classList.toggle('drop-before', before);
+        wrapper.classList.toggle('drop-after', !before);
+      });
+      wrapper.addEventListener('dragleave', (event) => {
+        if (event.relatedTarget && wrapper.contains(event.relatedTarget)) return;
+        wrapper.classList.remove('drop-before', 'drop-after');
+      });
+      wrapper.addEventListener('drop', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const before = wrapper.classList.contains('drop-before');
+        clearDropIndicators();
+        const targetIndex = index + (before ? 0 : 1);
+        handleDropPayload(panel.id, targetIndex);
+      });
+
+      if (!isRequired(item)) {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'panel-widget-remove';
+        remove.title = tOr('panel_remove_widget', 'Remove widget');
+        remove.setAttribute('aria-label', tOr('panel_remove_widget', 'Remove widget'));
+        remove.innerHTML = ICONS.close;
+        remove.addEventListener('mousedown', (event) => event.stopPropagation());
+        remove.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          removeWidget(panel.id, item.id);
+        });
+        wrapper.appendChild(remove);
+      } else {
+        wrapper.classList.add('is-required');
+        wrapper.dataset.required = 'true';
+        wrapper.setAttribute('aria-description', tOr('panel_required_widget', 'Required widget — move it anywhere, but it cannot be removed.'));
+      }
+    }
+
+    if (item.type === 'separator') {
+      const line = document.createElement('span');
+      line.className = 'panel-separator-line';
+      line.setAttribute('aria-hidden', 'true');
+      wrapper.appendChild(line);
+      return wrapper;
+    }
+
+    const content = getWidgetContent(item);
+    if (content) {
+      // Layout editing must never type into the address bar, activate window
+      // buttons or navigate a bookmark. Keep the control visible but inert.
+      if (typeof content.toggleAttribute === 'function') content.toggleAttribute('inert', editing);
+      wrapper.appendChild(content);
+    }
+    return wrapper;
+  }
+
+  function widgetLabel(item) {
+    const entry = BASE_CATALOG.find((candidate) => candidate.id === item.id);
+    if (entry) return entry.name;
+    if (item.type === 'link') return item.name || 'Custom Link';
+    if (item.type === 'extension') return item.name || 'Extension';
+    return item.type || 'Widget';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Panel rendering
+  // ---------------------------------------------------------------------------
+  function applyPanelSize(el, panel) {
+    if (panel.id === 'panel-sidebar') {
+      el.style.removeProperty('height');
+      el.style.removeProperty('width');
+      el.style.removeProperty('--panel-thickness');
+      return;
+    }
+    const limits = sizeLimits(panel);
+    const size = clamp(Math.round(Number(panel.thickness) || defaultPanelSize(panel)), limits.min, limits.max);
+    panel.thickness = size;
+    el.style.setProperty('--panel-thickness', size + 'px');
+    if (isHorizontal(panel)) {
+      el.style.height = size + 'px';
+      el.style.width = '';
+    } else {
+      el.style.width = size + 'px';
+      el.style.height = '';
+    }
+  }
+
+  function panelLabel(panel) {
+    if (panel.id === 'panel-top' || panel.id === 'panel-sidebar') return panelDisplayName(panel);
+    return panelDisplayName(panel) + ' · ' + edgeLabel(panel.edge).toLowerCase();
+  }
+
+  function ensurePanelResizer(el, panel) {
+    if (panel.id === 'panel-sidebar') return;
+    let resizer = el.querySelector(':scope > .panel-resizer');
+    if (!resizer) {
+      resizer = makeDiv('panel-resizer');
+      resizer.id = panel.id === 'panel-top' ? 'header-panel-resizer' : 'panel-resizer-' + panel.id;
+      resizer.setAttribute('role', 'separator');
+      resizer.tabIndex = 0;
+      resizer.title = tOr('panel_resize_tip', 'Drag to resize this panel');
+      resizer.addEventListener('pointerdown', (event) => beginPanelResize(event, resizer, panel.id));
+      resizer.addEventListener('dblclick', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const target = getPanel(panel.id);
+        if (!target) return;
+        target.thickness = defaultPanelSize(target);
+        applyPanelSize(getPanelElement(target), target);
+        persist();
+        if (ctx.syncViewSize) ctx.syncViewSize();
+      });
+      resizer.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        const target = getPanel(panel.id);
+        if (!target) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const horizontal = isHorizontal(target);
+        let delta = 0;
+        if (horizontal) {
+          if (event.key === 'ArrowDown') delta = 10;
+          if (event.key === 'ArrowUp') delta = -10;
+          if (target.edge === 'bottom') delta = -delta;
+        } else {
+          if (event.key === 'ArrowRight') delta = 10;
+          if (event.key === 'ArrowLeft') delta = -10;
+          if (target.edge === 'right') delta = -delta;
+        }
+        if (!delta) return;
+        const limits = sizeLimits(target);
+        target.thickness = clamp((target.thickness || defaultPanelSize(target)) + delta, limits.min, limits.max);
+        applyPanelSize(getPanelElement(target), target);
+        persist();
+        if (ctx.syncViewSize) ctx.syncViewSize();
+      });
+      el.appendChild(resizer);
+    }
+    resizer.dataset.edge = panel.edge;
+    resizer.tabIndex = editing ? 0 : -1;
+    resizer.className = 'panel-resizer panel-resizer--' + panel.edge;
+    resizer.setAttribute('aria-orientation', isHorizontal(panel) ? 'horizontal' : 'vertical');
+  }
+
+  function beginPanelResize(event, resizer, panelId) {
+    if (event.button !== undefined && event.button !== 0) return;
+    const panel = getPanel(panelId);
+    if (!panel) return;
+    event.preventDefault();
+    const verticalPanel = !isHorizontal(panel);
+    const start = verticalPanel ? event.clientX : event.clientY;
+    const startSize = panel.thickness || defaultPanelSize(panel);
+    const growingPositive = panel.edge === 'top' || panel.edge === 'left';
+    const limits = sizeLimits(panel);
+    let raf = null;
+    try { resizer.setPointerCapture(event.pointerId); } catch (e) {}
+    document.body.classList.add('is-resizing-panel');
+
+    const move = (moveEvent) => {
+      const current = verticalPanel ? moveEvent.clientX : moveEvent.clientY;
+      const delta = growingPositive ? current - start : start - current;
+      const size = clamp(Math.round(startSize + delta), limits.min, limits.max);
+      panel.thickness = size;
+      applyPanelSize(getPanelElement(panel), panel);
+      if (panel.edge === 'bottom') syncEditorOffsets();
+      if (!raf && ctx.syncViewSize) {
+        raf = requestAnimationFrame(() => { raf = null; ctx.syncViewSize(); });
+      }
+    };
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      document.body.classList.remove('is-resizing-panel');
+      try { resizer.releasePointerCapture(event.pointerId); } catch (e) {}
+      if (raf) { cancelAnimationFrame(raf); raf = null; }
+      persist();
+      if (ctx.syncViewSize) ctx.syncViewSize();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
+
+  function bindHostDrop(host, panel, horizontal, indexOffset) {
+    host.ondragover = (event) => {
+      if (!editing || !dragPayload) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      host.classList.add('drop-target');
+    };
+    host.ondragleave = (event) => {
+      if (!host.contains(event.relatedTarget)) host.classList.remove('drop-target');
+    };
+    host.ondrop = (event) => {
+      if (!editing) return;
+      event.preventDefault();
+      host.classList.remove('drop-target');
+      const index = computeDropIndex(host, event, horizontal) + indexOffset;
+      handleDropPayload(panel.id, index);
+    };
+  }
+
+  function renderPanel(panel) {
+    const el = getPanelElement(panel);
+    const host = getHost(panel, el);
+    const horizontal = isHorizontal(panel);
+
+    el.dataset.panelId = panel.id;
+    el.dataset.edge = panel.edge;
+    el.dataset.panelLabel = panelLabel(panel);
+    el.classList.toggle('chrome-panel--horizontal', horizontal);
+    el.classList.toggle('chrome-panel--vertical', !horizontal);
+    el.classList.remove('panel-selected');
+    if (selectedPanelId === panel.id && editing) el.classList.add('panel-selected');
+
+    applyPanelSize(el, panel);
+
+    const visibleWidgets = panel.widgets.filter((item) => item && item.enabled !== false);
+    el.classList.toggle('panel-is-empty', visibleWidgets.length === 0);
+
+    // The sidebar keeps its actions in a real bottom row. Everything after
+    // the last flexible spacer belongs to that row instead of turning into
+    // another vertical list under the tabs.
+    const sidebar = panel.id === 'panel-sidebar';
+    let bottomStart = visibleWidgets.length;
+    if (sidebar) {
+      for (let i = visibleWidgets.length - 1; i >= 0; i -= 1) {
+        if (visibleWidgets[i].type === 'spacer') {
+          bottomStart = i + 1;
+          break;
+        }
+      }
+    }
+    const topWidgets = sidebar ? visibleWidgets.slice(0, bottomStart) : visibleWidgets;
+    const bottomWidgets = sidebar ? visibleWidgets.slice(bottomStart) : [];
+
+    host.innerHTML = '';
+    host.classList.toggle('panel-widgets--horizontal', horizontal);
+    host.classList.toggle('panel-widgets--vertical', !horizontal);
+    topWidgets.forEach((item, index) => {
+      host.appendChild(buildWidget(panel, item, index));
+    });
+
+    let bottomHost = null;
+    if (sidebar) {
+      bottomHost = getSidebarBottomHost(el);
+      bottomHost.innerHTML = '';
+      bottomHost.classList.toggle('is-empty', bottomWidgets.length === 0);
+      bottomWidgets.forEach((item, index) => {
+        bottomHost.appendChild(buildWidget(panel, item, bottomStart + index));
+      });
+    }
+
+    el.querySelectorAll(':scope > .panel-empty-hint').forEach((node) => node.remove());
+    if (visibleWidgets.length === 0) {
+      const hint = makeDiv('panel-empty-hint');
+      hint.innerHTML = '<span>' + esc(tOr('panel_empty_hint', 'Drop widgets here')) + '</span>';
+      el.appendChild(hint);
+    }
+
+    bindHostDrop(host, panel, horizontal, 0);
+    if (bottomHost) bindHostDrop(bottomHost, panel, true, bottomStart);
+
+    el.onclick = null;
+    if (editing) {
+      el.onclick = (event) => {
+        if (!editing) return;
+        if (event.target.closest('.panel-widget-remove')) return;
+        if (event.target.closest('.panel-widget') || event.target.closest('.panel-widgets')) {
+          event.preventDefault();
+          event.stopPropagation();
+          selectPanel(panel.id);
+        }
+        selectPanel(panel.id);
+      };
+    }
+
+    const isEmpty = visibleWidgets.length === 0;
+    el.style.display = isEmpty && !editing ? 'none' : '';
+    el.dataset.empty = isEmpty ? 'true' : 'false';
+
+    ensurePanelResizer(el, panel);
+
+    const dock = document.getElementById('panel-dock-' + panel.edge);
+    if (dock) dock.appendChild(el);
+  }
+
+  function computeDropIndex(host, event, horizontal) {
+    const children = Array.from(host.children).filter((child) => child.classList && child.classList.contains('panel-widget'));
+    for (let i = 0; i < children.length; i += 1) {
+      const rect = children[i].getBoundingClientRect();
+      const midpoint = horizontal ? rect.left + rect.width / 2 : rect.top + rect.height / 2;
+      const position = horizontal ? event.clientX : event.clientY;
+      if (position < midpoint) return i;
+    }
+    return children.length;
+  }
+
+  function render() {
+    if (!ctx || !layout) return;
+    ensureDocks();
+    collectSources();
+    stripLegacyChrome();
+
+    const validIds = new Set(layout.panels.map((panel) => panel.id));
+    panelEls.forEach((el, id) => {
+      if (!validIds.has(id) && !el.isConnected) panelEls.delete(id);
+      if (!validIds.has(id) && isCorePanel(id)) return;
+      if (!validIds.has(id) && el && el.parentElement && el.classList.contains('panel-extra')) {
+        el.remove();
+        panelEls.delete(id);
+      }
+    });
+
+    layout.panels.forEach(renderPanel);
+    document.body.classList.toggle('panel-edit-mode', editing);
+    updateEditorUI();
+    if (ctx.syncViewSize) {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => ctx.syncViewSize());
+        setTimeout(() => { if (ctx && ctx.syncViewSize) ctx.syncViewSize(); }, 40);
+      } else {
+        ctx.syncViewSize();
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Editing operations
+  // ---------------------------------------------------------------------------
+  function selectPanel(panelId) {
+    if (!panelId || !getPanel(panelId)) return;
+    if (selectedPanelId === panelId) {
+      updateEditorUI();
+      return;
+    }
+    selectedPanelId = panelId;
+    panelEls.forEach((el, id) => {
+      if (id === panelId && editing) el.classList.add('panel-selected');
+      else el.classList.remove('panel-selected');
+    });
+    updateEditorUI();
+  }
+
+  function clearDropIndicators() {
+    document.querySelectorAll('.panel-widget.drop-before, .panel-widget.drop-after').forEach((el) => {
+      el.classList.remove('drop-before', 'drop-after');
+    });
+    document.querySelectorAll('.panel-widgets-host.drop-target').forEach((el) => el.classList.remove('drop-target'));
+  }
+
+  function insertWidget(panel, widget, index) {
+    if (!panel || !widget) return;
+    if (!isMulti(widget)) {
+      layout.panels.forEach((candidate) => {
+        candidate.widgets = candidate.widgets.filter((existing) => widgetKey(existing) !== widgetKey(widget));
+      });
+    }
+    const target = getPanel(panel.id);
+    if (!target) return;
+    const insertAt = Math.max(0, Math.min(Number(index), target.widgets.length));
+    target.widgets.splice(insertAt, 0, widget);
+  }
+
+  function moveWidget(widgetId, fromPanelId, toPanelId, targetIndex) {
+    const from = getPanel(fromPanelId);
+    const to = getPanel(toPanelId);
+    if (!from || !to) return;
+    const index = from.widgets.findIndex((widget) => widget.id === widgetId);
+    if (index < 0) return;
+    const [item] = from.widgets.splice(index, 1);
+    let insertAt = Number.isFinite(Number(targetIndex)) ? Number(targetIndex) : to.widgets.length;
+    if (from.id === to.id && index < insertAt) insertAt -= 1;
+    insertAt = Math.max(0, Math.min(insertAt, to.widgets.length));
+    to.widgets.splice(insertAt, 0, item);
+    persist();
+    render();
+    selectPanel(to.id);
+  }
+
+  function handleDropPayload(panelId, index) {
+    const payload = dragPayload;
+    if (!payload) return;
+    dragPayload = null;
+    clearDropIndicators();
+    if (payload.kind === 'widget') {
+      if (payload.panelId === panelId) {
+        const panel = getPanel(panelId);
+        if (!panel) return;
+        const fromIndex = panel.widgets.findIndex((widget) => widget.id === payload.widgetId);
+        if (fromIndex < 0) return;
+        let insertAt = index;
+        if (fromIndex < insertAt) insertAt -= 1;
+        insertAt = Math.max(0, Math.min(insertAt, panel.widgets.length - 1));
+        if (insertAt === fromIndex) return;
+        const [item] = panel.widgets.splice(fromIndex, 1);
+        panel.widgets.splice(insertAt, 0, item);
+        persist();
+        render();
+        return;
+      }
+      moveWidget(payload.widgetId, payload.panelId, panelId, index);
+      return;
+    }
+    if (payload.kind === 'palette') {
+      addWidgetFromCatalog(payload.entry, panelId, index);
+    }
+  }
+
+  function addWidgetFromCatalog(entry, panelId, index) {
+    if (!entry || !layout) return;
+    const targetPanel = getPanel(panelId) || getPanel(selectedPanelId) || layout.panels[0];
+    if (!targetPanel) return;
+
+    if (entry.customLink) {
+      openLinkForm(targetPanel.id, Number.isFinite(Number(index)) ? Number(index) : targetPanel.widgets.length);
+      return;
+    }
+
+    const existingPanel = layout.panels.find((panel) => panel.widgets.some((widget) => widgetKey(widget) === entry.id));
+    if (!entry.multi && existingPanel) {
+      selectPanel(existingPanel.id);
+      pulsePanel(existingPanel.id);
+      return;
+    }
+
+    let widget = null;
+    if (entry.type === 'spacer') widget = { id: nextUid('spacer'), type: 'spacer', enabled: true };
+    else if (entry.type === 'separator') widget = { id: nextUid('sep'), type: 'separator', enabled: true };
+    else if (entry.type === 'extension') widget = { id: entry.id, type: 'extension', extensionId: entry.extensionId, name: entry.name, enabled: true };
+    else widget = { id: entry.id, type: entry.type, enabled: true };
+
+    const insertAt = Number.isFinite(Number(index)) ? Number(index) : targetPanel.widgets.length;
+    insertWidget(targetPanel, widget, insertAt);
+    persist();
+    render();
+    selectPanel(targetPanel.id);
+    pulsePanel(targetPanel.id);
+    if (ctx.toast) ctx.toast(entry.name + ' added to ' + panelDisplayName(targetPanel));
+  }
+
+  function pulsePanel(panelId) {
+    const el = panelEls.get(panelId);
+    if (!el) return;
+    el.classList.remove('panel-pulse');
+    void el.offsetWidth;
+    el.classList.add('panel-pulse');
+    setTimeout(() => el.classList.remove('panel-pulse'), 650);
+  }
+
+  function removeWidget(panelId, widgetId) {
+    const panel = getPanel(panelId);
+    if (!panel) return;
+    const item = panel.widgets.find((widget) => widget.id === widgetId);
+    if (!item || isRequired(item)) return;
+    panel.widgets = panel.widgets.filter((widget) => widget.id !== widgetId);
+    persist();
+    render();
+    if (ctx.toast) ctx.toast(widgetLabel(item) + ' removed');
+  }
+
+  function moveSelectedPanel(edge) {
+    const panel = getPanel(selectedPanelId);
+    if (!panel || !EDGES.includes(edge) || panel.edge === edge) return;
+    if (panel.id === 'panel-top' && !HORIZONTAL_EDGES.has(edge)) return;
+    if (panel.id === 'panel-sidebar' && HORIZONTAL_EDGES.has(edge)) return;
+
+    const wasHorizontal = isHorizontal(panel);
+    panel.edge = edge;
+    if (panel.id !== 'panel-sidebar' && wasHorizontal !== isHorizontal(panel)) {
+      const limits = sizeLimits(panel);
+      const next = isHorizontal(panel) ? 48 : 220;
+      panel.thickness = clamp(next, limits.min, limits.max);
+    }
+    persist();
+    render();
+    selectPanel(panel.id);
+  }
+
+  function addPanel(edge) {
+    if (!layout || !EDGES.includes(edge)) return;
+    const horizontal = HORIZONTAL_EDGES.has(edge);
+    const number = layout.panels.filter((panel) => !isCorePanel(panel.id)).length + 1;
+    const panel = {
+      id: nextUid('panel'),
+      name: 'Panel ' + number,
+      edge: edge,
+      thickness: horizontal ? 44 : 220,
+      widgets: []
+    };
+    layout.panels.push(panel);
+    selectedPanelId = panel.id;
+    persist();
+    render();
+    if (ctx.toast) ctx.toast('Panel added on the ' + edge);
+  }
+
+  function deleteSelectedPanel() {
+    const panel = getPanel(selectedPanelId);
+    if (!panel || isCorePanel(panel.id)) return;
+    const fallback = layout.panels.find((candidate) => candidate.id !== panel.id && candidate.edge === panel.edge) ||
+      layout.panels.find((candidate) => candidate.id !== panel.id && isHorizontal(candidate) === isHorizontal(panel)) ||
+      layout.panels[0];
+    if (fallback && fallback.id !== panel.id) {
+      panel.widgets.forEach((widget) => {
+        if (!isMulti(widget) && fallback.widgets.some((existing) => widgetKey(existing) === widgetKey(widget))) return;
+        fallback.widgets.push(widget);
+      });
+    }
+    layout.panels = layout.panels.filter((candidate) => candidate.id !== panel.id);
+    selectedPanelId = fallback ? fallback.id : 'panel-top';
+    persist();
+    render();
+    if (ctx.toast) ctx.toast(panelDisplayName(panel) + ' removed');
+  }
+
+  function resetLayout() {
+    layout = sanitizeLayout(defaultLayout());
+    selectedPanelId = 'panel-top';
+    persist();
+    render();
+    if (ctx.toast) ctx.toast('Panel layout restored to defaults');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Editor UI
+  // ---------------------------------------------------------------------------
+  function editorMarkup() {
+    const edgeButtons = EDGES.map((edge) => (
+      '<button type="button" class="panel-edge-button" data-panel-edge="' + edge + '" title="' +
+      esc('Move panel to the ' + edge) + '" aria-label="' + esc('Move panel to the ' + edge) + '">' +
+      EDGE_ICONS[edge] + '</button>'
+    )).join('');
+
+    const addPanelButtons = EDGES.map((edge) => (
+      '<button type="button" class="panel-add-option" data-add-edge="' + edge + '" role="menuitem">' +
+      '<span class="panel-add-option-icon">' + EDGE_ICONS[edge] + '</span>' +
+      '<span class="panel-add-option-title">' + edge.charAt(0).toUpperCase() + edge.slice(1) + '</span>' +
+      '</button>'
+    )).join('');
+
+    return '' +
+      '<div class="panel-editor-bar" role="toolbar" aria-label="Panel layout editor">' +
+        '<div class="panel-editor-heading">' +
+          '<div class="panel-editor-heading-text">' +
+            '<div class="panel-editor-title">Panel Layout</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="panel-editor-divider" aria-hidden="true"></div>' +
+        '<div class="panel-edge-switch" id="panel-edge-switch" role="group" aria-label="Move selected panel">' +
+          edgeButtons +
+        '</div>' +
+        '<div class="panel-editor-divider" aria-hidden="true"></div>' +
+        '<button type="button" class="panel-editor-btn" id="btn-panel-add-widget" title="Add widget" aria-label="Add widget">' +
+          '<span class="panel-editor-btn-icon">' + ICONS.plus + '</span><span>Widgets</span>' +
+        '</button>' +
+        '<button type="button" class="panel-editor-btn" id="btn-panel-add-panel" title="Add panel" aria-label="Add panel">' +
+          '<span class="panel-editor-btn-icon">' + ICONS.panel + '</span><span>Panel</span>' +
+        '</button>' +
+        '<button type="button" class="panel-editor-btn panel-editor-btn--danger" id="btn-panel-delete" title="Remove selected panel" aria-label="Remove selected panel">' +
+          '<span class="panel-editor-btn-icon">' + ICONS.trash + '</span>' +
+        '</button>' +
+        '<div class="panel-editor-divider" aria-hidden="true"></div>' +
+        '<button type="button" class="panel-editor-btn panel-editor-btn--ghost" id="btn-customizer-restore-defaults" title="Reset panel layout" aria-label="Reset panel layout">Reset</button>' +
+        '<button type="button" class="panel-editor-btn panel-editor-btn--primary" id="btn-customizer-done" title="Done editing" aria-label="Done editing">Done</button>' +
+      '</div>' +
+      '<div class="panel-add-menu hidden" id="panel-add-panel-menu" role="menu" aria-label="Add a panel">' +
+        '<div class="panel-add-menu-grid">' + addPanelButtons + '</div>' +
+      '</div>' +
+      '<aside class="panel-sheet hidden" id="panel-widget-sheet" aria-label="Widgets">' +
+        '<header class="panel-sheet-header">' +
+          '<div class="panel-sheet-title">Widgets</div>' +
+          '<button type="button" class="panel-sheet-close" id="btn-panel-widget-sheet-close" aria-label="Close widgets">' + ICONS.close + '</button>' +
+        '</header>' +
+        '<div class="panel-sheet-search">' +
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>' +
+          '<input type="text" id="panel-widget-search" placeholder="Search widgets…" autocomplete="off">' +
+        '</div>' +
+        '<div class="panel-palette-groups" id="customizer-palette-grid"></div>' +
+      '</aside>' +
+      '<div class="panel-link-overlay hidden" id="panel-link-overlay">' +
+        '<form class="panel-link-card" id="panel-link-form">' +
+          '<div class="panel-link-title">Add Custom Link</div>' +
+          '<label class="panel-link-field"><span>Title <em>optional</em></span><input type="text" id="panel-link-title" placeholder="GitHub, YouTube, Reddit…" autocomplete="off"></label>' +
+          '<label class="panel-link-field"><span>Website URL</span><input type="text" inputmode="url" id="panel-link-url" placeholder="example.com or https://example.com" autocomplete="off" required></label>' +
+          '<div class="panel-link-actions">' +
+            '<button type="button" class="panel-link-cancel" id="btn-panel-link-cancel">Cancel</button>' +
+            '<button type="submit" class="panel-link-save" id="btn-panel-link-save">Add Link</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>';
+  }
+
+  function ensureEditor() {
+    const workspace = document.getElementById('toolbar-customizer-workspace');
+    if (!workspace) return null;
+    if (!editorBuilt) {
+      workspace.innerHTML = editorMarkup();
+      editorBuilt = true;
+      bindEditorEvents(workspace);
+    }
+    return workspace;
+  }
+
+  function bindEditorEvents(workspace) {
+    const done = workspace.querySelector('#btn-customizer-done');
+    if (done) done.addEventListener('click', () => { if (ctx.stopEditing) ctx.stopEditing(true); });
+    const reset = workspace.querySelector('#btn-customizer-restore-defaults');
+    if (reset) reset.addEventListener('click', () => resetLayout());
+
+    const addWidget = workspace.querySelector('#btn-panel-add-widget');
+    if (addWidget) addWidget.addEventListener('click', () => openWidgetSheet(true));
+    const closeSheet = workspace.querySelector('#btn-panel-widget-sheet-close');
+    if (closeSheet) closeSheet.addEventListener('click', () => openWidgetSheet(false));
+
+    const addPanelBtn = workspace.querySelector('#btn-panel-add-panel');
+    const addMenu = workspace.querySelector('#panel-add-panel-menu');
+    if (addPanelBtn && addMenu) {
+      addPanelBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        addMenu.classList.toggle('hidden');
+      });
+      addMenu.addEventListener('click', (event) => {
+        const option = event.target.closest('[data-add-edge]');
+        if (!option) return;
+        addMenu.classList.add('hidden');
+        addPanel(option.dataset.addEdge);
+      });
+    }
+
+    const deleteBtn = workspace.querySelector('#btn-panel-delete');
+    if (deleteBtn) deleteBtn.addEventListener('click', () => deleteSelectedPanel());
+
+    const edgeSwitch = workspace.querySelector('#panel-edge-switch');
+    if (edgeSwitch) {
+      edgeSwitch.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-panel-edge]');
+        if (!button || button.disabled) return;
+        moveSelectedPanel(button.dataset.panelEdge);
+      });
+    }
+
+    const search = workspace.querySelector('#panel-widget-search');
+    if (search) {
+      search.addEventListener('input', () => {
+        paletteSearch = search.value || '';
+        renderPalette();
+      });
+    }
+
+    const grid = workspace.querySelector('#customizer-palette-grid');
+    if (grid) {
+      grid.addEventListener('click', (event) => {
+        const card = event.target.closest('[data-catalog-id]');
+        if (!card) return;
+        const entry = getCatalog().find((candidate) => candidate.id === card.dataset.catalogId);
+        if (!entry) return;
+        const target = getPanel(selectedPanelId) || layout.panels[0];
+        addWidgetFromCatalog(entry, target.id, target.widgets.length);
+      });
+      grid.addEventListener('dragstart', (event) => {
+        const card = event.target.closest('[data-catalog-id]');
+        if (!card) return;
+        const entry = getCatalog().find((candidate) => candidate.id === card.dataset.catalogId);
+        if (!entry) return;
+        if (card.dataset.placedWidget && card.dataset.placedPanel) {
+          // A widget that is already placed is dragged as the widget itself so
+          // the drop moves it instead of creating a duplicate.
+          dragPayload = {
+            kind: 'widget',
+            panelId: card.dataset.placedPanel,
+            widgetId: card.dataset.placedWidget
+          };
+          card.classList.add('is-dragging');
+          if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', 'napture-panel-widget:' + card.dataset.placedWidget);
+          }
+          return;
+        }
+        dragPayload = { kind: 'palette', entry: entry };
+        card.classList.add('is-dragging');
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = 'copy';
+          event.dataTransfer.setData('text/plain', 'napture-panel-palette:' + entry.id);
+        }
+      });
+      grid.addEventListener('dragend', () => {
+        document.querySelectorAll('.panel-palette-card.is-dragging').forEach((card) => card.classList.remove('is-dragging'));
+        dragPayload = null;
+        clearDropIndicators();
+      });
+    }
+
+    // Custom link dialog
+    const overlay = workspace.querySelector('#panel-link-overlay');
+    const form = workspace.querySelector('#panel-link-form');
+    const cancel = workspace.querySelector('#btn-panel-link-cancel');
+    if (overlay) {
+      overlay.addEventListener('mousedown', (event) => {
+        if (event.target === overlay) closeLinkForm();
+      });
+    }
+    if (cancel) cancel.addEventListener('click', () => closeLinkForm());
+    if (form) {
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        submitLinkForm();
+      });
+    }
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      const linkOverlay = document.getElementById('panel-link-overlay');
+      if (linkOverlay && !linkOverlay.classList.contains('hidden')) {
+        event.stopPropagation();
+        closeLinkForm();
+        return;
+      }
+      if (!editing) return;
+      if (addMenu && !addMenu.classList.contains('hidden')) {
+        addMenu.classList.add('hidden');
+        return;
+      }
+      const sheet = document.getElementById('panel-widget-sheet');
+      if (sheet && !sheet.classList.contains('hidden')) {
+        openWidgetSheet(false);
+        return;
+      }
+      // Escape leaves layout editing once no popover is open.
+      if (ctx.stopEditing) ctx.stopEditing(true);
+    }, true);
+
+    document.addEventListener('click', (event) => {
+      if (!editing) return;
+      if (addMenu && !addMenu.classList.contains('hidden')) {
+        if (!event.target.closest('#panel-add-panel-menu') && !event.target.closest('#btn-panel-add-panel')) {
+          addMenu.classList.add('hidden');
+        }
+      }
+    });
+
+    document.addEventListener('contextmenu', (event) => {
+      if (!editing) return;
+      // Editor popovers keep their normal menus; chrome underneath does not.
+      if (event.target.closest('#toolbar-customizer-workspace')) return;
+      event.preventDefault();
+    }, true);
+  }
+
+  function updateWidgetSheetSide() {
+    const sheet = document.getElementById('panel-widget-sheet');
+    if (!sheet) return;
+    const panel = getPanel(selectedPanelId);
+    // A right-docked panel would sit underneath the sheet; mirror it to the
+    // left side while the user is working that edge.
+    sheet.classList.toggle('panel-sheet--left', !!panel && panel.edge === 'right');
+  }
+
+  function openWidgetSheet(open) {
+    const sheet = document.getElementById('panel-widget-sheet');
+    if (!sheet) return;
+    const shouldOpen = open === undefined ? sheet.classList.contains('hidden') : !!open;
+    sheet.classList.toggle('hidden', !shouldOpen);
+    document.body.classList.toggle('panel-sheet-open', shouldOpen);
+    if (shouldOpen) {
+      updateWidgetSheetSide();
+      renderPalette();
+      const search = document.getElementById('panel-widget-search');
+      if (search) setTimeout(() => { try { search.focus(); } catch (e) {} }, 30);
+    }
+  }
+
+  function getCatalog() {
+    const list = BASE_CATALOG.slice();
+    if (ctx && ctx.getExtensionPaletteItems) {
+      try {
+        const extensions = ctx.getExtensionPaletteItems() || [];
+        extensions.forEach((entry) => {
+          if (!entry || !entry.id) return;
+          list.push({
+            id: entry.id,
+            type: 'extension',
+            group: 'Extensions',
+            name: entry.name || 'Extension',
+            desc: entry.desc || 'Extension toolbar button.',
+            icon: entry.icon || ICONS.extension,
+            extensionId: entry.extensionId || String(entry.id).replace(/^ext:/, '')
+          });
+        });
+      } catch (e) {}
+    }
+    return list;
+  }
+
+  function placedWidgetForEntry(entry) {
+    if (!layout || !entry) return null;
+    for (const panel of layout.panels) {
+      const widget = panel.widgets.find((candidate) => {
+        if (entry.type === 'extension') return candidate.type === 'extension' && (candidate.extensionId === entry.extensionId || candidate.id === entry.id);
+        return widgetKey(candidate) === entry.id;
+      });
+      if (widget) return { panel: panel, widget: widget };
+    }
+    return null;
+  }
+
+  function placedPanelForEntry(entry) {
+    const placed = placedWidgetForEntry(entry);
+    return placed ? placed.panel : null;
+  }
+
+  function renderPalette() {
+    const grid = document.getElementById('customizer-palette-grid');
+    if (!grid) return;
+    const search = paletteSearch.toLowerCase().trim();
+    const catalog = getCatalog();
+    const groups = new Map();
+    catalog.forEach((entry) => {
+      const haystack = (entry.name + ' ' + entry.desc + ' ' + entry.group).toLowerCase();
+      if (search && !haystack.includes(search)) return;
+      if (!groups.has(entry.group)) groups.set(entry.group, []);
+      groups.get(entry.group).push(entry);
+    });
+
+    let html = '';
+    groups.forEach((entries, group) => {
+      html += '<div class="panel-palette-group"><div class="panel-palette-group-title">' + esc(group) + '</div><div class="panel-palette-grid">';
+      entries.forEach((entry) => {
+        const placed = placedWidgetForEntry(entry);
+        const isPlaced = !!placed && !entry.multi;
+        const title = isPlaced
+          ? entry.name + ' is already on ' + panelDisplayName(placed.panel) + '.'
+          : entry.desc;
+        html += '<button type="button" class="panel-palette-card' + (isPlaced ? ' is-placed' : '') + '" data-catalog-id="' + esc(entry.id) + '"' +
+          (isPlaced ? ' disabled aria-disabled="true"' : ' draggable="true"') +
+          ' title="' + esc(title) + '"' +
+          (isPlaced ? ' data-placed-panel="' + esc(placed.panel.id) + '" data-placed-widget="' + esc(placed.widget.id) + '"' : '') + '>' +
+          '<span class="panel-palette-icon">' + entry.icon + '</span>' +
+          '<span class="panel-palette-name">' + esc(entry.name) + '</span>' +
+          (isPlaced ? '<span class="panel-palette-badge">' + esc(placed.panel.id === 'panel-top' ? 'Top' : placed.panel.id === 'panel-sidebar' ? 'Sidebar' : (placed.panel.name || 'Panel')) + '</span>' : '') +
+          '</button>';
+      });
+      html += '</div></div>';
+    });
+
+    if (!html) html = '<div class="panel-palette-empty">No widgets match “' + esc(paletteSearch) + '”.</div>';
+    grid.innerHTML = html;
+  }
+
+  function syncEditorOffsets() {
+    const workspace = document.getElementById('toolbar-customizer-workspace');
+    if (!workspace) return;
+    const bottomDock = document.getElementById('panel-dock-bottom');
+    const leftDock = document.getElementById('panel-dock-left');
+    const rightDock = document.getElementById('panel-dock-right');
+    const selected = getPanel(selectedPanelId);
+    // A bottom panel's label hangs above its edge; give that chip room under
+    // the floating editor bar instead of letting the two overlap.
+    const labelClearance = selected && selected.edge === 'bottom' ? 24 : 0;
+    const bottomOffset = (bottomDock ? Math.max(0, Math.round(bottomDock.getBoundingClientRect().height)) : 0) + labelClearance;
+    const leftOffset = leftDock ? Math.max(0, Math.round(leftDock.getBoundingClientRect().width)) : 0;
+    const rightOffset = rightDock ? Math.max(0, Math.round(rightDock.getBoundingClientRect().width)) : 0;
+    workspace.style.setProperty('--panel-editor-bottom-offset', bottomOffset + 'px');
+    workspace.style.setProperty('--panel-editor-left-offset', leftOffset + 'px');
+    workspace.style.setProperty('--panel-editor-right-offset', rightOffset + 'px');
+  }
+
+  function updateEditorUI() {
+    if (!editorBuilt) return;
+    syncEditorOffsets();
+    const panel = getPanel(selectedPanelId) || (layout && layout.panels[0]);
+    if (panel && selectedPanelId !== panel.id) selectedPanelId = panel.id;
+
+    document.querySelectorAll('#panel-edge-switch [data-panel-edge]').forEach((button) => {
+      const edge = button.dataset.panelEdge;
+      let allowed = true;
+      if (panel && panel.id === 'panel-top') allowed = HORIZONTAL_EDGES.has(edge);
+      if (panel && panel.id === 'panel-sidebar') allowed = !HORIZONTAL_EDGES.has(edge);
+      button.disabled = !allowed || !panel;
+      button.classList.toggle('is-active', !!panel && panel.edge === edge);
+      if (!allowed) {
+        button.title = panel.id === 'panel-top'
+          ? 'The top bar can dock to the top or bottom edge. Add a new panel for a side edge.'
+          : 'The sidebar can dock to the left or right edge. Add a new panel for a top or bottom edge.';
+      } else {
+        button.title = 'Move panel to the ' + edge;
+      }
+    });
+
+    const deleteBtn = document.getElementById('btn-panel-delete');
+    if (deleteBtn) {
+      const canDelete = !!panel && !isCorePanel(panel.id);
+      deleteBtn.classList.toggle('is-hidden', !canDelete);
+      deleteBtn.disabled = !canDelete;
+    }
+
+    if (panel) {
+      panelEls.forEach((el, id) => {
+        el.classList.toggle('panel-selected', editing && id === panel.id);
+      });
+    }
+    if (editing) {
+      updateWidgetSheetSide();
+      renderPalette();
+    }
+  }
+
+  function openLinkForm(panelId, index) {
+    ensureEditor();
+    pendingLinkTarget = { panelId: panelId, index: index };
+    const overlay = document.getElementById('panel-link-overlay');
+    const title = document.getElementById('panel-link-title');
+    const url = document.getElementById('panel-link-url');
+    if (title) title.value = '';
+    if (url) url.value = '';
+    if (overlay) {
+      overlay.classList.remove('hidden');
+      if (url) setTimeout(() => { try { url.focus(); } catch (e) {} }, 30);
+    }
+  }
+
+  function closeLinkForm() {
+    const overlay = document.getElementById('panel-link-overlay');
+    if (overlay) overlay.classList.add('hidden');
+    pendingLinkTarget = null;
+  }
+
+  function submitLinkForm() {
+    if (!pendingLinkTarget) return;
+    const titleInput = document.getElementById('panel-link-title');
+    const urlInput = document.getElementById('panel-link-url');
+    let url = urlInput ? urlInput.value.trim() : '';
+    if (!url) { if (urlInput) urlInput.focus(); return; }
+    const lower = url.toLowerCase();
+    if (!lower.startsWith('http://') && !lower.startsWith('https://') && !lower.startsWith('napture://') && !lower.startsWith('file://')) {
+      url = 'https://' + url;
+    }
+    let parsedUrl = null;
+    try { parsedUrl = new URL(url); } catch (e) { parsedUrl = null; }
+    if (!parsedUrl) {
+      if (urlInput) urlInput.focus();
+      if (ctx.toast) ctx.toast('Enter a valid website URL');
+      return;
+    }
+    let name = titleInput ? titleInput.value.trim() : '';
+    if (!name) name = parsedUrl.hostname.replace(/^www\./, '') || 'Link';
+    const target = getPanel(pendingLinkTarget.panelId);
+    if (!target) { closeLinkForm(); return; }
+    const widget = {
+      id: nextUid('link'),
+      type: 'link',
+      name: name,
+      url: url,
+      favicon: ctx.getFaviconForUrl ? ctx.getFaviconForUrl(url) : null,
+      enabled: true
+    };
+    insertWidget(target, widget, pendingLinkTarget.index);
+    closeLinkForm();
+    persist();
+    render();
+    selectPanel(target.id);
+    if (ctx.toast) ctx.toast('Link added to ' + panelDisplayName(target));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Public API
+  // ---------------------------------------------------------------------------
+  function setEditing(value) {
+    editing = !!value;
+    const workspace = ensureEditor();
+    if (editing) {
+      if (!selectedPanelId || !getPanel(selectedPanelId)) selectedPanelId = 'panel-top';
+      document.body.classList.add('panel-edit-mode');
+      if (workspace) workspace.classList.remove('hidden');
+    } else {
+      document.body.classList.remove('panel-edit-mode');
+      document.body.classList.remove('panel-sheet-open');
+      openWidgetSheet(false);
+      const addMenu = document.getElementById('panel-add-panel-menu');
+      if (addMenu) addMenu.classList.add('hidden');
+      closeLinkForm();
+      if (workspace) workspace.classList.add('hidden');
+    }
+    render();
+  }
+
+  function init(context) {
+    if (initialized) return api;
+    ctx = context || {};
+    if (typeof document === 'undefined' || !document.getElementById('app')) return api;
+    initialized = true;
+    ensureDocks();
+    collectSources();
+    stripLegacyChrome();
+    layout = loadLayout();
+    ensureEditor();
+    render();
+    return api;
+  }
+
+  function renderEditor() {
+    if (!ensureEditor()) return;
+    if (editing) updateEditorUI();
+  }
+
+  function destroy() {
+    initialized = false;
+    editing = false;
+    panelEls.clear();
+    sources.clear();
+    dynamicNodes.clear();
+  }
+
+  const api = {
+    init: init,
+    render: render,
+    renderEditor: renderEditor,
+    enterEditMode: function () { setEditing(true); },
+    exitEditMode: function () { setEditing(false); },
+    syncFromSettings: syncFromSettings,
+    syncSizes: function () {
+      if (!layout) return;
+      layout.panels.forEach((panel) => applyPanelSize(getPanelElement(panel), panel));
+      if (ctx && ctx.syncViewSize) ctx.syncViewSize();
+    },
+    reset: resetLayout,
+    removeWidgetById: function (widgetId) {
+      const panel = findPanelOfWidget(widgetId);
+      if (panel) removeWidget(panel.id, widgetId);
+    },
+    isRequiredWidget: function (widgetId) {
+      if (!layout) return false;
+      for (const panel of layout.panels) {
+        const item = panel.widgets.find((widget) => widget.id === widgetId);
+        if (item) return isRequired(item);
+      }
+      return false;
+    },
+    getWidgetInfo: function (widgetId) {
+      const panel = findPanelOfWidget(widgetId);
+      if (!panel) return null;
+      const item = panel.widgets.find((widget) => widget.id === widgetId);
+      return item ? {
+        panelId: panel.id,
+        panelName: panelDisplayName(panel),
+        item: item,
+        name: widgetLabel(item)
+      } : null;
+    },
+    getLayout: function () { return layout; },
+    getSerializedLayout: serialize,
+    setEditing: setEditing,
+    destroy: destroy,
+    isEditing: function () { return editing; }
+  };
+
+  return api;
+});

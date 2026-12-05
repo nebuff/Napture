@@ -8,6 +8,11 @@ const rendererDomUtils = (typeof require === 'function')
   ? require('./dom-utils')
   : window.NaptureDomUtils;
 
+// Grouped panel/widget layout engine (napture/renderer/panel-layout.js).
+const rendererPanelLayout = (typeof require === 'function')
+  ? require('./panel-layout')
+  : window.NapturePanelLayout;
+
 // Escapes every character that can terminate an HTML attribute as well as text,
 // so the result is safe in both contexts.
 function escapeHtml(str) {
@@ -237,6 +242,12 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.getS
             if (typeof renderSidebarBottom === 'function') renderSidebarBottom();
           }
         }
+        if (data.key === 'panelLayout' || data.key === 'ALL' || data.key === 'ALL_RESET') {
+          if (typeof syncPanelLayoutFromSettings === 'function') syncPanelLayoutFromSettings();
+        }
+        if (data.key === 'ALL_RESET' && panelLayoutReady && rendererPanelLayout && rendererPanelLayout.reset) {
+          rendererPanelLayout.reset();
+        }
       }
     });
   }
@@ -421,26 +432,10 @@ function persistSidebarCollapsed(collapsed) {
 
 function applySettingsToUI() {
   if (typeof document === 'undefined' || !document.documentElement) return;
-  
-  if (currentSettings.toolbarLayout) {
-    try {
-      const layout = typeof currentSettings.toolbarLayout === 'string' ? JSON.parse(currentSettings.toolbarLayout) : currentSettings.toolbarLayout;
-      if (Array.isArray(layout)) {
-        layout.forEach(item => {
-          if (item && item.id) {
-            const el = document.getElementById(item.id);
-            if (el) {
-              if (item.enabled === false) {
-                el.classList.add('hidden');
-              } else {
-                el.classList.remove('hidden');
-              }
-            }
-          }
-        });
-      }
-    } catch (e) {}
-  }
+
+  // Toolbar visibility is owned by panel-layout.js now; applying the legacy
+  // toolbarLayout.enabled flags here would hide a widget the user moved into a
+  // panel after any unrelated settings change.
 
   const requestedSidebarWidth = currentSettings.sidebarWidth !== undefined
     ? currentSettings.sidebarWidth
@@ -452,6 +447,8 @@ function applySettingsToUI() {
     persistSidebarWidth(appliedSidebarWidth);
   }
   setSidebarCollapsed(Boolean(currentSettings.sidebarCollapsed), { persist: false });
+
+  if (typeof syncPanelLayoutFromSettings === 'function') syncPanelLayoutFromSettings();
 
   if (typeof tabs !== 'undefined' && typeof activeTabId !== 'undefined') {
     const activeTab = tabs.find(t => t.id === activeTabId);
@@ -641,7 +638,7 @@ let activeDragState = { tab: null, pinned: null, targetInfo: null };
 function clearDropIndicators() {
   if (!tabsContainer) return;
   const tabEls = tabsContainer.querySelectorAll('.tab');
-  tabEls.forEach(t => t.classList.remove('drop-target-top', 'drop-target-bottom', 'shift-down', 'shift-up'));
+  tabEls.forEach(t => t.classList.remove('drop-target-top', 'drop-target-bottom', 'drop-target-left', 'drop-target-right', 'shift-down', 'shift-up'));
   dropTargetInfo = null;
 }
 
@@ -651,12 +648,14 @@ function renderTabsAnimated() {
     return;
   }
 
+  const horizontalTabs = !!(tabsContainer.closest && tabsContainer.closest('.chrome-panel--horizontal'));
   const firstPositions = new Map();
   const existingTabEls = tabsContainer.querySelectorAll('.tab');
   existingTabEls.forEach(el => {
     const id = el.dataset.tabId;
     if (id) {
-      firstPositions.set(id, el.getBoundingClientRect().top);
+      const rect = el.getBoundingClientRect();
+      firstPositions.set(id, horizontalTabs ? rect.left : rect.top);
     }
   });
 
@@ -668,25 +667,26 @@ function renderTabsAnimated() {
   const moves = [];
   newTabEls.forEach(el => {
     const id = el.dataset.tabId;
-    const firstTop = firstPositions.get(id);
-    if (firstTop !== undefined) {
-      const lastTop = el.getBoundingClientRect().top;
-      const deltaY = firstTop - lastTop;
-      if (Math.abs(deltaY) > 1) {
-        moves.push({ el, deltaY });
+    const firstPos = firstPositions.get(id);
+    if (firstPos !== undefined) {
+      const rect = el.getBoundingClientRect();
+      const lastPos = horizontalTabs ? rect.left : rect.top;
+      const delta = firstPos - lastPos;
+      if (Math.abs(delta) > 1) {
+        moves.push({ el, delta });
       }
     }
   });
 
-  // Bolt: Batch DOM writes
-  moves.forEach(({ el, deltaY }) => {
+  // Bolt: Batch DOM writes. The axis follows the panel the tabs widget lives in.
+  moves.forEach(({ el, delta }) => {
     el.style.transition = 'none';
-    el.style.transform = `translateY(${deltaY}px)`;
+    el.style.transform = horizontalTabs ? `translateX(${delta}px)` : `translateY(${delta}px)`;
 
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         el.style.transition = 'transform 0.32s cubic-bezier(0.34, 1.4, 0.64, 1)';
-        el.style.transform = 'translateY(0)';
+        el.style.transform = horizontalTabs ? 'translateX(0)' : 'translateY(0)';
       });
     });
   });
@@ -1562,7 +1562,10 @@ if (tabsContainer) {
   e.preventDefault();
 
   const pinnedRect = pinnedContainer ? pinnedContainer.getBoundingClientRect() : null;
-  if (pinnedRect && e.clientY <= pinnedRect.bottom) {
+  const overPinned = !!pinnedRect &&
+    e.clientX >= pinnedRect.left && e.clientX <= pinnedRect.right &&
+    e.clientY >= pinnedRect.top && e.clientY <= pinnedRect.bottom;
+  if (overPinned) {
     if (draggedTab) {
       e.dataTransfer.dropEffect = 'move';
       if (shortcutsGrid) shortcutsGrid.classList.add('drag-over');
@@ -1578,35 +1581,37 @@ if (tabsContainer) {
   tabsContainer.classList.add('drag-over');
   updateDragGhostPosition(e);
 
-  const sidebarEl = tabsContainer.closest('.sidebar-top') || document.querySelector('.sidebar-top');
-  if (sidebarEl) {
-    const sRect = sidebarEl.getBoundingClientRect();
-    if (e.clientY < sRect.top + 36) {
-      sidebarEl.scrollTop -= 10;
-    } else if (e.clientY > sRect.bottom - 36) {
-      sidebarEl.scrollTop += 10;
-    }
+  const horizontalTabs = !!(tabsContainer.closest && tabsContainer.closest('.chrome-panel--horizontal'));
+  const sRect = tabsContainer.getBoundingClientRect();
+  if (horizontalTabs) {
+    if (e.clientX < sRect.left + 36) tabsContainer.scrollLeft -= 10;
+    else if (e.clientX > sRect.right - 36) tabsContainer.scrollLeft += 10;
+  } else if (e.clientY < sRect.top + 36) {
+    tabsContainer.scrollTop -= 10;
+  } else if (e.clientY > sRect.bottom - 36) {
+    tabsContainer.scrollTop += 10;
   }
 
   const targetTab = e.target.closest('.tab');
   if (!targetTab) {
     const allTabs = Array.from(tabsContainer.querySelectorAll('.tab:not(.dragging)'));
-    allTabs.forEach(t => t.classList.remove('drop-target-top', 'drop-target-bottom', 'shift-down', 'shift-up'));
+    allTabs.forEach(t => t.classList.remove('drop-target-top', 'drop-target-bottom', 'drop-target-left', 'drop-target-right', 'shift-down', 'shift-up'));
 
     if (allTabs.length > 0) {
       const firstTab = allTabs[0];
+      const lastTab = allTabs[allTabs.length - 1];
       const firstTabRect = firstTab.getBoundingClientRect();
+      const atStart = horizontalTabs
+        ? e.clientX <= firstTabRect.left + 12
+        : e.clientY <= firstTabRect.top + 12;
 
-      if (e.clientY <= firstTabRect.top + 12) {
-        // Target TOP slot of vertical tab list
-        firstTab.classList.add('drop-target-top');
+      if (atStart) {
+        firstTab.classList.add(horizontalTabs ? 'drop-target-left' : 'drop-target-top');
         allTabs.forEach(t => t.classList.add('shift-down'));
         activeDragState.targetInfo = { targetTabId: firstTab.dataset.tabId, position: 'before' };
         dropTargetInfo = activeDragState.targetInfo;
       } else {
-        // Target END slot of vertical tab list
-        const lastTab = allTabs[allTabs.length - 1];
-        lastTab.classList.add('drop-target-bottom');
+        lastTab.classList.add(horizontalTabs ? 'drop-target-right' : 'drop-target-bottom');
         activeDragState.targetInfo = { targetTabId: lastTab.dataset.tabId, position: 'after' };
         dropTargetInfo = activeDragState.targetInfo;
       }
@@ -3287,15 +3292,17 @@ function renderTabs() {
         updateDragGhostPosition(e);
 
         const rect = tabEl.getBoundingClientRect();
-        const midY = rect.top + (rect.height / 2);
-        const isAbove = e.clientY < midY;
+        const horizontalTabs = !!(tabsContainer.closest && tabsContainer.closest('.chrome-panel--horizontal'));
+        const isBefore = horizontalTabs
+          ? e.clientX < rect.left + (rect.width / 2)
+          : e.clientY < rect.top + (rect.height / 2);
 
         const allTabs = Array.from(tabsContainer.querySelectorAll('.tab:not(.dragging)'));
         const hoverIndex = allTabs.indexOf(tabEl);
 
         allTabs.forEach((t, idx) => {
-          t.classList.remove('drop-target-top', 'drop-target-bottom', 'shift-down', 'shift-up');
-          if (isAbove) {
+          t.classList.remove('drop-target-top', 'drop-target-bottom', 'drop-target-left', 'drop-target-right', 'shift-down', 'shift-up');
+          if (isBefore) {
             if (idx >= hoverIndex) t.classList.add('shift-down');
             else t.classList.add('shift-up');
           } else {
@@ -3304,11 +3311,11 @@ function renderTabs() {
           }
         });
 
-        const pos = isAbove ? 'before' : 'after';
-        if (isAbove) {
-          tabEl.classList.add('drop-target-top');
+        const pos = isBefore ? 'before' : 'after';
+        if (isBefore) {
+          tabEl.classList.add(horizontalTabs ? 'drop-target-left' : 'drop-target-top');
         } else {
-          tabEl.classList.add('drop-target-bottom');
+          tabEl.classList.add(horizontalTabs ? 'drop-target-right' : 'drop-target-bottom');
         }
 
         dropTargetInfo = { targetTabId: tab.id, position: pos };
@@ -4170,18 +4177,21 @@ if (homeBtn) {
 // Custom Frameless Window control click listeners
 if (winMinimize) {
   winMinimize.addEventListener('click', () => {
+    if (isToolbarCustomizing) return;
     if (window.naptureAPI && window.naptureAPI.windowMinimize) window.naptureAPI.windowMinimize();
   });
 }
 
 if (winMaximize) {
   winMaximize.addEventListener('click', () => {
+    if (isToolbarCustomizing) return;
     if (window.naptureAPI && window.naptureAPI.windowMaximize) window.naptureAPI.windowMaximize();
   });
 }
 
 if (winClose) {
   winClose.addEventListener('click', () => {
+    if (isToolbarCustomizing) return;
     if (window.naptureAPI && window.naptureAPI.windowClose) window.naptureAPI.windowClose();
   });
 }
@@ -4892,7 +4902,7 @@ if (brandMenuBtn && naptureMainMenu) {
     sidebarContextEl.addEventListener('contextmenu', (e) => {
       if (isToolbarCustomizing) return;
       if (!e.target || typeof e.target.closest !== 'function') return;
-      if (e.target.closest('.tab, .bookmark-item, .shortcut-btn, .sidebar-resizer, button, input, textarea, select, .history-panel, .downloads-panel, .activity-card')) return;
+      if (e.target.closest('#address-container, .tab, .bookmark-item, .shortcut-btn, .sidebar-resizer, button, input, textarea, select, .history-panel, .downloads-panel, .activity-card')) return;
       e.preventDefault();
       e.stopPropagation();
       openNaptureMainMenu({ x: e.clientX, y: e.clientY });
@@ -5525,7 +5535,8 @@ if (viewportContainer) {
 const headerBarEl = document.getElementById('header-bar');
 if (headerBarEl) {
   headerBarEl.addEventListener('dblclick', (e) => {
-    if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, .napture-dropdown-menu, .brand-menu-btn, .nav-btn, .win-btn, #address-container')) {
+    if (isToolbarCustomizing) return;
+    if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, .panel-widget, .panel-resizer, .napture-dropdown-menu, .brand-menu-btn, .nav-btn, .win-btn, #address-container')) {
       return;
     }
     if (window.naptureAPI && window.naptureAPI.windowMaximize) {
@@ -5942,7 +5953,11 @@ if (sidebarEl) {
         endSidebarResize(e);
         return;
       }
-      applySidebarResizeValue(sidebarResizeStartWidth + (e.clientX - sidebarResizeStartClientX));
+      const sidebarOnRight = sidebarEl.dataset.edge === 'right';
+      const delta = sidebarOnRight
+        ? (sidebarResizeStartClientX - e.clientX)
+        : (e.clientX - sidebarResizeStartClientX);
+      applySidebarResizeValue(sidebarResizeStartWidth + delta);
     };
 
     const clearSettledResize = () => {
@@ -6020,7 +6035,7 @@ if (sidebarEl) {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       sidebarResizerEl.classList.add('is-keyboard-resizing');
       e.preventDefault();
-      const growing = e.key === 'ArrowRight';
+      const growing = sidebarEl.dataset.edge === 'right' ? e.key === 'ArrowLeft' : e.key === 'ArrowRight';
       if (sidebarCollapsed) {
         if (growing) setSidebarCollapsed(false);
         return;
@@ -7670,413 +7685,27 @@ function handleSidebarBottomInsert(targetIdx) {
 }
 
 function ensureToolbarVisibility() {
-  const headerBar = document.getElementById('header-bar');
-  const headerCenter = document.querySelector('.header-center');
-  if (!headerBar || !headerCenter) return;
-
-  const headerLeft = document.querySelector('.header-left');
-  const headerRight = document.querySelector('.header-right');
-
-  const headerBarWidth = headerBar.clientWidth || window.innerWidth;
-  const leftWidth = headerLeft ? headerLeft.offsetWidth : 0;
-  const rightWidth = headerRight ? headerRight.offsetWidth : 0;
-  // Available width for header-center (accounting for header padding 32px + buffer)
-  const centerAvailableWidth = Math.max(0, headerBarWidth - leftWidth - rightWidth - 32);
-
-  const wrappers = Array.from(headerCenter.querySelectorAll('.toolbar-item-wrapper'));
-  const addressWrapper = headerCenter.querySelector('.toolbar-item-wrapper[data-id="address-container"], .toolbar-address-wrapper');
-  const sysEl = document.getElementById('address-container');
-
-  // Sum widths of all fixed items (buttons, separators, folders, links)
-  let fixedItemsWidth = 0;
-  const gapWidth = 8;
-  let nonSpacerCount = 0;
-
-  wrappers.forEach(w => {
-    if (w === addressWrapper) return;
-    const isSpacer = w.dataset.type === 'margin' || w.dataset.type === 'spacer';
-    if (!isSpacer) {
-      nonSpacerCount++;
-      fixedItemsWidth += (w.offsetWidth > 0 ? w.offsetWidth : 32);
-    }
-  });
-
-  const totalGaps = nonSpacerCount * gapWidth;
-  const remainingForAddress = Math.max(0, centerAvailableWidth - fixedItemsWidth - totalGaps);
-
-  // Address Bar handling: ensure it shrinks so it never pushes icons out
-  if (addressWrapper) {
-    const addressItem = Array.isArray(activeToolbarLayout) ? activeToolbarLayout.find(i => i && i.id === 'address-container') : null;
-    const configuredWidth = addressItem && addressItem.width ? addressItem.width : null;
-
-    if (configuredWidth) {
-      const safeWidth = Math.min(configuredWidth, remainingForAddress);
-      addressWrapper.style.maxWidth = `${Math.max(60, safeWidth)}px`;
-      addressWrapper.style.flex = `1 1 ${Math.max(60, safeWidth)}px`;
-      if (sysEl) {
-        sysEl.style.maxWidth = `${Math.max(60, safeWidth)}px`;
-        sysEl.style.flex = '1 1 auto';
-        sysEl.style.minWidth = '0';
-        sysEl.style.width = '100%';
-      }
-    } else {
-      addressWrapper.style.maxWidth = remainingForAddress > 0 ? `${remainingForAddress}px` : '100%';
-      addressWrapper.style.flex = '1 1 auto';
-      if (sysEl) {
-        sysEl.style.maxWidth = remainingForAddress > 0 ? `${remainingForAddress}px` : '100%';
-        sysEl.style.flex = '1 1 auto';
-        sysEl.style.minWidth = '0';
-        sysEl.style.width = '100%';
-      }
-    }
-  }
-
-  // Spacers: collapse when space is constrained
-  const spacers = headerCenter.querySelectorAll('.toolbar-item-wrapper[data-type="margin"], .toolbar-item-wrapper[data-type="spacer"]');
-  if (remainingForAddress < 140) {
-    spacers.forEach(s => {
-      s.style.display = 'none';
-    });
-  } else {
-    spacers.forEach(s => {
-      s.style.display = '';
-    });
+  if (panelLayoutReady && rendererPanelLayout && rendererPanelLayout.syncSizes) {
+    rendererPanelLayout.syncSizes();
   }
 }
 
+// The header and sidebar are rendered by panel-layout.js now; these names are
+// kept because settings changes, language changes and extension updates call
+// them from all over the controller.
 function renderToolbarCustomizable() {
-  initSystemToolbarElements();
-  const headerCenter = document.querySelector('.header-center');
-  if (!headerCenter) return;
-
-  // Detach primary system elements safely to preserve DOM state & listeners
-  const tempFragment = document.createDocumentFragment();
-  Object.keys(systemToolbarElements).forEach(id => {
-    const el = systemToolbarElements[id];
-    if (el && el.parentNode) {
-      tempFragment.appendChild(el);
-    }
-  });
-
-  headerCenter.innerHTML = '';
-
-  if (isToolbarCustomizing) {
-    headerCenter.ondragover = (e) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-    };
-
-    headerCenter.ondrop = (e) => {
-      if (e.target === headerCenter || !e.target.closest('.toolbar-item-wrapper')) {
-        e.preventDefault();
-        const wrappers = Array.from(headerCenter.querySelectorAll('.toolbar-item-wrapper'));
-        let targetIdx = wrappers.length;
-        for (let i = 0; i < wrappers.length; i++) {
-          const rect = wrappers[i].getBoundingClientRect();
-          if (e.clientX < rect.left + rect.width / 2) {
-            targetIdx = i;
-            break;
-          }
-        }
-        handleToolbarInsert(targetIdx);
-      }
-    };
-  } else {
-    headerCenter.ondragover = null;
-    headerCenter.ondrop = null;
+  if (panelLayoutReady && rendererPanelLayout && rendererPanelLayout.render) {
+    rendererPanelLayout.render();
   }
-
-  activeToolbarLayout.forEach((item, index) => {
-    if (item.enabled === false) return;
-
-    const wrapper = document.createElement('div');
-    wrapper.className = 'toolbar-item-wrapper';
-    wrapper.dataset.id = item.id;
-    wrapper.dataset.type = item.type || 'system';
-    wrapper.dataset.index = index;
-
-    if (isToolbarCustomizing) {
-      wrapper.setAttribute('draggable', 'true');
-      wrapper.title = t('toolbar_drag_tip');
-
-      wrapper.addEventListener('dragstart', (e) => {
-        draggedTopBarIdx = index;
-        draggedPaletteItem = null;
-        wrapper.classList.add('dragging');
-        e.dataTransfer.setData('text/plain', item.id);
-        e.dataTransfer.effectAllowed = 'all';
-      });
-
-      wrapper.addEventListener('dragend', () => {
-        wrapper.classList.remove('dragging');
-        draggedTopBarIdx = null;
-        document.querySelectorAll('.toolbar-item-wrapper').forEach(w => {
-          w.classList.remove('drop-target-left', 'drop-target-right');
-        });
-      });
-
-      wrapper.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = 'move';
-        const rect = wrapper.getBoundingClientRect();
-        const isLeft = (e.clientX - rect.left) < (rect.width / 2);
-        wrapper.classList.toggle('drop-target-left', isLeft);
-        wrapper.classList.toggle('drop-target-right', !isLeft);
-      });
-
-      wrapper.addEventListener('dragleave', () => {
-        wrapper.classList.remove('drop-target-left', 'drop-target-right');
-      });
-
-      wrapper.addEventListener('drop', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const rect = wrapper.getBoundingClientRect();
-        const isLeft = (e.clientX - rect.left) < (rect.width / 2);
-        wrapper.classList.remove('drop-target-left', 'drop-target-right');
-
-        const targetIdx = isLeft ? index : index + 1;
-        handleToolbarInsert(targetIdx);
-      });
-    }
-
-    if (systemToolbarElements[item.id]) {
-      const sysEl = systemToolbarElements[item.id];
-      sysEl.classList.remove('hidden');
-
-      if (item.id === 'address-container') {
-        wrapper.classList.add('toolbar-address-wrapper');
-        if (item.width) {
-          wrapper.style.flex = '1 1 ' + item.width + 'px';
-          wrapper.style.maxWidth = item.width + 'px';
-          wrapper.style.minWidth = '0';
-          wrapper.style.flexShrink = '1';
-
-          sysEl.style.width = '100%';
-          sysEl.style.maxWidth = item.width + 'px';
-          sysEl.style.flex = '1 1 auto';
-          sysEl.style.flexShrink = '1';
-          sysEl.style.minWidth = '0';
-        } else {
-          wrapper.style.flex = '1 1 auto';
-          wrapper.style.maxWidth = '';
-          wrapper.style.minWidth = '0';
-          wrapper.style.flexShrink = '1';
-
-          sysEl.style.width = '100%';
-          sysEl.style.maxWidth = '';
-          sysEl.style.flex = '1 1 auto';
-          sysEl.style.flexShrink = '1';
-          sysEl.style.minWidth = '0';
-        }
-
-        if (isToolbarCustomizing) {
-          const resizeHandle = document.createElement('div');
-          resizeHandle.className = 'toolbar-resize-handle';
-          resizeHandle.title = t('toolbar_resize_tip');
-
-          resizeHandle.addEventListener('mousedown', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            wrapper.setAttribute('draggable', 'false');
-            resizeHandle.classList.add('active');
-
-            const startX = e.clientX;
-            const startWidth = sysEl.offsetWidth;
-
-            let resizeRaf = null;
-            const onMouseMove = (moveEvent) => {
-              moveEvent.preventDefault();
-              const delta = moveEvent.clientX - startX;
-              const headerCenterEl = document.querySelector('.header-center');
-              const availableWidth = headerCenterEl ? Math.max(120, headerCenterEl.clientWidth - 40) : 1000;
-              const maxAllowed = Math.min(1400, availableWidth);
-              const newWidth = Math.max(120, Math.min(maxAllowed, Math.round(startWidth + delta)));
-              item.width = newWidth;
-              wrapper.style.flex = '1 1 ' + newWidth + 'px';
-              wrapper.style.maxWidth = newWidth + 'px';
-              wrapper.style.minWidth = '0';
-              sysEl.style.width = '100%';
-              sysEl.style.maxWidth = newWidth + 'px';
-              sysEl.style.flex = '1 1 auto';
-              sysEl.style.minWidth = '0';
-              if (!resizeRaf) {
-                resizeRaf = requestAnimationFrame(() => {
-                  resizeRaf = null;
-                  ensureToolbarVisibility();
-                });
-              }
-            };
-
-            const onMouseUp = () => {
-              if (resizeRaf) {
-                cancelAnimationFrame(resizeRaf);
-                resizeRaf = null;
-              }
-              window.removeEventListener('mousemove', onMouseMove);
-              window.removeEventListener('mouseup', onMouseUp);
-              wrapper.setAttribute('draggable', 'true');
-              resizeHandle.classList.remove('active');
-              saveToolbarState();
-              ensureToolbarVisibility();
-            };
-
-            window.addEventListener('mousemove', onMouseMove);
-            window.addEventListener('mouseup', onMouseUp);
-          });
-
-          resizeHandle.addEventListener('dblclick', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            delete item.width;
-            wrapper.style.flex = '1 1 auto';
-            wrapper.style.maxWidth = '';
-            wrapper.style.minWidth = '0';
-            sysEl.style.width = '100%';
-            sysEl.style.flex = '1 1 auto';
-            sysEl.style.maxWidth = '';
-            sysEl.style.minWidth = '0';
-            saveToolbarState();
-            ensureToolbarVisibility();
-          });
-
-          wrapper.appendChild(resizeHandle);
-        }
-      }
-
-      wrapper.appendChild(sysEl);
-    } else if (item.id === 'downloads-btn') {
-      const btn = document.createElement('button');
-      btn.id = 'toolbar-downloads-btn';
-      btn.className = 'nav-btn toolbar-system-btn';
-      btn.title = t('nav_downloads');
-      btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
-      btn.addEventListener('click', (e) => {
-        if (isToolbarCustomizing) return;
-        e.stopPropagation();
-        toggleOmnibarDownloadsPopup(btn);
-      });
-      wrapper.appendChild(btn);
-    } else if (item.id === 'history-btn') {
-      const btn = document.createElement('button');
-      btn.id = 'toolbar-history-btn';
-      btn.className = 'nav-btn toolbar-system-btn';
-      btn.title = t('history');
-      btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>';
-      btn.addEventListener('click', (e) => {
-        if (isToolbarCustomizing) return;
-        e.stopPropagation();
-        toggleOmnibarHistoryPopup(btn);
-      });
-      wrapper.appendChild(btn);
-    } else if (item.id === 'bookmarks-btn') {
-      const btn = document.createElement('button');
-      btn.id = 'toolbar-bookmarks-btn';
-      btn.className = 'nav-btn toolbar-system-btn';
-      btn.title = t('bookmarks');
-      btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>';
-      btn.addEventListener('click', (e) => {
-        if (isToolbarCustomizing) return;
-        e.stopPropagation();
-        const sidebar = document.getElementById('sidebar');
-        if (sidebar) sidebar.classList.toggle('collapsed');
-      });
-      wrapper.appendChild(btn);
-    } else if (item.id === 'newtab-btn') {
-      const btn = document.createElement('button');
-      btn.id = 'toolbar-newtab-btn';
-      btn.className = 'nav-btn toolbar-system-btn';
-      btn.title = t('new_tab');
-      btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
-      btn.addEventListener('click', (e) => {
-        if (isToolbarCustomizing) return;
-        e.stopPropagation();
-        if (typeof createTab === 'function') createTab();
-      });
-      wrapper.appendChild(btn);
-    } else if (item.type === 'extension') {
-      const ext = getExtensionDescriptor(item.extensionId || String(item.id).replace(/^ext:/, ''));
-      const extBtn = document.createElement('button');
-      extBtn.className = 'nav-btn toolbar-system-btn toolbar-extension-btn';
-      extBtn.title = (ext && ext.name) || item.name || t('extension');
-      extBtn.innerHTML = extensionIconMarkup(ext, 16);
-      extBtn.addEventListener('click', (e) => {
-        if (isToolbarCustomizing) return;
-        e.stopPropagation();
-        const rect = extBtn.getBoundingClientRect();
-        if (window.naptureAPI && window.naptureAPI.openExtensionPopup) {
-          window.naptureAPI.openExtensionPopup({
-            extensionId: item.extensionId || String(item.id).replace(/^ext:/, ''),
-            rect: {
-              left: Math.round(rect.left),
-              right: Math.round(rect.right),
-              top: Math.round(rect.top),
-              bottom: Math.round(rect.bottom)
-            }
-          });
-        }
-      });
-      wrapper.appendChild(extBtn);
-    } else if (item.type === 'link') {
-      const linkBtn = document.createElement('button');
-      linkBtn.className = 'nav-btn toolbar-custom-btn';
-      linkBtn.title = (item.name || t('link')) + (item.url ? ' (' + item.url + ')' : '');
-
-      const favUrl = item.favicon || getFaviconForUrl(item.url);
-      if (favUrl) {
-        linkBtn.innerHTML = `<img src="${escapeHtml(favUrl)}" class="toolbar-link-favicon" width="16" height="16" alt="" onerror="this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.classList.remove('hidden');"><svg class="toolbar-link-fallback-icon hidden" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>`;
-      } else {
-        linkBtn.innerHTML = `<svg class="toolbar-link-fallback-icon" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>`;
-      }
-
-      linkBtn.addEventListener('click', (e) => {
-        if (isToolbarCustomizing) return;
-        e.stopPropagation();
-        if (typeof createTab === 'function') {
-          createTab(item.url, true);
-        } else if (window.naptureAPI && window.naptureAPI.navigate) {
-          window.naptureAPI.navigate(item.url);
-        }
-      });
-      wrapper.appendChild(linkBtn);
-    } else if (item.type === 'folder') {
-      const folderGroup = document.createElement('div');
-      folderGroup.className = 'toolbar-folder-group';
-
-      const folderBtn = document.createElement('button');
-      folderBtn.className = 'toolbar-folder-btn';
-      folderBtn.title = item.name || t('tools');
-      folderBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg><span class="folder-name-label">${escapeHtml(item.name || t('tools'))}</span><svg viewBox="0 0 24 24" width="10" height="10" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="6 9 12 15 18 9"></polyline></svg>`;
-
-      folderBtn.addEventListener('click', (e) => {
-        if (isToolbarCustomizing) return;
-        e.stopPropagation();
-        const rect = folderBtn.getBoundingClientRect();
-        if (window.naptureAPI && window.naptureAPI.showToolbarFolderMenu) {
-          window.naptureAPI.showToolbarFolderMenu({
-            x: Math.round(rect.left),
-            y: Math.round(rect.bottom + 4),
-            items: item.children || []
-          });
-        }
-      });
-
-      folderGroup.appendChild(folderBtn);
-      wrapper.appendChild(folderGroup);
-    } else if (item.type === 'margin' || item.type === 'spacer') {
-      const spacerEl = document.createElement('div');
-      spacerEl.className = 'toolbar-spacer';
-      wrapper.appendChild(spacerEl);
-    } else if (item.type === 'separator') {
-      const sepEl = document.createElement('div');
-      sepEl.className = 'toolbar-separator';
-      sepEl.innerHTML = '<div class="toolbar-separator-line"></div>';
-      wrapper.appendChild(sepEl);
-    }
-
-    headerCenter.appendChild(wrapper);
-  });
+  // Keep the address field shrinkable in every panel and orientation.
+  const sysEl = document.getElementById('address-container');
+  if (sysEl) {
+    const wrapper = sysEl.closest('.panel-widget');
+    if (wrapper) wrapper.classList.add('toolbar-address-wrapper');
+    sysEl.style.flex = '1 1 auto';
+    sysEl.style.flexShrink = '1';
+    sysEl.style.minWidth = '0';
+  }
   ensureToolbarVisibility();
 }
 
@@ -8092,9 +7721,14 @@ function startToolbarCustomizing() {
   if (workspace) workspace.classList.remove('hidden');
 
   closeAllPopups();
-  renderToolbarCustomizable();
-  renderSidebarBottom();
-  renderCustomizerWorkspace();
+  if (typeof hideAddressInput === 'function') hideAddressInput(true);
+  if (typeof hideAddressSuggestions === 'function') hideAddressSuggestions();
+
+  if (panelLayoutReady && rendererPanelLayout && rendererPanelLayout.enterEditMode) {
+    rendererPanelLayout.enterEditMode();
+  } else {
+    renderToolbarCustomizable();
+  }
 }
 
 function stopToolbarCustomizing(saveChanges = true) {
@@ -8110,375 +7744,196 @@ function stopToolbarCustomizing(saveChanges = true) {
 
   closeCustomizerLinkDialog();
 
-  if (saveChanges) {
-    saveToolbarState();
-    saveSidebarBottomState();
+  if (saveChanges) persistPanelLayoutSnapshot();
+
+  if (panelLayoutReady && rendererPanelLayout && rendererPanelLayout.exitEditMode) {
+    rendererPanelLayout.exitEditMode();
+  } else {
+    renderToolbarCustomizable();
   }
-  renderToolbarCustomizable();
-  renderSidebarBottom();
+
+  sendViewResize();
+  setTimeout(sendViewResize, 30);
+  setTimeout(sendViewResize, 140);
 }
 
 function renderCustomizerWorkspace() {
-  const paletteGrid = document.getElementById('customizer-palette-grid');
-  if (!paletteGrid) return;
-  paletteGrid.innerHTML = '';
-
-  CUSTOMIZER_PALETTE_CATALOG.concat(getExtensionPaletteItems()).forEach(catalogItem => {
-    const card = document.createElement('div');
-    card.className = 'customizer-palette-card';
-
-    const isSingleInstance = !catalogItem.isMultiple;
-    const isAlreadyInUse = isSingleInstance && (
-      activeToolbarLayout.some(i => i.id === catalogItem.id) ||
-      activeSidebarBottomLayout.some(i => i.id === catalogItem.id)
-    );
-
-    if (isAlreadyInUse) {
-      card.classList.add('in-use');
-      card.title = t('toolbar_already_in_use', { name: catalogItem.name });
-    } else {
-      card.setAttribute('draggable', 'true');
-      card.title = t('toolbar_palette_tip', { name: catalogItem.desc || catalogItem.name });
-
-      card.addEventListener('dragstart', (e) => {
-        draggedPaletteItem = catalogItem;
-        draggedTopBarIdx = null;
-        draggedSidebarIdx = null;
-        card.classList.add('dragging');
-        e.dataTransfer.setData('text/plain', catalogItem.id);
-        e.dataTransfer.effectAllowed = 'all';
-      });
-
-      card.addEventListener('dragend', () => {
-        card.classList.remove('dragging');
-        draggedPaletteItem = null;
-      });
-
-      // Also support single-click to add directly to toolbar!
-      card.addEventListener('click', () => {
-        insertPaletteItem(catalogItem, -1, 'topbar');
-      });
-    }
-
-    const iconEl = document.createElement('div');
-    iconEl.className = 'customizer-palette-icon';
-    iconEl.innerHTML = catalogItem.icon;
-    card.appendChild(iconEl);
-
-    const nameEl = document.createElement('div');
-    nameEl.className = 'customizer-palette-name';
-    nameEl.textContent = catalogItem.name;
-    card.appendChild(nameEl);
-
-    if (!isAlreadyInUse) {
-      const hintEl = document.createElement('div');
-      hintEl.className = 'customizer-palette-add-hint';
-      hintEl.textContent = t('toolbar_add_hint');
-      card.appendChild(hintEl);
-    }
-
-    paletteGrid.appendChild(card);
-  });
+  if (panelLayoutReady && rendererPanelLayout && rendererPanelLayout.renderEditor) {
+    rendererPanelLayout.renderEditor();
+  }
 }
 
-// Customizer Workspace Event Listeners
-const workspaceEl = document.getElementById('toolbar-customizer-workspace');
-if (workspaceEl) {
-  // Allow dropping items back into the palette area to remove from toolbar
-  workspaceEl.addEventListener('dragover', (e) => {
-    if (draggedTopBarIdx !== null || draggedSidebarIdx !== null) {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-    }
-  });
-
-  workspaceEl.addEventListener('drop', (e) => {
-    if (draggedTopBarIdx !== null && !e.target.closest('.header-center')) {
-      e.preventDefault();
-      const removed = activeToolbarLayout[draggedTopBarIdx];
-      if (removed && removed.id !== 'address-container') {
-        activeToolbarLayout.splice(draggedTopBarIdx, 1);
-        draggedTopBarIdx = null;
-        saveToolbarState();
-        renderToolbarCustomizable();
-        renderCustomizerWorkspace();
-      }
-    } else if (draggedSidebarIdx !== null && !e.target.closest('.sidebar-bottom')) {
-      e.preventDefault();
-      activeSidebarBottomLayout.splice(draggedSidebarIdx, 1);
-      draggedSidebarIdx = null;
-      saveSidebarBottomState();
-      renderSidebarBottom();
-      renderCustomizerWorkspace();
-    }
-  });
-}
-
-// Workspace Buttons
-const btnDone = document.getElementById('btn-customizer-done');
-if (btnDone) {
-  btnDone.addEventListener('click', () => {
-    stopToolbarCustomizing(true);
-  });
-}
-
-const btnRestoreDefaults = document.getElementById('btn-customizer-restore-defaults');
-if (btnRestoreDefaults) {
-  btnRestoreDefaults.addEventListener('click', () => {
-    activeToolbarLayout = JSON.parse(JSON.stringify(DEFAULT_TOOLBAR_LAYOUT_ITEMS));
-    activeSidebarBottomLayout = JSON.parse(JSON.stringify(DEFAULT_SIDEBAR_BOTTOM_LAYOUT));
-    saveToolbarState();
-    saveSidebarBottomState();
-    renderToolbarCustomizable();
-    renderSidebarBottom();
-    renderCustomizerWorkspace();
-  });
-}
-
-const dialogOverlay = document.getElementById('customizer-dialog-overlay');
-const btnCloseDialog = document.getElementById('btn-customizer-close-dialog');
-const btnSaveLink = document.getElementById('btn-customizer-save-link');
-const btnCancelLink = document.getElementById('btn-customizer-cancel-link');
-const linkTitleInput = document.getElementById('customizer-link-title');
-const linkUrlInput = document.getElementById('customizer-link-url');
-
-function submitAddLinkForm() {
-  const title = linkTitleInput ? linkTitleInput.value.trim() : '';
-  let url = linkUrlInput ? linkUrlInput.value.trim() : '';
-  if (!url) {
-    if (linkUrlInput) linkUrlInput.focus();
+// The sidebar action row is a set of ordinary widgets now. Re-render the panel
+// chrome so things like the new-tab button stay available to legacy callers.
+function renderSidebarBottom() {
+  if (panelLayoutReady && rendererPanelLayout && rendererPanelLayout.render) {
+    rendererPanelLayout.render();
     return;
   }
-  const lUrl = url.toLowerCase();
-  if (!lUrl.startsWith('http://') && !lUrl.startsWith('https://') && !lUrl.startsWith('napture://') && !lUrl.startsWith('file://')) {
-    url = 'https://' + url;
-  }
-  let finalTitle = title;
-  if (!finalTitle) {
-    try {
-      finalTitle = new URL(url).hostname.replace(/^www\./, '');
-    } catch (e) {
-      finalTitle = 'Link';
-    }
-  }
-  const favicon = getFaviconForUrl(url);
-
-  if (editingCustomLinkId) {
-    const targetItem = activeToolbarLayout.find(i => i.id === editingCustomLinkId);
-    if (targetItem) {
-      targetItem.name = finalTitle;
-      targetItem.url = url;
-      targetItem.favicon = favicon;
-    }
-    const targetInSidebar = activeSidebarBottomLayout.find(i => i.id === editingCustomLinkId);
-    if (targetInSidebar) {
-      targetInSidebar.name = finalTitle;
-      targetInSidebar.url = url;
-      targetInSidebar.favicon = favicon;
-    }
-  } else {
-    const newItem = { id: 'link-' + Date.now(), type: 'link', name: finalTitle, url: url, favicon: favicon, enabled: true };
-    if (pendingCustomLinkZone === 'sidebar') {
-      if (activeSidebarBottomLayout.length < 3) {
-        if (pendingCustomLinkInsertIdx >= 0 && pendingCustomLinkInsertIdx <= activeSidebarBottomLayout.length) {
-          activeSidebarBottomLayout.splice(pendingCustomLinkInsertIdx, 0, newItem);
-        } else {
-          activeSidebarBottomLayout.push(newItem);
-        }
-      }
-    } else {
-      if (pendingCustomLinkInsertIdx >= 0 && pendingCustomLinkInsertIdx <= activeToolbarLayout.length) {
-        activeToolbarLayout.splice(pendingCustomLinkInsertIdx, 0, newItem);
-      } else {
-        activeToolbarLayout.push(newItem);
-      }
-    }
-  }
-
-  closeCustomizerLinkDialog();
-  saveToolbarState();
-  saveSidebarBottomState();
-  renderToolbarCustomizable();
-  renderSidebarBottom();
-  if (isToolbarCustomizing) renderCustomizerWorkspace();
+  renderLegacySidebarBottom();
 }
 
-if (btnCloseDialog) {
-  btnCloseDialog.addEventListener('click', () => {
-    closeCustomizerLinkDialog();
+// Safety net for windows where panel-layout.js failed to load (older cached
+// HTML, a broken update): keep the old three-button sidebar row functional so
+// Downloads, History and New Tab never disappear.
+function renderLegacySidebarBottom() {
+  const bottom = document.getElementById('sidebar-bottom');
+  if (!bottom) return;
+  bottom.innerHTML = '';
+  const items = Array.isArray(activeSidebarBottomLayout) ? activeSidebarBottomLayout : [];
+  items.forEach((item) => {
+    if (!item || item.enabled === false || !item.id) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'nav-btn sidebar-action-btn';
+    btn.id = item.id === 'newtab-btn' ? 'new-tab-btn' : item.id;
+    btn.title = item.name || item.id;
+    btn.setAttribute('aria-label', item.name || item.id);
+    if (item.id === 'downloads-btn') {
+      btn.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
+      btn.addEventListener('click', () => toggleOmnibarDownloadsPopup(btn));
+    } else if (item.id === 'history-btn') {
+      btn.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>';
+      btn.addEventListener('click', () => toggleOmnibarHistoryPopup(btn));
+    } else if (item.id === 'newtab-btn') {
+      btn.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+      btn.addEventListener('click', () => createTab('napture://welcome', true));
+    }
+    bottom.appendChild(btn);
   });
 }
 
-if (btnCancelLink) {
-  btnCancelLink.addEventListener('click', () => {
-    closeCustomizerLinkDialog();
-  });
-}
-
-const customizerDialogCard = document.getElementById('customizer-dialog-card');
-if (customizerDialogCard) {
-  customizerDialogCard.addEventListener('mousedown', (e) => e.stopPropagation());
-  customizerDialogCard.addEventListener('click', (e) => e.stopPropagation());
-}
-
-if (dialogOverlay) {
-  dialogOverlay.addEventListener('mousedown', (e) => {
-    if (e.target === dialogOverlay) {
-      closeCustomizerLinkDialog();
-    }
-  });
-}
-
-if (btnSaveLink) {
-  btnSaveLink.addEventListener('click', submitAddLinkForm);
-}
-
-[linkTitleInput, linkUrlInput].forEach(inp => {
-  if (inp) {
-    inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        submitAddLinkForm();
-      } else if (e.key === 'Escape') {
-        e.stopPropagation();
-        closeCustomizerLinkDialog();
-      }
-    });
+// ---------------------------------------------------------------------------
+// Panel chrome context menus and IPC entry points
+// ---------------------------------------------------------------------------
+function getPanelWidgetMenuLabel(widgetId) {
+  if (panelLayoutReady && rendererPanelLayout && rendererPanelLayout.getWidgetInfo) {
+    const info = rendererPanelLayout.getWidgetInfo(widgetId);
+    if (info) return info.name || (info.item && (info.item.name || info.item.id)) || widgetId;
   }
-});
+  return widgetId;
+}
 
-// Global escape key listener to close customization / dialog
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    const overlay = document.getElementById('customizer-dialog-overlay');
-    if (overlay && !overlay.classList.contains('hidden')) {
-      closeCustomizerLinkDialog();
+function removePanelWidget(widgetId) {
+  if (!widgetId) return;
+  if (panelLayoutReady && rendererPanelLayout && rendererPanelLayout.removeWidgetById) {
+    rendererPanelLayout.removeWidgetById(widgetId);
+    return;
+  }
+}
+
+function resetPanelLayout() {
+  if (panelLayoutReady && rendererPanelLayout && rendererPanelLayout.reset) {
+    rendererPanelLayout.reset();
+  }
+}
+
+function showPanelContextMenu(menuItems, point, sourceEvent) {
+  sourceEvent.preventDefault();
+  sourceEvent.stopPropagation();
+  if (window.naptureAPI && window.naptureAPI.showTabContextMenu) {
+    window.naptureAPI.showTabContextMenu(menuItems, point);
+    return;
+  }
+  const contextMenu = document.getElementById('tab-context-menu');
+  if (!contextMenu) return;
+  contextMenu.innerHTML = '';
+  menuItems.forEach((item) => {
+    if (item.type === 'separator') {
+      const div = document.createElement('div');
+      div.className = 'menu-divider';
+      contextMenu.appendChild(div);
       return;
     }
-    if (isToolbarCustomizing) {
-      stopToolbarCustomizing(true);
-    }
-  }
-});
+    const btn = document.createElement('button');
+    btn.className = 'menu-item';
+    const span = document.createElement('span');
+    span.textContent = item.label;
+    btn.appendChild(span);
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      runPanelMenuAction(item.action, item.payload);
+      contextMenu.classList.add('hidden');
+    });
+    contextMenu.appendChild(btn);
+  });
+  contextMenu.classList.remove('hidden');
+  let x = point.x;
+  let y = point.y;
+  const rect = contextMenu.getBoundingClientRect();
+  if (x + rect.width > window.innerWidth - 10) x = Math.max(10, window.innerWidth - rect.width - 10);
+  if (y + rect.height > window.innerHeight - 10) y = Math.max(10, window.innerHeight - rect.height - 10);
+  contextMenu.style.left = `${x}px`;
+  contextMenu.style.top = `${y}px`;
+}
 
-// Right-click context menu on top toolbar
-if (headerBarEl) {
-  headerBarEl.addEventListener('contextmenu', (e) => {
-    // The address bar keeps the standard edit menu (cut/copy/paste/select all)
-    // instead of the toolbar menu. Focus the editable input so the main
-    // process sees an editable target and builds that menu.
-    if (!isToolbarCustomizing && e.target.closest && e.target.closest('#address-container')) {
+function runPanelMenuAction(action, payload) {
+  if (action === 'customize-toolbar') {
+    if (isToolbarCustomizing) stopToolbarCustomizing(true);
+    else startToolbarCustomizing();
+    return;
+  }
+  if (action === 'remove-item') {
+    removePanelWidget(payload && (payload.widgetId || payload.itemId));
+    return;
+  }
+  if (action === 'reset-toolbar') {
+    resetPanelLayout();
+  }
+}
+
+// Right-clicking browser chrome opens the panel layout menu. The address bar
+// keeps the native edit menu so cut/copy/paste still work.
+if (typeof document !== 'undefined') {
+  document.addEventListener('contextmenu', (event) => {
+    const target = event.target;
+    if (!target || !target.closest) return;
+    if (target.closest('#address-container')) {
+      if (isToolbarCustomizing) return;
       isAddressContextMenuOpen = true;
-      if (addressInput && addressInput.classList.contains('hidden')) {
+      if (addressInput && addressInput.classList.contains('hidden') && typeof showAddressInput === 'function') {
         showAddressInput();
       }
       return;
     }
-    if (e.target.tagName === 'INPUT') return;
-    e.preventDefault();
-    e.stopPropagation();
+  }, true);
+}
 
-    const clickedWrapper = e.target.closest('.toolbar-item-wrapper');
-    const itemId = clickedWrapper ? clickedWrapper.dataset.id : null;
-    const itemData = itemId ? activeToolbarLayout.find(i => i.id === itemId) : null;
-
+if (headerBarEl) {
+  headerBarEl.addEventListener('contextmenu', (event) => {
+    if (event.defaultPrevented) return;
+    // The address bar keeps Electron's native cut/copy/paste menu.
+    if (event.target.closest && event.target.closest('#address-container')) return;
+    if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') return;
+    // Tabs, pins and bookmarks keep their own item menus even when the widget
+    // is docked in the top or bottom bar; the brand opens the Napture menu.
+    if (event.target.closest && event.target.closest('.tab, .shortcut-btn, .bookmark-item, .bookmarks-section, .tabs-section, #tabs-container, #brand-menu-btn, #napture-main-menu, .napture-dropdown-menu')) return;
+    const widgetEl = event.target.closest ? event.target.closest('.panel-widget') : null;
+    const widgetId = widgetEl ? widgetEl.dataset.widgetId : null;
     const menuItems = [];
-
-    if (itemData && itemData.type === 'link') {
-      menuItems.push({
-        label: 'Edit Custom Site...',
-        action: 'edit-custom-site',
-        payload: { itemId: itemData.id }
-      });
-    }
-
-    menuItems.push({
-      label: isToolbarCustomizing ? 'Exit Toolbar Customizing' : 'Customize Toolbar...',
-      action: 'customize-toolbar'
-    });
-
-    if (itemData) {
-      if (itemData.id !== 'address-container') {
+    if (widgetId) {
+      const required = panelLayoutReady && rendererPanelLayout && rendererPanelLayout.isRequiredWidget
+        ? rendererPanelLayout.isRequiredWidget(widgetId)
+        : false;
+      if (!required) {
         menuItems.push({
-          label: 'Remove from Toolbar',
+          label: 'Remove “' + getPanelWidgetMenuLabel(widgetId) + '”',
           action: 'remove-item',
-          payload: { itemId: itemData.id }
+          payload: { widgetId: widgetId }
         });
       }
     }
-
-    menuItems.push({ type: 'separator' });
     menuItems.push({
-      label: 'Reset Toolbar to Default',
-      action: 'reset-toolbar'
+      label: isToolbarCustomizing ? 'Exit Panel Editing' : 'Edit Panel Layout…',
+      action: 'customize-toolbar'
     });
-
-    if (window.naptureAPI && window.naptureAPI.showTabContextMenu) {
-      window.naptureAPI.showTabContextMenu(menuItems, { x: e.clientX, y: e.clientY });
-      return;
-    }
-
-    const contextMenu = document.getElementById('tab-context-menu');
-    if (!contextMenu) return;
-    contextMenu.innerHTML = '';
-    menuItems.forEach(item => {
-      if (item.type === 'separator') {
-        const div = document.createElement('div');
-        div.className = 'menu-divider';
-        contextMenu.appendChild(div);
-        return;
-      }
-      const btn = document.createElement('button');
-      btn.className = 'menu-item';
-      const span = document.createElement('span');
-      span.textContent = item.label;
-      btn.appendChild(span);
-      btn.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        if (item.action === 'edit-custom-site') {
-          if (item.payload && item.payload.itemId) {
-            const itemToEdit = activeToolbarLayout.find(i => i.id === item.payload.itemId);
-            if (itemToEdit) openCustomizerEditLinkDialog(itemToEdit);
-          }
-        } else if (item.action === 'customize-toolbar') {
-          if (isToolbarCustomizing) stopToolbarCustomizing(true);
-          else startToolbarCustomizing();
-        } else if (item.action === 'remove-item') {
-          if (item.payload && item.payload.itemId) {
-            activeToolbarLayout = activeToolbarLayout.filter(i => i.id !== item.payload.itemId);
-            saveToolbarState();
-            renderToolbarCustomizable();
-            if (isToolbarCustomizing) renderCustomizerWorkspace();
-          }
-        } else if (item.action === 'reset-toolbar') {
-          activeToolbarLayout = JSON.parse(JSON.stringify(DEFAULT_TOOLBAR_LAYOUT_ITEMS));
-          saveToolbarState();
-          renderToolbarCustomizable();
-          if (isToolbarCustomizing) renderCustomizerWorkspace();
-        }
-        contextMenu.classList.add('hidden');
-      });
-      contextMenu.appendChild(btn);
-    });
-    contextMenu.classList.remove('hidden');
-    let x = e.clientX;
-    let y = e.clientY;
-    const rect = contextMenu.getBoundingClientRect();
-    if (x + rect.width > window.innerWidth - 10) x = Math.max(10, window.innerWidth - rect.width - 10);
-    if (y + rect.height > window.innerHeight - 10) y = Math.max(10, window.innerHeight - rect.height - 10);
-    contextMenu.style.left = `${x}px`;
-    contextMenu.style.top = `${y}px`;
+    menuItems.push({ type: 'separator' });
+    menuItems.push({ label: 'Reset Panel Layout', action: 'reset-toolbar' });
+    showPanelContextMenu(menuItems, { x: event.clientX, y: event.clientY }, event);
   });
 }
 
-// Global click to dismiss folder dropdowns
-document.addEventListener('click', (e) => {
-  if (!e.target.closest('.toolbar-folder-group')) {
-    document.querySelectorAll('.toolbar-folder-dropdown').forEach(d => d.classList.add('hidden'));
-  }
-});
-
-// Context menu action dispatch receiver
+// Actions dispatched by the native context-menu overlay.
 if (window.naptureAPI && window.naptureAPI.onTabContextMenuAction) {
   window.naptureAPI.onTabContextMenuAction((action, payload) => {
     if (typeof action === 'string' && action.indexOf('page-actions-') === 0) {
@@ -8502,41 +7957,19 @@ if (window.naptureAPI && window.naptureAPI.onTabContextMenuAction) {
       }
       return;
     }
-    if (action === 'edit-custom-site') {
-      if (payload && payload.itemId) {
-        const itemToEdit = activeToolbarLayout.find(i => i.id === payload.itemId);
-        if (itemToEdit) openCustomizerEditLinkDialog(itemToEdit);
-      }
-    } else if (action === 'customize-toolbar') {
-      if (isToolbarCustomizing) {
-        stopToolbarCustomizing(true);
-      } else {
-        startToolbarCustomizing();
-      }
-    } else if (action === 'remove-item') {
-      if (payload && payload.itemId) {
-        activeToolbarLayout = activeToolbarLayout.filter(i => i.id !== payload.itemId);
-        saveToolbarState();
-        renderToolbarCustomizable();
-        if (isToolbarCustomizing) renderCustomizerWorkspace();
-      }
-    } else if (action === 'reset-toolbar') {
-      activeToolbarLayout = JSON.parse(JSON.stringify(DEFAULT_TOOLBAR_LAYOUT_ITEMS));
-      saveToolbarState();
-      renderToolbarCustomizable();
-      if (isToolbarCustomizing) renderCustomizerWorkspace();
-    }
+    runPanelMenuAction(action, payload);
   });
 }
 
-// IPC Listener to start toolbar customize from Settings or brand menu
+// Settings → Customize Toolbar asks the main process to focus this window and
+// start the panel editor.
 if (window.naptureAPI && window.naptureAPI.onStartToolbarCustomize) {
   window.naptureAPI.onStartToolbarCustomize(() => {
     startToolbarCustomizing();
   });
 }
 
-// IPC Listener for toolbar folder dropdown items (renders over WebContentsViews)
+// Folder widgets in older layouts still open their native dropdown menus.
 if (window.naptureAPI && window.naptureAPI.onToolbarFolderItemClicked) {
   window.naptureAPI.onToolbarFolderItemClicked((child) => {
     if (!child || isToolbarCustomizing) return;
@@ -8554,229 +7987,6 @@ if (window.naptureAPI && window.naptureAPI.onToolbarFolderItemClicked) {
       if (window.naptureAPI && window.naptureAPI.navigate) window.naptureAPI.navigate(homeUrl);
     }
   });
-}
-
-// Render and manage dynamic sidebar bottom buttons
-function renderSidebarBottom() {
-  const sidebarBottom = document.getElementById('sidebar-bottom');
-  if (!sidebarBottom) return;
-
-  sidebarBottom.innerHTML = '';
-
-  if (isToolbarCustomizing) {
-    sidebarBottom.classList.toggle('is-full', activeSidebarBottomLayout.length >= 3);
-
-    sidebarBottom.ondragover = (e) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = (activeSidebarBottomLayout.length >= 3 && draggedSidebarIdx === null) ? 'none' : 'move';
-    };
-
-    sidebarBottom.ondrop = (e) => {
-      if (e.target === sidebarBottom || !e.target.closest('.sidebar-bottom-item-wrapper')) {
-        e.preventDefault();
-        const wrappers = Array.from(sidebarBottom.querySelectorAll('.sidebar-bottom-item-wrapper'));
-        let targetIdx = wrappers.length;
-        for (let i = 0; i < wrappers.length; i++) {
-          const rect = wrappers[i].getBoundingClientRect();
-          if (e.clientX < rect.left + rect.width / 2) {
-            targetIdx = i;
-            break;
-          }
-        }
-        handleSidebarBottomInsert(targetIdx);
-      }
-    };
-  } else {
-    sidebarBottom.ondragover = null;
-    sidebarBottom.ondrop = null;
-    sidebarBottom.classList.remove('is-full');
-  }
-
-  activeSidebarBottomLayout.forEach((item, index) => {
-    if (item.enabled === false) return;
-
-    const wrapper = document.createElement('div');
-    wrapper.className = 'sidebar-bottom-item-wrapper';
-    wrapper.dataset.id = item.id;
-    wrapper.dataset.type = item.type || 'system';
-    wrapper.dataset.index = index;
-
-    if (isToolbarCustomizing) {
-      wrapper.setAttribute('draggable', 'true');
-      wrapper.title = t('sidebar_drag_tip');
-
-      wrapper.addEventListener('dragstart', (e) => {
-        draggedSidebarIdx = index;
-        draggedTopBarIdx = null;
-        draggedPaletteItem = null;
-        wrapper.classList.add('dragging');
-        e.dataTransfer.setData('text/plain', item.id);
-        e.dataTransfer.effectAllowed = 'all';
-      });
-
-      wrapper.addEventListener('dragend', () => {
-        wrapper.classList.remove('dragging');
-        draggedSidebarIdx = null;
-      });
-
-      wrapper.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = 'move';
-      });
-
-      wrapper.addEventListener('drop', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const rect = wrapper.getBoundingClientRect();
-        const isLeft = (e.clientX - rect.left) < (rect.width / 2);
-        const targetIdx = isLeft ? index : index + 1;
-        handleSidebarBottomInsert(targetIdx);
-      });
-    }
-
-    const btn = document.createElement('button');
-    btn.className = 'sidebar-action-btn';
-    btn.id = item.id;
-    btn.setAttribute('aria-label', item.name || item.id);
-
-    if (item.id === 'downloads-btn') {
-      btn.title = t('recent_downloads');
-      btn.innerHTML = `
-        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-          <polyline points="7 10 12 15 17 10"></polyline>
-          <line x1="12" y1="15" x2="12" y2="3"></line>
-        </svg>
-      `;
-      btn.addEventListener('click', (e) => {
-        if (isToolbarCustomizing) return;
-        e.stopPropagation();
-        toggleOmnibarDownloadsPopup(btn);
-      });
-    } else if (item.id === 'history-btn') {
-      btn.title = t('history_title');
-      btn.innerHTML = `
-        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"></circle>
-          <polyline points="12 6 12 12 16 14"></polyline>
-        </svg>
-      `;
-      btn.addEventListener('click', (e) => {
-        if (isToolbarCustomizing) return;
-        e.stopPropagation();
-        toggleOmnibarHistoryPopup(btn);
-      });
-    } else if (item.id === 'newtab-btn' || item.id === 'new-tab-btn') {
-      btn.id = 'new-tab-btn';
-      btn.title = t('new_tab');
-      btn.innerHTML = `
-        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="12" y1="5" x2="12" y2="19"></line>
-          <line x1="5" y1="12" x2="19" y2="12"></line>
-        </svg>
-      `;
-      btn.addEventListener('click', () => {
-        if (isToolbarCustomizing) return;
-        if (typeof createTab === 'function') createTab('napture://welcome');
-      });
-    } else if (item.id === 'home-btn') {
-      btn.title = t('toolbar_home');
-      btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>`;
-      btn.addEventListener('click', () => {
-        if (isToolbarCustomizing) return;
-        const homeUrl = (currentSettings && currentSettings.homeUrl) || 'napture://welcome';
-        if (window.naptureAPI && window.naptureAPI.navigate) window.naptureAPI.navigate(homeUrl);
-      });
-    } else if (item.id === 'back-btn') {
-      btn.title = t('back');
-      btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="15 18 9 12 15 6"></polyline></svg>`;
-      btn.addEventListener('click', () => {
-        if (isToolbarCustomizing) return;
-        if (window.naptureAPI && window.naptureAPI.goBack) window.naptureAPI.goBack();
-      });
-    } else if (item.id === 'forward-btn') {
-      btn.title = t('forward');
-      btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
-      btn.addEventListener('click', () => {
-        if (isToolbarCustomizing) return;
-        if (window.naptureAPI && window.naptureAPI.goForward) window.naptureAPI.goForward();
-      });
-    } else if (item.id === 'reload-btn') {
-      btn.title = t('reload');
-      btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path></svg>`;
-      btn.addEventListener('click', () => {
-        if (isToolbarCustomizing) return;
-        if (window.naptureAPI && window.naptureAPI.reload) window.naptureAPI.reload();
-      });
-    } else if (item.id === 'bookmarks-btn') {
-      btn.title = t('bookmarks');
-      btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
-      btn.addEventListener('click', () => {
-        if (isToolbarCustomizing) return;
-        const sidebar = document.getElementById('sidebar');
-        if (sidebar) sidebar.classList.toggle('collapsed');
-      });
-    } else if (item.type === 'link') {
-      btn.title = item.name || t('link');
-      const favUrl = item.favicon || getFaviconForUrl(item.url);
-      if (favUrl) {
-        btn.innerHTML = `<img src="${escapeHtml(favUrl)}" width="16" height="16" alt="" onerror="this.style.display='none';">`;
-      } else {
-        btn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>`;
-      }
-      btn.addEventListener('click', () => {
-        if (isToolbarCustomizing) return;
-        if (typeof createTab === 'function') createTab(item.url, true);
-        else if (window.naptureAPI && window.naptureAPI.navigate) window.naptureAPI.navigate(item.url);
-      });
-    } else if (item.type === 'separator') {
-      btn.className = 'sidebar-separator';
-      btn.style.width = '1px';
-      btn.style.height = '24px';
-      btn.style.background = 'var(--border-subtle, rgba(255,255,255,0.1))';
-      btn.style.margin = '0 4px';
-    } else if (item.type === 'margin') {
-      btn.className = 'sidebar-spacer';
-      btn.style.flex = '1';
-      btn.style.minWidth = '8px';
-      btn.style.background = 'transparent';
-      btn.style.border = 'none';
-    }
-
-    wrapper.appendChild(btn);
-    sidebarBottom.appendChild(wrapper);
-  });
-
-  if (isToolbarCustomizing) {
-    const emptyCount = 3 - activeSidebarBottomLayout.length;
-    for (let i = 0; i < emptyCount; i++) {
-      const slot = document.createElement('div');
-      slot.className = 'sidebar-bottom-slot-empty';
-      slot.title = t('sidebar_slot_tip');
-      slot.innerHTML = '<span style="opacity: 0.5;">+</span>';
-
-      slot.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = 'move';
-        slot.classList.add('dragover');
-      });
-
-      slot.addEventListener('dragleave', () => {
-        slot.classList.remove('dragover');
-      });
-
-      slot.addEventListener('drop', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        slot.classList.remove('dragover');
-        handleSidebarBottomInsert(activeSidebarBottomLayout.length);
-      });
-
-      sidebarBottom.appendChild(slot);
-    }
-  }
 }
 
 // Firefox-Style Omnibar Popups
@@ -9134,11 +8344,108 @@ if (window.naptureAPI && window.naptureAPI.onOmnibarPopupAction) {
   });
 }
 
-// Initialize toolbar and sidebar bottom on load
+// ---------------------------------------------------------------------------
+// Panel & widget chrome wiring
+// ---------------------------------------------------------------------------
+let panelLayoutReady = false;
+
+function initializePanelLayout() {
+  if (!rendererPanelLayout || typeof rendererPanelLayout.init !== 'function') return;
+  panelLayoutReady = true;
+  rendererPanelLayout.init({
+    t: t,
+    escapeHtml: escapeHtml,
+    getSettings: () => currentSettings,
+    saveSetting: (key, value) => {
+      if (window.naptureAPI && window.naptureAPI.saveSetting) {
+        return window.naptureAPI.saveSetting(key, value);
+      }
+      return null;
+    },
+    createTab: (url, switchTo) => createTab(url, switchTo),
+    navigate: (url) => {
+      if (window.naptureAPI && window.naptureAPI.navigate) window.naptureAPI.navigate(url);
+    },
+    toggleDownloads: (btn) => toggleOmnibarDownloadsPopup(btn),
+    toggleHistory: (btn) => toggleOmnibarHistoryPopup(btn),
+    toggleBookmarks: () => {
+      if (typeof setSidebarCollapsed === 'function') setSidebarCollapsed(!sidebarCollapsed);
+    },
+    stopEditing: (saveChanges) => stopToolbarCustomizing(saveChanges),
+    syncViewSize: () => sendViewResize(),
+    getExtensionPaletteItems: () => getExtensionPaletteItems(),
+    getExtensionDescriptor: (id) => getExtensionDescriptor(id),
+    extensionIconMarkup: (descriptor, size) => extensionIconMarkup(descriptor, size),
+    openExtensionPopup: (extensionId, rect) => {
+      if (window.naptureAPI && window.naptureAPI.openExtensionPopup) {
+        window.naptureAPI.openExtensionPopup({
+          extensionId: extensionId,
+          rect: {
+            left: Math.round(rect.left),
+            right: Math.round(rect.right),
+            top: Math.round(rect.top),
+            bottom: Math.round(rect.bottom)
+          }
+        });
+      }
+    },
+    getFaviconForUrl: (url) => getFaviconForUrl(url),
+    getSidebarWidth: () => currentSidebarWidth,
+    isLegacyToolbarDefault: () => {
+      try {
+        const saved = currentSettings && currentSettings.toolbarLayout;
+        const savedBottom = currentSettings && currentSettings.sidebarBottomLayout;
+        const parsed = saved ? (typeof saved === 'string' ? JSON.parse(saved) : saved) : DEFAULT_TOOLBAR_LAYOUT_ITEMS;
+        const parsedBottom = savedBottom
+          ? (typeof savedBottom === 'string' ? JSON.parse(savedBottom) : savedBottom)
+          : DEFAULT_SIDEBAR_BOTTOM_LAYOUT;
+        const ids = (parsed) => (Array.isArray(parsed) ? parsed : []).map((item) => item && item.id).join('|');
+        const idsBottom = (parsed) => (Array.isArray(parsed) ? parsed : []).map((item) => item && item.id).join('|');
+        return ids(parsed) === ids(DEFAULT_TOOLBAR_LAYOUT_ITEMS) &&
+          idsBottom(parsedBottom) === idsBottom(DEFAULT_SIDEBAR_BOTTOM_LAYOUT);
+      } catch (e) {
+        return true;
+      }
+    },
+    toast: (message) => showToast(message)
+  });
+}
+
+function panelLayoutSyncAllowed() {
+  return panelLayoutReady && rendererPanelLayout && typeof rendererPanelLayout.syncFromSettings === 'function';
+}
+
+function syncPanelLayoutFromSettings() {
+  if (!panelLayoutSyncAllowed() || isToolbarCustomizing) return;
+  rendererPanelLayout.syncFromSettings();
+}
+
+function persistPanelLayoutSnapshot() {
+  if (!panelLayoutReady || !rendererPanelLayout || typeof rendererPanelLayout.getSerializedLayout !== 'function') return;
+  const json = rendererPanelLayout.getSerializedLayout();
+  if (!json) return;
+  currentSettings.panelLayout = json;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem('napture-panel-layout', json);
+  } catch (e) {}
+  if (window.naptureAPI && window.naptureAPI.saveSetting) {
+    try {
+      const pending = window.naptureAPI.saveSetting('panelLayout', json);
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch (e) {}
+  }
+}
+
+function refreshPanelChromeSizes() {
+  if (panelLayoutReady && rendererPanelLayout && rendererPanelLayout.syncSizes) {
+    rendererPanelLayout.syncSizes();
+  }
+}
+
+// Initialize the panel/widget chrome on load
 loadToolbarState();
 loadSidebarBottomState();
-renderToolbarCustomizable();
-renderSidebarBottom();
+initializePanelLayout();
 loadExtensionDescriptors();
 
 // Expose the address-bar/security helpers when the controller is loaded as a
