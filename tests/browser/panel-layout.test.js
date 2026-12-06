@@ -471,6 +471,29 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/\.sidebar-bottom\.panel-widgets-host\s*\{[^}]*flex-direction:\s*row/s);
   });
 
+  it('leaves sidebar buttons at the top when no tabs or spacer pushes them down', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const sidebarModel = panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-sidebar');
+    sidebarModel.widgets = [
+      { id: 'downloads-btn', type: 'system', enabled: true },
+      { id: 'history-btn', type: 'system', enabled: true },
+      { id: 'newtab-btn', type: 'system', enabled: true }
+    ];
+    panelLayout.render();
+
+    const topHost = document.querySelector('#sidebar .sidebar-top');
+    const bottomHost = document.querySelector('#sidebar .sidebar-bottom');
+    const ids = (host) => Array.from(host.querySelectorAll(':scope > .panel-widget')).map((widget) => widget.dataset.widgetId);
+
+    // With nothing acting as a filler, the buttons are ordinary widgets in
+    // normal order instead of being promoted into the bottom action row.
+    expect(ids(topHost)).toEqual(['downloads-btn', 'history-btn', 'newtab-btn']);
+    expect(bottomHost.classList.contains('is-empty')).toBe(true);
+    expect(bottomHost.querySelectorAll('.panel-widget').length).toBe(0);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
   it('makes tabs the flexible filler and top-aligns the tab list', () => {
     expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--tabs\s*\{[^}]*flex:\s*1 1 auto/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--tabs #tabs-container\s*\{[^}]*flex:\s*1 1 auto/s);
@@ -625,7 +648,7 @@ describe('KDE-style panel and widget chrome', () => {
     panelLayout.render();
   });
 
-  it('promotes trailing compact widgets into an action row without tabs or a spacer', () => {
+  it('keeps trailing compact widgets in the normal flow without tabs or a spacer', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
     const layout = panelLayout.getLayout();
     layout.panels.push({
@@ -644,34 +667,24 @@ describe('KDE-style panel and widget chrome', () => {
 
     const panel = document.getElementById('napture-panel-test-trailing-actions');
     const topHost = panel.querySelector(':scope > .panel-widgets');
-    const actionHost = panel.querySelector(':scope > .panel-actions');
     const ids = (host) => Array.from(host.querySelectorAll(':scope > .panel-widget')).map((widget) => widget.dataset.widgetId);
 
-    expect(ids(topHost)).toEqual(['test-trailing-separator']);
-    expect(ids(actionHost)).toEqual(['test-trailing-a', 'test-trailing-b', 'test-trailing-c']);
+    // Nothing in the panel pushes the buttons down, so they stay in normal
+    // widget order at the top instead of becoming a bottom action row.
+    expect(ids(topHost)).toEqual(['test-trailing-separator', 'test-trailing-a', 'test-trailing-b', 'test-trailing-c']);
+    expect(panel.querySelector(':scope > .panel-actions')).toBeNull();
 
+    // Narrow rails keep the same order; there is no action grid to fold.
     const model = panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-trailing-actions');
     model.thickness = 80;
     panelLayout.render();
-    expect(ids(actionHost)).toEqual(['test-trailing-c', 'test-trailing-b', 'test-trailing-a']);
+    expect(panel.classList.contains('panel-is-narrow')).toBe(true);
+    expect(ids(topHost)).toEqual(['test-trailing-separator', 'test-trailing-a', 'test-trailing-b', 'test-trailing-c']);
 
-    // The compact breakpoint is inclusive at 120px; 121px returns to the
-    // expanded row and its original order.
     model.thickness = 121;
     panelLayout.render();
     expect(panel.classList.contains('panel-is-narrow')).toBe(false);
-    expect(ids(actionHost)).toEqual(['test-trailing-a', 'test-trailing-b', 'test-trailing-c']);
-    model.thickness = 120;
-    panelLayout.render();
-    expect(panel.classList.contains('panel-is-narrow')).toBe(true);
-    expect(ids(actionHost)).toEqual(['test-trailing-c', 'test-trailing-b', 'test-trailing-a']);
-
-    // Removing every action leaves an empty, hidden host instead of stale
-    // widgets or a phantom action row.
-    model.widgets = [{ id: 'test-trailing-separator', type: 'separator' }];
-    panelLayout.render();
-    expect(actionHost.classList.contains('is-empty')).toBe(true);
-    expect(actionHost.querySelectorAll('.panel-widget').length).toBe(0);
+    expect(ids(topHost)).toEqual(['test-trailing-separator', 'test-trailing-a', 'test-trailing-b', 'test-trailing-c']);
 
     panelLayout.getLayout().panels = panelLayout.getLayout().panels.filter((candidate) => candidate.id !== 'test-trailing-actions');
     panelLayout.render();

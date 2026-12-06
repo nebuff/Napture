@@ -1019,10 +1019,6 @@
     return null;
   }
 
-  function isActionRowItem(item) {
-    return !!item && ['system', 'brand', 'window-controls', 'link', 'extension', 'separator'].includes(item.type);
-  }
-
   function widgetClassNames(item) {
     const classes = [];
     if (item.type === 'system') {
@@ -1612,9 +1608,10 @@
     const visibleWidgets = panel.widgets.filter((item) => item && item.enabled !== false);
     el.classList.toggle('panel-is-empty', visibleWidgets.length === 0);
 
-    // The sidebar keeps its actions in a real bottom row. Tabs are the
-    // flexible filler, so everything after them is pushed down; without a
-    // tabs widget the last flexible spacer does the same job.
+    // The sidebar keeps its actions in a real bottom row, but only when a
+    // widget actually pushes them down: tabs are the flexible filler, and a
+    // spacer does the same job. Without either, widgets are ordinary content
+    // and flow from the top of the panel, so trailing buttons stay in place.
     const sidebar = panel.id === 'panel-sidebar';
     let bottomStart = visibleWidgets.length;
     if (!horizontal) {
@@ -1628,15 +1625,6 @@
             break;
           }
         }
-      }
-      // A vertical panel with no tabs or spacer can still have a group of
-      // buttons at its end. Treat that trailing compact run as the same action
-      // row so it wraps while open and folds into a column in the rail.
-      if (bottomStart === visibleWidgets.length) {
-        let start = visibleWidgets.length;
-        while (start > 0 && isActionRowItem(visibleWidgets[start - 1])) start -= 1;
-        const actions = visibleWidgets.slice(start).filter((item) => item.type !== 'separator').length;
-        if (start < visibleWidgets.length && actions >= 2) bottomStart = start;
       }
       // In an extra vertical panel the separator belongs to the content above
       // the action row, not to the wrap grid itself; otherwise reversing the
