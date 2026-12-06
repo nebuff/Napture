@@ -162,12 +162,15 @@ let draggedTab = null;
 let dragCounter = 0;
 let draggedPinnedSite = null;
 let tabsDragCounter = 0;
-// Empty-sidebar drag gesture: pressing empty space arms a drag that opens a
-// new window when released outside the sidebar. The flags are shared with the
-// tab/bookmark drop handlers so those never treat this gesture as a tab drag.
+// Empty-sidebar drag gesture: pressing empty space in any left/right sidebar
+// arms a drag that opens a new window when released outside that sidebar. The
+// flags are shared with the tab/bookmark drop handlers so those never treat
+// this gesture as a tab drag.
 let sidebarWindowDragArmed = false;
 let sidebarWindowDragActive = false;
 let sidebarWindowDragCanceled = false;
+let sidebarWindowDragHost = null;
+let sidebarWindowDragPanel = null;
 let draggedTopBarIdx = null;
 let draggedSidebarIdx = null;
 let draggedPaletteItem = null;
@@ -4679,6 +4682,7 @@ const menuItemNewTab = document.getElementById('menu-item-new-tab');
 const menuItemNewContainerTab = document.getElementById('menu-item-new-container-tab');
 const menuItemHistory = document.getElementById('menu-item-history');
 const menuItemDownloads = document.getElementById('menu-item-downloads');
+const menuItemEditLayout = document.getElementById('menu-item-edit-layout');
 const menuItemAbout = document.getElementById('menu-item-about');
 const menuItemSettings = document.getElementById('menu-item-settings');
 const menuItemShortcuts = document.getElementById('menu-item-shortcuts');
@@ -4718,6 +4722,7 @@ function buildNaptureMenuItems() {
     { label: t('new_container_tab'), icon: getNaptureMenuIcon('menu-item-new-container-tab'), submenu: containerSubmenu },
     { label: t('history'), icon: getNaptureMenuIcon('menu-item-history'), action: 'napture-menu-history' },
     { label: t('nav_downloads'), icon: getNaptureMenuIcon('menu-item-downloads'), action: 'napture-menu-downloads' },
+    { label: t('edit_layout'), icon: getNaptureMenuIcon('menu-item-edit-layout'), action: 'napture-menu-edit-layout' },
     { type: 'separator' },
     { label: t('settings'), icon: getNaptureMenuIcon('menu-item-settings'), action: 'napture-menu-settings' },
     { label: t('shortcuts'), icon: getNaptureMenuIcon('menu-item-shortcuts'), action: 'napture-menu-shortcuts' },
@@ -4873,6 +4878,9 @@ function executeMenuAction(actionName) {
     case 'downloads':
       openInternalPage('napture://downloads', 'Downloads');
       break;
+    case 'edit-layout':
+      startToolbarCustomizing();
+      break;
     case 'about':
       openInternalPage('napture://about/', 'About Napture');
       break;
@@ -5008,6 +5016,7 @@ function bindMenuItem(el, actionName) {
 bindMenuItem(menuItemNewTab, 'new-tab');
 bindMenuItem(menuItemHistory, 'history');
 bindMenuItem(menuItemDownloads, 'downloads');
+bindMenuItem(menuItemEditLayout, 'edit-layout');
 bindMenuItem(menuItemAbout, 'about');
 bindMenuItem(menuItemSettings, 'settings');
 bindMenuItem(menuItemShortcuts, 'shortcuts');
@@ -6138,89 +6147,130 @@ if (sidebarEl) {
     }
   });
 
-  // Drag from an empty part of the sidebar and release outside it to open a
-  // new window on the new tab screen. This mirrors dragging a tab out of the
-  // window, except the new window starts with a welcome tab instead of the
-  // dragged tab.
-  const SIDEBAR_WINDOW_DRAG_BLOCKER = '.tab, .bookmark-item, .shortcut-btn, .sidebar-resizer, button, a, input, textarea, select, [draggable="true"], .history-panel, .downloads-panel, .quick-menu-panel, .activity-card';
+  // Drag from empty space in any sidebar and release outside that sidebar to
+  // open a new window on the new tab screen. This mirrors dragging a tab out
+  // of the window, except the new window starts with a welcome tab. Extra
+  // vertical panels use the same gesture; top and bottom panels do not.
+  const SIDEBAR_WINDOW_DRAG_PANEL_SELECTOR = '#sidebar, #panel-dock-left > .chrome-panel, #panel-dock-right > .chrome-panel';
+  const SIDEBAR_WINDOW_DRAG_BLOCKER = '.tab, .bookmark-item, .bookmark-folder, .shortcut-btn, .sidebar-resizer, .panel-resizer, .panel-widget-remove, .panel-widget-width-resizer, #address-container, .napture-dropdown-menu, #napture-main-menu, button, a, input, textarea, select, [draggable="true"], [contenteditable="true"], .history-panel, .downloads-panel, .quick-menu-panel, .activity-card';
 
-  const isSidebarWindowDragOrigin = (target) => {
-    if (!sidebarTopEl || !target || !sidebarTopEl.contains(target)) return false;
-    if (target === sidebarTopEl) return true;
+  const getSidebarDragPanel = (target) => {
+    if (!target || typeof target.closest !== 'function') return null;
+    const panel = target.closest(SIDEBAR_WINDOW_DRAG_PANEL_SELECTOR);
+    if (!panel) return null;
+    // Only the left and right docks are sidebars. This also keeps a future
+    // matching top/bottom panel on the normal window-drag path.
+    if (!panel.closest('#panel-dock-left, #panel-dock-right')) return null;
+    return panel;
+  };
+
+  const getSidebarDragHost = (panel) => {
+    if (!panel) return null;
+    if (panel.id === 'sidebar') return sidebarTopEl;
+    return panel.querySelector(':scope > .panel-widgets');
+  };
+
+  const isSidebarWindowDragOrigin = (panel, host, target) => {
+    if (!panel || !host || !target || !host.contains(target)) return false;
+    if (target === host) return true;
     if (typeof target.closest !== 'function') return false;
-    return !target.closest(SIDEBAR_WINDOW_DRAG_BLOCKER);
+    if (target.closest(SIDEBAR_WINDOW_DRAG_BLOCKER)) return false;
+    return target.closest(SIDEBAR_WINDOW_DRAG_PANEL_SELECTOR) === panel;
   };
 
   const resetSidebarWindowDrag = () => {
     sidebarWindowDragArmed = false;
     sidebarWindowDragActive = false;
     sidebarWindowDragCanceled = false;
-    if (sidebarTopEl) sidebarTopEl.draggable = false;
+    if (sidebarWindowDragHost) sidebarWindowDragHost.draggable = false;
+    sidebarWindowDragHost = null;
+    sidebarWindowDragPanel = null;
     document.body.classList.remove('is-dragging-sidebar-window');
     removeDragGhost();
   };
 
-  if (sidebarTopEl) {
-    sidebarTopEl.addEventListener('mousedown', (e) => {
-      // Only a primary press on empty sidebar space arms the gesture. Tabs,
-      // pinned sites, bookmarks and controls keep their own drag behaviour.
-      if (e.button !== 0 || isToolbarCustomizing || !isSidebarWindowDragOrigin(e.target)) {
-        if (e.button === 0) sidebarTopEl.draggable = false;
-        return;
-      }
-      sidebarWindowDragArmed = true;
-      sidebarWindowDragCanceled = false;
-      // Set only for this press: making the whole sidebar permanently
-      // draggable would interfere with text selection and child drags.
-      sidebarTopEl.draggable = true;
-    });
-
-    sidebarTopEl.addEventListener('dragstart', (e) => {
-      if (!sidebarWindowDragArmed) return;
-      sidebarWindowDragArmed = false;
-      sidebarWindowDragActive = true;
-      document.body.classList.add('is-dragging-sidebar-window');
-      if (e.dataTransfer) {
-        e.dataTransfer.setDragImage(emptyDragImage, 0, 0);
-        e.dataTransfer.effectAllowed = 'move';
-        // Private type: dropping this on page content stays inert.
-        e.dataTransfer.setData('application/x-napture-new-window', '1');
-      }
-      createDragGhost({ title: 'New Window' });
-      updateDragGhostPosition(e);
-    });
-
-    sidebarTopEl.addEventListener('dragend', (e) => {
-      const wasActive = sidebarWindowDragActive;
-      const canceled = sidebarWindowDragCanceled;
-      resetSidebarWindowDrag();
-      if (!wasActive || canceled) return;
-
-      // dragend reports the release point even when the pointer was over the
-      // native page view or outside the window, so the sidebar bounds decide
-      // whether the gesture completed outside it.
-      const x = Number.isFinite(e.clientX) ? e.clientX : 0;
-      const y = Number.isFinite(e.clientY) ? e.clientY : 0;
-      const rect = sidebarEl.getBoundingClientRect();
-      const releasedOutside = x < rect.left || x > rect.right || y < rect.top || y > rect.bottom;
-      if (releasedOutside && window.naptureAPI && typeof window.naptureAPI.openNewWindow === 'function') {
-        window.naptureAPI.openNewWindow();
-      }
-    });
-
-    // A press that never became a drag (or a drag canceled before dragstart)
-    // must leave the sidebar non-draggable again.
-    document.addEventListener('mouseup', () => {
-      if (sidebarWindowDragActive) return; // dragend owns the active drag
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    if (isToolbarCustomizing) {
       if (sidebarWindowDragArmed) resetSidebarWindowDrag();
-    });
+      return;
+    }
 
-    window.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      if (sidebarWindowDragActive) sidebarWindowDragCanceled = true;
-      else if (sidebarWindowDragArmed) resetSidebarWindowDrag();
-    });
-  }
+    const panel = getSidebarDragPanel(e.target);
+    const host = getSidebarDragHost(panel);
+    if (!panel || !host) {
+      if (sidebarWindowDragArmed && !sidebarWindowDragActive) resetSidebarWindowDrag();
+      return;
+    }
+
+    if (!isSidebarWindowDragOrigin(panel, host, e.target)) {
+      // Tabs, pins, bookmarks and controls keep their own drag behaviour.
+      host.draggable = false;
+      if (sidebarWindowDragArmed && sidebarWindowDragHost === host) resetSidebarWindowDrag();
+      return;
+    }
+
+    if (sidebarWindowDragArmed && sidebarWindowDragHost !== host) resetSidebarWindowDrag();
+    sidebarWindowDragArmed = true;
+    sidebarWindowDragCanceled = false;
+    sidebarWindowDragPanel = panel;
+    sidebarWindowDragHost = host;
+    // Set only for this press: making the whole sidebar permanently draggable
+    // would interfere with text selection and child drags.
+    host.draggable = true;
+  }, true);
+
+  document.addEventListener('dragstart', (e) => {
+    if (!sidebarWindowDragArmed || !sidebarWindowDragHost || e.target !== sidebarWindowDragHost) return;
+    sidebarWindowDragArmed = false;
+    sidebarWindowDragActive = true;
+    document.body.classList.add('is-dragging-sidebar-window');
+    if (e.dataTransfer) {
+      e.dataTransfer.setDragImage(emptyDragImage, 0, 0);
+      e.dataTransfer.effectAllowed = 'move';
+      // Private type: dropping this on page content stays inert.
+      e.dataTransfer.setData('application/x-napture-new-window', '1');
+    }
+    createDragGhost({ title: 'New Window' });
+    updateDragGhostPosition(e);
+  }, true);
+
+  document.addEventListener('dragend', (e) => {
+    if (!sidebarWindowDragActive) {
+      if (sidebarWindowDragArmed) resetSidebarWindowDrag();
+      return;
+    }
+    if (sidebarWindowDragHost && e.target !== sidebarWindowDragHost) return;
+
+    const panel = sidebarWindowDragPanel;
+    const canceled = sidebarWindowDragCanceled;
+    resetSidebarWindowDrag();
+    if (canceled || !panel) return;
+
+    // dragend reports the release point even when the pointer was over the
+    // native page view or outside the window, so the sidebar bounds decide
+    // whether the gesture completed outside it.
+    const x = Number.isFinite(e.clientX) ? e.clientX : 0;
+    const y = Number.isFinite(e.clientY) ? e.clientY : 0;
+    const rect = panel.getBoundingClientRect();
+    const releasedOutside = x < rect.left || x > rect.right || y < rect.top || y > rect.bottom;
+    if (releasedOutside && window.naptureAPI && typeof window.naptureAPI.openNewWindow === 'function') {
+      window.naptureAPI.openNewWindow();
+    }
+  }, true);
+
+  // A press that never became a drag (or a drag canceled before dragstart)
+  // must leave the sidebar non-draggable again.
+  document.addEventListener('mouseup', () => {
+    if (sidebarWindowDragActive) return; // dragend owns the active drag
+    if (sidebarWindowDragArmed) resetSidebarWindowDrag();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (sidebarWindowDragActive) sidebarWindowDragCanceled = true;
+    else if (sidebarWindowDragArmed) resetSidebarWindowDrag();
+  });
 }
 
 // Debounce helper using requestAnimationFrame for high performance scroll masking
@@ -7938,6 +7988,19 @@ function runPanelMenuAction(action, payload) {
   }
 }
 
+// Blank panel space is any part of the panel that is not an interactive
+// control or an actual tab/bookmark row. Empty tabs and bookmark sections are
+// visually blank, so they use the Napture menu like the rest of the panel.
+function isPanelBlankSpaceTarget(target) {
+  if (!target || !target.closest) return false;
+  if (target.closest('button, input, textarea, select, a, .tab, .shortcut-btn, .bookmark-item, .bookmark-folder, .panel-resizer, .sidebar-resizer, .napture-dropdown-menu, #napture-main-menu, #address-suggestions')) return false;
+  const widget = target.closest('.panel-widget');
+  if (!widget) return true;
+  if (widget.classList.contains('panel-widget--spacer')) return true;
+  if (target.closest('.tabs-section, #tabs-container, .bookmarks-section')) return true;
+  return false;
+}
+
 // Right-clicking browser chrome opens the panel layout menu. The address bar
 // keeps the native edit menu so cut/copy/paste still work.
 if (typeof document !== 'undefined') {
@@ -7955,6 +8018,22 @@ if (typeof document !== 'undefined') {
   }, true);
 }
 
+// Extra panels have no legacy context-menu owner. Their blank space uses the
+// same Napture menu; widgets and controls keep their native behavior.
+if (typeof document !== 'undefined') {
+  document.addEventListener('contextmenu', (event) => {
+    if (isToolbarCustomizing) return;
+    const target = event.target;
+    if (!target || !target.closest) return;
+    const panel = target.closest('.chrome-panel.panel-extra');
+    if (!panel) return;
+    if (!isPanelBlankSpaceTarget(target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openNaptureMainMenu({ x: event.clientX, y: event.clientY });
+  });
+}
+
 if (headerBarEl) {
   headerBarEl.addEventListener('contextmenu', (event) => {
     if (event.defaultPrevented) return;
@@ -7963,9 +8042,20 @@ if (headerBarEl) {
     if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') return;
     // Tabs, pins and bookmarks keep their own item menus even when the widget
     // is docked in the top or bottom bar; the brand opens the Napture menu.
-    if (event.target.closest && event.target.closest('.tab, .shortcut-btn, .bookmark-item, .bookmarks-section, .tabs-section, #tabs-container, #brand-menu-btn, #napture-main-menu, .napture-dropdown-menu')) return;
+    if (event.target.closest && event.target.closest('.tab, .shortcut-btn, .bookmark-item, #brand-menu-btn, #napture-main-menu, .napture-dropdown-menu')) return;
     const widgetEl = event.target.closest ? event.target.closest('.panel-widget') : null;
     const widgetId = widgetEl ? widgetEl.dataset.widgetId : null;
+    if (isPanelBlankSpaceTarget(event.target)) {
+      // Empty panel space, including spacer widgets and the unused part of
+      // tabs/bookmark widgets, opens the Napture menu. Real widget controls
+      // keep their remove/edit menu below.
+      if (isToolbarCustomizing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openNaptureMainMenu({ x: event.clientX, y: event.clientY });
+      return;
+    }
+    if (!widgetId) return;
     const menuItems = [];
     if (widgetId) {
       const required = panelLayoutReady && rendererPanelLayout && rendererPanelLayout.isRequiredWidget

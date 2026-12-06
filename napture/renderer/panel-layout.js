@@ -697,7 +697,7 @@
   function panelActionStateFor(host) {
     let state = panelActionState.get(host);
     if (!state) {
-      state = { order: [], rows: [], expandedWidth: 0, narrow: undefined };
+      state = { order: [], rows: [], expandedWidth: 0, narrow: undefined, lastExpanded: false };
       panelActionState.set(host, state);
     }
     return state;
@@ -736,7 +736,7 @@
     const rows = [[]];
     let used = 0;
     children.forEach((child) => {
-      const width = child.offsetWidth || 32;
+      const width = child.dataset.widgetType === 'separator' ? 9 : (child.offsetWidth || 32);
       const row = rows[rows.length - 1];
       if (row.length && used + 4 + width > available) {
         rows.push([]);
@@ -810,6 +810,7 @@
     state.narrow = narrow;
 
     if (!narrow) {
+      state.lastExpanded = true;
       orderSidebarWidgets(host, state.order);
       updatePanelActionSeparatorMode(host);
       capturePanelActionRows(host, state);
@@ -822,11 +823,15 @@
     let rows = state.rows
       .map((row) => row.filter((id) => present.has(id)))
       .filter((row) => row.length);
-    if (!rows.length) rows = estimatePanelActionRows(host, state);
+    if (!rows.length && state.lastExpanded) rows = estimatePanelActionRows(host, state);
     if (!rows.length) {
-      // No measurable expanded row yet (for example when the session starts
-      // with the rail already collapsed). A single row simply reverses.
-      orderSidebarWidgets(host, children.slice().reverse().map((child) => child.dataset.widgetId));
+      // A panel born in the rail has no expanded grid to fold back, so keep
+      // its model order. A panel that was expanded first falls back to a
+      // single reversed row when the row geometry was never measurable.
+      const fallback = state.lastExpanded
+        ? children.slice().reverse().map((child) => child.dataset.widgetId)
+        : (state.order.length ? state.order : children.map((child) => child.dataset.widgetId));
+      orderSidebarWidgets(host, fallback);
       return;
     }
     const columns = rows.reduce((max, row) => Math.max(max, row.length), 0);
@@ -1014,6 +1019,10 @@
     return null;
   }
 
+  function isActionRowItem(item) {
+    return !!item && ['system', 'brand', 'window-controls', 'link', 'extension', 'separator'].includes(item.type);
+  }
+
   function widgetClassNames(item) {
     const classes = [];
     if (item.type === 'system') {
@@ -1152,7 +1161,7 @@
         event.stopPropagation();
         if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
         const rect = wrapper.getBoundingClientRect();
-        const horizontal = isHorizontal(panel);
+        const horizontal = actionHostIsHorizontal(wrapper.parentElement, panel);
         const before = horizontal
           ? event.clientX < rect.left + rect.width / 2
           : event.clientY < rect.top + rect.height / 2;
@@ -1528,6 +1537,19 @@
     sidebarStateObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   }
 
+  // The action host changes orientation with the panel: a wrapped row while
+  // open, a single column in the compact rail. Resolve this at interaction
+  // time so a resize does not need to rebind listeners.
+  function actionHostIsHorizontal(host, panel) {
+    if (host && host.classList.contains('panel-actions')) {
+      return panel.thickness > PANEL_COMPACT_MAX;
+    }
+    if (host && host.classList.contains('sidebar-bottom')) {
+      return !isSidebarCollapsed();
+    }
+    return isHorizontal(panel);
+  }
+
   function bindHostDrop(host, panel, horizontal, indexOffset) {
     host.ondragover = (event) => {
       if (!editing || !dragPayload) return;
@@ -1542,9 +1564,21 @@
       if (!editing) return;
       event.preventDefault();
       host.classList.remove('drop-target');
-      const index = computeDropIndex(host, event, horizontal) + indexOffset;
+      const axisHorizontal = typeof horizontal === 'function' ? horizontal() : horizontal;
+      const index = computeDropIndex(host, event, axisHorizontal) + indexOffset;
       handleDropPayload(panel.id, index);
     };
+  }
+
+  // Only the final visible panel on a left dock should be flush with the
+  // page; hidden panel elements and interior stacks must not affect the edge.
+  function markDockEdges() {
+    const dock = document.getElementById('panel-dock-left');
+    if (!dock) return;
+    const panels = Array.from(dock.children).filter((el) => el.classList && el.classList.contains('chrome-panel'));
+    panels.forEach((el) => el.classList.remove('panel-dock-edge'));
+    const visible = panels.filter((el) => getComputedStyle(el).display !== 'none');
+    if (visible.length) visible[visible.length - 1].classList.add('panel-dock-edge');
   }
 
   function renderPanel(panel) {
@@ -1581,6 +1615,15 @@
             break;
           }
         }
+      }
+      // A vertical panel with no tabs or spacer can still have a group of
+      // buttons at its end. Treat that trailing compact run as the same action
+      // row so it wraps while open and folds into a column in the rail.
+      if (bottomStart === visibleWidgets.length) {
+        let start = visibleWidgets.length;
+        while (start > 0 && isActionRowItem(visibleWidgets[start - 1])) start -= 1;
+        const actions = visibleWidgets.slice(start).filter((item) => item.type !== 'separator').length;
+        if (start < visibleWidgets.length && actions >= 2) bottomStart = start;
       }
       // In an extra vertical panel the separator belongs to the content above
       // the action row, not to the wrap grid itself; otherwise reversing the
@@ -1631,6 +1674,12 @@
         const state = panelActionState.get(stale);
         if (state) state.rows = [];
       }
+    } else {
+      // A panel moved from a side to a horizontal edge has no bottom action
+      // row. Leaving the old host in place would duplicate every widget when
+      // the top host is rebuilt.
+      const stale = el.querySelector(':scope > .panel-actions');
+      if (stale) stale.remove();
     }
 
     el.querySelectorAll(':scope > .panel-empty-hint').forEach((node) => node.remove());
@@ -1645,7 +1694,7 @@
     }
 
     bindHostDrop(host, panel, horizontal, 0);
-    if (bottomHost) bindHostDrop(bottomHost, panel, true, bottomStart);
+    if (bottomHost) bindHostDrop(bottomHost, panel, () => actionHostIsHorizontal(bottomHost, panel), bottomStart);
 
     el.onclick = null;
     if (editing) {
@@ -1717,6 +1766,7 @@
         sidebarEl.style.display = 'none';
       }
     }
+    markDockEdges();
     document.body.classList.toggle('panel-edit-mode', editing);
     updateEditorUI();
     if (ctx.syncViewSize) {

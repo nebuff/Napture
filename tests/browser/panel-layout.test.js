@@ -34,9 +34,10 @@ describe('KDE-style panel and widget chrome', () => {
     expect(document.querySelector('[data-widget-id="address-container"] .panel-widget-remove')).toBeNull();
   });
 
-  it('uses empty horizontal spacers as window drag handles outside layout editing', () => {
+  it('keeps spacers as window-drag handles outside panel editing', () => {
     expect(CHROME_CSS).toMatch(/#header-bar > \.panel-widgets > \.panel-widget--spacer,[\s\S]*?\{\s*-webkit-app-region:\s*drag !important;/);
-    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode #header-bar > \.panel-widgets > \.panel-widget--spacer,[\s\S]*?\{\s*-webkit-app-region:\s*no-drag !important;/);
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode[\s\S]*?panel-widget--spacer[\s\S]*?\{\s*-webkit-app-region:\s*no-drag !important;/);
+    expect(CHROME_CSS).not.toContain('#window-drag-strip');
   });
 
   it('scopes collapsed-rail tab styling to the sidebar so moved tabs keep their labels', () => {
@@ -265,6 +266,73 @@ describe('KDE-style panel and widget chrome', () => {
     expect(roundTrip.compactThickness).toBeUndefined();
     expect(roundTrip.widgets.map((widget) => widget.id)).toEqual(['history-btn', 'home-btn', 'downloads-btn']);
 
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('uses vertical hit-testing when dropping into a compact action rail', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const layout = panelLayout.getLayout();
+    layout.panels.push({
+      id: 'test-rail-hit',
+      name: 'Rail hit',
+      edge: 'left',
+      thickness: 40,
+      widgets: [
+        { id: 'test-rail-spacer', type: 'spacer' },
+        { id: 'test-rail-a', type: 'link', name: 'A', url: 'https://a.example' },
+        { id: 'test-rail-b', type: 'link', name: 'B', url: 'https://b.example' }
+      ]
+    });
+    panelLayout.render();
+    panelLayout.enterEditMode();
+
+    const panel = document.getElementById('napture-panel-test-rail-hit');
+    const actionHost = panel.querySelector(':scope > .panel-actions');
+    const [first, second] = actionHost.querySelectorAll(':scope > .panel-widget');
+    first.getBoundingClientRect = () => ({ top: 0, bottom: 32, left: 0, right: 32, width: 32, height: 32, x: 0, y: 0 });
+    second.getBoundingClientRect = () => ({ top: 32, bottom: 64, left: 0, right: 32, width: 32, height: 32, x: 0, y: 32 });
+
+    const source = document.querySelector('#header-bar [data-widget-id="downloads-btn"]');
+    source.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    // A far-right X must not win over the near-top Y in the rail.
+    actionHost.dispatchEvent(new MouseEvent('dragover', { bubbles: true, cancelable: true, clientY: 10, clientX: 5000 }));
+    actionHost.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, clientY: 10, clientX: 5000 }));
+
+    const model = panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-rail-hit');
+    expect(model.widgets.map((widget) => widget.id)).toEqual(['test-rail-spacer', 'downloads-btn', 'test-rail-a', 'test-rail-b']);
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('uses horizontal hit-testing between widgets in an expanded action row', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const layout = panelLayout.getLayout();
+    layout.panels.push({
+      id: 'test-action-hit',
+      name: 'Action hit',
+      edge: 'left',
+      thickness: 220,
+      widgets: [
+        { id: 'test-action-spacer', type: 'spacer' },
+        { id: 'test-action-a', type: 'link', name: 'A', url: 'https://a.example' },
+        { id: 'test-action-b', type: 'link', name: 'B', url: 'https://b.example' }
+      ]
+    });
+    panelLayout.render();
+    panelLayout.enterEditMode();
+
+    const panel = document.getElementById('napture-panel-test-action-hit');
+    const actionHost = panel.querySelector(':scope > .panel-actions');
+    const target = actionHost.querySelectorAll(':scope > .panel-widget')[1];
+    target.getBoundingClientRect = () => ({ top: 0, bottom: 32, left: 0, right: 32, width: 32, height: 32, x: 0, y: 0 });
+
+    const source = document.querySelector('#header-bar [data-widget-id="downloads-btn"]');
+    source.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    // A far-bottom Y must not win over the near-left X in the expanded row.
+    target.dispatchEvent(new MouseEvent('dragover', { bubbles: true, cancelable: true, clientX: 2, clientY: 5000 }));
+    expect(target.classList.contains('drop-before')).toBe(true);
+    expect(target.classList.contains('drop-after')).toBe(false);
+
+    source.dispatchEvent(new Event('dragend', { bubbles: true, cancelable: true }));
     document.getElementById('btn-customizer-restore-defaults').click();
   });
 
@@ -497,6 +565,81 @@ describe('KDE-style panel and widget chrome', () => {
 
     panelLayout.getLayout().panels = panelLayout.getLayout().panels.filter((candidate) => candidate.id !== 'test-vertical-actions');
     panelLayout.render();
+  });
+
+  it('promotes trailing compact widgets into an action row without tabs or a spacer', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const layout = panelLayout.getLayout();
+    layout.panels.push({
+      id: 'test-trailing-actions',
+      name: 'Trailing actions',
+      edge: 'left',
+      thickness: 220,
+      widgets: [
+        { id: 'test-trailing-separator', type: 'separator' },
+        { id: 'test-trailing-a', type: 'link', name: 'A', url: 'https://a.example' },
+        { id: 'test-trailing-b', type: 'link', name: 'B', url: 'https://b.example' },
+        { id: 'test-trailing-c', type: 'link', name: 'C', url: 'https://c.example' }
+      ]
+    });
+    panelLayout.render();
+
+    const panel = document.getElementById('napture-panel-test-trailing-actions');
+    const topHost = panel.querySelector(':scope > .panel-widgets');
+    const actionHost = panel.querySelector(':scope > .panel-actions');
+    const ids = (host) => Array.from(host.querySelectorAll(':scope > .panel-widget')).map((widget) => widget.dataset.widgetId);
+
+    expect(ids(topHost)).toEqual(['test-trailing-separator']);
+    expect(ids(actionHost)).toEqual(['test-trailing-a', 'test-trailing-b', 'test-trailing-c']);
+
+    const model = panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-trailing-actions');
+    model.thickness = 80;
+    panelLayout.render();
+    expect(ids(actionHost)).toEqual(['test-trailing-c', 'test-trailing-b', 'test-trailing-a']);
+
+    // The compact breakpoint is inclusive at 120px; 121px returns to the
+    // expanded row and its original order.
+    model.thickness = 121;
+    panelLayout.render();
+    expect(panel.classList.contains('panel-is-narrow')).toBe(false);
+    expect(ids(actionHost)).toEqual(['test-trailing-a', 'test-trailing-b', 'test-trailing-c']);
+    model.thickness = 120;
+    panelLayout.render();
+    expect(panel.classList.contains('panel-is-narrow')).toBe(true);
+    expect(ids(actionHost)).toEqual(['test-trailing-c', 'test-trailing-b', 'test-trailing-a']);
+
+    // Removing every action leaves an empty, hidden host instead of stale
+    // widgets or a phantom action row.
+    model.widgets = [{ id: 'test-trailing-separator', type: 'separator' }];
+    panelLayout.render();
+    expect(actionHost.classList.contains('is-empty')).toBe(true);
+    expect(actionHost.querySelectorAll('.panel-widget').length).toBe(0);
+
+    panelLayout.getLayout().panels = panelLayout.getLayout().panels.filter((candidate) => candidate.id !== 'test-trailing-actions');
+    panelLayout.render();
+  });
+
+  it('marks only the final visible left panel as flush with the page', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const layout = panelLayout.getLayout();
+    layout.panels.push({
+      id: 'test-left-edge',
+      name: 'Left edge',
+      edge: 'left',
+      thickness: 220,
+      widgets: [{ id: 'test-left-edge-link', type: 'link', name: 'Edge', url: 'https://edge.example' }]
+    });
+    panelLayout.render();
+
+    const sidebar = document.getElementById('sidebar');
+    const extra = document.getElementById('napture-panel-test-left-edge');
+    expect(extra.classList.contains('panel-dock-edge')).toBe(true);
+    expect(sidebar.classList.contains('panel-dock-edge')).toBe(false);
+    expect(CHROME_CSS).toMatch(/#panel-dock-left > \.chrome-panel\.panel-dock-edge\s*\{[^}]*border-right:\s*none/s);
+
+    panelLayout.getLayout().panels = panelLayout.getLayout().panels.filter((candidate) => candidate.id !== 'test-left-edge');
+    panelLayout.render();
+    expect(sidebar.classList.contains('panel-dock-edge')).toBe(true);
   });
 
   it('lets the address bar be resized from a drag handle in the editor', () => {

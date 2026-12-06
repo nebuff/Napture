@@ -1549,8 +1549,6 @@ if (typeof document !== 'undefined') {
     const tabEl = e.target.closest('.tab');
     const pinnedEl = e.target.closest('.shortcut-btn');
     const bookmarkEl = e.target.closest('.bookmark-item');
-    const bookmarksArea = e.target.closest('.bookmarks-section');
-    const tabsArea = e.target.closest('.tabs-section, #tabs-container');
     
     const tabList = (typeof window !== 'undefined' && window.tabs ? window.tabs : (typeof tabs !== 'undefined' ? tabs : []));
     const pinnedList = (typeof window !== 'undefined' && window.pinnedSites ? window.pinnedSites : (typeof pinnedSites !== 'undefined' ? pinnedSites : []));
@@ -1568,11 +1566,10 @@ if (typeof document !== 'undefined') {
       const type = bookmarkEl.dataset.type;
       const found = findBookmark(customBookmarks, id);
       if (found) showTabContextMenu(e, type === 'folder' ? 'bookmark-folder' : 'bookmark-link', id, found.item);
-    } else if (bookmarksArea) {
-      showTabContextMenu(e, 'empty-bookmarks', null, null);
-    } else if (tabsArea) {
-      showTabContextMenu(e, 'empty-tabs', null, null);
     }
+    // Empty tabs and bookmark sections are panel blank space, so the panel
+    // context-menu handlers below own those clicks instead of showing an
+    // empty-section menu.
   });
 }
 

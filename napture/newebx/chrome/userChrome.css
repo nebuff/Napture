@@ -4144,13 +4144,15 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
   -webkit-app-region: drag;
 }
 
+/* The top bar is the window titlebar: its blank space moves the window while
+   each actual widget opts out so it keeps its own clicks and right-click menu. */
 #header-bar > .panel-widgets > .panel-widget {
   -webkit-app-region: no-drag;
 }
 
-/* Spacers are deliberately empty stretches of the toolbar. Treat them as
-   window-drag handles instead of dead no-drag zones; the editor restores
-   no-drag so the spacer can be grabbed as a widget there. */
+/* Spacers are deliberately empty stretches of the toolbar, so they are the
+   widest window-drag handles in the top bar. The editor restores no-drag so a
+   spacer can be grabbed as a widget there. */
 #header-bar > .panel-widgets > .panel-widget--spacer,
 .chrome-panel--horizontal > .panel-widgets > .panel-widget--spacer {
   -webkit-app-region: drag !important;
@@ -4206,6 +4208,12 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
 #panel-dock-left .chrome-panel.panel-extra {
   border-left: none;
   border-right: 1px solid var(--border-subtle);
+}
+
+/* The last visible left panel ends flush with the page. Interior panels keep
+   their divider, so stacked left panels still read as separate columns. */
+#panel-dock-left > .chrome-panel.panel-dock-edge {
+  border-right: none;
 }
 
 #panel-dock-right .chrome-panel.panel-extra {

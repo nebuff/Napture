@@ -258,6 +258,7 @@ describe('Rail logo click', () => {
       'New Container Tab',
       'History',
       'Downloads',
+      'Edit Layout',
       'separator',
       'Settings',
       'Keyboard Shortcuts',

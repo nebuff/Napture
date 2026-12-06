@@ -16,6 +16,7 @@ const SIDEBAR_RECT = { left: 0, top: 0, right: 240, bottom: 800, width: 240, hei
 let sidebar;
 let sidebarTop;
 let openNewWindow;
+let panelLayout;
 
 function dragEvent(type, { x = 0, y = 0, dropEffect = 'move' } = {}) {
   const dataTransfer = {
@@ -47,10 +48,34 @@ function pressElement(el, x = 120, y = 400) {
 
 beforeAll(() => {
   loadRendererFixture();
+  panelLayout = require('../../napture/renderer/panel-layout');
   sidebar = document.getElementById('sidebar');
   sidebarTop = document.querySelector('.sidebar-top');
   // jsdom has no layout; the gesture decides outside/inside from this rect.
   sidebar.getBoundingClientRect = () => SIDEBAR_RECT;
+});
+
+function addSidePanel() {
+  const layout = panelLayout.getLayout();
+  layout.panels.push({
+    id: 'test-side-drag-panel',
+    name: 'Side drag panel',
+    edge: 'left',
+    thickness: 220,
+    widgets: [{ id: 'test-side-drag-link', type: 'link', name: 'Drag', url: 'https://drag.example' }]
+  });
+  panelLayout.render();
+  const panel = document.getElementById('napture-panel-test-side-drag-panel');
+  panel.getBoundingClientRect = () => ({ left: 0, top: 40, right: 220, bottom: 800, width: 220, height: 760 });
+  return { panel, host: panel.querySelector(':scope > .panel-widgets') };
+}
+
+afterEach(() => {
+  const layout = panelLayout.getLayout();
+  if (layout.panels.some((panel) => panel.id === 'test-side-drag-panel')) {
+    layout.panels = layout.panels.filter((panel) => panel.id !== 'test-side-drag-panel');
+    panelLayout.render();
+  }
 });
 
 beforeEach(() => {
@@ -131,6 +156,42 @@ describe('Sidebar drag to new window', () => {
     sidebarTop.dispatchEvent(dragEvent('dragend', { x: 500, y: 400 }));
 
     expect(openNewWindow).not.toHaveBeenCalled();
+  });
+
+  it('opens a new window when an added sidebar panel is dragged out', () => {
+    const { host } = addSidePanel();
+    expect(host).not.toBeNull();
+
+    pressElement(host, 80, 300);
+    expect(host.draggable).toBe(true);
+
+    host.dispatchEvent(dragEvent('dragstart', { x: 80, y: 300 }));
+    expect(document.body.classList.contains('is-dragging-sidebar-window')).toBe(true);
+
+    host.dispatchEvent(dragEvent('dragend', { x: 600, y: 300 }));
+
+    expect(openNewWindow).toHaveBeenCalledTimes(1);
+    expect(host.draggable).toBe(false);
+  });
+
+  it('keeps the drag inside an added sidebar from opening a window', () => {
+    const { host } = addSidePanel();
+    pressElement(host, 80, 300);
+    host.dispatchEvent(dragEvent('dragstart', { x: 80, y: 300 }));
+    host.dispatchEvent(dragEvent('dragend', { x: 120, y: 300 }));
+
+    expect(openNewWindow).not.toHaveBeenCalled();
+    expect(host.draggable).toBe(false);
+  });
+
+  it('does not arm a new-window drag from the top bar', () => {
+    const topBar = document.querySelector('#header-bar > .panel-widgets');
+    pressElement(topBar, 300, 20);
+    topBar.dispatchEvent(dragEvent('dragstart', { x: 300, y: 20 }));
+    topBar.dispatchEvent(dragEvent('dragend', { x: 600, y: 300 }));
+
+    expect(openNewWindow).not.toHaveBeenCalled();
+    expect(document.body.classList.contains('is-dragging-sidebar-window')).toBe(false);
   });
 });
 
