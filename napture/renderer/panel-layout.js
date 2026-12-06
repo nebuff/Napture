@@ -24,10 +24,33 @@
   // Only the top bar is mandatory. The sidebar can be removed and added back.
   const CORE_PANELS = new Set(['panel-top']);
   const REQUIRED_WIDGETS = new Set(['brand-menu-btn', 'address-container']);
-  const PANEL_SIZE_MIN = 40;
+  // Horizontal bars can shrink to a slim strip. A vertical rail cannot go as
+  // low: its 32px tiles plus the panel's padding need the 40px floor.
+  const PANEL_SIZE_MIN = 24;
+  const PANEL_SIZE_MIN_VERTICAL = 40;
   const PANEL_SIZE_MAX_HORIZONTAL = 320;
   const PANEL_SIZE_MAX_VERTICAL = 520;
   const PANEL_COMPACT_MAX = 120;
+  const SIDEBAR_SIZE_MIN = 140;
+  const SIDEBAR_SIZE_MAX = 520;
+  // Per-widget display modes. Pinned sites can turn their icon grid into
+  // labelled rows; tabs and bookmarks can drop their labels and become icon
+  // tiles. These live on the widget in the layout so they survive a reload.
+  const WIDGET_DISPLAY_OPTIONS = {
+    pinned: [
+      { value: 'icons', label: 'Icons only', desc: 'Compact favicon grid.' },
+      { value: 'rows', label: 'Rows', desc: 'Favicon and title for each site.' }
+    ],
+    tabs: [
+      { value: 'full', label: 'Full width', desc: 'Show tab titles and close buttons.' },
+      { value: 'icons', label: 'Icons only', desc: 'Show just the favicon for each tab.' }
+    ],
+    bookmarks: [
+      { value: 'full', label: 'Full width', desc: 'Show bookmark titles like a tab list.' },
+      { value: 'icons', label: 'Icons only', desc: 'Show bookmarks as compact icon tiles.' }
+    ]
+  };
+  const WIDGET_DISPLAY_DEFAULT = { pinned: 'icons', tabs: 'full', bookmarks: 'full' };
   const WIDGET_WIDTH_MIN = 120;
   const WIDGET_WIDTH_MAX = 900;
   const LAYOUT_VERSION = 3;
@@ -53,6 +76,7 @@
     sidebar: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line></svg>',
     panel: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="12" y1="9" x2="12" y2="15"></line><line x1="9" y1="12" x2="15" y2="12"></line></svg>',
     sliders: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="17" x2="20" y2="17"></line><circle cx="9" cy="7" r="2"></circle><circle cx="15" cy="17" r="2"></circle></svg>',
+    check: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>',
     trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>',
     plus: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
     close: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
@@ -95,6 +119,11 @@
   let selectedPanelId = null;
   let editorBuilt = false;
   let dragPayload = null;
+  let widgetTooltipTarget = null;
+  let widgetTooltipHideTimer = null;
+  let widgetTooltipHovered = false;
+  let widgetConfigTarget = null;
+  let panelSizeSyncFrame = null;
 
   // A palette entry is copied into the target panel; an existing widget is
   // moved. The native drag session rejects a drop whose dropEffect is not in
@@ -175,8 +204,13 @@
   }
 
   function sizeLimits(panel) {
+    // The sidebar's width is owned by the renderer's sidebar setting, which has
+    // a wider minimum than the compact chrome panels.
+    if (panel && panel.id === 'panel-sidebar') {
+      return { min: SIDEBAR_SIZE_MIN, max: SIDEBAR_SIZE_MAX };
+    }
     return {
-      min: PANEL_SIZE_MIN,
+      min: isHorizontal(panel) ? PANEL_SIZE_MIN : PANEL_SIZE_MIN_VERTICAL,
       max: isHorizontal(panel) ? PANEL_SIZE_MAX_HORIZONTAL : PANEL_SIZE_MAX_VERTICAL
     };
   }
@@ -190,8 +224,24 @@
   // ---------------------------------------------------------------------------
   // Model
   // ---------------------------------------------------------------------------
+  function widgetDisplay(item) {
+    if (!item) return null;
+    const options = WIDGET_DISPLAY_OPTIONS[item.type];
+    if (!options) return null;
+    return options.some((option) => option.value === item.display)
+      ? item.display
+      : WIDGET_DISPLAY_DEFAULT[item.type];
+  }
+
+  function widgetCanConfigure(item) {
+    if (!item) return false;
+    return !!WIDGET_DISPLAY_OPTIONS[item.type] || item.type === 'urlbar';
+  }
+
   function defaultWidget(id, type) {
-    return { id: id, type: type, enabled: true };
+    const widget = { id: id, type: type, enabled: true };
+    if (WIDGET_DISPLAY_DEFAULT[type]) widget.display = WIDGET_DISPLAY_DEFAULT[type];
+    return widget;
   }
 
   function defaultLayout() {
@@ -246,7 +296,10 @@
     }
     const entry = BASE_CATALOG.find((candidate) => candidate.id === item.id);
     if (!entry) return null;
-    return { id: entry.id, type: entry.type, enabled: true };
+    const widget = { id: entry.id, type: entry.type, enabled: true };
+    const display = widgetDisplay(widget);
+    if (display) widget.display = display;
+    return widget;
   }
 
   function migrateFromLegacy(settings) {
@@ -344,6 +397,8 @@
         const width = Number(raw.width);
         if (Number.isFinite(width)) normalized.width = clamp(Math.round(width), WIDGET_WIDTH_MIN, WIDGET_WIDTH_MAX);
       }
+      const display = widgetDisplay({ type: normalized.type, display: raw.display });
+      if (display) normalized.display = display;
       return normalized;
     }
     return null;
@@ -1099,13 +1154,17 @@
     wrapper.dataset.index = String(index);
     widgetClassNames(item).forEach((className) => wrapper.classList.add(className));
     applyWidgetWidth(wrapper, item, panel);
+    const display = widgetDisplay(item);
+    if (display) {
+      wrapper.dataset.display = display;
+      wrapper.classList.add('panel-widget--display-' + display);
+    }
 
     if (editing) {
       wrapper.classList.add('is-editable');
       wrapper.setAttribute('draggable', 'true');
       wrapper.setAttribute('role', 'group');
       wrapper.setAttribute('aria-label', widgetLabel(item));
-      wrapper.title = widgetLabel(item);
 
       // Edit mode is layout-only: a transparent shield keeps the real control
       // (address input, bookmark, window buttons) from firing while dragging.
@@ -1139,6 +1198,8 @@
           event.preventDefault();
           return;
         }
+        hideWidgetTooltip();
+        closeWidgetConfig();
         dragPayload = { kind: 'widget', panelId: panel.id, widgetId: item.id };
         wrapper.classList.add('is-dragging');
         if (event.dataTransfer) {
@@ -1149,6 +1210,7 @@
       wrapper.addEventListener('dragend', () => {
         wrapper.classList.remove('is-dragging');
         dragPayload = null;
+        hideWidgetTooltip();
         clearDropIndicators();
       });
       wrapper.addEventListener('contextmenu', (event) => {
@@ -1184,21 +1246,7 @@
         handleDropPayload(panel.id, targetIndex);
       });
 
-      if (!isRequired(item)) {
-        const remove = document.createElement('button');
-        remove.type = 'button';
-        remove.className = 'panel-widget-remove';
-        remove.title = tOr('panel_remove_widget', 'Remove widget');
-        remove.setAttribute('aria-label', tOr('panel_remove_widget', 'Remove widget'));
-        remove.innerHTML = ICONS.close;
-        remove.addEventListener('mousedown', (event) => event.stopPropagation());
-        remove.addEventListener('click', (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          removeWidget(panel.id, item.id);
-        });
-        wrapper.appendChild(remove);
-      } else {
+      if (isRequired(item)) {
         wrapper.classList.add('is-required');
         wrapper.dataset.required = 'true';
         wrapper.setAttribute('aria-description', tOr('panel_required_widget', 'Required widget — move it anywhere, but it cannot be removed.'));
@@ -1210,15 +1258,21 @@
       line.className = 'panel-separator-line';
       line.setAttribute('aria-hidden', 'true');
       wrapper.appendChild(line);
-      return wrapper;
+    } else {
+      const content = getWidgetContent(item);
+      if (content) {
+        // Layout editing must never type into the address bar, activate window
+        // buttons or navigate a bookmark. Keep the control visible but inert.
+        if (typeof content.toggleAttribute === 'function') content.toggleAttribute('inert', editing);
+        wrapper.appendChild(content);
+      }
     }
 
-    const content = getWidgetContent(item);
-    if (content) {
-      // Layout editing must never type into the address bar, activate window
-      // buttons or navigate a bookmark. Keep the control visible but inert.
-      if (typeof content.toggleAttribute === 'function') content.toggleAttribute('inert', editing);
-      wrapper.appendChild(content);
+    if (editing) {
+      // KDE-style hover affordance: the remove/configure controls live in a
+      // floating chip so a wide widget never has a badge clipped by its panel.
+      wrapper.addEventListener('mouseenter', () => handleWidgetTooltipEnter(panel.id, item.id, wrapper));
+      wrapper.addEventListener('mouseleave', scheduleWidgetTooltipHide);
     }
     return wrapper;
   }
@@ -1228,7 +1282,397 @@
     if (entry) return entry.name;
     if (item.type === 'link') return item.name || 'Custom Link';
     if (item.type === 'extension') return item.name || 'Extension';
+    if (item.type === 'separator') return tOr('fixed_separator', 'Separator');
+    if (item.type === 'spacer') return tOr('flexible_space', 'Flexible Space');
     return item.type || 'Widget';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Widget tooltip & settings
+  // ---------------------------------------------------------------------------
+  function findWidgetAnchor(widgetId) {
+    if (!widgetId || typeof document === 'undefined') return null;
+    return document.querySelector('.panel-widget[data-widget-id="' + widgetId + '"]');
+  }
+
+  function cancelWidgetTooltipHide() {
+    if (widgetTooltipHideTimer) {
+      clearTimeout(widgetTooltipHideTimer);
+      widgetTooltipHideTimer = null;
+    }
+  }
+
+  function ensureWidgetTooltip() {
+    let tooltip = document.getElementById('panel-widget-tooltip');
+    if (tooltip) return tooltip;
+    tooltip = makeDiv('panel-widget-tooltip hidden');
+    tooltip.id = 'panel-widget-tooltip';
+    tooltip.setAttribute('role', 'tooltip');
+    tooltip.innerHTML =
+      '<span class="panel-widget-tooltip-name"></span>' +
+      '<div class="panel-widget-tooltip-actions">' +
+        '<button type="button" class="panel-widget-tooltip-btn" data-tooltip-configure title="' +
+          esc(tOr('panel_configure_widget', 'Configure widget')) + '" aria-label="' +
+          esc(tOr('panel_configure_widget', 'Configure widget')) + '">' + ICONS.sliders + '</button>' +
+        '<button type="button" class="panel-widget-tooltip-btn panel-widget-tooltip-btn--danger" data-tooltip-remove title="' +
+          esc(tOr('panel_remove_widget', 'Remove widget')) + '" aria-label="' +
+          esc(tOr('panel_remove_widget', 'Remove widget')) + '">' + ICONS.trash + '</button>' +
+      '</div>';
+    document.body.appendChild(tooltip);
+    tooltip.addEventListener('mouseenter', () => {
+      // Reaching the chip is the whole point of hover: never let the hide win
+      // while the pointer is on an action button.
+      widgetTooltipHovered = true;
+      cancelWidgetTooltipHide();
+    });
+    tooltip.addEventListener('mouseleave', () => {
+      widgetTooltipHovered = false;
+      scheduleWidgetTooltipHide();
+    });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointermove', (event) => {
+        if (!pointerInWidgetTooltipZone(event.clientX, event.clientY)) return;
+        cancelWidgetTooltipHide();
+      });
+    }
+
+    const configure = tooltip.querySelector('[data-tooltip-configure]');
+    configure.addEventListener('mousedown', (event) => event.stopPropagation());
+    configure.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const target = widgetTooltipTarget;
+      if (!target) return;
+      hideWidgetTooltip();
+      openWidgetConfig(target.panelId, target.widgetId, target.anchor);
+    });
+
+    const remove = tooltip.querySelector('[data-tooltip-remove]');
+    remove.addEventListener('mousedown', (event) => event.stopPropagation());
+    remove.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const target = widgetTooltipTarget;
+      if (!target) return;
+      hideWidgetTooltip();
+      closeWidgetConfig();
+      removeWidget(target.panelId, target.widgetId);
+    });
+    return tooltip;
+  }
+
+  function rectOverlapArea(a, b) {
+    const overlapX = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+    const overlapY = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    return overlapX * overlapY;
+  }
+
+  function tooltipPlacementScore(left, top, width, height, anchorRect, samePanelRects, otherPanelRects) {
+    const margin = 8;
+    const viewportWidth = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+    const viewportHeight = (typeof window !== 'undefined' && window.innerHeight) || 800;
+    const clampedLeft = clamp(left, margin, Math.max(margin, viewportWidth - width - margin));
+    const clampedTop = clamp(top, margin, Math.max(margin, viewportHeight - height - margin));
+    const overflow = Math.abs(left - clampedLeft) + Math.abs(top - clampedTop);
+    const placed = {
+      left: clampedLeft,
+      top: clampedTop,
+      right: clampedLeft + width,
+      bottom: clampedTop + height
+    };
+    // The widget being hovered is untouchable: covering it would hide the very
+    // thing the pointer is on. Neighbours in the same panel are the next most
+    // important obstacle, while widgets in other panels may be floated over so
+    // the action chip is never squeezed into a gap that does not exist.
+    const anchorOverlap = rectOverlapArea(placed, anchorRect);
+    let samePanelOverlap = 0;
+    samePanelRects.forEach((rect) => {
+      samePanelOverlap += rectOverlapArea(placed, rect);
+    });
+    let otherPanelOverlap = 0;
+    otherPanelRects.forEach((rect) => {
+      otherPanelOverlap += rectOverlapArea(placed, rect);
+    });
+    return {
+      left: clampedLeft,
+      top: clampedTop,
+      score: anchorOverlap * 1000000 + samePanelOverlap * 1000 + otherPanelOverlap * 10 + overflow
+    };
+  }
+
+  function positionWidgetTooltip(anchor) {
+    const tooltip = document.getElementById('panel-widget-tooltip');
+    if (!tooltip || !anchor || tooltip.classList.contains('hidden')) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = tooltip.offsetWidth || 170;
+    const height = tooltip.offsetHeight || 32;
+    const gap = 8;
+
+    // Read every widget once. Widgets are split by panel so the chip can float
+    // over another panel instead of being clamped back onto its own row.
+    const anchorPanel = anchor.closest ? anchor.closest('.chrome-panel') : null;
+    const samePanelRects = [];
+    const otherPanelRects = [];
+    const widgets = new Set();
+    if (typeof document !== 'undefined' && document.querySelectorAll) {
+      document.querySelectorAll('.panel-widget').forEach((el) => widgets.add(el));
+    }
+    widgets.forEach((el) => {
+      if (!el || el === anchor) return;
+      if (anchor.contains(el) || el.contains(anchor)) return;
+      const widgetRect = el.getBoundingClientRect();
+      if (!widgetRect || widgetRect.width <= 0 || widgetRect.height <= 0) return;
+      const panel = el.closest ? el.closest('.chrome-panel') : null;
+      if (!anchorPanel || !panel || panel === anchorPanel) samePanelRects.push(widgetRect);
+      else otherPanelRects.push(widgetRect);
+    });
+
+    const centeredLeft = rect.left + (rect.width - width) / 2;
+    const centeredTop = rect.top + (rect.height - height) / 2;
+    // Right and below read naturally for a vertical sidebar and a top bar;
+    // left and above are their flips, and ties keep that order. The aligned
+    // variants only exist to keep the chip in the window without sliding it
+    // back over the hovered widget.
+    const candidates = [
+      { left: rect.right + gap, top: centeredTop },
+      { left: centeredLeft, top: rect.bottom + gap },
+      { left: rect.left - width - gap, top: centeredTop },
+      { left: centeredLeft, top: rect.top - height - gap },
+      { left: rect.right + gap, top: rect.top },
+      { left: rect.right + gap, top: rect.bottom - height },
+      { left: rect.left - width - gap, top: rect.top },
+      { left: rect.left - width - gap, top: rect.bottom - height },
+      { left: rect.left, top: rect.bottom + gap },
+      { left: rect.right - width, top: rect.bottom + gap },
+      { left: rect.left, top: rect.top - height - gap },
+      { left: rect.right - width, top: rect.top - height - gap }
+    ];
+    let best = null;
+    candidates.forEach((candidate) => {
+      const placement = tooltipPlacementScore(candidate.left, candidate.top, width, height, rect, samePanelRects, otherPanelRects);
+      if (!best || placement.score < best.score) best = placement;
+    });
+    tooltip.style.left = Math.round(best.left) + 'px';
+    tooltip.style.top = Math.round(best.top) + 'px';
+  }
+
+  function showWidgetTooltip(panelId, widgetId, anchor) {
+    if (!editing || !anchor) return;
+    const panel = getPanel(panelId);
+    const item = panel && panel.widgets.find((widget) => widget.id === widgetId);
+    if (!item) return;
+    const tooltip = ensureWidgetTooltip();
+    cancelWidgetTooltipHide();
+    widgetTooltipTarget = { panelId: panelId, widgetId: widgetId, anchor: anchor };
+    tooltip.querySelector('.panel-widget-tooltip-name').textContent = widgetLabel(item);
+    const canConfigure = widgetCanConfigure(item);
+    const canRemove = !isRequired(item);
+    tooltip.querySelector('[data-tooltip-configure]').classList.toggle('hidden', !canConfigure);
+    tooltip.querySelector('[data-tooltip-remove]').classList.toggle('hidden', !canRemove);
+    tooltip.querySelector('.panel-widget-tooltip-actions').classList.toggle('hidden', !canConfigure && !canRemove);
+    tooltip.classList.remove('hidden');
+    positionWidgetTooltip(anchor);
+  }
+
+  function hideWidgetTooltip() {
+    cancelWidgetTooltipHide();
+    widgetTooltipHovered = false;
+    widgetTooltipTarget = null;
+    const tooltip = document.getElementById('panel-widget-tooltip');
+    if (tooltip) tooltip.classList.add('hidden');
+  }
+
+  function scheduleWidgetTooltipHide() {
+    cancelWidgetTooltipHide();
+    widgetTooltipHideTimer = setTimeout(() => {
+      widgetTooltipHideTimer = null;
+      if (widgetTooltipHovered) return;
+      hideWidgetTooltip();
+    }, 320);
+  }
+
+  function handleWidgetTooltipEnter(panelId, widgetId, anchor) {
+    if (!editing || !anchor) return;
+    cancelWidgetTooltipHide();
+    if (widgetTooltipTarget && widgetTooltipTarget.widgetId === widgetId) return;
+    if (widgetTooltipTarget) {
+      const tooltip = document.getElementById('panel-widget-tooltip');
+      const tooltipRect = tooltip && !tooltip.classList.contains('hidden') ? tooltip.getBoundingClientRect() : null;
+      // A widget underneath the visible chip is being crossed on the way to the
+      // action buttons, not chosen. Keep the chip still so it stays reachable.
+      if (tooltipRect && rectOverlapArea(anchor.getBoundingClientRect(), tooltipRect) > 0) return;
+    }
+    showWidgetTooltip(panelId, widgetId, anchor);
+  }
+
+  function pointNearRect(x, y, rect, padding) {
+    return x >= rect.left - padding && x <= rect.right + padding &&
+      y >= rect.top - padding && y <= rect.bottom + padding;
+  }
+
+  // While the chip is visible, the pointer may cross the empty gap between it
+  // and the widget (or float over another panel) without dismissing it.
+  function pointerInWidgetTooltipZone(x, y) {
+    if (!widgetTooltipTarget) return false;
+    const anchor = widgetTooltipTarget.anchor;
+    const tooltip = document.getElementById('panel-widget-tooltip');
+    if (!anchor || !tooltip || tooltip.classList.contains('hidden')) return false;
+    if (!anchor.isConnected) return false;
+    return pointNearRect(x, y, anchor.getBoundingClientRect(), 16) ||
+      pointNearRect(x, y, tooltip.getBoundingClientRect(), 16);
+  }
+
+  function ensureWidgetConfig() {
+    let config = document.getElementById('panel-widget-config');
+    if (config) return config;
+    config = makeDiv('panel-widget-config hidden');
+    config.id = 'panel-widget-config';
+    config.setAttribute('role', 'dialog');
+    config.setAttribute('aria-label', tOr('panel_widget_settings', 'Widget settings'));
+    config.innerHTML =
+      '<div class="panel-widget-config-header">' +
+        '<span class="panel-widget-config-title"></span>' +
+        '<button type="button" class="panel-widget-config-close" data-widget-config-close title="' +
+          esc(tOr('close', 'Close')) + '" aria-label="' + esc(tOr('close', 'Close')) + '">' + ICONS.close + '</button>' +
+      '</div>' +
+      '<div class="panel-widget-config-body"></div>';
+    document.body.appendChild(config);
+    config.addEventListener('mousedown', (event) => event.stopPropagation());
+    config.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (event.target.closest('[data-widget-config-close]')) {
+        closeWidgetConfig();
+        return;
+      }
+      const option = event.target.closest('[data-widget-option]');
+      if (!option || !widgetConfigTarget) return;
+      setWidgetDisplay(widgetConfigTarget.panelId, widgetConfigTarget.widgetId, option.dataset.widgetOption);
+    });
+    config.addEventListener('change', (event) => {
+      if (event.target.id !== 'panel-widget-config-full-url') return;
+      applyFullUrlSetting(!!event.target.checked);
+    });
+    return config;
+  }
+
+  function widgetConfigMarkup(item) {
+    const options = WIDGET_DISPLAY_OPTIONS[item.type];
+    if (options) {
+      const current = widgetDisplay(item);
+      return '<div class="panel-widget-config-label">' + esc(tOr('panel_widget_show_as', 'Show as')) + '</div>' +
+        '<div class="panel-widget-config-options">' +
+          options.map((option) => (
+            '<button type="button" class="panel-widget-config-option' + (current === option.value ? ' is-active' : '') + '"' +
+              ' data-widget-option="' + esc(option.value) + '" role="menuitemradio" aria-checked="' + (current === option.value ? 'true' : 'false') + '">' +
+              '<span class="panel-widget-config-option-text">' +
+                '<span class="panel-widget-config-option-name">' + esc(option.label) + '</span>' +
+                '<span class="panel-widget-config-option-desc">' + esc(option.desc) + '</span>' +
+              '</span>' +
+              (current === option.value ? '<span class="panel-widget-config-check">' + ICONS.check + '</span>' : '') +
+            '</button>'
+          )).join('') +
+        '</div>';
+    }
+    if (item.type === 'urlbar') {
+      const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
+      const checked = !!(settings && settings.showFullUrl);
+      return '<label class="panel-widget-config-switch">' +
+        '<span class="panel-widget-config-switch-text">' +
+          '<span class="panel-widget-config-option-name">' + esc(tOr('panel_show_full_url', 'Show full URL')) + '</span>' +
+          '<span class="panel-widget-config-option-desc">' + esc(tOr('panel_show_full_url_desc', 'Display the complete address instead of just the site and page.')) + '</span>' +
+        '</span>' +
+        '<input type="checkbox" id="panel-widget-config-full-url"' + (checked ? ' checked' : '') + '>' +
+        '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
+      '</label>';
+    }
+    return '';
+  }
+
+  function renderWidgetConfig(item) {
+    if (!item || !widgetCanConfigure(item)) return;
+    const config = ensureWidgetConfig();
+    config.querySelector('.panel-widget-config-title').textContent = widgetLabel(item);
+    config.querySelector('.panel-widget-config-body').innerHTML = widgetConfigMarkup(item);
+  }
+
+  function positionWidgetConfig(anchor) {
+    const config = document.getElementById('panel-widget-config');
+    if (!config || config.classList.contains('hidden')) return;
+    const target = anchor || (widgetConfigTarget ? findWidgetAnchor(widgetConfigTarget.widgetId) : null);
+    if (!target) {
+      closeWidgetConfig();
+      return;
+    }
+    const panel = widgetConfigTarget ? getPanel(widgetConfigTarget.panelId) : null;
+    const rect = target.getBoundingClientRect();
+    const width = config.offsetWidth || 250;
+    const height = config.offsetHeight || 130;
+    const viewportWidth = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+    const viewportHeight = (typeof window !== 'undefined' && window.innerHeight) || 800;
+    let left;
+    let top;
+    if (panel && isHorizontal(panel)) {
+      left = rect.left + rect.width / 2 - width / 2;
+      top = rect.bottom + 10;
+      if (top + height > viewportHeight - 8) top = Math.max(8, rect.top - height - 10);
+    } else {
+      left = rect.right + 10;
+      top = rect.top;
+      if (left + width > viewportWidth - 8) left = Math.max(8, rect.left - width - 10);
+      if (top + height > viewportHeight - 8) top = Math.max(8, viewportHeight - height - 8);
+    }
+    left = clamp(left, 8, Math.max(8, viewportWidth - width - 8));
+    config.style.left = Math.round(left) + 'px';
+    config.style.top = Math.round(top) + 'px';
+  }
+
+  function openWidgetConfig(panelId, widgetId, anchor) {
+    const panel = getPanel(panelId);
+    const item = panel && panel.widgets.find((widget) => widget.id === widgetId);
+    if (!item || !widgetCanConfigure(item)) return;
+    const target = (anchor && anchor.isConnected) ? anchor : findWidgetAnchor(widgetId);
+    if (!target) return;
+    hideWidgetTooltip();
+    widgetConfigTarget = { panelId: panelId, widgetId: widgetId };
+    const config = ensureWidgetConfig();
+    renderWidgetConfig(item);
+    config.classList.remove('hidden');
+    positionWidgetConfig(target);
+  }
+
+  function closeWidgetConfig() {
+    widgetConfigTarget = null;
+    const config = document.getElementById('panel-widget-config');
+    if (config) config.classList.add('hidden');
+  }
+
+  function setWidgetDisplay(panelId, widgetId, value) {
+    const panel = getPanel(panelId);
+    const item = panel && panel.widgets.find((widget) => widget.id === widgetId);
+    const options = item && WIDGET_DISPLAY_OPTIONS[item.type];
+    if (!options || !options.some((option) => option.value === value)) return;
+    if (item.display === value) return;
+    item.display = value;
+    persist();
+    render();
+  }
+
+  function applyFullUrlSetting(value) {
+    const next = !!value;
+    const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
+    if (settings) settings.showFullUrl = next;
+    if (ctx && ctx.setShowFullUrl) ctx.setShowFullUrl(next);
+    if (ctx && ctx.saveSetting) {
+      try {
+        const pending = ctx.saveSetting('showFullUrl', next);
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch (e) {}
+    }
+    if (widgetConfigTarget) {
+      const panel = getPanel(widgetConfigTarget.panelId);
+      const item = panel && panel.widgets.find((widget) => widget.id === widgetConfigTarget.widgetId);
+      if (item) renderWidgetConfig(item);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1268,6 +1712,67 @@
     }
   }
 
+  function schedulePanelViewSync() {
+    if (!ctx || !ctx.syncViewSize) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      ctx.syncViewSize();
+      return;
+    }
+    if (panelSizeSyncFrame) return;
+    panelSizeSyncFrame = requestAnimationFrame(() => {
+      panelSizeSyncFrame = null;
+      if (ctx && ctx.syncViewSize) ctx.syncViewSize();
+    });
+  }
+
+  // The size slider scales the whole selected panel. Horizontal panels change
+  // height, vertical panels change width, and the sidebar asks the renderer to
+  // move its width tokens so the page view and rail follow.
+  function applySelectedPanelSize(value) {
+    const panel = getPanel(selectedPanelId);
+    if (!panel) return;
+    const limits = sizeLimits(panel);
+    let size = clamp(Math.round(Number(value) || defaultPanelSize(panel)), limits.min, limits.max);
+    panel.thickness = size;
+    if (panel.id === 'panel-sidebar') {
+      if (ctx && ctx.setSidebarWidth) {
+        // The renderer can clamp further to leave room for the page and window
+        // controls; show and store the width it actually applied.
+        const applied = Number(ctx.setSidebarWidth(size));
+        if (Number.isFinite(applied) && applied > 0) size = applied;
+        panel.thickness = size;
+      } else if (typeof document !== 'undefined') {
+        document.documentElement.style.setProperty('--sidebar-width', size + 'px');
+        document.documentElement.style.setProperty('--nb-sidebar-width', size + 'px');
+      }
+    } else {
+      applyPanelSize(getPanelElement(panel), panel);
+    }
+    const valueEl = document.getElementById('panel-size-value');
+    const range = document.getElementById('panel-size-range');
+    if (range) range.value = String(size);
+    if (valueEl) valueEl.textContent = size + ' px';
+    schedulePanelViewSync();
+  }
+
+  function syncPanelSizeControl(panel) {
+    const range = document.getElementById('panel-size-range');
+    if (!range || !panel) return;
+    const limits = sizeLimits(panel);
+    let current = Number(panel.thickness) || defaultPanelSize(panel);
+    if (panel.id === 'panel-sidebar' && ctx && ctx.getSidebarWidth) {
+      const width = Number(ctx.getSidebarWidth());
+      if (Number.isFinite(width)) current = width;
+    }
+    current = clamp(Math.round(current), limits.min, limits.max);
+    range.min = String(limits.min);
+    range.max = String(limits.max);
+    range.value = String(current);
+    range.setAttribute('aria-valuetext', current + ' pixels');
+    const valueEl = document.getElementById('panel-size-value');
+    if (valueEl) valueEl.textContent = current + ' px';
+  }
+
   function panelLabel(panel) {
     if (panel.id === 'panel-top' || panel.id === 'panel-sidebar') return panelDisplayName(panel);
     return panelDisplayName(panel) + ' · ' + edgeLabel(panel.edge).toLowerCase();
@@ -1297,6 +1802,7 @@
         if (!target) return;
         target.thickness = defaultPanelSize(target);
         applyPanelSize(getPanelElement(target), target);
+        syncPanelSizeControl(target);
         persist();
         if (ctx.syncViewSize) ctx.syncViewSize();
       });
@@ -1321,6 +1827,7 @@
         const limits = sizeLimits(target);
         target.thickness = clamp((target.thickness || defaultPanelSize(target)) + delta, limits.min, limits.max);
         applyPanelSize(getPanelElement(target), target);
+        syncPanelSizeControl(target);
         persist();
         if (ctx.syncViewSize) ctx.syncViewSize();
       });
@@ -1352,6 +1859,7 @@
       const size = clamp(Math.round(startSize + delta), limits.min, limits.max);
       panel.thickness = size;
       applyPanelSize(getPanelElement(panel), panel);
+      syncPanelSizeControl(panel);
       if (panel.edge === 'bottom') syncEditorOffsets();
       if (!raf && ctx.syncViewSize) {
         raf = requestAnimationFrame(() => { raf = null; ctx.syncViewSize(); });
@@ -1742,6 +2250,7 @@
 
   function render() {
     if (!ctx || !layout) return;
+    hideWidgetTooltip();
     ensureDocks();
     collectSources();
     stripLegacyChrome();
@@ -1777,6 +2286,16 @@
     markDockEdges();
     markWindowDragPanel();
     document.body.classList.toggle('panel-edit-mode', editing);
+    if (widgetConfigTarget) {
+      const targetPanel = getPanel(widgetConfigTarget.panelId);
+      const targetWidget = targetPanel && targetPanel.widgets.find((widget) => widget.id === widgetConfigTarget.widgetId);
+      if (!targetWidget) {
+        closeWidgetConfig();
+      } else {
+        renderWidgetConfig(targetWidget);
+        positionWidgetConfig(findWidgetAnchor(widgetConfigTarget.widgetId));
+      }
+    }
     updateEditorUI();
     if (ctx.syncViewSize) {
       if (typeof requestAnimationFrame === 'function') {
@@ -1891,7 +2410,11 @@
     if (entry.type === 'spacer') widget = { id: nextUid('spacer'), type: 'spacer', enabled: true };
     else if (entry.type === 'separator') widget = { id: nextUid('sep'), type: 'separator', enabled: true };
     else if (entry.type === 'extension') widget = { id: entry.id, type: 'extension', extensionId: entry.extensionId, name: entry.name, enabled: true };
-    else widget = { id: entry.id, type: entry.type, enabled: true };
+    else {
+      widget = { id: entry.id, type: entry.type, enabled: true };
+      const display = widgetDisplay(widget);
+      if (display) widget.display = display;
+    }
 
     const insertAt = Number.isFinite(Number(index)) ? Number(index) : targetPanel.widgets.length;
     insertWidget(targetPanel, widget, insertAt);
@@ -2091,6 +2614,14 @@
           '<button type="button" class="panel-edge-button" data-panel-order="down" title="Move panel below" aria-label="Move panel below">' + ICONS.chevronDown + '</button>' +
         '</div>' +
         '<div class="panel-editor-divider" aria-hidden="true"></div>' +
+        '<div class="panel-size-control" id="panel-size-control" title="' +
+          esc(tOr('panel_size_tip', 'Scale the selected panel')) + '">' +
+          '<span class="panel-size-label">' + esc(tOr('panel_size', 'Size')) + '</span>' +
+          '<input type="range" class="panel-size-range" id="panel-size-range" min="24" max="320" step="1" aria-label="' +
+            esc(tOr('panel_size', 'Panel size')) + '">' +
+          '<span class="panel-size-value" id="panel-size-value">48 px</span>' +
+        '</div>' +
+        '<div class="panel-editor-divider" aria-hidden="true"></div>' +
         '<button type="button" class="panel-editor-btn" id="btn-panel-add-widget" title="Add widget" aria-label="Add widget">' +
           '<span class="panel-editor-btn-icon">' + ICONS.plus + '</span><span>Widgets</span>' +
         '</button>' +
@@ -2194,6 +2725,15 @@
       });
     }
 
+    const sizeRange = workspace.querySelector('#panel-size-range');
+    if (sizeRange) {
+      sizeRange.addEventListener('input', () => applySelectedPanelSize(sizeRange.value));
+      sizeRange.addEventListener('change', () => {
+        persist();
+        updateEditorUI();
+      });
+    }
+
     const search = workspace.querySelector('#panel-widget-search');
     if (search) {
       search.addEventListener('input', () => {
@@ -2238,6 +2778,8 @@
           }
           return;
         }
+        hideWidgetTooltip();
+        closeWidgetConfig();
         dragPayload = { kind: 'palette', entry: entry };
         card.classList.add('is-dragging');
         if (event.dataTransfer) {
@@ -2271,6 +2813,12 @@
 
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
+      const widgetConfig = document.getElementById('panel-widget-config');
+      if (widgetConfig && !widgetConfig.classList.contains('hidden')) {
+        event.stopPropagation();
+        closeWidgetConfig();
+        return;
+      }
       const linkOverlay = document.getElementById('panel-link-overlay');
       if (linkOverlay && !linkOverlay.classList.contains('hidden')) {
         event.stopPropagation();
@@ -2293,12 +2841,25 @@
 
     document.addEventListener('click', (event) => {
       if (!editing) return;
-      if (addMenu && !addMenu.classList.contains('hidden')) {
-        if (!event.target.closest('#panel-add-panel-menu') && !event.target.closest('#btn-panel-add-panel')) {
-          addMenu.classList.add('hidden');
-        }
-      }
+      if (!widgetConfigTarget) return;
+      if (event.target.closest && (event.target.closest('#panel-widget-config') || event.target.closest('#panel-widget-tooltip'))) return;
+      closeWidgetConfig();
     });
+
+    document.addEventListener('mousedown', (event) => {
+      if (!widgetConfigTarget) return;
+      if (event.target.closest && (event.target.closest('#panel-widget-config') || event.target.closest('#panel-widget-tooltip'))) return;
+      closeWidgetConfig();
+    });
+
+    window.addEventListener('resize', () => {
+      hideWidgetTooltip();
+      positionWidgetConfig();
+    });
+    window.addEventListener('scroll', () => {
+      hideWidgetTooltip();
+      closeWidgetConfig();
+    }, true);
 
     document.addEventListener('contextmenu', (event) => {
       if (!editing) return;
@@ -2452,6 +3013,8 @@
       }
     }
 
+    syncPanelSizeControl(panel);
+
     document.querySelectorAll('#panel-edge-switch [data-panel-edge]').forEach((button) => {
       const edge = button.dataset.panelEdge;
       let allowed = true;
@@ -2564,6 +3127,8 @@
     } else {
       document.body.classList.remove('panel-edit-mode');
       document.body.classList.remove('panel-sheet-open');
+      hideWidgetTooltip();
+      closeWidgetConfig();
       openWidgetSheet(false);
       const addMenu = document.getElementById('panel-add-panel-menu');
       if (addMenu) addMenu.classList.add('hidden');
@@ -2608,6 +3173,12 @@
       panelActionsObserver.disconnect();
       panelActionsObserver = null;
     }
+    if (panelSizeSyncFrame && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(panelSizeSyncFrame);
+      panelSizeSyncFrame = null;
+    }
+    hideWidgetTooltip();
+    closeWidgetConfig();
     sidebarBottomRows = [];
     sidebarBottomOrder = [];
     removedSidebarWidgets = null;

@@ -336,7 +336,7 @@ function applyContainerState(state) {
 // ----------------------------------------------------
 // Sidebar width (drag handle + collapsed rail)
 // ----------------------------------------------------
-const SIDEBAR_WIDTH_MIN = 200;
+const SIDEBAR_WIDTH_MIN = 140;
 const SIDEBAR_WIDTH_MAX = 520;
 const SIDEBAR_WIDTH_DEFAULT = 240;
 const SIDEBAR_WIDTH_STEP = 10;
@@ -1454,6 +1454,13 @@ function renderPinnedSites() {
     }
 
     btn.appendChild(iconSpan);
+
+    // Kept in the DOM for every pinned site; the "rows" display mode reveals
+    // it, while the default icon grid hides it in CSS.
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'shortcut-label';
+    labelSpan.textContent = p.title || p.url || '';
+    btn.appendChild(labelSpan);
 
     // Small dot in the left corner identifies a pinned tab's container.
     const pinContainer = getContainer(p.containerId);
@@ -8527,6 +8534,14 @@ function initializePanelLayout() {
       }
       return null;
     },
+    setShowFullUrl: (value) => {
+      currentSettings.showFullUrl = !!value;
+      window.currentSettings = currentSettings;
+      const tab = Array.isArray(tabs) ? tabs.find((candidate) => candidate.id === activeTabId) : null;
+      if (tab && typeof updateAddressBarDisplay === 'function') {
+        updateAddressBarDisplay(tab.url, tab.title);
+      }
+    },
     createTab: (url, switchTo) => createTab(url, switchTo),
     navigate: (url) => {
       if (window.naptureAPI && window.naptureAPI.navigate) window.naptureAPI.navigate(url);
@@ -8553,6 +8568,11 @@ function initializePanelLayout() {
     },
     getFaviconForUrl: (url) => getFaviconForUrl(url),
     getSidebarWidth: () => currentSidebarWidth,
+    setSidebarWidth: (width) => {
+      const applied = applySidebarWidth(width);
+      persistSidebarWidth(applied);
+      return applied;
+    },
     isLegacyToolbarDefault: () => {
       try {
         const saved = currentSettings && currentSettings.toolbarLayout;

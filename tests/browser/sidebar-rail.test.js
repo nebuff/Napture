@@ -108,7 +108,7 @@ beforeEach(() => {
 describe('Sidebar collapse', () => {
   it('collapses from the resize handle and restores the last expanded width', () => {
     resizer.focus();
-    for (let i = 0; i < 5; i += 1) pressResizerKey('ArrowLeft');
+    for (let i = 0; i < 11; i += 1) pressResizerKey('ArrowLeft');
 
     expect(isCollapsed()).toBe(true);
     expect(sidebar.classList.contains('is-collapsed')).toBe(true);
@@ -122,8 +122,8 @@ describe('Sidebar collapse', () => {
 
     expect(isCollapsed()).toBe(false);
     expect(sidebar.classList.contains('is-collapsed')).toBe(false);
-    expect(sidebarWidthVariable()).toBe('200px');
-    expect(resizer.getAttribute('aria-valuenow')).toBe('200');
+    expect(sidebarWidthVariable()).toBe('140px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('140');
 
     resizer.blur();
     expect(resizer.classList.contains('is-keyboard-resizing')).toBe(false);

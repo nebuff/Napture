@@ -1017,6 +1017,279 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/\.panel-sheet\s*\{[^}]*box-shadow:\s*none/s);
   });
 
+  it('shows an instant widget tooltip with remove and configure actions', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    const tabs = document.querySelector('#sidebar [data-widget-id="tabs"]');
+    tabs.dispatchEvent(new MouseEvent('mouseenter'));
+    const tooltip = document.getElementById('panel-widget-tooltip');
+    expect(tooltip).not.toBeNull();
+    expect(tooltip.classList.contains('hidden')).toBe(false);
+    expect(tooltip.querySelector('.panel-widget-tooltip-name').textContent).toBe('Tabs');
+    expect(tooltip.querySelector('[data-tooltip-configure]').classList.contains('hidden')).toBe(false);
+    expect(tooltip.querySelector('[data-tooltip-remove]').classList.contains('hidden')).toBe(false);
+
+    // Required widgets can be configured but never removed.
+    const address = document.querySelector('#header-bar [data-widget-id="address-container"]');
+    address.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(tooltip.querySelector('[data-tooltip-remove]').classList.contains('hidden')).toBe(true);
+    expect(tooltip.querySelector('[data-tooltip-configure]').classList.contains('hidden')).toBe(false);
+
+    // A plain button only offers remove.
+    const downloads = document.querySelector('#header-bar [data-widget-id="downloads-btn"]');
+    downloads.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(tooltip.querySelector('[data-tooltip-configure]').classList.contains('hidden')).toBe(true);
+    expect(tooltip.querySelector('[data-tooltip-remove]').classList.contains('hidden')).toBe(false);
+
+    tooltip.querySelector('[data-tooltip-remove]').click();
+    expect(panelLayout.getLayout().panels[0].widgets.some((widget) => widget.id === 'downloads-btn')).toBe(false);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('moves the widget tooltip away from neighbouring widgets', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    const tabs = document.querySelector('#sidebar [data-widget-id="tabs"]');
+    const pinned = document.querySelector('#sidebar [data-widget-id="pinned"]');
+    tabs.getBoundingClientRect = () => ({ left: 0, top: 100, right: 220, bottom: 140, width: 220, height: 40, x: 0, y: 100 });
+    pinned.getBoundingClientRect = () => ({ left: 0, top: 40, right: 220, bottom: 80, width: 220, height: 40, x: 0, y: 40 });
+    tabs.dispatchEvent(new MouseEvent('mouseenter'));
+
+    const tooltip = document.getElementById('panel-widget-tooltip');
+    const placed = () => ({
+      left: parseFloat(tooltip.style.left),
+      top: parseFloat(tooltip.style.top),
+      right: parseFloat(tooltip.style.left) + 170,
+      bottom: parseFloat(tooltip.style.top) + 32
+    });
+    let spot = placed();
+    // The right side is free, so the chip sits beside the sidebar instead of
+    // covering the pinned widget above or the tabs widget itself.
+    expect(spot.left).toBeGreaterThanOrEqual(220);
+    expect(spot.right).toBeLessThanOrEqual(window.innerWidth - 8);
+    expect(spot.top).toBeGreaterThanOrEqual(100);
+    expect(spot.bottom).toBeLessThanOrEqual(140);
+
+    // In a top bar the right side is occupied by the next widget, so the chip
+    // drops below the bar instead of covering the address bar or downloads.
+    const address = document.querySelector('#header-bar [data-widget-id="address-container"]');
+    const downloads = document.querySelector('#header-bar [data-widget-id="downloads-btn"]');
+    address.getBoundingClientRect = () => ({ left: 300, top: 4, right: 600, bottom: 40, width: 300, height: 36, x: 300, y: 4 });
+    downloads.getBoundingClientRect = () => ({ left: 608, top: 0, right: 720, bottom: 48, width: 112, height: 48, x: 608, y: 0 });
+    address.dispatchEvent(new MouseEvent('mouseenter'));
+
+    spot = placed();
+    expect(spot.top).toBeGreaterThanOrEqual(48);
+    expect(spot.left).toBeLessThan(608);
+
+    // Even at the bottom-right corner, where every side candidate needs to be
+    // clamped, the chip stays off the widget being hovered. Restart editing so
+    // the previous chip is hidden before the new widget is measured.
+    panelLayout.exitEditMode();
+    panelLayout.enterEditMode();
+    const newtab = document.querySelector('#sidebar [data-widget-id="newtab-btn"]');
+    const newtabRect = { left: 1000, top: 700, right: 1040, bottom: 740, width: 40, height: 40, x: 1000, y: 700 };
+    newtab.getBoundingClientRect = () => newtabRect;
+    newtab.dispatchEvent(new MouseEvent('mouseenter'));
+    spot = placed();
+    expect(
+      spot.right <= newtabRect.left || spot.left >= newtabRect.right ||
+      spot.bottom <= newtabRect.top || spot.top >= newtabRect.bottom
+    ).toBe(true);
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('keeps the widget chip reachable while crossing neighbouring widgets', () => {
+    jest.useFakeTimers();
+    try {
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.enterEditMode();
+
+      const tabs = document.querySelector('#sidebar [data-widget-id="tabs"]');
+      const pinned = document.querySelector('#sidebar [data-widget-id="pinned"]');
+      tabs.dispatchEvent(new MouseEvent('mouseenter'));
+      const tooltip = document.getElementById('panel-widget-tooltip');
+      const name = () => tooltip.querySelector('.panel-widget-tooltip-name').textContent;
+      expect(name()).toBe('Tabs');
+
+      // The chip covers the pinned widget in this cramped layout. Crossing the
+      // covered widget on the way to the action buttons must not swap the chip.
+      const pinnedRect = { left: 0, top: 40, right: 220, bottom: 80, width: 220, height: 40, x: 0, y: 40 };
+      pinned.getBoundingClientRect = () => pinnedRect;
+      tooltip.getBoundingClientRect = () => ({ left: 10, top: 48, right: 180, bottom: 80, width: 170, height: 32, x: 10, y: 48 });
+      pinned.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(name()).toBe('Tabs');
+      expect(tooltip.classList.contains('hidden')).toBe(false);
+
+      tooltip.dispatchEvent(new MouseEvent('mouseenter'));
+      tabs.dispatchEvent(new MouseEvent('mouseleave'));
+      jest.advanceTimersByTime(500);
+      expect(tooltip.classList.contains('hidden')).toBe(false);
+      tooltip.querySelector('[data-tooltip-configure]').click();
+      expect(document.getElementById('panel-widget-config').classList.contains('hidden')).toBe(false);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+      tooltip.dispatchEvent(new MouseEvent('mouseleave'));
+      jest.advanceTimersByTime(500);
+      expect(tooltip.classList.contains('hidden')).toBe(true);
+
+      panelLayout.exitEditMode();
+      document.getElementById('btn-customizer-restore-defaults').click();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('shows the widget chip for layout separators', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    const separator = document.querySelector('#sidebar [data-widget-type="separator"]');
+    expect(separator).not.toBeNull();
+    separator.dispatchEvent(new MouseEvent('mouseenter'));
+
+    const tooltip = document.getElementById('panel-widget-tooltip');
+    expect(tooltip.classList.contains('hidden')).toBe(false);
+    expect(tooltip.querySelector('.panel-widget-tooltip-name').textContent).toMatch(/separator/i);
+    // A separator has nothing to configure, but it can always be removed.
+    expect(tooltip.querySelector('[data-tooltip-configure]').classList.contains('hidden')).toBe(true);
+    expect(tooltip.querySelector('[data-tooltip-remove]').classList.contains('hidden')).toBe(false);
+
+    const sidebarWidgets = () => panelLayout.getLayout().panels
+      .find((panel) => panel.id === 'panel-sidebar').widgets;
+    expect(sidebarWidgets().some((widget) => widget.id === separator.dataset.widgetId)).toBe(true);
+    tooltip.querySelector('[data-tooltip-remove]').click();
+    expect(sidebarWidgets().some((widget) => widget.id === separator.dataset.widgetId)).toBe(false);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('scales the selected panel from the panel configuration bar', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    const range = document.getElementById('panel-size-range');
+    const value = document.getElementById('panel-size-value');
+    expect(range).not.toBeNull();
+    expect(Number(range.min)).toBe(24);
+    expect(Number(range.max)).toBe(320);
+    expect(value.textContent).toBe('48 px');
+
+    range.value = '96';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    let top = panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-top');
+    expect(top.thickness).toBe(96);
+    expect(document.getElementById('header-bar').style.height).toBe('96px');
+    expect(value.textContent).toBe('96 px');
+
+    range.dispatchEvent(new Event('change', { bubbles: true }));
+    let saved = JSON.parse(localStorage.getItem('napture-panel-layout'));
+    expect(saved.panels.find((panel) => panel.id === 'panel-top').thickness).toBe(96);
+
+    // Selecting the sidebar retargets the slider and switches to its width
+    // limits instead of the compact panel limits.
+    document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(Number(range.min)).toBe(140);
+    expect(Number(range.max)).toBe(520);
+    expect(range.value).toBe('240');
+
+    range.value = '300';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    range.dispatchEvent(new Event('change', { bubbles: true }));
+    saved = JSON.parse(localStorage.getItem('napture-panel-layout'));
+    expect(saved.panels.find((panel) => panel.id === 'panel-sidebar').thickness).toBe(300);
+    expect(value.textContent).toBe('300 px');
+
+    // Selecting another panel and coming back reads the controller's live
+    // sidebar width, proving the sidebar size survived the hand-off.
+    document.getElementById('header-bar').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(range.value).toBe('300');
+
+    range.value = '240';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    range.dispatchEvent(new Event('change', { bubbles: true }));
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('configures pinned, tabs, bookmarks and the link bar from the tooltip', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    const openConfig = (selector) => {
+      const widget = document.querySelector(selector);
+      widget.dispatchEvent(new MouseEvent('mouseenter'));
+      document.querySelector('#panel-widget-tooltip [data-tooltip-configure]').click();
+      const config = document.getElementById('panel-widget-config');
+      expect(config.classList.contains('hidden')).toBe(false);
+      return config;
+    };
+    const sidebarWidget = (type) => panelLayout.getLayout().panels
+      .find((panel) => panel.id === 'panel-sidebar').widgets
+      .find((widget) => widget.type === type);
+    const savedSidebarWidget = (type) => JSON.parse(localStorage.getItem('napture-panel-layout')).panels
+      .find((panel) => panel.id === 'panel-sidebar').widgets
+      .find((widget) => widget.type === type);
+
+    let config = openConfig('#sidebar [data-widget-id="tabs"]');
+    expect(config.querySelector('[data-widget-option="full"]').classList.contains('is-active')).toBe(true);
+    config.querySelector('[data-widget-option="icons"]').click();
+    expect(sidebarWidget('tabs').display).toBe('icons');
+    expect(document.querySelector('#sidebar [data-widget-id="tabs"]').dataset.display).toBe('icons');
+    expect(savedSidebarWidget('tabs').display).toBe('icons');
+
+    config = openConfig('#sidebar [data-widget-id="pinned"]');
+    config.querySelector('[data-widget-option="rows"]').click();
+    expect(sidebarWidget('pinned').display).toBe('rows');
+    expect(document.querySelector('#sidebar [data-widget-id="pinned"]').dataset.display).toBe('rows');
+
+    config = openConfig('#sidebar [data-widget-id="bookmarks"]');
+    config.querySelector('[data-widget-option="icons"]').click();
+    expect(sidebarWidget('bookmarks').display).toBe('icons');
+    expect(document.querySelector('#sidebar [data-widget-id="bookmarks"]').dataset.display).toBe('icons');
+
+    config = openConfig('#header-bar [data-widget-id="address-container"]');
+    const fullUrlToggle = config.querySelector('#panel-widget-config-full-url');
+    expect(fullUrlToggle).not.toBeNull();
+    fullUrlToggle.checked = true;
+    fullUrlToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(window.currentSettings.showFullUrl).toBe(true);
+
+    // Escape closes the settings card before it closes the editor.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.getElementById('panel-widget-config').classList.contains('hidden')).toBe(true);
+    expect(panelLayout.isEditing()).toBe(true);
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('styles icon, row and full widget display modes', () => {
+    expect(CHROME_CSS).toMatch(/\.shortcut-label\s*\{[^}]*display:\s*none/s);
+    expect(CHROME_CSS).toMatch(/\.panel-widget--pinned\[data-display="rows"\] \.shortcut-label\s*\{[^}]*display:\s*block/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--pinned\[data-display="rows"\] \.shortcut-btn\s*\{[^}]*width:\s*100%/s);
+    expect(CHROME_CSS).toMatch(/\.panel-widget--tabs\[data-display="icons"\] \.tab-title\s*\{[^}]*display:\s*none/s);
+    expect(CHROME_CSS).toMatch(/\.panel-widget--tabs\[data-display="icons"\] \.tab\s*\{[^}]*width:\s*100%[^}]*aspect-ratio:\s*1/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--tabs\[data-display="icons"\] #tabs-container\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*1fr\)/s);
+    expect(CHROME_CSS).toMatch(/\.panel-widget--bookmarks\[data-display="icons"\] \.bookmark-item\s*\{[^}]*width:\s*100%[^}]*aspect-ratio:\s*1/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks\[data-display="icons"\] #bookmarks-container\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*1fr\)/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks\[data-display="icons"\] \.bookmark-children-wrapper,[\s\S]*?\{[^}]*display:\s*contents/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\[data-display="icons"\] \.bookmark-item,[\s\S]*?\{[^}]*width:\s*30px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\[data-display="full"\] \.bookmark-item,[\s\S]*?\{[^}]*width:\s*190px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\[data-display="full"\] \.bookmark-item \.tab-title\s*\{[^}]*display:\s*block !important/s);
+    expect(CHROME_CSS).toMatch(/\.panel-widget-tooltip\s*\{[^}]*position:\s*fixed/s);
+    expect(CHROME_CSS).toMatch(/\.panel-widget-config\s*\{[^}]*position:\s*fixed/s);
+    // Floating chrome above every panel and the editor bar.
+    expect(CHROME_CSS).toMatch(/\.panel-widget-tooltip\s*\{[^}]*z-index:\s*1000000/s);
+    expect(CHROME_CSS).toMatch(/\.panel-widget-config\s*\{[^}]*z-index:\s*1000001/s);
+  });
+
   it('resets to defaults and closes the editor', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
     expect(panelLayout.getLayout().panels).toHaveLength(2);

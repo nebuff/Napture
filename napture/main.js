@@ -4268,7 +4268,7 @@ require('./main/ipc/window-controls')({
 // events once the cursor crosses the sidebar edge. Mirror them back to the
 // chrome renderer through `before-mouse-event`, using screen-relative deltas
 // so the width can never jump because a view was repositioned mid-frame.
-const SIDEBAR_WIDTH_MIN = 200;
+const SIDEBAR_WIDTH_MIN = 140;
 const SIDEBAR_WIDTH_MAX = 520;
 const SIDEBAR_WIDTH_DEFAULT = 240;
 
