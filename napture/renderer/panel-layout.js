@@ -27,6 +27,7 @@
   const PANEL_SIZE_MIN = 40;
   const PANEL_SIZE_MAX_HORIZONTAL = 320;
   const PANEL_SIZE_MAX_VERTICAL = 520;
+  const PANEL_COMPACT_MAX = 120;
   const WIDGET_WIDTH_MIN = 120;
   const WIDGET_WIDTH_MAX = 900;
   const LAYOUT_VERSION = 3;
@@ -105,6 +106,8 @@
   let sidebarStateObserver = null;
   let sidebarResizeObserver = null;
   let lastSidebarCollapsed = null;
+  let panelActionsObserver = null;
+  const panelActionState = new WeakMap();
 
   const sources = new Map();
   const dynamicNodes = new Map();
@@ -369,6 +372,18 @@
       if (!Number.isFinite(thickness) || thickness <= 0) thickness = defaultPanelSize(probe);
       thickness = clamp(Math.round(thickness), limits.min, limits.max);
 
+      // A compact vertical panel keeps its rail width while it is docked to a
+      // horizontal edge, so it can return to that width instead of the default
+      // vertical size.
+      let compactThickness;
+      if (isHorizontal(probe)) {
+        const stored = Number(rawPanel.compactThickness);
+        if (Number.isFinite(stored)) {
+          const candidate = clamp(Math.round(stored), PANEL_SIZE_MIN, PANEL_SIZE_MAX_VERTICAL);
+          if (candidate <= PANEL_COMPACT_MAX) compactThickness = candidate;
+        }
+      }
+
       const widgets = [];
       (Array.isArray(rawPanel.widgets) ? rawPanel.widgets : []).forEach((rawWidget) => {
         const widget = normalizeWidget(rawWidget);
@@ -396,13 +411,15 @@
         }
       }
 
-      panels.push({
+      const panel = {
         id: id,
         edge: edge,
         thickness: thickness,
         name: typeof rawPanel.name === 'string' && rawPanel.name.trim() ? rawPanel.name.trim() : undefined,
         widgets: widgets
-      });
+      };
+      if (compactThickness !== undefined) panel.compactThickness = compactThickness;
+      panels.push(panel);
     });
 
     // The main chrome panels always exist; losing them would leave no reliable
@@ -661,6 +678,174 @@
     host.classList.add('panel-widgets-host');
     host.dataset.panelId = 'panel-sidebar';
     return host;
+  }
+
+  // Extra vertical panels get the same action row as the sidebar: widgets
+  // after the flexible tabs/spacer area sit in their own host, wrap into a
+  // grid while the panel is open, and fold into one column in the rail.
+  function getPanelActionHost(el, panel) {
+    let host = el.querySelector(':scope > .panel-actions');
+    if (!host) {
+      host = makeDiv('panel-actions');
+      el.appendChild(host);
+    }
+    host.classList.add('panel-widgets-host');
+    host.dataset.panelId = panel.id;
+    return host;
+  }
+
+  function panelActionStateFor(host) {
+    let state = panelActionState.get(host);
+    if (!state) {
+      state = { order: [], rows: [], expandedWidth: 0, narrow: undefined };
+      panelActionState.set(host, state);
+    }
+    return state;
+  }
+
+  function capturePanelActionRows(host, state) {
+    if (!host || !state || !host.isConnected) return;
+    const children = sidebarWidgetChildren(host);
+    const rows = [];
+    let lastCenter = null;
+    children.forEach((child) => {
+      const rects = typeof child.getClientRects === 'function' ? child.getClientRects() : [];
+      if (rects && rects.length === 0) return;
+      const center = Math.round(child.offsetTop + child.offsetHeight / 2);
+      if (!rows.length || center !== lastCenter) {
+        rows.push([]);
+        lastCenter = center;
+      }
+      rows[rows.length - 1].push(child.dataset.widgetId);
+    });
+    if (!rows.length) return;
+    state.rows = rows;
+    state.expandedWidth = host.clientWidth || host.offsetWidth || state.expandedWidth;
+  }
+
+  // A rail measured before its expanded row was ever rendered still needs the
+  // right bottom-to-top order. Pack the widgets at the last expanded width so
+  // the bottom-left entry stays at the bottom of the column.
+  function estimatePanelActionRows(host, state) {
+    const children = sidebarWidgetChildren(host).filter((child) => {
+      const rects = typeof child.getClientRects === 'function' ? child.getClientRects() : [];
+      return !rects || rects.length > 0;
+    });
+    if (!children.length) return [];
+    const available = Math.max(0, (state.expandedWidth || 220) - 20);
+    const rows = [[]];
+    let used = 0;
+    children.forEach((child) => {
+      const width = child.offsetWidth || 32;
+      const row = rows[rows.length - 1];
+      if (row.length && used + 4 + width > available) {
+        rows.push([]);
+        used = 0;
+      }
+      used += (rows[rows.length - 1].length ? 4 : 0) + width;
+      rows[rows.length - 1].push(child.dataset.widgetId);
+    });
+    return rows;
+  }
+
+  // A separator between actions is a narrow vertical line while they share a
+  // row. As soon as the row wraps, a 9px line would be stranded at an edge, so
+  // promote every action separator to its own full-width horizontal row. The
+  // wrap decision is simulated with inline separators (9px) so the class does
+  // not feed back into its own layout and flip indefinitely.
+  function updatePanelActionSeparatorMode(host) {
+    if (!host || !host.isConnected) return;
+    const children = sidebarWidgetChildren(host).filter((child) => {
+      const rects = typeof child.getClientRects === 'function' ? child.getClientRects() : [];
+      return !rects || rects.length > 0;
+    });
+    const hasSeparator = children.some((child) => child.dataset.widgetType === 'separator');
+    if (!hasSeparator || children.length < 2) {
+      host.classList.remove('panel-actions--wrapped');
+      return;
+    }
+    const available = host.clientWidth;
+    if (!available) {
+      host.classList.remove('panel-actions--wrapped');
+      return;
+    }
+    let rows = 1;
+    let used = 0;
+    children.forEach((child) => {
+      const width = child.dataset.widgetType === 'separator' ? 9 : (child.offsetWidth || 32);
+      const next = used ? used + 4 + width : width;
+      if (used && next > available) {
+        rows += 1;
+        used = width;
+      } else {
+        used = next;
+      }
+    });
+    host.classList.toggle('panel-actions--wrapped', rows > 1);
+  }
+
+  function observePanelActions(host, panel) {
+    if (typeof ResizeObserver === 'undefined' || !host) return;
+    if (!panelActionsObserver) {
+      panelActionsObserver = new ResizeObserver((entries) => {
+        entries.forEach((entry) => {
+          const target = entry.target;
+          const targetPanel = getPanel(target.dataset.panelId);
+          if (!targetPanel || isHorizontal(targetPanel) || targetPanel.thickness <= PANEL_COMPACT_MAX) return;
+          const state = panelActionState.get(target);
+          if (!state) return;
+          updatePanelActionSeparatorMode(target);
+          capturePanelActionRows(target, state);
+        });
+      });
+    }
+    panelActionsObserver.observe(host);
+  }
+
+  function orderPanelActionHost(host, panel, force) {
+    if (!host || !panel) return;
+    const state = panelActionStateFor(host);
+    const narrow = panel.thickness <= PANEL_COMPACT_MAX;
+    if (!force && state.narrow === narrow) return;
+    state.narrow = narrow;
+
+    if (!narrow) {
+      orderSidebarWidgets(host, state.order);
+      updatePanelActionSeparatorMode(host);
+      capturePanelActionRows(host, state);
+      observePanelActions(host, panel);
+      return;
+    }
+
+    const children = sidebarWidgetChildren(host);
+    const present = new Set(children.map((child) => child.dataset.widgetId));
+    let rows = state.rows
+      .map((row) => row.filter((id) => present.has(id)))
+      .filter((row) => row.length);
+    if (!rows.length) rows = estimatePanelActionRows(host, state);
+    if (!rows.length) {
+      // No measurable expanded row yet (for example when the session starts
+      // with the rail already collapsed). A single row simply reverses.
+      orderSidebarWidgets(host, children.slice().reverse().map((child) => child.dataset.widgetId));
+      return;
+    }
+    const columns = rows.reduce((max, row) => Math.max(max, row.length), 0);
+    const ids = [];
+    const queued = new Set();
+    for (let column = columns - 1; column >= 0; column -= 1) {
+      rows.forEach((row) => {
+        const id = row[column];
+        if (!id || queued.has(id)) return;
+        queued.add(id);
+        ids.push(id);
+      });
+    }
+    children.forEach((child) => {
+      if (queued.has(child.dataset.widgetId)) return;
+      queued.add(child.dataset.widgetId);
+      ids.push(child.dataset.widgetId);
+    });
+    orderSidebarWidgets(host, ids);
   }
 
   function getHost(panel, el) {
@@ -1039,6 +1224,7 @@
   // ---------------------------------------------------------------------------
   function applyPanelSize(el, panel) {
     if (panel.id === 'panel-sidebar') {
+      el.classList.remove('panel-is-narrow');
       el.style.removeProperty('height');
       el.style.removeProperty('width');
       el.style.removeProperty('--panel-thickness');
@@ -1054,6 +1240,19 @@
     } else {
       el.style.width = size + 'px';
       el.style.height = '';
+    }
+    // Narrow side panels use the compact rail chrome, including editor
+    // controls that the normal panel label and remove badge would overhang.
+    el.classList.toggle('panel-is-narrow', !isHorizontal(panel) && size <= PANEL_COMPACT_MAX);
+
+    // Crossing the compact boundary during a resize should re-flow an extra
+    // panel's action row immediately, not wait for the next full render.
+    if (!isHorizontal(panel) && panel.id !== 'panel-sidebar') {
+      const actions = el.querySelector(':scope > .panel-actions');
+      const state = actions && panelActionState.get(actions);
+      if (actions && state && state.narrow !== undefined && !actions.classList.contains('is-empty')) {
+        orderPanelActionHost(actions, panel, false);
+      }
     }
   }
 
@@ -1228,7 +1427,7 @@
     const rows = [[]];
     let used = 0;
     children.forEach((child) => {
-      const itemWidth = child.offsetWidth || 32;
+      const itemWidth = child.dataset.widgetType === 'separator' ? 9 : (child.offsetWidth || 32);
       const row = rows[rows.length - 1];
       if (row.length && used + 4 + itemWidth > available) {
         rows.push([]);
@@ -1286,7 +1485,9 @@
       sidebarResizeObserver = new ResizeObserver(() => {
         if (!initialized || !ctx || isSidebarCollapsed()) return;
         const current = document.querySelector('#sidebar .sidebar-bottom.panel-widgets-host');
-        if (current) captureSidebarBottomRows(current);
+        if (!current) return;
+        updatePanelActionSeparatorMode(current);
+        captureSidebarBottomRows(current);
       });
     }
     sidebarResizeObserver.disconnect();
@@ -1300,6 +1501,7 @@
       return;
     }
     orderSidebarBottomExpanded(host);
+    updatePanelActionSeparatorMode(host);
     captureSidebarBottomRows(host);
     observeSidebarBottom(host);
   }
@@ -1320,6 +1522,7 @@
         return;
       }
       orderSidebarBottomExpanded(host);
+      updatePanelActionSeparatorMode(host);
       captureSidebarBottomRows(host);
     });
     sidebarStateObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
@@ -1367,7 +1570,7 @@
     // tabs widget the last flexible spacer does the same job.
     const sidebar = panel.id === 'panel-sidebar';
     let bottomStart = visibleWidgets.length;
-    if (sidebar) {
+    if (!horizontal) {
       const tabsIndex = visibleWidgets.findIndex((item) => item.type === 'tabs');
       if (tabsIndex >= 0) {
         bottomStart = tabsIndex + 1;
@@ -1379,9 +1582,17 @@
           }
         }
       }
+      // In an extra vertical panel the separator belongs to the content above
+      // the action row, not to the wrap grid itself; otherwise reversing the
+      // grid would move the divider below the buttons in the rail.
+      if (!sidebar) {
+        while (bottomStart < visibleWidgets.length && visibleWidgets[bottomStart].type === 'separator') {
+          bottomStart += 1;
+        }
+      }
     }
-    const topWidgets = sidebar ? visibleWidgets.slice(0, bottomStart) : visibleWidgets;
-    const bottomWidgets = sidebar ? visibleWidgets.slice(bottomStart) : [];
+    const topWidgets = horizontal ? visibleWidgets : visibleWidgets.slice(0, bottomStart);
+    const bottomWidgets = horizontal ? [] : visibleWidgets.slice(bottomStart);
 
     host.innerHTML = '';
     host.classList.toggle('panel-widgets--horizontal', horizontal);
@@ -1404,12 +1615,32 @@
       } else {
         sidebarBottomRows = [];
       }
+    } else if (!horizontal) {
+      const stale = el.querySelector(':scope > .panel-actions');
+      if (bottomWidgets.length) {
+        bottomHost = getPanelActionHost(el, panel);
+        bottomHost.innerHTML = '';
+        bottomHost.classList.remove('is-empty');
+        panelActionStateFor(bottomHost).order = bottomWidgets.map((item) => item.id);
+        bottomWidgets.forEach((item, index) => {
+          bottomHost.appendChild(buildWidget(panel, item, bottomStart + index));
+        });
+      } else if (stale) {
+        stale.innerHTML = '';
+        stale.classList.add('is-empty');
+        const state = panelActionState.get(stale);
+        if (state) state.rows = [];
+      }
     }
 
     el.querySelectorAll(':scope > .panel-empty-hint').forEach((node) => node.remove());
     if (visibleWidgets.length === 0) {
       const hint = makeDiv('panel-empty-hint');
-      hint.innerHTML = '<span>' + esc(tOr('panel_empty_hint', 'Drop widgets here')) + '</span>';
+      const hintText = tOr('panel_empty_hint', 'Drop widgets here');
+      // Narrow rails show a compact add marker instead of the full sentence;
+      // the title keeps the explanation available on hover.
+      hint.title = hintText;
+      hint.innerHTML = '<span>' + esc(hintText) + '</span>';
       el.appendChild(hint);
     }
 
@@ -1438,6 +1669,7 @@
 
     const dock = document.getElementById('panel-dock-' + panel.edge);
     if (dock) dock.appendChild(el);
+    if (bottomHost && !sidebar) orderPanelActionHost(bottomHost, panel, true);
   }
 
   function computeDropIndex(host, event, horizontal) {
@@ -1638,11 +1870,20 @@
     if (panel.id === 'panel-sidebar' && HORIZONTAL_EDGES.has(edge)) return;
 
     const wasHorizontal = isHorizontal(panel);
+    const wasCompact = !wasHorizontal && panel.thickness <= PANEL_COMPACT_MAX;
     panel.edge = edge;
     if (panel.id !== 'panel-sidebar' && wasHorizontal !== isHorizontal(panel)) {
       const limits = sizeLimits(panel);
-      const next = isHorizontal(panel) ? 48 : 220;
-      panel.thickness = clamp(next, limits.min, limits.max);
+      if (isHorizontal(panel)) {
+        if (wasCompact) panel.compactThickness = panel.thickness;
+        else delete panel.compactThickness;
+        panel.thickness = clamp(48, limits.min, limits.max);
+      } else if (Number.isFinite(panel.compactThickness)) {
+        panel.thickness = clamp(panel.compactThickness, limits.min, limits.max);
+        delete panel.compactThickness;
+      } else {
+        panel.thickness = clamp(220, limits.min, limits.max);
+      }
     }
     persist();
     render();
@@ -2002,15 +2243,6 @@
     }, true);
   }
 
-  function updateWidgetSheetSide() {
-    const sheet = document.getElementById('panel-widget-sheet');
-    if (!sheet) return;
-    const panel = getPanel(selectedPanelId);
-    // A right-docked panel would sit underneath the sheet; mirror it to the
-    // left side while the user is working that edge.
-    sheet.classList.toggle('panel-sheet--left', !!panel && panel.edge === 'right');
-  }
-
   function openWidgetSheet(open) {
     const sheet = document.getElementById('panel-widget-sheet');
     if (!sheet) return;
@@ -2018,7 +2250,7 @@
     sheet.classList.toggle('hidden', !shouldOpen);
     document.body.classList.toggle('panel-sheet-open', shouldOpen);
     if (shouldOpen) {
-      updateWidgetSheetSide();
+      syncEditorOffsets();
       renderPalette();
       const search = document.getElementById('panel-widget-search');
       if (search) setTimeout(() => { try { search.focus(); } catch (e) {} }, 30);
@@ -2105,6 +2337,7 @@
   function syncEditorOffsets() {
     const workspace = document.getElementById('toolbar-customizer-workspace');
     if (!workspace) return;
+    const topDock = document.getElementById('panel-dock-top');
     const bottomDock = document.getElementById('panel-dock-bottom');
     const leftDock = document.getElementById('panel-dock-left');
     const rightDock = document.getElementById('panel-dock-right');
@@ -2112,9 +2345,11 @@
     // A bottom panel's label hangs above its edge; give that chip room under
     // the floating editor bar instead of letting the two overlap.
     const labelClearance = selected && selected.edge === 'bottom' ? 24 : 0;
+    const topOffset = topDock ? Math.max(0, Math.round(topDock.getBoundingClientRect().height)) : 0;
     const bottomOffset = (bottomDock ? Math.max(0, Math.round(bottomDock.getBoundingClientRect().height)) : 0) + labelClearance;
     const leftOffset = leftDock ? Math.max(0, Math.round(leftDock.getBoundingClientRect().width)) : 0;
     const rightOffset = rightDock ? Math.max(0, Math.round(rightDock.getBoundingClientRect().width)) : 0;
+    workspace.style.setProperty('--panel-editor-top-offset', topOffset + 'px');
     workspace.style.setProperty('--panel-editor-bottom-offset', bottomOffset + 'px');
     workspace.style.setProperty('--panel-editor-left-offset', leftOffset + 'px');
     workspace.style.setProperty('--panel-editor-right-offset', rightOffset + 'px');
@@ -2187,7 +2422,6 @@
       });
     }
     if (editing) {
-      updateWidgetSheetSide();
       renderPalette();
     }
   }
@@ -2301,6 +2535,10 @@
     if (sidebarResizeObserver) {
       sidebarResizeObserver.disconnect();
       sidebarResizeObserver = null;
+    }
+    if (panelActionsObserver) {
+      panelActionsObserver.disconnect();
+      panelActionsObserver = null;
     }
     sidebarBottomRows = [];
     sidebarBottomOrder = [];

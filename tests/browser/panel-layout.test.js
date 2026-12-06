@@ -146,6 +146,172 @@ describe('KDE-style panel and widget chrome', () => {
     expect(document.querySelector('#sidebar [data-widget-id="downloads-btn"]')).not.toBeNull();
   });
 
+  it('accepts a widget drop on an empty compact panel', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const layout = panelLayout.getLayout();
+    layout.panels.push({ id: 'test-empty-compact', edge: 'left', thickness: 40, widgets: [] });
+    panelLayout.render();
+    panelLayout.enterEditMode();
+
+    const panel = document.getElementById('napture-panel-test-empty-compact');
+    const host = panel.querySelector('.panel-widgets');
+    expect(panel.classList.contains('panel-is-empty')).toBe(true);
+    expect(panel.querySelector('.panel-empty-hint')).not.toBeNull();
+
+    const source = document.querySelector('#header-bar [data-widget-id="downloads-btn"]');
+    source.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    host.dispatchEvent(new MouseEvent('dragover', { bubbles: true, cancelable: true, clientY: 10 }));
+    expect(host.classList.contains('drop-target')).toBe(true);
+    host.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, clientY: 10 }));
+
+    expect(panel.querySelector('[data-widget-id="downloads-btn"]')).not.toBeNull();
+    expect(panel.querySelector('.panel-empty-hint')).toBeNull();
+    expect(panel.classList.contains('panel-is-empty')).toBe(false);
+    expect(panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-empty-compact').widgets.map((widget) => widget.id)).toEqual(['downloads-btn']);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('preserves widget order when dropping several widgets into a compact panel', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const layout = panelLayout.getLayout();
+    layout.panels.push({ id: 'test-compact-order', edge: 'left', thickness: 40, widgets: [] });
+    panelLayout.render();
+    panelLayout.enterEditMode();
+
+    const panel = document.getElementById('napture-panel-test-compact-order');
+    const host = panel.querySelector('.panel-widgets');
+    const order = () => panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-compact-order').widgets.map((widget) => widget.id);
+    const domOrder = () => Array.from(panel.querySelectorAll('.panel-widget')).map((widget) => widget.dataset.widgetId);
+    const drag = (source, clientY) => {
+      source.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+      host.dispatchEvent(new MouseEvent('dragover', { bubbles: true, cancelable: true, clientY }));
+      host.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, clientY }));
+    };
+
+    drag(document.querySelector('#header-bar [data-widget-id="downloads-btn"]'), 10);
+    expect(order()).toEqual(['downloads-btn']);
+
+    drag(document.querySelector('#header-bar [data-widget-id="history-btn"]'), 10);
+    expect(order()).toEqual(['downloads-btn', 'history-btn']);
+
+    drag(document.querySelector('#header-bar [data-widget-id="home-btn"]'), -1);
+    expect(order()).toEqual(['home-btn', 'downloads-btn', 'history-btn']);
+
+    drag(panel.querySelector('[data-widget-id="history-btn"]'), -1);
+    expect(order()).toEqual(['history-btn', 'home-btn', 'downloads-btn']);
+    expect(domOrder()).toEqual(['history-btn', 'home-btn', 'downloads-btn']);
+
+    // Docking to the other side keeps the compact width and the widget order.
+    document.querySelector('#panel-edge-switch [data-panel-edge="right"]').click();
+    const dockedPanel = document.getElementById('napture-panel-test-compact-order');
+    expect(dockedPanel.parentElement.id).toBe('panel-dock-right');
+    expect(dockedPanel.classList.contains('panel-is-narrow')).toBe(true);
+    expect(order()).toEqual(['history-btn', 'home-btn', 'downloads-btn']);
+    expect(domOrder()).toEqual(['history-btn', 'home-btn', 'downloads-btn']);
+
+    // The saved snapshot carries the edge and order, and a settings resync
+    // (the same path a reload uses) restores both.
+    const saved = JSON.parse(localStorage.getItem('napture-panel-layout'));
+    const savedPanel = saved.panels.find((candidate) => candidate.id === 'test-compact-order');
+    expect(savedPanel.edge).toBe('right');
+    expect(savedPanel.widgets.map((widget) => widget.id)).toEqual(['history-btn', 'home-btn', 'downloads-btn']);
+    panelLayout.getLayout().panels = panelLayout.getLayout().panels.filter((candidate) => candidate.id !== 'test-compact-order');
+    panelLayout.syncFromSettings();
+    const restored = document.getElementById('napture-panel-test-compact-order');
+    expect(restored).not.toBeNull();
+    expect(restored.parentElement.id).toBe('panel-dock-right');
+    expect(restored.classList.contains('panel-is-narrow')).toBe(true);
+    expect(Array.from(restored.querySelectorAll('.panel-widget')).map((widget) => widget.dataset.widgetId)).toEqual(['history-btn', 'home-btn', 'downloads-btn']);
+
+    // A horizontal edge changes the orientation and size, but not the order.
+    document.querySelector('#panel-edge-switch [data-panel-edge="bottom"]').click();
+    let moved = document.getElementById('napture-panel-test-compact-order');
+    let movedModel = panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-compact-order');
+    expect(moved.parentElement.id).toBe('panel-dock-bottom');
+    expect(movedModel.edge).toBe('bottom');
+    expect(movedModel.thickness).toBe(48);
+    expect(movedModel.compactThickness).toBe(40);
+    expect(moved.classList.contains('panel-is-narrow')).toBe(false);
+    expect(Array.from(moved.querySelectorAll('.panel-widget')).map((widget) => widget.dataset.widgetId)).toEqual(['history-btn', 'home-btn', 'downloads-btn']);
+
+    // The compact width is part of the saved horizontal state, so a reload
+    // while docked to the bottom does not lose it.
+    const bottomSaved = JSON.parse(localStorage.getItem('napture-panel-layout')).panels.find((candidate) => candidate.id === 'test-compact-order');
+    expect(bottomSaved.compactThickness).toBe(40);
+    panelLayout.getLayout().panels = panelLayout.getLayout().panels.filter((candidate) => candidate.id !== 'test-compact-order');
+    panelLayout.syncFromSettings();
+    moved = document.getElementById('napture-panel-test-compact-order');
+    movedModel = panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-compact-order');
+    expect(movedModel.edge).toBe('bottom');
+    expect(movedModel.thickness).toBe(48);
+    expect(movedModel.compactThickness).toBe(40);
+
+    // Returning to the left edge restores the compact rail width, not the
+    // default vertical size, and keeps the widgets in the dropped order.
+    document.querySelector('#panel-edge-switch [data-panel-edge="left"]').click();
+    moved = document.getElementById('napture-panel-test-compact-order');
+    movedModel = panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-compact-order');
+    expect(moved.parentElement.id).toBe('panel-dock-left');
+    expect(movedModel.edge).toBe('left');
+    expect(movedModel.thickness).toBe(40);
+    expect(movedModel.compactThickness).toBeUndefined();
+    expect(moved.classList.contains('panel-is-narrow')).toBe(true);
+    expect(Array.from(moved.querySelectorAll('.panel-widget')).map((widget) => widget.dataset.widgetId)).toEqual(['history-btn', 'home-btn', 'downloads-btn']);
+
+    const roundTrip = JSON.parse(localStorage.getItem('napture-panel-layout')).panels.find((candidate) => candidate.id === 'test-compact-order');
+    expect(roundTrip.edge).toBe('left');
+    expect(roundTrip.thickness).toBe(40);
+    expect(roundTrip.compactThickness).toBeUndefined();
+    expect(roundTrip.widgets.map((widget) => widget.id)).toEqual(['history-btn', 'home-btn', 'downloads-btn']);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('restores the compact width at the 120px boundary but not above it', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const layout = panelLayout.getLayout();
+    layout.panels.push({ id: 'test-compact-boundary', edge: 'left', thickness: 120, widgets: [] });
+    panelLayout.render();
+    panelLayout.enterEditMode();
+
+    const panel = document.getElementById('napture-panel-test-compact-boundary');
+    const model = () => panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-compact-boundary');
+    panel.click();
+
+    document.querySelector('#panel-edge-switch [data-panel-edge="bottom"]').click();
+    expect(model().edge).toBe('bottom');
+    expect(model().thickness).toBe(48);
+    expect(model().compactThickness).toBe(120);
+
+    // A settings resync while horizontal must retain the fallback.
+    panelLayout.getLayout().panels = panelLayout.getLayout().panels.filter((candidate) => candidate.id !== 'test-compact-boundary');
+    panelLayout.syncFromSettings();
+    expect(model().edge).toBe('bottom');
+    expect(model().compactThickness).toBe(120);
+
+    document.querySelector('#panel-edge-switch [data-panel-edge="left"]').click();
+    const restored = document.getElementById('napture-panel-test-compact-boundary');
+    expect(model().edge).toBe('left');
+    expect(model().thickness).toBe(120);
+    expect(model().compactThickness).toBeUndefined();
+    expect(restored.classList.contains('panel-is-narrow')).toBe(true);
+
+    // 121px is outside the compact range, so the orientation round trip falls
+    // back to the normal vertical width instead of preserving it.
+    model().thickness = 121;
+    panelLayout.render();
+    document.querySelector('#panel-edge-switch [data-panel-edge="bottom"]').click();
+    expect(model().thickness).toBe(48);
+    expect(model().compactThickness).toBeUndefined();
+    document.querySelector('#panel-edge-switch [data-panel-edge="left"]').click();
+    expect(model().thickness).toBe(220);
+    expect(model().compactThickness).toBeUndefined();
+    expect(document.getElementById('napture-panel-test-compact-boundary').classList.contains('panel-is-narrow')).toBe(false);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
   it('keeps the bookmarks section mounted when its widget moves to another panel', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
     const source = document.querySelector('#sidebar [data-widget-id="bookmarks"]');
@@ -266,6 +432,10 @@ describe('KDE-style panel and widget chrome', () => {
     );
     panelLayout.render();
 
+    expect(CHROME_CSS).toMatch(/\.sidebar-bottom\.panel-widgets-host \.panel-widget--separator\s*\{[^}]*width:\s*9px/s);
+    expect(CHROME_CSS).toMatch(/\.sidebar-bottom\.panel-widgets-host\.panel-actions--wrapped \.panel-widget--separator\s*\{[^}]*width:\s*100%/s);
+    expect(CHROME_CSS).toMatch(/body\.sidebar-collapsed \.sidebar-bottom\.panel-widgets-host \.panel-widget--separator\s*\{[^}]*width:\s*24px/s);
+
     const readOrder = () => Array.from(document.querySelectorAll('#sidebar .sidebar-bottom .panel-widget'))
       .map((widget) => widget.dataset.widgetId);
     const expandedOrder = readOrder();
@@ -278,6 +448,55 @@ describe('KDE-style panel and widget chrome', () => {
     document.body.classList.remove('sidebar-collapsed');
     panelLayout.render();
     expect(readOrder()).toEqual(expandedOrder);
+  });
+
+  it('wraps extra vertical panel actions into rows and folds them into a rail column', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const layout = panelLayout.getLayout();
+    layout.panels.push({
+      id: 'test-vertical-actions',
+      name: 'Test actions',
+      edge: 'left',
+      thickness: 220,
+      widgets: [
+        { id: 'test-actions-spacer', type: 'spacer' },
+        { id: 'test-actions-separator', type: 'separator' },
+        { id: 'test-action-a', type: 'link', name: 'A', url: 'https://a.example' },
+        { id: 'test-action-b', type: 'link', name: 'B', url: 'https://b.example' },
+        { id: 'test-action-c', type: 'link', name: 'C', url: 'https://c.example' }
+      ]
+    });
+    panelLayout.render();
+
+    const panel = document.getElementById('napture-panel-test-vertical-actions');
+    const topHost = panel.querySelector(':scope > .panel-widgets');
+    const actionHost = panel.querySelector(':scope > .panel-actions');
+    const ids = (host) => Array.from(host.querySelectorAll(':scope > .panel-widget')).map((widget) => widget.dataset.widgetId);
+
+    expect(actionHost).not.toBeNull();
+    expect(ids(topHost)).toEqual(['test-actions-spacer', 'test-actions-separator']);
+    expect(ids(actionHost)).toEqual(['test-action-a', 'test-action-b', 'test-action-c']);
+    expect(CHROME_CSS).toMatch(/\.panel-actions\.panel-widgets-host\s*\{[^}]*flex-wrap:\s*wrap/s);
+    expect(CHROME_CSS).toMatch(/\.panel-actions\.panel-widgets-host > \.panel-widget\s*\{[^}]*width:\s*auto/s);
+    expect(CHROME_CSS).toMatch(/\.panel-actions\.panel-widgets-host\s*\{[^}]*flex-wrap:\s*nowrap/s);
+    expect(CHROME_CSS).toMatch(/\.panel-actions\.panel-widgets-host\s*\{[^}]*align-self:\s*stretch/s);
+    expect(CHROME_CSS).toMatch(/\.panel-actions\.panel-actions--wrapped \.panel-widget--separator\s*\{[^}]*width:\s*100%/s);
+    expect(CHROME_CSS).toMatch(/\.panel-actions\.panel-actions--wrapped \.panel-widget--separator \.panel-separator-line\s*\{[^}]*width:\s*100%/s);
+
+    // The rail reads the wrapped row from the right edge, so the leftmost
+    // action ends up at the bottom of the single collapsed column.
+    panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-vertical-actions').thickness = 80;
+    panelLayout.render();
+    expect(panel.classList.contains('panel-is-narrow')).toBe(true);
+    expect(ids(actionHost)).toEqual(['test-action-c', 'test-action-b', 'test-action-a']);
+
+    panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-vertical-actions').thickness = 220;
+    panelLayout.render();
+    expect(panel.classList.contains('panel-is-narrow')).toBe(false);
+    expect(ids(actionHost)).toEqual(['test-action-a', 'test-action-b', 'test-action-c']);
+
+    panelLayout.getLayout().panels = panelLayout.getLayout().panels.filter((candidate) => candidate.id !== 'test-vertical-actions');
+    panelLayout.render();
   });
 
   it('lets the address bar be resized from a drag handle in the editor', () => {
@@ -353,7 +572,9 @@ describe('KDE-style panel and widget chrome', () => {
   it('keeps top tab strips at browser-sized tabs with a divider between bars', () => {
     expect(CHROME_CSS).toMatch(/#header-bar \.panel-widget--tabs \.tab\s*\{[^}]*width:\s*190px/s);
     expect(CHROME_CSS).toMatch(/#header-bar \.panel-widget--tabs \.tab\s*\{[^}]*max-width:\s*230px/s);
-    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--tabs\s*\{[^}]*flex:\s*0 1 auto/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--tabs\s*\{[^}]*flex:\s*1 1 auto/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--tabs\s*\{[^}]*min-width:\s*0/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal:has\(> \.panel-widgets > \.panel-widget--tabs\) > \.panel-widgets > \.panel-widget--spacer\s*\{[^}]*flex-grow:\s*0/s);
     expect(CHROME_CSS).toMatch(/#panel-dock-top > \.chrome-panel--horizontal \+ \.chrome-panel--horizontal\s*\{[^}]*border-top:\s*1px solid var\(--border-subtle\)/s);
   });
 
@@ -367,6 +588,58 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks #bookmarks-container\s*\{[^}]*overflow-x:\s*hidden/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks \.bookmark-folder-group,[\s\S]*?\{[^}]*min-width:\s*0/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks \.bookmark-children\s*\{[^}]*max-width:\s*100%/s);
+  });
+
+  it('switches narrow extra vertical panels to an icon-only rail', () => {
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-extra\.chrome-panel--vertical\s*\{[^}]*container-type:\s*inline-size/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-extra\.chrome-panel--vertical\s*\{[^}]*container-name:\s*narrow-vertical-panel/s);
+    expect(CHROME_CSS).toMatch(/@container\s+narrow-vertical-panel\s*\(max-width:\s*99px\)\s*\{/);
+
+    const queryStart = CHROME_CSS.indexOf('@container narrow-vertical-panel');
+    const narrowRules = CHROME_CSS.slice(queryStart, CHROME_CSS.indexOf('@container', queryStart + 1));
+    expect(narrowRules).toMatch(/\.panel-widget--bookmarks \.bookmark-item\s*\{[^}]*width:\s*32px/s);
+    expect(narrowRules).toMatch(/\.panel-widget--bookmarks \.bookmark-item \.tab-title\s*\{[^}]*display:\s*none/s);
+    expect(narrowRules).toMatch(/\.panel-widget--pinned \.shortcut-btn\s*\{[^}]*width:\s*32px/s);
+    expect(narrowRules).toMatch(/\.panel-widget--pinned \.shortcut-btn\.active\s*\{[^}]*box-shadow:\s*inset/s);
+    expect(narrowRules).toMatch(/\.panel-widgets\s*\{[^}]*margin-left:\s*-7px/s);
+  });
+
+  it('keeps panel editor chrome inside a narrow rail', () => {
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.chrome-panel\.panel-is-narrow::before\s*\{[^}]*display:\s*none/s);
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.panel-is-narrow \.panel-widget:hover\s*\{[^}]*outline-offset:\s*-1px/s);
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.chrome-panel--vertical\.panel-is-narrow \.panel-widget:not\(\.panel-widget--compact\) \.panel-widget-remove\s*\{[^}]*width:\s*14px/s);
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.chrome-panel--vertical\.panel-is-narrow[\s\S]*?panel-widget-remove svg\s*\{[^}]*width:\s*10px/s);
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.chrome-panel\.panel-is-narrow\.panel-is-empty\s*\{[^}]*min-width:\s*0/s);
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.chrome-panel\.panel-is-narrow \.panel-empty-hint\s*\{[^}]*overflow:\s*hidden/s);
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.chrome-panel\.panel-is-narrow \.panel-empty-hint span\s*\{[^}]*position:\s*absolute/s);
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.chrome-panel\.panel-is-narrow \.panel-empty-hint::before\s*\{[^}]*content:\s*'\+'/s);
+  });
+
+  it('marks narrow extra vertical panels for compact editor chrome', () => {
+    panelLayout.enterEditMode();
+    document.getElementById('btn-panel-add-panel').click();
+    document.querySelector('#panel-add-panel-menu [data-add-edge="left"]').click();
+
+    const layout = panelLayout.getLayout();
+    const extra = layout.panels[layout.panels.length - 1];
+    const extraEl = document.getElementById('napture-panel-' + extra.id);
+
+    extra.thickness = 100;
+    panelLayout.render();
+    expect(extraEl.classList.contains('panel-is-narrow')).toBe(true);
+    const hint = extraEl.querySelector('.panel-empty-hint');
+    expect(hint).not.toBeNull();
+    expect(hint.title.length).toBeGreaterThan(0);
+
+    extra.thickness = 121;
+    panelLayout.render();
+    expect(extraEl.classList.contains('panel-is-narrow')).toBe(false);
+
+    extra.thickness = 120;
+    panelLayout.render();
+    expect(extraEl.classList.contains('panel-is-narrow')).toBe(true);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
   });
 
   it('keeps tabs at full width and scrolls the strip instead of squeezing them', () => {
@@ -395,6 +668,42 @@ describe('KDE-style panel and widget chrome', () => {
     expect(extraEl.querySelector(':scope > .panel-resizer')).not.toBeNull();
 
     document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('gives horizontal separators a visible line and a usable slot', () => {
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--separator\s*\{[^}]*flex:\s*0 0 9px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--separator\s*\{[^}]*width:\s*9px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--separator\s*\{[^}]*height:\s*auto/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--separator\s*\{[^}]*align-self:\s*stretch/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-separator-line\s*\{[^}]*height:\s*22px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-separator-line\s*\{[^}]*background-color:\s*var\(--nb-border-strong/s);
+
+    const panel = panelLayout.getLayout().panels.find((candidate) => candidate.id === 'panel-top');
+    panel.widgets.push({ id: 'test-horizontal-separator', type: 'separator', enabled: true });
+    panelLayout.render();
+    const separator = document.querySelector('#header-bar [data-widget-id="test-horizontal-separator"]');
+    expect(separator).not.toBeNull();
+    expect(separator.classList.contains('panel-widget--separator')).toBe(true);
+    expect(separator.querySelector('.panel-separator-line')).not.toBeNull();
+    panel.widgets = panel.widgets.filter((widget) => widget.id !== 'test-horizontal-separator');
+    panelLayout.render();
+  });
+
+  it('positions the widgets sheet between the panels and the editor bar', () => {
+    const rule = CHROME_CSS.match(/\.panel-sheet\s*\{[^}]*\}/s);
+    expect(rule).not.toBeNull();
+    expect(rule[0]).toContain('right: calc(20px + var(--panel-editor-right-offset, 0px))');
+    expect(rule[0]).toContain('top: calc(20px + var(--panel-editor-top-offset, 38px))');
+    expect(rule[0]).toContain('bottom: calc(76px + var(--panel-editor-bottom-offset, 0px))');
+    expect(rule[0]).toContain('max-width: calc(100vw - 40px - var(--panel-editor-left-offset, 0px) - var(--panel-editor-right-offset, 0px))');
+
+    const topDock = document.getElementById('panel-dock-top');
+    const original = topDock.getBoundingClientRect;
+    topDock.getBoundingClientRect = () => ({ width: 1200, height: 80, top: 0, left: 0, right: 1200, bottom: 80 });
+    panelLayout.render();
+    expect(document.getElementById('toolbar-customizer-workspace').style.getPropertyValue('--panel-editor-top-offset')).toBe('80px');
+    topDock.getBoundingClientRect = original;
+    panelLayout.render();
   });
 
   it('styles the editor surface like the native Napture menu, without glass or shadow', () => {

@@ -3492,6 +3492,86 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   flex: 0 0 auto;
 }
 
+/* The built-in sidebar action row gets the same divider treatment as an
+   extra panel: a slim vertical rule on one row, a full-width divider when
+   the actions wrap. */
+.sidebar-bottom.panel-widgets-host .panel-widget--separator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 32px;
+  align-self: center;
+}
+
+.sidebar-bottom.panel-widgets-host .panel-widget--separator .panel-separator-line {
+  width: 1px;
+  height: 22px;
+}
+
+.sidebar-bottom.panel-widgets-host.panel-actions--wrapped .panel-widget--separator {
+  flex: 0 0 100%;
+  width: 100%;
+  height: 9px;
+  align-self: center;
+}
+
+.sidebar-bottom.panel-widgets-host.panel-actions--wrapped .panel-widget--separator .panel-separator-line {
+  width: 100%;
+  height: 1px;
+}
+
+/* Extra vertical panels use the same columns-and-rows action area as the
+   sidebar. The top host keeps the flexible tabs/pinned content; this host
+   holds only the actions after it, wrapping them into rows at the bottom. */
+.panel-actions.panel-widgets-host {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  width: 100%;
+  min-height: 0;
+  flex: 0 0 auto;
+  padding: 8px 0 0;
+  box-sizing: border-box;
+}
+
+.panel-actions.panel-widgets-host.is-empty {
+  display: none;
+}
+
+.panel-actions.panel-widgets-host > .panel-widget {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.panel-actions .panel-widget--separator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 32px;
+  align-self: center;
+}
+
+.panel-actions .panel-widget--separator .panel-separator-line {
+  width: 1px;
+  height: 22px;
+}
+
+/* Once the action grid wraps, an inline 9px divider can land at a row edge.
+   Give it a full row and draw the divider horizontally instead. */
+.chrome-panel--vertical:not(.panel-is-narrow) .panel-actions.panel-actions--wrapped .panel-widget--separator {
+  flex: 0 0 100%;
+  width: 100%;
+  height: 9px;
+  align-self: center;
+}
+
+.chrome-panel--vertical:not(.panel-is-narrow) .panel-actions.panel-actions--wrapped .panel-widget--separator .panel-separator-line {
+  width: 100%;
+  height: 1px;
+}
+
 .toolbar-customizing .sidebar-bottom {
   border: 1.5px dashed var(--accent, #7f8cff);
   background: rgba(127, 140, 255, 0.05);
@@ -3971,6 +4051,20 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-separator {
   margin: 2px 0 !important;
 }
 
+/* Panel separators in the rail become short horizontal dividers, even if the
+   expanded sidebar was using the wrapped full-width form. */
+body.sidebar-collapsed .sidebar-bottom.panel-widgets-host .panel-widget--separator {
+  flex: 0 0 9px;
+  width: 24px;
+  height: 9px;
+  align-self: center;
+}
+
+body.sidebar-collapsed .sidebar-bottom.panel-widgets-host .panel-widget--separator .panel-separator-line {
+  width: 100%;
+  height: 1px;
+}
+
 body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
   flex: 0 0 8px !important;
   min-width: 0 !important;
@@ -4105,6 +4199,8 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
   background-color: var(--bg-darkest);
   border-left: 1px solid var(--border-subtle);
   -webkit-app-region: no-drag;
+  container-type: inline-size;
+  container-name: narrow-vertical-panel;
 }
 
 #panel-dock-left .chrome-panel.panel-extra {
@@ -4291,6 +4387,152 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
   max-width: 100%;
 }
 
+/* Extra vertical panels can shrink to 40px, far below the sidebar's 200px
+   minimum. A labeled 40px row cannot fit there, so below 120px the panel
+   switches to the same centered favicon rail as the collapsed sidebar: one
+   32px tile per row, with the label kept as the entry's tooltip. The query
+   measures the content box, so 99px is the 120px outer breakpoint after the
+   panel's 20px padding and 1px frame. */
+@container narrow-vertical-panel (max-width: 99px) {
+  /* Reclaim the panel's side padding for the tiles. At the 40px minimum this
+     leaves the 32px row enough room without touching the panel frame. */
+  .panel-widgets {
+    margin-left: -7px;
+    margin-right: -7px;
+  }
+
+  .panel-widget--pinned .pinned-shortcuts {
+    margin-bottom: 0;
+  }
+
+  .panel-widget--pinned .shortcuts-grid {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    gap: 4px;
+    min-height: 0;
+    padding: 4px 0;
+    border-left: none;
+    border-right: none;
+  }
+
+  .panel-widget--pinned .shortcut-btn {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    margin: 0 auto;
+  }
+
+  /* The expanded tile's 2px outer ring is clipped by the rail's narrow
+     gutters. Draw the same highlight inside the active tile instead. */
+  .panel-widget--pinned .shortcut-btn.active {
+    box-shadow: inset 0 0 0 2px rgba(127, 140, 255, 0.25);
+  }
+
+  .panel-widget--tabs .tab,
+  .panel-widget--bookmarks .bookmark-item {
+    width: 32px;
+    min-width: 32px;
+    max-width: 32px;
+    height: 32px;
+    min-height: 32px;
+    max-height: 32px;
+    flex: 0 0 32px;
+    margin: 0 auto;
+    padding: 0 !important;
+    gap: 0;
+    justify-content: center;
+  }
+
+  .panel-widget--tabs .tab-title,
+  .panel-widget--bookmarks .bookmark-item .tab-title {
+    display: none !important;
+  }
+
+  .panel-widget--bookmarks .bookmark-folder-icon {
+    margin-right: 0;
+  }
+
+  .panel-widget--tabs #tabs-container,
+  .panel-widget--bookmarks #bookmarks-container {
+    border-left: none;
+    border-right: none;
+  }
+
+  .panel-widget--tabs #tabs-container {
+    padding: 4px 0 24px;
+  }
+
+  .panel-widget--bookmarks #bookmarks-container {
+    padding: 4px 0;
+  }
+
+  /* Keep the per-entry chips inside the 32px tile instead of adding a
+     second column beside the favicon. */
+  #tabs-container .tab .tab-close,
+  .panel-widget--bookmarks .bookmark-revert-btn {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 12px;
+    height: 12px;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 10px;
+    line-height: 1;
+    background-color: var(--bg-active);
+    opacity: 0;
+    z-index: 2;
+  }
+
+  #tabs-container .tab:hover .tab-close,
+  .panel-widget--bookmarks .bookmark-item:hover .bookmark-revert-btn {
+    opacity: 1;
+  }
+
+  .panel-widget--tabs .tabs-empty {
+    width: 32px;
+    height: 32px;
+    margin: 4px auto;
+    padding: 0;
+  }
+
+  .panel-widget--tabs .tabs-empty span {
+    display: none;
+  }
+
+  /* The action grid folds back into a single centred rail column. Its DOM
+     order is re-flowed column by column, so the bottom-left action stays at
+     the bottom of the rail. */
+  .panel-actions.panel-widgets-host {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: center;
+    align-self: stretch;
+    justify-content: flex-end;
+    gap: 4px;
+    width: auto;
+    margin-left: -7px;
+    margin-right: -7px;
+    padding-top: 4px;
+  }
+
+  .panel-actions.panel-widgets-host > .panel-widget {
+    width: 32px;
+  }
+
+  .panel-actions .panel-widget--separator {
+    flex: 0 0 9px;
+    width: 24px;
+    height: 9px;
+  }
+
+  .panel-actions .panel-widget--separator .panel-separator-line {
+    width: 100%;
+    height: 1px;
+  }
+}
+
 /* An empty pinned or bookmarks widget gives its whole slot back instead of
    leaving a gap. While a tab, bookmark or pinned site is being dragged the
    drop-row rules bring it back, and the panel editor keeps every widget
@@ -4356,6 +4598,22 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
   background-color: var(--border-subtle);
 }
 
+/* A horizontal separator was only as wide as its 1px line, which made the
+   divider nearly invisible and gave it almost no drag target in the editor.
+   Reserve a small slot and strengthen the line so it reads between controls. */
+.chrome-panel--horizontal .panel-widget--separator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: auto;
+  align-self: stretch;
+  justify-content: center;
+}
+
+.chrome-panel--horizontal .panel-separator-line {
+  height: 22px;
+  background-color: var(--nb-border-strong, rgba(255, 255, 255, 0.18));
+}
+
 .chrome-panel--vertical > .panel-widgets .panel-separator-line,
 #sidebar .sidebar-top .panel-separator-line {
   width: 100%;
@@ -4400,12 +4658,20 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
    Orientation-aware widgets: tabs, bookmarks and pinned sites work in a
    vertical sidebar and as a horizontal strip along the top or bottom.
    -------------------------------------------------------------------------- */
-/* A top tab strip hugs its tabs so the new-tab button sits right after the
-   last one, like a regular browser, instead of at the far edge of the bar. */
+/* A horizontal tab strip is the bar's flexible space: it takes the room left
+   between the fixed controls. The tabs themselves keep their browser-sized
+   width and scroll instead of stretching with it. */
 .chrome-panel--horizontal .panel-widget--tabs {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   width: auto;
   min-width: 0;
+}
+
+/* Tabs own the horizontal bar's flexible gap. Spacer widgets stay at their
+   minimum width instead of splitting that gap three or four ways, so the tab
+   strip reaches the trailing controls and they sit at the edge. */
+.chrome-panel--horizontal:has(> .panel-widgets > .panel-widget--tabs) > .panel-widgets > .panel-widget--spacer {
+  flex-grow: 0;
 }
 
 .chrome-panel--horizontal .panel-widget--tabs .tabs-section,
@@ -4813,6 +5079,79 @@ body.panel-edit-mode .chrome-panel--vertical .panel-widget:not(.panel-widget--co
 body.panel-edit-mode .chrome-panel.panel-extra .panel-widget:not(.panel-widget--compact):hover .panel-widget-remove {
   opacity: 1;
   transform: scale(1);
+}
+
+/* A 40px rail cannot fit the selected-panel chip, and the regular remove
+   badge sits over the favicon. Keep the selection outline, hide the chip,
+   inset the hover outline, and tuck a smaller remove control into the
+   widget's trailing corner. */
+body.panel-edit-mode .chrome-panel.panel-is-narrow::before {
+  display: none;
+}
+
+/* An empty narrow panel used to jump to the editor's 180px hint width. Keep
+   the rail width and replace the sentence with a compact add marker; the
+   sentence stays available as the hint's tooltip. */
+body.panel-edit-mode .chrome-panel.panel-is-narrow.panel-is-empty {
+  min-width: 0;
+}
+
+body.panel-edit-mode .chrome-panel.panel-is-narrow .panel-empty-hint {
+  inset: 6px 3px;
+  align-items: flex-start;
+  padding-top: 6px;
+  overflow: hidden;
+}
+
+body.panel-edit-mode .chrome-panel.panel-is-narrow .panel-empty-hint span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+body.panel-edit-mode .chrome-panel.panel-is-narrow .panel-empty-hint::before {
+  content: '+';
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(127, 140, 255, 0.45);
+  border-radius: 7px;
+  background: rgba(127, 140, 255, 0.12);
+  color: var(--nb-accent, #7f8cff);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+body.panel-edit-mode .panel-is-narrow .panel-widget:hover {
+  outline-offset: -1px;
+}
+
+body.panel-edit-mode .chrome-panel--vertical.panel-is-narrow .panel-widget:not(.panel-widget--compact) .panel-widget-remove {
+  top: 0;
+  right: 0;
+  width: 14px;
+  height: 14px;
+  transform: scale(0.9);
+}
+
+body.panel-edit-mode .chrome-panel--vertical.panel-is-narrow .panel-widget:not(.panel-widget--compact):hover .panel-widget-remove {
+  opacity: 1;
+  transform: scale(1);
+}
+
+body.panel-edit-mode .chrome-panel--vertical.panel-is-narrow .panel-widget:not(.panel-widget--compact) .panel-widget-remove svg {
+  width: 10px;
+  height: 10px;
 }
 
 /* Keep editor toasts above the floating bar. */
@@ -5339,11 +5678,12 @@ body.is-resizing-panel .chrome-panel {
 /* Add-widget sheet */
 .panel-sheet {
   position: absolute;
-  right: 20px;
-  top: 58px;
-  bottom: 76px;
+  right: calc(20px + var(--panel-editor-right-offset, 0px));
+  left: auto;
+  top: calc(20px + var(--panel-editor-top-offset, 38px));
+  bottom: calc(76px + var(--panel-editor-bottom-offset, 0px));
   width: 300px;
-  max-width: calc(100vw - 40px);
+  max-width: calc(100vw - 40px - var(--panel-editor-left-offset, 0px) - var(--panel-editor-right-offset, 0px));
   display: flex;
   flex-direction: column;
   padding: 4px;
@@ -5358,11 +5698,6 @@ body.is-resizing-panel .chrome-panel {
 
 .panel-sheet.hidden {
   display: none !important;
-}
-
-.panel-sheet--left {
-  right: auto;
-  left: 20px;
 }
 
 .panel-sheet-header {
