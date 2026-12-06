@@ -1304,7 +1304,10 @@ app.on('open-file', (event, filepath) => {
   }
 });
 
-const gotTheLock = app.requestSingleInstanceLock();
+// Development launches always start a fresh process. Otherwise `npm start`
+// with an older dev window still open only focuses that window, which keeps
+// running the previous main/renderer code. Packaged builds keep the lock.
+const gotTheLock = app.isPackaged ? app.requestSingleInstanceLock() : true;
 if (!gotTheLock) {
   app.quit();
 } else {
@@ -2544,6 +2547,23 @@ function setupTabView(view, tabId, win) {
 
   const getTargetWin = () => getWindowByTabId(tabId) || win;
   const state = getWindowState(win);
+
+  // While the panel/toolbar editor is open the parked page view can keep
+  // native keyboard focus (notably on Wayland). Keys then never reach the
+  // chrome fields that hold DOM focus, so relay them to the chrome web
+  // contents while editing.
+  webContents.on('before-input-event', (event, input) => {
+    if (!input || input.type !== 'keyDown' || event.defaultPrevented) return;
+    if (input.control || input.meta || input.alt) return;
+    if (!input.key || input.key === 'Unidentified' || input.key === 'Process') return;
+    const targetWin = getTargetWin();
+    if (!targetWin || targetWin.isDestroyed()) return;
+    const targetState = getWindowState(targetWin);
+    if (!targetState || !targetState.isToolbarCustomizing) return;
+    if (!targetWin.webContents || targetWin.webContents.isDestroyed() || targetWin.webContents.isFocused()) return;
+    event.preventDefault();
+    forwardEditingInputToChrome(targetWin, input);
+  });
 
   // Configure initial non-zero bounds so view is never zero-sized when created/warmed
   if (win && !win.isDestroyed()) {
@@ -4444,6 +4464,25 @@ function adoptDetachedTabIntoWindow(newWin, tabId, url, title) {
 }
 
 
+
+// Replays a keystroke pressed in the page view into the chrome web contents so
+// the focused editor field receives it even when native focus stayed on the
+// parked page view.
+function forwardEditingInputToChrome(win, input) {
+  if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) return;
+  const modifiers = [];
+  if (input.shift) modifiers.push('shift');
+  if (input.control) modifiers.push('control');
+  if (input.alt) modifiers.push('alt');
+  if (input.meta) modifiers.push('meta');
+  try {
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: input.key, modifiers });
+    if (input.key.length === 1) {
+      win.webContents.sendInputEvent({ type: 'char', keyCode: input.key, modifiers });
+    }
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: input.key, modifiers });
+  } catch (e) {}
+}
 
 function setupKeyboardShortcuts(targetWebContents) {
   if (!targetWebContents || targetWebContents.isDestroyed()) return;

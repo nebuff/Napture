@@ -31,6 +31,16 @@
   const PANEL_SIZE_MAX_HORIZONTAL = 320;
   const PANEL_SIZE_MAX_VERTICAL = 520;
   const PANEL_COMPACT_MAX = 120;
+  // Internal chrome is designed for a 44px horizontal bar and a 220px vertical
+  // panel. The size slider publishes the ratio as --panel-scale so the widgets
+  // inside shrink and grow with the panel instead of staying fixed and
+  // clipping in a slim bar.
+  const PANEL_SCALE_REF_HORIZONTAL = 44;
+  const PANEL_SCALE_REF_VERTICAL = 220;
+  const SIDEBAR_SCALE_REF = 240;
+  const PANEL_SCALE_MIN_HORIZONTAL = 0.55;
+  const PANEL_SCALE_MIN_VERTICAL = 0.85;
+  const PANEL_SCALE_MAX = 1.5;
   const SIDEBAR_SIZE_MIN = 140;
   const SIDEBAR_SIZE_MAX = 520;
   // Per-widget display modes. Pinned sites can turn their icon grid into
@@ -141,6 +151,7 @@
   let removedSidebarWidgets = null;
   let sidebarStateObserver = null;
   let sidebarResizeObserver = null;
+  let sidebarSizeObserver = null;
   let lastSidebarCollapsed = null;
   let panelActionsObserver = null;
   const panelActionState = new WeakMap();
@@ -477,6 +488,9 @@
         id: id,
         edge: edge,
         thickness: thickness,
+        // The page-facing divider is on by default; only an explicit false
+        // turns it off so older saved layouts keep their lines.
+        border: rawPanel.border !== false,
         name: typeof rawPanel.name === 'string' && rawPanel.name.trim() ? rawPanel.name.trim() : undefined,
         widgets: widgets
       };
@@ -1678,8 +1692,27 @@
   // ---------------------------------------------------------------------------
   // Panel rendering
   // ---------------------------------------------------------------------------
+  function applyPanelScale(el, scale) {
+    if (!el || !el.style || !Number.isFinite(scale)) return;
+    el.style.setProperty('--panel-scale', String(Math.round(clamp(scale, 0.3, 2.5) * 1000) / 1000));
+  }
+
+  function sidebarPanelScale() {
+    const width = ctx && ctx.getSidebarWidth ? Number(ctx.getSidebarWidth()) : NaN;
+    const current = Number.isFinite(width) && width > 0 ? width : SIDEBAR_SCALE_REF;
+    return clamp(current / SIDEBAR_SCALE_REF, PANEL_SCALE_MIN_VERTICAL, PANEL_SCALE_MAX);
+  }
+
+  function applyPanelBorder(el, panel) {
+    if (!el || !panel) return;
+    const enabled = panel.border !== false;
+    el.classList.toggle('panel-border-on', enabled);
+    el.classList.toggle('panel-border-off', !enabled);
+  }
+
   function applyPanelSize(el, panel) {
     if (panel.id === 'panel-sidebar') {
+      applyPanelScale(el, sidebarPanelScale());
       el.classList.remove('panel-is-narrow');
       el.style.removeProperty('height');
       el.style.removeProperty('width');
@@ -1690,6 +1723,9 @@
     const size = clamp(Math.round(Number(panel.thickness) || defaultPanelSize(panel)), limits.min, limits.max);
     panel.thickness = size;
     el.style.setProperty('--panel-thickness', size + 'px');
+    const scaleMin = isHorizontal(panel) ? PANEL_SCALE_MIN_HORIZONTAL : PANEL_SCALE_MIN_VERTICAL;
+    const scaleRef = isHorizontal(panel) ? PANEL_SCALE_REF_HORIZONTAL : PANEL_SCALE_REF_VERTICAL;
+    applyPanelScale(el, clamp(size / scaleRef, scaleMin, PANEL_SCALE_MAX));
     if (isHorizontal(panel)) {
       el.style.height = size + 'px';
       el.style.width = '';
@@ -1725,9 +1761,20 @@
     });
   }
 
-  // The size slider scales the whole selected panel. Horizontal panels change
-  // height, vertical panels change width, and the sidebar asks the renderer to
-  // move its width tokens so the page view and rail follow.
+  function currentPanelSize(panel) {
+    const limits = sizeLimits(panel);
+    let current = Number(panel.thickness) || defaultPanelSize(panel);
+    if (panel.id === 'panel-sidebar' && ctx && ctx.getSidebarWidth) {
+      const width = Number(ctx.getSidebarWidth());
+      if (Number.isFinite(width)) current = width;
+    }
+    return clamp(Math.round(current), limits.min, limits.max);
+  }
+
+  // The size slider, stepper buttons and typed field all scale the whole
+  // selected panel. Horizontal panels change height, vertical panels change
+  // width, and the sidebar asks the renderer to move its width tokens so the
+  // page view and rail follow.
   function applySelectedPanelSize(value) {
     const panel = getPanel(selectedPanelId);
     if (!panel) return;
@@ -1741,6 +1788,7 @@
         const applied = Number(ctx.setSidebarWidth(size));
         if (Number.isFinite(applied) && applied > 0) size = applied;
         panel.thickness = size;
+        applyPanelScale(getPanelElement(panel), sidebarPanelScale());
       } else if (typeof document !== 'undefined') {
         document.documentElement.style.setProperty('--sidebar-width', size + 'px');
         document.documentElement.style.setProperty('--nb-sidebar-width', size + 'px');
@@ -1751,7 +1799,10 @@
     const valueEl = document.getElementById('panel-size-value');
     const range = document.getElementById('panel-size-range');
     if (range) range.value = String(size);
-    if (valueEl) valueEl.textContent = size + ' px';
+    if (valueEl) {
+      valueEl.textContent = String(size);
+      valueEl.setAttribute('aria-label', size + ' pixels');
+    }
     schedulePanelViewSync();
   }
 
@@ -1759,18 +1810,100 @@
     const range = document.getElementById('panel-size-range');
     if (!range || !panel) return;
     const limits = sizeLimits(panel);
-    let current = Number(panel.thickness) || defaultPanelSize(panel);
-    if (panel.id === 'panel-sidebar' && ctx && ctx.getSidebarWidth) {
-      const width = Number(ctx.getSidebarWidth());
-      if (Number.isFinite(width)) current = width;
-    }
-    current = clamp(Math.round(current), limits.min, limits.max);
+    const current = currentPanelSize(panel);
     range.min = String(limits.min);
     range.max = String(limits.max);
     range.value = String(current);
     range.setAttribute('aria-valuetext', current + ' pixels');
     const valueEl = document.getElementById('panel-size-value');
-    if (valueEl) valueEl.textContent = current + ' px';
+    if (valueEl) {
+      valueEl.textContent = String(current);
+      valueEl.setAttribute('aria-label', current + ' pixels');
+    }
+  }
+
+  function stepSelectedPanelSize(delta) {
+    const panel = getPanel(selectedPanelId);
+    if (!panel) return;
+    const limits = sizeLimits(panel);
+    const current = currentPanelSize(panel);
+    const next = clamp(current + delta, limits.min, limits.max);
+    if (next === current) return;
+    applySelectedPanelSize(next);
+    persist();
+  }
+
+  function panelConfigMarkup(panel) {
+    const borderOn = panel.border !== false;
+    return '<div class="panel-widget-config-label">' + esc(tOr('panel_appearance', 'Appearance')) + '</div>' +
+      '<label class="panel-widget-config-switch">' +
+        '<span class="panel-widget-config-switch-text">' +
+          '<span class="panel-widget-config-option-name">' + esc(tOr('panel_border', 'Panel border')) + '</span>' +
+          '<span class="panel-widget-config-option-desc">' + esc(tOr('panel_border_desc', 'Draw a divider on the side facing the page.')) + '</span>' +
+        '</span>' +
+        '<input type="checkbox" id="panel-config-border"' + (borderOn ? ' checked' : '') + '>' +
+        '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
+      '</label>';
+  }
+
+  function renderPanelConfig(panel) {
+    const config = document.getElementById('panel-config');
+    if (!config || !panel) return;
+    config.querySelector('.panel-widget-config-title').textContent = panelDisplayName(panel);
+    config.querySelector('.panel-widget-config-body').innerHTML = panelConfigMarkup(panel);
+  }
+
+  function positionPanelConfig() {
+    const config = document.getElementById('panel-config');
+    if (!config || config.classList.contains('hidden')) return;
+    const anchor = document.getElementById('btn-panel-config');
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = config.offsetWidth || 252;
+    const height = config.offsetHeight || 118;
+    const viewportWidth = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+    const viewportHeight = (typeof window !== 'undefined' && window.innerHeight) || 800;
+    let left = rect.left + rect.width / 2 - width / 2;
+    // The config lives in the floating bar at the bottom of the window, so it
+    // normally opens upward; flip below only when there is no room above.
+    let top = rect.top - height - 8;
+    if (top < 8) top = rect.bottom + 8;
+    left = clamp(left, 8, Math.max(8, viewportWidth - width - 8));
+    top = clamp(top, 8, Math.max(8, viewportHeight - height - 8));
+    config.style.left = Math.round(left) + 'px';
+    config.style.top = Math.round(top) + 'px';
+  }
+
+  function openPanelConfig() {
+    const panel = getPanel(selectedPanelId);
+    const config = document.getElementById('panel-config');
+    if (!panel || !config) return;
+    renderPanelConfig(panel);
+    config.classList.remove('hidden');
+    positionPanelConfig();
+    const button = document.getElementById('btn-panel-config');
+    if (button) {
+      button.classList.add('is-active');
+      button.setAttribute('aria-expanded', 'true');
+    }
+  }
+
+  function closePanelConfig() {
+    const config = document.getElementById('panel-config');
+    if (config) config.classList.add('hidden');
+    const button = document.getElementById('btn-panel-config');
+    if (button) {
+      button.classList.remove('is-active');
+      button.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function setPanelBorder(value) {
+    const panel = getPanel(selectedPanelId);
+    if (!panel) return;
+    panel.border = !!value;
+    applyPanelBorder(getPanelElement(panel), panel);
+    persist();
   }
 
   function panelLabel(panel) {
@@ -2048,6 +2181,22 @@
     sidebarStateObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   }
 
+  // The sidebar's width lives in the renderer, so follow the element itself
+  // and republish --panel-scale whenever a drag or the size slider changes it.
+  function observeSidebarSize() {
+    if (typeof ResizeObserver === 'undefined') return;
+    const el = document.getElementById('sidebar');
+    if (!el) return;
+    if (!sidebarSizeObserver) {
+      sidebarSizeObserver = new ResizeObserver(() => {
+        if (!initialized || !ctx) return;
+        applyPanelScale(el, sidebarPanelScale());
+      });
+    }
+    sidebarSizeObserver.disconnect();
+    sidebarSizeObserver.observe(el);
+  }
+
   // The action host changes orientation with the panel: a wrapped row while
   // open, a single column in the compact rail. Resolve this at interaction
   // time so a resize does not need to rebind listeners.
@@ -2119,6 +2268,7 @@
     if (selectedPanelId === panel.id && editing) el.classList.add('panel-selected');
 
     applyPanelSize(el, panel);
+    applyPanelBorder(el, panel);
 
     const visibleWidgets = panel.widgets.filter((item) => item && item.enabled !== false);
     el.classList.toggle('panel-is-empty', visibleWidgets.length === 0);
@@ -2617,10 +2767,24 @@
         '<div class="panel-size-control" id="panel-size-control" title="' +
           esc(tOr('panel_size_tip', 'Scale the selected panel')) + '">' +
           '<span class="panel-size-label">' + esc(tOr('panel_size', 'Size')) + '</span>' +
+          '<div class="panel-size-stepper">' +
+            '<button type="button" class="panel-size-step" id="btn-panel-size-decrease" title="' +
+              esc(tOr('panel_size_decrease', 'Decrease panel size')) + '" aria-label="' +
+              esc(tOr('panel_size_decrease', 'Decrease panel size')) + '">\u2212</button>' +
+            '<span class="panel-size-value" id="panel-size-value"></span>' +
+            '<span class="panel-size-unit" aria-hidden="true">px</span>' +
+            '<button type="button" class="panel-size-step" id="btn-panel-size-increase" title="' +
+              esc(tOr('panel_size_increase', 'Increase panel size')) + '" aria-label="' +
+              esc(tOr('panel_size_increase', 'Increase panel size')) + '">+</button>' +
+          '</div>' +
           '<input type="range" class="panel-size-range" id="panel-size-range" min="24" max="320" step="1" aria-label="' +
             esc(tOr('panel_size', 'Panel size')) + '">' +
-          '<span class="panel-size-value" id="panel-size-value">48 px</span>' +
         '</div>' +
+        '<button type="button" class="panel-editor-btn panel-editor-btn--icon" id="btn-panel-config" title="' +
+          esc(tOr('panel_settings', 'Panel settings')) + '" aria-label="' +
+          esc(tOr('panel_settings', 'Panel settings')) + '" aria-haspopup="dialog" aria-expanded="false">' +
+          '<span class="panel-editor-btn-icon">' + ICONS.sliders + '</span>' +
+        '</button>' +
         '<div class="panel-editor-divider" aria-hidden="true"></div>' +
         '<button type="button" class="panel-editor-btn" id="btn-panel-add-widget" title="Add widget" aria-label="Add widget">' +
           '<span class="panel-editor-btn-icon">' + ICONS.plus + '</span><span>Widgets</span>' +
@@ -2637,6 +2801,15 @@
       '</div>' +
       '<div class="panel-add-menu hidden" id="panel-add-panel-menu" role="menu" aria-label="Add a panel">' +
         '<div class="panel-add-menu-grid">' + addPanelButtons + '</div>' +
+      '</div>' +
+      '<div class="panel-widget-config panel-config hidden" id="panel-config" role="dialog" aria-label="' +
+        esc(tOr('panel_settings', 'Panel settings')) + '">' +
+        '<div class="panel-widget-config-header">' +
+          '<span class="panel-widget-config-title"></span>' +
+          '<button type="button" class="panel-widget-config-close" data-panel-config-close title="' +
+            esc(tOr('close', 'Close')) + '" aria-label="' + esc(tOr('close', 'Close')) + '">' + ICONS.close + '</button>' +
+        '</div>' +
+        '<div class="panel-widget-config-body"></div>' +
       '</div>' +
       '<aside class="panel-sheet hidden" id="panel-widget-sheet" aria-label="Widgets">' +
         '<header class="panel-sheet-header">' +
@@ -2707,6 +2880,29 @@
     const deleteBtn = workspace.querySelector('#btn-panel-delete');
     if (deleteBtn) deleteBtn.addEventListener('click', () => deleteSelectedPanel());
 
+    const panelSettingsBtn = workspace.querySelector('#btn-panel-config');
+    if (panelSettingsBtn) {
+      panelSettingsBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const config = document.getElementById('panel-config');
+        if (config && !config.classList.contains('hidden')) closePanelConfig();
+        else openPanelConfig();
+      });
+    }
+
+    const panelConfig = workspace.querySelector('#panel-config');
+    if (panelConfig) {
+      panelConfig.addEventListener('mousedown', (event) => event.stopPropagation());
+      panelConfig.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (event.target.closest('[data-panel-config-close]')) closePanelConfig();
+      });
+      panelConfig.addEventListener('change', (event) => {
+        if (event.target.id !== 'panel-config-border') return;
+        setPanelBorder(!!event.target.checked);
+      });
+    }
+
     const edgeSwitch = workspace.querySelector('#panel-edge-switch');
     if (edgeSwitch) {
       edgeSwitch.addEventListener('click', (event) => {
@@ -2733,6 +2929,11 @@
         updateEditorUI();
       });
     }
+
+    const sizeDecrease = workspace.querySelector('#btn-panel-size-decrease');
+    if (sizeDecrease) sizeDecrease.addEventListener('click', () => stepSelectedPanelSize(-1));
+    const sizeIncrease = workspace.querySelector('#btn-panel-size-increase');
+    if (sizeIncrease) sizeIncrease.addEventListener('click', () => stepSelectedPanelSize(1));
 
     const search = workspace.querySelector('#panel-widget-search');
     if (search) {
@@ -2813,6 +3014,12 @@
 
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
+      const panelConfig = document.getElementById('panel-config');
+      if (panelConfig && !panelConfig.classList.contains('hidden')) {
+        event.stopPropagation();
+        closePanelConfig();
+        return;
+      }
       const widgetConfig = document.getElementById('panel-widget-config');
       if (widgetConfig && !widgetConfig.classList.contains('hidden')) {
         event.stopPropagation();
@@ -2841,12 +3048,18 @@
 
     document.addEventListener('click', (event) => {
       if (!editing) return;
+      const inPanelConfig = event.target.closest &&
+        (event.target.closest('#panel-config') || event.target.closest('#btn-panel-config'));
+      if (!inPanelConfig) closePanelConfig();
       if (!widgetConfigTarget) return;
       if (event.target.closest && (event.target.closest('#panel-widget-config') || event.target.closest('#panel-widget-tooltip'))) return;
       closeWidgetConfig();
     });
 
     document.addEventListener('mousedown', (event) => {
+      const inPanelConfig = event.target.closest &&
+        (event.target.closest('#panel-config') || event.target.closest('#btn-panel-config'));
+      if (!inPanelConfig) closePanelConfig();
       if (!widgetConfigTarget) return;
       if (event.target.closest && (event.target.closest('#panel-widget-config') || event.target.closest('#panel-widget-tooltip'))) return;
       closeWidgetConfig();
@@ -2855,6 +3068,7 @@
     window.addEventListener('resize', () => {
       hideWidgetTooltip();
       positionWidgetConfig();
+      positionPanelConfig();
     });
     window.addEventListener('scroll', () => {
       hideWidgetTooltip();
@@ -3015,6 +3229,14 @@
 
     syncPanelSizeControl(panel);
 
+    // Keep the panel popover in step with the selection and with edits made
+    // from the size slider or the edge buttons.
+    const panelConfig = document.getElementById('panel-config');
+    if (panel && panelConfig && !panelConfig.classList.contains('hidden')) {
+      renderPanelConfig(panel);
+      positionPanelConfig();
+    }
+
     document.querySelectorAll('#panel-edge-switch [data-panel-edge]').forEach((button) => {
       const edge = button.dataset.panelEdge;
       let allowed = true;
@@ -3129,6 +3351,7 @@
       document.body.classList.remove('panel-sheet-open');
       hideWidgetTooltip();
       closeWidgetConfig();
+      closePanelConfig();
       openWidgetSheet(false);
       const addMenu = document.getElementById('panel-add-panel-menu');
       if (addMenu) addMenu.classList.add('hidden');
@@ -3150,6 +3373,7 @@
     ensureEditor();
     render();
     observeSidebarCollapse();
+    observeSidebarSize();
     return api;
   }
 
@@ -3179,6 +3403,11 @@
     }
     hideWidgetTooltip();
     closeWidgetConfig();
+    closePanelConfig();
+    if (sidebarSizeObserver) {
+      sidebarSizeObserver.disconnect();
+      sidebarSizeObserver = null;
+    }
     sidebarBottomRows = [];
     sidebarBottomOrder = [];
     removedSidebarWidgets = null;

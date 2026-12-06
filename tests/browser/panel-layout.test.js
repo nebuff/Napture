@@ -1176,16 +1176,17 @@ describe('KDE-style panel and widget chrome', () => {
     const range = document.getElementById('panel-size-range');
     const value = document.getElementById('panel-size-value');
     expect(range).not.toBeNull();
+    expect(value).not.toBeNull();
     expect(Number(range.min)).toBe(24);
     expect(Number(range.max)).toBe(320);
-    expect(value.textContent).toBe('48 px');
+    expect(value.textContent).toBe('48');
 
     range.value = '96';
     range.dispatchEvent(new Event('input', { bubbles: true }));
     let top = panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-top');
     expect(top.thickness).toBe(96);
     expect(document.getElementById('header-bar').style.height).toBe('96px');
-    expect(value.textContent).toBe('96 px');
+    expect(value.textContent).toBe('96');
 
     range.dispatchEvent(new Event('change', { bubbles: true }));
     let saved = JSON.parse(localStorage.getItem('napture-panel-layout'));
@@ -1197,23 +1198,139 @@ describe('KDE-style panel and widget chrome', () => {
     expect(Number(range.min)).toBe(140);
     expect(Number(range.max)).toBe(520);
     expect(range.value).toBe('240');
+    expect(value.textContent).toBe('240');
 
     range.value = '300';
     range.dispatchEvent(new Event('input', { bubbles: true }));
     range.dispatchEvent(new Event('change', { bubbles: true }));
     saved = JSON.parse(localStorage.getItem('napture-panel-layout'));
     expect(saved.panels.find((panel) => panel.id === 'panel-sidebar').thickness).toBe(300);
-    expect(value.textContent).toBe('300 px');
+    expect(value.textContent).toBe('300');
 
     // Selecting another panel and coming back reads the controller's live
     // sidebar width, proving the sidebar size survived the hand-off.
     document.getElementById('header-bar').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(range.value).toBe('300');
+    expect(value.textContent).toBe('300');
 
     range.value = '240';
     range.dispatchEvent(new Event('input', { bubbles: true }));
     range.dispatchEvent(new Event('change', { bubbles: true }));
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('steps the selected panel size by one pixel', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    const value = document.getElementById('panel-size-value');
+    const range = document.getElementById('panel-size-range');
+    const decrease = document.getElementById('btn-panel-size-decrease');
+    const increase = document.getElementById('btn-panel-size-increase');
+    const topThickness = () => panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-top').thickness;
+    expect(decrease).not.toBeNull();
+    expect(increase).not.toBeNull();
+    expect(value.textContent).toBe('48');
+
+    increase.click();
+    expect(topThickness()).toBe(49);
+    expect(value.textContent).toBe('49');
+    expect(range.value).toBe('49');
+
+    decrease.click();
+    expect(topThickness()).toBe(48);
+    expect(value.textContent).toBe('48');
+
+    // The stepper follows the sidebar's own limits and live width.
+    document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(value.textContent).toBe('240');
+    increase.click();
+    expect(value.textContent).toBe('241');
+    expect(JSON.parse(localStorage.getItem('napture-panel-layout')).panels.find((panel) => panel.id === 'panel-sidebar').thickness).toBe(241);
+
+    // Stepping stops at the panel limit.
+    range.value = '520';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    increase.click();
+    expect(value.textContent).toBe('520');
+
+    range.value = '240';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    range.dispatchEvent(new Event('change', { bubbles: true }));
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('scales the chrome inside a resized panel', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    const header = document.getElementById('header-bar');
+    const range = document.getElementById('panel-size-range');
+    // 48px is the 44px design reference scaled slightly up.
+    expect(header.style.getPropertyValue('--panel-scale')).toBe('1.091');
+
+    range.value = '24';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(header.style.getPropertyValue('--panel-scale')).toBe('0.55');
+
+    // The controls inside the bar use the variable rather than fixed sizes.
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--tabs \.tab,[\s\S]*?height:\s*calc\(32px \* var\(--panel-scale/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel \.nav-btn\s*\{[^}]*width:\s*calc\(32px \* var\(--panel-scale/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel #address-container\s*\{[^}]*height:\s*calc\(36px \* var\(--panel-scale/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel \.tab-title\s*\{[^}]*font-size:\s*max\(9px, calc\(13px \* var\(--panel-scale/s);
+
+    // The sidebar follows its live width instead of the thickness slider.
+    document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(document.getElementById('sidebar').style.getPropertyValue('--panel-scale')).toBe('1');
+    range.value = '300';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(document.getElementById('sidebar').style.getPropertyValue('--panel-scale')).toBe('1.25');
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('toggles the page-facing panel border from the panel settings popover', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    const header = document.getElementById('header-bar');
+    expect(header.classList.contains('panel-border-on')).toBe(true);
+
+    document.getElementById('btn-panel-config').click();
+    const config = document.getElementById('panel-config');
+    expect(config.classList.contains('hidden')).toBe(false);
+    expect(config.querySelector('.panel-widget-config-title').textContent).toBe('Top bar');
+
+    const toggle = config.querySelector('#panel-config-border');
+    expect(toggle.checked).toBe(true);
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(header.classList.contains('panel-border-off')).toBe(true);
+    expect(JSON.parse(localStorage.getItem('napture-panel-layout')).panels[0].border).toBe(false);
+
+    // Escape closes the popover, and selecting another panel retargets it.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(config.classList.contains('hidden')).toBe(true);
+    document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('btn-panel-config').click();
+    expect(config.querySelector('.panel-widget-config-title').textContent).toBe('Sidebar');
+    expect(document.getElementById('sidebar').classList.contains('panel-border-on')).toBe(true);
+
+    const sidebarToggle = config.querySelector('#panel-config-border');
+    sidebarToggle.checked = false;
+    sidebarToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(document.getElementById('sidebar').classList.contains('panel-border-off')).toBe(true);
+    expect(JSON.parse(localStorage.getItem('napture-panel-layout')).panels.find((panel) => panel.id === 'panel-sidebar').border).toBe(false);
+
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-border-on\[data-edge="top"\]::after\s*\{[^}]*bottom:\s*0/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-border-on\[data-edge="top"\]\s*\{[^}]*border-bottom-color:\s*transparent/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-border-on::after\s*\{[^}]*background-color:\s*var\(--nb-border-strong\)/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-border-off,[\s\S]*?\{[^}]*border-color:\s*transparent !important/s);
+
     panelLayout.exitEditMode();
     document.getElementById('btn-customizer-restore-defaults').click();
   });

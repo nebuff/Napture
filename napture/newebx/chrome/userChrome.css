@@ -1523,7 +1523,7 @@ body.dragging-tab .shortcuts-grid {
 #viewport-container {
   flex: 1;
   height: 100%;
-  padding: 4px 12px 12px 0; /* Perfect symmetrical 12px spacing all around card */
+  padding: 4px 12px 12px 12px; /* 12px gutter on the page sides and bottom */
   background-color: var(--bg-darkest);
   display: flex;
   border-radius: 12px;
@@ -5599,12 +5599,60 @@ body.is-resizing-panel .chrome-panel {
   cursor: pointer;
 }
 
-.panel-size-value {
-  min-width: 38px;
+.panel-size-stepper {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.panel-size-step {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
   color: var(--nb-popup-text-muted, #8b8fa3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.panel-size-step:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+  color: var(--nb-popup-text, #fff);
+}
+
+.panel-size-step:active {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+}
+
+.panel-size-value {
+  min-width: 32px;
+  height: 21px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+  color: var(--nb-popup-text, #fff);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-family: inherit;
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  line-height: 1;
+}
+
+.panel-size-unit {
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
 }
 
 .panel-edge-button {
@@ -6132,6 +6180,10 @@ body.has-light-theme .panel-palette-brand-logo {
 
   .panel-size-range {
     width: 70px;
+  }
+
+  .panel-size-value {
+    min-width: 29px;
   }
 
   .panel-sheet {
@@ -7206,4 +7258,314 @@ body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] .tabs-
     aspect-ratio: auto;
     margin: 4px auto;
   }
+}
+
+/* --------------------------------------------------------------------------
+   Panel scale
+   The size slider publishes --panel-scale on the panel root. Internal chrome
+   is a multiple of that value, so a slim bar really shrinks its controls
+   instead of clipping fixed-size tabs, buttons and inputs.
+   -------------------------------------------------------------------------- */
+.chrome-panel,
+#sidebar {
+  --panel-scale: 1;
+}
+
+.chrome-panel > .panel-widgets,
+.chrome-panel > .panel-actions,
+#sidebar .sidebar-top,
+#sidebar .sidebar-bottom {
+  gap: calc(4px * var(--panel-scale, 1));
+}
+
+#header-bar > .panel-widgets {
+  padding-left: calc(14px * var(--panel-scale, 1));
+  padding-right: calc(14px * var(--panel-scale, 1));
+}
+
+.chrome-panel.panel-extra.chrome-panel--horizontal {
+  padding-left: calc(10px * var(--panel-scale, 1));
+  padding-right: calc(10px * var(--panel-scale, 1));
+}
+
+.chrome-panel.panel-extra.chrome-panel--vertical {
+  padding: calc(12px * var(--panel-scale, 1)) calc(10px * var(--panel-scale, 1));
+}
+
+#sidebar {
+  padding: calc(16px * var(--panel-scale, 1)) calc(12px * var(--panel-scale, 1));
+}
+
+.chrome-panel .nav-btn {
+  width: calc(32px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+  border-radius: calc(8px * var(--panel-scale, 1));
+}
+
+.chrome-panel .win-btn {
+  width: calc(32px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+}
+
+.chrome-panel .sidebar-action-btn {
+  width: calc(36px * var(--panel-scale, 1));
+  height: calc(36px * var(--panel-scale, 1));
+}
+
+.chrome-panel .nav-btn svg,
+.chrome-panel .win-btn svg,
+.chrome-panel .sidebar-action-btn svg {
+  width: max(10px, calc(14px * var(--panel-scale, 1)));
+  height: max(10px, calc(14px * var(--panel-scale, 1)));
+}
+
+.chrome-panel .brand-logo {
+  width: calc(22px * var(--panel-scale, 1));
+  height: calc(22px * var(--panel-scale, 1));
+}
+
+.chrome-panel .brand-title {
+  font-size: max(10px, calc(15px * var(--panel-scale, 1)));
+}
+
+.chrome-panel #address-container {
+  height: calc(36px * var(--panel-scale, 1));
+  min-height: 18px;
+  padding-left: calc(12px * var(--panel-scale, 1));
+  padding-right: calc(12px * var(--panel-scale, 1));
+  gap: calc(8px * var(--panel-scale, 1));
+  border-radius: calc(12px * var(--panel-scale, 1));
+}
+
+.chrome-panel--vertical .panel-widget--urlbar #address-container {
+  height: calc(34px * var(--panel-scale, 1));
+}
+
+.chrome-panel #address-input,
+.chrome-panel #address-input::placeholder,
+.chrome-panel .address-display {
+  font-size: max(9px, calc(13px * var(--panel-scale, 1)));
+}
+
+.chrome-panel .tab-favicon {
+  width: calc(20px * var(--panel-scale, 1));
+  height: calc(20px * var(--panel-scale, 1));
+}
+
+.chrome-panel .tab-favicon img {
+  width: calc(16px * var(--panel-scale, 1));
+  height: calc(16px * var(--panel-scale, 1));
+}
+
+.chrome-panel .tab-title {
+  font-size: max(9px, calc(13px * var(--panel-scale, 1)));
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tab,
+#header-bar .panel-widget--tabs .tab {
+  width: calc(190px * var(--panel-scale, 1));
+  min-width: calc(190px * var(--panel-scale, 1));
+  max-width: calc(230px * var(--panel-scale, 1));
+  flex-basis: calc(190px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+  min-height: calc(32px * var(--panel-scale, 1));
+  padding-left: calc(8px * var(--panel-scale, 1));
+  padding-right: calc(8px * var(--panel-scale, 1));
+  gap: calc(6px * var(--panel-scale, 1));
+  border-radius: calc(8px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tabs-empty,
+#header-bar .panel-widget--tabs .tabs-empty {
+  width: calc(170px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--tabs[data-display="icons"] .tab,
+#header-bar .panel-widget--tabs[data-display="icons"] .tab {
+  width: calc(30px * var(--panel-scale, 1));
+  min-width: calc(30px * var(--panel-scale, 1));
+  max-width: calc(30px * var(--panel-scale, 1));
+  flex-basis: calc(30px * var(--panel-scale, 1));
+  height: calc(30px * var(--panel-scale, 1));
+  min-height: calc(30px * var(--panel-scale, 1));
+  max-height: calc(30px * var(--panel-scale, 1));
+  padding: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs[data-display="icons"] .tabs-empty,
+#header-bar .panel-widget--tabs[data-display="icons"] .tabs-empty {
+  width: calc(30px * var(--panel-scale, 1)) !important;
+  min-width: calc(30px * var(--panel-scale, 1)) !important;
+  max-width: calc(30px * var(--panel-scale, 1)) !important;
+  height: calc(30px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks {
+  width: max(24px, calc(40px * var(--panel-scale, 1)));
+  min-width: max(24px, calc(40px * var(--panel-scale, 1)));
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item {
+  width: calc(32px * var(--panel-scale, 1));
+  min-width: calc(32px * var(--panel-scale, 1));
+  max-width: calc(32px * var(--panel-scale, 1));
+  flex-basis: calc(32px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+  min-height: calc(32px * var(--panel-scale, 1));
+  max-height: calc(32px * var(--panel-scale, 1));
+}
+
+/* The icon and full display modes set their own fixed tile sizes, so they
+   need the same scale applied with their more specific selectors. */
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="icons"] .bookmark-item,
+#header-bar .panel-widget--bookmarks[data-display="icons"] .bookmark-item {
+  width: calc(30px * var(--panel-scale, 1));
+  min-width: calc(30px * var(--panel-scale, 1));
+  max-width: calc(30px * var(--panel-scale, 1));
+  flex-basis: calc(30px * var(--panel-scale, 1));
+  height: calc(30px * var(--panel-scale, 1));
+  min-height: calc(30px * var(--panel-scale, 1));
+  max-height: calc(30px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-item,
+#header-bar .panel-widget--bookmarks[data-display="full"] .bookmark-item {
+  width: calc(190px * var(--panel-scale, 1));
+  min-width: calc(190px * var(--panel-scale, 1));
+  max-width: calc(230px * var(--panel-scale, 1));
+  flex-basis: calc(190px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+  min-height: calc(32px * var(--panel-scale, 1));
+  padding-left: calc(8px * var(--panel-scale, 1)) !important;
+  padding-right: calc(8px * var(--panel-scale, 1)) !important;
+  gap: calc(6px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--pinned .shortcut-btn {
+  width: calc(30px * var(--panel-scale, 1));
+  height: calc(30px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--pinned .shortcut-icon {
+  font-size: calc(16px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] .shortcut-btn {
+  height: calc(30px * var(--panel-scale, 1));
+  min-height: calc(30px * var(--panel-scale, 1));
+  max-width: calc(170px * var(--panel-scale, 1));
+  padding-left: calc(8px * var(--panel-scale, 1));
+  padding-right: calc(8px * var(--panel-scale, 1));
+  gap: calc(6px * var(--panel-scale, 1));
+}
+
+.panel-widget .shortcut-label {
+  font-size: max(9px, calc(12.5px * var(--panel-scale, 1)));
+}
+
+.chrome-panel #page-actions-btn {
+  width: calc(24px * var(--panel-scale, 1));
+  height: calc(24px * var(--panel-scale, 1));
+  border-radius: calc(6px * var(--panel-scale, 1));
+}
+
+.chrome-panel #zoom-indicator {
+  height: calc(22px * var(--panel-scale, 1));
+  padding-left: calc(7px * var(--panel-scale, 1));
+  padding-right: calc(7px * var(--panel-scale, 1));
+  font-size: max(9px, calc(11px * var(--panel-scale, 1)));
+}
+
+.chrome-panel--horizontal .panel-widget--separator {
+  flex-basis: calc(9px * var(--panel-scale, 1));
+  width: calc(9px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-separator-line {
+  height: calc(22px * var(--panel-scale, 1));
+}
+
+.chrome-panel--vertical > .panel-widgets .panel-separator-line,
+#sidebar .sidebar-top .panel-separator-line {
+  margin: calc(4px * var(--panel-scale, 1)) 0;
+}
+
+/* The settings button for the panel popover. */
+.panel-editor-btn--icon {
+  width: 29px;
+  padding: 0;
+  justify-content: center;
+}
+
+.panel-editor-btn.is-active {
+  background: var(--nb-accent-soft);
+  color: var(--nb-popup-text);
+}
+
+/* --------------------------------------------------------------------------
+   Panel border
+   A hairline on the edge that faces the page. Turning the border off hides
+   every divider on this panel without changing the layout around it.
+   -------------------------------------------------------------------------- */
+.chrome-panel.panel-border-off,
+#sidebar.panel-border-off {
+  border-color: transparent !important;
+}
+
+.chrome-panel.panel-border-on::after {
+  content: '';
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  /* The same strengthened hairline as the layout separators, so the panel
+     border reads as a deliberate divider rather than a faint seam. */
+  background-color: var(--nb-border-strong);
+}
+
+/* The line is drawn inside the panel's page-facing edge and the structural
+   border on that side is made transparent, so exactly one hairline shows and
+   the page viewport can never paint over it. */
+.chrome-panel.panel-border-on[data-edge="top"] {
+  border-bottom-color: transparent !important;
+}
+
+.chrome-panel.panel-border-on[data-edge="top"]::after {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+}
+
+.chrome-panel.panel-border-on[data-edge="bottom"] {
+  border-top-color: transparent !important;
+}
+
+.chrome-panel.panel-border-on[data-edge="bottom"]::after {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+}
+
+.chrome-panel.panel-border-on[data-edge="left"] {
+  border-right-color: transparent !important;
+}
+
+.chrome-panel.panel-border-on[data-edge="left"]::after {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 1px;
+}
+
+.chrome-panel.panel-border-on[data-edge="right"] {
+  border-left-color: transparent !important;
+}
+
+.chrome-panel.panel-border-on[data-edge="right"]::after {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
 }
