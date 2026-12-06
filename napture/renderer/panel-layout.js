@@ -1581,6 +1581,19 @@
     if (visible.length) visible[visible.length - 1].classList.add('panel-dock-edge');
   }
 
+  // Only the first visible panel on the top edge is the window titlebar. The
+  // others must stay client areas so their blank-space menus and gestures keep
+  // working, even when they are stacked above the address bar.
+  function markWindowDragPanel() {
+    const dock = document.getElementById('panel-dock-top');
+    if (!dock) return;
+    // The class may still sit on a panel that was just moved to another dock.
+    document.querySelectorAll('.chrome-panel.panel-window-drag').forEach((el) => el.classList.remove('panel-window-drag'));
+    const panels = Array.from(dock.children).filter((el) => el.classList && el.classList.contains('chrome-panel'));
+    const topmost = panels.find((el) => getComputedStyle(el).display !== 'none');
+    if (topmost) topmost.classList.add('panel-window-drag');
+  }
+
   function renderPanel(panel) {
     const el = getPanelElement(panel);
     const host = getHost(panel, el);
@@ -1767,6 +1780,7 @@
       }
     }
     markDockEdges();
+    markWindowDragPanel();
     document.body.classList.toggle('panel-edit-mode', editing);
     updateEditorUI();
     if (ctx.syncViewSize) {
@@ -2198,6 +2212,12 @@
       grid.addEventListener('click', (event) => {
         const card = event.target.closest('[data-catalog-id]');
         if (!card) return;
+        // A placed widget is moved by dragging its card; clicking it only
+        // selects the panel that currently owns it, never adds a duplicate.
+        if (card.dataset.placedWidget && card.dataset.placedPanel) {
+          selectPanel(card.dataset.placedPanel);
+          return;
+        }
         const entry = getCatalog().find((candidate) => candidate.id === card.dataset.catalogId);
         if (!entry) return;
         const target = getPanel(selectedPanelId) || layout.panels[0];
@@ -2366,10 +2386,13 @@
         const placed = placedWidgetForEntry(entry);
         const isPlaced = !!placed && !entry.multi;
         const title = isPlaced
-          ? entry.name + ' is already on ' + panelDisplayName(placed.panel) + '.'
+          ? entry.name + ' is on ' + panelDisplayName(placed.panel) + '. Drag it to another panel to move it.'
           : entry.desc;
+        const moveLabel = isPlaced
+          ? ' aria-label="' + esc(entry.name + ', currently on ' + panelDisplayName(placed.panel) + '. Drag to move to another panel.') + '"'
+          : '';
         html += '<button type="button" class="panel-palette-card' + (isPlaced ? ' is-placed' : '') + '" data-catalog-id="' + esc(entry.id) + '"' +
-          (isPlaced ? ' disabled aria-disabled="true"' : ' draggable="true"') +
+          ' draggable="true"' + moveLabel +
           ' title="' + esc(title) + '"' +
           (isPlaced ? ' data-placed-panel="' + esc(placed.panel.id) + '" data-placed-widget="' + esc(placed.widget.id) + '"' : '') + '>' +
           '<span class="panel-palette-icon">' + entry.icon + '</span>' +

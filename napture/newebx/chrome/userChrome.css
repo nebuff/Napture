@@ -2904,6 +2904,21 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   -webkit-app-region: no-drag !important;
 }
 
+/* Panel editing moves widgets with HTML5 drag and drop. Native drag regions
+   would hand those presses and drops to the window manager, so every top and
+   bottom panel becomes a client area for as long as the editor is open. */
+body.panel-edit-mode #header-bar,
+body.panel-edit-mode #header-bar > .panel-widgets,
+body.panel-edit-mode .chrome-panel--horizontal,
+body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets,
+body.panel-edit-mode .panel-widget,
+.toolbar-customizing #header-bar > .panel-widgets,
+.toolbar-customizing .chrome-panel--horizontal,
+.toolbar-customizing .chrome-panel--horizontal > .panel-widgets,
+.toolbar-customizing .panel-widget {
+  -webkit-app-region: no-drag !important;
+}
+
 .toolbar-customizing #header-bar {
   background-color: var(--bg-darkest) !important;
   border-bottom: none !important;
@@ -4150,16 +4165,52 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
   -webkit-app-region: no-drag;
 }
 
+/* Only the first visible panel on the top edge is the titlebar. Every other
+   top panel is a normal client area, so blank-space Napture menus and gestures
+   keep receiving events. */
+.chrome-panel.panel-window-drag,
+#header-bar.panel-window-drag,
+.chrome-panel.panel-window-drag > .panel-widgets {
+  -webkit-app-region: drag !important;
+}
+
+#header-bar:not(.panel-window-drag),
+#header-bar:not(.panel-window-drag) *,
+.chrome-panel.panel-extra.chrome-panel--horizontal:not(.panel-window-drag),
+.chrome-panel.panel-extra.chrome-panel--horizontal:not(.panel-window-drag) * {
+  -webkit-app-region: no-drag !important;
+}
+
+/* The titlebar's tab strip is the default-browser drag area. Tabs, their
+   controls and the empty new-tab card stay interactive. */
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs,
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs .tabs-section,
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs #tabs-container {
+  -webkit-app-region: drag !important;
+}
+
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs .tab,
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs .tabs-empty,
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs button {
+  -webkit-app-region: no-drag !important;
+}
+
 /* Spacers are deliberately empty stretches of the toolbar, so they are the
-   widest window-drag handles in the top bar. The editor restores no-drag so a
+   widest window-drag handles in the titlebar. The editor restores no-drag so a
    spacer can be grabbed as a widget there. */
-#header-bar > .panel-widgets > .panel-widget--spacer,
-.chrome-panel--horizontal > .panel-widgets > .panel-widget--spacer {
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--spacer {
   -webkit-app-region: drag !important;
 }
 
 body.panel-edit-mode #header-bar > .panel-widgets > .panel-widget--spacer,
 body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget--spacer {
+  -webkit-app-region: no-drag !important;
+}
+
+/* Layout editing is pointer-only: nothing may hand a press to the window
+   manager while widgets are being dragged or dropped. */
+body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag,
+body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
   -webkit-app-region: no-drag !important;
 }
 
@@ -4183,7 +4234,7 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
   padding: 0 10px;
   border-top: none;
   border-left: none;
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
 }
 
 /* Stacked top panels need a divider between them. The first panel has none so
@@ -4222,7 +4273,10 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
 }
 
 .chrome-panel.panel-extra.chrome-panel--horizontal > .panel-widgets {
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
+  /* An empty host has no content to give it height. Stretch it so a newly
+     added panel's blank bar is still a hit area for dropping widgets. */
+  align-self: stretch;
 }
 
 .panel-extra .panel-widget {
@@ -5825,17 +5879,26 @@ body.is-resizing-panel .chrome-panel {
 }
 
 .panel-palette-card.is-placed {
-  cursor: default;
+  cursor: grab;
   color: var(--nb-popup-text-muted, #8b8fa3);
 }
 
+.panel-palette-card.is-placed:active {
+  cursor: grabbing;
+}
+
 .panel-palette-card.is-placed:hover {
-  background: transparent;
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
 }
 
 .panel-palette-card.is-placed .panel-palette-name,
 .panel-palette-card.is-placed .panel-palette-icon {
-  opacity: 0.55;
+  opacity: 0.7;
+}
+
+.panel-palette-card.is-placed:hover .panel-palette-name,
+.panel-palette-card.is-placed:hover .panel-palette-icon {
+  opacity: 1;
 }
 
 .panel-palette-icon {

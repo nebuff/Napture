@@ -34,10 +34,68 @@ describe('KDE-style panel and widget chrome', () => {
     expect(document.querySelector('[data-widget-id="address-container"] .panel-widget-remove')).toBeNull();
   });
 
-  it('keeps spacers as window-drag handles outside panel editing', () => {
-    expect(CHROME_CSS).toMatch(/#header-bar > \.panel-widgets > \.panel-widget--spacer,[\s\S]*?\{\s*-webkit-app-region:\s*drag !important;/);
+  it('keeps spacers as window-drag handles in the titlebar', () => {
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-window-drag > \.panel-widgets > \.panel-widget--spacer\s*\{[^}]*-webkit-app-region:\s*drag !important;/);
     expect(CHROME_CSS).toMatch(/body\.panel-edit-mode[\s\S]*?panel-widget--spacer[\s\S]*?\{\s*-webkit-app-region:\s*no-drag !important;/);
     expect(CHROME_CSS).not.toContain('#window-drag-strip');
+  });
+
+  it('moves the window only from the topmost top panel', () => {
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-window-drag,\s*#header-bar\.panel-window-drag,\s*\.chrome-panel\.panel-window-drag > \.panel-widgets\s*\{\s*-webkit-app-region:\s*drag !important;/);
+    expect(CHROME_CSS).toMatch(/#header-bar:not\(\.panel-window-drag\),[\s\S]*?\{\s*-webkit-app-region:\s*no-drag !important;/);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-extra\.chrome-panel--horizontal:not\(\.panel-window-drag\),[\s\S]*?\{\s*-webkit-app-region:\s*no-drag !important;/);
+    expect(CHROME_CSS).toMatch(/\.panel-window-drag > \.panel-widgets > \.panel-widget--tabs #tabs-container\s*\{\s*-webkit-app-region:\s*drag !important;/);
+    expect(CHROME_CSS).toMatch(/\.panel-window-drag > \.panel-widgets > \.panel-widget--tabs \.tab,[\s\S]*?\.tabs-empty,[\s\S]*?button\s*\{\s*-webkit-app-region:\s*no-drag !important;/);
+  });
+
+  it('marks only the topmost visible top panel as the titlebar', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.render();
+    const header = document.getElementById('header-bar');
+    expect(header.classList.contains('panel-window-drag')).toBe(true);
+
+    const layout = panelLayout.getLayout();
+    layout.panels.unshift({
+      id: 'test-titlebar',
+      name: 'Tabs',
+      edge: 'top',
+      thickness: 44,
+      widgets: [{ id: 'test-titlebar-spacer', type: 'spacer' }]
+    });
+    panelLayout.render();
+    const extra = document.getElementById('napture-panel-test-titlebar');
+    expect(extra).not.toBeNull();
+    expect(extra.classList.contains('panel-window-drag')).toBe(true);
+    expect(header.classList.contains('panel-window-drag')).toBe(false);
+
+    // Moving the panel off the top edge must drop its titlebar role.
+    layout.panels[0].edge = 'left';
+    panelLayout.render();
+    expect(extra.classList.contains('panel-window-drag')).toBe(false);
+    expect(header.classList.contains('panel-window-drag')).toBe(true);
+
+    // Empty extra panels are hidden outside the editor, so the next visible
+    // top panel becomes the window drag handle instead.
+    layout.panels[0].edge = 'top';
+    layout.panels[0].widgets = [];
+    panelLayout.render();
+    expect(extra.classList.contains('panel-window-drag')).toBe(false);
+    expect(header.classList.contains('panel-window-drag')).toBe(true);
+
+    layout.panels = layout.panels.filter((panel) => panel.id !== 'test-titlebar');
+    panelLayout.render();
+    expect(header.classList.contains('panel-window-drag')).toBe(true);
+  });
+
+  it('stretches empty horizontal hosts so a new panel accepts drops', () => {
+    const hostRules = CHROME_CSS.match(/\.chrome-panel\.panel-extra\.chrome-panel--horizontal > \.panel-widgets\s*\{[^}]*\}/g) || [];
+    expect(hostRules.some((rule) => /align-self:\s*stretch/.test(rule))).toBe(true);
+  });
+
+  it('turns native top-panel dragging off while the editor can accept drops', () => {
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode #header-bar > \.panel-widgets,[\s\S]*?\{\s*-webkit-app-region:\s*no-drag !important;/);
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.chrome-panel--horizontal > \.panel-widgets,[\s\S]*?\{\s*-webkit-app-region:\s*no-drag !important;/);
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.panel-widget,[\s\S]*?\{\s*-webkit-app-region:\s*no-drag !important;/);
   });
 
   it('scopes collapsed-rail tab styling to the sidebar so moved tabs keep their labels', () => {
@@ -661,13 +719,22 @@ describe('KDE-style panel and widget chrome', () => {
     expect(address.width).toBeUndefined();
   });
 
-  it('greys out widgets that are already placed and drops the explainer copy', () => {
+  it('marks widgets that are already placed while keeping them draggable', () => {
     document.getElementById('btn-panel-add-widget').click();
     const brandCard = document.querySelector('#customizer-palette-grid [data-catalog-id="brand-menu-btn"]');
     expect(brandCard).not.toBeNull();
-    expect(brandCard.disabled).toBe(true);
+    expect(brandCard.disabled).toBe(false);
+    expect(brandCard.getAttribute('draggable')).toBe('true');
+    expect(brandCard.hasAttribute('aria-disabled')).toBe(false);
     expect(brandCard.classList.contains('is-placed')).toBe(true);
     expect(brandCard.querySelector('.panel-palette-badge').textContent).toBe('Top');
+
+    // Clicking a placed card selects its panel instead of adding a duplicate.
+    brandCard.click();
+    const brandWidgets = panelLayout.getLayout().panels
+      .reduce((widgets, panel) => widgets.concat(panel.widgets), [])
+      .filter((widget) => widget.id === 'brand-menu-btn');
+    expect(brandWidgets).toHaveLength(1);
 
     const sheet = document.getElementById('panel-widget-sheet');
     expect(sheet.querySelector('.panel-sheet-footer')).toBeNull();
@@ -675,6 +742,33 @@ describe('KDE-style panel and widget chrome', () => {
     expect(sheet.textContent).not.toContain('Click to place');
     expect(document.getElementById('panel-editor-selection')).toBeNull();
     expect(document.querySelector('#customizer-palette-grid [data-catalog-id="bookmarks-btn"]')).toBeNull();
+  });
+
+  it('moves a widget between panels by dragging its placed palette card', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    document.getElementById('btn-panel-add-widget').click();
+
+    const card = document.querySelector('#customizer-palette-grid [data-catalog-id="downloads-btn"]');
+    expect(card).not.toBeNull();
+    expect(card.dataset.placedPanel).toBe('panel-top');
+
+    const target = document.querySelector('#sidebar .sidebar-top');
+    card.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    target.dispatchEvent(new MouseEvent('dragover', { bubbles: true, cancelable: true, clientY: 10 }));
+    target.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, clientY: 10 }));
+
+    const panels = panelLayout.getLayout().panels;
+    expect(panels.find((panel) => panel.id === 'panel-top').widgets.some((widget) => widget.id === 'downloads-btn')).toBe(false);
+    expect(panels.find((panel) => panel.id === 'panel-sidebar').widgets.some((widget) => widget.id === 'downloads-btn')).toBe(true);
+    expect(document.querySelector('#sidebar [data-widget-id="downloads-btn"]')).not.toBeNull();
+
+    // The palette re-renders with the new owner's badge and remains draggable.
+    const movedCard = document.querySelector('#customizer-palette-grid [data-catalog-id="downloads-btn"]');
+    expect(movedCard.dataset.placedPanel).toBe('panel-sidebar');
+    expect(movedCard.getAttribute('draggable')).toBe('true');
+
+    document.getElementById('btn-customizer-restore-defaults').click();
   });
 
   it('removes the sidebar and offers it again from the Add panel menu', () => {
