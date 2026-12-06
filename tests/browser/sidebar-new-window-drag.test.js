@@ -70,17 +70,35 @@ function addSidePanel() {
   return { panel, host: panel.querySelector(':scope > .panel-widgets') };
 }
 
+// Adds a visible top panel before the address bar, so the address bar is no
+// longer the titlebar and keeps the panel gestures.
+function addTopPanel() {
+  const layout = panelLayout.getLayout();
+  layout.panels.unshift({
+    id: 'test-top-drag-panel',
+    name: 'Top drag panel',
+    edge: 'top',
+    thickness: 44,
+    widgets: [{ id: 'test-top-spacer', type: 'spacer', name: 'Space' }]
+  });
+  panelLayout.render();
+  const panel = document.getElementById('napture-panel-test-top-drag-panel');
+  panel.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1200, bottom: 44, width: 1200, height: 44 });
+  return { panel, host: panel.querySelector(':scope > .panel-widgets') };
+}
+
 afterEach(() => {
   const layout = panelLayout.getLayout();
-  if (layout.panels.some((panel) => panel.id === 'test-side-drag-panel')) {
-    layout.panels = layout.panels.filter((panel) => panel.id !== 'test-side-drag-panel');
-    panelLayout.render();
-  }
+  const before = layout.panels.length;
+  layout.panels = layout.panels.filter((panel) => !String(panel.id).startsWith('test-'));
+  if (layout.panels.length !== before) panelLayout.render();
 });
 
 beforeEach(() => {
   openNewWindow = jest.fn();
   window.naptureAPI.openNewWindow = openNewWindow;
+  window.tabs = [];
+  window.activeTabId = null;
   sidebarTop.draggable = false;
   document.body.classList.remove('is-dragging-sidebar-window');
   document.getElementById('drag-ghost').classList.add('hidden');
@@ -184,14 +202,90 @@ describe('Sidebar drag to new window', () => {
     expect(host.draggable).toBe(false);
   });
 
-  it('does not arm a new-window drag from the top bar', () => {
-    const topBar = document.querySelector('#header-bar > .panel-widgets');
-    pressElement(topBar, 300, 20);
-    topBar.dispatchEvent(dragEvent('dragstart', { x: 300, y: 20 }));
-    topBar.dispatchEvent(dragEvent('dragend', { x: 600, y: 300 }));
+  it('does not arm a new-window drag from the titlebar panel', () => {
+    const { panel, host } = addTopPanel();
+    expect(panel.classList.contains('panel-window-drag')).toBe(true);
+
+    pressElement(host, 600, 20);
+    expect(host.draggable).toBe(false);
+    host.dispatchEvent(dragEvent('dragstart', { x: 600, y: 20 }));
+    host.dispatchEvent(dragEvent('dragend', { x: 900, y: 400 }));
 
     expect(openNewWindow).not.toHaveBeenCalled();
     expect(document.body.classList.contains('is-dragging-sidebar-window')).toBe(false);
+  });
+
+  it('opens a new window when a lower top panel is dragged out', () => {
+    const { panel } = addTopPanel();
+    const topBar = document.querySelector('#header-bar > .panel-widgets');
+    expect(panel.classList.contains('panel-window-drag')).toBe(true);
+    expect(document.getElementById('header-bar').classList.contains('panel-window-drag')).toBe(false);
+
+    pressElement(topBar, 300, 20);
+    expect(topBar.draggable).toBe(true);
+    topBar.dispatchEvent(dragEvent('dragstart', { x: 300, y: 20 }));
+    expect(document.body.classList.contains('is-dragging-sidebar-window')).toBe(true);
+    topBar.dispatchEvent(dragEvent('dragend', { x: 600, y: 300 }));
+
+    expect(openNewWindow).toHaveBeenCalledTimes(1);
+    expect(topBar.draggable).toBe(false);
+  });
+});
+
+describe('Panel double-click gestures', () => {
+  function dblclick(target, options = {}) {
+    target.dispatchEvent(new window.MouseEvent('dblclick', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      ...options
+    }));
+  }
+
+  it('opens a new tab on a non-titlebar panel', () => {
+    addTopPanel();
+    window.tabs = [];
+    window.activeTabId = null;
+    const createTabMock = jest.fn();
+    window.naptureAPI.createTab = createTabMock;
+
+    dblclick(document.querySelector('#header-bar > .panel-widgets'));
+
+    expect(createTabMock).toHaveBeenCalledTimes(1);
+    expect(createTabMock.mock.calls[0][1]).toBe('napture://welcome');
+    expect(window.tabs.length).toBe(1);
+    expect(window.tabs[0].url).toBe('napture://welcome');
+  });
+
+  it('replaces the active tab on Shift + double click', () => {
+    addTopPanel();
+    window.tabs = [{ id: 'tab-replace', url: 'https://example.com', title: 'Example' }];
+    window.activeTabId = 'tab-replace';
+    const createTabMock = jest.fn();
+    const navigateMock = jest.fn();
+    window.naptureAPI.createTab = createTabMock;
+    window.naptureAPI.navigate = navigateMock;
+
+    dblclick(document.querySelector('#header-bar > .panel-widgets'), { shiftKey: true });
+
+    expect(createTabMock).not.toHaveBeenCalled();
+    expect(navigateMock).toHaveBeenCalledWith('napture://welcome');
+    expect(window.tabs.length).toBe(1);
+    expect(window.tabs[0].url).toBe('napture://welcome');
+  });
+
+  it('leaves double clicks on the titlebar panel to window dragging', () => {
+    addTopPanel();
+    window.tabs = [];
+    window.activeTabId = null;
+    const createTabMock = jest.fn();
+    window.naptureAPI.createTab = createTabMock;
+
+    const titlebar = document.querySelector('#panel-dock-top > .chrome-panel.panel-window-drag');
+    dblclick(titlebar.querySelector(':scope > .panel-widgets'));
+
+    expect(createTabMock).not.toHaveBeenCalled();
+    expect(window.tabs.length).toBe(0);
   });
 });
 

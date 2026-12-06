@@ -3265,6 +3265,9 @@ function renderTabs() {
     emptyEl.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" style="opacity: 0.7; flex-shrink: 0;"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg><span>Double click to open tab</span>`;
     emptyEl.addEventListener('dblclick', () => {
       if (isToolbarCustomizing) return;
+      // The topmost top-edge panel is the window titlebar and keeps its
+      // drag-only role, so its empty tab strip does not open a tab.
+      if (emptyEl.closest('.panel-window-drag')) return;
       createTab('napture://welcome', true);
     });
     fragment.appendChild(emptyEl);
@@ -5602,6 +5605,11 @@ const headerBarEl = document.getElementById('header-bar');
 if (headerBarEl) {
   headerBarEl.addEventListener('dblclick', (e) => {
     if (isToolbarCustomizing) return;
+    // Only the topmost top-edge panel owns the titlebar. While another panel
+    // holds that role this bar is a normal panel, so the shared panel gesture
+    // (new tab) handles its double clicks instead of maximizing the window.
+    const titlebarPanel = document.querySelector('.chrome-panel.panel-window-drag');
+    if (titlebarPanel && titlebarPanel !== headerBarEl) return;
     if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, .panel-widget, .panel-resizer, .napture-dropdown-menu, .brand-menu-btn, .nav-btn, .win-btn, #address-container')) {
       return;
     }
@@ -6117,12 +6125,23 @@ if (sidebarEl) {
     });
   }
 
-  // Double click sidebar shortcut
-  sidebarEl.addEventListener('dblclick', (e) => {
-    // Ignore double clicks that occur on tabs, bookmarks, shortcuts, buttons, inputs, panels, etc.
-    if (e.target.closest('.tab, .bookmark-item, .shortcut-btn, .sidebar-resizer, button, input, textarea, select, .history-panel, .downloads-panel')) {
-      return;
-    }
+  // Double click on empty space in any panel opens a new tab; Shift replaces
+  // the current tab in place. The topmost top-edge panel is the window
+  // titlebar and keeps its drag-only role, so it is exempt.
+  const PANEL_GESTURE_PANEL_SELECTOR = '.chrome-panel, #sidebar, #header-bar';
+  const PANEL_GESTURE_BLOCKER = '.tab, .tabs-empty, .bookmark-item, .bookmark-folder, .shortcut-btn, .sidebar-resizer, .panel-resizer, .panel-widget-remove, .panel-widget-width-resizer, button, a, input, textarea, select, [contenteditable="true"], .history-panel, .downloads-panel, .quick-menu-panel, .activity-card, .napture-dropdown-menu, #napture-main-menu, #address-suggestions, #brand-menu-btn';
+
+  document.addEventListener('dblclick', (e) => {
+    if (isToolbarCustomizing) return;
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
+    // Tabs, bookmarks, shortcuts and every real control keep their own
+    // double-click behaviour.
+    if (target.closest(PANEL_GESTURE_BLOCKER)) return;
+    const panel = target.closest(PANEL_GESTURE_PANEL_SELECTOR);
+    if (!panel) return;
+    // The titlebar drags the window; it is never a client area.
+    if (panel.classList.contains('panel-window-drag')) return;
 
     const pinnedTabIds = new Set(pinnedSites.map(p => p.tabId));
     const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
@@ -6147,20 +6166,20 @@ if (sidebarEl) {
     }
   });
 
-  // Drag from empty space in any sidebar and release outside that sidebar to
-  // open a new window on the new tab screen. This mirrors dragging a tab out
-  // of the window, except the new window starts with a welcome tab. Extra
-  // vertical panels use the same gesture; top and bottom panels do not.
-  const SIDEBAR_WINDOW_DRAG_PANEL_SELECTOR = '#sidebar, #panel-dock-left > .chrome-panel, #panel-dock-right > .chrome-panel';
+  // Drag from empty space in any panel and release outside that panel to open
+  // a new window on the new tab screen. This mirrors dragging a tab out of the
+  // window, except the new window starts with a welcome tab. The topmost
+  // top-edge panel is the window titlebar, so it always drags the whole window
+  // and never starts this gesture.
+  const SIDEBAR_WINDOW_DRAG_PANEL_SELECTOR = '.chrome-panel, #sidebar, #header-bar';
   const SIDEBAR_WINDOW_DRAG_BLOCKER = '.tab, .bookmark-item, .bookmark-folder, .shortcut-btn, .sidebar-resizer, .panel-resizer, .panel-widget-remove, .panel-widget-width-resizer, #address-container, .napture-dropdown-menu, #napture-main-menu, button, a, input, textarea, select, [draggable="true"], [contenteditable="true"], .history-panel, .downloads-panel, .quick-menu-panel, .activity-card';
 
   const getSidebarDragPanel = (target) => {
     if (!target || typeof target.closest !== 'function') return null;
     const panel = target.closest(SIDEBAR_WINDOW_DRAG_PANEL_SELECTOR);
     if (!panel) return null;
-    // Only the left and right docks are sidebars. This also keeps a future
-    // matching top/bottom panel on the normal window-drag path.
-    if (!panel.closest('#panel-dock-left, #panel-dock-right')) return null;
+    // The titlebar drags the whole window instead of opening a new one.
+    if (panel.classList.contains('panel-window-drag')) return null;
     return panel;
   };
 
