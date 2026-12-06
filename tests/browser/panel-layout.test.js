@@ -357,6 +357,46 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/#panel-dock-top > \.chrome-panel--horizontal \+ \.chrome-panel--horizontal\s*\{[^}]*border-top:\s*1px solid var\(--border-subtle\)/s);
   });
 
+  it('centers pinned tiles and fits bookmark tiles in horizontal panels', () => {
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--pinned\s*\{[^}]*height:\s*auto/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\s*\{[^}]*width:\s*40px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\s*\{[^}]*min-width:\s*40px/s);
+  });
+
+  it('keeps vertical bookmark rows inside the panel', () => {
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks #bookmarks-container\s*\{[^}]*overflow-x:\s*hidden/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks \.bookmark-folder-group,[\s\S]*?\{[^}]*min-width:\s*0/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks \.bookmark-children\s*\{[^}]*max-width:\s*100%/s);
+  });
+
+  it('keeps tabs at full width and scrolls the strip instead of squeezing them', () => {
+    expect(CHROME_CSS).toMatch(/#header-bar \.panel-widget--tabs \.tab\s*\{[^}]*min-width:\s*190px/s);
+    expect(CHROME_CSS).toMatch(/#header-bar \.panel-widget--tabs \.tab\s*\{[^}]*flex:\s*0 0 190px/s);
+    expect(CHROME_CSS).toMatch(/#header-bar \.panel-widget--tabs #tabs-container\s*\{[^}]*overscroll-behavior-x:\s*contain/s);
+  });
+
+  it('keeps horizontal bars fixed-size and only resizes vertical panels', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    expect(document.querySelector('#header-bar > .panel-resizer')).toBeNull();
+    expect(document.getElementById('header-panel-resizer')).toBeNull();
+
+    // A new bottom bar is horizontal too, so it gets no drag handle.
+    document.getElementById('btn-panel-add-panel').click();
+    document.querySelector('#panel-add-panel-menu [data-add-edge="bottom"]').click();
+    const extra = panelLayout.getLayout().panels[panelLayout.getLayout().panels.length - 1];
+    const extraEl = document.getElementById('napture-panel-' + extra.id);
+    expect(extraEl.parentElement.id).toBe('panel-dock-bottom');
+    expect(extraEl.querySelector(':scope > .panel-resizer')).toBeNull();
+
+    // Docking the same panel to the left makes its height irrelevant, so the
+    // width handle comes back.
+    document.querySelector('#panel-edge-switch [data-panel-edge="left"]').click();
+    expect(extraEl.parentElement.id).toBe('panel-dock-left');
+    expect(extraEl.querySelector(':scope > .panel-resizer')).not.toBeNull();
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
   it('styles the editor surface like the native Napture menu, without glass or shadow', () => {
     expect(CHROME_CSS).toMatch(/\.panel-editor-bar\s*\{[^}]*background:\s*var\(--nb-popup-bg/s);
     expect(CHROME_CSS).toMatch(/\.panel-editor-bar\s*\{[^}]*box-shadow:\s*none/s);

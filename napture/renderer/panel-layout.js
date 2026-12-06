@@ -1062,8 +1062,15 @@
     return panelDisplayName(panel) + ' · ' + edgeLabel(panel.edge).toLowerCase();
   }
 
+  // Horizontal bars (tabs, address bar and anything stacked with them) have a
+  // fixed height. Their edge sits next to the tab strip, so dragging it gets
+  // mistaken for resizing the tabs; only vertically docked panels resize.
   function ensurePanelResizer(el, panel) {
-    if (panel.id === 'panel-sidebar') return;
+    if (panel.id === 'panel-sidebar' || isHorizontal(panel)) {
+      const stale = el.querySelector(':scope > .panel-resizer');
+      if (stale) stale.remove();
+      return;
+    }
     let resizer = el.querySelector(':scope > .panel-resizer');
     if (!resizer) {
       resizer = makeDiv('panel-resizer');

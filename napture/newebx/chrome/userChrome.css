@@ -4270,6 +4270,27 @@ body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget-
   min-width: 0;
 }
 
+/* Keep a vertical bookmark list inside its panel even with deep folder
+   indentation or a very long label: the row clips and ellipsizes instead of
+   widening the panel or spilling over its edge. */
+.chrome-panel--vertical .panel-widget--bookmarks,
+.chrome-panel--vertical .panel-widget--bookmarks .bookmarks-section,
+.chrome-panel--vertical .panel-widget--bookmarks #bookmarks-container {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chrome-panel--vertical .panel-widget--bookmarks #bookmarks-container {
+  overflow-x: hidden;
+}
+
+.chrome-panel--vertical .panel-widget--bookmarks .bookmark-folder-group,
+.chrome-panel--vertical .panel-widget--bookmarks .bookmark-children-wrapper,
+.chrome-panel--vertical .panel-widget--bookmarks .bookmark-children {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* An empty pinned or bookmarks widget gives its whole slot back instead of
    leaving a gap. While a tab, bookmark or pinned site is being dragged the
    drop-row rules bring it back, and the panel editor keeps every widget
@@ -4419,6 +4440,8 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  /* Horizontal tab scrolling must not turn into a back/forward swipe. */
+  overscroll-behavior-x: contain;
 }
 
 .chrome-panel--horizontal #tabs-container::-webkit-scrollbar,
@@ -4426,12 +4449,15 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
   display: none;
 }
 
+/* Tabs keep their browser-sized width. Once the strip runs out of room the
+   overflow scrolls sideways (mouse wheel scrolls it) instead of squeezing
+   every tab until its favicon and close button are cut off. */
 .chrome-panel--horizontal .panel-widget--tabs .tab,
 #header-bar .panel-widget--tabs .tab {
   width: 190px;
-  min-width: 76px;
+  min-width: 190px;
   max-width: 230px;
-  flex: 0 1 190px;
+  flex: 0 0 190px;
   height: 32px;
   min-height: 32px;
   padding: 0 8px;
@@ -4473,6 +4499,11 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
 }
 
 .chrome-panel--horizontal .panel-widget--bookmarks {
+  /* The 32px tile needs room for the list's 4px padding and 1.5px drop
+     border, or the favicon spills over the next widget in the bar. */
+  flex: 0 0 auto;
+  width: 40px;
+  min-width: 40px;
   align-self: stretch;
 }
 
@@ -4575,6 +4606,10 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
 }
 
 .chrome-panel--horizontal .panel-widget--pinned {
+  /* `height: 100%` resolves against the flex line's auto height here, so the
+     tile sits at the top of the bar. Stretch the widget and let its content
+     center instead. */
+  height: auto;
   align-self: stretch;
 }
 

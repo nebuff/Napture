@@ -483,6 +483,64 @@ const shortcutsGrid = document.getElementById('shortcuts-grid');
 const pageActionsBtn = document.getElementById('page-actions-btn');
 const permissionBadgesEl = document.getElementById('permission-badges');
 
+// ---- Horizontal tab strip scrolling ----
+// With many tabs open the top strip keeps every tab at its normal width and
+// scrolls sideways instead of squeezing favicons and close buttons. The wheel
+// is the primary way to reach the off-screen tabs.
+function isHorizontalTabStrip() {
+  if (!tabsContainer || typeof tabsContainer.closest !== 'function') return false;
+  return Boolean(tabsContainer.closest('.chrome-panel--horizontal'));
+}
+
+function scrollActiveTabIntoView() {
+  if (!tabsContainer || !activeTabId) return;
+  const tabEl = tabsContainer.querySelector(`.tab[data-tab-id="${activeTabId}"]`);
+  if (!tabEl) return;
+
+  if (isHorizontalTabStrip()) {
+    if (tabsContainer.scrollWidth <= tabsContainer.clientWidth + 1) {
+      if (tabsContainer.scrollLeft) tabsContainer.scrollLeft = 0;
+      return;
+    }
+    const stripRect = tabsContainer.getBoundingClientRect();
+    const tabRect = tabEl.getBoundingClientRect();
+    if (tabRect.left < stripRect.left) {
+      tabsContainer.scrollLeft -= (stripRect.left - tabRect.left) + 8;
+    } else if (tabRect.right > stripRect.right) {
+      tabsContainer.scrollLeft += (tabRect.right - stripRect.right) + 8;
+    }
+    return;
+  }
+
+  // Vertical strips (sidebar) scroll themselves. Only a strip that overflows
+  // can scroll; calling scrollIntoView on one that fits forces layout work on
+  // every switch.
+  const scroller = typeof tabsContainer.closest === 'function' ? tabsContainer.closest('.sidebar-top') : null;
+  const overflows = !scroller ||
+    scroller.scrollHeight > scroller.clientHeight + 1 ||
+    scroller.scrollWidth > scroller.clientWidth + 1;
+  if (overflows) {
+    try { tabEl.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+  }
+}
+
+function handleTabStripWheel(event) {
+  if (!tabsContainer || !isHorizontalTabStrip()) return;
+  if (tabsContainer.scrollWidth <= tabsContainer.clientWidth + 1) return;
+  let delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+  if (!delta) return;
+  if (event.deltaMode === 1) delta *= 16;
+  else if (event.deltaMode === 2) delta *= tabsContainer.clientWidth;
+  // Own the gesture even at the ends of the strip so it cannot fall through
+  // to page scrolling or a horizontal back/forward swipe.
+  event.preventDefault();
+  tabsContainer.scrollLeft += delta;
+}
+
+if (tabsContainer && typeof tabsContainer.addEventListener === 'function') {
+  tabsContainer.addEventListener('wheel', handleTabStripWheel, { passive: false });
+}
+
 // ---- Link-bar permission badges ----
 // The main process owns the permission decisions. This mirror renders only the
 // blocked ones, so a site that lost a permission is always visible in the link
@@ -1232,7 +1290,10 @@ function openPinnedSite(pinnedSite) {
     savePinnedSites();
     switchTab(pinnedSite.tabId);
     // The adopted tab now belongs to the pin, so drop its regular row.
-    if (!updateActiveTabHighlight()) renderTabs();
+    if (!updateActiveTabHighlight()) {
+      renderTabs();
+      scrollActiveTabIntoView();
+    }
   } else if (pinnedSite.tabId) {
     // The pin is already open in another window. Reuse that tab id so main
     // answers with the remote tab and the "Focus here" screen appears
@@ -2666,7 +2727,10 @@ function switchTab(tabId) {
     activeTab.isSleeping = false;
     updateTabSleepState(activeTab);
   }
-  if (!updateActiveTabHighlight()) renderTabs();
+  if (!updateActiveTabHighlight()) {
+    renderTabs();
+    scrollActiveTabIntoView();
+  }
 
   if (activeTab) {
     updateAddressBarDisplay(activeTab.url, activeTab.title);
@@ -3088,18 +3152,7 @@ function updateActiveTabHighlight() {
       (pinnedTabIds.has(activeTab.id) || bookmarkTabIds.has(activeTab.id) || isWelcomeUrl(activeTab.url));
     if (!activeOutsideStrip) return false;
   }
-  if (activeEl && typeof activeEl.scrollIntoView === 'function') {
-    // Only a strip that overflows can scroll. Calling scrollIntoView on a strip
-    // that fits still forces style/layout work on every switch.
-    const scroller = tabsContainer.closest ? tabsContainer.closest('.sidebar-top') : null;
-    // Unknown structure keeps the old always-scroll behaviour.
-    const overflows = !scroller ||
-      scroller.scrollHeight > scroller.clientHeight + 1 ||
-      scroller.scrollWidth > scroller.clientWidth + 1;
-    if (overflows) {
-      try { activeEl.scrollIntoView({ block: 'nearest' }); } catch (e) {}
-    }
-  }
+  if (activeEl) scrollActiveTabIntoView();
   return true;
 }
 
@@ -3189,6 +3242,9 @@ function updateTabSleepState(tab) {
 }
 
 function renderTabs() {
+  // Rebuilding must not throw away where the user scrolled the strip; closing
+  // a background tab or adding one should leave the visible tabs in place.
+  const previousScrollLeft = tabsContainer.scrollLeft || 0;
   tabsContainer.innerHTML = '';
 
   // Pinned tabs live in the pinned area only — never show them in the tabs list
@@ -3394,6 +3450,7 @@ function renderTabs() {
   }
 
   tabsContainer.appendChild(fragment);
+  if (previousScrollLeft) tabsContainer.scrollLeft = previousScrollLeft;
 
   scheduleSessionSave();
 }
