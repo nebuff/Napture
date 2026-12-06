@@ -95,6 +95,13 @@
   let selectedPanelId = null;
   let editorBuilt = false;
   let dragPayload = null;
+
+  // A palette entry is copied into the target panel; an existing widget is
+  // moved. The native drag session rejects a drop whose dropEffect is not in
+  // the source's effectAllowed, so every panel drop target must match this.
+  function dragDropEffect() {
+    return dragPayload && dragPayload.kind === 'palette' ? 'copy' : 'move';
+  }
   let pendingLinkTarget = null;
   let paletteSearch = '';
   let counter = 0;
@@ -1155,7 +1162,7 @@
         if (!dragPayload) return;
         event.preventDefault();
         event.stopPropagation();
-        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        if (event.dataTransfer) event.dataTransfer.dropEffect = dragDropEffect();
         const rect = wrapper.getBoundingClientRect();
         const horizontal = actionHostIsHorizontal(wrapper.parentElement, panel);
         const before = horizontal
@@ -1550,7 +1557,7 @@
     host.ondragover = (event) => {
       if (!editing || !dragPayload) return;
       event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      if (event.dataTransfer) event.dataTransfer.dropEffect = dragDropEffect();
       host.classList.add('drop-target');
     };
     host.ondragleave = (event) => {

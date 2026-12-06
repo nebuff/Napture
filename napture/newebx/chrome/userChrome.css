@@ -4652,12 +4652,14 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
   justify-content: center;
 }
 
+/* Use the same strengthened border as horizontal separators: the subtle
+   token (8% white) all but disappears as a 1px line on the sidebar. */
 .panel-separator-line {
   display: block;
   width: 1px;
   height: 20px;
   border-radius: 2px;
-  background-color: var(--border-subtle);
+  background-color: var(--nb-border-strong, rgba(255, 255, 255, 0.18));
 }
 
 /* A horizontal separator was only as wide as its 1px line, which made the

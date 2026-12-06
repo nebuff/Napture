@@ -784,6 +784,49 @@ describe('KDE-style panel and widget chrome', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
   });
 
+  it('matches the drop effect to the dragged palette payload', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    document.getElementById('btn-panel-add-widget').click();
+
+    const card = document.querySelector('#customizer-palette-grid [data-catalog-id="template-separator"]');
+    expect(card).not.toBeNull();
+    const target = document.querySelector('#sidebar .sidebar-top');
+
+    const makeTransfer = () => ({
+      dropEffect: 'none',
+      effectAllowed: 'none',
+      setData: jest.fn(),
+      getData: () => '',
+      setDragImage: jest.fn()
+    });
+    const dragEvent = (type, dataTransfer) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+      return event;
+    };
+
+    // A palette entry allows a copy; the panel drop target must not demand a
+    // move, or Chromium cancels the native drop.
+    const copyTransfer = makeTransfer();
+    card.dispatchEvent(dragEvent('dragstart', copyTransfer));
+    expect(copyTransfer.effectAllowed).toBe('copy');
+    target.dispatchEvent(dragEvent('dragover', copyTransfer));
+    expect(copyTransfer.dropEffect).toBe('copy');
+    card.dispatchEvent(new Event('dragend', { bubbles: true }));
+
+    // Moving an already placed widget keeps the move effect.
+    const source = document.querySelector('#header-bar [data-widget-id="downloads-btn"]');
+    const moveTransfer = makeTransfer();
+    source.dispatchEvent(dragEvent('dragstart', moveTransfer));
+    expect(moveTransfer.effectAllowed).toBe('move');
+    target.dispatchEvent(dragEvent('dragover', moveTransfer));
+    expect(moveTransfer.dropEffect).toBe('move');
+    source.dispatchEvent(new Event('dragend', { bubbles: true }));
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
   it('removes the sidebar and offers it again from the Add panel menu', () => {
     panelLayout.enterEditMode();
     document.getElementById('btn-customizer-restore-defaults').click();
@@ -937,6 +980,17 @@ describe('KDE-style panel and widget chrome', () => {
     expect(separator.querySelector('.panel-separator-line')).not.toBeNull();
     panel.widgets = panel.widgets.filter((widget) => widget.id !== 'test-horizontal-separator');
     panelLayout.render();
+  });
+
+  it('gives vertical and sidebar separators a visible line', () => {
+    // The subtle border token is 8% white, which disappears as a 1px line in
+    // the sidebar. Vertical separators use the same strengthened border as the
+    // horizontal ones.
+    expect(CHROME_CSS).toMatch(/\.panel-separator-line\s*\{[^}]*background-color:\s*var\(--nb-border-strong/s);
+    const verticalRule = CHROME_CSS.match(/\.chrome-panel--vertical > \.panel-widgets \.panel-separator-line,[\s\S]*?#sidebar \.sidebar-top \.panel-separator-line\s*\{[^}]*\}/s);
+    expect(verticalRule).not.toBeNull();
+    expect(verticalRule[0]).toContain('width: 100%');
+    expect(verticalRule[0]).toContain('height: 1px');
   });
 
   it('positions the widgets sheet between the panels and the editor bar', () => {
