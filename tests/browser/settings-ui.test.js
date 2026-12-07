@@ -1072,3 +1072,139 @@ describe('Settings Software Updater UI & Invariants', () => {
   });
 });
 
+describe('Toolbar panel layout themes', () => {
+  const { PANEL_LAYOUT_THEMES } = require('../../napture/panel-layout-themes');
+
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  it('removes the Show Full URL setting from Toolbar Settings', () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const html = buildSettingsPage();
+
+    expect(html).not.toContain('id="setting-showFullUrl"');
+    expect(html).not.toContain('Show Full URL in Address Display');
+    expect(html).not.toContain("'setting-showFullUrl': 'showFullUrl'");
+
+    // The per-widget URL display option still owns the underlying setting.
+    expect(html).toContain('id="setting-inlineAutocomplete"');
+  });
+
+  it('renders four contrasty layout previews at the top of the Toolbar section', () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const html = buildSettingsPage();
+
+    expect(PANEL_LAYOUT_THEMES.map((theme) => theme.name)).toEqual(['Chrome', 'Arc', 'Napture', 'Zen']);
+
+    for (const theme of PANEL_LAYOUT_THEMES) {
+      expect(html).toContain('data-panel-layout-theme="' + theme.id + '"');
+      expect(html).toContain('layout-theme-preview--' + theme.id);
+    }
+
+    expect(html).toContain('id="modal-panel-layout-confirm"');
+    expect(html).toContain('id="btn-confirm-panel-layout"');
+    expect(html).toContain('id="btn-cancel-panel-layout"');
+
+    // The gallery is the first thing in the section, before the old settings.
+    expect(html.indexOf('layout-theme-gallery')).toBeLessThan(html.indexOf('id="setting-homeUrl"'));
+  });
+
+  it('keeps every theme structurally valid for the panel engine', () => {
+    for (const theme of PANEL_LAYOUT_THEMES) {
+      const panels = theme.layout.panels;
+      const widgets = panels.reduce((list, panel) => list.concat(panel.widgets), []);
+      const ids = widgets.map((widget) => widget.id);
+
+      expect(theme.layout.version).toBe(4);
+      expect(panels.some((panel) => panel.id === 'panel-top')).toBe(true);
+      expect(ids).toContain('brand-menu-btn');
+      expect(ids).toContain('address-container');
+      expect(new Set(ids).size).toBe(ids.length);
+
+      if (theme.id === 'chrome') {
+        expect(panels.some((panel) => panel.id === 'panel-sidebar')).toBe(false);
+        expect(panels.filter((panel) => panel.edge === 'top')).toHaveLength(3);
+        expect(ids).toContain('pinned');
+        expect(ids).toContain('bookmarks');
+      } else {
+        expect(panels.find((panel) => panel.id === 'panel-sidebar').edge).toBe('left');
+      }
+    }
+  });
+
+  it('asks before overwriting and only saves after confirmation', async () => {
+    const savedSettings = [];
+    const api = {
+      saveSetting: (key, value) => {
+        savedSettings.push({ key, value });
+        return Promise.resolve(true);
+      },
+      getSettings: () => Promise.resolve({}),
+      extensionsList: () => Promise.resolve([]),
+      onExtensionsChanged: () => () => {},
+      onSettingChanged: () => () => {},
+      onSettingsNavigate: () => () => {},
+      onBrowserDataImported: () => () => {},
+      isDefaultBrowser: () => Promise.resolve(false),
+      checkForUpdates: () => Promise.resolve({ updateAvailable: false })
+    };
+
+    const dom = new JSDOM(buildPage(), {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureAPI = new Proxy(api, {
+          get(target, prop) {
+            if (prop in target) return target[prop];
+            return () => Promise.resolve(null);
+          }
+        });
+        window.scrollTo = () => {};
+      }
+    });
+
+    function buildPage() {
+      return require('../../napture/settings-ui').buildSettingsPage();
+    }
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const document = dom.window.document;
+      const modal = document.getElementById('modal-panel-layout-confirm');
+
+      // Opening the dialog must not touch the saved layout yet.
+      document.querySelector('[data-panel-layout-theme="chrome"]').click();
+      expect(modal.style.display).toBe('flex');
+      expect(document.getElementById('panel-layout-confirm-title').textContent)
+        .toContain('Chrome');
+      expect(document.getElementById('panel-layout-confirm-desc').textContent)
+        .toContain('overwrite your current panel layout');
+      expect(savedSettings).toEqual([]);
+
+      // Cancel leaves the layout exactly as it was.
+      document.getElementById('btn-cancel-panel-layout').click();
+      expect(modal.style.display).toBe('none');
+      expect(savedSettings).toEqual([]);
+
+      // Confirm writes a complete panelLayout document.
+      document.querySelector('[data-panel-layout-theme="zen"]').click();
+      document.getElementById('btn-confirm-panel-layout').click();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(modal.style.display).toBe('none');
+      expect(savedSettings).toHaveLength(1);
+      expect(savedSettings[0].key).toBe('panelLayout');
+
+      const layout = JSON.parse(savedSettings[0].value);
+      expect(layout.version).toBe(4);
+      expect(layout.panels.map((panel) => panel.id)).toEqual(['panel-top', 'panel-sidebar']);
+      expect(layout.panels[0].widgets.some((widget) => widget.id === 'address-container')).toBe(true);
+      expect(layout.panels[1].widgets.some((widget) => widget.id === 'brand-menu-btn')).toBe(true);
+      expect(document.getElementById('btn-confirm-panel-layout').textContent).toBe('Apply Theme');
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+

@@ -3,7 +3,8 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { loadRendererFixture, sendTabContextMenuAction } = require('./helpers/renderer-fixture');
+const { loadRendererFixture, sendTabContextMenuAction, setRendererSetting } = require('./helpers/renderer-fixture');
+const { PANEL_LAYOUT_THEMES } = require('../../napture/panel-layout-themes');
 
 const CHROME_CSS = fs.readFileSync(
   path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'userChrome.css'),
@@ -32,6 +33,88 @@ describe('KDE-style panel and widget chrome', () => {
     expect(panelLayout.isRequiredWidget('brand-menu-btn')).toBe(true);
     expect(panelLayout.isRequiredWidget('address-container')).toBe(true);
     expect(document.querySelector('[data-widget-id="address-container"] .panel-widget-remove')).toBeNull();
+  });
+
+  it('applies every Settings layout theme through the live settings sync path', () => {
+    for (const theme of PANEL_LAYOUT_THEMES) {
+      setRendererSetting('panelLayout', JSON.stringify(theme.layout));
+      const layout = panelLayout.getLayout();
+      const widgets = layout.panels.reduce((list, panel) => list.concat(panel.widgets), []);
+      const widgetIds = widgets.map((widget) => widget.id);
+
+      expect(layout.panels.some((panel) => panel.id === 'panel-top')).toBe(true);
+      expect(widgetIds).toContain('brand-menu-btn');
+      expect(widgetIds).toContain('address-container');
+      expect(document.querySelector('#panel-dock-top #header-bar')).not.toBeNull();
+
+      if (theme.id === 'chrome') {
+        expect(layout.panels.some((panel) => panel.id === 'panel-sidebar')).toBe(false);
+        expect(document.getElementById('sidebar').style.display).toBe('none');
+      } else {
+        expect(layout.panels.some((panel) => panel.id === 'panel-sidebar')).toBe(true);
+        expect(document.querySelector('#panel-dock-left #sidebar')).not.toBeNull();
+      }
+    }
+
+    panelLayout.reset();
+    expect(panelLayout.getLayout().panels.map((panel) => panel.id)).toEqual(['panel-top', 'panel-sidebar']);
+  });
+
+  it('groups adjacent navigation buttons into one row in a side panel', () => {
+    setRendererSetting('panelLayout', JSON.stringify({
+      version: 4,
+      panels: [
+        {
+          id: 'panel-top',
+          edge: 'top',
+          thickness: 48,
+          widgets: [
+            { id: 'brand-menu-btn', type: 'brand', enabled: true },
+            { id: 'address-container', type: 'urlbar', enabled: true }
+          ]
+        },
+        {
+          id: 'panel-sidebar',
+          edge: 'left',
+          thickness: 240,
+          widgets: [
+            { id: 'back-btn', type: 'system', enabled: true },
+            { id: 'forward-btn', type: 'system', enabled: true },
+            { id: 'reload-btn', type: 'system', enabled: true },
+            { id: 'home-btn', type: 'system', enabled: true },
+            { id: 'tabs', type: 'tabs', enabled: true }
+          ]
+        }
+      ]
+    }));
+
+    const row = document.querySelector('#sidebar .sidebar-top > .panel-widget-row--nav');
+    expect(row).not.toBeNull();
+    expect(Array.from(row.querySelectorAll(':scope > .panel-widget')).map((widget) => widget.dataset.widgetId))
+      .toEqual(['back-btn', 'forward-btn', 'reload-btn', 'home-btn']);
+    // Tabs remain a full-height panel widget after the nav row.
+    expect(row.nextElementSibling.dataset.widgetId).toBe('tabs');
+    expect(CHROME_CSS).toMatch(/\.panel-widget-row--nav\s*\{[^}]*flex-wrap:\s*wrap/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget-row > \.panel-widget\s*\{[^}]*width:\s*auto/s);
+
+    panelLayout.reset();
+  });
+
+  it('names the built-in side panel as a left or right panel, not a sidebar', () => {
+    expect(panelLayout.getWidgetInfo('tabs').panelName).toBe('Left panel');
+
+    panelLayout.enterEditMode();
+    expect(document.getElementById('panel-add-sidebar-option').textContent).toContain('Restore left panel');
+
+    document.getElementById('sidebar').click();
+    expect(document.getElementById('btn-panel-delete').title).toBe('Remove left panel');
+
+    document.getElementById('btn-panel-config').click();
+    const config = document.getElementById('panel-config');
+    expect(config.querySelector('.panel-widget-config-title').textContent).toBe('Left panel');
+    expect(config.textContent).not.toMatch(/sidebar/i);
+
+    panelLayout.exitEditMode();
   });
 
   it('keeps spacers as window-drag handles in the titlebar', () => {
@@ -699,6 +782,54 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top > \.panel-widget--tabs[\s\S]*?justify-content:\s*flex-start/s);
   });
 
+  it('adds a flexible space at the top of a vertical panel', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    document.getElementById('sidebar').click();
+    document.getElementById('btn-panel-add-widget').click();
+    document.querySelector('#customizer-palette-grid [data-catalog-id="template-spacer"]').click();
+
+    const sidebar = panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-sidebar');
+    expect(sidebar.widgets[0].type).toBe('spacer');
+    expect(document.querySelector('#sidebar .sidebar-top > .panel-widget--spacer')).not.toBeNull();
+    expect(document.querySelector('#sidebar .sidebar-bottom .panel-widget--spacer')).toBeNull();
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('moves a spacer from the sidebar action row to the top by dragging', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    const sidebar = panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-sidebar');
+    sidebar.widgets.push({ id: 'test-spacer-move', type: 'spacer', enabled: true });
+    panelLayout.render();
+
+    const spacer = document.querySelector('#sidebar .sidebar-bottom [data-widget-id="test-spacer-move"]');
+    expect(spacer).not.toBeNull();
+    spacer.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+
+    const topHost = document.querySelector('#sidebar .sidebar-top');
+    topHost.dispatchEvent(new MouseEvent('dragover', { bubbles: true, cancelable: true, clientY: -10 }));
+    topHost.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, clientY: -10 }));
+
+    expect(sidebar.widgets[0].id).toBe('test-spacer-move');
+    expect(document.querySelector('#sidebar .sidebar-top [data-widget-id="test-spacer-move"]')).not.toBeNull();
+
+    sidebar.widgets = sidebar.widgets.filter((widget) => widget.id !== 'test-spacer-move');
+    panelLayout.render();
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('centers a partial row of pinned sites in the sidebar', () => {
+    expect(CHROME_CSS).toMatch(/body:not\(\.sidebar-collapsed\) #sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.shortcuts-grid\s*\{[^}]*display:\s*flex/s);
+    expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.shortcuts-grid\s*\{[^}]*justify-content:\s*center/s);
+    expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.shortcut-btn\s*\{[^}]*flex:\s*0 0 calc\(\(100% - 24px\) \/ 4\)/s);
+  });
+
   it('hides empty bookmarks only while no drag is in progress', () => {
     const hideRule = CHROME_CSS.match(/body:not\(\.panel-edit-mode\)[^{]+\{\s*display:\s*none !important;/s);
     expect(hideRule).not.toBeNull();
@@ -913,6 +1044,7 @@ describe('KDE-style panel and widget chrome', () => {
   });
 
   it('lets the address bar be resized from a drag handle in the editor', () => {
+    panelLayout.enterEditMode();
     const wrapper = document.querySelector('#header-bar [data-widget-id="address-container"]');
     const handle = wrapper.querySelector('.panel-widget-width-resizer');
     expect(handle).not.toBeNull();
@@ -1034,7 +1166,7 @@ describe('KDE-style panel and widget chrome', () => {
 
     const deleteBtn = document.getElementById('btn-panel-delete');
     expect(deleteBtn.classList.contains('is-hidden')).toBe(false);
-    expect(deleteBtn.title).toBe('Remove sidebar');
+    expect(deleteBtn.title).toBe('Remove left panel');
     deleteBtn.click();
 
     expect(panelLayout.getLayout().panels.map((panel) => panel.id)).toEqual(['panel-top']);
@@ -1516,7 +1648,7 @@ describe('KDE-style panel and widget chrome', () => {
     expect(config.classList.contains('hidden')).toBe(true);
     document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     document.getElementById('btn-panel-config').click();
-    expect(config.querySelector('.panel-widget-config-title').textContent).toBe('Sidebar');
+    expect(config.querySelector('.panel-widget-config-title').textContent).toBe('Left panel');
     expect(document.getElementById('sidebar').classList.contains('panel-border-on')).toBe(true);
 
     const sidebarToggle = config.querySelector('#panel-config-border');
@@ -1534,7 +1666,7 @@ describe('KDE-style panel and widget chrome', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
   });
 
-  it('shows Sidebar Cut-off only for horizontal panels and moves the rail', () => {
+  it('shows Panel cut-off only for horizontal panels and moves the rail', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
     panelLayout.enterEditMode();
 

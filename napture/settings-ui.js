@@ -16,6 +16,8 @@ if (typeof require !== 'undefined') {
   containerStore = require('./containers');
 }
 
+const { PANEL_LAYOUT_THEMES } = require('./panel-layout-themes');
+
 // The single global design system (napture/styles/design-system.css). The
 // shared-ui module owns the cache; keep the local name for the template sites.
 function getDesignSystemCss() {
@@ -150,6 +152,103 @@ function escapeHtmlText(value) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+// Tiny browser mockups for the layout gallery. They are intentionally
+// CSS-only: they stay sharp at any size and follow the settings theme,
+// unlike screenshots that would go stale whenever the chrome changes.
+const PANEL_LAYOUT_THEME_PREVIEWS = {
+  chrome:
+    '<span class="lp-frame lp-frame--chrome">' +
+      '<span class="lp-bar lp-bar--tabstrip">' +
+        '<span class="lp-branddot"></span>' +
+        '<span class="lp-pin"></span><span class="lp-pin"></span>' +
+        '<span class="lp-tab lp-tab--active"></span>' +
+        '<span class="lp-tab"></span>' +
+        '<span class="lp-flex"></span>' +
+        '<span class="lp-windowdots"><span></span><span></span><span></span></span>' +
+      '</span>' +
+      '<span class="lp-bar lp-bar--chrome-toolbar">' +
+        '<span class="lp-nav"></span><span class="lp-nav"></span><span class="lp-nav"></span>' +
+        '<span class="lp-omnibox"></span>' +
+        '<span class="lp-actiondots"><span></span><span></span></span>' +
+      '</span>' +
+      '<span class="lp-bar lp-bar--bookmarks">' +
+        '<span class="lp-bookmark"></span><span class="lp-bookmark"></span><span class="lp-bookmark"></span>' +
+      '</span>' +
+      '<span class="lp-page lp-page--chrome"></span>' +
+    '</span>',
+  arc:
+    '<span class="lp-frame lp-frame--arc">' +
+      '<span class="lp-bar lp-bar--slim">' +
+        '<span class="lp-branddot"></span>' +
+        '<span class="lp-flex"></span>' +
+        '<span class="lp-windowdots"><span></span><span></span><span></span></span>' +
+      '</span>' +
+      '<span class="lp-body">' +
+        '<span class="lp-side lp-side--arc">' +
+          '<span class="lp-omnibox"></span>' +
+          '<span class="lp-navrow"><span></span><span></span><span></span></span>' +
+          '<span class="lp-row lp-row--active"></span>' +
+          '<span class="lp-row"></span>' +
+          '<span class="lp-row lp-row--short"></span>' +
+          '<span class="lp-pinrow"><span></span><span></span><span></span></span>' +
+        '</span>' +
+        '<span class="lp-page lp-page--arc"></span>' +
+      '</span>' +
+    '</span>',
+  napture:
+    '<span class="lp-frame lp-frame--napture">' +
+      '<span class="lp-bar lp-bar--napture">' +
+        '<span class="lp-branddot"></span>' +
+        '<span class="lp-nav"></span><span class="lp-nav"></span><span class="lp-nav"></span>' +
+        '<span class="lp-omnibox"></span>' +
+        '<span class="lp-flex"></span>' +
+        '<span class="lp-windowdots"><span></span><span></span><span></span></span>' +
+      '</span>' +
+      '<span class="lp-body">' +
+        '<span class="lp-side lp-side--napture">' +
+          '<span class="lp-pinrow"><span></span><span></span><span></span></span>' +
+          '<span class="lp-row lp-row--active"></span>' +
+          '<span class="lp-row"></span>' +
+          '<span class="lp-row lp-row--short"></span>' +
+        '</span>' +
+        '<span class="lp-page lp-page--napture"></span>' +
+      '</span>' +
+    '</span>',
+  zen:
+    '<span class="lp-frame lp-frame--zen">' +
+      '<span class="lp-bar lp-bar--zen">' +
+        '<span class="lp-nav"></span><span class="lp-nav"></span><span class="lp-nav"></span>' +
+        '<span class="lp-omnibox"></span>' +
+        '<span class="lp-flex"></span>' +
+        '<span class="lp-windowdots"><span></span><span></span><span></span></span>' +
+      '</span>' +
+      '<span class="lp-body">' +
+        '<span class="lp-side lp-side--zen">' +
+          '<span class="lp-branddot"></span>' +
+          '<span class="lp-row lp-row--active"></span>' +
+          '<span class="lp-row"></span>' +
+          '<span class="lp-row lp-row--short"></span>' +
+          '<span class="lp-pinrow"><span></span><span></span><span></span></span>' +
+        '</span>' +
+        '<span class="lp-page lp-page--zen"></span>' +
+      '</span>' +
+    '</span>'
+};
+
+function buildPanelLayoutThemeGallery() {
+  return PANEL_LAYOUT_THEMES.map((theme) => (
+    '<button type="button" class="layout-theme-card" data-panel-layout-theme="' + escapeHtmlText(theme.id) + '" aria-haspopup="dialog">' +
+      '<span class="layout-theme-preview layout-theme-preview--' + escapeHtmlText(theme.id) + '" aria-hidden="true">' +
+        (PANEL_LAYOUT_THEME_PREVIEWS[theme.id] || '') +
+      '</span>' +
+      '<span class="layout-theme-info">' +
+        '<span class="layout-theme-name">' + escapeHtmlText(theme.name) + '</span>' +
+        '<span class="layout-theme-desc">' + escapeHtmlText(theme.description) + '</span>' +
+      '</span>' +
+    '</button>'
+  )).join('');
 }
 
 function getDefaultSettings() {
@@ -534,6 +633,462 @@ function buildSettingsPage() {
     .row-desc {
       font-size: 12px;
       color: var(--text-secondary);
+    }
+
+    /* Panel layout themes */
+    .layout-theme-gallery {
+      margin-bottom: 20px;
+      padding: 16px 18px 18px;
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.028), rgba(255, 255, 255, 0));
+    }
+
+    .layout-theme-gallery-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 12px;
+    }
+
+    .layout-theme-gallery-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 3px;
+    }
+
+    .layout-theme-gallery-desc {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .layout-theme-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .layout-theme-card {
+      appearance: none;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      padding: 0;
+      overflow: hidden;
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      background-color: var(--bg-card);
+      color: inherit;
+      font-family: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .layout-theme-card:hover {
+      border-color: rgba(127, 140, 255, 0.55);
+      transform: translateY(-2px);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+    }
+
+    .layout-theme-card:focus-visible {
+      outline: 2px solid var(--border-focus);
+      outline-offset: 2px;
+    }
+
+    .layout-theme-preview {
+      display: block;
+      height: 98px;
+      padding: 9px;
+      flex-shrink: 0;
+    }
+
+    .layout-theme-preview--chrome {
+      background: radial-gradient(circle at 25% 15%, #dbeafe 0%, #eef2f8 55%, #f8fafc 100%);
+    }
+
+    .layout-theme-preview--arc {
+      background: linear-gradient(135deg, #ff9a8b 0%, #ff5c8a 40%, #8b5cf6 100%);
+    }
+
+    .layout-theme-preview--napture {
+      background: radial-gradient(circle at 20% 10%, #303868 0%, #151a2e 55%, #0b0d16 100%);
+    }
+
+    .layout-theme-preview--zen {
+      background: linear-gradient(135deg, #f4ecdc 0%, #d9e3d2 60%, #b9cdbb 100%);
+    }
+
+    .layout-theme-info {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 10px 12px 12px;
+      min-width: 0;
+    }
+
+    .layout-theme-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .layout-theme-desc {
+      font-size: 10.5px;
+      line-height: 1.35;
+      color: var(--text-secondary);
+    }
+
+    .lp-frame {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      border-radius: 7px;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
+    }
+
+    .lp-frame--chrome {
+      background: #eef2f8;
+      border: 1px solid #c7d2e5;
+    }
+
+    .lp-frame--arc {
+      background: #161018;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .lp-frame--napture {
+      background: #0d1020;
+      border: 1px solid #394273;
+    }
+
+    .lp-frame--zen {
+      background: #efe9dc;
+      border: 1px solid #cfc5ad;
+    }
+
+    .lp-bar {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 4px;
+      flex: 0 0 auto;
+    }
+
+    .lp-bar--tabstrip {
+      height: 15px;
+      background: #dfe7f3;
+    }
+
+    .lp-bar--chrome-toolbar {
+      height: 19px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e4eaf3;
+    }
+
+    .lp-bar--bookmarks {
+      height: 9px;
+      gap: 4px;
+      background: #ffffff;
+      border-bottom: 1px solid #e4eaf3;
+    }
+
+    .lp-pin {
+      display: block;
+      width: 5px;
+      height: 5px;
+      flex: 0 0 auto;
+      border-radius: 1px;
+      background: #94a3b8;
+    }
+
+    .lp-bookmark {
+      display: block;
+      width: 16px;
+      height: 3px;
+      border-radius: 2px;
+      background: #c7d2e5;
+    }
+
+    .lp-bar--slim {
+      height: 17px;
+      background: linear-gradient(90deg, #1b1024, #31183d);
+    }
+
+    .lp-bar--napture {
+      height: 18px;
+      background: linear-gradient(90deg, #171a2b, #202440);
+    }
+
+    .lp-bar--zen {
+      height: 18px;
+      background: #faf6ec;
+      border-bottom: 1px solid #e2dac8;
+    }
+
+    .lp-branddot {
+      display: block;
+      width: 7px;
+      height: 7px;
+      flex: 0 0 auto;
+      border-radius: 50%;
+      background: conic-gradient(#ea4335 0 25%, #fbbc05 0 50%, #34a853 0 75%, #4285f4 0);
+    }
+
+    .lp-tab {
+      display: block;
+      width: 26px;
+      height: 9px;
+      border-radius: 3px 3px 0 0;
+      background: #c7d2e5;
+    }
+
+    .lp-tab--active {
+      background: #ffffff;
+    }
+
+    .lp-flex {
+      display: block;
+      flex: 1;
+    }
+
+    .lp-windowdots,
+    .lp-actiondots {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      margin-left: 2px;
+    }
+
+    .lp-windowdots span {
+      display: block;
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: #94a3b8;
+    }
+
+    .lp-actiondots span {
+      display: block;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #c7d2e5;
+    }
+
+    .lp-nav {
+      display: block;
+      width: 7px;
+      height: 7px;
+      flex: 0 0 auto;
+      border-radius: 2px;
+      background: #94a3b8;
+    }
+
+    .lp-omnibox {
+      display: block;
+      flex: 1;
+      min-width: 0;
+      height: 10px;
+      border: 1px solid #cfd9e8;
+      border-radius: 5px;
+      background: #e2e8f2;
+    }
+
+    .lp-page {
+      display: block;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .lp-page--chrome {
+      background: linear-gradient(180deg, #ffffff, #f1f5fb);
+    }
+
+    .lp-page--arc {
+      background: radial-gradient(circle at 75% 30%, #ffe4ef, #ffffff 70%);
+    }
+
+    .lp-page--napture {
+      background: linear-gradient(180deg, #f2f3ff, #dfe3ff);
+    }
+
+    .lp-page--zen {
+      background: linear-gradient(180deg, #fffdf7, #f5f1e7);
+    }
+
+    .lp-body {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .lp-side {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 4px;
+      flex: 0 0 36%;
+    }
+
+    .lp-side--arc {
+      flex-basis: 40%;
+      background: linear-gradient(180deg, #ff5c8a, #a855f7 70%, #6d28d9);
+    }
+
+    .lp-side--napture {
+      flex-basis: 34%;
+      border-right: 1px solid #222946;
+      background: #121525;
+    }
+
+    .lp-side--zen {
+      border-right: 1px solid #d5cab3;
+      background: #e5ddca;
+    }
+
+    .lp-frame--arc .lp-branddot {
+      background: linear-gradient(135deg, #ff8a5c, #ff4d9d);
+    }
+
+    .lp-frame--arc .lp-windowdots span {
+      background: #8b7f9b;
+    }
+
+    .lp-frame--napture .lp-branddot {
+      border-radius: 2px;
+      background: #7f8cff;
+      box-shadow: 0 0 6px #7f8cff;
+    }
+
+    .lp-frame--napture .lp-nav {
+      background: #5b638c;
+    }
+
+    .lp-frame--napture .lp-omnibox {
+      border-color: #333a66;
+      background: #242945;
+    }
+
+    .lp-frame--napture .lp-windowdots span {
+      background: #4a537f;
+    }
+
+    .lp-frame--zen .lp-branddot {
+      border-radius: 2px;
+      background: #5f8a6a;
+    }
+
+    .lp-frame--zen .lp-nav {
+      background: #b7ad97;
+    }
+
+    .lp-frame--zen .lp-omnibox {
+      border-color: #ddd4bf;
+      background: #fffdf7;
+    }
+
+    .lp-frame--zen .lp-windowdots span {
+      background: #b7ad97;
+    }
+
+    .lp-omnibox--side {
+      flex: 0 0 auto;
+      height: 9px;
+    }
+
+    .lp-side--arc .lp-omnibox {
+      border: none;
+      background: rgba(255, 255, 255, 0.92);
+    }
+
+    .lp-navrow {
+      display: flex;
+      gap: 2px;
+    }
+
+    .lp-navrow span {
+      display: block;
+      width: 6px;
+      height: 6px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.65);
+    }
+
+    .lp-row {
+      display: block;
+      height: 5px;
+      border-radius: 2px;
+      background: #c9bfa7;
+    }
+
+    .lp-row--active {
+      height: 6px;
+      background: #5f8a6a;
+    }
+
+    .lp-row--short {
+      width: 70%;
+    }
+
+    .lp-side--arc .lp-row {
+      background: rgba(255, 255, 255, 0.38);
+    }
+
+    .lp-side--arc .lp-row--active {
+      height: 6px;
+      background: #ffffff;
+    }
+
+    .lp-side--napture .lp-row {
+      background: linear-gradient(90deg, #2b3255, #222842);
+    }
+
+    .lp-side--napture .lp-row--active {
+      height: 6px;
+      background: #7f8cff;
+    }
+
+    .lp-pinrow {
+      display: flex;
+      gap: 2px;
+      margin-top: auto;
+    }
+
+    .lp-pinrow span {
+      display: block;
+      width: 7px;
+      height: 7px;
+      border-radius: 2px;
+      background: #b1a78e;
+    }
+
+    .lp-side--napture .lp-pinrow {
+      margin-top: 0;
+    }
+
+    .lp-side--napture .lp-pinrow span {
+      background: #3a4370;
+    }
+
+    .lp-side--arc .lp-pinrow span {
+      background: rgba(255, 255, 255, 0.75);
+    }
+
+    @media (max-width: 980px) {
+      .layout-theme-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 540px) {
+      .layout-theme-grid {
+        grid-template-columns: 1fr;
+      }
     }
 
     /* Widevine troubleshooting disclosure */
@@ -2113,6 +2668,17 @@ function buildSettingsPage() {
         <!-- SECTION 2: Toolbar -->
         <div class="section" id="sec-toolbar">
           <div class="section-header"><h2 class="section-title">${t('sec_toolbar')}</h2></div>
+          <div class="layout-theme-gallery">
+            <div class="layout-theme-gallery-head">
+              <div>
+                <div class="layout-theme-gallery-title">Panel Layout Themes</div>
+                <div class="layout-theme-gallery-desc">Start from a browser layout you already know. Applying a theme replaces your current panel layout.</div>
+              </div>
+            </div>
+            <div class="layout-theme-grid">
+              ${buildPanelLayoutThemeGallery()}
+            </div>
+          </div>
           <div class="card-group">
             <div class="card-row" id="home-url-row">
               <div class="row-info">
@@ -2134,13 +2700,6 @@ function buildSettingsPage() {
                 <div class="row-desc">${t('inline_autocomplete_desc')}</div>
               </div>
               <label class="switch"><input type="checkbox" id="setting-inlineAutocomplete" ${settings.inlineAutocomplete ? 'checked' : ''}><span class="slider"></span></label>
-            </div>
-            <div class="card-row">
-              <div class="row-info">
-                <div class="row-label">${t('full_url_label')}</div>
-                <div class="row-desc">${t('full_url_desc')}</div>
-              </div>
-              <label class="switch"><input type="checkbox" id="setting-showFullUrl" ${settings.showFullUrl ? 'checked' : ''}><span class="slider"></span></label>
             </div>
             <div class="card-row">
               <div class="row-info">
@@ -2712,6 +3271,18 @@ function buildSettingsPage() {
     </div>
   </div>
 
+  <!-- Panel Layout Theme Confirmation Modal -->
+  <div class="modal-overlay" id="modal-panel-layout-confirm">
+    <div class="modal-box">
+      <h3 class="modal-title" id="panel-layout-confirm-title">Apply panel layout?</h3>
+      <p class="modal-desc" id="panel-layout-confirm-desc">Applying this theme will overwrite your current panel layout.</p>
+      <div class="modal-actions">
+        <button class="btn" id="btn-cancel-panel-layout">Cancel</button>
+        <button class="btn btn-primary" id="btn-confirm-panel-layout">Apply Theme</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Customize Toolbar Modal -->
   <div class="modal-overlay" id="modal-toolbar-customizer">
     <div class="modal-box toolbar-customizer-modal-box">
@@ -2795,6 +3366,11 @@ function buildSettingsPage() {
 
   <script>
 ${getReleaseNotesSource()}
+    const LAYOUT_THEMES = ${JSON.stringify(PANEL_LAYOUT_THEMES.map((theme) => ({
+      id: theme.id,
+      name: theme.name,
+      layout: theme.layout
+    })))};
     const navItems = document.querySelectorAll('.nav-item');
     const sections = document.querySelectorAll('.section');
     const searchInput = document.getElementById('search-filter');
@@ -3162,7 +3738,6 @@ ${getReleaseNotesSource()}
       'setting-searchEngine': 'searchEngine',
       'setting-addressSuggestions': 'addressSuggestions',
       'setting-inlineAutocomplete': 'inlineAutocomplete',
-      'setting-showFullUrl': 'showFullUrl',
       'setting-blockCookies': 'blockCookies',
       'setting-doNotTrack': 'doNotTrack',
       'setting-httpsOnly': 'httpsOnly',
@@ -3976,6 +4551,68 @@ ${getReleaseNotesSource()}
             btnConfirmClear.disabled = false;
             showToast('Selected browsing records cleared.');
           });
+        }
+      });
+    }
+
+    // --- Panel layout themes ---
+    const layoutThemeModal = document.getElementById('modal-panel-layout-confirm');
+    const layoutThemeTitle = document.getElementById('panel-layout-confirm-title');
+    const layoutThemeDesc = document.getElementById('panel-layout-confirm-desc');
+    const btnConfirmLayoutTheme = document.getElementById('btn-confirm-panel-layout');
+    let pendingLayoutThemeId = null;
+
+    function closeLayoutThemeConfirm() {
+      pendingLayoutThemeId = null;
+      if (layoutThemeModal) layoutThemeModal.style.display = 'none';
+    }
+
+    function openLayoutThemeConfirm(themeId) {
+      const theme = LAYOUT_THEMES.find((candidate) => candidate.id === themeId);
+      if (!theme || !layoutThemeModal) return;
+      pendingLayoutThemeId = theme.id;
+      if (layoutThemeTitle) layoutThemeTitle.textContent = 'Apply the ' + theme.name + ' layout?';
+      if (layoutThemeDesc) {
+        layoutThemeDesc.textContent = 'This will overwrite your current panel layout. Your open tabs are not affected.';
+      }
+      layoutThemeModal.style.display = 'flex';
+      if (btnConfirmLayoutTheme) btnConfirmLayoutTheme.focus();
+    }
+
+    document.querySelectorAll('[data-panel-layout-theme]').forEach((card) => {
+      card.addEventListener('click', () => openLayoutThemeConfirm(card.dataset.panelLayoutTheme));
+    });
+
+    const btnCancelLayoutTheme = document.getElementById('btn-cancel-panel-layout');
+    if (btnCancelLayoutTheme) {
+      btnCancelLayoutTheme.addEventListener('click', closeLayoutThemeConfirm);
+    }
+    if (layoutThemeModal) {
+      layoutThemeModal.addEventListener('click', (event) => {
+        if (event.target === layoutThemeModal) closeLayoutThemeConfirm();
+      });
+    }
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && layoutThemeModal && layoutThemeModal.style.display === 'flex') {
+        closeLayoutThemeConfirm();
+      }
+    });
+
+    if (btnConfirmLayoutTheme) {
+      btnConfirmLayoutTheme.addEventListener('click', async () => {
+        const theme = LAYOUT_THEMES.find((candidate) => candidate.id === pendingLayoutThemeId);
+        if (!theme) return;
+        btnConfirmLayoutTheme.disabled = true;
+        btnConfirmLayoutTheme.textContent = 'Applying…';
+        try {
+          await persistSetting('panelLayout', JSON.stringify(theme.layout));
+          closeLayoutThemeConfirm();
+          showToast(theme.name + ' panel layout applied');
+        } catch (error) {
+          showToast('Could not apply the panel layout');
+        } finally {
+          btnConfirmLayoutTheme.disabled = false;
+          btnConfirmLayoutTheme.textContent = 'Apply Theme';
         }
       });
     }

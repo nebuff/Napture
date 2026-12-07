@@ -674,7 +674,11 @@
   function panelDisplayName(panel) {
     if (!panel) return tOr('panel_layout_title', 'Panel');
     if (panel.id === 'panel-top') return tOr('panel_name_top', 'Top bar');
-    if (panel.id === 'panel-sidebar') return tOr('panel_name_sidebar', 'Sidebar');
+    if (panel.id === 'panel-sidebar') {
+      return panel.edge === 'right'
+        ? tOr('panel_name_right', 'Right panel')
+        : tOr('panel_name_left', 'Left panel');
+    }
     return panel.name || tOr('panel_name_default', 'Panel');
   }
 
@@ -1343,6 +1347,40 @@
       wrapper.addEventListener('mouseleave', scheduleWidgetTooltipHide);
     }
     return wrapper;
+  }
+
+  function isNavWidget(item) {
+    return !!item && item.type === 'system' &&
+      ['back-btn', 'forward-btn', 'reload-btn', 'home-btn'].includes(item.id);
+  }
+
+  // Adjacent navigation controls share one row in a vertical panel. One
+  // full-width button per line wastes the rail, while a compact row matches the
+  // browser toolbar they came from. The widgets stay separate and draggable.
+  function appendVerticalWidgets(host, panel, items, startIndex) {
+    let navRow = null;
+    let navStart = 0;
+    const flushNavRow = () => {
+      if (!navRow) return;
+      if (editing) bindHostDrop(navRow, panel, true, navStart);
+      navRow = null;
+    };
+    items.forEach((item, offset) => {
+      const index = startIndex + offset;
+      const wrapper = buildWidget(panel, item, index);
+      if (isNavWidget(item)) {
+        if (!navRow) {
+          navRow = makeDiv('panel-widget-row panel-widget-row--nav');
+          navStart = index;
+          host.appendChild(navRow);
+        }
+        navRow.appendChild(wrapper);
+        return;
+      }
+      flushNavRow();
+      host.appendChild(wrapper);
+    });
+    flushNavRow();
   }
 
   function widgetLabel(item) {
@@ -2080,8 +2118,8 @@
         ? '<div class="panel-widget-config-label">' + esc(tOr('panel_layout', 'Layout')) + '</div>' +
           '<label class="panel-widget-config-switch">' +
             '<span class="panel-widget-config-switch-text">' +
-              '<span class="panel-widget-config-option-name">' + esc(tOr('panel_sidebar_cutoff', 'Sidebar Cut-off')) + '</span>' +
-              '<span class="panel-widget-config-option-desc">' + esc(tOr('panel_sidebar_cutoff_desc', 'Stop this bar where the sidebar begins and let the sidebar fill the space.')) + '</span>' +
+              '<span class="panel-widget-config-option-name">' + esc(tOr('panel_sidebar_cutoff', 'Panel cut-off')) + '</span>' +
+              '<span class="panel-widget-config-option-desc">' + esc(tOr('panel_sidebar_cutoff_desc', 'Stop this bar where the side panel begins and let the panel fill the space.')) + '</span>' +
             '</span>' +
             '<input type="checkbox" id="panel-config-sidebar-cutoff"' + (cutoffOn ? ' checked' : '') + '>' +
             '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
@@ -2476,6 +2514,7 @@
     if (host && host.classList.contains('sidebar-bottom')) {
       return !isSidebarCollapsed();
     }
+    if (host && host.classList.contains('panel-widget-row')) return true;
     return isHorizontal(panel);
   }
 
@@ -2575,9 +2614,13 @@
     host.innerHTML = '';
     host.classList.toggle('panel-widgets--horizontal', horizontal);
     host.classList.toggle('panel-widgets--vertical', !horizontal);
-    topWidgets.forEach((item, index) => {
-      host.appendChild(buildWidget(panel, item, index));
-    });
+    if (horizontal) {
+      topWidgets.forEach((item, index) => {
+        host.appendChild(buildWidget(panel, item, index));
+      });
+    } else {
+      appendVerticalWidgets(host, panel, topWidgets, 0);
+    }
 
     let bottomHost = null;
     if (sidebar) {
@@ -2657,14 +2700,21 @@
   }
 
   function computeDropIndex(host, event, horizontal) {
-    const children = Array.from(host.children).filter((child) => child.classList && child.classList.contains('panel-widget'));
+    const children = Array.from(host.children).filter((child) => child.classList && (
+      child.classList.contains('panel-widget') || child.classList.contains('panel-widget-row')
+    ));
+    let widgetIndex = 0;
     for (let i = 0; i < children.length; i += 1) {
-      const rect = children[i].getBoundingClientRect();
+      const child = children[i];
+      const rect = child.getBoundingClientRect();
       const midpoint = horizontal ? rect.left + rect.width / 2 : rect.top + rect.height / 2;
       const position = horizontal ? event.clientX : event.clientY;
-      if (position < midpoint) return i;
+      if (position < midpoint) return widgetIndex;
+      widgetIndex += child.classList.contains('panel-widget-row')
+        ? child.querySelectorAll(':scope > .panel-widget').length
+        : 1;
     }
-    return children.length;
+    return widgetIndex;
   }
 
   function render() {
@@ -2752,7 +2802,8 @@
     document.querySelectorAll('.panel-widget.drop-before, .panel-widget.drop-after').forEach((el) => {
       el.classList.remove('drop-before', 'drop-after');
     });
-    document.querySelectorAll('.panel-widgets-host.drop-target').forEach((el) => el.classList.remove('drop-target'));
+    document.querySelectorAll('.panel-widgets-host.drop-target, .panel-widget-row.drop-target')
+      .forEach((el) => el.classList.remove('drop-target'));
   }
 
   function insertWidget(panel, widget, index) {
@@ -3002,7 +3053,7 @@
     persist();
     render();
     selectPanel('panel-sidebar');
-    if (ctx.toast) ctx.toast('Sidebar added');
+    if (ctx.toast) ctx.toast('Left panel added');
   }
 
   function deleteSelectedPanel() {
@@ -3023,7 +3074,7 @@
     selectedPanelId = fallback ? fallback.id : 'panel-top';
     persist();
     render();
-    if (ctx.toast) ctx.toast((panel.id === 'panel-sidebar' ? 'Sidebar' : panelDisplayName(panel)) + ' removed');
+    if (ctx.toast) ctx.toast(panelDisplayName(panel) + ' removed');
   }
 
   function resetLayout() {
@@ -3053,7 +3104,7 @@
     )).join('') +
       '<button type="button" class="panel-add-option" id="panel-add-sidebar-option" data-add-sidebar role="menuitem">' +
       '<span class="panel-add-option-icon">' + ICONS.sidebar + '</span>' +
-      '<span class="panel-add-option-title">Sidebar</span>' +
+      '<span class="panel-add-option-title">Restore left panel</span>' +
       '</button>';
 
     return '' +
@@ -3260,7 +3311,14 @@
         // A custom link opens its settings card inside this click. Keep the
         // document-level outside-click handler from closing it immediately.
         if (entry.customLink) event.stopPropagation();
-        addWidgetFromCatalog(entry, target.id, target.widgets.length);
+        // Click-to-add appends to the panel's action row, which makes a new
+        // Flexible Space disappear below the tabs. Put it at the top of the
+        // main content instead; dragging still supports a precise position.
+        const hasTabs = target.widgets.some((widget) => widget.type === 'tabs');
+        const index = entry.type === 'spacer' && !isHorizontal(target) && hasTabs
+          ? 0
+          : target.widgets.length;
+        addWidgetFromCatalog(entry, target.id, index);
       });
       grid.addEventListener('dragstart', (event) => {
         const card = event.target.closest('[data-catalog-id]');
@@ -3447,7 +3505,7 @@
           (isPlaced ? ' data-placed-panel="' + esc(placed.panel.id) + '" data-placed-widget="' + esc(placed.widget.id) + '"' : '') + '>' +
           '<span class="panel-palette-icon">' + entry.icon + '</span>' +
           '<span class="panel-palette-name">' + esc(entry.name) + '</span>' +
-          (isPlaced ? '<span class="panel-palette-badge">' + esc(placed.panel.id === 'panel-top' ? 'Top' : placed.panel.id === 'panel-sidebar' ? 'Sidebar' : (placed.panel.name || 'Panel')) + '</span>' : '') +
+          (isPlaced ? '<span class="panel-palette-badge">' + esc(placed.panel.id === 'panel-top' ? 'Top' : panelDisplayName(placed.panel)) + '</span>' : '') +
           '</button>';
       });
       html += '</div></div>';
@@ -3527,7 +3585,7 @@
       if (!allowed) {
         button.title = panel.id === 'panel-top'
           ? 'The top bar can dock to the top or bottom edge. Add a new panel for a side edge.'
-          : 'The sidebar can dock to the left or right edge. Add a new panel for a top or bottom edge.';
+          : 'This panel can dock to the left or right edge. Add a new panel for a top or bottom edge.';
       } else {
         button.title = 'Move panel to the ' + edge;
       }
@@ -3539,7 +3597,9 @@
       deleteBtn.classList.toggle('is-hidden', !canDelete);
       deleteBtn.disabled = !canDelete;
       if (canDelete) {
-        const label = panel.id === 'panel-sidebar' ? 'Remove sidebar' : 'Remove selected panel';
+        const label = panel.id === 'panel-sidebar'
+          ? 'Remove ' + panelDisplayName(panel).toLowerCase()
+          : 'Remove selected panel';
         deleteBtn.title = label;
         deleteBtn.setAttribute('aria-label', label);
       }
