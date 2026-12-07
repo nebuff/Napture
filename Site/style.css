@@ -15,6 +15,8 @@
   --glass-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
   --font-display: 'Outfit', sans-serif;
   --font-sans: 'Inter', sans-serif;
+  /* Set by site.js while the new-release banner is on screen. */
+  --release-banner-height: 0px;
 }
 
 /* Reset */
@@ -26,15 +28,15 @@
 
 html {
   scroll-behavior: smooth;
-  /* Keep anchored content clear of the fixed header. */
-  scroll-padding-top: 84px;
+  /* Keep anchored content clear of the fixed header and release banner. */
+  scroll-padding-top: calc(84px + var(--release-banner-height));
 }
 
 section,
 .release-card,
 .wizard-step,
 #all-downloads {
-  scroll-margin-top: 84px;
+  scroll-margin-top: calc(84px + var(--release-banner-height));
 }
 
 body {
@@ -64,7 +66,7 @@ body {
 /* Header */
 #site-header {
   position: fixed;
-  top: 0;
+  top: var(--release-banner-height);
   left: 0;
   width: 100%;
   z-index: 1000;
@@ -161,6 +163,99 @@ body {
   color: var(--text-primary);
   background: var(--bg-hover);
   border-color: var(--accent);
+}
+
+/* New-release banner: only rendered when the latest release is under a day old. */
+.release-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  z-index: 1001;
+  background: linear-gradient(90deg, #7f8cff 0%, #948bff 50%, #b18cff 100%);
+  color: #0c0d13;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 8px 24px rgba(127, 140, 255, 0.18);
+}
+
+.release-banner-inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 9px 24px;
+  text-align: center;
+}
+
+.release-banner-text {
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.4;
+  display: inline;
+}
+
+.release-banner-version {
+  display: inline-block;
+  font-weight: 700;
+  font-size: 0.78rem;
+  letter-spacing: 0.2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(12, 13, 19, 0.16);
+  vertical-align: 1px;
+}
+
+.release-banner-time {
+  font-weight: 700;
+}
+
+.release-banner-link {
+  color: #0c0d13;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.release-banner-link:hover {
+  color: #000000;
+  text-decoration-thickness: 2px;
+}
+
+.release-banner-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: #0c0d13;
+  vertical-align: 2px;
+  animation: releaseBannerPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes releaseBannerPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .release-banner-dot {
+    animation: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .release-banner-inner {
+    padding: 8px 16px;
+  }
+  .release-banner-text {
+    font-size: 0.8rem;
+  }
 }
 
 /* Hero Section */

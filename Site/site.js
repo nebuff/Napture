@@ -15,6 +15,11 @@
   const CACHE_TTL = 5 * 60 * 1000;
   const CACHE_LIMIT = 60;
 
+  // The top banner only advertises a release for its first three days.
+  // (Temporarily widened from 24h so the banner can be tested; use 24 * 60 * 60 * 1000 in production.)
+  const BANNER_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+  const QUESTIONNAIRE_URL = 'versions.html';
+
   const PLATFORM_LABELS = { win: 'Windows', mac: 'macOS', linux: 'Linux' };
   const PLATFORM_ORDER = { win: 0, mac: 1, linux: 2 };
   const ARCH_LABELS = { x86: '64-bit (Intel/AMD)', arm: 'ARM64' };
@@ -178,6 +183,40 @@
     const date = new Date(isoString);
     if (Number.isNaN(date.getTime())) return '';
     return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
+  // "40 minutes ago", "3 hours ago", ...
+  function timeAgo(isoString, now) {
+    if (!isoString) return '';
+    const date = new Date(isoString);
+    if (Number.isNaN(date.getTime())) return '';
+
+    const reference = Number.isFinite(now) ? now : Date.now();
+    const seconds = Math.max(0, Math.floor((reference - date.getTime()) / 1000));
+
+    if (seconds < 45) return 'just now';
+
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+
+    const days = Math.floor(hours / 24);
+    return `${days} day${days === 1 ? '' : 's'} ago`;
+  }
+
+  function isRecentRelease(release, now) {
+    if (!release) return false;
+    const stamp = release.published_at || release.created_at;
+    if (!stamp) return false;
+
+    const published = new Date(stamp).getTime();
+    if (Number.isNaN(published)) return false;
+
+    const reference = Number.isFinite(now) ? now : Date.now();
+    const age = reference - published;
+    return age >= 0 && age < BANNER_WINDOW_MS;
   }
 
   function formatBytes(bytes) {
@@ -411,6 +450,72 @@
     return card;
   }
 
+  function createReleaseBanner(release) {
+    const banner = document.createElement('div');
+    banner.className = 'release-banner';
+    banner.setAttribute('role', 'status');
+    banner.setAttribute('aria-label', 'New release');
+
+    const inner = document.createElement('div');
+    inner.className = 'release-banner-inner';
+
+    const text = document.createElement('p');
+    text.className = 'release-banner-text';
+
+    const dot = document.createElement('span');
+    dot.className = 'release-banner-dot';
+    dot.setAttribute('aria-hidden', 'true');
+
+    const version = document.createElement('span');
+    version.className = 'release-banner-version';
+    version.textContent = `v${tagVersion(release)}`;
+
+    const time = document.createElement('span');
+    time.className = 'release-banner-time';
+    time.textContent = timeAgo(release.published_at || release.created_at);
+
+    const link = document.createElement('a');
+    link.className = 'release-banner-link';
+    link.href = QUESTIONNAIRE_URL;
+    link.textContent = 'Go download it \u2192';
+
+    text.append(
+      dot,
+      version,
+      document.createTextNode(' Got released '),
+      time,
+      document.createTextNode('! '),
+      link
+    );
+    inner.appendChild(text);
+    banner.appendChild(inner);
+    return banner;
+  }
+
+  function initReleaseBanner() {
+    if (document.querySelector('.release-banner')) return;
+
+    getReleases().then((releases) => {
+      const release = latestRelease(releases);
+      if (!isRecentRelease(release)) return;
+
+      const banner = createReleaseBanner(release);
+      document.body.insertBefore(banner, document.body.firstChild);
+
+      // The fixed header and anchor offsets sit below the banner's measured height.
+      const syncHeight = () => {
+        document.documentElement.style.setProperty('--release-banner-height', `${banner.offsetHeight}px`);
+      };
+      syncHeight();
+      window.addEventListener('resize', syncHeight);
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(syncHeight).catch(() => {});
+      }
+    }).catch(() => {
+      // The banner is a bonus; every page already handles a failed GitHub request.
+    });
+  }
+
   // Soft scroll-in for elements marked .reveal, using the hero's easing.
   function initReveals() {
     const items = document.querySelectorAll('.reveal');
@@ -435,8 +540,10 @@
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initReveals);
+    document.addEventListener('DOMContentLoaded', initReleaseBanner);
   } else {
     initReveals();
+    initReleaseBanner();
   }
 
   window.NaptureSite = {
@@ -457,12 +564,16 @@
     pickAsset,
     tagVersion,
     formatDate,
+    timeAgo,
+    isRecentRelease,
     formatBytes,
     escapeHtml,
     renderMarkdown,
     createChecksumControl,
     createAssetRow,
     createReleaseCard,
+    createReleaseBanner,
+    initReleaseBanner,
     initReveals
   };
 })();
