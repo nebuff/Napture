@@ -1,6 +1,28 @@
 // Context menu IPC: the tab context menu, toolbar folder menus, clipboard reads
 // and dispatching the clicked menu action. The overlay that renders the menu
 // and the shared action target stay owned by the main process.
+// Menus render their icons as trusted HTML, so bookmark favicons are limited
+// to image sources and attribute-escaped before they reach the overlay.
+function safeFaviconUrl(value) {
+  const url = typeof value === 'string' ? value.trim() : '';
+  if (!url) return '';
+  return /^(data:image\/|https:\/\/)/i.test(url) ? url : '';
+}
+
+function escapeMenuAttribute(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function bookmarkMenuIcon(favicon) {
+  const url = safeFaviconUrl(favicon);
+  if (url) return '<img src="' + escapeMenuAttribute(url) + '" alt="">';
+  return '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18"></path><path d="M12 3a15 15 0 0 1 4 9 15 15 0 0 1-4 9 15 15 0 0 1-4-9 15 15 0 0 1 4-9z"></path></svg>';
+}
+
 module.exports = function registerContextMenuIpc(deps) {
   const {
     ipcMain,
@@ -61,26 +83,60 @@ module.exports = function registerContextMenuIpc(deps) {
       const win = getWindowFromWebContents(event.sender) || getMainWindow();
       if (!win || win.isDestroyed() || !data || !Array.isArray(data.items)) return;
 
-      const template = data.items.map((child) => {
+      // A folder entry can carry submenu rows (nested folders). Leaves report
+      // their whole bookmark object back to the renderer so it can reuse the
+      // saved tab and container.
+      const buildFolderTemplate = (items) => items.map((child) => {
         if (!child) return null;
         if (child.type === 'separator') return { type: 'separator' };
-        return {
+        const entry = {
           label: child.name || child.id || t('item'),
-          click: () => {
-            try {
-              if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-                win.webContents.send('toolbar-folder-item-clicked', child);
-              }
-            } catch (err) {
-              console.error('[ContextMenu] toolbar-folder-item-clicked error:', err);
+          enabled: child.enabled !== false
+        };
+        if (Array.isArray(child.submenu) && child.submenu.length > 0) {
+          entry.submenu = buildFolderTemplate(child.submenu);
+          return entry;
+        }
+        if (child.bookmarkId) entry.icon = bookmarkMenuIcon(child.favicon);
+        entry.click = () => {
+          try {
+            if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+              win.webContents.send('toolbar-folder-item-clicked', child);
             }
+          } catch (err) {
+            console.error('[ContextMenu] toolbar-folder-item-clicked error:', err);
           }
         };
+        return entry;
       }).filter(Boolean);
 
-      showCustomContextMenu(template, data.x, data.y, event.sender);
+      const template = buildFolderTemplate(data.items);
+
+      showCustomContextMenu(template, data.x, data.y, event.sender, {
+        hoverClose: !!data.hoverClose
+      });
     } catch (err) {
       console.error('[ContextMenu] show-toolbar-folder-menu error:', err);
+    }
+  });
+
+  // The context-menu overlay reports whether the cursor is over the menu. A
+  // hover-opened folder menu must not close while the pointer is inside it.
+  ipcMain.on('context-menu-hovered', (event, hovered) => {
+    const win = getWindowFromWebContents(event.sender) || getMainWindow();
+    const state = win && !win.isDestroyed() ? getWindowState(win) : null;
+    if (state) state.isContextMenuHovered = !!hovered;
+  });
+
+  ipcMain.on('hide-toolbar-folder-menu', (event) => {
+    try {
+      const win = getWindowFromWebContents(event.sender) || getMainWindow();
+      if (!win || win.isDestroyed()) return;
+      const state = getWindowState(win);
+      if (state && state.isContextMenuHovered) return;
+      hideContextMenu(win);
+    } catch (err) {
+      console.error('[ContextMenu] hide-toolbar-folder-menu error:', err);
     }
   });
 

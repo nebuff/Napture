@@ -58,6 +58,7 @@ module.exports = function registerSettingsIpc(deps) {
       ]),
       defaultZoom: '100',
       folderHoverOpen: false,
+      openFolderInMenu: false,
       switchToExistingTab: true,
       fontFamily: 'Inter, Outfit, sans-serif',
       fontSize: 'medium',

@@ -57,6 +57,9 @@ const TRANSLATIONS = {
     zoom_desc: 'Set the initial magnification percentage for new pages and views',
     folder_hover_label: 'Hover to Open Folders',
     folder_hover_desc: 'Hover over bookmark folders in the sidebar to open or close them quickly',
+    folder_menu_label: 'Open Folders in a Menu',
+    folder_menu_desc: 'Open a bookmark folder and its bookmarks in a menu instead of expanding the list',
+    folder_menu_empty: 'No bookmarks in this folder',
     switch_to_existing_tab_label: 'Switch to existing tab or bookmark',
     switch_to_existing_tab_desc: 'Automatically switch to an open tab or bookmark when opening a duplicate URL',
 
@@ -834,6 +837,9 @@ const TRANSLATIONS = {
     zoom_desc: 'Set the initial magnification percentage for new pages and views',
     folder_hover_label: 'Hover to Open Folders',
     folder_hover_desc: 'Hover over bookmark folders in the sidebar to open or close them quickly, eh?',
+    folder_menu_label: 'Open Folders in a Menu',
+    folder_menu_desc: 'Open a bookmark folder and its bookmarks in a menu instead of expanding the list, eh?',
+    folder_menu_empty: 'No bookmarks in this folder, eh?',
     switch_to_existing_tab_label: 'Switch to existing tab or bookmark',
     switch_to_existing_tab_desc: 'Automatically switch to an open tab or bookmark when opening a duplicate URL, eh?',
 
@@ -1065,6 +1071,9 @@ const TRANSLATIONS = {
     zoom_desc: 'Set the initiaw magnification pewcentage fow nyew pages and views',
     folder_hover_label: 'Huvvew to Open Fowdews',
     folder_hover_desc: 'Huvvew ovew bookmawk fowdews in the sidebaw to open ow cwose them quickwy (owo)',
+    folder_menu_label: 'Open Fowdews in a Menu',
+    folder_menu_desc: 'Open a bookmawk fowdew and its bookmawks in a menu instead of expanding the wist (owo)',
+    folder_menu_empty: 'No bookmawks in this fowdew',
     switch_to_existing_tab_label: 'Switch to existing tab ow bookmawk',
     switch_to_existing_tab_desc: 'Automaticawwy switch to an open tab ow bookmawk when opening a dupwicate UWW (｡♥‿♥｡)',
 

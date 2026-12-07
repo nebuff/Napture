@@ -474,6 +474,7 @@ function getChangedUserSettings() {
     customBackgroundRules: '[]',
     defaultZoom: '100',
     folderHoverOpen: false,
+    openFolderInMenu: false,
     switchToExistingTab: true,
     showHomeBtn: true,
     homeUrl: 'napture://welcome',

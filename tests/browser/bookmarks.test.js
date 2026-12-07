@@ -537,6 +537,118 @@ describe('Sidebar Folder Hover Open / Close Behavior', () => {
     expect(mockContainer.children).toHaveLength(0);
   });
 
+  it('opens a folder in a native menu when Open Folders in a Menu is enabled', () => {
+    const { renderCustomBookmarks } = require('../../napture/renderer/bookmarks');
+    const showToolbarFolderMenu = jest.fn();
+    window.currentSettings = { folderHoverOpen: false, openFolderInMenu: true };
+    window.naptureAPI = { showToolbarFolderMenu };
+    window.customBookmarks = [
+      {
+        id: 'f-1',
+        type: 'folder',
+        title: 'Folder 1',
+        isOpen: false,
+        children: [
+          { id: 'b-1', type: 'link', title: 'Link 1', url: 'https://example.com', favicon: 'https://example.com/favicon.ico' },
+          {
+            id: 'f-2',
+            type: 'folder',
+            title: 'Nested',
+            children: [{ id: 'b-2', type: 'link', title: 'Link 2', url: 'https://two.example' }]
+          }
+        ]
+      }
+    ];
+
+    renderCustomBookmarks();
+
+    const { folderBtn, wrapper } = getFolderEls(mockContainer.children[0]);
+    expect(wrapper.classList.contains('collapsed')).toBe(true);
+
+    folderBtn.dispatchEvent({
+      type: 'click',
+      target: { tagName: 'DIV', classList: { contains: () => false } },
+      stopPropagation: () => {}
+    });
+
+    expect(showToolbarFolderMenu).toHaveBeenCalledTimes(1);
+    const payload = showToolbarFolderMenu.mock.calls[0][0];
+    expect(payload.items.map((item) => item.name)).toEqual(['Link 1', 'Nested']);
+    expect(payload.items[0].bookmarkId).toBe('b-1');
+    expect(payload.items[0].favicon).toBe('https://example.com/favicon.ico');
+    expect(payload.items[1].submenu.map((item) => item.name)).toEqual(['Link 2']);
+    expect(payload.hoverClose).toBe(false);
+    expect(typeof payload.x).toBe('number');
+    expect(typeof payload.y).toBe('number');
+    // The inline tree must stay closed and untouched.
+    expect(folderBtn.classList.contains('folder-open')).toBe(false);
+    expect(wrapper.classList.contains('collapsed')).toBe(true);
+    expect(window.customBookmarks[0].isOpen).toBe(false);
+  });
+
+  it('opens the folder menu on hover when both folder options are enabled', () => {
+    const { renderCustomBookmarks } = require('../../napture/renderer/bookmarks');
+    const showToolbarFolderMenu = jest.fn();
+    const hideToolbarFolderMenu = jest.fn();
+    window.currentSettings = { folderHoverOpen: true, openFolderInMenu: true };
+    window.naptureAPI = { showToolbarFolderMenu, hideToolbarFolderMenu };
+    window.customBookmarks = [
+      {
+        id: 'f-1',
+        type: 'folder',
+        title: 'Folder 1',
+        isOpen: false,
+        children: [{ id: 'b-1', type: 'link', title: 'Link 1', url: 'https://example.com' }]
+      }
+    ];
+
+    renderCustomBookmarks();
+
+    const { folderGroup, folderBtn } = getFolderEls(mockContainer.children[0]);
+
+    folderGroup.dispatchEvent({ type: 'mouseenter' });
+    expect(showToolbarFolderMenu).toHaveBeenCalledTimes(1);
+    expect(window.naptureAPI.showToolbarFolderMenu.mock.calls[0][0].hoverClose).toBe(true);
+
+    // Repeated pointer events keep the same menu instead of re-opening it.
+    folderGroup.dispatchEvent({ type: 'mousemove' });
+    expect(showToolbarFolderMenu).toHaveBeenCalledTimes(1);
+
+    // Leaving the folder closes the menu unless the pointer moved into it.
+    folderGroup.dispatchEvent({ type: 'mouseleave', relatedTarget: global.document.body });
+    jest.advanceTimersByTime(500);
+    expect(folderBtn.dataset.menuOpened).toBeUndefined();
+    expect(hideToolbarFolderMenu).toHaveBeenCalledTimes(1);
+
+    folderGroup.dispatchEvent({ type: 'mouseenter' });
+    expect(showToolbarFolderMenu).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the chosen bookmark from a folder menu', () => {
+    const { renderCustomBookmarks, openBookmarkFolderMenuItem } = require('../../napture/renderer/bookmarks');
+    window.currentSettings = { folderHoverOpen: false, openFolderInMenu: true };
+    window.customBookmarks = [
+      {
+        id: 'f-1',
+        type: 'folder',
+        title: 'Folder 1',
+        isOpen: false,
+        children: [{ id: 'b-1', type: 'link', title: 'Link 1', url: 'https://example.com' }]
+      }
+    ];
+    global.createTab = jest.fn();
+
+    renderCustomBookmarks();
+    openBookmarkFolderMenuItem({ bookmarkId: 'b-1', url: 'https://example.com' });
+
+    expect(global.createTab).toHaveBeenCalledWith(
+      'https://example.com', true, expect.any(String), false, false, 'none'
+    );
+    expect(window.customBookmarks[0].children[0].tabId).toEqual(expect.any(String));
+
+    delete global.createTab;
+  });
+
   it('should not open folder on mouseenter when folderHoverOpen setting is false', () => {
     const { renderCustomBookmarks } = require('../../napture/renderer/bookmarks');
     window.customBookmarks = [

@@ -200,6 +200,7 @@ let currentSettings = {
   homeUrl: 'napture://welcome',
   dynamicBackground: true,
   folderHoverOpen: false,
+  openFolderInMenu: false,
   switchToExistingTab: true,
   sidebarWidth: 240,
   sidebarCollapsed: false,
@@ -8148,6 +8149,12 @@ if (window.naptureAPI && window.naptureAPI.onStartToolbarCustomize) {
 if (window.naptureAPI && window.naptureAPI.onToolbarFolderItemClicked) {
   window.naptureAPI.onToolbarFolderItemClicked((child) => {
     if (!child || isToolbarCustomizing) return;
+    // Bookmark folders render their own menu; open the chosen bookmark with
+    // bookmarks.js so its saved tab/container is reused.
+    if (child.bookmarkId && typeof window.openBookmarkFolderMenuItem === 'function') {
+      window.openBookmarkFolderMenuItem(child);
+      return;
+    }
     if (child.url) {
       if (typeof createTab === 'function') createTab(child.url, true);
       else if (window.naptureAPI && window.naptureAPI.navigate) window.naptureAPI.navigate(child.url);

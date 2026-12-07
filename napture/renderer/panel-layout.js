@@ -57,8 +57,7 @@
     ],
     bookmarks: [
       { value: 'full', label: 'Full width', desc: 'Show bookmark titles like a tab list.' },
-      { value: 'icons', label: 'Icons only', desc: 'Show bookmarks as compact icon tiles.' },
-      { value: 'side', label: 'Side panel', desc: 'Show a Bookmarks button that opens the list in a side panel.' }
+      { value: 'icons', label: 'Icons only', desc: 'Show bookmarks as compact icon tiles.' }
     ]
   };
   const WIDGET_DISPLAY_DEFAULT = { pinned: 'icons', tabs: 'full', bookmarks: 'full' };
@@ -136,10 +135,6 @@
   let editorBuilt = false;
   let dragPayload = null;
   let widgetTooltipTarget = null;
-  // The bookmarks side panel is a single overlay shared by every bookmarks
-  // widget set to the "Side panel" display mode. The real bookmarks section is
-  // re-homed into it, so bookmarks.js keeps one set of handlers.
-  let bookmarksSideOpen = false;
   let widgetTooltipHideTimer = null;
   let widgetTooltipHovered = false;
   let widgetConfigTarget = null;
@@ -1186,77 +1181,6 @@
     return btn;
   }
 
-  function bookmarksSidePanel() {
-    return typeof document !== 'undefined' ? document.getElementById('bookmarks-side-panel') : null;
-  }
-
-  function syncBookmarksSideToggle() {
-    if (typeof document === 'undefined') return;
-    document.querySelectorAll('.panel-bookmarks-toggle').forEach((button) => {
-      button.classList.toggle('is-active', bookmarksSideOpen);
-      button.setAttribute('aria-expanded', bookmarksSideOpen ? 'true' : 'false');
-    });
-  }
-
-  // Start the sheet below the top dock so a bookmarks button in the top bar
-  // stays visible and can close it again.
-  function positionBookmarksSidePanel() {
-    const panel = bookmarksSidePanel();
-    if (!panel) return;
-    const dock = document.getElementById('panel-dock-top');
-    const rect = dock && dock.getBoundingClientRect ? dock.getBoundingClientRect() : null;
-    panel.style.top = rect && rect.height > 0 ? Math.round(rect.height) + 'px' : '0px';
-  }
-
-  function setBookmarksSideOpen(open) {
-    const panel = bookmarksSidePanel();
-    const next = !!open && !!panel;
-    bookmarksSideOpen = next;
-    if (panel) panel.classList.toggle('hidden', !next);
-    if (typeof document !== 'undefined' && document.body) {
-      document.body.classList.toggle('bookmarks-side-open', next);
-    }
-    syncBookmarksSideToggle();
-    if (next && panel) {
-      positionBookmarksSidePanel();
-      const body = panel.querySelector('.bookmarks-side-panel-body');
-      if (body && typeof body.focus === 'function') {
-        body.tabIndex = -1;
-        try { body.focus({ preventScroll: true }); } catch (e) {}
-      }
-    }
-  }
-
-  // Move the real bookmarks tree into the side panel. Rendering a bookmarks
-  // widget in any other display mode appends it back into that widget, and a
-  // removed widget simply leaves it hidden in the panel.
-  function placeBookmarksSectionInSidePanel() {
-    const panel = bookmarksSidePanel();
-    const section = sources.get('bookmarks');
-    if (!panel || !section) return;
-    const body = panel.querySelector('.bookmarks-side-panel-body');
-    if (body && section.parentElement !== body) body.appendChild(section);
-  }
-
-  function buildBookmarksSideToggle() {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'nav-btn panel-action-btn panel-bookmarks-toggle' + (bookmarksSideOpen ? ' is-active' : '');
-    const label = tOr('bookmarks', 'Bookmarks');
-    button.title = label;
-    button.setAttribute('aria-label', label);
-    button.setAttribute('aria-haspopup', 'dialog');
-    button.setAttribute('aria-controls', 'bookmarks-side-panel');
-    button.setAttribute('aria-expanded', bookmarksSideOpen ? 'true' : 'false');
-    button.innerHTML = ICONS.bookmark;
-    button.addEventListener('click', (event) => {
-      if (editing) return;
-      event.stopPropagation();
-      setBookmarksSideOpen(!bookmarksSideOpen);
-    });
-    return button;
-  }
-
   function getWidgetContent(item) {
     if (item.type === 'system') {
       if (sources.has(item.id)) return sources.get(item.id);
@@ -2033,10 +1957,6 @@
       wrapper.appendChild(line);
     } else if (item.type === 'active') {
       wrapper.appendChild(buildActiveWidget(panel, item));
-    } else if (item.type === 'bookmarks' && display === 'side') {
-      // The list moves to the shared overlay; the panel keeps only the button.
-      wrapper.appendChild(buildBookmarksSideToggle());
-      placeBookmarksSectionInSidePanel();
     } else {
       const content = getWidgetContent(item);
       if (content) {
@@ -2379,8 +2299,17 @@
       setWidgetDisplay(widgetConfigTarget.panelId, widgetConfigTarget.widgetId, option.dataset.widgetOption);
     });
     config.addEventListener('change', (event) => {
-      if (event.target.id !== 'panel-widget-config-full-url') return;
-      applyFullUrlSetting(!!event.target.checked);
+      if (event.target.id === 'panel-widget-config-full-url') {
+        applyFullUrlSetting(!!event.target.checked);
+        return;
+      }
+      if (event.target.id === 'panel-widget-config-folder-hover') {
+        applyBookmarkFolderSetting('folderHoverOpen', !!event.target.checked);
+        return;
+      }
+      if (event.target.id === 'panel-widget-config-folder-menu') {
+        applyBookmarkFolderSetting('openFolderInMenu', !!event.target.checked);
+      }
     });
     config.addEventListener('submit', (event) => {
       if (!event.target.matches || !event.target.matches('[data-widget-link-form]')) return;
@@ -2394,7 +2323,7 @@
     const options = WIDGET_DISPLAY_OPTIONS[item.type];
     if (options) {
       const current = widgetDisplay(item);
-      return '<div class="panel-widget-config-label">' + esc(tOr('panel_widget_show_as', 'Show as')) + '</div>' +
+      let markup = '<div class="panel-widget-config-label">' + esc(tOr('panel_widget_show_as', 'Show as')) + '</div>' +
         '<div class="panel-widget-config-options">' +
           options.map((option) => (
             '<button type="button" class="panel-widget-config-option' + (current === option.value ? ' is-active' : '') + '"' +
@@ -2407,6 +2336,29 @@
             '</button>'
           )).join('') +
         '</div>';
+      // Folder behaviour belongs with the bookmark widget it controls, not in
+      // the global Settings page.
+      if (item.type === 'bookmarks') {
+        const settings = (ctx && ctx.getSettings ? ctx.getSettings() : null) || {};
+        markup += '<div class="panel-widget-config-label">' + esc(tOr('panel_widget_folders', 'Folders')) + '</div>' +
+          '<label class="panel-widget-config-switch">' +
+            '<span class="panel-widget-config-switch-text">' +
+              '<span class="panel-widget-config-option-name">' + esc(tOr('folder_hover_label', 'Hover to Open Folders')) + '</span>' +
+              '<span class="panel-widget-config-option-desc">' + esc(tOr('folder_hover_desc', 'Open or close a folder by hovering over it.')) + '</span>' +
+            '</span>' +
+            '<input type="checkbox" id="panel-widget-config-folder-hover"' + (settings.folderHoverOpen ? ' checked' : '') + '>' +
+            '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
+          '</label>' +
+          '<label class="panel-widget-config-switch">' +
+            '<span class="panel-widget-config-switch-text">' +
+              '<span class="panel-widget-config-option-name">' + esc(tOr('folder_menu_label', 'Open Folders in a Menu')) + '</span>' +
+              '<span class="panel-widget-config-option-desc">' + esc(tOr('folder_menu_desc', 'Open a folder and its bookmarks in a menu instead of expanding the list.')) + '</span>' +
+            '</span>' +
+            '<input type="checkbox" id="panel-widget-config-folder-menu"' + (settings.openFolderInMenu ? ' checked' : '') + '>' +
+            '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
+          '</label>';
+      }
+      return markup;
     }
     if (item.type === 'link') {
       return '<form class="panel-widget-config-link-form" data-widget-link-form>' +
@@ -2579,6 +2531,25 @@
       const panel = getPanel(widgetConfigTarget.panelId);
       const item = panel && panel.widgets.find((widget) => widget.id === widgetConfigTarget.widgetId);
       if (item) renderWidgetConfig(item);
+    }
+  }
+
+  // Folder options are shared by every bookmarks widget (one list is rendered),
+  // so they persist through the same settings bridge as the URL-bar options.
+  function applyBookmarkFolderSetting(key, value) {
+    const next = !!value;
+    const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
+    if (settings) settings[key] = next;
+    if (typeof window !== 'undefined' && window.currentSettings) window.currentSettings[key] = next;
+    if (ctx && ctx.saveSetting) {
+      try {
+        const pending = ctx.saveSetting(key, next);
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch (e) {}
+    }
+    // The bookmark rows read the setting while rendering.
+    if (typeof window !== 'undefined' && typeof window.renderCustomBookmarks === 'function') {
+      window.renderCustomBookmarks();
     }
   }
 
@@ -3580,16 +3551,6 @@
       }
     }
 
-    // A side-panel bookmarks widget keeps its list in the shared overlay. When
-    // the last one leaves the layout, close the overlay so it cannot linger
-    // over the page with no widget left to toggle it.
-    const bookmarksInSideMode = layout.panels.some((panel) => panel.widgets.some((widget) => (
-      widget && widget.type === 'bookmarks' && widget.enabled !== false && widgetDisplay(widget) === 'side'
-    )));
-    if (!bookmarksInSideMode && bookmarksSideOpen) setBookmarksSideOpen(false);
-    const sidePanel = bookmarksSidePanel();
-    if (sidePanel) sidePanel.classList.toggle('hidden', !bookmarksSideOpen);
-
     updateSidebarCutoff();
     observeCutoffDocks();
     markDockEdges();
@@ -4494,33 +4455,7 @@
     render();
     observeSidebarCollapse();
     observeSidebarSize();
-    bindBookmarksSidePanel();
     return api;
-  }
-
-  // Escape, the panel's close button and a click elsewhere all dismiss the
-  // bookmarks side panel; the widget button toggles it.
-  function bindBookmarksSidePanel() {
-    if (typeof document === 'undefined') return;
-    const panel = bookmarksSidePanel();
-    if (panel) {
-      const close = panel.querySelector('[data-bookmarks-side-close]');
-      if (close) close.addEventListener('click', () => setBookmarksSideOpen(false));
-    }
-    document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || !bookmarksSideOpen) return;
-      setBookmarksSideOpen(false);
-    });
-    document.addEventListener('mousedown', (event) => {
-      if (!bookmarksSideOpen) return;
-      // Menus opened from inside the panel (bookmark context menu, container
-      // picker) live on <body>, so treat them as part of the panel.
-      if (event.target.closest && event.target.closest('#bookmarks-side-panel, .panel-bookmarks-toggle, .napture-dropdown-menu')) return;
-      setBookmarksSideOpen(false);
-    });
-    window.addEventListener('resize', () => {
-      if (bookmarksSideOpen) positionBookmarksSidePanel();
-    });
   }
 
   function renderEditor() {
@@ -4531,7 +4466,6 @@
   function destroy() {
     initialized = false;
     editing = false;
-    setBookmarksSideOpen(false);
     closeActiveWidgetMenu();
     if (activeCardsObserver) {
       activeCardsObserver.disconnect();

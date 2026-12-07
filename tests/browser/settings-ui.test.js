@@ -196,12 +196,12 @@ describe('Settings UI Languages and Options', () => {
     expect(html).toContain('Pwivacy & Secwwity');
   });
 
-  it('renders the Hover to Open Folders toggle setting in Appearance section', () => {
+  it('leaves bookmark folder options to the bookmarks widget card', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const html = buildSettingsPage();
 
-    expect(html).toContain('id="setting-folderHoverOpen"');
-    expect(html).toContain('Hover to Open Folders');
+    expect(html).not.toContain('id="setting-folderHoverOpen"');
+    expect(html).not.toContain('id="setting-openFolderInMenu"');
   });
 
   it('renders Customize Toolbar button and visual builder modal in the Toolbar settings section', () => {
