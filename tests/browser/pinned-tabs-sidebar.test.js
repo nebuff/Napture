@@ -284,7 +284,7 @@ describe('Pinned return control', () => {
   });
 
   it('gives tab closes, bookmarked and pinned returns the same compact corner chip', () => {
-    const match = css.match(/body\.sidebar-collapsed #tabs-container \.tab \.tab-close,\s*body\.sidebar-collapsed \.shortcut-btn \.shortcut-return-btn,\s*body\.sidebar-collapsed \.bookmark-item \.bookmark-revert-btn\s*\{([^}]*)\}/s);
+    const match = css.match(/body\.sidebar-collapsed #sidebar #tabs-container \.tab \.tab-close,\s*body\.sidebar-collapsed #sidebar \.shortcut-btn \.shortcut-return-btn,\s*body\.sidebar-collapsed #sidebar \.bookmark-item \.bookmark-revert-btn\s*\{([^}]*)\}/s);
     expect(match).not.toBeNull();
     expect(match[1]).toMatch(/position:\s*absolute/);
     expect(match[1]).toMatch(/top:\s*0/);

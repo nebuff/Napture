@@ -94,7 +94,7 @@ body {
   cursor: pointer;
   display: flex;
   align-items: center;
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   -webkit-app-region: no-drag !important;
   transition: background-color 0.2s ease, transform 0.15s ease;
   user-select: none;
@@ -382,7 +382,7 @@ body.sidebar-collapsed #napture-main-menu.is-context-menu {
   color: var(--text-secondary);
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -415,7 +415,7 @@ body.sidebar-collapsed #napture-main-menu.is-context-menu {
   width: 100%;
   background-color: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 12px;
+  border-radius: var(--nb-radius-chrome);
   display: flex;
   align-items: center;
   padding: 0 12px;
@@ -515,7 +515,7 @@ body.has-light-theme #address-container.is-loading {
   gap: 12px;
   padding: 0 12px;
   height: 36px;
-  border-radius: 9px;
+  border-radius: var(--nb-radius-chrome);
   font-size: 13px;
   font-weight: 500;
   color: var(--popup-text-secondary);
@@ -667,6 +667,7 @@ body.has-light-theme #address-container.is-loading {
 .win-btn {
   background: transparent;
   border: none;
+  border-radius: var(--nb-radius-chrome);
   width: 32px;
   height: 32px;
   display: flex;
@@ -700,14 +701,16 @@ body.has-light-theme #address-container.is-loading {
 #sidebar {
   width: var(--sidebar-width);
   /* Expanded floor for the resize clamp. The collapsed rail overrides it. */
-  min-width: 200px;
+  min-width: 140px;
   height: 100%;
   background-color: transparent;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   border-right: none;
-  padding: 16px 12px;
+  /* The same 12px gutter every other panel uses, so the top bar and the
+     sidebar start their widgets on one vertical line. */
+  padding: 12px;
   flex-shrink: 0;
   position: relative;
   z-index: 100;
@@ -861,7 +864,7 @@ body.dragging-tab .pinned-shortcuts,
 body.dragging-bookmark .pinned-shortcuts {
   display: flex !important;
   height: auto !important;
-  min-height: 60px !important;
+  min-height: 44px !important;
   margin-bottom: 8px !important;
   opacity: 1 !important;
   overflow: visible !important;
@@ -890,13 +893,21 @@ body.dragging-bookmark .pinned-shortcuts {
   gap: 8px;
   min-height: 44px;
   border: 1.5px dashed transparent;
-  border-radius: 10px;
+  border-radius: var(--nb-radius-chrome);
   padding: 4px;
   transition: border-color 0.2s, background-color 0.2s, min-height 0.2s;
 }
 
-body.dragging-tab .shortcuts-grid {
-  min-height: 52px !important;
+/* Pins keep their four-column grid and read from the same left edge as the
+   rest of the panel. Keep their vertical breathing room even, though: the
+   pinned block carries an 8px gap below it, so match that above the tiles. */
+body:not(.sidebar-collapsed) #sidebar .sidebar-top .panel-widget--pinned[data-display="icons"] .pinned-shortcuts {
+  padding-top: 8px;
+}
+
+body.dragging-tab .shortcuts-grid,
+body.dragging-bookmark .shortcuts-grid {
+  min-height: 40px !important;
   width: 100% !important;
   display: grid !important;
   grid-template-columns: repeat(4, 1fr) !important;
@@ -923,7 +934,7 @@ body.dragging-tab .shortcuts-grid {
   padding: 0 14px;
   background: var(--bg-active);
   border: 1px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -949,7 +960,7 @@ body.dragging-tab .shortcuts-grid {
   max-width: 44px !important;
   padding: 0 !important;
   justify-content: center !important;
-  border-radius: 10px !important;
+  border-radius: var(--nb-radius-chrome) !important;
   background: var(--bg-hover) !important;
   border-color: var(--text-primary) !important;
   box-shadow: 0 0 20px rgba(127, 140, 255, 0.6) !important;
@@ -988,7 +999,7 @@ body.dragging-tab .shortcuts-grid {
 .shortcut-btn {
   background-color: var(--bg-hover);
   border: 1px solid var(--border-overlay);
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   aspect-ratio: 1;
   display: flex;
   align-items: center;
@@ -1073,19 +1084,6 @@ body.dragging-tab .shortcuts-grid {
   position: relative;
 }
 
-.sidebar-bottom-container::before {
-  content: '';
-  position: absolute;
-  top: calc(-1 * var(--overlay-panel-height, 0px));
-  left: 8px;
-  right: 8px;
-  height: 1px;
-  background-color: var(--popup-divider);
-  transition: top 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
-  z-index: 60;
-  pointer-events: none;
-}
-
 .sidebar-bottom {
   display: flex;
   align-items: center;
@@ -1108,7 +1106,7 @@ body.dragging-tab .shortcuts-grid {
   height: 36px;
   background-color: transparent;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   color: var(--text-secondary);
   display: flex;
   align-items: center;
@@ -1535,7 +1533,7 @@ body.dragging-tab .shortcuts-grid {
 #viewport-container {
   flex: 1;
   height: 100%;
-  padding: 4px 12px 12px 0; /* Perfect symmetrical 12px spacing all around card */
+  padding: 4px 12px 12px 12px; /* 12px gutter on the page sides and bottom */
   background-color: var(--bg-darkest);
   display: flex;
   border-radius: 12px;
@@ -1870,12 +1868,13 @@ body:not(.is-welcome-tab) .welcome-search-wrapper {
   gap: 4px;
   min-height: 20px;
   border: 1.5px dashed transparent;
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   padding: 4px;
   transition: border-color 0.2s, background-color 0.2s;
 }
 
-/* Hide bookmarks section when empty */
+/* Hide the bookmarks section when empty. The drag rules below bring it back
+   as a drop target while a tab, bookmark or pinned site is being dragged. */
 .bookmarks-section.is-empty {
   display: none;
 }
@@ -2170,6 +2169,13 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   display: none !important;
 }
 
+/* The activity cards are provided by the Active Widgets panel widget. Without
+   that widget in the layout they stay in the DOM for their controllers, but
+   must not appear as an unremovable card in the sidebar. */
+.activity-cards-container.is-active-widget-unplaced {
+  display: none !important;
+}
+
 @keyframes slideUpIn {
   0% {
     opacity: 0;
@@ -2201,6 +2207,253 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
 
 .activity-card.hidden {
   display: none !important;
+}
+
+/* --- Active Widgets panel widget --- */
+/* Expanded vertical panels reuse the real activity cards; horizontal bars and
+   collapsed rails compress them into a status icon strip with a hover menu. */
+.panel-widget--active {
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+/* The sidebar action row and extra-panel action rows size their widgets to
+   their icons. The Active Widgets card stack needs the full row while the
+   panel is open, and its icon strip only keeps its intrinsic width in a rail. */
+#sidebar .sidebar-bottom.panel-widgets-host > .panel-widget--active {
+  flex: 1 0 100%;
+  width: 100%;
+}
+
+.chrome-panel--vertical:not(.panel-is-narrow) .panel-actions.panel-widgets-host > .panel-widget--active {
+  flex: 1 0 100%;
+  width: 100%;
+}
+
+body.sidebar-collapsed #sidebar .sidebar-bottom.panel-widgets-host > .panel-widget--active {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.active-widgets-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.active-widgets-icons {
+  display: none;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.active-widgets-content.is-compact {
+  width: auto;
+}
+
+.active-widgets-content.is-compact .active-widgets-icons {
+  display: flex;
+}
+
+/* Expanded panels always show the cards, never the compact trigger strip. */
+.active-widgets-content:not(.is-compact) .active-widgets-icons {
+  display: none !important;
+}
+
+.active-widgets-content.is-compact.is-vertical .active-widgets-icons {
+  flex-direction: column;
+}
+
+.active-widgets-content.is-compact.is-horizontal .active-widgets-icons {
+  flex-direction: row;
+}
+
+.active-widgets-content.is-empty .active-widgets-icons {
+  display: none !important;
+}
+
+.panel-widget--active.is-empty {
+  display: none !important;
+}
+
+body.panel-edit-mode .panel-widget--active.is-empty {
+  display: flex !important;
+}
+
+.active-widgets-content.is-compact .active-widgets-cards {
+  display: none;
+}
+
+.active-widgets-content.is-compact.active-widget-menu-open .active-widgets-cards,
+.active-widgets-cards.is-active-widget-floating {
+  display: block;
+  position: fixed;
+  z-index: 1650;
+  width: 280px;
+  box-sizing: border-box;
+  padding: 8px;
+  overflow: auto;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  -webkit-app-region: no-drag;
+}
+
+/* The menu is re-parented to <body> while open. It has to clear the header's
+   10000 stacking context as well as the sidebar's. */
+.active-widgets-cards.is-active-widget-floating {
+  z-index: 1000000;
+}
+
+.active-widgets-content.is-compact.active-widget-menu-open .active-widgets-cards .activity-cards-container,
+.active-widgets-cards.is-active-widget-floating .activity-cards-container {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+
+.active-widgets-content.is-compact.active-widget-menu-open .activity-cards-container.is-active-widget-menu,
+.active-widgets-cards.is-active-widget-floating .activity-cards-container.is-active-widget-menu {
+  display: flex !important;
+}
+
+/* The rail normally hides the activity cards; the hover menu deliberately
+   brings them back above the rail. */
+body.sidebar-collapsed #sidebar .active-widgets-content.active-widget-menu-open .activity-cards-container.is-active-widget-menu {
+  display: flex !important;
+}
+
+.panel-widget--active .activity-cards-container {
+  width: 100%;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding: 0;
+}
+
+.active-widgets-cards {
+  width: 100%;
+  min-width: 0;
+}
+
+.active-widget-icon {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 7px;
+  overflow: hidden;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+  -webkit-app-region: no-drag;
+}
+
+.active-widget-icon:hover {
+  transform: scale(1.08);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.active-widget-icon img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 7px;
+}
+
+.active-widget-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.active-widget-icon--media {
+  border-radius: 50%;
+  background: transparent;
+}
+
+.active-widget-icon--media img {
+  border-radius: 50%;
+}
+
+.active-widget-icon--media:hover {
+  background: transparent;
+}
+
+.active-widget-icon--update {
+  background: transparent;
+  color: #22c55e;
+  box-shadow: none;
+}
+
+.active-widget-icon--update:hover {
+  background: transparent;
+}
+
+.active-widget-icon--default-browser {
+  color: #7fb2ff;
+}
+
+.active-widget-icon--sync {
+  color: #6ee7d8;
+}
+
+.active-widget-icon.is-primary {
+  box-shadow: none;
+}
+
+.active-widget-icon--update.is-primary {
+  box-shadow: none;
+}
+
+.active-widgets-placeholder {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+body.panel-edit-mode .active-widgets-content.is-empty .active-widgets-placeholder {
+  display: flex;
+}
+
+.active-widgets-placeholder-icon {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--popup-border);
+  border-radius: 50%;
+}
+
+.active-widgets-placeholder-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+body.sidebar-collapsed #sidebar .active-widgets-content,
+.panel-is-narrow .active-widgets-content {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+body.sidebar-collapsed #sidebar .active-widgets-placeholder-text,
+.panel-is-narrow .active-widgets-placeholder-text {
+  display: none;
 }
 
 .close-activity-btn {
@@ -2795,7 +3048,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--border-color);
   color: var(--text-primary);
@@ -2855,7 +3108,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--border-color);
   color: var(--text-primary);
@@ -2878,7 +3131,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  border-radius: 8px !important;
+  border-radius: var(--nb-radius-chrome) !important;
   background: transparent !important;
   border: none !important;
   color: var(--text-secondary) !important;
@@ -2912,6 +3165,21 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
 .toolbar-customizing .header-left,
 .toolbar-customizing .header-right,
 .toolbar-customizing .toolbar-customizer-workspace {
+  -webkit-app-region: no-drag !important;
+}
+
+/* Panel editing moves widgets with HTML5 drag and drop. Native drag regions
+   would hand those presses and drops to the window manager, so every top and
+   bottom panel becomes a client area for as long as the editor is open. */
+body.panel-edit-mode #header-bar,
+body.panel-edit-mode #header-bar > .panel-widgets,
+body.panel-edit-mode .chrome-panel--horizontal,
+body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets,
+body.panel-edit-mode .panel-widget,
+.toolbar-customizing #header-bar > .panel-widgets,
+.toolbar-customizing .chrome-panel--horizontal,
+.toolbar-customizing .chrome-panel--horizontal > .panel-widgets,
+.toolbar-customizing .panel-widget {
   -webkit-app-region: no-drag !important;
 }
 
@@ -2973,7 +3241,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
 .toolbar-customizing .toolbar-item-wrapper {
   cursor: grab !important;
   border: 1px dashed var(--border-overlay);
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   padding: 2px 4px;
   margin: 0 2px;
   background: var(--bg-dark);
@@ -3103,7 +3371,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  border-radius: 8px !important;
+  border-radius: var(--nb-radius-chrome) !important;
   background: transparent !important;
   border: none !important;
   color: var(--text-secondary) !important;
@@ -3422,7 +3690,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
 .customizer-palette-icon {
   width: 38px;
   height: 38px;
-  border-radius: 10px;
+  border-radius: var(--nb-radius-chrome);
   background: var(--bg-active);
   border: 1px solid var(--border-overlay);
   display: flex;
@@ -3473,56 +3741,120 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   z-index: 100;
 }
 
-#btn-customizer-restore-defaults {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  border: 1px solid var(--border-overlay);
-  padding: 7px 16px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-#btn-customizer-restore-defaults:hover {
-  background: var(--bg-active);
-  border-color: var(--accent);
-}
-
-.btn-done {
-  background: var(--accent, #7f8cff) !important;
-  color: var(--text-primary) !important;
-  font-weight: 600 !important;
-  padding: 7px 22px !important;
-  border-radius: 8px !important;
-  border: none !important;
-  font-size: 12px !important;
-  box-shadow: 0 2px 10px rgba(127, 140, 255, 0.35);
-  transition: all 0.15s ease;
-  cursor: pointer;
-}
-
-.btn-done:hover {
-  filter: brightness(1.1);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(127, 140, 255, 0.5);
-}
-
-/* Sidebar Bottom Customizer & 3-Button Limit Layout */
+/* Sidebar action row. Widgets after the last flexible spacer are rendered
+   here by panel-layout.js so they stay in one horizontal row. */
 .sidebar-bottom {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  min-height: 52px;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 8px 0 0;
+  min-height: 0;
+  flex: 0 0 auto;
   box-sizing: border-box;
+}
+
+.sidebar-bottom.panel-widgets-host {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  justify-content: flex-start;
+  row-gap: 4px;
+}
+
+.sidebar-bottom.panel-widgets-host.is-empty {
+  display: none;
+}
+
+.sidebar-bottom.panel-widgets-host > .panel-widget {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+/* The built-in sidebar action row gets the same divider treatment as an
+   extra panel: a slim vertical rule on one row, a full-width divider when
+   the actions wrap. */
+.sidebar-bottom.panel-widgets-host .panel-widget--separator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 32px;
+  align-self: center;
+}
+
+.sidebar-bottom.panel-widgets-host .panel-widget--separator .panel-separator-line {
+  width: 1px;
+  height: 22px;
+}
+
+.sidebar-bottom.panel-widgets-host.panel-actions--wrapped .panel-widget--separator {
+  flex: 0 0 100%;
+  width: 100%;
+  height: 9px;
+  align-self: center;
+}
+
+.sidebar-bottom.panel-widgets-host.panel-actions--wrapped .panel-widget--separator .panel-separator-line {
+  width: 100%;
+  height: 1px;
+}
+
+/* Extra vertical panels use the same columns-and-rows action area as the
+   sidebar. The top host keeps the flexible tabs/pinned content; this host
+   holds only the actions after it, wrapping them into rows at the bottom. */
+.panel-actions.panel-widgets-host {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  width: 100%;
+  min-height: 0;
+  flex: 0 0 auto;
+  padding: 8px 0 0;
+  box-sizing: border-box;
+}
+
+.panel-actions.panel-widgets-host.is-empty {
+  display: none;
+}
+
+.panel-actions.panel-widgets-host > .panel-widget {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.panel-actions .panel-widget--separator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 32px;
+  align-self: center;
+}
+
+.panel-actions .panel-widget--separator .panel-separator-line {
+  width: 1px;
+  height: 22px;
+}
+
+/* Once the action grid wraps, an inline 9px divider can land at a row edge.
+   Give it a full row and draw the divider horizontally instead. */
+.chrome-panel--vertical:not(.panel-is-narrow) .panel-actions.panel-actions--wrapped .panel-widget--separator {
+  flex: 0 0 100%;
+  width: 100%;
+  height: 9px;
+  align-self: center;
+}
+
+.chrome-panel--vertical:not(.panel-is-narrow) .panel-actions.panel-actions--wrapped .panel-widget--separator .panel-separator-line {
+  width: 100%;
+  height: 1px;
 }
 
 .toolbar-customizing .sidebar-bottom {
   border: 1.5px dashed var(--accent, #7f8cff);
   background: rgba(127, 140, 255, 0.05);
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   margin: 4px 8px 8px 8px;
   padding: 6px;
   min-height: 50px;
@@ -3545,7 +3877,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
 .toolbar-customizing .sidebar-bottom-item-wrapper {
   cursor: grab !important;
   border: 1px dashed var(--border-overlay, rgba(255, 255, 255, 0.2));
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   padding: 2px;
   background: var(--bg-dark, rgba(0, 0, 0, 0.3));
   transition: all 0.15s ease;
@@ -3565,7 +3897,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   width: 36px;
   height: 36px;
   border: 1px dashed rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3833,28 +4165,30 @@ body.sidebar-collapsed .header-left {
 /* Keep the Napture mark visible in the rail; its label appears as a floating
    pill so revealing it never shifts the toolbar. The negative margin cancels
    the header's 16px inset so the mark centers over the 52px rail. */
-body.sidebar-collapsed .brand-menu-btn {
+body.sidebar-collapsed .brand-menu-btn:where(#header-bar *, #sidebar *) {
   margin-left: -5px;
   padding: 2px 4px;
 }
 
-body.sidebar-collapsed .brand-logo {
+body.sidebar-collapsed .brand-logo:where(#header-bar *, #sidebar *) {
   opacity: 1;
   transform: scale(1) rotate(0deg);
 }
 
-/* The rail mark never expands on hover; only the intro text is hidden. */
-body.sidebar-collapsed .brand-badge .brand-text-group {
+/* The rail mark never expands on hover; only the intro text is hidden. A
+   brand moved into an extra panel keeps its normal expanded appearance. */
+body.sidebar-collapsed .brand-badge .brand-text-group:where(#header-bar *, #sidebar *) {
   max-width: 0;
   opacity: 0;
   transform: translateX(-14px);
   margin-left: -8px;
 }
 
-/* Section dividers stay in the rail so pinned shortcuts, bookmarks and
-   regular tabs read as separate groups, just like the expanded sidebar. */
-body.sidebar-collapsed .pinned-divider,
-body.sidebar-collapsed .bookmarks-divider {
+/* Rail-only widgets. These rules must stay scoped to #sidebar: tabs, pins and
+   bookmarks can be moved into the top bar or an extra panel, where the normal
+   horizontal/expanded styling has to apply even while the rail is collapsed. */
+body.sidebar-collapsed #sidebar .pinned-divider,
+body.sidebar-collapsed #sidebar .bookmarks-divider {
   display: block;
   height: 1px;
   margin: 4px;
@@ -3863,31 +4197,31 @@ body.sidebar-collapsed .bookmarks-divider {
 
 /* Bookmarked tabs stay reachable in the rail: the favicon replaces the label,
    matching the tab list directly below. */
-body.sidebar-collapsed .bookmarks-section {
+body.sidebar-collapsed #sidebar .bookmarks-section {
   flex-shrink: 0;
 }
 
-body.sidebar-collapsed .shortcuts-grid {
+body.sidebar-collapsed #sidebar .shortcuts-grid {
   grid-template-columns: 1fr;
   gap: 4px;
   min-height: 0;
   padding: 4px 0;
 }
 
-body.sidebar-collapsed .pinned-shortcuts {
+body.sidebar-collapsed #sidebar .pinned-shortcuts {
   margin-bottom: 0;
 }
 
-body.sidebar-collapsed #tabs-container,
-body.sidebar-collapsed #bookmarks-container {
+body.sidebar-collapsed #sidebar #tabs-container,
+body.sidebar-collapsed #sidebar #bookmarks-container {
   padding: 4px 0;
 }
 
 /* Every rail entry is the same 32px square. The list borders plus the auto
    margins center it over the 4px-inset section dividers. */
-body.sidebar-collapsed .shortcut-btn,
-body.sidebar-collapsed .tab,
-body.sidebar-collapsed .bookmark-item {
+body.sidebar-collapsed #sidebar .shortcut-btn,
+body.sidebar-collapsed #sidebar .tab,
+body.sidebar-collapsed #sidebar .bookmark-item {
   width: 32px;
   height: 32px;
   min-height: 32px;
@@ -3895,18 +4229,18 @@ body.sidebar-collapsed .bookmark-item {
   margin-right: auto;
 }
 
-body.sidebar-collapsed .tab {
+body.sidebar-collapsed #sidebar .tab {
   justify-content: center;
   padding: 0;
   gap: 0;
 }
 
 /* Nested bookmarks keep their order but lose the expanded indent. */
-body.sidebar-collapsed .bookmark-item {
+body.sidebar-collapsed #sidebar .bookmark-item {
   padding-left: 0 !important;
 }
 
-body.sidebar-collapsed .tab-title {
+body.sidebar-collapsed #sidebar .tab-title {
   display: none !important;
 }
 
@@ -3914,9 +4248,9 @@ body.sidebar-collapsed .tab-title {
    the pinned/bookmark returns - is the same small, fully rounded chip flushed
    into the corner, so it never grows into the entry's own click target.
    Bookmarked and pinned entries never render a close button. */
-body.sidebar-collapsed #tabs-container .tab .tab-close,
-body.sidebar-collapsed .shortcut-btn .shortcut-return-btn,
-body.sidebar-collapsed .bookmark-item .bookmark-revert-btn {
+body.sidebar-collapsed #sidebar #tabs-container .tab .tab-close,
+body.sidebar-collapsed #sidebar .shortcut-btn .shortcut-return-btn,
+body.sidebar-collapsed #sidebar .bookmark-item .bookmark-revert-btn {
   position: absolute;
   top: 0;
   right: 0;
@@ -3932,18 +4266,18 @@ body.sidebar-collapsed .bookmark-item .bookmark-revert-btn {
   z-index: 2;
 }
 
-body.sidebar-collapsed #tabs-container .tab:hover .tab-close,
-body.sidebar-collapsed .shortcut-btn:hover .shortcut-return-btn,
-body.sidebar-collapsed .bookmark-item:hover .bookmark-revert-btn {
+body.sidebar-collapsed #sidebar #tabs-container .tab:hover .tab-close,
+body.sidebar-collapsed #sidebar .shortcut-btn:hover .shortcut-return-btn,
+body.sidebar-collapsed #sidebar .bookmark-item:hover .bookmark-revert-btn {
   opacity: 1;
 }
 
-body.sidebar-collapsed .bookmark-item .tab-close,
-body.sidebar-collapsed .shortcut-btn .tab-close {
+body.sidebar-collapsed #sidebar .bookmark-item .tab-close,
+body.sidebar-collapsed #sidebar .shortcut-btn .tab-close {
   display: none !important;
 }
 
-body.sidebar-collapsed .tabs-empty {
+body.sidebar-collapsed #sidebar .tabs-empty {
   justify-content: center;
   width: 32px;
   height: 32px;
@@ -3951,18 +4285,22 @@ body.sidebar-collapsed .tabs-empty {
   padding: 0;
 }
 
-body.sidebar-collapsed .tabs-empty span {
+body.sidebar-collapsed #sidebar .tabs-empty span {
   display: none;
 }
 
 /* The expanded sidebar's cards and panels do not fit in the rail. */
-body.sidebar-collapsed .activity-cards-container,
-body.sidebar-collapsed #downloads-panel,
-body.sidebar-collapsed #history-panel {
+body.sidebar-collapsed #sidebar .activity-cards-container,
+body.sidebar-collapsed #sidebar #downloads-panel,
+body.sidebar-collapsed #sidebar #history-panel {
   display: none !important;
 }
 
 /* The bottom action bar stacks vertically inside the rail. */
+body.sidebar-collapsed .sidebar-bottom.panel-widgets-host.is-empty {
+  display: none !important;
+}
+
 body.sidebar-collapsed .sidebar-bottom {
   display: flex !important;
   flex-direction: column;
@@ -3992,18 +4330,2157 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-separator {
   margin: 2px 0 !important;
 }
 
+/* Panel separators in the rail become short horizontal dividers, even if the
+   expanded sidebar was using the wrapped full-width form. */
+body.sidebar-collapsed .sidebar-bottom.panel-widgets-host .panel-widget--separator {
+  flex: 0 0 9px;
+  width: 24px;
+  height: 9px;
+  align-self: center;
+}
+
+body.sidebar-collapsed .sidebar-bottom.panel-widgets-host .panel-widget--separator .panel-separator-line {
+  width: 100%;
+  height: 1px;
+}
+
 body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
   flex: 0 0 8px !important;
   min-width: 0 !important;
 }
 
-/* Keep the divider above the rail's bottom action buttons, inset to match
-   the section dividers in the tab list. */
-body.sidebar-collapsed .sidebar-bottom-container::before {
+/* A spacer inside the bottom action row only exists to wrap those widgets
+   onto a row of their own. Once a left or right panel collapses to a single
+   icon column it has nothing left to push, and its flexible height would
+   stretch the rail and space the icons apart. Drop it from the column.
+   Spacers in the panel's content area keep their job. */
+.chrome-panel--vertical.panel-is-narrow .panel-actions.panel-widgets-host > .panel-widget--spacer,
+body.sidebar-collapsed #sidebar .sidebar-bottom.panel-widgets-host > .panel-widget--spacer {
+  display: none;
+}
+
+/* The layout editor still needs a small grab target for that spacer. */
+body.panel-edit-mode .chrome-panel--vertical.panel-is-narrow .panel-actions.panel-widgets-host > .panel-widget--spacer,
+body.panel-edit-mode.sidebar-collapsed #sidebar .sidebar-bottom.panel-widgets-host > .panel-widget--spacer {
+  display: flex;
+  flex: 0 0 8px;
+  width: 24px;
+  height: 8px;
+  min-height: 8px;
+  min-width: 0;
+  align-self: center;
+}
+
+/* ==========================================================================
+   Napture Panels & Widgets (KDE-style chrome)
+   --------------------------------------------------------------------------
+   The header bar and the sidebar are ordinary panels. Any number of extra
+   panels can dock to any edge, and every control is a widget that can be
+   dragged from one panel to another while the panel editor is open.
+   ========================================================================== */
+
+#app {
+  display: flex;
+  flex-direction: column;
+}
+
+#panel-dock-top,
+#panel-dock-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  flex: 0 0 auto;
+  min-height: 0;
+  position: relative;
+  z-index: 10000;
+}
+
+#panel-dock-bottom {
+  z-index: 9900;
+}
+
+/* Sidebar cut-off: only the rows in a stacked bar that touch a rail stop where
+   that rail begins. The rail grows up to the full-width row above it. The dock
+   itself lets pointer events fall through in the freed strip, while its panels
+   keep receiving them. Either dock can be the rail, and a bar between two
+   rails stops at both edges. */
+#app[data-sidebar-cutoff-top] #panel-dock-top,
+#app[data-sidebar-cutoff-bottom] #panel-dock-bottom {
+  pointer-events: none;
+}
+
+#app[data-sidebar-cutoff-top] #panel-dock-top > .chrome-panel,
+#app[data-sidebar-cutoff-bottom] #panel-dock-bottom > .chrome-panel {
+  pointer-events: auto;
+}
+
+#app[data-sidebar-cutoff-top] #panel-dock-top > .chrome-panel[data-sidebar-cutoff],
+#app[data-sidebar-cutoff-bottom] #panel-dock-bottom > .chrome-panel[data-sidebar-cutoff] {
+  box-sizing: border-box;
+  width: calc(100% - var(--sidebar-cutoff-left-width, 0px) - var(--sidebar-cutoff-right-width, 0px)) !important;
+  max-width: calc(100% - var(--sidebar-cutoff-left-width, 0px) - var(--sidebar-cutoff-right-width, 0px)) !important;
+  margin-left: var(--sidebar-cutoff-left-width, 0px);
+  margin-right: var(--sidebar-cutoff-right-width, 0px);
+}
+
+#app[data-sidebar-cutoff-top] #main-container,
+#app[data-sidebar-cutoff-bottom] #main-container {
+  overflow: visible;
+}
+
+#app[data-sidebar-cutoff-top] #panel-dock-left,
+#app[data-sidebar-cutoff-top] #panel-dock-right {
+  position: relative;
+  top: calc(-1 * var(--sidebar-cutoff-top, 0px));
+  height: calc(100% + var(--sidebar-cutoff-top, 0px));
+}
+
+#app[data-sidebar-cutoff-bottom] #panel-dock-left,
+#app[data-sidebar-cutoff-bottom] #panel-dock-right {
+  position: relative;
+  height: calc(100% + var(--sidebar-cutoff-bottom, 0px));
+}
+
+#app[data-sidebar-cutoff-top][data-sidebar-cutoff-bottom] #panel-dock-left,
+#app[data-sidebar-cutoff-top][data-sidebar-cutoff-bottom] #panel-dock-right {
+  height: calc(100% + var(--sidebar-cutoff-top, 0px) + var(--sidebar-cutoff-bottom, 0px));
+}
+
+#main-container {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto !important;
+  width: 100%;
+  overflow: hidden;
+}
+
+#panel-dock-left,
+#panel-dock-right {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  height: 100%;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+#panel-dock-left { order: 0; }
+#viewport-container { order: 1; }
+#panel-dock-right { order: 2; }
+
+#header-bar {
+  width: 100% !important;
+  max-width: none !important;
+  min-width: 0;
+  flex: 0 0 auto;
+  padding: 0 !important;
+  height: var(--panel-thickness, var(--header-height));
+}
+
+#header-bar > .panel-widgets {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  gap: 4px;
+  padding: 0 12px;
+  overflow: visible;
+  -webkit-app-region: drag;
+}
+
+/* The top bar is the window titlebar: its blank space moves the window while
+   each actual widget opts out so it keeps its own clicks and right-click menu. */
+#header-bar > .panel-widgets > .panel-widget {
+  -webkit-app-region: no-drag;
+}
+
+/* Only the first visible panel on the top edge is the titlebar. Every other
+   top panel is a normal client area, so blank-space Napture menus and gestures
+   keep receiving events. */
+.chrome-panel.panel-window-drag,
+#header-bar.panel-window-drag,
+.chrome-panel.panel-window-drag > .panel-widgets {
+  -webkit-app-region: drag !important;
+}
+
+#header-bar:not(.panel-window-drag),
+#header-bar:not(.panel-window-drag) *,
+.chrome-panel.panel-extra.chrome-panel--horizontal:not(.panel-window-drag),
+.chrome-panel.panel-extra.chrome-panel--horizontal:not(.panel-window-drag) * {
+  -webkit-app-region: no-drag !important;
+}
+
+/* The titlebar's tab strip is the default-browser drag area. Tabs, their
+   controls and the empty new-tab card stay interactive. */
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs,
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs .tabs-section,
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs #tabs-container {
+  -webkit-app-region: drag !important;
+}
+
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs .tab,
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs .tabs-empty,
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--tabs button {
+  -webkit-app-region: no-drag !important;
+}
+
+/* Spacers are deliberately empty stretches of the toolbar, so they are the
+   widest window-drag handles in the titlebar. The editor restores no-drag so a
+   spacer can be grabbed as a widget there. */
+.chrome-panel.panel-window-drag > .panel-widgets > .panel-widget--spacer {
+  -webkit-app-region: drag !important;
+}
+
+body.panel-edit-mode #header-bar > .panel-widgets > .panel-widget--spacer,
+body.panel-edit-mode .chrome-panel--horizontal > .panel-widgets > .panel-widget--spacer {
+  -webkit-app-region: no-drag !important;
+}
+
+/* Layout editing is pointer-only: nothing may hand a press to the window
+   manager while widgets are being dragged or dropped. */
+body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag,
+body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
+  -webkit-app-region: no-drag !important;
+}
+
+.chrome-panel {
+  position: relative;
+}
+
+.chrome-panel.panel-extra {
+  background-color: var(--bg-darkest);
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.chrome-panel.panel-extra.chrome-panel--horizontal {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  width: 100%;
+  height: var(--panel-thickness, 44px);
+  padding: 0 12px;
+  border-top: none;
+  border-left: none;
+  -webkit-app-region: no-drag;
+}
+
+/* Stacked top panels need a divider between them. The first panel has none so
+   the window edge stays clean, and a second bar reads as its own row. */
+#panel-dock-top > .chrome-panel--horizontal + .chrome-panel--horizontal {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.chrome-panel.panel-extra.chrome-panel--vertical {
+  display: flex;
+  flex-direction: column;
+  width: var(--panel-thickness, 220px);
+  height: 100%;
+  padding: 12px;
+  background-color: var(--bg-darkest);
+  border-left: 1px solid var(--border-subtle);
+  -webkit-app-region: no-drag;
+  container-type: inline-size;
+  container-name: narrow-vertical-panel;
+}
+
+#panel-dock-left .chrome-panel.panel-extra {
+  border-left: none;
+  border-right: 1px solid var(--border-subtle);
+}
+
+/* The last visible left panel ends flush with the page. Interior panels keep
+   their divider, so stacked left panels still read as separate columns. */
+#panel-dock-left > .chrome-panel.panel-dock-edge {
+  border-right: none;
+}
+
+#panel-dock-right .chrome-panel.panel-extra {
+  border-left: 1px solid var(--border-subtle);
+  border-right: none;
+}
+
+.chrome-panel.panel-extra.chrome-panel--horizontal > .panel-widgets {
+  -webkit-app-region: no-drag;
+  /* An empty host has no content to give it height. Stretch it so a newly
+     added panel's blank bar is still a hit area for dropping widgets. */
+  align-self: stretch;
+}
+
+.panel-extra .panel-widget {
+  -webkit-app-region: no-drag;
+}
+
+.panel-widgets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.panel-widgets--horizontal {
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.panel-widgets--vertical {
+  flex-direction: column;
+  align-items: stretch;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.panel-widgets--vertical::-webkit-scrollbar {
+  display: none;
+}
+
+/* Adjacent navigation widgets share one compact row instead of each taking a
+   full-width line in a vertical panel. The row still wraps in the collapsed
+   rail, where four 32px buttons cannot fit side by side. */
+.panel-widget-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.panel-widget-row--nav {
+  flex-wrap: wrap;
+}
+
+/* The navigation row behaves like the bottom action row: separators and
+   flexible spaces between buttons stay inline instead of forcing a new row. */
+#sidebar .panel-widget-row--nav > .panel-widget--separator,
+.chrome-panel--vertical .panel-widget-row--nav > .panel-widget--separator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 32px;
+  align-self: center;
+}
+
+#sidebar .panel-widget-row--nav > .panel-widget--separator .panel-separator-line,
+.chrome-panel--vertical .panel-widget-row--nav > .panel-widget--separator .panel-separator-line {
+  width: 1px;
+  height: 22px;
+  margin: 0;
+}
+
+#sidebar .panel-widget-row--nav > .panel-widget--spacer,
+.chrome-panel--vertical .panel-widget-row--nav > .panel-widget--spacer {
+  flex: 1 1 8px;
+  width: auto;
+  min-width: 8px;
+  min-height: 0;
+  align-self: stretch;
+}
+
+
+/* The sidebar's `.sidebar-top` is the widget host for the sidebar panel. */
+#sidebar {
+  overflow: visible;
+}
+
+#sidebar .sidebar-top {
+  gap: 4px;
+  padding: 0;
+}
+
+#sidebar .sidebar-top > .panel-widget {
+  width: 100%;
+  flex-shrink: 0;
+  justify-content: center;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget-row--nav {
+  justify-content: center;
+}
+
+.panel-widget {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.chrome-panel--horizontal .panel-widget {
+  height: 100%;
+}
+
+.chrome-panel--vertical .panel-widget {
+  width: 100%;
+}
+
+/* Nav widgets inside their shared row keep their intrinsic button width.
+   This override must outrank the full-width vertical-panel rule above. */
+.chrome-panel--vertical .panel-widget-row > .panel-widget {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+/* As a panel widget the brand is an ordinary toolbar control: the header's
+   window-edge inset and 2px padding only apply while it sits in the header,
+   and they left the mark off the row's centre line and its gutter. */
+.panel-widget .brand-menu-btn {
+  margin-left: 0;
+  padding: 0 6px;
+}
+
+.panel-widget--compact {
+  flex-shrink: 0;
+}
+
+.panel-widget--urlbar {
+  flex: 1 1 240px;
+  min-width: 100px;
+}
+
+.panel-widget--urlbar #address-container {
+  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chrome-panel--vertical .panel-widget--urlbar {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.panel-widget--tabs {
+  flex: 1 1 260px;
+  min-width: 120px;
+}
+
+/* Tabs are the flexible filler in a vertical panel: they absorb every pixel
+   the pinned and bookmark widgets do not use, so a spacer is redundant. */
+.chrome-panel--vertical .panel-widget--tabs {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  align-self: stretch;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.chrome-panel--vertical .panel-widget--tabs .tabs-section {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chrome-panel--vertical .panel-widget--tabs #tabs-container {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The empty-tab card was content-sized with side margins, so it stopped short
+   of the list edges. Fill the strip just like a real tab row. */
+.chrome-panel--vertical .panel-widget--tabs #tabs-container .tabs-empty {
+  width: 100%;
+  margin: 4px 0;
+}
+
+/* Pinned sites, bookmarks and tabs start at the top of the sidebar instead of
+   floating in the middle of their slot. */
+#sidebar .sidebar-top > .panel-widget--pinned,
+#sidebar .sidebar-top > .panel-widget--bookmarks,
+#sidebar .sidebar-top > .panel-widget--tabs {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.panel-widget--pinned,
+.panel-widget--bookmarks {
+  flex-shrink: 0;
+}
+
+/* A vertical panel's widget is a row flexbox, so its content would otherwise
+   shrink to its widest row. Let the pinned grid, bookmarks list and tab strip
+   fill the sidebar width, matching their old direct-child layout. */
+.chrome-panel--vertical .panel-widget--pinned .pinned-shortcuts,
+.chrome-panel--vertical .panel-widget--pinned .shortcuts-grid,
+.chrome-panel--vertical .panel-widget--bookmarks .bookmarks-section,
+.chrome-panel--vertical .panel-widget--bookmarks #bookmarks-container,
+.chrome-panel--vertical .panel-widget--tabs .tabs-section {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Keep a vertical bookmark list inside its panel even with deep folder
+   indentation or a very long label: the row clips and ellipsizes instead of
+   widening the panel or spilling over its edge. */
+.chrome-panel--vertical .panel-widget--bookmarks,
+.chrome-panel--vertical .panel-widget--bookmarks .bookmarks-section,
+.chrome-panel--vertical .panel-widget--bookmarks #bookmarks-container {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chrome-panel--vertical .panel-widget--bookmarks #bookmarks-container {
+  overflow-x: hidden;
+}
+
+.chrome-panel--vertical .panel-widget--bookmarks .bookmark-folder-group,
+.chrome-panel--vertical .panel-widget--bookmarks .bookmark-children-wrapper,
+.chrome-panel--vertical .panel-widget--bookmarks .bookmark-children {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Extra vertical panels can shrink to 40px, far below the sidebar's 200px
+   minimum. A labeled 40px row cannot fit there, so below 120px the panel
+   switches to the same centered favicon rail as the collapsed sidebar: one
+   32px tile per row, with the label kept as the entry's tooltip. The query
+   measures the content box, so 95px is the 120px outer breakpoint after the
+   panel's 24px padding and 1px frame. */
+@container narrow-vertical-panel (max-width: 95px) {
+  /* Reclaim the panel's side padding for the tiles. At the 40px minimum this
+     leaves the 32px row enough room without touching the panel frame. */
+  .panel-widgets {
+    margin-left: -9px;
+    margin-right: -9px;
+  }
+
+  .panel-widget--pinned .pinned-shortcuts {
+    margin-bottom: 0;
+  }
+
+  .panel-widget--pinned .shortcuts-grid {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    gap: 4px;
+    min-height: 0;
+    padding: 4px 0;
+    border-left: none;
+    border-right: none;
+  }
+
+  .panel-widget--pinned .shortcut-btn {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    margin: 0 auto;
+  }
+
+  /* The expanded tile's 2px outer ring is clipped by the rail's narrow
+     gutters. Draw the same highlight inside the active tile instead. */
+  .panel-widget--pinned .shortcut-btn.active {
+    box-shadow: inset 0 0 0 2px rgba(127, 140, 255, 0.25);
+  }
+
+  .panel-widget--tabs .tab,
+  .panel-widget--bookmarks .bookmark-item {
+    width: 32px;
+    min-width: 32px;
+    max-width: 32px;
+    height: 32px;
+    min-height: 32px;
+    max-height: 32px;
+    flex: 0 0 32px;
+    margin: 0 auto;
+    padding: 0 !important;
+    gap: 0;
+    justify-content: center;
+  }
+
+  .panel-widget--tabs .tab-title,
+  .panel-widget--bookmarks .bookmark-item .tab-title {
+    display: none !important;
+  }
+
+  .panel-widget--bookmarks .bookmark-folder-icon {
+    margin-right: 0;
+  }
+
+  .panel-widget--tabs #tabs-container,
+  .panel-widget--bookmarks #bookmarks-container {
+    border-left: none;
+    border-right: none;
+  }
+
+  .panel-widget--tabs #tabs-container {
+    padding: 4px 0 24px;
+  }
+
+  .panel-widget--bookmarks #bookmarks-container {
+    padding: 4px 0;
+  }
+
+  /* Keep the per-entry chips inside the 32px tile instead of adding a
+     second column beside the favicon. */
+  #tabs-container .tab .tab-close,
+  .panel-widget--bookmarks .bookmark-revert-btn {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 12px;
+    height: 12px;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 10px;
+    line-height: 1;
+    background-color: var(--bg-active);
+    opacity: 0;
+    z-index: 2;
+  }
+
+  #tabs-container .tab:hover .tab-close,
+  .panel-widget--bookmarks .bookmark-item:hover .bookmark-revert-btn {
+    opacity: 1;
+  }
+
+  .panel-widget--tabs .tabs-empty {
+    width: 32px;
+    height: 32px;
+    margin: 4px auto;
+    padding: 0;
+  }
+
+  .panel-widget--tabs .tabs-empty span {
+    display: none;
+  }
+
+  /* The action grid folds back into a single centred rail column. Its DOM
+     order is re-flowed column by column, so the bottom-left action stays at
+     the bottom of the rail. */
+  .panel-actions.panel-widgets-host {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: center;
+    align-self: stretch;
+    justify-content: flex-end;
+    gap: 4px;
+    width: auto;
+    margin-left: -9px;
+    margin-right: -9px;
+    padding-top: 4px;
+  }
+
+  .panel-actions.panel-widgets-host > .panel-widget {
+    width: 32px;
+  }
+
+  .panel-actions .panel-widget--separator {
+    flex: 0 0 9px;
+    width: 24px;
+    height: 9px;
+  }
+
+  .panel-actions .panel-widget--separator .panel-separator-line {
+    width: 100%;
+    height: 1px;
+  }
+}
+
+/* An empty pinned or bookmarks widget gives its whole slot back instead of
+   leaving a gap. While a tab, bookmark or pinned site is being dragged the
+   drop-row rules bring it back, and the panel editor keeps every widget
+   reachable. */
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging)),
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--bookmarks:has(.bookmarks-section.is-empty) {
+  display: none !important;
+}
+
+/* The layout editor has to show every widget, including an empty bookmarks
+   slot, or it cannot be selected, moved or removed there. */
+body.panel-edit-mode .panel-widget--bookmarks .bookmarks-section.is-empty {
+  display: flex !important;
+  min-width: 32px;
+  min-height: 32px;
+  width: 100%;
+}
+
+/* A divider that only separates two empty widgets adds noise. Hide the
+   separator when both neighbours have nothing to show, in either order. */
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging))
+  + .panel-widget--separator:has(+ .panel-widget--bookmarks:has(.bookmarks-section.is-empty)),
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--bookmarks:has(.bookmarks-section.is-empty)
+  + .panel-widget--separator:has(+ .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging))) {
+  display: none !important;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 32px;
+}
+
+.panel-widget--spacer {
+  flex: 1 1 auto;
+  min-width: 8px;
+  align-self: stretch;
+}
+
+.chrome-panel--vertical .panel-widget--spacer,
+#sidebar .panel-widget--spacer {
+  flex: 1 1 8px;
+  min-width: 0;
+  min-height: 8px;
+  width: 100%;
+}
+
+.panel-widget--separator {
+  flex-shrink: 0;
+  align-self: stretch;
+  justify-content: center;
+}
+
+/* Use the same strengthened border as horizontal separators: the subtle
+   token (8% white) all but disappears as a 1px line on the sidebar. */
+.panel-separator-line {
   display: block;
+  width: 1px;
+  height: 20px;
+  border-radius: 2px;
+  background-color: var(--nb-border-strong, rgba(255, 255, 255, 0.18));
+}
+
+/* A horizontal separator was only as wide as its 1px line, which made the
+   divider nearly invisible and gave it almost no drag target in the editor.
+   Reserve a small slot and strengthen the line so it reads between controls. */
+.chrome-panel--horizontal .panel-widget--separator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: auto;
+  align-self: stretch;
+  justify-content: center;
+}
+
+.chrome-panel--horizontal .panel-separator-line {
+  height: 22px;
+  background-color: var(--nb-border-strong, rgba(255, 255, 255, 0.18));
+}
+
+.chrome-panel--vertical > .panel-widgets .panel-separator-line,
+#sidebar .sidebar-top .panel-separator-line {
+  width: 100%;
+  height: 1px;
+  margin: 4px 0;
+}
+
+.panel-widget--window .window-controls {
+  height: 100%;
+}
+
+.chrome-panel--vertical .window-controls {
+  flex-direction: column;
+  width: 100%;
+}
+
+.panel-brand-content {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.panel-link-btn {
+  overflow: hidden;
+}
+
+.panel-link-fallback {
+  display: inline-flex;
+}
+
+/* Address bar in the sidebar: full-width, still comfortable. */
+.chrome-panel--vertical .panel-widget--urlbar #address-container {
+  height: 34px;
+}
+
+/* Window controls kept flush to the trailing edge of horizontal panels. */
+.chrome-panel--horizontal .panel-widget--window {
+  margin-left: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   Orientation-aware widgets: tabs, bookmarks and pinned sites work in a
+   vertical sidebar and as a horizontal strip along the top or bottom.
+   -------------------------------------------------------------------------- */
+/* A horizontal tab strip is the bar's flexible space: it takes the room left
+   between the fixed controls. The tabs themselves keep their browser-sized
+   width and scroll instead of stretching with it. */
+.chrome-panel--horizontal .panel-widget--tabs {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+/* Tabs own the horizontal bar's flexible gap. Spacer widgets stay at their
+   minimum width instead of splitting that gap three or four ways, so the tab
+   strip reaches the trailing controls and they sit at the edge. */
+.chrome-panel--horizontal:has(> .panel-widgets > .panel-widget--tabs) > .panel-widgets > .panel-widget--spacer {
+  flex-grow: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tabs-section,
+.panel-widget--tabs .tabs-section {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#header-bar .panel-widget--tabs {
+  height: 100%;
+  align-self: stretch;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tabs-section,
+#header-bar .panel-widget--tabs .tabs-section {
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.chrome-panel--horizontal #tabs-container,
+#header-bar .panel-widget--tabs #tabs-container {
+  flex: 1 1 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  padding: 4px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  /* Horizontal tab scrolling must not turn into a back/forward swipe. */
+  overscroll-behavior-x: contain;
+}
+
+.chrome-panel--horizontal #tabs-container::-webkit-scrollbar,
+#header-bar .panel-widget--tabs #tabs-container::-webkit-scrollbar {
+  display: none;
+}
+
+/* Tabs keep their browser-sized width. Once the strip runs out of room the
+   overflow scrolls sideways (mouse wheel scrolls it) instead of squeezing
+   every tab until its favicon and close button are cut off. */
+.chrome-panel--horizontal .panel-widget--tabs .tab,
+#header-bar .panel-widget--tabs .tab {
+  width: 190px;
+  min-width: 190px;
+  max-width: 230px;
+  flex: 0 0 190px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  gap: 6px;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tabs-empty,
+#header-bar .panel-widget--tabs .tabs-empty {
+  width: 170px;
+  height: 32px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tab .tab-close {
+  margin-left: auto;
+}
+
+/* Horizontal tabs need horizontal insertion markers. */
+.chrome-panel--horizontal .panel-widget--tabs .tab.drop-target-left::before,
+.chrome-panel--horizontal .panel-widget--tabs .tab.drop-target-right::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+  z-index: 1000;
+  pointer-events: none;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tab.drop-target-left::before {
+  left: -2px;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tab.drop-target-right::after {
+  right: -2px;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks {
+  /* The 32px tile needs room for the list's 4px padding and 1.5px drop
+     border, or the favicon spills over the next widget in the bar. */
+  flex: 0 0 auto;
+  width: 40px;
+  min-width: 40px;
+  align-self: stretch;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmarks-section {
+  width: 100%;
+  min-width: 0;
+  max-height: 100%;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks #bookmarks-container {
+  flex-direction: row;
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 2px;
+  scrollbar-width: none;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks #bookmarks-container::-webkit-scrollbar {
+  display: none;
+}
+
+/* Horizontal panels show bookmarks as favicon tiles. The label would turn the
+   toolbar into a row of truncated text; the favicon plus its native tooltip is
+   enough, and folders expand their children inline as more tiles. Vertical
+   panels keep the full labeled rows. */
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item {
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  flex: 0 0 32px;
+  height: 32px;
+  padding: 0 !important;
+  justify-content: center;
+  gap: 0;
+  margin: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item .tab-title {
+  display: none !important;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item .bookmark-folder-icon {
+  margin-right: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-folder-group {
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: center;
+  width: auto;
+  gap: 4px;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-children-wrapper {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: auto;
+  overflow: visible;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-children-wrapper.collapsed {
+  display: none;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-children {
+  flex-direction: row;
+  gap: 4px;
+  overflow: visible;
+}
+
+/* Renaming needs a wider field than a 32px tile. */
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item:has(.bookmark-inline-rename) {
+  width: 130px;
+  min-width: 130px;
+  max-width: 130px;
+  padding: 0 8px !important;
+}
+
+/* Keep the drift-revert chip inside the tile instead of widening it. */
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-revert-btn {
+  position: absolute;
   top: 0;
-  left: 4px;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
+  background-color: var(--bg-active);
+  opacity: 0;
+  z-index: 2;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item:hover .bookmark-revert-btn {
+  opacity: 1;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned {
+  /* `height: 100%` resolves against the flex line's auto height here, so the
+     tile sits at the top of the bar. Stretch the widget and let its content
+     center instead. */
+  height: auto;
+  align-self: stretch;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned .pinned-shortcuts {
+  margin: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned .shortcuts-grid {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 0;
+  padding: 2px;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned .shortcut-btn {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+}
+
+/* Browser widgets stay visible and clickable on the welcome/new-tab page.
+   The old calm-chrome fade blanked the whole link bar whenever a new tab was
+   active, which made a custom top panel look broken and left every control
+   there unclickable. */
+#header-bar.is-welcome-tab .panel-widget--browser {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transform: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   Panel editor
+   -------------------------------------------------------------------------- */
+body.panel-edit-mode #viewport-container {
+  display: flex !important;
+  opacity: 0.42;
+  transition: opacity 0.2s ease;
+}
+
+body.panel-edit-mode #viewport-placeholder {
+  border-color: var(--border-overlay) !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+body.panel-edit-mode #sidebar .activity-cards-container,
+body.panel-edit-mode #sidebar #downloads-panel,
+body.panel-edit-mode #sidebar #history-panel {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* The old customizer dimmed the whole sidebar; panels stay interactive now.
+   Only the host gets restored: forcing opacity on every descendant made all
+   remove badges visible at once and stole the grab cursor from the shields. */
+body.panel-edit-mode #sidebar .sidebar-top {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  cursor: default;
+}
+
+body.panel-edit-mode #sidebar .sidebar-top * {
+  pointer-events: auto !important;
+}
+
+body.panel-edit-mode #header-bar .panel-widgets > *,
+body.panel-edit-mode #sidebar .sidebar-top > * {
+  opacity: 1 !important;
+}
+
+/* The welcome tab fades browser widgets; the editor needs them back so the
+   address bar and navigation can still be dragged. */
+body.panel-edit-mode #header-bar .panel-widget--browser {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transform: none !important;
+}
+
+/* The old customizer dimmed and disabled the brand button; in the panel editor
+   it is a required, draggable widget. */
+body.panel-edit-mode .brand-menu-btn {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  cursor: grab !important;
+}
+
+body.panel-edit-mode .chrome-panel {
+  outline: 1px dashed rgba(127, 140, 255, 0.45);
+  outline-offset: -1px;
+  transition: outline-color 0.15s ease, box-shadow 0.2s ease;
+}
+
+body.panel-edit-mode .chrome-panel:hover {
+  outline-color: rgba(127, 140, 255, 0.75);
+}
+
+body.panel-edit-mode .chrome-panel.panel-selected {
+  outline: 2px solid var(--nb-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+  z-index: 10050;
+}
+
+body.panel-edit-mode .chrome-panel::before {
+  content: attr(data-panel-label);
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, -1px);
+  padding: 2px 7px 3px;
+  border-radius: 4px;
+  background: var(--nb-popup-bg, #161720);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  color: var(--nb-popup-text, #fff);
+  font-family: var(--nb-font-sans);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 20;
+  transition: opacity 0.15s ease;
+}
+
+body.panel-edit-mode .chrome-panel.panel-selected::before {
+  opacity: 1;
+}
+
+/* Horizontal panels carry their label on the outer edge, clear of the address
+   bar and the window controls they contain. */
+body.panel-edit-mode .chrome-panel--horizontal::before {
+  top: auto;
+  bottom: -6px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+}
+
+body.panel-edit-mode .chrome-panel--horizontal[data-edge="bottom"]::before {
+  top: -6px;
+  bottom: auto;
+  transform: translateX(-50%);
+  border-radius: 4px;
+}
+
+body.panel-edit-mode .panel-widget {
+  border-radius: var(--nb-radius-chrome);
+  cursor: grab;
+}
+
+body.panel-edit-mode .panel-widget:hover {
+  outline: 1px dashed var(--nb-border-strong);
+  outline-offset: 1px;
+  background-color: var(--nb-accent-softer);
+}
+
+body.panel-edit-mode .panel-widget.is-dragging {
+  opacity: 0.35;
+}
+
+.panel-widget-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  border-radius: inherit;
+  cursor: grab;
+}
+
+.panel-widget:active .panel-widget-shield {
+  cursor: grabbing;
+}
+
+/* Compact widgets get a centred remove badge so it is never clipped by the
+   panel's overflow. Hovering the widget turns the badge into the target. */
+body.panel-edit-mode .panel-widget--compact .panel-widget-remove {
+  top: 50%;
+  right: 50%;
+  transform: translate(50%, -50%) scale(0.78);
+  width: 20px;
+  height: 20px;
+}
+
+body.panel-edit-mode .panel-widget--compact:hover .panel-widget-remove {
+  opacity: 1;
+  transform: translate(50%, -50%) scale(1);
+}
+
+/* Wide widgets in side and extra panels keep their remove badge inside the
+   panel, where scrolling overflow cannot clip it. */
+body.panel-edit-mode .chrome-panel--vertical .panel-widget:not(.panel-widget--compact) .panel-widget-remove,
+body.panel-edit-mode .chrome-panel.panel-extra .panel-widget:not(.panel-widget--compact) .panel-widget-remove {
+  top: 4px;
   right: 4px;
+  transform: scale(0.8);
+}
+
+body.panel-edit-mode .chrome-panel--vertical .panel-widget:not(.panel-widget--compact):hover .panel-widget-remove,
+body.panel-edit-mode .chrome-panel.panel-extra .panel-widget:not(.panel-widget--compact):hover .panel-widget-remove {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* A 40px rail cannot fit the selected-panel chip, and the regular remove
+   badge sits over the favicon. Keep the selection outline, hide the chip,
+   inset the hover outline, and tuck a smaller remove control into the
+   widget's trailing corner. */
+body.panel-edit-mode .chrome-panel.panel-is-narrow::before {
+  display: none;
+}
+
+/* An empty narrow panel used to jump to the editor's 180px hint width. Keep
+   the rail width and replace the sentence with a compact add marker; the
+   sentence stays available as the hint's tooltip. */
+body.panel-edit-mode .chrome-panel.panel-is-narrow.panel-is-empty {
+  min-width: 0;
+}
+
+body.panel-edit-mode .chrome-panel.panel-is-narrow .panel-empty-hint {
+  inset: 6px 3px;
+  align-items: flex-start;
+  padding-top: 6px;
+  overflow: hidden;
+}
+
+body.panel-edit-mode .chrome-panel.panel-is-narrow .panel-empty-hint span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+body.panel-edit-mode .chrome-panel.panel-is-narrow .panel-empty-hint::before {
+  content: '+';
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(127, 140, 255, 0.45);
+  border-radius: 7px;
+  background: rgba(127, 140, 255, 0.12);
+  color: var(--nb-accent, #7f8cff);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+body.panel-edit-mode .panel-is-narrow .panel-widget:hover {
+  outline-offset: -1px;
+}
+
+body.panel-edit-mode .chrome-panel--vertical.panel-is-narrow .panel-widget:not(.panel-widget--compact) .panel-widget-remove {
+  top: 0;
+  right: 0;
+  width: 14px;
+  height: 14px;
+  transform: scale(0.9);
+}
+
+body.panel-edit-mode .chrome-panel--vertical.panel-is-narrow .panel-widget:not(.panel-widget--compact):hover .panel-widget-remove {
+  opacity: 1;
+  transform: scale(1);
+}
+
+body.panel-edit-mode .chrome-panel--vertical.panel-is-narrow .panel-widget:not(.panel-widget--compact) .panel-widget-remove svg {
+  width: 10px;
+  height: 10px;
+}
+
+/* Keep editor toasts above the floating bar. */
+body.panel-edit-mode #nb-toast {
+  bottom: 92px;
+}
+
+body.panel-edit-mode .panel-widget.is-required {
+  cursor: grab;
+}
+
+.panel-widget-remove {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: var(--nb-bg-surface, #1b1c26);
+  color: var(--nb-text-secondary, #a9b1d6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.8);
+  z-index: 30;
+  -webkit-app-region: no-drag;
+  transition: opacity 0.12s ease, transform 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+body.panel-edit-mode .panel-widget:hover .panel-widget-remove {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.panel-widget-remove:hover {
+  background: var(--nb-danger, #f7768e);
+  border-color: var(--nb-danger, #f7768e);
+  color: var(--nb-white, #fff);
+}
+
+body.panel-edit-mode .panel-widget.drop-before::before,
+body.panel-edit-mode .panel-widget.drop-after::after {
+  content: '';
+  position: absolute;
+  border-radius: 2px;
+  background: var(--nb-accent);
+  pointer-events: none;
+  z-index: 40;
+}
+
+body.panel-edit-mode .chrome-panel--horizontal .panel-widget.drop-before::before,
+body.panel-edit-mode .chrome-panel--horizontal .panel-widget.drop-after::after {
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+}
+
+body.panel-edit-mode .chrome-panel--horizontal .panel-widget.drop-before::before { left: -3px; }
+body.panel-edit-mode .chrome-panel--horizontal .panel-widget.drop-after::after { right: -3px; }
+
+body.panel-edit-mode .chrome-panel--vertical .panel-widget.drop-before::before,
+body.panel-edit-mode .chrome-panel--vertical .panel-widget.drop-after::after {
+  left: 6px;
+  right: 6px;
+  height: 2px;
+}
+
+body.panel-edit-mode .chrome-panel--vertical .panel-widget.drop-before::before { top: -3px; }
+body.panel-edit-mode .chrome-panel--vertical .panel-widget.drop-after::after { bottom: -3px; }
+
+/* The sidebar's bottom action row runs horizontally. */
+body.panel-edit-mode .sidebar-bottom.panel-widgets-host .panel-widget.drop-before::before,
+body.panel-edit-mode .sidebar-bottom.panel-widgets-host .panel-widget.drop-after::after {
+  top: 5px;
+  bottom: 5px;
+  left: auto;
+  right: auto;
+  width: 2px;
+  height: auto;
+}
+
+body.panel-edit-mode .sidebar-bottom.panel-widgets-host .panel-widget.drop-before::before { left: -3px; }
+body.panel-edit-mode .sidebar-bottom.panel-widgets-host .panel-widget.drop-after::after { right: -3px; }
+
+body.panel-edit-mode .panel-widgets-host.drop-target,
+body.panel-edit-mode .panel-widget-row.drop-target {
+  outline: 2px dashed var(--nb-accent);
+  outline-offset: 2px;
+  background-color: var(--nb-accent-softer);
+  border-radius: var(--nb-radius-chrome);
+}
+
+body.panel-edit-mode .panel-is-empty {
+  min-width: 180px;
+  min-height: 44px;
+}
+
+.panel-empty-hint {
+  position: absolute;
+  inset: 6px;
+  border: 1.5px dashed rgba(127, 140, 255, 0.4);
+  border-radius: var(--nb-radius-chrome);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--nb-text-muted, #71717a);
+  font-family: var(--nb-font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Panel resize handles */
+.panel-resizer {
+  position: absolute;
+  z-index: 60;
+  background: transparent;
+  -webkit-app-region: no-drag;
+  touch-action: none;
+}
+
+.panel-resizer::after {
+  content: '';
+  position: absolute;
+  background: var(--nb-accent);
+  opacity: 0;
+  border-radius: 2px;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.panel-resizer:hover::after,
+body.panel-edit-mode .panel-resizer::after {
+  opacity: 0.75;
+}
+
+.panel-resizer--top {
+  left: 0;
+  right: 0;
+  bottom: -3px;
+  height: 6px;
+  cursor: row-resize;
+}
+
+.panel-resizer--top::after {
+  left: 16px;
+  right: 16px;
+  bottom: 2px;
+  height: 2px;
+}
+
+.panel-resizer--bottom {
+  left: 0;
+  right: 0;
+  top: -3px;
+  height: 6px;
+  cursor: row-resize;
+}
+
+.panel-resizer--bottom::after {
+  left: 16px;
+  right: 16px;
+  top: 2px;
+  height: 2px;
+}
+
+.panel-resizer--left {
+  top: 0;
+  bottom: 0;
+  right: -3px;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.panel-resizer--left::after {
+  top: 16px;
+  bottom: 16px;
+  right: 2px;
+  width: 2px;
+}
+
+.panel-resizer--right {
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.panel-resizer--right::after {
+  top: 16px;
+  bottom: 16px;
+  left: 2px;
+  width: 2px;
+}
+
+/* Address bar width handle, shown only while laying out a horizontal panel. */
+.panel-widget-width-resizer {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  right: -4px;
+  width: 8px;
+  z-index: 45;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.panel-widget-width-resizer::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: var(--nb-accent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.panel-widget-width-resizer:hover::after,
+body.panel-edit-mode .panel-widget-width-resizer::after {
+  opacity: 0.75;
+}
+
+body.is-resizing-widget {
+  user-select: none;
+}
+
+body.is-resizing-widget * {
+  cursor: col-resize !important;
+}
+
+body.is-resizing-panel {
+  user-select: none;
+}
+
+body.is-resizing-panel .chrome-panel {
+  transition: none !important;
+}
+
+/* Sidebar docked to the right edge: move the handle to the inner edge. */
+#sidebar[data-edge="right"] .sidebar-resizer {
+  right: auto;
+  left: 0;
+  cursor: col-resize;
+}
+
+#sidebar[data-edge="right"] {
+  border-right: none;
+  border-left: 1px solid var(--border-subtle);
+}
+
+/* A bottom-docked header flips its divider to the top edge. */
+#header-bar[data-edge="bottom"] {
+  border-bottom: none;
+  border-top: 1px solid var(--border-subtle);
+}
+
+#panel-dock-bottom .chrome-panel.panel-extra {
+  border-top: 1px solid var(--border-subtle);
+  border-left: none;
+}
+
+/* --------------------------------------------------------------------------
+   Floating panel editor shell
+   -------------------------------------------------------------------------- */
+#toolbar-customizer-workspace {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 250000 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  margin: 0 !important;
+  padding: 0 18px calc(20px + var(--panel-editor-bottom-offset, 0px)) !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+  font-family: var(--nb-font-sans) !important;
+}
+
+#toolbar-customizer-workspace.hidden {
+  display: none !important;
+}
+
+#toolbar-customizer-workspace > * {
+  pointer-events: auto;
+}
+
+.panel-editor-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: var(--panel-editor-left-offset, 0px);
+  margin-right: var(--panel-editor-right-offset, 0px);
+  max-width: calc(100vw - 36px - var(--panel-editor-left-offset, 0px) - var(--panel-editor-right-offset, 0px));
+  padding: 4px;
+  border-radius: var(--nb-radius-lg);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  background: var(--nb-popup-bg, #161720);
+  color: var(--nb-popup-text, #fff);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
+}
+
+.panel-editor-heading {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+}
+
+.panel-editor-heading-text {
+  display: flex;
+  min-width: 0;
+}
+
+.panel-editor-title {
+  color: var(--nb-popup-text, #fff);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.panel-editor-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--nb-popup-divider, rgba(255, 255, 255, 0.08));
+  flex-shrink: 0;
+}
+
+.panel-edge-switch,
+.panel-order-switch {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.panel-size-control {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 29px;
+  padding: 0 6px 0 7px;
+  border-radius: 6px;
+}
+
+.panel-size-label {
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.panel-size-range {
+  width: 92px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--nb-accent);
+  cursor: pointer;
+}
+
+.panel-size-stepper {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.panel-size-step {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.panel-size-step:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+  color: var(--nb-popup-text, #fff);
+}
+
+.panel-size-step:active {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+}
+
+.panel-size-value {
+  min-width: 32px;
+  height: 21px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+  color: var(--nb-popup-text, #fff);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.panel-size-unit {
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+}
+
+.panel-edge-button {
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.panel-edge-button:hover:not(:disabled) {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+  color: var(--nb-popup-text, #fff);
+}
+
+.panel-edge-button.is-active {
+  background: var(--nb-accent);
+  color: var(--nb-text-on-accent, #fff);
+}
+
+.panel-edge-button:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.panel-editor-btn {
+  height: 29px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text, #fff);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.panel-editor-btn:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+}
+
+.panel-editor-btn-icon {
+  display: inline-flex;
+  color: var(--nb-popup-icon, #a9b1d6);
+}
+
+.panel-editor-btn:hover .panel-editor-btn-icon {
+  color: var(--nb-popup-accent, var(--nb-accent));
+}
+
+.panel-editor-btn--primary {
+  background: var(--nb-accent);
+  color: var(--nb-text-on-accent, #fff);
+  padding: 0 14px;
+}
+
+.panel-editor-btn--primary:hover {
+  background: var(--nb-accent-hover, #8f9aff);
+  color: var(--nb-text-on-accent, #fff);
+}
+
+.panel-editor-btn--ghost {
+  color: var(--nb-popup-text-muted, #8b8fa3);
+}
+
+.panel-editor-btn--danger {
+  color: var(--nb-danger, #f7768e);
+  padding: 0 7px;
+}
+
+.panel-editor-btn--danger .panel-editor-btn-icon {
+  color: currentColor;
+}
+
+.panel-editor-btn--danger:hover {
+  background: var(--nb-danger-soft, rgba(247, 118, 142, 0.14));
+  color: var(--nb-danger, #f7768e);
+}
+
+.panel-editor-btn.is-hidden {
+  display: none;
+}
+
+/* Add-panel popover */
+.panel-add-menu {
+  position: absolute;
+  left: 50%;
+  bottom: calc(60px + var(--panel-editor-bottom-offset, 0px));
+  transform: translateX(-50%);
+  width: 168px;
+  padding: 4px;
+  border-radius: var(--nb-radius-lg);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  background: var(--nb-popup-bg, #161720);
+  box-shadow: none;
+  z-index: 2;
+  animation: panelAddMenuIn var(--nb-duration-fast) var(--nb-ease-out);
+}
+
+@keyframes panelAddMenuIn {
+  from { opacity: 0; transform: translate(-50%, -2px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.panel-add-menu.hidden {
+  display: none !important;
+}
+
+.panel-add-menu-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.panel-add-option {
+  height: 30px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text, #fff);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.panel-add-option:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+}
+
+.panel-add-option-icon {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--nb-popup-icon, #a9b1d6);
+  flex-shrink: 0;
+}
+
+.panel-add-option:hover .panel-add-option-icon {
+  color: var(--nb-popup-accent, var(--nb-accent));
+}
+
+.panel-add-option-title {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* Add-widget sheet */
+.panel-sheet {
+  position: absolute;
+  right: calc(20px + var(--panel-editor-right-offset, 0px));
+  left: auto;
+  top: calc(20px + var(--panel-editor-top-offset, 38px));
+  bottom: calc(76px + var(--panel-editor-bottom-offset, 0px));
+  width: 300px;
+  max-width: calc(100vw - 40px - var(--panel-editor-left-offset, 0px) - var(--panel-editor-right-offset, 0px));
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: var(--nb-radius-lg);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  background: var(--nb-popup-bg, #161720);
+  box-shadow: none;
+  overflow: hidden;
+  z-index: 3;
+  animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
+}
+
+.panel-sheet.hidden {
+  display: none !important;
+}
+
+.panel-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px 4px;
+}
+
+.panel-sheet-title {
+  color: var(--nb-popup-text, #fff);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.panel-sheet-close {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.panel-sheet-close:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+  color: var(--nb-popup-text, #fff);
+}
+
+.panel-sheet-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 2px 2px 6px;
+  padding: 0 8px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.1));
+  background: var(--nb-bg-input, rgba(255, 255, 255, 0.04));
+  color: var(--nb-popup-text-muted, #8b8fa3);
+}
+
+.panel-sheet-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--nb-popup-text, #fff);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.panel-palette-groups {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.panel-palette-group + .panel-palette-group {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--nb-popup-divider, rgba(255, 255, 255, 0.08));
+}
+
+.panel-palette-group-title {
+  padding: 4px 9px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+}
+
+.panel-palette-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.panel-palette-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text, #fff);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.panel-palette-card:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+}
+
+.panel-palette-card:active {
+  cursor: grabbing;
+}
+
+.panel-palette-card.is-dragging {
+  opacity: 0.4;
+}
+
+.panel-palette-card.is-placed {
+  cursor: grab;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+}
+
+.panel-palette-card.is-placed:active {
+  cursor: grabbing;
+}
+
+.panel-palette-card.is-placed:hover {
+  background: var(--nb-popup-hover, rgba(255, 255, 255, 0.07));
+}
+
+.panel-palette-card.is-placed .panel-palette-name,
+.panel-palette-card.is-placed .panel-palette-icon {
+  opacity: 0.7;
+}
+
+.panel-palette-card.is-placed:hover .panel-palette-name,
+.panel-palette-card.is-placed:hover .panel-palette-icon {
+  opacity: 1;
+}
+
+.panel-palette-icon {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--nb-popup-icon, #a9b1d6);
+}
+
+.panel-palette-card:hover .panel-palette-icon {
+  color: var(--nb-popup-accent, var(--nb-accent));
+}
+
+.panel-palette-card.is-placed .panel-palette-icon {
+  color: inherit;
+}
+
+.panel-palette-brand-logo {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  opacity: 0.85;
+}
+
+body.has-light-theme .panel-palette-brand-logo {
+  filter: brightness(0.25);
+}
+
+.panel-palette-name {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-palette-badge {
+  margin-left: auto;
+  padding: 0;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  font-size: 8.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.panel-palette-empty {
+  padding: 24px 10px;
+  text-align: center;
+  color: var(--nb-popup-text-muted, #8b8fa3);
+  font-size: 12px;
+}
+
+/* Keep the top bar usable at the minimum window width: compact branding and
+   drop the secondary action buttons before the address field gets squeezed. */
+@media (max-width: 900px) {
+  #header-bar .brand-badge .brand-text-group {
+    display: none;
+  }
+
+  #header-bar .panel-widget--action {
+    display: none;
+  }
+}
+
+@media (max-width: 980px) {
+  .panel-editor-btn span:not(.panel-editor-btn-icon) {
+    display: none;
+  }
+
+  .panel-editor-btn--primary,
+  .panel-editor-btn--ghost {
+    padding: 0 10px;
+  }
+
+  .panel-editor-btn--primary span:not(.panel-editor-btn-icon),
+  .panel-editor-btn--ghost span:not(.panel-editor-btn-icon) {
+    display: inline;
+  }
+
+  .panel-size-label {
+    display: none;
+  }
+
+  .panel-size-range {
+    width: 70px;
+  }
+
+  .panel-size-value {
+    min-width: 29px;
+  }
+
+  .panel-sheet {
+    top: 54px;
+    bottom: 70px;
+    width: 280px;
+  }
 }
 
 /* ---- Multi-account container tabs (Napture design system) ---- */
@@ -4342,4 +6819,1103 @@ body.sidebar-collapsed .sidebar-bottom-container::before {
 #nb-toast.visible {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+
+/* --------------------------------------------------------------------------
+   Widget tooltip & widget settings
+   -------------------------------------------------------------------------- */
+.panel-widget-tooltip {
+  position: fixed;
+  /* Above every panel and above the floating editor bar, so the chip can be
+     read and used across the whole chrome. */
+  z-index: 1000000;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 4px 5px 4px 9px;
+  border: 1px solid var(--nb-popup-border);
+  border-radius: var(--nb-radius-chrome);
+  background: var(--nb-popup-bg);
+  box-shadow: none;
+  color: var(--nb-popup-text);
+  pointer-events: auto;
+}
+
+.panel-widget-tooltip.hidden,
+.panel-widget-tooltip-actions.hidden {
+  display: none !important;
+}
+
+.panel-widget-tooltip-name {
+  min-width: 0;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.panel-widget-tooltip-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.panel-widget-tooltip-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--nb-popup-icon);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.panel-widget-tooltip-btn:hover {
+  background: var(--nb-popup-hover);
+  color: var(--nb-popup-accent);
+}
+
+.panel-widget-tooltip-btn--danger:hover {
+  background: var(--nb-danger-soft);
+  color: var(--nb-danger);
+}
+
+.panel-widget-config {
+  position: fixed;
+  z-index: 1000001;
+  width: 252px;
+  max-width: calc(100vw - 16px);
+  padding: 4px;
+  border-radius: var(--nb-radius-lg);
+  border: 1px solid var(--nb-popup-border);
+  background: var(--nb-popup-bg);
+  box-shadow: none;
+  color: var(--nb-popup-text);
+  animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
+}
+
+.panel-widget-config.hidden {
+  display: none !important;
+}
+
+.panel-widget-config-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px 4px;
+}
+
+.panel-widget-config-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.panel-widget-config-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.panel-widget-config-close:hover {
+  background: var(--nb-popup-hover);
+  color: var(--nb-popup-text);
+}
+
+.panel-widget-config-label {
+  padding: 5px 9px 4px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--nb-popup-text-muted);
+}
+
+.panel-widget-config-options {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.panel-widget-config-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nb-popup-text);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.panel-widget-config-option:hover {
+  background: var(--nb-popup-hover);
+}
+
+.panel-widget-config-option.is-active {
+  background: var(--nb-accent-soft);
+}
+
+.panel-widget-config-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.panel-widget-config-option-name {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.panel-widget-config-option-desc {
+  color: var(--nb-popup-text-muted);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.panel-widget-config-check {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  color: var(--nb-popup-accent);
+  flex-shrink: 0;
+}
+
+.panel-widget-config-switch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.panel-widget-config-switch:hover {
+  background: var(--nb-popup-hover);
+}
+
+.panel-widget-config-switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.panel-widget-config-switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.panel-widget-config-switch-track {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  border-radius: 9px;
+  background: var(--nb-bg-active);
+  flex-shrink: 0;
+  margin-left: auto;
+  transition: background-color 0.15s ease;
+}
+
+.panel-widget-config-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--nb-white);
+  transition: transform 0.15s ease;
+}
+
+.panel-widget-config-switch input:checked + .panel-widget-config-switch-track {
+  background: var(--nb-accent);
+}
+
+.panel-widget-config-switch input:checked + .panel-widget-config-switch-track::after {
+  transform: translateX(13px);
+}
+
+.panel-widget-config-switch input:focus-visible + .panel-widget-config-switch-track {
+  outline: 2px solid var(--nb-accent);
+  outline-offset: 2px;
+}
+
+.panel-widget-config-link-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0 4px 4px;
+}
+
+.panel-widget-config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 5px;
+  color: var(--nb-popup-text-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.panel-widget-config-field input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--nb-popup-border);
+  background: var(--nb-bg-input);
+  color: var(--nb-popup-text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.panel-widget-config-field input:focus {
+  border-color: var(--nb-accent);
+  box-shadow: var(--nb-shadow-focus);
+}
+
+.panel-widget-config-link-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 5px 2px;
+}
+
+.panel-widget-config-link-save {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 6px;
+  background: var(--nb-accent);
+  color: var(--nb-text-on-accent);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.panel-widget-config-link-save:hover {
+  background: var(--nb-accent-hover);
+}
+
+.panel-widget-config-link-save:focus-visible {
+  outline: 2px solid var(--nb-accent);
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   Widget display modes
+   -------------------------------------------------------------------------- */
+
+/* Pinned sites: the default icon grid hides labels; rows reveals them. */
+.shortcut-label {
+  display: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.panel-widget--pinned[data-display="rows"] .shortcut-label {
+  display: block;
+}
+
+.chrome-panel--vertical .panel-widget--pinned[data-display="rows"] .shortcuts-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 4px 0;
+}
+
+.chrome-panel--vertical .panel-widget--pinned[data-display="rows"] .shortcut-btn {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  aspect-ratio: auto;
+  margin: 0;
+  padding: 0 8px;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] .shortcuts-grid {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  min-height: 0;
+  padding: 2px;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] .shortcut-btn {
+  width: auto;
+  min-width: 0;
+  max-width: 170px;
+  height: 30px;
+  min-height: 30px;
+  aspect-ratio: auto;
+  padding: 0 8px;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] .shortcut-label {
+  max-width: 118px;
+}
+
+/* Tabs & bookmarks: icons-only mode uses the same square tile grid as pinned
+   sites, so all three widgets read as one family. */
+.panel-widget--tabs[data-display="icons"] .tab {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: 1;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  background-color: var(--bg-hover);
+  border: 1px solid var(--border-overlay);
+  border-radius: var(--nb-radius-chrome);
+  cursor: grab;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.panel-widget--tabs[data-display="icons"] .tab:hover {
+  background-color: var(--bg-active);
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.panel-widget--tabs[data-display="icons"] .tab:active {
+  transform: translateY(0);
+  cursor: grabbing;
+}
+
+.panel-widget--tabs[data-display="icons"] .tab.active {
+  background-color: var(--bg-active);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nb-accent) 25%, transparent);
+}
+
+.panel-widget--tabs[data-display="icons"] .tab-title {
+  display: none !important;
+}
+
+.panel-widget--tabs[data-display="icons"] .tab-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
+  background-color: var(--bg-active);
+  opacity: 0;
+  z-index: 2;
+}
+
+.panel-widget--tabs[data-display="icons"] .tab:hover .tab-close {
+  opacity: 1;
+}
+
+.chrome-panel--vertical .panel-widget--tabs[data-display="icons"] #tabs-container {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  align-items: stretch;
+  align-content: start;
+  gap: 8px;
+  padding: 4px;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs[data-display="icons"] #tabs-container,
+#header-bar .panel-widget--tabs[data-display="icons"] #tabs-container {
+  gap: 3px;
+  padding: 2px;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs[data-display="icons"] .tab,
+#header-bar .panel-widget--tabs[data-display="icons"] .tab {
+  width: 30px;
+  min-width: 30px;
+  max-width: 30px;
+  flex: 0 0 30px;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  aspect-ratio: auto;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs[data-display="icons"] .tabs-empty,
+#header-bar .panel-widget--tabs[data-display="icons"] .tabs-empty {
+  width: 30px !important;
+  min-width: 30px !important;
+  max-width: 30px !important;
+  height: 30px;
+  aspect-ratio: auto;
+  margin: 0;
+  padding: 0;
+  justify-content: center;
+  background: var(--bg-hover);
+  border: 1px dashed var(--border-overlay);
+  border-radius: var(--nb-radius-chrome);
+}
+
+.chrome-panel--vertical .panel-widget--tabs[data-display="icons"] .tabs-empty {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: auto;
+  aspect-ratio: 1;
+  margin: 0;
+  padding: 0;
+  justify-content: center;
+  background: var(--bg-hover);
+  border: 1px dashed var(--border-overlay);
+  border-radius: var(--nb-radius-chrome);
+}
+
+.panel-widget--tabs[data-display="icons"] .tabs-empty span {
+  display: none !important;
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-item {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: 1;
+  flex: none;
+  margin: 0;
+  padding: 0 !important;
+  gap: 0;
+  justify-content: center;
+  background-color: var(--bg-hover);
+  border: 1px solid var(--border-overlay);
+  border-radius: var(--nb-radius-chrome);
+  cursor: grab;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-item:hover {
+  background-color: var(--bg-active) !important;
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-item:active {
+  transform: translateY(0);
+  cursor: grabbing;
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-item.active {
+  background-color: var(--bg-active) !important;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nb-accent) 25%, transparent);
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-item .tab-title {
+  display: none !important;
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-folder-icon {
+  margin-right: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-folder-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-item .tab-favicon {
+  width: 16px;
+  height: 16px;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="icons"] {
+  width: auto;
+  min-width: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="icons"] #bookmarks-container,
+#header-bar .panel-widget--bookmarks[data-display="icons"] #bookmarks-container {
+  gap: 3px;
+  padding: 2px;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="icons"] .bookmark-folder-group,
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="icons"] .bookmark-children {
+  gap: 3px;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="icons"] .bookmark-item,
+#header-bar .panel-widget--bookmarks[data-display="icons"] .bookmark-item {
+  width: 30px;
+  min-width: 30px;
+  max-width: 30px;
+  flex: 0 0 30px;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  aspect-ratio: auto;
+  margin: 0;
+}
+
+.chrome-panel--vertical .panel-widget--bookmarks[data-display="icons"] #bookmarks-container {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  align-items: stretch;
+  align-content: start;
+  gap: 8px;
+  padding: 4px;
+}
+
+/* Flatten folders into the same grid. The folder's own tile stays in place,
+   and the collapsed class hides its children instead of relying on a wrapper
+   box that display: contents removes. */
+.chrome-panel--vertical .panel-widget--bookmarks[data-display="icons"] .bookmark-folder-group,
+.chrome-panel--vertical .panel-widget--bookmarks[data-display="icons"] .bookmark-children-wrapper,
+.chrome-panel--vertical .panel-widget--bookmarks[data-display="icons"] .bookmark-children {
+  display: contents;
+}
+
+.chrome-panel--vertical .panel-widget--bookmarks[data-display="icons"] .bookmark-children-wrapper.collapsed > .bookmark-children,
+.chrome-panel--vertical .panel-widget--bookmarks[data-display="icons"] .bookmark-children-wrapper.folder-minimized-hidden > .bookmark-children,
+.chrome-panel--vertical .panel-widget--bookmarks[data-display="icons"] .bookmark-item.folder-minimized-hidden {
+  display: none;
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-revert-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
+  background-color: var(--bg-active);
+  opacity: 0;
+  z-index: 2;
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-item:hover .bookmark-revert-btn {
+  opacity: 1;
+}
+
+/* Full-width bookmarks in a horizontal panel read like the tab strip, with a
+   favicon and title per entry instead of a 32px tile. */
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] {
+  flex: 1 1 260px;
+  width: auto;
+  min-width: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] #bookmarks-container {
+  gap: 3px;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-item,
+#header-bar .panel-widget--bookmarks[data-display="full"] .bookmark-item {
+  width: 190px;
+  min-width: 190px;
+  max-width: 230px;
+  flex: 0 0 190px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px !important;
+  justify-content: flex-start;
+  gap: 6px;
+  margin: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-item .tab-title {
+  display: block !important;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-folder-icon {
+  margin-right: 4px;
+}
+
+/* The collapsed sidebar and the compact extra-panel rail always stay icon-only,
+   regardless of a widget's saved display mode. */
+body.sidebar-collapsed #sidebar .panel-widget--pinned[data-display="rows"] .shortcuts-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+  border-left: none;
+  border-right: none;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--pinned[data-display="rows"] .shortcut-btn {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  aspect-ratio: auto;
+  margin: 0 auto;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--pinned[data-display="rows"] .shortcut-label {
+  display: none;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] #tabs-container,
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks[data-display="icons"] #bookmarks-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] .tab,
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks[data-display="icons"] .bookmark-item {
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  flex: 0 0 32px;
+  aspect-ratio: auto;
+  margin: 0 auto;
+  padding: 0 !important;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] .tabs-empty {
+  width: 32px !important;
+  min-width: 32px !important;
+  max-width: 32px !important;
+  height: 32px;
+  aspect-ratio: auto;
+  margin: 4px auto;
+}
+
+@container narrow-vertical-panel (max-width: 95px) {
+  .chrome-panel--vertical .panel-widget--pinned[data-display="rows"] .shortcuts-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 0;
+    border-left: none;
+    border-right: none;
+  }
+
+  .chrome-panel--vertical .panel-widget--pinned[data-display="rows"] .shortcut-btn {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    aspect-ratio: auto;
+    margin: 0 auto;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+
+  .chrome-panel--vertical .panel-widget--pinned[data-display="rows"] .shortcut-label {
+    display: none;
+  }
+
+  .chrome-panel--vertical .panel-widget--tabs[data-display="icons"] #tabs-container,
+  .chrome-panel--vertical .panel-widget--bookmarks[data-display="icons"] #bookmarks-container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 0;
+  }
+
+  .chrome-panel--vertical .panel-widget--tabs[data-display="icons"] .tab,
+  .chrome-panel--vertical .panel-widget--bookmarks[data-display="icons"] .bookmark-item {
+    width: 32px;
+    min-width: 32px;
+    max-width: 32px;
+    height: 32px;
+    min-height: 32px;
+    max-height: 32px;
+    flex: 0 0 32px;
+    aspect-ratio: auto;
+    margin: 0 auto;
+    padding: 0 !important;
+  }
+
+  .chrome-panel--vertical .panel-widget--tabs[data-display="icons"] .tabs-empty {
+    width: 32px !important;
+    min-width: 32px !important;
+    max-width: 32px !important;
+    height: 32px;
+    aspect-ratio: auto;
+    margin: 4px auto;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Panel scale
+   The size slider publishes --panel-scale on the panel root. Internal chrome
+   is a multiple of that value, so a slim bar really shrinks its controls
+   instead of clipping fixed-size tabs, buttons and inputs.
+   -------------------------------------------------------------------------- */
+.chrome-panel,
+#sidebar {
+  --panel-scale: 1;
+}
+
+/* Gutters and gaps are the layout grid, not part of the control size: every
+   panel keeps the same 12px inset and 4px rhythm so a top bar and a vertical
+   panel line their widgets up, whatever each panel's scale happens to be. */
+.chrome-panel > .panel-widgets,
+.chrome-panel > .panel-actions,
+#sidebar .sidebar-top,
+#sidebar .sidebar-bottom {
+  gap: 4px;
+}
+
+.chrome-panel .nav-btn {
+  width: calc(32px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+  border-radius: calc(var(--nb-radius-chrome) * var(--panel-scale, 1));
+}
+
+/* The Napture menu shares the nav button's control height, so the mark sits
+   on the same centre line as refresh, back and forward. Its 28px badge plus
+   the old vertical padding made it a couple of pixels taller than a nav
+   button; the label still widens it when it is not collapsed. */
+.chrome-panel .panel-widget--brand .brand-menu-btn {
+  height: calc(32px * var(--panel-scale, 1));
+  min-height: calc(32px * var(--panel-scale, 1));
+  border-radius: calc(var(--nb-radius-chrome) * var(--panel-scale, 1));
+}
+
+.chrome-panel .win-btn {
+  width: calc(32px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+  border-radius: calc(var(--nb-radius-chrome) * var(--panel-scale, 1));
+}
+
+.chrome-panel .sidebar-action-btn {
+  width: calc(36px * var(--panel-scale, 1));
+  height: calc(36px * var(--panel-scale, 1));
+}
+
+.chrome-panel .nav-btn svg,
+.chrome-panel .win-btn svg,
+.chrome-panel .sidebar-action-btn svg {
+  width: max(10px, calc(14px * var(--panel-scale, 1)));
+  height: max(10px, calc(14px * var(--panel-scale, 1)));
+}
+
+.chrome-panel .brand-logo {
+  width: calc(22px * var(--panel-scale, 1));
+  height: calc(22px * var(--panel-scale, 1));
+}
+
+.chrome-panel .brand-title {
+  font-size: max(10px, calc(15px * var(--panel-scale, 1)));
+}
+
+.chrome-panel #address-container {
+  height: calc(36px * var(--panel-scale, 1));
+  min-height: 18px;
+  padding-left: calc(12px * var(--panel-scale, 1));
+  padding-right: calc(12px * var(--panel-scale, 1));
+  gap: calc(8px * var(--panel-scale, 1));
+  border-radius: calc(var(--nb-radius-chrome) * var(--panel-scale, 1));
+}
+
+.chrome-panel--vertical .panel-widget--urlbar #address-container {
+  height: calc(34px * var(--panel-scale, 1));
+}
+
+.chrome-panel #address-input,
+.chrome-panel #address-input::placeholder,
+.chrome-panel .address-display {
+  font-size: max(9px, calc(13px * var(--panel-scale, 1)));
+}
+
+.chrome-panel .tab-favicon {
+  width: calc(20px * var(--panel-scale, 1));
+  height: calc(20px * var(--panel-scale, 1));
+}
+
+.chrome-panel .tab-favicon img {
+  width: calc(16px * var(--panel-scale, 1));
+  height: calc(16px * var(--panel-scale, 1));
+}
+
+.chrome-panel .tab-title {
+  font-size: max(9px, calc(13px * var(--panel-scale, 1)));
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tab,
+#header-bar .panel-widget--tabs .tab {
+  width: calc(190px * var(--panel-scale, 1));
+  min-width: calc(190px * var(--panel-scale, 1));
+  max-width: calc(230px * var(--panel-scale, 1));
+  flex-basis: calc(190px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+  min-height: calc(32px * var(--panel-scale, 1));
+  padding-left: calc(8px * var(--panel-scale, 1));
+  padding-right: calc(8px * var(--panel-scale, 1));
+  gap: calc(6px * var(--panel-scale, 1));
+  border-radius: calc(var(--nb-radius-chrome) * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--tabs .tabs-empty,
+#header-bar .panel-widget--tabs .tabs-empty {
+  width: calc(170px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--tabs[data-display="icons"] .tab,
+#header-bar .panel-widget--tabs[data-display="icons"] .tab {
+  width: calc(30px * var(--panel-scale, 1));
+  min-width: calc(30px * var(--panel-scale, 1));
+  max-width: calc(30px * var(--panel-scale, 1));
+  flex-basis: calc(30px * var(--panel-scale, 1));
+  height: calc(30px * var(--panel-scale, 1));
+  min-height: calc(30px * var(--panel-scale, 1));
+  max-height: calc(30px * var(--panel-scale, 1));
+  padding: 0;
+}
+
+.chrome-panel--horizontal .panel-widget--tabs[data-display="icons"] .tabs-empty,
+#header-bar .panel-widget--tabs[data-display="icons"] .tabs-empty {
+  width: calc(30px * var(--panel-scale, 1)) !important;
+  min-width: calc(30px * var(--panel-scale, 1)) !important;
+  max-width: calc(30px * var(--panel-scale, 1)) !important;
+  height: calc(30px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks {
+  width: max(24px, calc(40px * var(--panel-scale, 1)));
+  min-width: max(24px, calc(40px * var(--panel-scale, 1)));
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-item {
+  width: calc(32px * var(--panel-scale, 1));
+  min-width: calc(32px * var(--panel-scale, 1));
+  max-width: calc(32px * var(--panel-scale, 1));
+  flex-basis: calc(32px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+  min-height: calc(32px * var(--panel-scale, 1));
+  max-height: calc(32px * var(--panel-scale, 1));
+}
+
+/* The icon and full display modes set their own fixed tile sizes, so they
+   need the same scale applied with their more specific selectors. */
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="icons"] .bookmark-item,
+#header-bar .panel-widget--bookmarks[data-display="icons"] .bookmark-item {
+  width: calc(30px * var(--panel-scale, 1));
+  min-width: calc(30px * var(--panel-scale, 1));
+  max-width: calc(30px * var(--panel-scale, 1));
+  flex-basis: calc(30px * var(--panel-scale, 1));
+  height: calc(30px * var(--panel-scale, 1));
+  min-height: calc(30px * var(--panel-scale, 1));
+  max-height: calc(30px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-item,
+#header-bar .panel-widget--bookmarks[data-display="full"] .bookmark-item {
+  width: calc(190px * var(--panel-scale, 1));
+  min-width: calc(190px * var(--panel-scale, 1));
+  max-width: calc(230px * var(--panel-scale, 1));
+  flex-basis: calc(190px * var(--panel-scale, 1));
+  height: calc(32px * var(--panel-scale, 1));
+  min-height: calc(32px * var(--panel-scale, 1));
+  padding-left: calc(8px * var(--panel-scale, 1)) !important;
+  padding-right: calc(8px * var(--panel-scale, 1)) !important;
+  gap: calc(6px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--pinned .shortcut-btn {
+  width: calc(30px * var(--panel-scale, 1));
+  height: calc(30px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--pinned .shortcut-icon {
+  font-size: calc(16px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] .shortcut-btn {
+  height: calc(30px * var(--panel-scale, 1));
+  min-height: calc(30px * var(--panel-scale, 1));
+  max-width: calc(170px * var(--panel-scale, 1));
+  padding-left: calc(8px * var(--panel-scale, 1));
+  padding-right: calc(8px * var(--panel-scale, 1));
+  gap: calc(6px * var(--panel-scale, 1));
+}
+
+.panel-widget .shortcut-label {
+  font-size: max(9px, calc(12.5px * var(--panel-scale, 1)));
+}
+
+.chrome-panel #page-actions-btn {
+  width: calc(24px * var(--panel-scale, 1));
+  height: calc(24px * var(--panel-scale, 1));
+  border-radius: calc(6px * var(--panel-scale, 1));
+}
+
+.chrome-panel #zoom-indicator {
+  height: calc(22px * var(--panel-scale, 1));
+  padding-left: calc(7px * var(--panel-scale, 1));
+  padding-right: calc(7px * var(--panel-scale, 1));
+  font-size: max(9px, calc(11px * var(--panel-scale, 1)));
+}
+
+.chrome-panel--horizontal .panel-widget--separator {
+  flex-basis: calc(9px * var(--panel-scale, 1));
+  width: calc(9px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-separator-line {
+  height: calc(22px * var(--panel-scale, 1));
+}
+
+.chrome-panel--vertical > .panel-widgets .panel-separator-line,
+#sidebar .sidebar-top .panel-separator-line {
+  margin: calc(4px * var(--panel-scale, 1)) 0;
+}
+
+/* The settings button for the panel popover. */
+.panel-editor-btn--icon {
+  width: 29px;
+  padding: 0;
+  justify-content: center;
+}
+
+.panel-editor-btn.is-active {
+  background: var(--nb-accent-soft);
+  color: var(--nb-popup-text);
+}
+
+/* --------------------------------------------------------------------------
+   Panel border
+   A hairline on the edge that faces the page. Turning the border off hides
+   every divider on this panel without changing the layout around it.
+   -------------------------------------------------------------------------- */
+.chrome-panel.panel-border-off,
+#sidebar.panel-border-off {
+  border-color: transparent !important;
+}
+
+.chrome-panel.panel-border-on::after {
+  content: '';
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  /* The same strengthened hairline as the layout separators, so the panel
+     border reads as a deliberate divider rather than a faint seam. */
+  background-color: var(--nb-border-strong);
+}
+
+/* The line is drawn inside the panel's page-facing edge and the structural
+   border on that side is made transparent, so exactly one hairline shows and
+   the page viewport can never paint over it. */
+.chrome-panel.panel-border-on[data-edge="top"] {
+  border-bottom-color: transparent !important;
+}
+
+.chrome-panel.panel-border-on[data-edge="top"]::after {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+}
+
+.chrome-panel.panel-border-on[data-edge="bottom"] {
+  border-top-color: transparent !important;
+}
+
+.chrome-panel.panel-border-on[data-edge="bottom"]::after {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+}
+
+.chrome-panel.panel-border-on[data-edge="left"] {
+  border-right-color: transparent !important;
+}
+
+.chrome-panel.panel-border-on[data-edge="left"]::after {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 1px;
+}
+
+.chrome-panel.panel-border-on[data-edge="right"] {
+  border-left-color: transparent !important;
+}
+
+.chrome-panel.panel-border-on[data-edge="right"]::after {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
 }

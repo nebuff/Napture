@@ -214,6 +214,9 @@
   --nb-radius-sm: 6px;
   --nb-radius-md: 8px;
   --nb-radius-lg: 10px;
+  /* One curve for the toolbar, docked panels and their widgets: nav buttons,
+     the address bar, tabs and tiles all share the same corner radius. */
+  --nb-radius-chrome: 10px;
   --nb-radius-xl: 12px;
   --nb-radius-2xl: 14px;
   --nb-radius-3xl: 16px;
@@ -422,6 +425,7 @@ body.light-theme {
 
   --border-color: var(--nb-border-subtle);
   --border-overlay: var(--nb-border-subtle);
+  --border-subtle: var(--nb-border-subtle);
   --border-focus: var(--nb-border-focus);
 
   --text-primary: var(--nb-text-primary);
@@ -473,6 +477,7 @@ body.light-theme,
   --bg-active: var(--nb-bg-active);
   --border-color: var(--nb-border);
   --border-overlay: var(--nb-border);
+  --border-subtle: var(--nb-border);
   --text-primary: var(--nb-text-primary);
   --text-secondary: var(--nb-text-secondary);
   --text-muted: var(--nb-text-muted);

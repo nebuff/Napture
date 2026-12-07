@@ -16,6 +16,8 @@ if (typeof require !== 'undefined') {
   containerStore = require('./containers');
 }
 
+const { PANEL_LAYOUT_THEMES } = require('./panel-layout-themes');
+
 // The single global design system (napture/styles/design-system.css). The
 // shared-ui module owns the cache; keep the local name for the template sites.
 function getDesignSystemCss() {
@@ -150,6 +152,12 @@ function escapeHtmlText(value) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function buildPanelLayoutPresetOptions() {
+  return PANEL_LAYOUT_THEMES.map((preset) => (
+    '<option value="' + escapeHtmlText(preset.id) + '">' + escapeHtmlText(preset.name) + '</option>'
+  )).join('');
 }
 
 function getDefaultSettings() {
@@ -534,6 +542,24 @@ function buildSettingsPage() {
     .row-desc {
       font-size: 12px;
       color: var(--text-secondary);
+    }
+
+    /* Panel layout presets */
+    .panel-layout-preset-row select {
+      min-width: 220px;
+      max-width: 340px;
+    }
+
+    @media (max-width: 540px) {
+      .panel-layout-preset-row {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+
+      .panel-layout-preset-row select {
+        width: 100%;
+        max-width: none;
+      }
     }
 
     /* Widevine troubleshooting disclosure */
@@ -1142,7 +1168,7 @@ function buildSettingsPage() {
     .builder-section {
       background: rgba(255, 255, 255, 0.02);
       border: 1px solid var(--border-color);
-      border-radius: 12px;
+      border-radius: var(--nb-radius-chrome);
       padding: 12px 16px;
       display: flex;
       flex-direction: column;
@@ -1179,7 +1205,7 @@ function buildSettingsPage() {
       padding: 8px 12px;
       background: rgba(14, 15, 20, 0.95);
       border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 10px;
+      border-radius: var(--nb-radius-chrome);
       min-height: 42px;
       width: 100%;
       box-sizing: border-box;
@@ -1192,7 +1218,7 @@ function buildSettingsPage() {
       gap: 6px;
       padding: 4px 8px;
       background: rgba(255, 255, 255, 0.04);
-      border-radius: 6px;
+      border-radius: var(--nb-radius-chrome);
       border: 1px solid rgba(255, 255, 255, 0.08);
       font-size: 11px;
       font-weight: 600;
@@ -1205,7 +1231,7 @@ function buildSettingsPage() {
       align-items: center;
       justify-content: center;
       height: 28px;
-      border-radius: 6px;
+      border-radius: var(--nb-radius-chrome);
       font-size: 11px;
       background: rgba(255, 255, 255, 0.06);
       color: var(--text-primary);
@@ -1228,7 +1254,7 @@ function buildSettingsPage() {
       min-width: 130px;
       max-width: 440px;
       height: 28px;
-      border-radius: 8px;
+      border-radius: var(--nb-radius-chrome);
       background: rgba(0, 0, 0, 0.4);
       border: 1px solid rgba(127, 140, 255, 0.3);
       color: var(--text-muted);
@@ -1246,7 +1272,7 @@ function buildSettingsPage() {
       height: 24px;
       border: 1px dashed rgba(255, 255, 255, 0.2);
       background: rgba(255, 255, 255, 0.02);
-      border-radius: 6px;
+      border-radius: var(--nb-radius-chrome);
       color: var(--text-muted);
       font-size: 10px;
       display: flex;
@@ -1283,7 +1309,7 @@ function buildSettingsPage() {
       padding: 10px;
       background: rgba(0, 0, 0, 0.25);
       border: 1px dashed rgba(255, 255, 255, 0.12);
-      border-radius: 10px;
+      border-radius: var(--nb-radius-chrome);
       align-items: center;
       transition: background 0.2s ease, border-color 0.2s ease;
     }
@@ -1300,7 +1326,7 @@ function buildSettingsPage() {
       padding: 6px 10px;
       background: var(--bg-hover);
       border: 1px solid var(--border-color);
-      border-radius: 8px;
+      border-radius: var(--nb-radius-chrome);
       font-size: 12px;
       color: var(--text-primary);
       cursor: grab;
@@ -1430,7 +1456,7 @@ function buildSettingsPage() {
       padding: 8px 12px;
       background: rgba(255, 255, 255, 0.03);
       border: 1px solid var(--border-color);
-      border-radius: 8px;
+      border-radius: var(--nb-radius-chrome);
       cursor: grab;
       transition: all 0.15s ease;
       user-select: none;
@@ -2114,6 +2140,18 @@ function buildSettingsPage() {
         <div class="section" id="sec-toolbar">
           <div class="section-header"><h2 class="section-title">${t('sec_toolbar')}</h2></div>
           <div class="card-group">
+            <div class="card-row panel-layout-preset-row">
+              <div class="row-info">
+                <label class="row-label" for="panel-layout-preset">Panel layout</label>
+                <div class="row-desc">Start from a basic layout. Applying one replaces your current panel layout.</div>
+              </div>
+              <select id="panel-layout-preset" aria-label="Panel layout">
+                <option value="">Choose a layout…</option>
+                ${buildPanelLayoutPresetOptions()}
+              </select>
+            </div>
+          </div>
+          <div class="card-group">
             <div class="card-row" id="home-url-row">
               <div class="row-info">
                 <div class="row-label">${t('home_url_label')}</div>
@@ -2134,13 +2172,6 @@ function buildSettingsPage() {
                 <div class="row-desc">${t('inline_autocomplete_desc')}</div>
               </div>
               <label class="switch"><input type="checkbox" id="setting-inlineAutocomplete" ${settings.inlineAutocomplete ? 'checked' : ''}><span class="slider"></span></label>
-            </div>
-            <div class="card-row">
-              <div class="row-info">
-                <div class="row-label">${t('full_url_label')}</div>
-                <div class="row-desc">${t('full_url_desc')}</div>
-              </div>
-              <label class="switch"><input type="checkbox" id="setting-showFullUrl" ${settings.showFullUrl ? 'checked' : ''}><span class="slider"></span></label>
             </div>
             <div class="card-row">
               <div class="row-info">
@@ -2795,6 +2826,11 @@ function buildSettingsPage() {
 
   <script>
 ${getReleaseNotesSource()}
+    const LAYOUT_PRESETS = ${JSON.stringify(PANEL_LAYOUT_THEMES.map((preset) => ({
+      id: preset.id,
+      name: preset.name,
+      layout: preset.layout
+    })))};
     const navItems = document.querySelectorAll('.nav-item');
     const sections = document.querySelectorAll('.section');
     const searchInput = document.getElementById('search-filter');
@@ -3162,7 +3198,6 @@ ${getReleaseNotesSource()}
       'setting-searchEngine': 'searchEngine',
       'setting-addressSuggestions': 'addressSuggestions',
       'setting-inlineAutocomplete': 'inlineAutocomplete',
-      'setting-showFullUrl': 'showFullUrl',
       'setting-blockCookies': 'blockCookies',
       'setting-doNotTrack': 'doNotTrack',
       'setting-httpsOnly': 'httpsOnly',
@@ -3980,6 +4015,25 @@ ${getReleaseNotesSource()}
       });
     }
 
+    // --- Panel layout presets ---
+    const layoutPresetSelect = document.getElementById('panel-layout-preset');
+    if (layoutPresetSelect) {
+      layoutPresetSelect.addEventListener('change', async () => {
+        const preset = LAYOUT_PRESETS.find((candidate) => candidate.id === layoutPresetSelect.value);
+        if (!preset) return;
+        layoutPresetSelect.disabled = true;
+        try {
+          await persistSetting('panelLayout', JSON.stringify(preset.layout));
+          showToast(preset.name + ' layout applied');
+        } catch (error) {
+          showToast('Could not apply the panel layout');
+        } finally {
+          layoutPresetSelect.disabled = false;
+          layoutPresetSelect.value = '';
+        }
+      });
+    }
+
     // --- Toolbar Customizer Visual Builder Controller ---
     const DEFAULT_TOOLBAR_LAYOUT = [
       { id: 'home-btn', type: 'system', name: 'Home Button', enabled: true },
@@ -4075,7 +4129,6 @@ ${getReleaseNotesSource()}
       { id: 'home-btn', type: 'system', name: 'Home', desc: 'Open home page', category: 'Navigation', icon: '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>' },
       { id: 'downloads-btn', type: 'system', name: 'Downloads', desc: 'Recent downloads popup', category: 'Tools', icon: '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>' },
       { id: 'history-btn', type: 'system', name: 'History', desc: 'Browsing history popup', category: 'Tools', icon: '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>' },
-      { id: 'bookmarks-btn', type: 'system', name: 'Bookmarks', desc: 'Toggle bookmarks sidebar', category: 'Tools', icon: '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>' },
       { id: 'newtab-btn', type: 'system', name: 'New Tab', desc: 'Open new browsing tab', category: 'Tools', icon: '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>' },
       { id: 'address-container', type: 'system', name: 'Address Bar & Search', desc: 'URL and search bar', category: 'Address', isAddressBar: true, icon: '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>' },
       { id: 'template-margin', type: 'margin', name: 'Flexible Space', desc: 'Expanding spacer block', category: 'Layout', isMultiple: true, icon: '<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline><polyline points="12 19 5 12 12 5"></polyline></svg>' },

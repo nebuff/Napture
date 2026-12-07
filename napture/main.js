@@ -323,6 +323,7 @@ const {
   clearOverlayTeardown,
   initOmnibarPopupOverlay,
   showOmnibarPopup,
+  activeWidgetPopupPosition,
   initContextMenuOverlay,
   showCustomContextMenu,
   initPageColorPickerOverlay,
@@ -1304,7 +1305,10 @@ app.on('open-file', (event, filepath) => {
   }
 });
 
-const gotTheLock = app.requestSingleInstanceLock();
+// Development launches always start a fresh process. Otherwise `npm start`
+// with an older dev window still open only focuses that window, which keeps
+// running the previous main/renderer code. Packaged builds keep the lock.
+const gotTheLock = app.isPackaged ? app.requestSingleInstanceLock() : true;
 if (!gotTheLock) {
   app.quit();
 } else {
@@ -1877,6 +1881,7 @@ function createWarmWindow() {
     mruTabs: [],
     activeTabId: null,
     lastViewportBounds: null,
+    viewportInsets: null,
     isHtmlFullscreen: false,
     tabs: new Set(),
     pinnedTabs: new Set(),
@@ -2048,6 +2053,7 @@ function createBrowserWindow(options = {}) {
     mruTabs: [],
     activeTabId: null,
     lastViewportBounds: null,
+    viewportInsets: null,
     isHtmlFullscreen: false,
     tabs: new Set(),
     pinnedTabs: new Set(),
@@ -2088,7 +2094,9 @@ function createBrowserWindow(options = {}) {
     }
     console.log(`[Renderer Console] ${msg}`);
   });
-  win.webContents.on('render-process-gone', (e, d) => console.error('[Renderer Process Gone]', d));
+  win.webContents.on('render-process-gone', (e, d) => {
+    console.error('[Renderer Process Gone]', d);
+  });
   win.webContents.on('unresponsive', () => console.error('[Renderer Unresponsive]'));
 
   win.on('show', () => {
@@ -2250,7 +2258,9 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
 
   // Compute bounds matching #viewport-placeholder. Callers that pass
   // useLiveBounds (window resize, tab switch) rebuild the layout from the
-  // cached sidebar offset; otherwise the renderer's last measured bounds win.
+  // chrome insets last measured by the renderer; otherwise the renderer's
+  // exact last bounds win. The old fixed 52px header fallback ignored custom
+  // top panels, so switching tabs moved the page under the link bar.
   let x, y, w, h;
 
   if (!useLiveBounds && state.lastViewportBounds && state.lastViewportBounds.width > 0 && state.lastViewportBounds.height > 0) {
@@ -2258,9 +2268,14 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     y = Math.max(0, Math.round(state.lastViewportBounds.y));
     w = Math.max(0, Math.min(Math.round(state.lastViewportBounds.width), winW - x));
     h = Math.max(0, Math.min(Math.round(state.lastViewportBounds.height), winH - y));
+  } else if (state.viewportInsets) {
+    const insets = state.viewportInsets;
+    x = Math.max(0, Math.min(Math.round(insets.left), winW));
+    y = Math.max(0, Math.min(Math.round(insets.top), winH));
+    w = Math.max(0, winW - x - Math.max(0, Math.round(insets.right)));
+    h = Math.max(0, winH - y - Math.max(0, Math.round(insets.bottom)));
   } else {
-    // Layout constants: cached sidebar width, right/bottom padding 12px,
-    // header height 48px, top padding 4px.
+    // First launch before the renderer has measured the chrome: legacy layout.
     x = Number.isFinite(state.sidebarWidth) ? state.sidebarWidth : 240;
     y = 52;
     w = Math.max(0, winW - x - 12);
@@ -2535,6 +2550,23 @@ function setupTabView(view, tabId, win) {
 
   const getTargetWin = () => getWindowByTabId(tabId) || win;
   const state = getWindowState(win);
+
+  // While the panel/toolbar editor is open the parked page view can keep
+  // native keyboard focus (notably on Wayland). Keys then never reach the
+  // chrome fields that hold DOM focus, so relay them to the chrome web
+  // contents while editing.
+  webContents.on('before-input-event', (event, input) => {
+    if (!input || input.type !== 'keyDown' || event.defaultPrevented) return;
+    if (input.control || input.meta || input.alt) return;
+    if (!input.key || input.key === 'Unidentified' || input.key === 'Process') return;
+    const targetWin = getTargetWin();
+    if (!targetWin || targetWin.isDestroyed()) return;
+    const targetState = getWindowState(targetWin);
+    if (!targetState || !targetState.isToolbarCustomizing) return;
+    if (!targetWin.webContents || targetWin.webContents.isDestroyed() || targetWin.webContents.isFocused()) return;
+    event.preventDefault();
+    forwardEditingInputToChrome(targetWin, input);
+  });
 
   // Configure initial non-zero bounds so view is never zero-sized when created/warmed
   if (win && !win.isDestroyed()) {
@@ -4259,7 +4291,7 @@ require('./main/ipc/window-controls')({
 // events once the cursor crosses the sidebar edge. Mirror them back to the
 // chrome renderer through `before-mouse-event`, using screen-relative deltas
 // so the width can never jump because a view was repositioned mid-frame.
-const SIDEBAR_WIDTH_MIN = 200;
+const SIDEBAR_WIDTH_MIN = 140;
 const SIDEBAR_WIDTH_MAX = 520;
 const SIDEBAR_WIDTH_DEFAULT = 240;
 
@@ -4435,6 +4467,25 @@ function adoptDetachedTabIntoWindow(newWin, tabId, url, title) {
 }
 
 
+
+// Replays a keystroke pressed in the page view into the chrome web contents so
+// the focused editor field receives it even when native focus stayed on the
+// parked page view.
+function forwardEditingInputToChrome(win, input) {
+  if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) return;
+  const modifiers = [];
+  if (input.shift) modifiers.push('shift');
+  if (input.control) modifiers.push('control');
+  if (input.alt) modifiers.push('alt');
+  if (input.meta) modifiers.push('meta');
+  try {
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: input.key, modifiers });
+    if (input.key.length === 1) {
+      win.webContents.sendInputEvent({ type: 'char', keyCode: input.key, modifiers });
+    }
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: input.key, modifiers });
+  } catch (e) {}
+}
 
 function setupKeyboardShortcuts(targetWebContents) {
   if (!targetWebContents || targetWebContents.isDestroyed()) return;
@@ -7015,6 +7066,7 @@ require('./main/ipc/omnibar-popup')({
   getWindowFromWebContents,
   getWindowState,
   showOmnibarPopup,
+  activeWidgetPopupPosition,
   hideOmnibarPopup,
   dismissPagePopups,
   resolveStoredThemeColor,

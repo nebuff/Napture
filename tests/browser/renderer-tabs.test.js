@@ -398,6 +398,71 @@ describe('Renderer tab management', () => {
     });
   });
 
+  describe('horizontal tab strip scrolling', () => {
+    function mockStripOverflow(scrollWidth, clientWidth) {
+      Object.defineProperty(tabsContainer, 'scrollWidth', { configurable: true, value: scrollWidth });
+      Object.defineProperty(tabsContainer, 'clientWidth', { configurable: true, value: clientWidth });
+      let scrollLeft = 0;
+      Object.defineProperty(tabsContainer, 'scrollLeft', {
+        configurable: true,
+        get: () => scrollLeft,
+        set: (value) => { scrollLeft = value; }
+      });
+      return () => scrollLeft;
+    }
+
+    function restoreStrip() {
+      delete tabsContainer.scrollWidth;
+      delete tabsContainer.clientWidth;
+      delete tabsContainer.scrollLeft;
+      document.getElementById('sidebar').classList.remove('chrome-panel--horizontal');
+    }
+
+    it('scrolls an overflowing top strip horizontally with the mouse wheel', () => {
+      document.getElementById('sidebar').classList.add('chrome-panel--horizontal');
+      const readScrollLeft = mockStripOverflow(1200, 400);
+
+      try {
+        const wheel = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+        tabsContainer.dispatchEvent(wheel);
+
+        expect(readScrollLeft()).toBe(120);
+        expect(wheel.defaultPrevented).toBe(true);
+      } finally {
+        restoreStrip();
+      }
+    });
+
+    it('keeps the scroll position when the tab list is rebuilt', () => {
+      document.getElementById('sidebar').classList.add('chrome-panel--horizontal');
+      const readScrollLeft = mockStripOverflow(1200, 400);
+
+      try {
+        tabsContainer.scrollLeft = 240;
+        renderer.renderTabs();
+
+        expect(readScrollLeft()).toBe(240);
+      } finally {
+        restoreStrip();
+      }
+    });
+
+    it('leaves the wheel alone when every tab fits', () => {
+      document.getElementById('sidebar').classList.add('chrome-panel--horizontal');
+      const readScrollLeft = mockStripOverflow(400, 400);
+
+      try {
+        const wheel = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+        tabsContainer.dispatchEvent(wheel);
+
+        expect(readScrollLeft()).toBe(0);
+        expect(wheel.defaultPrevented).toBe(false);
+      } finally {
+        restoreStrip();
+      }
+    });
+  });
+
   describe('updateNavButtons', () => {
     it('enables and disables both navigation buttons independently', () => {
       renderer.updateNavButtons(true, false);

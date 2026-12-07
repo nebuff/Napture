@@ -184,11 +184,15 @@ describe('Renderer script globals', () => {
     expect(typeof dom.window.loadBookmarks).toBe('function');
     expect(typeof dom.window.createTab).toBe('function');
 
-    await waitFor(() => Array.isArray(dom.window.tabs) && dom.window.tabs.length > 0);
+    // Renderer startup is asynchronous and the first tab is created after its
+    // own timers; a parallel suite can easily push that past the 1s default.
+    await waitFor(() => Array.isArray(dom.window.tabs) && dom.window.tabs.length > 0, 5000);
     expect(dom.window.tabs).toHaveLength(1);
     expect(dom.window.tabs[0].url).toBe('napture://welcome');
     expect(errors.map(describeError)).toEqual([]);
-  });
+    // Booting the whole renderer in a real jsdom can take several seconds when
+    // the suite runs in parallel; the default 5s limit is not about this test.
+  }, 15000);
 
   it('loads the omnibar popup scripts in one shared scope without errors', () => {
     const { dom, scripts, errors } = loadPopupPage();

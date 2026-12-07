@@ -30,6 +30,32 @@
     #popup-container.animate {
       animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
     }
+    /* Active Widgets uses the real activity-card markup in a native overlay
+       above the page, instead of a DOM menu below the page view. */
+    #popup-container.active-widgets-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: auto;
+      width: 100%;
+      height: auto;
+      max-width: none;
+      max-height: 100%;
+      padding: 8px;
+      box-sizing: border-box;
+      overflow: auto;
+      background: var(--popup-bg);
+      border: 1px solid var(--popup-border);
+      border-radius: 14px;
+      -webkit-app-region: no-drag;
+    }
+    #popup-container.active-widgets-overlay .activity-cards-container {
+      display: flex !important;
+      width: 100%;
+      margin: 0;
+      padding: 0;
+    }
   </style>
 </head>
 <body class="dark-theme">

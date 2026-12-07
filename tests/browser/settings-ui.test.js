@@ -1072,3 +1072,180 @@ describe('Settings Software Updater UI & Invariants', () => {
   });
 });
 
+describe('Toolbar panel layouts', () => {
+  const { PANEL_LAYOUT_THEMES } = require('../../napture/panel-layout-themes');
+
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  it('removes the Show Full URL setting from Toolbar Settings', () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const html = buildSettingsPage();
+
+    expect(html).not.toContain('id="setting-showFullUrl"');
+    expect(html).not.toContain('Show Full URL in Address Display');
+    expect(html).not.toContain("'setting-showFullUrl': 'showFullUrl'");
+
+    // The per-widget URL display option still owns the underlying setting.
+    expect(html).toContain('id="setting-inlineAutocomplete"');
+  });
+
+  it('renders a simple layout preset selector with basic names', () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const html = buildSettingsPage();
+
+    expect(PANEL_LAYOUT_THEMES.map((preset) => preset.name)).toEqual([
+      'Tab strip with toolbar and bookmarks',
+      'Sidebar for tabs with linkbar at top',
+      'Sidebar for tabs with top linkbar'
+    ]);
+
+    expect(html).toContain('id="panel-layout-preset"');
+    for (const preset of PANEL_LAYOUT_THEMES) {
+      expect(html).toContain('<option value="' + preset.id + '">' + preset.name + '</option>');
+    }
+
+    // The old card gallery, preview artwork and confirmation dialog are gone.
+    expect(html).not.toContain('data-panel-layout-theme');
+    expect(html).not.toContain('layout-theme-preview');
+    expect(html).not.toContain('lp-frame');
+    expect(html).not.toContain('modal-panel-layout-confirm');
+
+    // The selector is the first thing in the Toolbar section, before the old settings.
+    expect(html.indexOf('id="panel-layout-preset"')).toBeLessThan(html.indexOf('id="setting-homeUrl"'));
+  });
+
+  it('keeps every preset structurally valid for the panel engine', () => {
+    for (const theme of PANEL_LAYOUT_THEMES) {
+      const panels = theme.layout.panels;
+      const widgets = panels.reduce((list, panel) => list.concat(panel.widgets), []);
+      const ids = widgets.map((widget) => widget.id);
+
+      expect(theme.layout.version).toBe(4);
+      expect(panels.some((panel) => panel.id === 'panel-top')).toBe(true);
+      expect(ids).toContain('brand-menu-btn');
+      expect(ids).toContain('address-container');
+      expect(new Set(ids).size).toBe(ids.length);
+
+      if (theme.id === 'chrome') {
+        expect(panels.some((panel) => panel.id === 'panel-sidebar')).toBe(false);
+        expect(panels.filter((panel) => panel.edge === 'top')).toHaveLength(3);
+        expect(ids).toContain('pinned');
+        expect(ids).toContain('bookmarks');
+      } else {
+        expect(panels.find((panel) => panel.id === 'panel-sidebar').edge).toBe('left');
+      }
+    }
+  });
+
+  it('ships the tuned Chrome layout with Active Widgets in the toolbar', () => {
+    const chrome = PANEL_LAYOUT_THEMES.find((theme) => theme.id === 'chrome');
+    expect(chrome).toBeTruthy();
+
+    const toolbar = chrome.layout.panels.find((panel) => panel.id === 'panel-top');
+    expect(toolbar.widgets.map((widget) => widget.id)).toEqual([
+      'back-btn', 'forward-btn', 'reload-btn', 'home-btn', 'spacer-mxcnkqlx-94',
+      'address-container', 'chrome-toolbar-spacer', 'active-widgets', 'downloads-btn', 'history-btn'
+    ]);
+  });
+
+  it('ships the tuned Arc layout with navigation and bottom actions in the left panel', () => {
+    const arc = PANEL_LAYOUT_THEMES.find((theme) => theme.id === 'arc');
+    expect(arc).toBeTruthy();
+
+    const top = arc.layout.panels.find((panel) => panel.id === 'panel-top');
+    const sidebar = arc.layout.panels.find((panel) => panel.id === 'panel-sidebar');
+    expect(top).toMatchObject({ edge: 'top', thickness: 38, border: false, sidebarCutoff: true });
+    expect(top.widgets.map((widget) => widget.id)).toEqual([
+      'brand-menu-btn', 'arc-top-spacer', 'window-controls'
+    ]);
+    expect(sidebar).toMatchObject({ edge: 'left', thickness: 300, border: false });
+    expect(sidebar.widgets.map((widget) => widget.id)).toEqual([
+      'back-btn', 'forward-btn', 'arc-nav-spacer', 'reload-btn', 'address-container',
+      'pinned', 'bookmarks', 'tabs', 'active-widgets', 'downloads-btn', 'arc-bottom-spacer', 'newtab-btn'
+    ]);
+  });
+
+  it('ships the tuned Napture layout with toolbar navigation and bottom actions in the left panel', () => {
+    const napture = PANEL_LAYOUT_THEMES.find((theme) => theme.id === 'napture');
+    expect(napture).toBeTruthy();
+
+    const top = napture.layout.panels.find((panel) => panel.id === 'panel-top');
+    const sidebar = napture.layout.panels.find((panel) => panel.id === 'panel-sidebar');
+    expect(top).toMatchObject({ edge: 'top', thickness: 48, border: false });
+    expect(top.widgets.map((widget) => widget.id)).toEqual([
+      'brand-menu-btn', 'back-btn', 'forward-btn', 'reload-btn', 'home-btn',
+      'napture-nav-spacer', 'address-container', 'napture-top-spacer', 'window-controls'
+    ]);
+    expect(sidebar).toMatchObject({ edge: 'left', thickness: 240, border: false });
+    expect(sidebar.widgets.map((widget) => widget.id)).toEqual([
+      'pinned', 'napture-sidebar-separator', 'bookmarks', 'tabs', 'active-widgets', 'newtab-btn',
+      'napture-bottom-spacer-a', 'history-btn', 'napture-bottom-spacer-b', 'downloads-btn'
+    ]);
+  });
+
+
+  it('applies the chosen layout immediately and clears the selector', async () => {
+    const savedSettings = [];
+    const api = {
+      saveSetting: (key, value) => {
+        savedSettings.push({ key, value });
+        return Promise.resolve(true);
+      },
+      getSettings: () => Promise.resolve({}),
+      extensionsList: () => Promise.resolve([]),
+      onExtensionsChanged: () => () => {},
+      onSettingChanged: () => () => {},
+      onSettingsNavigate: () => () => {},
+      onBrowserDataImported: () => () => {},
+      isDefaultBrowser: () => Promise.resolve(false),
+      checkForUpdates: () => Promise.resolve({ updateAvailable: false })
+    };
+
+    const dom = new JSDOM(buildPage(), {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureAPI = new Proxy(api, {
+          get(target, prop) {
+            if (prop in target) return target[prop];
+            return () => Promise.resolve(null);
+          }
+        });
+        window.scrollTo = () => {};
+      }
+    });
+
+    function buildPage() {
+      return require('../../napture/settings-ui').buildSettingsPage();
+    }
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const document = dom.window.document;
+      const select = document.getElementById('panel-layout-preset');
+      expect(select).not.toBeNull();
+      expect(select.value).toBe('');
+
+      select.value = 'napture';
+      select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(savedSettings).toHaveLength(1);
+      expect(savedSettings[0].key).toBe('panelLayout');
+
+      const layout = JSON.parse(savedSettings[0].value);
+      expect(layout.version).toBe(4);
+      expect(layout.panels.map((panel) => panel.id)).toEqual(['panel-top', 'panel-sidebar']);
+      expect(layout.panels[0].widgets.some((widget) => widget.id === 'address-container')).toBe(true);
+      expect(layout.panels[0].widgets.some((widget) => widget.id === 'brand-menu-btn')).toBe(true);
+      expect(layout.panels[1].widgets.some((widget) => widget.id === 'pinned')).toBe(true);
+      expect(select.value).toBe('');
+      expect(select.disabled).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+

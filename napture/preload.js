@@ -491,6 +491,35 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   toggleOmnibarPopup: (payload) => ipcRenderer.send('toggle-omnibar-popup', payload),
   hideOmnibarPopup: () => ipcRenderer.send('hide-omnibar-popup'),
+  // Compact Active Widgets menus are rendered in the native popup overlay above
+  // the page. Returning true tells the renderer not to fall back to a DOM menu
+  // (which the native page view would cover).
+  showActiveWidgetsOverlay: (payload) => {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    ipcRenderer.send('toggle-omnibar-popup', {
+      type: 'active-widgets',
+      rect: data.rect || null,
+      data: {
+        html: typeof data.html === 'string' ? data.html : '',
+        width: data.width,
+        height: data.height,
+        placement: data.placement
+      }
+    });
+    return true;
+  },
+  hideActiveWidgetsOverlay: () => ipcRenderer.send('hide-omnibar-popup'),
+  activeWidgetsOverlayHover: (hovered) => ipcRenderer.send('active-widgets-overlay-hover', !!hovered),
+  onActiveWidgetsOverlayHover: (callback) => {
+    const subscription = (event, hovered) => callback(!!hovered);
+    ipcRenderer.on('active-widgets-overlay-hover', subscription);
+    return () => ipcRenderer.removeListener('active-widgets-overlay-hover', subscription);
+  },
+  onActiveWidgetsOverlayClosed: (callback) => {
+    const subscription = () => callback();
+    ipcRenderer.on('active-widgets-overlay-closed', subscription);
+    return () => ipcRenderer.removeListener('active-widgets-overlay-closed', subscription);
+  },
   setOmnibarPopupHeight: (height) => ipcRenderer.send('set-omnibar-popup-height', height),
   omnibarPopupAction: (action, data) => ipcRenderer.send('omnibar-popup-action', { action, data }),
   onOmnibarPopupAction: (callback) => {

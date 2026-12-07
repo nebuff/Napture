@@ -166,12 +166,50 @@ ipcMain.on('warmup-tab', (event, { tabId, url }) => {
   }
 });
 
+// Keyboard focus follows a native WebContentsView, and parking that view does
+// not hand focus back to the window's own web contents. Focus the chrome once
+// when editing opens; page-view keys are forwarded into it as a fallback.
+function focusWindowChrome(win) {
+  if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) return;
+  try { win.focus(); } catch (e) {}
+  try { win.webContents.focus(); } catch (e) {}
+}
+
 ipcMain.on('set-toolbar-customizing', (event, isCustomizing) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const state = getWindowState(win);
   if (state) {
     state.isToolbarCustomizing = isCustomizing;
-    resizeActiveView(win);
+    const view = getActiveView(win);
+    if (isCustomizing) {
+      // Detach the page view instead of only parking it. An attached child
+      // WebContentsView can keep native keyboard focus (notably on Wayland),
+      // leaving the editor fields unable to receive typing. With the view out
+      // of the window hierarchy the chrome web contents is the only focus
+      // target.
+      if (view && win.contentView && win.contentView.children.includes(view)) {
+        try { win.contentView.removeChildView(view); } catch (e) {}
+      }
+      resizeActiveView(win);
+      focusWindowChrome(win);
+    } else {
+      resizeActiveView(win);
+      // Put the page back below the browser chrome and its popups.
+      if (view && win.contentView && !win.contentView.children.includes(view)) {
+        try {
+          win.contentView.addChildView(view, 0);
+          for (const overlay of [state.suggestionsView, state.contextMenuView, state.omnibarPopupView]) {
+            if (overlay && win.contentView.children.includes(overlay)) {
+              win.contentView.removeChildView(overlay);
+              win.contentView.addChildView(overlay);
+            }
+          }
+        } catch (e) {}
+      }
+      if (view && view.webContents && !view.webContents.isDestroyed()) {
+        try { view.webContents.focus(); } catch (e) {}
+      }
+    }
   }
 });
 

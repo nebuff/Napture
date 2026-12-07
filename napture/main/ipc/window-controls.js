@@ -46,9 +46,24 @@ ipcMain.on('resize-view-contents', (event, bounds) => {
   if (!bounds || typeof bounds !== 'object') return;
   if (bounds.width <= 0 || bounds.height <= 0) return;
   state.lastViewportBounds = bounds;
-  // Keep the sidebar offset around: it is the fallback used after tab switches
-  // (which deliberately drop the cached viewport bounds).
-  if (Number.isFinite(bounds.x)) state.sidebarWidth = Math.round(bounds.x);
+  // Keep the measured chrome frame around: it is the fallback used after tab
+  // switches (which deliberately drop the exact cached viewport bounds).
+  // Custom top panels make the old fixed toolbar height wrong, so store the
+  // actual left/top/right/bottom insets around the page. Resizing the window
+  // then recomputes the page area without guessing panel heights.
+  if (Number.isFinite(bounds.x) && Number.isFinite(bounds.y) &&
+      Number.isFinite(bounds.width) && Number.isFinite(bounds.height)) {
+    const content = win.getContentBounds();
+    const left = Math.max(0, Math.round(bounds.x));
+    const top = Math.max(0, Math.round(bounds.y));
+    state.viewportInsets = {
+      left,
+      top,
+      right: Math.max(0, content.width - left - Math.round(bounds.width)),
+      bottom: Math.max(0, content.height - top - Math.round(bounds.height))
+    };
+    state.sidebarWidth = left;
+  }
   resizeActiveView(win);
   if (state.isPageColorPickerVisible && state.pageColorPickerView) {
     const activeView = getActiveView(win);
