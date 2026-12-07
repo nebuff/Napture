@@ -63,6 +63,7 @@ const PANEL_LAYOUT_THEMES = [
             spacer('spacer-mxcnkqlx-94'),
             ADDRESS,
             spacer('chrome-toolbar-spacer'),
+            widget('active-widgets', 'active'),
             widget('downloads-btn', 'system'),
             widget('history-btn', 'system')
           ])
@@ -93,7 +94,7 @@ const PANEL_LAYOUT_THEMES = [
           edge: 'top',
           thickness: 38,
           border: false,
-          sidebarCutoff: false,
+          sidebarCutoff: true,
           widgets: [
             BRAND,
             spacer('arc-top-spacer'),
@@ -115,6 +116,7 @@ const PANEL_LAYOUT_THEMES = [
             widget('pinned', 'pinned', { display: 'icons' }),
             widget('bookmarks', 'bookmarks', { display: 'full' }),
             widget('tabs', 'tabs', { display: 'full' }),
+            widget('active-widgets', 'active'),
             widget('downloads-btn', 'system'),
             spacer('arc-bottom-spacer'),
             widget('newtab-btn', 'system')
@@ -159,6 +161,7 @@ const PANEL_LAYOUT_THEMES = [
             separator('napture-sidebar-separator'),
             widget('bookmarks', 'bookmarks', { display: 'full' }),
             widget('tabs', 'tabs', { display: 'full' }),
+            widget('active-widgets', 'active'),
             widget('newtab-btn', 'system'),
             spacer('napture-bottom-spacer-a'),
             widget('history-btn', 'system'),
@@ -203,6 +206,7 @@ const PANEL_LAYOUT_THEMES = [
             widget('pinned', 'pinned', { display: 'icons' }),
             widget('bookmarks', 'bookmarks', { display: 'full' }),
             widget('tabs', 'tabs', { display: 'full' }),
+            widget('active-widgets', 'active'),
             widget('downloads-btn', 'system'),
             widget('history-btn', 'system'),
             spacer('zen-bottom-spacer'),

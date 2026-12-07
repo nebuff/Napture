@@ -1102,6 +1102,11 @@ describe('Toolbar panel layout themes', () => {
       expect(html).toContain('layout-theme-preview--' + theme.id);
     }
 
+    // Every preview shows the Active Widgets pulse chip from "npm start".
+    expect(html.match(/class="lp-active"/g)).toHaveLength(PANEL_LAYOUT_THEMES.length);
+    expect(html).toContain('.lp-active');
+    expect(html).toContain('.lp-frame--napture .lp-active');
+
     expect(html).toContain('id="modal-panel-layout-confirm"');
     expect(html).toContain('id="btn-confirm-panel-layout"');
     expect(html).toContain('id="btn-cancel-panel-layout"');
@@ -1133,20 +1138,31 @@ describe('Toolbar panel layout themes', () => {
     }
   });
 
+  it('ships the tuned Chrome layout with Active Widgets in the toolbar', () => {
+    const chrome = PANEL_LAYOUT_THEMES.find((theme) => theme.id === 'chrome');
+    expect(chrome).toBeTruthy();
+
+    const toolbar = chrome.layout.panels.find((panel) => panel.id === 'panel-top');
+    expect(toolbar.widgets.map((widget) => widget.id)).toEqual([
+      'back-btn', 'forward-btn', 'reload-btn', 'home-btn', 'spacer-mxcnkqlx-94',
+      'address-container', 'chrome-toolbar-spacer', 'active-widgets', 'downloads-btn', 'history-btn'
+    ]);
+  });
+
   it('ships the tuned Arc layout with navigation and bottom actions in the left panel', () => {
     const arc = PANEL_LAYOUT_THEMES.find((theme) => theme.id === 'arc');
     expect(arc).toBeTruthy();
 
     const top = arc.layout.panels.find((panel) => panel.id === 'panel-top');
     const sidebar = arc.layout.panels.find((panel) => panel.id === 'panel-sidebar');
-    expect(top).toMatchObject({ edge: 'top', thickness: 38, border: false });
+    expect(top).toMatchObject({ edge: 'top', thickness: 38, border: false, sidebarCutoff: true });
     expect(top.widgets.map((widget) => widget.id)).toEqual([
       'brand-menu-btn', 'arc-top-spacer', 'window-controls'
     ]);
     expect(sidebar).toMatchObject({ edge: 'left', thickness: 300, border: false });
     expect(sidebar.widgets.map((widget) => widget.id)).toEqual([
       'back-btn', 'forward-btn', 'arc-nav-spacer', 'reload-btn', 'address-container',
-      'pinned', 'bookmarks', 'tabs', 'downloads-btn', 'arc-bottom-spacer', 'newtab-btn'
+      'pinned', 'bookmarks', 'tabs', 'active-widgets', 'downloads-btn', 'arc-bottom-spacer', 'newtab-btn'
     ]);
   });
 
@@ -1163,7 +1179,7 @@ describe('Toolbar panel layout themes', () => {
     ]);
     expect(sidebar).toMatchObject({ edge: 'left', thickness: 240, border: false });
     expect(sidebar.widgets.map((widget) => widget.id)).toEqual([
-      'pinned', 'napture-sidebar-separator', 'bookmarks', 'tabs', 'newtab-btn',
+      'pinned', 'napture-sidebar-separator', 'bookmarks', 'tabs', 'active-widgets', 'newtab-btn',
       'napture-bottom-spacer-a', 'history-btn', 'napture-bottom-spacer-b', 'downloads-btn'
     ]);
   });
@@ -1181,7 +1197,7 @@ describe('Toolbar panel layout themes', () => {
     expect(top.widgets.find((widget) => widget.id === 'address-container').width).toBe(900);
     expect(sidebar).toMatchObject({ edge: 'left', thickness: 230, border: false });
     expect(sidebar.widgets.map((widget) => widget.id)).toEqual([
-      'reload-btn', 'back-btn', 'forward-btn', 'pinned', 'bookmarks', 'tabs',
+      'reload-btn', 'back-btn', 'forward-btn', 'pinned', 'bookmarks', 'tabs', 'active-widgets',
       'downloads-btn', 'history-btn', 'zen-bottom-spacer', 'newtab-btn'
     ]);
   });

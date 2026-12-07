@@ -157,6 +157,15 @@ function escapeHtmlText(value) {
 // Tiny browser mockups for the layout gallery. They are intentionally
 // CSS-only: they stay sharp at any size and follow the settings theme,
 // unlike screenshots that would go stale whenever the chrome changes.
+// Active Widgets is a pulse chip in the real chrome, so the previews draw the
+// same glyph wherever the corresponding theme places the widget.
+const ACTIVE_WIDGET_PREVIEW =
+  '<span class="lp-active">' +
+    '<svg viewBox="0 0 16 7" preserveAspectRatio="none">' +
+      '<path d="M0 3.5h3l1.5-3 2.5 6 2.5-6 1.5 3h5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path>' +
+    '</svg>' +
+  '</span>';
+
 const PANEL_LAYOUT_THEME_PREVIEWS = {
   chrome:
     '<span class="lp-frame lp-frame--chrome">' +
@@ -171,6 +180,7 @@ const PANEL_LAYOUT_THEME_PREVIEWS = {
       '<span class="lp-bar lp-bar--chrome-toolbar">' +
         '<span class="lp-nav"></span><span class="lp-nav"></span><span class="lp-nav"></span>' +
         '<span class="lp-omnibox"></span>' +
+        ACTIVE_WIDGET_PREVIEW +
         '<span class="lp-actiondots"><span></span><span></span></span>' +
       '</span>' +
       '<span class="lp-bar lp-bar--bookmarks">' +
@@ -193,6 +203,7 @@ const PANEL_LAYOUT_THEME_PREVIEWS = {
           '<span class="lp-row lp-row--active"></span>' +
           '<span class="lp-row"></span>' +
           '<span class="lp-row lp-row--short"></span>' +
+          ACTIVE_WIDGET_PREVIEW +
           '<span class="lp-bottomrow"><span></span><span></span></span>' +
         '</span>' +
         '<span class="lp-page lp-page--arc"></span>' +
@@ -214,6 +225,7 @@ const PANEL_LAYOUT_THEME_PREVIEWS = {
           '<span class="lp-row lp-row--active"></span>' +
           '<span class="lp-row"></span>' +
           '<span class="lp-row lp-row--short"></span>' +
+          ACTIVE_WIDGET_PREVIEW +
           '<span class="lp-bottomrow"><span></span><span></span><span></span></span>' +
         '</span>' +
         '<span class="lp-page lp-page--napture"></span>' +
@@ -235,6 +247,7 @@ const PANEL_LAYOUT_THEME_PREVIEWS = {
           '<span class="lp-row lp-row--active"></span>' +
           '<span class="lp-row"></span>' +
           '<span class="lp-row lp-row--short"></span>' +
+          ACTIVE_WIDGET_PREVIEW +
           '<span class="lp-bottomrow"><span></span><span></span><span></span></span>' +
         '</span>' +
         '<span class="lp-page lp-page--zen"></span>' +
@@ -883,6 +896,39 @@ function buildSettingsPage() {
       height: 5px;
       border-radius: 50%;
       background: #c7d2e5;
+    }
+
+    .lp-active {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 12px;
+      height: 8px;
+      flex: 0 0 auto;
+      border-radius: 2px;
+      color: #0f766e;
+      background: rgba(15, 118, 110, 0.14);
+    }
+
+    .lp-active svg {
+      display: block;
+      width: 9px;
+      height: 5px;
+    }
+
+    .lp-frame--arc .lp-active {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.24);
+    }
+
+    .lp-frame--napture .lp-active {
+      color: #aab3ff;
+      background: rgba(127, 140, 255, 0.22);
+    }
+
+    .lp-frame--zen .lp-active {
+      color: #4f7a5b;
+      background: rgba(95, 138, 106, 0.2);
     }
 
     .lp-nav {
