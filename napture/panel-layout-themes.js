@@ -84,7 +84,7 @@ const PANEL_LAYOUT_THEMES = [
   {
     id: 'arc',
     name: 'Arc',
-    description: 'Left-panel-first: navigation, address bar and tabs live in the rail.',
+    description: 'A navigation row, address bar, pins and tabs in the left panel, with actions along the bottom.',
     layout: {
       version: LAYOUT_VERSION,
       panels: [
@@ -92,7 +92,8 @@ const PANEL_LAYOUT_THEMES = [
           id: 'panel-top',
           edge: 'top',
           thickness: 38,
-          border: true,
+          border: false,
+          sidebarCutoff: false,
           widgets: [
             BRAND,
             spacer('arc-top-spacer'),
@@ -103,16 +104,19 @@ const PANEL_LAYOUT_THEMES = [
           id: 'panel-sidebar',
           edge: 'left',
           thickness: 300,
-          border: true,
+          border: false,
+          sidebarCutoff: false,
           widgets: [
-            ADDRESS,
             widget('back-btn', 'system'),
             widget('forward-btn', 'system'),
+            spacer('arc-nav-spacer'),
             widget('reload-btn', 'system'),
-            separator('arc-sidebar-separator'),
+            ADDRESS,
             widget('pinned', 'pinned', { display: 'icons' }),
-            widget('tabs', 'tabs', { display: 'full' }),
             widget('bookmarks', 'bookmarks', { display: 'full' }),
+            widget('tabs', 'tabs', { display: 'full' }),
+            widget('downloads-btn', 'system'),
+            spacer('arc-bottom-spacer'),
             widget('newtab-btn', 'system')
           ]
         }
@@ -122,7 +126,7 @@ const PANEL_LAYOUT_THEMES = [
   {
     id: 'napture',
     name: 'Napture',
-    description: 'The original hardcoded top bar and left panel layout.',
+    description: 'Toolbar navigation and address bar up top, with pins, tabs and bottom actions in the left panel.',
     layout: {
       version: LAYOUT_VERSION,
       panels: [
@@ -130,17 +134,17 @@ const PANEL_LAYOUT_THEMES = [
           id: 'panel-top',
           edge: 'top',
           thickness: 48,
-          border: true,
+          border: false,
+          sidebarCutoff: false,
           widgets: [
             BRAND,
             widget('back-btn', 'system'),
             widget('forward-btn', 'system'),
             widget('reload-btn', 'system'),
             widget('home-btn', 'system'),
+            spacer('napture-nav-spacer'),
             ADDRESS,
             spacer('napture-top-spacer'),
-            widget('downloads-btn', 'system'),
-            widget('history-btn', 'system'),
             WINDOW_CONTROLS
           ]
         },
@@ -148,13 +152,18 @@ const PANEL_LAYOUT_THEMES = [
           id: 'panel-sidebar',
           edge: 'left',
           thickness: 240,
-          border: true,
+          border: false,
+          sidebarCutoff: false,
           widgets: [
             widget('pinned', 'pinned', { display: 'icons' }),
             separator('napture-sidebar-separator'),
             widget('bookmarks', 'bookmarks', { display: 'full' }),
             widget('tabs', 'tabs', { display: 'full' }),
-            widget('newtab-btn', 'system')
+            widget('newtab-btn', 'system'),
+            spacer('napture-bottom-spacer-a'),
+            widget('history-btn', 'system'),
+            spacer('napture-bottom-spacer-b'),
+            widget('downloads-btn', 'system')
           ]
         }
       ]

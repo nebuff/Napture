@@ -1133,6 +1133,41 @@ describe('Toolbar panel layout themes', () => {
     }
   });
 
+  it('ships the tuned Arc layout with navigation and bottom actions in the left panel', () => {
+    const arc = PANEL_LAYOUT_THEMES.find((theme) => theme.id === 'arc');
+    expect(arc).toBeTruthy();
+
+    const top = arc.layout.panels.find((panel) => panel.id === 'panel-top');
+    const sidebar = arc.layout.panels.find((panel) => panel.id === 'panel-sidebar');
+    expect(top).toMatchObject({ edge: 'top', thickness: 38, border: false });
+    expect(top.widgets.map((widget) => widget.id)).toEqual([
+      'brand-menu-btn', 'arc-top-spacer', 'window-controls'
+    ]);
+    expect(sidebar).toMatchObject({ edge: 'left', thickness: 300, border: false });
+    expect(sidebar.widgets.map((widget) => widget.id)).toEqual([
+      'back-btn', 'forward-btn', 'arc-nav-spacer', 'reload-btn', 'address-container',
+      'pinned', 'bookmarks', 'tabs', 'downloads-btn', 'arc-bottom-spacer', 'newtab-btn'
+    ]);
+  });
+
+  it('ships the tuned Napture layout with toolbar navigation and bottom actions in the left panel', () => {
+    const napture = PANEL_LAYOUT_THEMES.find((theme) => theme.id === 'napture');
+    expect(napture).toBeTruthy();
+
+    const top = napture.layout.panels.find((panel) => panel.id === 'panel-top');
+    const sidebar = napture.layout.panels.find((panel) => panel.id === 'panel-sidebar');
+    expect(top).toMatchObject({ edge: 'top', thickness: 48, border: false });
+    expect(top.widgets.map((widget) => widget.id)).toEqual([
+      'brand-menu-btn', 'back-btn', 'forward-btn', 'reload-btn', 'home-btn',
+      'napture-nav-spacer', 'address-container', 'napture-top-spacer', 'window-controls'
+    ]);
+    expect(sidebar).toMatchObject({ edge: 'left', thickness: 240, border: false });
+    expect(sidebar.widgets.map((widget) => widget.id)).toEqual([
+      'pinned', 'napture-sidebar-separator', 'bookmarks', 'tabs', 'newtab-btn',
+      'napture-bottom-spacer-a', 'history-btn', 'napture-bottom-spacer-b', 'downloads-btn'
+    ]);
+  });
+
   it('asks before overwriting and only saves after confirmation', async () => {
     const savedSettings = [];
     const api = {

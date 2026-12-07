@@ -187,12 +187,13 @@ const PANEL_LAYOUT_THEME_PREVIEWS = {
       '</span>' +
       '<span class="lp-body">' +
         '<span class="lp-side lp-side--arc">' +
-          '<span class="lp-omnibox"></span>' +
           '<span class="lp-navrow"><span></span><span></span><span></span></span>' +
+          '<span class="lp-omnibox"></span>' +
+          '<span class="lp-pinrow"><span></span><span></span><span></span></span>' +
           '<span class="lp-row lp-row--active"></span>' +
           '<span class="lp-row"></span>' +
           '<span class="lp-row lp-row--short"></span>' +
-          '<span class="lp-pinrow"><span></span><span></span><span></span></span>' +
+          '<span class="lp-bottomrow"><span></span><span></span></span>' +
         '</span>' +
         '<span class="lp-page lp-page--arc"></span>' +
       '</span>' +
@@ -201,7 +202,8 @@ const PANEL_LAYOUT_THEME_PREVIEWS = {
     '<span class="lp-frame lp-frame--napture">' +
       '<span class="lp-bar lp-bar--napture">' +
         '<span class="lp-branddot"></span>' +
-        '<span class="lp-nav"></span><span class="lp-nav"></span><span class="lp-nav"></span>' +
+        '<span class="lp-nav"></span><span class="lp-nav"></span><span class="lp-nav"></span><span class="lp-nav"></span>' +
+        '<span class="lp-flex"></span>' +
         '<span class="lp-omnibox"></span>' +
         '<span class="lp-flex"></span>' +
         '<span class="lp-windowdots"><span></span><span></span><span></span></span>' +
@@ -212,6 +214,7 @@ const PANEL_LAYOUT_THEME_PREVIEWS = {
           '<span class="lp-row lp-row--active"></span>' +
           '<span class="lp-row"></span>' +
           '<span class="lp-row lp-row--short"></span>' +
+          '<span class="lp-bottomrow"><span></span><span></span><span></span></span>' +
         '</span>' +
         '<span class="lp-page lp-page--napture"></span>' +
       '</span>' +
@@ -1075,8 +1078,30 @@ function buildSettingsPage() {
       background: #3a4370;
     }
 
+    .lp-side--napture .lp-bottomrow span {
+      background: #3a4370;
+    }
+
+    .lp-side--arc .lp-pinrow {
+      margin-top: 0;
+    }
+
     .lp-side--arc .lp-pinrow span {
       background: rgba(255, 255, 255, 0.75);
+    }
+
+    .lp-bottomrow {
+      display: flex;
+      justify-content: space-between;
+      margin-top: auto;
+    }
+
+    .lp-bottomrow span {
+      display: block;
+      width: 6px;
+      height: 6px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.65);
     }
 
     @media (max-width: 980px) {
