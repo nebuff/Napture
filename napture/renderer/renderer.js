@@ -5649,6 +5649,9 @@ if (window.naptureAPI && typeof window.naptureAPI.getSharedPinnedTabs === 'funct
     const s = await window.naptureAPI.getSettings();
     if (s) {
       currentSettings = { ...currentSettings, ...s };
+      // Keep the test/documentation hook on the live object; this second load
+      // replaces the object the first one published.
+      window.currentSettings = currentSettings;
       applySettingsToUI();
       if (typeof loadToolbarState === 'function') loadToolbarState();
       if (typeof renderToolbarCustomizable === 'function') renderToolbarCustomizable();

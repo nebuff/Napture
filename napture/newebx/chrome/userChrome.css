@@ -4114,10 +4114,11 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
   z-index: 9900;
 }
 
-/* Sidebar cut-off: only the selected row in a stacked bar stops where the left
-   rail begins. The rail grows up to the full-width row above it. The dock
+/* Sidebar cut-off: only the rows in a stacked bar that touch a rail stop where
+   that rail begins. The rail grows up to the full-width row above it. The dock
    itself lets pointer events fall through in the freed strip, while its panels
-   keep receiving them. */
+   keep receiving them. Either dock can be the rail, and a bar between two
+   rails stops at both edges. */
 #app[data-sidebar-cutoff-top] #panel-dock-top,
 #app[data-sidebar-cutoff-bottom] #panel-dock-bottom {
   pointer-events: none;
@@ -4131,9 +4132,10 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
 #app[data-sidebar-cutoff-top] #panel-dock-top > .chrome-panel[data-sidebar-cutoff],
 #app[data-sidebar-cutoff-bottom] #panel-dock-bottom > .chrome-panel[data-sidebar-cutoff] {
   box-sizing: border-box;
-  width: calc(100% - var(--sidebar-cutoff-width, 0px)) !important;
-  max-width: calc(100% - var(--sidebar-cutoff-width, 0px)) !important;
-  margin-left: var(--sidebar-cutoff-width, 0px);
+  width: calc(100% - var(--sidebar-cutoff-left-width, 0px) - var(--sidebar-cutoff-right-width, 0px)) !important;
+  max-width: calc(100% - var(--sidebar-cutoff-left-width, 0px) - var(--sidebar-cutoff-right-width, 0px)) !important;
+  margin-left: var(--sidebar-cutoff-left-width, 0px);
+  margin-right: var(--sidebar-cutoff-right-width, 0px);
 }
 
 #app[data-sidebar-cutoff-top] #main-container,
@@ -4141,18 +4143,21 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
   overflow: visible;
 }
 
-#app[data-sidebar-cutoff-top] #panel-dock-left {
+#app[data-sidebar-cutoff-top] #panel-dock-left,
+#app[data-sidebar-cutoff-top] #panel-dock-right {
   position: relative;
   top: calc(-1 * var(--sidebar-cutoff-top, 0px));
   height: calc(100% + var(--sidebar-cutoff-top, 0px));
 }
 
-#app[data-sidebar-cutoff-bottom] #panel-dock-left {
+#app[data-sidebar-cutoff-bottom] #panel-dock-left,
+#app[data-sidebar-cutoff-bottom] #panel-dock-right {
   position: relative;
   height: calc(100% + var(--sidebar-cutoff-bottom, 0px));
 }
 
-#app[data-sidebar-cutoff-top][data-sidebar-cutoff-bottom] #panel-dock-left {
+#app[data-sidebar-cutoff-top][data-sidebar-cutoff-bottom] #panel-dock-left,
+#app[data-sidebar-cutoff-top][data-sidebar-cutoff-bottom] #panel-dock-right {
   height: calc(100% + var(--sidebar-cutoff-top, 0px) + var(--sidebar-cutoff-bottom, 0px));
 }
 

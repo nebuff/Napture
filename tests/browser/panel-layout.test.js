@@ -212,6 +212,146 @@ describe('KDE-style panel and widget chrome', () => {
     expect(allWidgets()).toHaveLength(beforeEscape);
   });
 
+  it('replaces a blank custom link draft instead of leaving it behind', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const config = document.getElementById('panel-widget-config');
+    const blankLinks = () => panelLayout.getLayout().panels
+      .flatMap((panel) => panel.widgets)
+      .filter((widget) => widget.type === 'link' && !widget.url);
+
+    document.querySelector('#customizer-palette-grid [data-catalog-id="template-link"]').click();
+    expect(blankLinks()).toHaveLength(1);
+    const firstDraft = blankLinks()[0];
+
+    // Placing another link opens the new card and drops the first blank draft.
+    document.querySelector('#customizer-palette-grid [data-catalog-id="template-link"]').click();
+    expect(config.classList.contains('hidden')).toBe(false);
+    expect(blankLinks()).toHaveLength(1);
+    expect(blankLinks()[0].id).not.toBe(firstDraft.id);
+    expect(document.querySelector('[data-widget-id="' + firstDraft.id + '"]')).toBeNull();
+
+    // Opening a different widget's card is also an abandon, not a way to strand
+    // a half-configured button in the panel.
+    document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('mouseenter'));
+    document.querySelector('#panel-widget-tooltip [data-tooltip-configure]').click();
+    expect(config.classList.contains('hidden')).toBe(false);
+    expect(config.querySelector('[data-widget-option="icons"]')).not.toBeNull();
+    expect(blankLinks()).toHaveLength(0);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('keeps a saved custom link when its settings card closes', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const config = document.getElementById('panel-widget-config');
+    const savedLink = () => panelLayout.getLayout().panels
+      .flatMap((panel) => panel.widgets)
+      .find((widget) => widget.type === 'link');
+
+    document.querySelector('#customizer-palette-grid [data-catalog-id="template-link"]').click();
+    config.querySelector('#panel-widget-link-name').value = 'Example';
+    config.querySelector('#panel-widget-link-url').value = 'example.com';
+    config.querySelector('[data-widget-link-form]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const widget = savedLink();
+    expect(widget).toMatchObject({ name: 'Example', url: 'https://example.com' });
+
+    const openSavedCard = () => {
+      document.querySelector('[data-widget-id="' + widget.id + '"]').dispatchEvent(new MouseEvent('mouseenter'));
+      document.querySelector('#panel-widget-tooltip [data-tooltip-configure]').click();
+      expect(config.classList.contains('hidden')).toBe(false);
+    };
+
+    // X and Escape only close a configured link; they must not delete it.
+    openSavedCard();
+    config.querySelector('[data-widget-config-close]').click();
+    expect(config.classList.contains('hidden')).toBe(true);
+    expect(savedLink()).toBeTruthy();
+    expect(document.querySelector('[data-widget-id="' + widget.id + '"]')).not.toBeNull();
+
+    openSavedCard();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(config.classList.contains('hidden')).toBe(true);
+    expect(savedLink()).toBeTruthy();
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('keeps a blank link draft while the form has no usable URL', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const config = document.getElementById('panel-widget-config');
+    const blankLinks = () => panelLayout.getLayout().panels
+      .flatMap((panel) => panel.widgets)
+      .filter((widget) => widget.type === 'link' && !widget.url);
+    const submit = () => config.querySelector('[data-widget-link-form]')
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    document.querySelector('#customizer-palette-grid [data-catalog-id="template-link"]').click();
+    // Nothing typed: the card stays open and the draft is untouched.
+    submit();
+    expect(config.classList.contains('hidden')).toBe(false);
+    expect(blankLinks()).toHaveLength(1);
+
+    // An unusable URL is rejected instead of saving a dead button.
+    config.querySelector('#panel-widget-link-name').value = 'Broken';
+    config.querySelector('#panel-widget-link-url').value = 'http://';
+    submit();
+    expect(config.classList.contains('hidden')).toBe(false);
+    const draft = blankLinks()[0];
+    expect(draft.url).toBe('');
+    expect(draft.name).toBeUndefined();
+
+    // X still cleans up a rejected draft.
+    config.querySelector('[data-widget-config-close]').click();
+    expect(blankLinks()).toHaveLength(0);
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('drops a persisted blank link draft on the next load', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const config = document.getElementById('panel-widget-config');
+
+    document.querySelector('#customizer-palette-grid [data-catalog-id="template-link"]').click();
+    const stored = JSON.parse(localStorage.getItem('napture-panel-layout'));
+    expect(stored.panels.some((panel) => panel.widgets.some((widget) => widget.type === 'link' && !widget.url))).toBe(true);
+
+    // The placeholder is not a real link: sanitizing the saved snapshot drops
+    // it, which is what a restart with the settings card still open does.
+    panelLayout.syncFromSettings();
+    expect(panelLayout.getLayout().panels.some((panel) => panel.widgets.some((widget) => widget.type === 'link'))).toBe(false);
+    expect(config.classList.contains('hidden')).toBe(true);
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('derives a custom link name from the URL host', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const config = document.getElementById('panel-widget-config');
+
+    document.querySelector('#customizer-palette-grid [data-catalog-id="template-link"]').click();
+    config.querySelector('#panel-widget-link-url').value = 'www.example.com/path';
+    config.querySelector('[data-widget-link-form]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    const widget = panelLayout.getLayout().panels
+      .flatMap((panel) => panel.widgets)
+      .find((candidate) => candidate.type === 'link');
+    expect(widget).toMatchObject({ name: 'example.com', url: 'https://www.example.com/path' });
+    expect(document.querySelector('[data-widget-id="' + widget.id + '"]')).not.toBeNull();
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
   it('stacks panels on the same edge and reorders them above or below', () => {
     panelLayout.enterEditMode();
     const addPanel = (edge) => {
@@ -1408,7 +1548,7 @@ describe('KDE-style panel and widget chrome', () => {
     cutoff.checked = true;
     cutoff.dispatchEvent(new Event('change', { bubbles: true }));
     expect(app.dataset.sidebarCutoffTop).toBe('true');
-    expect(Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-width'))).toBeGreaterThan(0);
+    expect(Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-left-width'))).toBeGreaterThan(0);
     expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('48px');
     expect(panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-top').sidebarCutoff).toBe(true);
     expect(JSON.parse(localStorage.getItem('napture-panel-layout')).panels.find((panel) => panel.id === 'panel-top').sidebarCutoff).toBe(true);
@@ -1444,10 +1584,10 @@ describe('KDE-style panel and widget chrome', () => {
     railToggle.checked = true;
     railToggle.dispatchEvent(new Event('change', { bubbles: true }));
     expect(app.dataset.sidebarCutoffTop).toBe('true');
-    expect(Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-width'))).toBeGreaterThan(0);
+    expect(Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-left-width'))).toBeGreaterThan(0);
 
-    expect(CHROME_CSS).toMatch(/#app\[data-sidebar-cutoff-top\] #panel-dock-top > \.chrome-panel\[data-sidebar-cutoff\],[\s\S]*?width:\s*calc\(100% - var\(--sidebar-cutoff-width/s);
-    expect(CHROME_CSS).toMatch(/#app\[data-sidebar-cutoff-top\] #panel-dock-left\s*\{[^}]*top:\s*calc\(-1 \* var\(--sidebar-cutoff-top/s);
+    expect(CHROME_CSS).toMatch(/#app\[data-sidebar-cutoff-top\] #panel-dock-top > \.chrome-panel\[data-sidebar-cutoff\],[\s\S]*?width:\s*calc\(100% - var\(--sidebar-cutoff-left-width[^)]*\) - var\(--sidebar-cutoff-right-width/s);
+    expect(CHROME_CSS).toMatch(/#app\[data-sidebar-cutoff-top\] #panel-dock-left,[\s\S]*?\{[^}]*top:\s*calc\(-1 \* var\(--sidebar-cutoff-top/s);
 
     panelLayout.exitEditMode();
     document.getElementById('btn-customizer-restore-defaults').click();
@@ -1504,6 +1644,296 @@ describe('KDE-style panel and widget chrome', () => {
     expect(layout.panels.find((panel) => panel.id === 'panel-top').sidebarCutoff).toBe(false);
     expect(panelTwo.sidebarCutoff).toBe(true);
     expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('44px');
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('cuts off bottom bars and raises the rail through both blocks', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const app = document.getElementById('app');
+    const config = document.getElementById('panel-config');
+
+    document.getElementById('btn-panel-add-panel').click();
+    document.querySelector('#panel-add-panel-menu [data-add-edge="bottom"]').click();
+    const bottomPanel = panelLayout.getLayout().panels.find((panel) => panel.edge === 'bottom');
+    expect(bottomPanel).toBeTruthy();
+
+    document.getElementById('btn-panel-config').click();
+    const bottomToggle = config.querySelector('#panel-config-sidebar-cutoff');
+    bottomToggle.checked = true;
+    bottomToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(bottomPanel.sidebarCutoff).toBe(true);
+    expect(app.dataset.sidebarCutoffBottom).toBe('true');
+    expect(app.dataset.sidebarCutoffTop).toBeUndefined();
+    expect(app.style.getPropertyValue('--sidebar-cutoff-bottom')).toBe('44px');
+    expect(document.getElementById('napture-panel-' + bottomPanel.id).dataset.sidebarCutoff).toBe('true');
+
+    // The top bar can be cut off at the same time; the rail bridges both gaps.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.getElementById('header-bar').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('btn-panel-config').click();
+    const topToggle = config.querySelector('#panel-config-sidebar-cutoff');
+    topToggle.checked = true;
+    topToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(app.dataset.sidebarCutoffTop).toBe('true');
+    expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('48px');
+    expect(app.style.getPropertyValue('--sidebar-cutoff-bottom')).toBe('44px');
+    expect(CHROME_CSS).toMatch(/#app\[data-sidebar-cutoff-top\]\[data-sidebar-cutoff-bottom\] #panel-dock-left,[\s\S]*?height:\s*calc\(100% \+ var\(--sidebar-cutoff-top, 0px\) \+ var\(--sidebar-cutoff-bottom, 0px\)\)/);
+    expect(CHROME_CSS).toMatch(/#app\[data-sidebar-cutoff-top\]\[data-sidebar-cutoff-bottom\] #panel-dock-right/);
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('extends an active cut block when a new row joins the stack', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const app = document.getElementById('app');
+    const config = document.getElementById('panel-config');
+
+    document.getElementById('btn-panel-config').click();
+    const toggle = config.querySelector('#panel-config-sidebar-cutoff');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('48px');
+
+    // A row added below the Top bar joins the block so it still reaches the rail.
+    document.getElementById('btn-panel-add-panel').click();
+    document.querySelector('#panel-add-panel-menu [data-add-edge="top"]').click();
+    const added = panelLayout.getLayout().panels.filter((panel) => panel.edge === 'top').pop();
+    expect(added.sidebarCutoff).toBe(true);
+    expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('92px');
+
+    // A bottom row is the other end of the stack and stays full width.
+    document.getElementById('btn-panel-add-panel').click();
+    document.querySelector('#panel-add-panel-menu [data-add-edge="bottom"]').click();
+    const bottom = panelLayout.getLayout().panels.find((panel) => panel.edge === 'bottom');
+    expect(bottom.sidebarCutoff).toBe(false);
+    expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('92px');
+    expect(app.dataset.sidebarCutoffBottom).toBeUndefined();
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('ignores collapsed empty rows when measuring the cut-off', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const app = document.getElementById('app');
+    const config = document.getElementById('panel-config');
+
+    document.getElementById('btn-panel-add-panel').click();
+    document.querySelector('#panel-add-panel-menu [data-add-edge="top"]').click();
+    const extra = panelLayout.getLayout().panels.filter((panel) => panel.edge === 'top').pop();
+    expect(extra.widgets).toHaveLength(0);
+
+    // Cutting the empty row off includes the Top bar above it, so both rows
+    // form the block while the editor is open.
+    document.getElementById('btn-panel-config').click();
+    let toggle = config.querySelector('#panel-config-sidebar-cutoff');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(extra.sidebarCutoff).toBe(true);
+    expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('44px');
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.getElementById('header-bar').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('btn-panel-config').click();
+    toggle = config.querySelector('#panel-config-sidebar-cutoff');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('92px');
+
+    // Closing the editor collapses the empty row: only the Top bar is drawn,
+    // so the rail may only rise by that bar's height.
+    panelLayout.exitEditMode();
+    const extraEl = document.getElementById('napture-panel-' + extra.id);
+    expect(extraEl.style.display).toBe('none');
+    expect(app.dataset.sidebarCutoffTop).toBe('true');
+    expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('48px');
+
+    panelLayout.enterEditMode();
+    expect(extraEl.style.display).toBe('');
+    expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('92px');
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('treats a right-docked sidebar as the cut-off rail', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const app = document.getElementById('app');
+    const config = document.getElementById('panel-config');
+
+    document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.querySelector('#panel-edge-switch [data-panel-edge="right"]').click();
+    expect(document.getElementById('sidebar').parentElement.id).toBe('panel-dock-right');
+
+    document.getElementById('header-bar').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('btn-panel-config').click();
+    const toggle = config.querySelector('#panel-config-sidebar-cutoff');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+
+    expect(app.dataset.sidebarCutoffTop).toBe('true');
+    expect(app.style.getPropertyValue('--sidebar-cutoff-left-width')).toBe('0px');
+    expect(Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-right-width'))).toBeGreaterThan(0);
+    expect(document.getElementById('header-bar').dataset.sidebarCutoff).toBe('true');
+    expect(CHROME_CSS).toMatch(/margin-right:\s*var\(--sidebar-cutoff-right-width/);
+    expect(CHROME_CSS).toMatch(/#app\[data-sidebar-cutoff-top\] #panel-dock-right[\s\S]*?top:\s*calc\(-1 \* var\(--sidebar-cutoff-top/s);
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('drops the cut-off when the only rail row collapses outside the editor', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const app = document.getElementById('app');
+    const config = document.getElementById('panel-config');
+
+    // Remove the built-in sidebar, then make the left dock an empty extra panel.
+    document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('btn-panel-delete').click();
+    document.getElementById('btn-panel-add-panel').click();
+    document.querySelector('#panel-add-panel-menu [data-add-edge="left"]').click();
+    const rail = panelLayout.getLayout().panels.find((panel) => panel.edge === 'left');
+    expect(rail.widgets).toHaveLength(0);
+
+    document.getElementById('header-bar').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('btn-panel-config').click();
+    const toggle = config.querySelector('#panel-config-sidebar-cutoff');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(app.dataset.sidebarCutoffTop).toBe('true');
+    expect(Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-left-width'))).toBeGreaterThan(0);
+
+    // The empty rail collapses with the editor, so there is no strip to free.
+    panelLayout.exitEditMode();
+    expect(app.dataset.sidebarCutoffTop).toBeUndefined();
+    expect(app.style.getPropertyValue('--sidebar-cutoff-left-width')).toBe('0px');
+
+    panelLayout.enterEditMode();
+    expect(app.dataset.sidebarCutoffTop).toBe('true');
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('migrates edge-wide v3 cut-off flags to the row touching the rail', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+
+    window.currentSettings.panelLayout = JSON.stringify({
+      version: 3,
+      panels: [
+        {
+          id: 'panel-top',
+          edge: 'top',
+          thickness: 48,
+          sidebarCutoff: true,
+          widgets: [
+            { id: 'brand-menu-btn', type: 'brand' },
+            { id: 'address-container', type: 'urlbar' }
+          ]
+        },
+        {
+          id: 'legacy-row',
+          name: 'Legacy row',
+          edge: 'top',
+          thickness: 44,
+          sidebarCutoff: true,
+          widgets: [{ id: 'legacy-link', type: 'link', name: 'Legacy', url: 'https://legacy.example' }]
+        },
+        {
+          id: 'panel-sidebar',
+          edge: 'left',
+          thickness: 240,
+          sidebarCutoff: true,
+          widgets: [{ id: 'tabs', type: 'tabs' }, { id: 'newtab-btn', type: 'system' }]
+        }
+      ]
+    });
+    panelLayout.syncFromSettings();
+
+    const layout = panelLayout.getLayout();
+    const top = layout.panels.find((panel) => panel.id === 'panel-top');
+    const row = layout.panels.find((panel) => panel.id === 'legacy-row');
+    const sidebar = layout.panels.find((panel) => panel.id === 'panel-sidebar');
+    expect(layout.version).toBe(4);
+    expect(top.sidebarCutoff).toBe(false);
+    expect(row.sidebarCutoff).toBe(true);
+    expect(sidebar.sidebarCutoff).toBe(false);
+    expect(document.getElementById('app').style.getPropertyValue('--sidebar-cutoff-top')).toBe('44px');
+    expect(JSON.parse(localStorage.getItem('napture-panel-layout')).version).toBe(4);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.exitEditMode();
+  });
+
+  it('restores the cut-off from the saved layout', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const app = document.getElementById('app');
+    const config = document.getElementById('panel-config');
+    const savedTop = () => JSON.parse(localStorage.getItem('napture-panel-layout')).panels
+      .find((panel) => panel.id === 'panel-top');
+
+    document.getElementById('btn-panel-config').click();
+    const toggle = config.querySelector('#panel-config-sidebar-cutoff');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(savedTop().sidebarCutoff).toBe(true);
+
+    // A reload that lost the in-memory flag must take the saved snapshot.
+    panelLayout.getLayout().panels.forEach((panel) => { delete panel.sidebarCutoff; });
+    panelLayout.syncFromSettings();
+    expect(panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-top').sidebarCutoff).toBe(true);
+    expect(app.dataset.sidebarCutoffTop).toBe('true');
+    expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('48px');
+
+    // Turning it off persists the cleared state too.
+    document.getElementById('btn-panel-config').click();
+    const enabled = config.querySelector('#panel-config-sidebar-cutoff');
+    expect(enabled.checked).toBe(true);
+    enabled.checked = false;
+    enabled.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(savedTop().sidebarCutoff).toBe(false);
+    expect(app.dataset.sidebarCutoffTop).toBeUndefined();
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.exitEditMode();
+  });
+
+  it('drops the cut-off when its row leaves the horizontal edge', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const app = document.getElementById('app');
+    const config = document.getElementById('panel-config');
+
+    document.getElementById('btn-panel-add-panel').click();
+    document.querySelector('#panel-add-panel-menu [data-add-edge="top"]').click();
+    const row = panelLayout.getLayout().panels.filter((panel) => panel.edge === 'top').pop();
+
+    document.getElementById('btn-panel-config').click();
+    const toggle = config.querySelector('#panel-config-sidebar-cutoff');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(row.sidebarCutoff).toBe(true);
+    expect(app.dataset.sidebarCutoffTop).toBe('true');
+
+    // Moving the only cut-off row to a side edge frees the bar again.
+    document.querySelector('#panel-edge-switch [data-panel-edge="left"]').click();
+    expect(row.edge).toBe('left');
+    expect(row.sidebarCutoff).toBeUndefined();
+    expect(app.dataset.sidebarCutoffTop).toBeUndefined();
+
+    // Returning to the top does not silently resurrect the old cut-off.
+    document.querySelector('#panel-edge-switch [data-panel-edge="top"]').click();
+    expect(row.edge).toBe('top');
+    expect(row.sidebarCutoff).toBe(false);
+    expect(app.dataset.sidebarCutoffTop).toBeUndefined();
 
     panelLayout.exitEditMode();
     document.getElementById('btn-customizer-restore-defaults').click();

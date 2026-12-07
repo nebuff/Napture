@@ -199,6 +199,16 @@
     return HORIZONTAL_EDGES.has(panel && panel.edge);
   }
 
+  // A panel with no widgets is collapsed once the editor closes (renderPanel
+  // hides it), so layout geometry must treat it as absent in that state: a
+  // hidden row takes no space and cannot be the row a rail reaches a bar
+  // through.
+  function panelOccupiesSpace(panel) {
+    if (!panel) return false;
+    if (editing) return true;
+    return panel.widgets.some((widget) => widget && widget.enabled !== false);
+  }
+
   function isCorePanel(id) {
     return CORE_PANELS.has(id);
   }
@@ -1710,6 +1720,13 @@
     const panel = getPanel(panelId);
     const item = panel && panel.widgets.find((widget) => widget.id === widgetId);
     if (!item || !widgetCanConfigure(item)) return;
+    // Opening another widget's card abandons an unsaved new link. The only
+    // exception is reopening the same card, which keeps its typed values.
+    const draft = pendingLinkDraft;
+    if (draft && (draft.panelId !== panelId || draft.widgetId !== widgetId) && discardPendingLinkDraft()) {
+      persist();
+      render();
+    }
     const target = (anchor && anchor.isConnected) ? anchor : findWidgetAnchor(widgetId);
     if (!target) return;
     hideWidgetTooltip();
@@ -1720,17 +1737,24 @@
     positionWidgetConfig(target);
   }
 
-  function closeWidgetConfig() {
+  // Drops the blank widget behind an unsaved custom-link card. Returns true
+  // when a widget was removed; the caller owns persisting and re-rendering.
+  function discardPendingLinkDraft() {
     const draft = pendingLinkDraft;
+    if (!draft) return false;
     pendingLinkDraft = null;
+    const panel = getPanel(draft.panelId);
+    const item = panel && panel.widgets.find((widget) => widget.id === draft.widgetId);
+    if (!item || item.url) return false;
+    panel.widgets = panel.widgets.filter((widget) => widget.id !== draft.widgetId);
+    return true;
+  }
+
+  function closeWidgetConfig() {
     widgetConfigTarget = null;
     const config = document.getElementById('panel-widget-config');
     if (config) config.classList.add('hidden');
-    if (!draft) return;
-    const panel = getPanel(draft.panelId);
-    const item = panel && panel.widgets.find((widget) => widget.id === draft.widgetId);
-    if (!item || item.url) return;
-    panel.widgets = panel.widgets.filter((widget) => widget.id !== draft.widgetId);
+    if (!discardPendingLinkDraft()) return;
     persist();
     render();
   }
@@ -1939,6 +1963,17 @@
     return Math.round(panels.reduce((sum, panel) => sum + currentPanelSize(panel), 0));
   }
 
+  // Width a dock contributes as a rail. A dock with no visible panel has no
+  // width even while a removed panel's box is still being cleaned up, and a
+  // collapsed empty panel must not reserve a phantom strip beside the page.
+  function dockRailWidth(dockId, panels) {
+    if (!panels.length) return 0;
+    const dock = document.getElementById(dockId);
+    const rect = dock && dock.getBoundingClientRect ? dock.getBoundingClientRect() : null;
+    if (rect && rect.width > 0) return Math.round(rect.width);
+    return Math.round(panels.reduce((sum, panel) => sum + currentPanelSize(panel), 0));
+  }
+
   // How far the rail must grow to cover the cut-off block. For a top block
   // that is the distance from its first row to the bottom of the dock, so the
   // rail stops against the full-width bar above it. For a bottom block it is
@@ -1962,20 +1997,19 @@
   function updateSidebarCutoff() {
     const app = document.getElementById('app');
     if (!app || !layout) return;
-    const leftPanels = layout.panels.filter((panel) => panel.edge === 'left');
-    const leftDock = document.getElementById('panel-dock-left');
-    const leftRect = leftDock && leftDock.getBoundingClientRect ? leftDock.getBoundingClientRect() : null;
-    let width = leftRect && leftRect.width > 0 ? Math.round(leftRect.width) : 0;
-    if (width <= 0) {
-      width = Math.round(leftPanels.reduce((sum, panel) => sum + currentPanelSize(panel), 0));
-    }
+    const leftPanels = layout.panels.filter((panel) => panel.edge === 'left' && panelOccupiesSpace(panel));
+    const rightPanels = layout.panels.filter((panel) => panel.edge === 'right' && panelOccupiesSpace(panel));
+    const leftWidth = dockRailWidth('panel-dock-left', leftPanels);
+    const rightWidth = dockRailWidth('panel-dock-right', rightPanels);
     const topPanels = layout.panels.filter((panel) => panel.edge === 'top');
     const bottomPanels = layout.panels.filter((panel) => panel.edge === 'bottom');
-    const topCut = topPanels.filter((panel) => panel.sidebarCutoff === true);
-    const bottomCut = bottomPanels.filter((panel) => panel.sidebarCutoff === true);
-    // The rail can be the built-in sidebar or any stack of extra left panels;
-    // the freed strip belongs to the left dock either way.
-    const hasRail = width > 0;
+    // Collapsed empty rows are not part of the cut block; only a row that is
+    // actually drawn can carry the freed strip up to the bar above it.
+    const topCut = topPanels.filter((panel) => panel.sidebarCutoff === true && panelOccupiesSpace(panel));
+    const bottomCut = bottomPanels.filter((panel) => panel.sidebarCutoff === true && panelOccupiesSpace(panel));
+    // The sidebar docks left or right and either dock is a rail. A bar between
+    // two rails stops at both edges; the cut block is the same rows for each.
+    const hasRail = leftWidth > 0 || rightWidth > 0;
     const topOn = hasRail && topCut.length > 0;
     const bottomOn = hasRail && bottomCut.length > 0;
     const topHeight = topOn ? cutoffExtent('panel-dock-top', topCut, 'top') : 0;
@@ -1991,7 +2025,10 @@
       }
     });
 
-    app.style.setProperty('--sidebar-cutoff-width', width + 'px');
+    // The left/right pair drives the mirrored bar and rail rules; either dock
+    // can be the rail, and a bar between two rails stops at both edges.
+    app.style.setProperty('--sidebar-cutoff-left-width', leftWidth + 'px');
+    app.style.setProperty('--sidebar-cutoff-right-width', rightWidth + 'px');
     app.style.setProperty('--sidebar-cutoff-top', topHeight + 'px');
     app.style.setProperty('--sidebar-cutoff-bottom', bottomHeight + 'px');
     if (topOn) app.dataset.sidebarCutoffTop = 'true';
@@ -2655,9 +2692,9 @@
     });
 
     layout.panels.forEach(renderPanel);
-    updateSidebarCutoff();
-    observeCutoffDocks();
 
+    // Show or hide the built-in sidebar before measuring the cut-off rail: a
+    // removed sidebar must not leave its old width in the freed strip.
     const sidebarEl = document.getElementById('sidebar');
     if (sidebarEl) {
       if (getPanel('panel-sidebar')) {
@@ -2667,6 +2704,9 @@
         sidebarEl.style.display = 'none';
       }
     }
+
+    updateSidebarCutoff();
+    observeCutoffDocks();
     markDockEdges();
     markWindowDragPanel();
     document.body.classList.toggle('panel-edit-mode', editing);
@@ -2779,6 +2819,14 @@
     if (!targetPanel) return;
 
     if (entry.customLink) {
+      // Only one unsaved link card can exist. Placing another link abandons
+      // the previous blank draft instead of leaving it behind in the panel.
+      discardPendingLinkDraft();
+      // The card still points at the old widget. Clear it before the render
+      // below so it cannot close the brand-new draft as a missing target.
+      widgetConfigTarget = null;
+      const staleConfig = document.getElementById('panel-widget-config');
+      if (staleConfig) staleConfig.classList.add('hidden');
       const widget = { id: nextUid('link'), type: 'link', url: '', favicon: null, enabled: true };
       insertWidget(targetPanel, widget, Number.isFinite(Number(index)) ? Number(index) : targetPanel.widgets.length);
       pendingLinkDraft = { panelId: targetPanel.id, widgetId: widget.id };
@@ -3576,6 +3624,9 @@
       panelSizeSyncFrame = null;
     }
     hideWidgetTooltip();
+    // Teardown must not re-render; the blank draft is sanitized away on the
+    // next load anyway. Discarding it here would persist and repaint.
+    pendingLinkDraft = null;
     closeWidgetConfig();
     closePanelConfig();
     if (sidebarSizeObserver) {
