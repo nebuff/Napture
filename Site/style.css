@@ -221,34 +221,6 @@ body {
   text-decoration-thickness: 2px;
 }
 
-.release-banner-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 7px;
-  border-radius: 50%;
-  background: #0c0d13;
-  vertical-align: 2px;
-  animation: releaseBannerPulse 1.6s ease-in-out infinite;
-}
-
-@keyframes releaseBannerPulse {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.35;
-    transform: scale(0.8);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .release-banner-dot {
-    animation: none;
-  }
-}
-
 @media (max-width: 600px) {
   .release-banner-inner {
     padding: 8px 16px;

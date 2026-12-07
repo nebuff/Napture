@@ -462,10 +462,6 @@
     const text = document.createElement('p');
     text.className = 'release-banner-text';
 
-    const dot = document.createElement('span');
-    dot.className = 'release-banner-dot';
-    dot.setAttribute('aria-hidden', 'true');
-
     const version = document.createElement('span');
     version.className = 'release-banner-version';
     version.textContent = `v${tagVersion(release)}`;
@@ -480,7 +476,6 @@
     link.textContent = 'Go download it \u2192';
 
     text.append(
-      dot,
       version,
       document.createTextNode(' Got released '),
       time,
