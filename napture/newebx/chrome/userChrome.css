@@ -895,18 +895,11 @@ body.dragging-bookmark .pinned-shortcuts {
   transition: border-color 0.2s, background-color 0.2s, min-height 0.2s;
 }
 
-/* A four-column grid leaves a partial pin set stranded against the left edge.
-   Center the tiles instead, so one pinned site sits in the middle of the
-   sidebar and a final row of two or three stays centered too. */
-body:not(.sidebar-collapsed) #sidebar .sidebar-top .panel-widget--pinned[data-display="icons"] .shortcuts-grid {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  justify-content: center;
-}
-
-body:not(.sidebar-collapsed) #sidebar .sidebar-top .panel-widget--pinned[data-display="icons"] .shortcut-btn {
-  flex: 0 0 calc((100% - 24px) / 4);
+/* Pins keep their four-column grid and read from the same left edge as the
+   rest of the panel. Keep their vertical breathing room even, though: the
+   pinned block carries an 8px gap below it, so match that above the tiles. */
+body:not(.sidebar-collapsed) #sidebar .sidebar-top .panel-widget--pinned[data-display="icons"] .pinned-shortcuts {
+  padding-top: 8px;
 }
 
 body.dragging-tab .shortcuts-grid,
@@ -4385,6 +4378,32 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
 
 .panel-widget-row--nav {
   flex-wrap: wrap;
+}
+
+/* The navigation row behaves like the bottom action row: separators and
+   flexible spaces between buttons stay inline instead of forcing a new row. */
+#sidebar .panel-widget-row--nav > .panel-widget--separator,
+.chrome-panel--vertical .panel-widget-row--nav > .panel-widget--separator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 32px;
+  align-self: center;
+}
+
+#sidebar .panel-widget-row--nav > .panel-widget--separator .panel-separator-line,
+.chrome-panel--vertical .panel-widget-row--nav > .panel-widget--separator .panel-separator-line {
+  width: 1px;
+  height: 22px;
+  margin: 0;
+}
+
+#sidebar .panel-widget-row--nav > .panel-widget--spacer,
+.chrome-panel--vertical .panel-widget-row--nav > .panel-widget--spacer {
+  flex: 1 1 8px;
+  width: auto;
+  min-width: 8px;
+  min-height: 0;
+  align-self: stretch;
 }
 
 

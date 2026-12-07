@@ -100,6 +100,49 @@ describe('KDE-style panel and widget chrome', () => {
     panelLayout.reset();
   });
 
+  it('keeps separators and flexible spaces inside the navigation row', () => {
+    setRendererSetting('panelLayout', JSON.stringify({
+      version: 4,
+      panels: [
+        {
+          id: 'panel-top',
+          edge: 'top',
+          thickness: 48,
+          widgets: [
+            { id: 'brand-menu-btn', type: 'brand', enabled: true },
+            { id: 'address-container', type: 'urlbar', enabled: true }
+          ]
+        },
+        {
+          id: 'panel-sidebar',
+          edge: 'left',
+          thickness: 240,
+          widgets: [
+            { id: 'back-btn', type: 'system', enabled: true },
+            { id: 'forward-btn', type: 'system', enabled: true },
+            { id: 'nav-separator', type: 'separator', enabled: true },
+            { id: 'nav-spacer', type: 'spacer', enabled: true },
+            { id: 'reload-btn', type: 'system', enabled: true },
+            { id: 'tabs', type: 'tabs', enabled: true }
+          ]
+        }
+      ]
+    }));
+
+    const row = document.querySelector('#sidebar .sidebar-top > .panel-widget-row--nav');
+    expect(row).not.toBeNull();
+    expect(Array.from(row.querySelectorAll(':scope > .panel-widget')).map((widget) => widget.dataset.widgetId))
+      .toEqual(['back-btn', 'forward-btn', 'nav-separator', 'nav-spacer', 'reload-btn']);
+    expect(row.querySelector('[data-widget-id="nav-separator"] .panel-separator-line')).not.toBeNull();
+    expect(row.nextElementSibling.dataset.widgetId).toBe('tabs');
+    expect(panelLayout.getLayout().panels[1].widgets.map((widget) => widget.id))
+      .toEqual(['back-btn', 'forward-btn', 'nav-separator', 'nav-spacer', 'reload-btn', 'tabs']);
+    expect(CHROME_CSS).toMatch(/\.panel-widget-row--nav > \.panel-widget--separator\s*\{[^}]*flex:\s*0 0 9px/s);
+    expect(CHROME_CSS).toMatch(/\.panel-widget-row--nav > \.panel-widget--spacer\s*\{[^}]*flex:\s*1 1 8px/s);
+
+    panelLayout.reset();
+  });
+
   it('names the built-in side panel as a left or right panel, not a sidebar', () => {
     expect(panelLayout.getWidgetInfo('tabs').panelName).toBe('Left panel');
 
@@ -799,6 +842,23 @@ describe('KDE-style panel and widget chrome', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
   });
 
+  it('adds a flexible space at the start of the top bar', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    document.getElementById('header-bar').click();
+    expect(document.getElementById('header-bar').classList.contains('panel-selected')).toBe(true);
+
+    document.getElementById('btn-panel-add-widget').click();
+    document.querySelector('#customizer-palette-grid [data-catalog-id="template-spacer"]').click();
+
+    const top = panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-top');
+    expect(top.widgets[0].type).toBe('spacer');
+    expect(document.querySelector('#header-bar > .panel-widgets').firstElementChild.dataset.widgetType).toBe('spacer');
+
+    panelLayout.exitEditMode();
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
   it('moves a spacer from the sidebar action row to the top by dragging', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
     panelLayout.enterEditMode();
@@ -824,10 +884,10 @@ describe('KDE-style panel and widget chrome', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
   });
 
-  it('centers a partial row of pinned sites in the sidebar', () => {
-    expect(CHROME_CSS).toMatch(/body:not\(\.sidebar-collapsed\) #sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.shortcuts-grid\s*\{[^}]*display:\s*flex/s);
-    expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.shortcuts-grid\s*\{[^}]*justify-content:\s*center/s);
-    expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.shortcut-btn\s*\{[^}]*flex:\s*0 0 calc\(\(100% - 24px\) \/ 4\)/s);
+  it('keeps a partial row of pinned sites left-aligned with even vertical padding', () => {
+    expect(CHROME_CSS).toMatch(/\.shortcuts-grid\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(4,\s*1fr\)/s);
+    expect(CHROME_CSS).not.toMatch(/#sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.shortcuts-grid\s*\{[^}]*justify-content:\s*center/s);
+    expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.pinned-shortcuts\s*\{[^}]*padding-top:\s*8px/s);
   });
 
   it('hides empty bookmarks only while no drag is in progress', () => {

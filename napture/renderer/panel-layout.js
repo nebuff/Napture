@@ -1365,10 +1365,22 @@
       if (editing) bindHostDrop(navRow, panel, true, navStart);
       navRow = null;
     };
+    // Separators and flexible spaces only belong inside the nav row when a
+    // navigation button follows them. A trailing divider still spans the
+    // whole panel, and a leading one is ordinary content above the row.
+    const hasNavAhead = (from) => {
+      for (let i = from; i < items.length; i += 1) {
+        if (isNavWidget(items[i])) return true;
+        if (!items[i] || (items[i].type !== 'separator' && items[i].type !== 'spacer')) return false;
+      }
+      return false;
+    };
     items.forEach((item, offset) => {
       const index = startIndex + offset;
       const wrapper = buildWidget(panel, item, index);
-      if (isNavWidget(item)) {
+      const inRow = isNavWidget(item) ||
+        (navRow && (item.type === 'separator' || item.type === 'spacer') && hasNavAhead(offset + 1));
+      if (inRow) {
         if (!navRow) {
           navRow = makeDiv('panel-widget-row panel-widget-row--nav');
           navStart = index;
@@ -3312,10 +3324,13 @@
         // document-level outside-click handler from closing it immediately.
         if (entry.customLink) event.stopPropagation();
         // Click-to-add appends to the panel's action row, which makes a new
-        // Flexible Space disappear below the tabs. Put it at the top of the
-        // main content instead; dragging still supports a precise position.
+        // Flexible Space disappear below the tabs or behind the window
+        // controls. Put it at the start of the panel instead; dragging still
+        // supports a precise position. Without tabs, a leading spacer would
+        // turn every widget after it into the bottom action row, so keep the
+        // existing append behaviour there.
         const hasTabs = target.widgets.some((widget) => widget.type === 'tabs');
-        const index = entry.type === 'spacer' && !isHorizontal(target) && hasTabs
+        const index = entry.type === 'spacer' && (isHorizontal(target) || hasTabs)
           ? 0
           : target.widgets.length;
         addWidgetFromCatalog(entry, target.id, index);
