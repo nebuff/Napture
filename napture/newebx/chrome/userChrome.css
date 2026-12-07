@@ -2166,6 +2166,13 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   display: none !important;
 }
 
+/* The activity cards are provided by the Active Widgets panel widget. Without
+   that widget in the layout they stay in the DOM for their controllers, but
+   must not appear as an unremovable card in the sidebar. */
+.activity-cards-container.is-active-widget-unplaced {
+  display: none !important;
+}
+
 @keyframes slideUpIn {
   0% {
     opacity: 0;
@@ -2197,6 +2204,253 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
 
 .activity-card.hidden {
   display: none !important;
+}
+
+/* --- Active Widgets panel widget --- */
+/* Expanded vertical panels reuse the real activity cards; horizontal bars and
+   collapsed rails compress them into a status icon strip with a hover menu. */
+.panel-widget--active {
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+/* The sidebar action row and extra-panel action rows size their widgets to
+   their icons. The Active Widgets card stack needs the full row while the
+   panel is open, and its icon strip only keeps its intrinsic width in a rail. */
+#sidebar .sidebar-bottom.panel-widgets-host > .panel-widget--active {
+  flex: 1 0 100%;
+  width: 100%;
+}
+
+.chrome-panel--vertical:not(.panel-is-narrow) .panel-actions.panel-widgets-host > .panel-widget--active {
+  flex: 1 0 100%;
+  width: 100%;
+}
+
+body.sidebar-collapsed #sidebar .sidebar-bottom.panel-widgets-host > .panel-widget--active {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.active-widgets-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.active-widgets-icons {
+  display: none;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.active-widgets-content.is-compact {
+  width: auto;
+}
+
+.active-widgets-content.is-compact .active-widgets-icons {
+  display: flex;
+}
+
+/* Expanded panels always show the cards, never the compact trigger strip. */
+.active-widgets-content:not(.is-compact) .active-widgets-icons {
+  display: none !important;
+}
+
+.active-widgets-content.is-compact.is-vertical .active-widgets-icons {
+  flex-direction: column;
+}
+
+.active-widgets-content.is-compact.is-horizontal .active-widgets-icons {
+  flex-direction: row;
+}
+
+.active-widgets-content.is-empty .active-widgets-icons {
+  display: none !important;
+}
+
+.panel-widget--active.is-empty {
+  display: none !important;
+}
+
+body.panel-edit-mode .panel-widget--active.is-empty {
+  display: flex !important;
+}
+
+.active-widgets-content.is-compact .active-widgets-cards {
+  display: none;
+}
+
+.active-widgets-content.is-compact.active-widget-menu-open .active-widgets-cards,
+.active-widgets-cards.is-active-widget-floating {
+  display: block;
+  position: fixed;
+  z-index: 1650;
+  width: 280px;
+  box-sizing: border-box;
+  padding: 8px;
+  overflow: auto;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  -webkit-app-region: no-drag;
+}
+
+/* The menu is re-parented to <body> while open. It has to clear the header's
+   10000 stacking context as well as the sidebar's. */
+.active-widgets-cards.is-active-widget-floating {
+  z-index: 1000000;
+}
+
+.active-widgets-content.is-compact.active-widget-menu-open .active-widgets-cards .activity-cards-container,
+.active-widgets-cards.is-active-widget-floating .activity-cards-container {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+
+.active-widgets-content.is-compact.active-widget-menu-open .activity-cards-container.is-active-widget-menu,
+.active-widgets-cards.is-active-widget-floating .activity-cards-container.is-active-widget-menu {
+  display: flex !important;
+}
+
+/* The rail normally hides the activity cards; the hover menu deliberately
+   brings them back above the rail. */
+body.sidebar-collapsed #sidebar .active-widgets-content.active-widget-menu-open .activity-cards-container.is-active-widget-menu {
+  display: flex !important;
+}
+
+.panel-widget--active .activity-cards-container {
+  width: 100%;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding: 0;
+}
+
+.active-widgets-cards {
+  width: 100%;
+  min-width: 0;
+}
+
+.active-widget-icon {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 7px;
+  overflow: hidden;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+  -webkit-app-region: no-drag;
+}
+
+.active-widget-icon:hover {
+  transform: scale(1.08);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.active-widget-icon img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 7px;
+}
+
+.active-widget-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.active-widget-icon--media {
+  border-radius: 50%;
+  background: transparent;
+}
+
+.active-widget-icon--media img {
+  border-radius: 50%;
+}
+
+.active-widget-icon--media:hover {
+  background: transparent;
+}
+
+.active-widget-icon--update {
+  background: transparent;
+  color: #22c55e;
+  box-shadow: none;
+}
+
+.active-widget-icon--update:hover {
+  background: transparent;
+}
+
+.active-widget-icon--default-browser {
+  color: #7fb2ff;
+}
+
+.active-widget-icon--sync {
+  color: #6ee7d8;
+}
+
+.active-widget-icon.is-primary {
+  box-shadow: none;
+}
+
+.active-widget-icon--update.is-primary {
+  box-shadow: none;
+}
+
+.active-widgets-placeholder {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+body.panel-edit-mode .active-widgets-content.is-empty .active-widgets-placeholder {
+  display: flex;
+}
+
+.active-widgets-placeholder-icon {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--popup-border);
+  border-radius: 50%;
+}
+
+.active-widgets-placeholder-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+body.sidebar-collapsed #sidebar .active-widgets-content,
+.panel-is-narrow .active-widgets-content {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+body.sidebar-collapsed #sidebar .active-widgets-placeholder-text,
+.panel-is-narrow .active-widgets-placeholder-text {
+  display: none;
 }
 
 .close-activity-btn {
@@ -4090,6 +4344,28 @@ body.sidebar-collapsed .sidebar-bottom.panel-widgets-host .panel-widget--separat
 body.sidebar-collapsed .sidebar-bottom .sidebar-spacer {
   flex: 0 0 8px !important;
   min-width: 0 !important;
+}
+
+/* A spacer inside the bottom action row only exists to wrap those widgets
+   onto a row of their own. Once a left or right panel collapses to a single
+   icon column it has nothing left to push, and its flexible height would
+   stretch the rail and space the icons apart. Drop it from the column.
+   Spacers in the panel's content area keep their job. */
+.chrome-panel--vertical.panel-is-narrow .panel-actions.panel-widgets-host > .panel-widget--spacer,
+body.sidebar-collapsed #sidebar .sidebar-bottom.panel-widgets-host > .panel-widget--spacer {
+  display: none;
+}
+
+/* The layout editor still needs a small grab target for that spacer. */
+body.panel-edit-mode .chrome-panel--vertical.panel-is-narrow .panel-actions.panel-widgets-host > .panel-widget--spacer,
+body.panel-edit-mode.sidebar-collapsed #sidebar .sidebar-bottom.panel-widgets-host > .panel-widget--spacer {
+  display: flex;
+  flex: 0 0 8px;
+  width: 24px;
+  height: 8px;
+  min-height: 8px;
+  min-width: 0;
+  align-self: center;
 }
 
 /* ==========================================================================

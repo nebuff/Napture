@@ -83,11 +83,18 @@ function hideOmnibarPopup(win) {
   if (!win) win = getMainWindow();
   if (!win || win.isDestroyed()) return;
   const state = getWindowState(win);
-  if (state && state.omnibarPopupView) {
-    const wasVisible = !!state.isOmnibarPopupVisible;
-    state.isOmnibarPopupVisible = false;
-    state.activeOmnibarPopupType = null;
-    state.pendingOmnibarPopup = null;
+  if (!state) return;
+  const wasVisible = !!state.isOmnibarPopupVisible;
+  const wasActiveWidgets = state.activeOmnibarPopupType === 'active-widgets';
+  state.isOmnibarPopupVisible = false;
+  state.activeOmnibarPopupType = null;
+  state.pendingOmnibarPopup = null;
+  // Tell the chrome renderer even if the overlay view was already torn down;
+  // this is what restores the compact icons after a failed native menu.
+  if (wasVisible && wasActiveWidgets && win.webContents && !win.webContents.isDestroyed()) {
+    win.webContents.send('active-widgets-overlay-closed');
+  }
+  if (state.omnibarPopupView) {
     try {
       state.omnibarPopupView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
       if (typeof state.omnibarPopupView.setIgnoreMouseEvents === 'function') {
@@ -206,6 +213,13 @@ function ensureOmnibarPopupOverlay(win, state) {
       contextIsolation: true
     }
   });
+  state.omnibarPopupView.webContents.on('before-input-event', (event, input) => {
+    if (state.activeOmnibarPopupType !== 'active-widgets') return;
+    if (input && input.type === 'keyDown' && input.key === 'Escape') {
+      event.preventDefault();
+      hideOmnibarPopup(win);
+    }
+  });
   state.omnibarPopupView.setBackgroundColor('#00000000');
   if (typeof state.omnibarPopupView.setIgnoreMouseEvents === 'function') {
     state.omnibarPopupView.setIgnoreMouseEvents(true, { forward: true });
@@ -236,6 +250,45 @@ function ensureOmnibarPopupOverlay(win, state) {
   return state.omnibarPopupView;
 }
 
+// Position the Active Widgets card overlay relative to the actual hovered
+// icon. The renderer measures the cards before opening; this also runs again
+// when the overlay reports its final height.
+function activeWidgetPopupPosition(winContentBounds, rect, menuWidth, menuHeight, placement) {
+  const r = rect || {};
+  let x = winContentBounds.width - menuWidth - 10;
+  let y = 54;
+  if (!rect || typeof r.left !== 'number' || typeof r.top !== 'number') {
+    return { x: Math.max(8, x), y };
+  }
+
+  if (placement === 'right' || (!placement && typeof r.left === 'number' && r.left < 150)) {
+    x = Math.round(r.right + 8);
+    y = Math.round(r.top);
+  } else if (placement === 'left' || (!placement && typeof r.right === 'number' && r.right > winContentBounds.width - 150)) {
+    x = Math.round(r.left - menuWidth - 8);
+    y = Math.round(r.top);
+  } else if (placement === 'above') {
+    x = Math.round(r.left + r.width / 2 - menuWidth / 2);
+    // Keep the menu above the hovered icon for its whole lifetime. The view
+    // height is capped to the room available below once the cards report it.
+    y = Math.round(r.top - menuHeight - 8);
+  } else {
+    x = Math.round(r.left + r.width / 2 - menuWidth / 2);
+    // Do not flip to the other side while the provisional height is replaced
+    // by the measured height; that caused the menu to jump above then below.
+    y = Math.round(r.bottom + 8);
+  }
+
+  if (x + menuWidth > winContentBounds.width - 8) {
+    x = Math.max(8, winContentBounds.width - menuWidth - 8);
+  }
+  if (x < 8) x = 8;
+  if (y < 8) y = 8;
+  const maxY = winContentBounds.height - menuHeight - 8;
+  if (y > maxY) y = Math.max(8, maxY);
+  return { x, y };
+}
+
 function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupData = null) {
   if (!win || win.isDestroyed()) return;
   const state = getWindowState(win);
@@ -248,6 +301,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
   }
 
   state.lastOmnibarPopupRect = rect;
+  state.lastOmnibarPopupPlacement = type === 'active-widgets' && popupData ? (popupData.placement || null) : null;
   const omnibarPopupView = state.omnibarPopupView;
   if (!omnibarPopupView || !omnibarPopupView.webContents || omnibarPopupView.webContents.isDestroyed()) return;
 
@@ -257,12 +311,15 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
   }
 
   const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
+  const activeWidgets = type === 'active-widgets';
 
   let htmlItems = '';
   let menuItemCount = 0;
   let menuDividerCount = 0;
 
-  if (type === 'downloads') {
+  if (activeWidgets) {
+    htmlItems = popupData && typeof popupData.html === 'string' ? popupData.html : '';
+  } else if (type === 'downloads') {
     const recent = (getDownloadHistory() || []).slice(0, 5);
     if (recent.length === 0) {
       htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_downloads'))}</span></button>`;
@@ -421,13 +478,23 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
     menuItemCount++;
   }
 
-  const menuWidth = type === 'containers' ? 260 : 300;
-  const menuHeight = menuOuterHeight(menuItemCount, menuDividerCount);
+  const menuWidth = activeWidgets
+    ? Math.min(360, Math.max(240, Number(popupData && popupData.width) || 300))
+    : (type === 'containers' ? 260 : 300);
+  const requestedHeight = Math.max(120, Number(popupData && popupData.height) || 320);
+  const menuHeight = activeWidgets
+    ? Math.max(80, Math.min(requestedHeight, Math.max(80, winContentBounds.height - 16)))
+    : menuOuterHeight(menuItemCount, menuDividerCount);
 
   let x = winContentBounds.width - menuWidth - 10;
   let y = 54;
 
-  if (rect) {
+  if (activeWidgets) {
+    const placement = popupData && popupData.placement;
+    const position = activeWidgetPopupPosition(winContentBounds, rect, menuWidth, menuHeight, placement);
+    x = position.x;
+    y = position.y;
+  } else if (rect) {
     if (typeof rect.left === 'number' && rect.left < 150) {
       // Sidebar button: position popup as a flyout to the right of the sidebar button
       x = Math.round(rect.right + 6);
@@ -441,17 +508,19 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
     }
   }
 
-  if (y + menuHeight > winContentBounds.height - 8) {
-    if (rect && typeof rect.top === 'number' && rect.left >= 150) {
-      y = Math.max(8, Math.round(rect.top - menuHeight - 4));
-    } else {
-      y = Math.max(8, winContentBounds.height - menuHeight - 8);
+  if (!activeWidgets) {
+    if (y + menuHeight > winContentBounds.height - 8) {
+      if (rect && typeof rect.top === 'number' && rect.left >= 150) {
+        y = Math.max(8, Math.round(rect.top - menuHeight - 4));
+      } else {
+        y = Math.max(8, winContentBounds.height - menuHeight - 8);
+      }
     }
+    if (x + menuWidth > winContentBounds.width - 8) {
+      x = Math.max(8, winContentBounds.width - menuWidth - 8);
+    }
+    if (x < 8) x = 8;
   }
-  if (x + menuWidth > winContentBounds.width - 8) {
-    x = Math.max(8, winContentBounds.width - menuWidth - 8);
-  }
-  if (x < 8) x = 8;
 
   if (win.contentView && win.contentView.children) {
     if (!win.contentView.children.includes(omnibarPopupView)) {
@@ -469,10 +538,13 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
   }
 
   omnibarPopupView.setBounds({ x, y, width: menuWidth, height: menuHeight });
+  if (state.activeOmnibarPopupType === 'active-widgets' && type !== 'active-widgets' && win.webContents && !win.webContents.isDestroyed()) {
+    win.webContents.send('active-widgets-overlay-closed');
+  }
   state.isOmnibarPopupVisible = true;
   state.activeOmnibarPopupType = type;
 
-  const argsArray = [htmlItems, isLight, paletteTokens];
+  const argsArray = [htmlItems, isLight, paletteTokens, type];
 
   const updateScript = `(function() {
     const args = ${JSON.stringify(argsArray)};
@@ -1455,6 +1527,7 @@ function getPageActionTarget(event) {
     initOmnibarPopupOverlay,
     ensureOmnibarPopupOverlay,
     showOmnibarPopup,
+    activeWidgetPopupPosition,
     initContextMenuOverlay,
     ensureContextMenuOverlay,
     showCustomContextMenu,

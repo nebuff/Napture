@@ -719,6 +719,62 @@ describe('KDE-style panel and widget chrome', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
   });
 
+  it('uses the pointer row when dropping into a wrapped action row', () => {
+    const addWrappedPanel = () => {
+      const layout = panelLayout.getLayout();
+      layout.panels.push({
+        id: 'test-wrapped-hit',
+        name: 'Wrapped hit',
+        edge: 'left',
+        thickness: 220,
+        widgets: [
+          { id: 'test-wrapped-spacer', type: 'spacer' },
+          { id: 'test-wrapped-a', type: 'link', name: 'A', url: 'https://a.example' },
+          { id: 'history-btn', type: 'system' }
+        ]
+      });
+      panelLayout.render();
+      panelLayout.enterEditMode();
+    };
+    const mockRows = (panel) => {
+      const actionHost = panel.querySelector(':scope > .panel-actions');
+      const [first, second] = actionHost.querySelectorAll(':scope > .panel-widget');
+      first.getBoundingClientRect = () => ({ top: 0, bottom: 32, left: 0, right: 32, width: 32, height: 32, x: 0, y: 0 });
+      second.getBoundingClientRect = () => ({ top: 40, bottom: 72, left: 0, right: 32, width: 32, height: 32, x: 0, y: 40 });
+      return { actionHost, first, second };
+    };
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+    addWrappedPanel();
+    let panel = document.getElementById('napture-panel-test-wrapped-hit');
+    let { actionHost, first } = mockRows(panel);
+
+    // Below both rows, a left-edge pointer must append instead of returning 0.
+    first.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    actionHost.dispatchEvent(new MouseEvent('dragover', { bubbles: true, cancelable: true, clientX: 1, clientY: 80 }));
+    actionHost.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 1, clientY: 80 }));
+    let model = panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-wrapped-hit');
+    expect(model.widgets.map((widget) => widget.id)).toEqual(['test-wrapped-spacer', 'history-btn', 'test-wrapped-a']);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+    addWrappedPanel();
+    panel = document.getElementById('napture-panel-test-wrapped-hit');
+    const mocked = mockRows(panel);
+    ({ actionHost, first } = mocked);
+    const second = mocked.second;
+
+    // Dropping low on the History icon places the dragged widget after it even
+    // when the pointer is on the left half of the row.
+    first.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    second.dispatchEvent(new MouseEvent('dragover', { bubbles: true, cancelable: true, clientX: 1, clientY: 60 }));
+    expect(second.classList.contains('drop-after')).toBe(true);
+    second.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 1, clientY: 60 }));
+    model = panelLayout.getLayout().panels.find((candidate) => candidate.id === 'test-wrapped-hit');
+    expect(model.widgets.map((widget) => widget.id)).toEqual(['test-wrapped-spacer', 'history-btn', 'test-wrapped-a']);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
   it('restores the compact width at the 120px boundary but not above it', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
     const layout = panelLayout.getLayout();
@@ -987,6 +1043,68 @@ describe('KDE-style panel and widget chrome', () => {
     document.body.classList.remove('sidebar-collapsed');
     panelLayout.render();
     expect(readOrder()).toEqual(expandedOrder);
+  });
+
+  it('keeps a full-width Active Widgets row above the icon stack in the rail', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    const sidebar = panelLayout.getLayout().panels[1];
+    sidebar.widgets = [
+      { id: 'tabs', type: 'tabs', enabled: true },
+      { id: 'active-widgets', type: 'active', enabled: true },
+      { id: 'history-btn', type: 'system', enabled: true },
+      { id: 'downloads-btn', type: 'system', enabled: true }
+    ];
+    // jsdom has no layout, so give the expanded row the geometry the real
+    // window has: Active Widgets owns a full-width line above the icon line.
+    const originalRect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function() {
+      const id = this.dataset && this.dataset.widgetId;
+      if (id === 'active-widgets') {
+        return { top: 0, bottom: 100, left: 0, right: 220, width: 220, height: 100, x: 0, y: 0 };
+      }
+      if (id === 'history-btn' || id === 'downloads-btn') {
+        return { top: 110, bottom: 142, left: 0, right: 32, width: 32, height: 32, x: 0, y: 110 };
+      }
+      return originalRect.call(this);
+    };
+
+    try {
+      panelLayout.render();
+
+      const readOrder = () => Array.from(document.querySelectorAll('#sidebar .sidebar-bottom .panel-widget'))
+        .map((widget) => widget.dataset.widgetId);
+      expect(readOrder()).toEqual(['active-widgets', 'history-btn', 'downloads-btn']);
+
+      // The full-width widget is its own band, so collapsing must not fold it
+      // into the middle of the icon columns.
+      document.body.classList.add('sidebar-collapsed');
+      panelLayout.render();
+      const collapsed = readOrder();
+      expect(collapsed[0]).toBe('active-widgets');
+      expect(collapsed.slice(1).sort()).toEqual(['downloads-btn', 'history-btn']);
+
+      document.body.classList.remove('sidebar-collapsed');
+      panelLayout.render();
+      expect(readOrder()).toEqual(['active-widgets', 'history-btn', 'downloads-btn']);
+    } finally {
+      document.body.classList.remove('sidebar-collapsed');
+      Element.prototype.getBoundingClientRect = originalRect;
+      document.getElementById('btn-customizer-restore-defaults').click();
+    }
+  });
+
+  it('drops a row spacer from a collapsed action column but keeps it in the content area', () => {
+    // A spacer that pushed the action widgets onto their own row has nothing to
+    // do once the panel is one icon column; left flexible it spaces them apart.
+    expect(CHROME_CSS).toMatch(
+      /\.chrome-panel--vertical\.panel-is-narrow \.panel-actions\.panel-widgets-host > \.panel-widget--spacer,\s*body\.sidebar-collapsed #sidebar \.sidebar-bottom\.panel-widgets-host > \.panel-widget--spacer\s*\{[^}]*display:\s*none/s
+    );
+    // The editor keeps a grab target for it.
+    expect(CHROME_CSS).toMatch(
+      /body\.panel-edit-mode\.sidebar-collapsed #sidebar \.sidebar-bottom\.panel-widgets-host > \.panel-widget--spacer\s*\{[^}]*display:\s*flex/s
+    );
+    // Spacers outside the action hosts (tabs/pinned content) are untouched.
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--spacer,\s*#sidebar \.panel-widget--spacer\s*\{[^}]*flex:\s*1 1 8px/s);
   });
 
   it('wraps extra vertical panel actions into rows and folds them into a rail column', () => {

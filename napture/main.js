@@ -323,6 +323,7 @@ const {
   clearOverlayTeardown,
   initOmnibarPopupOverlay,
   showOmnibarPopup,
+  activeWidgetPopupPosition,
   initContextMenuOverlay,
   showCustomContextMenu,
   initPageColorPickerOverlay,
@@ -2093,7 +2094,9 @@ function createBrowserWindow(options = {}) {
     }
     console.log(`[Renderer Console] ${msg}`);
   });
-  win.webContents.on('render-process-gone', (e, d) => console.error('[Renderer Process Gone]', d));
+  win.webContents.on('render-process-gone', (e, d) => {
+    console.error('[Renderer Process Gone]', d);
+  });
   win.webContents.on('unresponsive', () => console.error('[Renderer Unresponsive]'));
 
   win.on('show', () => {
@@ -7063,6 +7066,7 @@ require('./main/ipc/omnibar-popup')({
   getWindowFromWebContents,
   getWindowState,
   showOmnibarPopup,
+  activeWidgetPopupPosition,
   hideOmnibarPopup,
   dismissPagePopups,
   resolveStoredThemeColor,

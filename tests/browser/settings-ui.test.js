@@ -1168,6 +1168,24 @@ describe('Toolbar panel layout themes', () => {
     ]);
   });
 
+  it('ships the tuned Zen layout with a slim address bar and left-panel navigation', () => {
+    const zen = PANEL_LAYOUT_THEMES.find((theme) => theme.id === 'zen');
+    expect(zen).toBeTruthy();
+
+    const top = zen.layout.panels.find((panel) => panel.id === 'panel-top');
+    const sidebar = zen.layout.panels.find((panel) => panel.id === 'panel-sidebar');
+    expect(top).toMatchObject({ edge: 'top', thickness: 44, border: false, sidebarCutoff: true });
+    expect(top.widgets.map((widget) => widget.id)).toEqual([
+      'brand-menu-btn', 'zen-nav-spacer', 'address-container', 'zen-top-spacer', 'window-controls'
+    ]);
+    expect(top.widgets.find((widget) => widget.id === 'address-container').width).toBe(900);
+    expect(sidebar).toMatchObject({ edge: 'left', thickness: 230, border: false });
+    expect(sidebar.widgets.map((widget) => widget.id)).toEqual([
+      'reload-btn', 'back-btn', 'forward-btn', 'pinned', 'bookmarks', 'tabs',
+      'downloads-btn', 'history-btn', 'zen-bottom-spacer', 'newtab-btn'
+    ]);
+  });
+
   it('asks before overwriting and only saves after confirmation', async () => {
     const savedSettings = [];
     const api = {
@@ -1235,7 +1253,8 @@ describe('Toolbar panel layout themes', () => {
       expect(layout.version).toBe(4);
       expect(layout.panels.map((panel) => panel.id)).toEqual(['panel-top', 'panel-sidebar']);
       expect(layout.panels[0].widgets.some((widget) => widget.id === 'address-container')).toBe(true);
-      expect(layout.panels[1].widgets.some((widget) => widget.id === 'brand-menu-btn')).toBe(true);
+      expect(layout.panels[0].widgets.some((widget) => widget.id === 'brand-menu-btn')).toBe(true);
+      expect(layout.panels[1].widgets.some((widget) => widget.id === 'reload-btn')).toBe(true);
       expect(document.getElementById('btn-confirm-panel-layout').textContent).toBe('Apply Theme');
     } finally {
       dom.window.close();

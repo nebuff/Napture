@@ -76,13 +76,21 @@ document.addEventListener('click', (e) => {
  * the document which theme to resolve its tokens against.
  */
 window.updateContent = function(html, isLight) {
-  // Third argument carries the palette tokens derived from the page tone.
+  // Third argument carries the palette tokens derived from the page tone;
+  // the fourth identifies the overlay that owns this markup.
   const palette = arguments[2];
+  const overlayType = arguments[3] || '';
   const container = document.getElementById('popup-container');
   if (!container) return;
   const theme = isLight ? 'light-theme' : 'dark-theme';
   document.body.className = theme;
+  document.body.dataset.overlayType = overlayType;
   document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
+  container.className = overlayType === 'active-widgets'
+    ? 'active-widgets-overlay animate'
+    : 'nb-menu animate';
+  container.setAttribute('role', overlayType === 'active-widgets' ? 'dialog' : 'menu');
+  lastOverlayHover = null;
 
   const popupTokens = (window.NaptureSitePalette && window.NaptureSitePalette.POPUP_TOKENS) || [];
   [document.documentElement, document.body].forEach((element) => {
@@ -101,7 +109,14 @@ function reportHeight() {
   requestAnimationFrame(() => {
     const container = document.getElementById('popup-container');
     if (!container) return;
-    const height = Math.min(Math.max(container.scrollHeight || container.offsetHeight, 60), 460);
+    let height = Math.min(Math.max(container.scrollHeight || container.offsetHeight, 60), 460);
+    if (document.body.dataset.overlayType === 'active-widgets') {
+      // Activity cards are limited by the space available in the window, not by
+      // the smaller popup-menu cap. Include the 1px top/bottom border so the
+      // view is tall enough for the content instead of showing a scrollbar.
+      const border = Math.max(0, (container.offsetHeight || 0) - (container.clientHeight || 0));
+      height = Math.max(60, (container.scrollHeight || container.offsetHeight) + border);
+    }
     if (window.naptureAPI && window.naptureAPI.setOmnibarPopupHeight) {
       window.naptureAPI.setOmnibarPopupHeight(height);
     }
@@ -354,11 +369,41 @@ window.showPopup = function(type, isLight) {
 
 window.hidePopup = function() {
   currentPopupType = null;
+  document.body.dataset.overlayType = '';
+  lastOverlayHover = null;
   const container = document.getElementById('popup-container');
   if (container) {
     container.innerHTML = '';
   }
 };
+
+// Active Widgets action forwarding. Card controls keep their real ids in the
+// snapshot; the chrome renderer clicks the original control so media/update
+// controllers stay in one place.
+document.addEventListener('click', (e) => {
+  if (document.body.dataset.overlayType !== 'active-widgets') return;
+  const control = e.target && e.target.closest ? e.target.closest('button[id]') : null;
+  if (!control) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (window.naptureAPI && window.naptureAPI.omnibarPopupAction) {
+    window.naptureAPI.omnibarPopupAction('active-widget-click', { id: control.id });
+  }
+});
+
+let lastOverlayHover = null;
+function reportOverlayHover(hovered) {
+  if (document.body.dataset.overlayType !== 'active-widgets') return;
+  const next = !!hovered;
+  if (next === lastOverlayHover) return;
+  lastOverlayHover = next;
+  if (window.naptureAPI && window.naptureAPI.activeWidgetsOverlayHover) {
+    window.naptureAPI.activeWidgetsOverlayHover(next);
+  }
+}
+document.documentElement.addEventListener('mouseenter', () => reportOverlayHover(true));
+document.documentElement.addEventListener('mouseleave', () => reportOverlayHover(false));
+document.addEventListener('mousemove', () => reportOverlayHover(true), { passive: true });
 
 // Global escape key listener
 document.addEventListener('keydown', (e) => {

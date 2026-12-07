@@ -222,18 +222,20 @@ const PANEL_LAYOUT_THEME_PREVIEWS = {
   zen:
     '<span class="lp-frame lp-frame--zen">' +
       '<span class="lp-bar lp-bar--zen">' +
-        '<span class="lp-nav"></span><span class="lp-nav"></span><span class="lp-nav"></span>' +
+        '<span class="lp-branddot"></span>' +
+        '<span class="lp-flex"></span>' +
         '<span class="lp-omnibox"></span>' +
         '<span class="lp-flex"></span>' +
         '<span class="lp-windowdots"><span></span><span></span><span></span></span>' +
       '</span>' +
       '<span class="lp-body">' +
         '<span class="lp-side lp-side--zen">' +
-          '<span class="lp-branddot"></span>' +
+          '<span class="lp-navrow"><span></span><span></span><span></span></span>' +
+          '<span class="lp-pinrow"><span></span><span></span><span></span></span>' +
           '<span class="lp-row lp-row--active"></span>' +
           '<span class="lp-row"></span>' +
           '<span class="lp-row lp-row--short"></span>' +
-          '<span class="lp-pinrow"><span></span><span></span><span></span></span>' +
+          '<span class="lp-bottomrow"><span></span><span></span><span></span></span>' +
         '</span>' +
         '<span class="lp-page lp-page--zen"></span>' +
       '</span>' +
@@ -952,6 +954,15 @@ function buildSettingsPage() {
     .lp-side--zen {
       border-right: 1px solid #d5cab3;
       background: #e5ddca;
+    }
+
+    .lp-side--zen .lp-navrow span,
+    .lp-side--zen .lp-bottomrow span {
+      background: #b1a78e;
+    }
+
+    .lp-side--zen .lp-pinrow {
+      margin-top: 0;
     }
 
     .lp-frame--arc .lp-branddot {

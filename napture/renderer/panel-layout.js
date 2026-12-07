@@ -83,6 +83,10 @@
     separator: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="4" x2="12" y2="20"></line></svg>',
     link: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>',
     extension: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v4a3 3 0 1 0 0 6v4H9v-4a3 3 0 1 0 0-6z"></path></svg>',
+    active: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"></path></svg>',
+    music: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="16" cy="16" r="3"></circle></svg>',
+    update: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="6 11 12 5 18 11"></polyline></svg>',
+    sync: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6"></path><path d="M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path></svg>',
     sidebar: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line></svg>',
     panel: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="12" y1="9" x2="12" y2="15"></line><line x1="9" y1="12" x2="15" y2="12"></line></svg>',
     sliders: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="17" x2="20" y2="17"></line><circle cx="9" cy="7" r="2"></circle><circle cx="15" cy="17" r="2"></circle></svg>',
@@ -116,6 +120,7 @@
     { id: 'bookmarks', type: 'bookmarks', group: 'Tabs & Bookmarks', name: 'Bookmarks', desc: 'The bookmarks list, docks anywhere.', icon: ICONS.bookmark },
     { id: 'downloads-btn', type: 'system', group: 'Tabs & Bookmarks', name: 'Downloads', desc: 'Recent downloads popup.', icon: ICONS.downloads },
     { id: 'history-btn', type: 'system', group: 'Tabs & Bookmarks', name: 'History', desc: 'Recent browsing history popup.', icon: ICONS.history },
+    { id: 'active-widgets', type: 'active', group: 'Tabs & Bookmarks', name: 'Active Widgets', desc: 'Media, updates and browser notices. Expands into live cards; compacts to status icons in a bar or rail.', icon: ICONS.active },
     { id: 'window-controls', type: 'window-controls', group: 'Window', name: 'Window Controls', desc: 'Minimize, maximize and close.', icon: ICONS.window },
     { id: 'template-spacer', type: 'spacer', group: 'Layout', name: 'Flexible Space', desc: 'Pushes neighbouring widgets apart.', icon: ICONS.spacer, multi: true },
     { id: 'template-separator', type: 'separator', group: 'Layout', name: 'Separator', desc: 'A thin divider between widgets.', icon: ICONS.separator, multi: true },
@@ -158,6 +163,27 @@
   let lastSidebarCollapsed = null;
   let panelActionsObserver = null;
   const panelActionState = new WeakMap();
+
+  // The activity cards are part of the browser chrome, not the panel engine.
+  // The Active Widgets widget re-homes this existing node instead of cloning
+  // its media/update controllers, so there is still exactly one source of
+  // truth for every card. `activeCardsHome` is where it returns when the
+  // widget is removed from the layout.
+  let activeCardsElement = null;
+  let activeCardsHome = null;
+  let activeCardsObserver = null;
+  let activeArtworkObserver = null;
+  let activeWidgetListenersBound = false;
+  let activeVisibleKeys = new Set();
+  let activeOrder = [];
+  // The compact menu is briefly re-parented to <body> so fixed positioning is
+  // not clipped by a narrow panel's layout container. Keep the real host node
+  // reachable while it is detached from the widget.
+  const activeCardsHosts = new WeakMap();
+  let activeOverlayContent = null;
+  let activeOverlayCloseTimer = null;
+
+  const ACTIVE_CARD_IDS = ['media-card', 'update-card', 'default-browser-card', 'sync-card'];
 
   const sources = new Map();
   const dynamicNodes = new Map();
@@ -407,7 +433,7 @@
         enabled: raw.enabled !== false
       };
     }
-    if (type === 'system' || type === 'brand' || type === 'urlbar' || type === 'tabs' || type === 'pinned' || type === 'bookmarks' || type === 'window-controls') {
+    if (type === 'system' || type === 'brand' || type === 'urlbar' || type === 'tabs' || type === 'pinned' || type === 'bookmarks' || type === 'window-controls' || type === 'active') {
       const known = BASE_CATALOG.find((candidate) => candidate.id === raw.id);
       if (!known && type !== 'extension') {
         if (type === 'system') return null;
@@ -779,6 +805,14 @@
 
     const bookmarks = document.querySelector('.bookmarks-section');
     if (bookmarks) sources.set('bookmarks', bookmarks);
+
+    const activityCards = document.getElementById('activity-cards-container');
+    if (activityCards) {
+      activeCardsElement = activityCards;
+      if (!activeCardsHome) activeCardsHome = activityCards.parentElement;
+      observeActiveCards();
+    }
+    ensureActiveWidgetListeners();
   }
 
   function stripLegacyChrome() {
@@ -842,10 +876,10 @@
     const rows = [];
     let lastCenter = null;
     children.forEach((child) => {
-      const rects = typeof child.getClientRects === 'function' ? child.getClientRects() : [];
-      if (rects && rects.length === 0) return;
-      const center = Math.round(child.offsetTop + child.offsetHeight / 2);
-      if (!rows.length || center !== lastCenter) {
+      const rect = child.getBoundingClientRect();
+      if (!rect || !(rect.height > 0)) return;
+      const center = Math.round(rect.top + rect.height / 2);
+      if (!rows.length || Math.abs(center - lastCenter) > 6) {
         rows.push([]);
         lastCenter = center;
       }
@@ -869,9 +903,12 @@
     const rows = [[]];
     let used = 0;
     children.forEach((child) => {
-      const width = child.dataset.widgetType === 'separator' ? 9 : (child.offsetWidth || 32);
+      const fullRow = child.dataset.widgetType === 'active';
+      const width = fullRow
+        ? available
+        : (child.dataset.widgetType === 'separator' ? 9 : (child.offsetWidth || 32));
       const row = rows[rows.length - 1];
-      if (row.length && used + 4 + width > available) {
+      if (row.length && (fullRow || used + 4 + width > available)) {
         rows.push([]);
         used = 0;
       }
@@ -967,9 +1004,16 @@
       orderSidebarWidgets(host, fallback);
       return;
     }
+    const leading = [];
+    const activeChild = children.find((child) => child.dataset.widgetType === 'active');
+    const activeWidgetId = activeChild ? activeChild.dataset.widgetId : null;
+    if (activeWidgetId && rows.length > 1 && rows[0].length === 1 && rows[0][0] === activeWidgetId) {
+      leading.push(activeWidgetId);
+      rows = rows.slice(1);
+    }
     const columns = rows.reduce((max, row) => Math.max(max, row.length), 0);
     const ids = [];
-    const queued = new Set();
+    const queued = new Set(leading);
     for (let column = columns - 1; column >= 0; column -= 1) {
       rows.forEach((row) => {
         const id = row[column];
@@ -983,7 +1027,7 @@
       queued.add(child.dataset.widgetId);
       ids.push(child.dataset.widgetId);
     });
-    orderSidebarWidgets(host, ids);
+    orderSidebarWidgets(host, leading.concat(ids));
   }
 
   function getHost(panel, el) {
@@ -1153,6 +1197,583 @@
     return null;
   }
 
+  // ---------------------------------------------------------------------------
+  // Active Widgets
+  // ---------------------------------------------------------------------------
+  function activeCardKey(card) {
+    return String(card && card.id || '').replace(/-card$/, '');
+  }
+
+  function activeCardPriority(card) {
+    return ACTIVE_CARD_IDS.indexOf(card && card.id);
+  }
+
+  function activeCardIsVisible(card) {
+    return !!card && !card.classList.contains('hidden') && !card.classList.contains('dismissed');
+  }
+
+  // The cards are kept in a fixed DOM order, but the icon strip follows the
+  // order in which activities became visible. That keeps the newest activity
+  // first without duplicating any of the media/update controllers.
+  function activeCardItems() {
+    if (!activeCardsElement) return [];
+    return ACTIVE_CARD_IDS
+      .map((id) => activeCardsElement.querySelector('#' + id))
+      .filter(activeCardIsVisible)
+      .sort((a, b) => activeCardPriority(a) - activeCardPriority(b))
+      .map((card) => ({ key: activeCardKey(card), card: card }));
+  }
+
+  function updateActiveOrder(items) {
+    const visible = items.map((item) => item.key);
+    const newlyVisible = visible.filter((key) => !activeVisibleKeys.has(key));
+    if (newlyVisible.length) {
+      newlyVisible.sort((a, b) => {
+        return ACTIVE_CARD_IDS.indexOf(a + '-card') - ACTIVE_CARD_IDS.indexOf(b + '-card');
+      });
+      activeOrder = newlyVisible.concat(activeOrder);
+    }
+    activeOrder = activeOrder.filter((key) => visible.includes(key));
+    visible.forEach((key) => {
+      if (!activeOrder.includes(key)) activeOrder.push(key);
+    });
+    activeVisibleKeys = new Set(visible);
+  }
+
+  function activeArtworkSource() {
+    if (!activeCardsElement) return '';
+    const artwork = activeCardsElement.querySelector('#media-artwork-img');
+    if (!artwork || artwork.classList.contains('hidden')) return '';
+    return artwork.getAttribute('src') || '';
+  }
+
+  function activeIconSignature(items) {
+    const present = new Set(items.map((item) => item.key));
+    return activeOrder
+      .filter((key) => present.has(key))
+      .map((key) => key + ':' + (key === 'media' ? activeArtworkSource() : ''))
+      .join('|');
+  }
+
+  function activeIconLabel(key) {
+    switch (key) {
+      case 'media': return tOr('active_widgets_media', 'Media playing');
+      case 'update': return tOr('active_widgets_update', 'Update available');
+      case 'default-browser': return tOr('active_widgets_default_browser', 'Default browser notice');
+      case 'sync': return tOr('active_widgets_sync', 'Sync activity');
+      default: return tOr('active_widgets', 'Active widgets');
+    }
+  }
+
+  function renderActiveIcons(content, items) {
+    const icons = content.querySelector('.active-widget-icons');
+    if (!icons) return;
+    icons.innerHTML = '';
+    const present = new Set(items.map((item) => item.key));
+    const ordered = activeOrder.filter((key) => present.has(key));
+    ordered.forEach((key, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'active-widget-icon active-widget-icon--' + key + (index === 0 ? ' is-primary' : '');
+      button.dataset.activeKind = key;
+      button.title = activeIconLabel(key);
+      button.setAttribute('aria-label', activeIconLabel(key));
+      if (key === 'media') {
+        const artwork = activeArtworkSource();
+        if (artwork) {
+          const image = document.createElement('img');
+          image.src = artwork;
+          image.alt = '';
+          button.appendChild(image);
+        } else {
+          button.innerHTML = ICONS.music;
+        }
+      } else if (key === 'update') {
+        button.innerHTML = ICONS.update;
+      } else if (key === 'default-browser') {
+        button.innerHTML = ICONS.window;
+      } else if (key === 'sync') {
+        button.innerHTML = ICONS.sync;
+      } else {
+        button.innerHTML = ICONS.active;
+      }
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openActiveWidgetMenu(content, button);
+      });
+      icons.appendChild(button);
+    });
+    icons.classList.toggle('is-empty', ordered.length === 0);
+  }
+
+  function activeWidgetIsCompact(panel) {
+    if (!panel) return true;
+    if (isHorizontal(panel)) return true;
+    if (panel.id === 'panel-sidebar') return isSidebarCollapsed();
+    return Number(panel.thickness) <= PANEL_COMPACT_MAX;
+  }
+
+  function updateActiveWidgetMode(content, panel) {
+    if (!content || !panel) return;
+    const compact = activeWidgetIsCompact(panel);
+    const horizontal = isHorizontal(panel);
+    content.classList.toggle('is-compact', compact);
+    content.classList.toggle('is-expanded', !compact);
+    content.classList.toggle('is-horizontal', horizontal);
+    content.classList.toggle('is-vertical', !horizontal);
+    const icons = content.querySelector('.active-widget-icons');
+    if (icons) {
+      // Mirror the expanded/compact decision inline so a stale stylesheet can
+      // never leave the trigger visible above the inline full cards.
+      icons.style.display = compact ? '' : 'none';
+    }
+    if (!compact) setActiveIconsExpanded(content, false);
+    const cards = activeCardsFor(content);
+    if (cards) {
+      cards.setAttribute('role', compact ? 'dialog' : 'group');
+      cards.setAttribute('aria-label', tOr('active_widgets', 'Active widgets'));
+    }
+    if (!compact) closeActiveWidgetMenu(content);
+  }
+
+  function activeCardsFor(content) {
+    if (!content) return null;
+    return activeCardsHosts.get(content) || content.querySelector('.active-widgets-cards');
+  }
+
+  function positionActiveWidgetMenu(content) {
+    const cards = activeCardsFor(content);
+    if (!cards) return;
+    const panelEl = content.closest('.chrome-panel');
+    const rect = content.getBoundingClientRect();
+    const viewportWidth = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+    const viewportHeight = (typeof window !== 'undefined' && window.innerHeight) || 800;
+    const horizontal = panelEl ? panelEl.classList.contains('chrome-panel--horizontal') : false;
+    const edge = (panelEl && panelEl.dataset.edge) || '';
+    const maxWidth = Math.max(180, viewportWidth - 16);
+    const wantedWidth = Math.min(300, Math.max(220, Math.round(rect.width) || 260), maxWidth);
+    cards.style.width = wantedWidth + 'px';
+    const menuWidth = Math.min(cards.offsetWidth || wantedWidth, maxWidth);
+    const menuHeight = Math.min(cards.offsetHeight || 320, Math.max(160, viewportHeight - 16));
+    let left;
+    let top;
+    if (horizontal || edge === 'top' || edge === 'bottom') {
+      left = rect.left + rect.width / 2 - menuWidth / 2;
+      top = rect.bottom + 8;
+      if (edge === 'bottom' || (top + menuHeight > viewportHeight - 8 && rect.top - menuHeight - 8 >= 8)) {
+        top = rect.top - menuHeight - 8;
+      }
+    } else if (edge === 'right') {
+      left = rect.left - menuWidth - 8;
+      if (left < 8) left = rect.right + 8;
+      top = rect.top;
+    } else {
+      left = rect.right + 8;
+      if (left + menuWidth > viewportWidth - 8) left = rect.left - menuWidth - 8;
+      top = rect.top;
+    }
+    left = clamp(left, 8, Math.max(8, viewportWidth - menuWidth - 8));
+    top = clamp(top, 8, Math.max(8, viewportHeight - menuHeight - 8));
+    cards.style.left = Math.round(left) + 'px';
+    cards.style.top = Math.round(top) + 'px';
+    cards.style.maxHeight = Math.max(160, viewportHeight - 16) + 'px';
+  }
+
+  function activeOverlayClone() {
+    if (!activeCardsElement) return null;
+    const clone = activeCardsElement.cloneNode(true);
+    clone.classList.remove('hidden', 'is-active-widget-unplaced', 'is-active-widget-menu');
+    clone.classList.add('is-active-widget-menu');
+    clone.querySelectorAll('.activity-card.hidden, .activity-card.dismissed').forEach((card) => card.remove());
+    const mediaCard = clone.querySelector('#media-card');
+    if (mediaCard) mediaCard.classList.remove('has-video');
+    const video = clone.querySelector('#media-video-container');
+    if (video) video.classList.add('hidden');
+    const player = clone.querySelector('#media-video-player');
+    if (player) player.removeAttribute('src');
+    return clone;
+  }
+
+  // Measure the cards at the overlay's inner width before showing the native
+  // view. This avoids opening at a provisional height and then jumping when the
+  // real height arrives.
+  function measureActiveOverlayHeight(clone) {
+    if (!clone || typeof document === 'undefined' || !document.body) return 320;
+    const probe = clone.cloneNode(true);
+    probe.style.position = 'fixed';
+    probe.style.left = '-10000px';
+    probe.style.top = '0';
+    probe.style.width = '282px';
+    probe.style.margin = '0';
+    probe.style.padding = '0';
+    probe.style.visibility = 'hidden';
+    probe.style.pointerEvents = 'none';
+    probe.style.maxHeight = 'none';
+    document.body.appendChild(probe);
+    const measured = probe.getBoundingClientRect ? probe.getBoundingClientRect().height : 0;
+    probe.remove();
+    // The window, not the small omnibar-popup cap, is the real limit. The main
+    // process still clamps the final bounds to the display.
+    const viewport = Math.max(80, (window.innerHeight || 800) - 16);
+    return Math.max(80, Math.min(viewport, Math.ceil(Number(measured) || 0) + 18));
+  }
+
+  function clearActiveOverlayClose() {
+    if (activeOverlayCloseTimer) clearTimeout(activeOverlayCloseTimer);
+    activeOverlayCloseTimer = null;
+  }
+
+  function scheduleActiveOverlayClose() {
+    clearActiveOverlayClose();
+    if (!activeOverlayContent) return;
+    activeOverlayCloseTimer = setTimeout(() => {
+      activeOverlayCloseTimer = null;
+      closeActiveWidgetMenu(activeOverlayContent);
+    }, 220);
+  }
+
+  function setActiveIconsExpanded(content, expanded) {
+    if (!content) return;
+    const icons = content.querySelector('.active-widget-icons');
+    if (!icons) return;
+    // The compact trigger stays visible while its menu is open; only expanded
+    // panels hide the strip (via the inline display set in its mode update).
+    icons.style.opacity = '';
+    icons.removeAttribute('aria-hidden');
+    icons.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  }
+
+  function clearActiveOverlayState() {
+    if (!activeOverlayContent) return;
+    const content = activeOverlayContent;
+    activeOverlayContent = null;
+    clearActiveOverlayClose();
+    content.classList.remove('active-widgets-overlay-open');
+    setActiveIconsExpanded(content, false);
+  }
+
+  function activeOverlayPlacement(content) {
+    const panelEl = content.closest('.chrome-panel');
+    const edge = panelEl && panelEl.dataset.edge;
+    if (edge === 'left') return 'right';
+    if (edge === 'right') return 'left';
+    if (edge === 'bottom') return 'above';
+    return 'below';
+  }
+
+  function showActiveWidgetsOverlay(content, anchor) {
+    if (typeof window === 'undefined' || !window.naptureAPI) return false;
+    if (typeof window.naptureAPI.showActiveWidgetsOverlay !== 'function') return false;
+    // Opening is idempotent. Re-sending on focus/click used to reset the
+    // overlay's provisional height and make the menu jump.
+    if (activeOverlayContent === content) return true;
+    const target = anchor || content.querySelector('.active-widget-icon:hover') || content;
+    const rect = target.getBoundingClientRect();
+    const clone = activeOverlayClone();
+    if (!clone) return false;
+    const height = measureActiveOverlayHeight(clone);
+    let shown = false;
+    try {
+      shown = window.naptureAPI.showActiveWidgetsOverlay({
+        html: clone.outerHTML,
+        width: 300,
+        height: height,
+        placement: activeOverlayPlacement(content),
+        rect: {
+          top: rect.top,
+          left: rect.left,
+          right: rect.right,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height
+        }
+      }) === true;
+    } catch (e) {
+      shown = false;
+    }
+    if (!shown) return false;
+    activeOverlayContent = content;
+    clearActiveOverlayClose();
+    content.classList.add('active-widgets-overlay-open');
+    setActiveIconsExpanded(content, true);
+    return true;
+  }
+
+  function openActiveWidgetMenu(content, anchor) {
+    if (!content || editing || !content.classList.contains('is-compact') || content.classList.contains('is-empty')) return;
+    // Native overlay stays above the page view; keep the page visible instead
+    // of parking it and blanking the loaded document.
+    if (showActiveWidgetsOverlay(content, anchor)) return;
+    const cards = activeCardsFor(content);
+    if (!cards) return;
+    cards.style.visibility = 'hidden';
+    content.classList.add('active-widget-menu-open');
+    // A fixed child of a narrow vertical panel is contained by that panel and
+    // clipped by the main workspace. Float the menu from <body> so it can use
+    // the viewport and sit above every panel stacking context.
+    if (cards.parentElement !== document.body) {
+      cards.classList.add('is-active-widget-floating');
+      document.body.appendChild(cards);
+    }
+    if (activeCardsElement && !activeCardsElement.classList.contains('is-active-widget-menu')) {
+      activeCardsElement.classList.add('is-active-widget-menu');
+    }
+    setActiveIconsExpanded(content, true);
+    positionActiveWidgetMenu(content);
+    cards.style.visibility = '';
+  }
+
+  function closeActiveWidgetMenu(target) {
+    if (activeOverlayContent && (!target || target === activeOverlayContent)) {
+      clearActiveOverlayState();
+      try {
+        if (window.naptureAPI && typeof window.naptureAPI.hideActiveWidgetsOverlay === 'function') {
+          window.naptureAPI.hideActiveWidgetsOverlay();
+        }
+      } catch (e) {}
+    }
+    const contents = target
+      ? [target]
+      : Array.from(document.querySelectorAll('.active-widgets-content.active-widget-menu-open'));
+    contents.forEach((content) => {
+      content.classList.remove('active-widget-menu-open');
+      const cards = activeCardsFor(content);
+      if (cards) {
+        cards.style.visibility = '';
+        cards.classList.remove('is-active-widget-floating');
+        cards.style.left = '';
+        cards.style.top = '';
+        cards.style.width = '';
+        cards.style.maxHeight = '';
+        if (cards.parentElement === document.body) {
+          const placeholder = content.querySelector('.active-widgets-placeholder');
+          if (placeholder) content.insertBefore(cards, placeholder);
+          else content.appendChild(cards);
+        }
+      }
+      setActiveIconsExpanded(content, false);
+    });
+    if (activeCardsElement && activeCardsElement.classList.contains('is-active-widget-menu')) {
+      activeCardsElement.classList.remove('is-active-widget-menu');
+    }
+  }
+
+  function refreshActiveWidget(content) {
+    if (!content || !content.isConnected) return;
+    const items = activeCardItems();
+    updateActiveOrder(items);
+    content.classList.toggle('is-empty', items.length === 0);
+    const wrapper = content.closest('.panel-widget--active');
+    if (wrapper) wrapper.classList.toggle('is-empty', items.length === 0);
+    content.dataset.activeCount = String(items.length);
+    const signature = activeIconSignature(items);
+    if (content.dataset.activeIconSignature !== signature) {
+      content.dataset.activeIconSignature = signature;
+      renderActiveIcons(content, items);
+    }
+    if (!items.length) {
+      closeActiveWidgetMenu(content);
+    } else if (content.classList.contains('active-widget-menu-open')) {
+      positionActiveWidgetMenu(content);
+    }
+  }
+
+  function refreshActiveWidgets() {
+    document.querySelectorAll('.active-widgets-content').forEach(refreshActiveWidget);
+  }
+
+  function updateActiveWidgetModes() {
+    document.querySelectorAll('.active-widgets-content').forEach((content) => {
+      const panel = getPanel(content.dataset.panelId);
+      if (panel) updateActiveWidgetMode(content, panel);
+    });
+  }
+
+  function bindActiveWidget(content) {
+    let closeTimer = null;
+    const clearCloseTimer = () => {
+      if (closeTimer) clearTimeout(closeTimer);
+      closeTimer = null;
+    };
+    const requestClose = () => {
+      clearCloseTimer();
+      if (activeOverlayContent === content) {
+        scheduleActiveOverlayClose();
+        return;
+      }
+      closeTimer = setTimeout(() => closeActiveWidgetMenu(content), 180);
+    };
+    const requestOpen = () => {
+      clearCloseTimer();
+      openActiveWidgetMenu(content);
+    };
+    content.addEventListener('mouseenter', requestOpen);
+    content.addEventListener('mouseleave', requestClose);
+    content.addEventListener('focusin', requestOpen);
+    content.addEventListener('focusout', (event) => {
+      // Clicking a non-focusable card area reports a null relatedTarget. The
+      // pointer is still on the widget, so mouseleave/outside-click will close
+      // the menu; only an explicit focus move to another control closes here.
+      if (!event.relatedTarget) return;
+      if (content.contains(event.relatedTarget)) return;
+      requestClose();
+    });
+    const cards = activeCardsFor(content);
+    if (cards) {
+      // The menu is position:fixed, so crossing the small gap between the
+      // icons and the cards can fire mouseleave on the widget. Entering the
+      // menu cancels the pending close.
+      cards.addEventListener('mouseenter', requestOpen);
+      cards.addEventListener('mouseleave', requestClose);
+      // The floating menu lives outside the widget, so its focus does not
+      // bubble through the content's focusout handler.
+      cards.addEventListener('focusout', (event) => {
+        if (!event.relatedTarget) return;
+        if (cards.contains(event.relatedTarget)) return;
+        requestClose();
+      });
+    }
+    content.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      clearCloseTimer();
+      closeActiveWidgetMenu(content);
+    });
+  }
+
+  function buildActiveWidget(panel, item) {
+    const content = makeDiv('active-widgets-content');
+    content.dataset.panelId = panel.id;
+    const icons = makeDiv('active-widget-icons');
+    icons.setAttribute('role', 'group');
+    icons.setAttribute('aria-label', tOr('active_widgets', 'Active widgets'));
+    icons.setAttribute('aria-expanded', 'false');
+    const cards = makeDiv('active-widgets-cards');
+    cards.setAttribute('role', 'group');
+    cards.setAttribute('aria-label', tOr('active_widgets', 'Active widgets'));
+    activeCardsHosts.set(content, cards);
+    if (activeCardsElement) {
+      activeCardsElement.classList.remove('is-active-widget-unplaced');
+      cards.appendChild(activeCardsElement);
+    }
+    const placeholder = makeDiv('active-widgets-placeholder');
+    placeholder.innerHTML = '<span class="active-widgets-placeholder-icon">' + ICONS.active + '</span>' +
+      '<span class="active-widgets-placeholder-text">' + esc(tOr('active_widgets_empty', 'No active widgets')) + '</span>';
+    content.appendChild(icons);
+    content.appendChild(cards);
+    content.appendChild(placeholder);
+    bindActiveWidget(content);
+    updateActiveWidgetMode(content, panel);
+    refreshActiveWidget(content);
+    return content;
+  }
+
+  function observeActiveCards() {
+    if (!activeCardsElement || activeCardsObserver || typeof MutationObserver === 'undefined') return;
+    activeCardsObserver = new MutationObserver(() => {
+      if (initialized) refreshActiveWidgets();
+    });
+    activeCardsObserver.observe(activeCardsElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['class']
+    });
+    // The video preview rewrites its own src for every captured frame. Only the
+    // artwork image needs src tracking; observing the whole card subtree would
+    // refresh the widget at video frame rate for no visible change.
+    const artwork = activeCardsElement.querySelector('#media-artwork-img');
+    if (artwork) {
+      activeArtworkObserver = new MutationObserver(() => {
+        if (initialized) refreshActiveWidgets();
+      });
+      activeArtworkObserver.observe(artwork, { attributes: true, attributeFilter: ['src'] });
+    }
+  }
+
+  function ensureActiveWidgetListeners() {
+    if (activeWidgetListenersBound || typeof document === 'undefined') return;
+    activeWidgetListenersBound = true;
+    if (window.naptureAPI && typeof window.naptureAPI.onActiveWidgetsOverlayHover === 'function') {
+      window.naptureAPI.onActiveWidgetsOverlayHover((hovered) => {
+        if (!activeOverlayContent) return;
+        if (hovered) clearActiveOverlayClose();
+        else scheduleActiveOverlayClose();
+      });
+    }
+    if (window.naptureAPI && typeof window.naptureAPI.onActiveWidgetsOverlayClosed === 'function') {
+      window.naptureAPI.onActiveWidgetsOverlayClosed(() => clearActiveOverlayState());
+    }
+    if (window.naptureAPI && typeof window.naptureAPI.onOmnibarPopupAction === 'function') {
+      window.naptureAPI.onOmnibarPopupAction((payload) => {
+        if (!payload || payload.action !== 'active-widget-click') return;
+        const id = payload.data && payload.data.id;
+        if (!id) return;
+        const control = document.getElementById(String(id));
+        if (control && typeof control.click === 'function') control.click();
+      });
+    }
+    document.addEventListener('pointerdown', (event) => {
+      if (!event.target || !event.target.closest) return closeActiveWidgetMenu();
+      if (event.target.closest('.active-widgets-content')) return;
+      if (event.target.closest('.active-widgets-cards.is-active-widget-floating')) return;
+      closeActiveWidgetMenu();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') closeActiveWidgetMenu();
+    });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', () => closeActiveWidgetMenu());
+    }
+  }
+
+  function homeActiveCards() {
+    if (!activeCardsElement || !activeCardsHome) return;
+    const anchor = activeCardsHome.querySelector('#downloads-panel') ||
+      activeCardsHome.querySelector('.sidebar-bottom') || null;
+    if (activeCardsElement.parentElement === activeCardsHome && activeCardsElement.nextElementSibling === anchor) return;
+    activeCardsHome.insertBefore(activeCardsElement, anchor);
+  }
+
+  function detachActiveCards() {
+    closeActiveWidgetMenu();
+    if (!activeCardsElement) return;
+    if (activeCardsElement.classList.contains('is-active-widget-menu')) {
+      activeCardsElement.classList.remove('is-active-widget-menu');
+    }
+    if (activeCardsElement.parentElement) activeCardsElement.remove();
+  }
+
+  function placeActiveCards() {
+    if (!activeCardsElement) return;
+    const content = document.querySelector('.active-widgets-content');
+    if (content) {
+      activeCardsElement.classList.remove('is-active-widget-unplaced');
+      const host = activeCardsFor(content);
+      if (host && activeCardsElement.parentElement !== host) host.appendChild(activeCardsElement);
+      const panel = getPanel(content.dataset.panelId);
+      if (panel) updateActiveWidgetMode(content, panel);
+      refreshActiveWidget(content);
+      return;
+    }
+    if (activeCardsElement.classList.contains('is-active-widget-menu')) {
+      activeCardsElement.classList.remove('is-active-widget-menu');
+    }
+    // The activity cards are now owned by the panel widget. Without one in the
+    // layout they must not appear as an unremovable card in the sidebar; keep
+    // the real node in its home so media/update state stays alive, but hide it
+    // until Active Widgets is placed somewhere.
+    homeActiveCards();
+    activeCardsElement.classList.add('is-active-widget-unplaced');
+  }
+
+  function activeWidgetInLayout() {
+    if (!layout) return false;
+    return layout.panels.some((panel) => panel.widgets.some((item) => (
+      item && item.type === 'active' && item.enabled !== false
+    )));
+  }
+
   function widgetClassNames(item) {
     const classes = [];
     if (item.type === 'system') {
@@ -1170,6 +1791,7 @@
     if (item.type === 'separator') classes.push('panel-widget--separator', 'panel-widget--compact');
     if (item.type === 'link') classes.push('panel-widget--link', 'panel-widget--compact');
     if (item.type === 'extension') classes.push('panel-widget--extension', 'panel-widget--compact');
+    if (item.type === 'active') classes.push('panel-widget--active');
     if (['back-btn', 'forward-btn', 'reload-btn', 'home-btn', 'address-container', 'downloads-btn', 'history-btn', 'newtab-btn'].includes(item.id)) {
       classes.push('panel-widget--browser');
     }
@@ -1299,8 +1921,11 @@
         if (event.dataTransfer) event.dataTransfer.dropEffect = dragDropEffect();
         const rect = wrapper.getBoundingClientRect();
         const horizontal = actionHostIsHorizontal(wrapper.parentElement, panel);
+        const wrapped = horizontal && actionHostIsWrapped(wrapper.parentElement);
         const before = horizontal
-          ? event.clientX < rect.left + rect.width / 2
+          ? (wrapped
+            ? event.clientY < rect.top + rect.height / 2
+            : event.clientX < rect.left + rect.width / 2)
           : event.clientY < rect.top + rect.height / 2;
         wrapper.classList.toggle('drop-before', before);
         wrapper.classList.toggle('drop-after', !before);
@@ -1330,6 +1955,8 @@
       line.className = 'panel-separator-line';
       line.setAttribute('aria-hidden', 'true');
       wrapper.appendChild(line);
+    } else if (item.type === 'active') {
+      wrapper.appendChild(buildActiveWidget(panel, item));
     } else {
       const content = getWidgetContent(item);
       if (content) {
@@ -1917,6 +2544,8 @@
     // Narrow side panels use the compact rail chrome, including editor
     // controls that the normal panel label and remove badge would overhang.
     el.classList.toggle('panel-is-narrow', !isHorizontal(panel) && size <= PANEL_COMPACT_MAX);
+    const activeContent = el.querySelector('.active-widgets-content');
+    if (activeContent) updateActiveWidgetMode(activeContent, panel);
 
     // Crossing the compact boundary during a resize should re-flow an extra
     // panel's action row immediately, not wait for the next full render.
@@ -2370,10 +2999,10 @@
     const rows = [];
     let lastCenter = null;
     children.forEach((child) => {
-      const rects = typeof child.getClientRects === 'function' ? child.getClientRects() : [];
-      if (rects && rects.length === 0) return;
-      const center = Math.round(child.offsetTop + child.offsetHeight / 2);
-      if (!rows.length || center !== lastCenter) {
+      const rect = child.getBoundingClientRect();
+      if (!rect || !(rect.height > 0)) return;
+      const center = Math.round(rect.top + rect.height / 2);
+      if (!rows.length || Math.abs(center - lastCenter) > 6) {
         rows.push([]);
         lastCenter = center;
       }
@@ -2399,9 +3028,12 @@
     const rows = [[]];
     let used = 0;
     children.forEach((child) => {
-      const itemWidth = child.dataset.widgetType === 'separator' ? 9 : (child.offsetWidth || 32);
+      const fullRow = child.dataset.widgetType === 'active';
+      const itemWidth = fullRow
+        ? available
+        : (child.dataset.widgetType === 'separator' ? 9 : (child.offsetWidth || 32));
       const row = rows[rows.length - 1];
-      if (row.length && used + 4 + itemWidth > available) {
+      if (row.length && (fullRow || used + 4 + itemWidth > available)) {
         rows.push([]);
         used = 0;
       }
@@ -2421,6 +3053,16 @@
     if (!rows.length) rows = estimateSidebarBottomRows(host);
     const ids = [];
     const queued = new Set();
+    const leading = [];
+    // A full-width Active Widgets row above the icon grid is a separate band,
+    // not another column to interleave. Keep it at the top of the rail.
+    const activeChild = children.find((child) => child.dataset.widgetType === 'active');
+    const activeWidgetId = activeChild ? activeChild.dataset.widgetId : null;
+    if (activeWidgetId && rows.length > 1 && rows[0].length === 1 && rows[0][0] === activeWidgetId) {
+      leading.push(activeWidgetId);
+      queued.add(activeWidgetId);
+      rows = rows.slice(1);
+    }
     if (!rows.length) {
       children.slice().reverse().forEach((child) => {
         if (queued.has(child.dataset.widgetId)) return;
@@ -2444,7 +3086,7 @@
         }
       });
     }
-    orderSidebarWidgets(host, ids);
+    orderSidebarWidgets(host, leading.concat(ids));
   }
 
   function orderSidebarBottomExpanded(host) {
@@ -2487,6 +3129,7 @@
       const next = isSidebarCollapsed();
       if (next === lastSidebarCollapsed) return;
       lastSidebarCollapsed = next;
+      updateActiveWidgetModes();
       const host = document.querySelector('#sidebar .sidebar-bottom.panel-widgets-host');
       if (!host) return;
       if (next) {
@@ -2528,6 +3171,31 @@
     }
     if (host && host.classList.contains('panel-widget-row')) return true;
     return isHorizontal(panel);
+  }
+
+  // An expanded action row can wrap into several lines, especially when a
+  // full-width widget such as Active Widgets is present. Horizontal hit-testing
+  // alone then ignores the row the pointer is actually over.
+  function actionHostIsWrapped(host) {
+    if (!host || !host.children) return false;
+    const centers = [];
+    Array.from(host.children).forEach((child) => {
+      if (!child.classList || !child.classList.contains('panel-widget')) return;
+      const rect = child.getBoundingClientRect();
+      if (!rect || !(rect.height > 0)) return;
+      centers.push(rect.top + rect.height / 2);
+    });
+    if (centers.length < 2) return false;
+    centers.sort((a, b) => a - b);
+    let rows = 1;
+    let lastCenter = centers[0];
+    for (let i = 1; i < centers.length; i += 1) {
+      if (Math.abs(centers[i] - lastCenter) > 6) {
+        rows += 1;
+        lastCenter = centers[i];
+      }
+    }
+    return rows > 1;
   }
 
   function bindHostDrop(host, panel, horizontal, indexOffset) {
@@ -2715,6 +3383,58 @@
     const children = Array.from(host.children).filter((child) => child.classList && (
       child.classList.contains('panel-widget') || child.classList.contains('panel-widget-row')
     ));
+
+    if (horizontal && typeof event.clientY === 'number' && Number.isFinite(event.clientY)) {
+      const rows = [];
+      let total = 0;
+      children.forEach((child) => {
+        const rect = child.getBoundingClientRect();
+        const count = child.classList.contains('panel-widget-row')
+          ? child.querySelectorAll(':scope > .panel-widget').length
+          : 1;
+        total += count;
+        if (!rect || !(rect.height > 0)) return;
+        const center = rect.top + rect.height / 2;
+        let row = rows.find((candidate) => Math.abs(candidate.center - center) <= 6);
+        if (!row) {
+          row = { center, top: rect.top, bottom: rect.bottom, entries: [] };
+          rows.push(row);
+        }
+        row.top = Math.min(row.top, rect.top);
+        row.bottom = Math.max(row.bottom, rect.bottom);
+        row.entries.push({ rect, count });
+      });
+
+      if (rows.length > 1) {
+        rows.sort((a, b) => a.top - b.top);
+        let running = 0;
+        rows.forEach((row) => {
+          row.start = running;
+          row.entries.sort((a, b) => a.rect.left - b.rect.left);
+          row.entries.forEach((entry) => { running += entry.count; });
+        });
+
+        const y = event.clientY;
+        if (y < rows[0].top) return 0;
+        if (y > rows[rows.length - 1].bottom) return total;
+        let row = rows.find((candidate) => y >= candidate.top && y <= candidate.bottom);
+        if (!row) {
+          // The pointer is in the gap between rows. Inserting at the start of
+          // the next row is the same position as the end of the previous one.
+          row = rows.find((candidate) => y < candidate.top) || rows[rows.length - 1];
+          if (y < row.top) return row.start;
+        }
+
+        let widgetIndex = row.start;
+        for (let i = 0; i < row.entries.length; i += 1) {
+          const entry = row.entries[i];
+          if (event.clientX < entry.rect.left + entry.rect.width / 2) return widgetIndex;
+          widgetIndex += entry.count;
+        }
+        return widgetIndex;
+      }
+    }
+
     let widgetIndex = 0;
     for (let i = 0; i < children.length; i += 1) {
       const child = children[i];
@@ -2734,6 +3454,10 @@
     hideWidgetTooltip();
     ensureDocks();
     collectSources();
+    // Only pull the cards out of the DOM when a widget is about to be
+    // rebuilt. With no Active Widgets in the layout they can stay in the
+    // sidebar across renders and keep their animations intact.
+    if (activeWidgetInLayout()) detachActiveCards();
     stripLegacyChrome();
 
     const validIds = new Set(layout.panels.map((panel) => panel.id));
@@ -2754,6 +3478,10 @@
     });
 
     layout.panels.forEach(renderPanel);
+    // The old widget wrappers were just cleared. Re-home the real activity
+    // cards into the new Active Widgets instance, or back to the sidebar when
+    // the widget is not in the layout.
+    placeActiveCards();
 
     // Show or hide the built-in sidebar before measuring the cut-off rail: a
     // removed sidebar must not leave its old width in the freed strip.
@@ -3682,6 +4410,15 @@
   function destroy() {
     initialized = false;
     editing = false;
+    closeActiveWidgetMenu();
+    if (activeCardsObserver) {
+      activeCardsObserver.disconnect();
+      activeCardsObserver = null;
+    }
+    if (activeArtworkObserver) {
+      activeArtworkObserver.disconnect();
+      activeArtworkObserver = null;
+    }
     if (sidebarStateObserver) {
       sidebarStateObserver.disconnect();
       sidebarStateObserver = null;
@@ -3712,6 +4449,10 @@
     sidebarBottomOrder = [];
     removedSidebarWidgets = null;
     lastSidebarCollapsed = null;
+    activeOrder = [];
+    activeVisibleKeys = new Set();
+    activeCardsElement = null;
+    activeCardsHome = null;
     panelEls.clear();
     sources.clear();
     dynamicNodes.clear();

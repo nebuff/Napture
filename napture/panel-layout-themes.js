@@ -172,7 +172,7 @@ const PANEL_LAYOUT_THEMES = [
   {
     id: 'zen',
     name: 'Zen',
-    description: 'Vertical tabs in a left panel while the address bar stays on top.',
+    description: 'A slim address-bar toolbar with navigation, pins and tabs in the left panel.',
     layout: {
       version: LAYOUT_VERSION,
       panels: [
@@ -180,26 +180,32 @@ const PANEL_LAYOUT_THEMES = [
           id: 'panel-top',
           edge: 'top',
           thickness: 44,
-          border: true,
-          widgets: NAV_WIDGETS.concat([
-            ADDRESS,
+          border: false,
+          sidebarCutoff: true,
+          widgets: [
+            BRAND,
+            spacer('zen-nav-spacer'),
+            widget('address-container', 'urlbar', { width: 900 }),
             spacer('zen-top-spacer'),
-            widget('downloads-btn', 'system'),
-            widget('history-btn', 'system'),
             WINDOW_CONTROLS
-          ])
+          ]
         },
         {
           id: 'panel-sidebar',
           edge: 'left',
           thickness: 230,
-          border: true,
+          border: false,
+          sidebarCutoff: false,
           widgets: [
-            BRAND,
-            widget('tabs', 'tabs', { display: 'full' }),
-            separator('zen-sidebar-separator'),
+            widget('reload-btn', 'system'),
+            widget('back-btn', 'system'),
+            widget('forward-btn', 'system'),
             widget('pinned', 'pinned', { display: 'icons' }),
             widget('bookmarks', 'bookmarks', { display: 'full' }),
+            widget('tabs', 'tabs', { display: 'full' }),
+            widget('downloads-btn', 'system'),
+            widget('history-btn', 'system'),
+            spacer('zen-bottom-spacer'),
             widget('newtab-btn', 'system')
           ]
         }
