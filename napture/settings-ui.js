@@ -207,6 +207,7 @@ function getDefaultSettings() {
     customBackgroundRules: '[]',
     defaultZoom: '100',
     folderHoverOpen: false,
+    openFolderInMenu: false,
     switchToExistingTab: true,
 
     // 2. Toolbar Settings
@@ -2173,13 +2174,6 @@ function buildSettingsPage() {
             </div>
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">${t('folder_hover_label')}</div>
-                <div class="row-desc">${t('folder_hover_desc')}</div>
-              </div>
-              <label class="switch"><input type="checkbox" id="setting-folderHoverOpen" ${settings.folderHoverOpen ? 'checked' : ''}><span class="slider"></span></label>
-            </div>
-            <div class="card-row">
-              <div class="row-info">
                 <div class="row-label">${t('switch_to_existing_tab_label')}</div>
                 <div class="row-desc">${t('switch_to_existing_tab_desc')}</div>
               </div>
@@ -3274,7 +3268,6 @@ ${getReleaseNotesSource()}
       'setting-dynamicBackground': 'dynamicBackground',
       'setting-homeUrl': 'homeUrl',
       'setting-defaultZoom': 'defaultZoom',
-      'setting-folderHoverOpen': 'folderHoverOpen',
       'setting-switchToExistingTab': 'switchToExistingTab',
       'setting-searchEngine': 'searchEngine',
       'setting-addressSuggestions': 'addressSuggestions',

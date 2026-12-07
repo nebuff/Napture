@@ -58,6 +58,7 @@ function hideContextMenu(win) {
     const wasVisible = !!state.isContextMenuVisible;
     state.isContextMenuVisible = false;
     state.pendingContextMenu = null;
+    state.isContextMenuHovered = false;
     try {
       state.contextMenuView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
       if (typeof state.contextMenuView.setIgnoreMouseEvents === 'function') {
@@ -602,7 +603,7 @@ function ensureContextMenuOverlay(win, state) {
 <html>
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:;">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
@@ -668,6 +669,17 @@ function ensureContextMenuOverlay(win, state) {
     const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
     const MENU_STEP = ${MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width};
     let menuDepthLevels = 0;
+    let hoverCloseEnabled = false;
+    let menuPointerInside = false;
+    // Report menu hover to the main process so a hover-opened folder menu is
+    // not dismissed while the pointer is moving through it.
+    function reportMenuHover(hovered) {
+      if (menuPointerInside === hovered) return;
+      menuPointerInside = hovered;
+      if (window.naptureAPI && window.naptureAPI.setContextMenuHovered) {
+        window.naptureAPI.setContextMenuHovered(hovered);
+      }
+    }
 
     function triggerAction(index) {
       if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
@@ -749,7 +761,7 @@ function ensureContextMenuOverlay(win, state) {
     window.__submenus = [];
     window.pendingUpdate = null;
     // The design system owns the skin; the palette carries the page tone.
-    window.updateContent = function(html, isLight, palette, submenus, submenuSide, depth) {
+    window.updateContent = function(html, isLight, palette, submenus, submenuSide, depth, hoverClose) {
       window.pendingUpdate = null;
       const container = document.getElementById('menuContainer');
       if (!container) return;
@@ -778,6 +790,8 @@ function ensureContextMenuOverlay(win, state) {
       container.innerHTML = html;
       container.classList.remove('is-hidden');
       placePanel(container, 0);
+      hoverCloseEnabled = !!hoverClose;
+      menuPointerInside = false;
     };
     if (window.pendingUpdate) {
       window.updateContent.apply(null, window.pendingUpdate);
@@ -810,6 +824,22 @@ function ensureContextMenuOverlay(win, state) {
         }
       });
     }
+
+    // Hover-opened menus close as soon as the pointer leaves the menu; the
+    // folder's own leave handler closes them when the pointer never entered.
+    document.addEventListener('mouseenter', function() {
+      if (hoverCloseEnabled) reportMenuHover(true);
+    });
+    // A menu that appears under the cursor may not emit mouseenter until the
+    // pointer moves; any movement inside the menu counts as hovering it.
+    document.addEventListener('pointermove', function() {
+      if (hoverCloseEnabled) reportMenuHover(true);
+    }, { passive: true });
+    document.addEventListener('mouseleave', function() {
+      if (!hoverCloseEnabled) return;
+      reportMenuHover(false);
+      triggerAction(-1);
+    });
 
     document.addEventListener('keydown', function(e) {
       if (e.key !== 'Escape') return;
@@ -854,13 +884,15 @@ function ensureContextMenuOverlay(win, state) {
   state.contextMenuView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(popupHtml));
 }
 
-function showCustomContextMenu(template, x, y, webContentsTarget) {
+function showCustomContextMenu(template, x, y, webContentsTarget, options) {
   let win = null;
   try {
     win = getWindowFromWebContents(webContentsTarget) || getMainWindow();
     if (!win || win.isDestroyed() || !Array.isArray(template) || template.length === 0) return;
     const state = getWindowState(win);
     if (!state) return;
+    const hoverClose = !!(options && options.hoverClose);
+    state.isContextMenuHovered = false;
 
     hideExtensionPopup(win);
     clearOverlayTeardown(state, 'contextMenu');
@@ -1010,7 +1042,8 @@ function showCustomContextMenu(template, x, y, webContentsTarget) {
       paletteTokens,
       submenus.map((submenu) => ({ html: submenu.html })),
       submenuSide,
-      menuDepthCount
+      menuDepthCount,
+      hoverClose
     ];
 
     const updateScript = `(function() {

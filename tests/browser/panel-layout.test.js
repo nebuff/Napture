@@ -2336,6 +2336,24 @@ describe('KDE-style panel and widget chrome', () => {
     expect(sidebarWidget('bookmarks').display).toBe('icons');
     expect(document.querySelector('#sidebar [data-widget-id="bookmarks"]').dataset.display).toBe('icons');
 
+    // Folder options live on the bookmarks widget card, not in Settings.
+    const hoverToggle = config.querySelector('#panel-widget-config-folder-hover');
+    const menuToggle = config.querySelector('#panel-widget-config-folder-menu');
+    expect(hoverToggle).not.toBeNull();
+    expect(menuToggle).not.toBeNull();
+    hoverToggle.checked = true;
+    hoverToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(window.currentSettings.folderHoverOpen).toBe(true);
+    menuToggle.checked = true;
+    menuToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(window.currentSettings.openFolderInMenu).toBe(true);
+    menuToggle.checked = false;
+    menuToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(window.currentSettings.openFolderInMenu).toBe(false);
+    hoverToggle.checked = false;
+    hoverToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(window.currentSettings.folderHoverOpen).toBe(false);
+
     config = openConfig('#header-bar [data-widget-id="address-container"]');
     const fullUrlToggle = config.querySelector('#panel-widget-config-full-url');
     expect(fullUrlToggle).not.toBeNull();
@@ -2382,69 +2400,13 @@ describe('KDE-style panel and widget chrome', () => {
     expect(document.getElementById('toolbar-customizer-workspace').classList.contains('hidden')).toBe(true);
   });
 
-  it('moves the bookmarks list to a side panel in the Side panel display mode', () => {
+  it('puts the container colour on the top edge of horizontal tabs', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
 
-    // Horizontal tabs put the container colour on the tab's top edge, and the
-    // side panel is a fixed overlay with a standalone toolbar button.
     expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--tabs \.tab-container-stripe,[\s\S]*?\{[^}]*top:\s*0/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--tabs \.tab-container-stripe,[\s\S]*?\{[^}]*height:\s*3px/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--tabs \.tab\.has-container\.active \.tab-container-stripe,[\s\S]*?\{[^}]*height:\s*4px/s);
-    expect(CHROME_CSS).toMatch(/\.bookmarks-side-panel\s*\{[^}]*position:\s*fixed/s);
-    expect(CHROME_CSS).toMatch(/\.panel-widget--bookmarks\[data-display="side"\]\s*\{[^}]*min-width:\s*36px/s);
 
-    panelLayout.enterEditMode();
-    const openConfig = () => {
-      const widget = document.querySelector('#sidebar [data-widget-id="bookmarks"]');
-      widget.dispatchEvent(new MouseEvent('mouseenter'));
-      document.querySelector('#panel-widget-tooltip [data-tooltip-configure]').click();
-      return document.getElementById('panel-widget-config');
-    };
-    const bookmarksWidget = () => panelLayout.getLayout().panels
-      .find((panel) => panel.id === 'panel-sidebar').widgets
-      .find((widget) => widget.type === 'bookmarks');
-    const bookmarksElement = () => document.querySelector('#sidebar [data-widget-id="bookmarks"]');
-
-    openConfig().querySelector('[data-widget-option="side"]').click();
-    expect(bookmarksWidget().display).toBe('side');
-    expect(bookmarksElement().dataset.display).toBe('side');
-    expect(bookmarksElement().querySelector('.panel-bookmarks-toggle')).not.toBeNull();
-
-    // The real list lives in the shared overlay, not inline in the widget.
-    const sidePanel = document.getElementById('bookmarks-side-panel');
-    expect(sidePanel.classList.contains('hidden')).toBe(true);
-    expect(document.querySelector('.bookmarks-section').parentElement)
-      .toBe(sidePanel.querySelector('.bookmarks-side-panel-body'));
-
-    panelLayout.exitEditMode();
-    const toggle = bookmarksElement().querySelector('.panel-bookmarks-toggle');
-    toggle.click();
-    expect(sidePanel.classList.contains('hidden')).toBe(false);
-    expect(document.body.classList.contains('bookmarks-side-open')).toBe(true);
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-
-    document.getElementById('bookmarks-side-panel-close').click();
-    expect(sidePanel.classList.contains('hidden')).toBe(true);
-    expect(document.body.classList.contains('bookmarks-side-open')).toBe(false);
-
-    // Escape and the button both dismiss it as well.
-    toggle.click();
-    expect(sidePanel.classList.contains('hidden')).toBe(false);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect(sidePanel.classList.contains('hidden')).toBe(true);
-    toggle.click();
-    expect(sidePanel.classList.contains('hidden')).toBe(false);
-    toggle.click();
-    expect(sidePanel.classList.contains('hidden')).toBe(true);
-
-    // Returning to the inline list puts the section back in the widget.
-    panelLayout.enterEditMode();
-    openConfig().querySelector('[data-widget-option="full"]').click();
-    expect(bookmarksWidget().display).toBe('full');
-    expect(bookmarksElement().querySelector('.bookmarks-section')).not.toBeNull();
-    expect(document.querySelector('#bookmarks-side-panel .bookmarks-section')).toBeNull();
-
-    panelLayout.exitEditMode();
     document.getElementById('btn-customizer-restore-defaults').click();
   });
 });

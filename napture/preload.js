@@ -477,6 +477,8 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return () => ipcRenderer.removeListener('update-menu', subscription);
   },
   showToolbarFolderMenu: (data) => ipcRenderer.send('show-toolbar-folder-menu', data),
+  hideToolbarFolderMenu: () => ipcRenderer.send('hide-toolbar-folder-menu'),
+  setContextMenuHovered: (hovered) => ipcRenderer.send('context-menu-hovered', !!hovered),
   onToolbarFolderItemClicked: (callback) => {
     const subscription = (event, child) => callback(child);
     ipcRenderer.on('toolbar-folder-item-clicked', subscription);

@@ -35,6 +35,7 @@ if (typeof window !== 'undefined') {
   window.findBookmark = findBookmark;
   window.findBookmarkByUrl = findBookmarkByUrl;
   window.saveBookmarks = saveBookmarks;
+  window.renderCustomBookmarks = renderCustomBookmarks;
   Object.defineProperty(window, 'customBookmarks', {
     get() { return customBookmarks; },
     set(val) { customBookmarks = val; },
@@ -110,6 +111,111 @@ function isFolderHoverEnabled() {
     return Boolean(window.currentSettings.folderHoverOpen);
   }
   return false;
+}
+
+// "Open Folders in a Menu" shows a folder's bookmarks in the same native menu
+// the context menu uses, so opening a folder never pushes the rest of the
+// bookmark list down.
+function isFolderMenuEnabled() {
+  if (typeof window !== 'undefined' && window.currentSettings && typeof window.currentSettings.openFolderInMenu !== 'undefined') {
+    return Boolean(window.currentSettings.openFolderInMenu);
+  }
+  return false;
+}
+
+// Convert a folder tree into menu rows. Nested folders become submenus, and a
+// leaf keeps the bookmark id so the click can open it with its saved tab and
+// container instead of treating it as a fresh URL.
+function folderMenuItems(children) {
+  const items = [];
+  (Array.isArray(children) ? children : []).forEach((child) => {
+    if (!child) return;
+    if (child.type === 'folder' || Array.isArray(child.children)) {
+      const nested = folderMenuItems(child.children);
+      items.push({
+        name: child.title || t('folder'),
+        submenu: nested.length > 0 ? nested : [{ name: t('folder_menu_empty'), enabled: false }]
+      });
+      return;
+    }
+    // Prefer the live tab's favicon so the menu matches the bookmark row.
+    const liveTab = child.tabId && typeof window !== 'undefined' && Array.isArray(window.tabs)
+      ? window.tabs.find((tab) => tab && tab.id === child.tabId)
+      : null;
+    items.push({
+      name: child.title || child.url || t('bookmark'),
+      bookmarkId: child.id,
+      url: child.url || '',
+      favicon: (liveTab && liveTab.favicon) || child.favicon || null
+    });
+  });
+  return items;
+}
+
+let activeFolderMenuId = null;
+
+function openBookmarkFolderMenu(folder, anchor) {
+  const api = typeof window !== 'undefined' ? window.naptureAPI : null;
+  if (!api || typeof api.showToolbarFolderMenu !== 'function') return false;
+  if (!anchor || typeof anchor.getBoundingClientRect !== 'function') return false;
+  const items = folderMenuItems(folder && folder.children);
+  if (items.length === 0) items.push({ name: t('folder_menu_empty'), enabled: false });
+  // Place the menu beside the folder; the main process clamps it inside the
+  // window and flips submenus to the left when there is no room on the right.
+  activeFolderMenuId = folder && folder.id ? folder.id : null;
+  const rect = anchor.getBoundingClientRect();
+  api.showToolbarFolderMenu({
+    items: items,
+    x: Math.round(rect.right + 4),
+    y: Math.round(rect.top),
+    // Hover-opened menus follow the pointer: leaving the folder or the menu
+    // closes them again. Click-opened menus keep the usual dismiss rules.
+    hoverClose: isFolderHoverEnabled()
+  });
+  return true;
+}
+
+// A bookmark chosen from a folder menu reuses its saved tab, so a bookmark
+// that already has a tab switches to it instead of opening a duplicate.
+function openBookmarkFolderMenuItem(child) {
+  if (!child || !child.bookmarkId) return;
+  const list = (typeof window !== 'undefined' && Array.isArray(window.customBookmarks)) ? window.customBookmarks : customBookmarks;
+  const found = findBookmark(list, child.bookmarkId);
+  const bookmark = found && found.item;
+  if (!bookmark || !bookmark.url) return;
+  const liveTab = bookmark.tabId && typeof window !== 'undefined' && Array.isArray(window.tabs)
+    ? window.tabs.find((tab) => tab && tab.id === bookmark.tabId)
+    : null;
+  if (liveTab) {
+    if (typeof switchTab === 'function') switchTab(bookmark.tabId);
+  } else {
+    const tabId = bookmark.tabId || ('tab-' + Date.now() + '-' + Math.random().toString(36).slice(2, 11));
+    bookmark.tabId = tabId;
+    saveBookmarks();
+    if (typeof createTab === 'function') {
+      createTab(bookmark.url, true, tabId, false, false, resolveBookmarkContainerId(bookmark.containerId, bookmark.url));
+    }
+  }
+  if (typeof updateActiveBookmark === 'function') updateActiveBookmark();
+}
+
+function clearFolderMenuState() {
+  activeFolderMenuId = null;
+  if (typeof document === 'undefined') return;
+  const container = (typeof bookmarksContainer !== 'undefined' && bookmarksContainer) || document.getElementById('bookmarks-container');
+  if (!container || !container.querySelectorAll) return;
+  container.querySelectorAll('[data-menu-opened]').forEach((el) => {
+    delete el.dataset.menuOpened;
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.openBookmarkFolderMenuItem = openBookmarkFolderMenuItem;
+  if (window.naptureAPI && window.naptureAPI.onContextMenuClosed) {
+    // A menu closed by the overlay (pointer left it) must allow hovering the
+    // folder to open it again.
+    window.naptureAPI.onContextMenuClosed(clearFolderMenuState);
+  }
 }
 
 // Deduplicate folders and bookmark links (collapses duplicate folders with the same title or id)
@@ -610,7 +716,7 @@ function renderCustomBookmarks() {
       });
 
       if (item.type === 'folder') {
-        const isDirectlyOpen = Boolean(item.isOpen);
+        const isDirectlyOpen = Boolean(item.isOpen) && !isFolderMenuEnabled();
         const hasActive = hasActiveDescendant(item);
         const hasRenaming = Boolean(item._pendingRename || hasRenamingDescendant(item));
         const hasGrace = _renameGraceFolderIds.has(item.id);
@@ -706,6 +812,15 @@ function renderCustomBookmarks() {
               (typeof draggedPinnedSite !== 'undefined' && draggedPinnedSite)) {
             return;
           }
+          // Hover opens the folder menu too. The flag stops the repeated
+          // mousemove events from re-showing the menu while the pointer stays
+          // on the folder.
+          if (isFolderMenuEnabled()) {
+            if (btn.dataset.menuOpened === 'true') return;
+            btn.dataset.menuOpened = 'true';
+            openBookmarkFolderMenu(item, btn);
+            return;
+          }
           if (hoverTimeout) {
             clearTimeout(hoverTimeout);
             hoverTimeout = null;
@@ -735,8 +850,18 @@ function renderCustomBookmarks() {
             clearTimeout(hoverTimeout);
             hoverTimeout = null;
           }
+          const hoverOpenedMenu = btn.dataset.menuOpened === 'true';
           hoverTimeout = setTimeout(() => {
             hoverTimeout = null;
+            delete btn.dataset.menuOpened;
+            // Only the folder that owns the open menu may dismiss it: its
+            // timer can otherwise fire after another folder opened its own.
+            if (hoverOpenedMenu && activeFolderMenuId === item.id && typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.hideToolbarFolderMenu) {
+              // The main process keeps the menu open if the pointer moved into
+              // it; the overlay closes it when the pointer leaves the menu.
+              activeFolderMenuId = null;
+              window.naptureAPI.hideToolbarFolderMenu();
+            }
             if (isContextMenuOpen) return;
             try {
               if (folderGroup.matches(':hover') || (btn && btn.matches(':hover')) || (wrapper && wrapper.matches(':hover'))) {
@@ -762,6 +887,12 @@ function renderCustomBookmarks() {
           if (hoverTimeout) {
             clearTimeout(hoverTimeout);
             hoverTimeout = null;
+          }
+          // Menu mode keeps the inline tree closed; the folder's bookmarks
+          // appear in the shared popup menu instead.
+          if (isFolderMenuEnabled() && openBookmarkFolderMenu(item, btn)) {
+            e.stopPropagation();
+            return;
           }
           const liveItem = (item && item.id) ? (findBookmark(currentList, item.id)?.item || item) : item;
           liveItem.isOpen = !liveItem.isOpen;
@@ -2151,7 +2282,7 @@ function updateActiveBookmark() {
         const hasActive = hasActiveDescendant(item);
         const hasRenaming = Boolean(item._pendingRename || hasRenamingDescendant(item));
         const hasGrace = _renameGraceFolderIds.has(item.id);
-        const isDirectlyOpen = Boolean(item.isOpen);
+        const isDirectlyOpen = Boolean(item.isOpen) && !isFolderMenuEnabled();
         const isMenuTarget = menuTargetFolderIds.has(item.id);
         const isCurrentlyHovered = isFolderHoverEnabled() && Boolean(btn && btn.dataset && btn.dataset.hovered === 'true');
         const shouldBeOpen = isDirectlyOpen || Boolean(isMenuTarget) || isCurrentlyHovered || hasRenaming || hasGrace;
@@ -2254,6 +2385,7 @@ if (typeof module !== 'undefined' && module.exports) {
     findBookmarkByUrl,
     saveBookmarks,
     renderCustomBookmarks,
+    openBookmarkFolderMenuItem,
     updateActiveBookmark,
     showTabContextMenu,
     hideContextMenu,

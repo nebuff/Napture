@@ -1420,6 +1420,13 @@ svg {
   color: var(--nb-popup-accent);
 }
 
+.nb-menu__icon img {
+  width: var(--nb-icon-md);
+  height: var(--nb-icon-md);
+  object-fit: contain;
+  border-radius: 3px;
+}
+
 .nb-menu__label {
   flex: 1;
   min-width: 0;
