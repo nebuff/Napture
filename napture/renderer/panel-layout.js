@@ -63,7 +63,7 @@
   const WIDGET_DISPLAY_DEFAULT = { pinned: 'icons', tabs: 'full', bookmarks: 'full' };
   const WIDGET_WIDTH_MIN = 120;
   const WIDGET_WIDTH_MAX = 900;
-  const LAYOUT_VERSION = 3;
+  const LAYOUT_VERSION = 4;
 
   const ICONS = {
     brand: '<img src="logo.png" class="panel-palette-brand-logo" width="16" height="16" alt="">',
@@ -133,7 +133,11 @@
   let widgetTooltipHideTimer = null;
   let widgetTooltipHovered = false;
   let widgetConfigTarget = null;
+  // A custom link is placed before it has a URL so the settings card has an
+  // anchor. If that card closes without saving, the blank widget is dropped.
+  let pendingLinkDraft = null;
   let panelSizeSyncFrame = null;
+  let sidebarCutoffObserver = null;
 
   // A palette entry is copied into the target panel; an existing widget is
   // moved. The native drag session rejects a drop whose dropEffect is not in
@@ -141,7 +145,6 @@
   function dragDropEffect() {
     return dragPayload && dragPayload.kind === 'palette' ? 'copy' : 'move';
   }
-  let pendingLinkTarget = null;
   let paletteSearch = '';
   let counter = 0;
   let sidebarBottomRows = [];
@@ -246,7 +249,7 @@
 
   function widgetCanConfigure(item) {
     if (!item) return false;
-    return !!WIDGET_DISPLAY_OPTIONS[item.type] || item.type === 'urlbar';
+    return !!WIDGET_DISPLAY_OPTIONS[item.type] || item.type === 'urlbar' || item.type === 'link';
   }
 
   function defaultWidget(id, type) {
@@ -415,6 +418,29 @@
     return null;
   }
 
+  // Sidebar cut-off is one contiguous block touching the rail: the bottom
+  // rows of a top stack, or the top rows of a bottom stack. Keeping it
+  // contiguous is what lets the rail rise to the bar immediately above the
+  // block without crossing a full-width bar.
+  function normalizeCutoffList(panels, edge) {
+    if (!Array.isArray(panels) || !HORIZONTAL_EDGES.has(edge)) return;
+    const flags = panels.map((panel) => panel.sidebarCutoff === true);
+    if (edge === 'top') {
+      const first = flags.indexOf(true);
+      if (first < 0) return;
+      panels.forEach((panel, index) => { panel.sidebarCutoff = index >= first; });
+    } else {
+      const last = flags.lastIndexOf(true);
+      if (last < 0) return;
+      panels.forEach((panel, index) => { panel.sidebarCutoff = index <= last; });
+    }
+  }
+
+  function normalizeSidebarCutoff(edge) {
+    if (!layout || !HORIZONTAL_EDGES.has(edge)) return;
+    normalizeCutoffList(layout.panels.filter((panel) => panel.edge === edge), edge);
+  }
+
   function sanitizeLayout(raw) {
     let input = raw;
     if (typeof input === 'string') {
@@ -491,11 +517,28 @@
         // The page-facing divider is on by default; only an explicit false
         // turns it off so older saved layouts keep their lines.
         border: rawPanel.border !== false,
+        // Horizontal bars can stop at the left rail so the sidebar runs to
+        // the window edge through the freed space. Vertical panels cannot
+        // use it, so ignore stale values when a panel was moved.
+        sidebarCutoff: HORIZONTAL_EDGES.has(edge) && rawPanel.sidebarCutoff === true,
         name: typeof rawPanel.name === 'string' && rawPanel.name.trim() ? rawPanel.name.trim() : undefined,
         widgets: widgets
       };
       if (compactThickness !== undefined) panel.compactThickness = compactThickness;
       panels.push(panel);
+    });
+
+    // Version 3 treated cut-off as edge-wide, so several rows could carry the
+    // flag. Keep only the row touching the rail: that is the smallest block
+    // and matches a bar the user picked from a stack.
+    HORIZONTAL_EDGES.forEach((edge) => {
+      const edgePanels = panels.filter((panel) => panel.edge === edge);
+      const cut = edgePanels.filter((panel) => panel.sidebarCutoff);
+      if (sourceVersion === 3 && cut.length > 1) {
+        const keep = edge === 'top' ? cut[cut.length - 1] : cut[0];
+        edgePanels.forEach((panel) => { panel.sidebarCutoff = panel === keep; });
+      }
+      normalizeCutoffList(edgePanels, edge);
     });
 
     // The main chrome panels always exist; losing them would leave no reliable
@@ -1044,6 +1087,7 @@
     btn.onclick = (event) => {
       if (editing) return;
       event.stopPropagation();
+      if (!item.url) return;
       if (ctx.createTab) ctx.createTab(item.url, true);
       else if (ctx.navigate) ctx.navigate(item.url);
     };
@@ -1566,6 +1610,11 @@
       if (event.target.id !== 'panel-widget-config-full-url') return;
       applyFullUrlSetting(!!event.target.checked);
     });
+    config.addEventListener('submit', (event) => {
+      if (!event.target.matches || !event.target.matches('[data-widget-link-form]')) return;
+      event.preventDefault();
+      saveLinkWidget();
+    });
     return config;
   }
 
@@ -1586,6 +1635,23 @@
             '</button>'
           )).join('') +
         '</div>';
+    }
+    if (item.type === 'link') {
+      return '<form class="panel-widget-config-link-form" data-widget-link-form>' +
+        '<label class="panel-widget-config-field">' +
+          '<span>' + esc(tOr('panel_link_name', 'Name')) + '</span>' +
+          '<input type="text" id="panel-widget-link-name" value="' + esc(item.name || '') + '"' +
+            ' placeholder="' + esc(tOr('panel_link_name_placeholder', 'GitHub, YouTube, Reddit…')) + '" autocomplete="off">' +
+        '</label>' +
+        '<label class="panel-widget-config-field">' +
+          '<span>' + esc(tOr('panel_link_url', 'Website URL')) + '</span>' +
+          '<input type="text" inputmode="url" id="panel-widget-link-url" value="' + esc(item.url || '') + '"' +
+            ' placeholder="' + esc(tOr('panel_link_url_placeholder', 'example.com or https://example.com')) + '" autocomplete="off" required>' +
+        '</label>' +
+        '<div class="panel-widget-config-link-actions">' +
+          '<button type="submit" class="panel-widget-config-link-save">' + esc(tOr('save', 'Save')) + '</button>' +
+        '</div>' +
+      '</form>';
     }
     if (item.type === 'urlbar') {
       const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
@@ -1655,9 +1721,18 @@
   }
 
   function closeWidgetConfig() {
+    const draft = pendingLinkDraft;
+    pendingLinkDraft = null;
     widgetConfigTarget = null;
     const config = document.getElementById('panel-widget-config');
     if (config) config.classList.add('hidden');
+    if (!draft) return;
+    const panel = getPanel(draft.panelId);
+    const item = panel && panel.widgets.find((widget) => widget.id === draft.widgetId);
+    if (!item || item.url) return;
+    panel.widgets = panel.widgets.filter((widget) => widget.id !== draft.widgetId);
+    persist();
+    render();
   }
 
   function setWidgetDisplay(panelId, widgetId, value) {
@@ -1667,6 +1742,38 @@
     if (!options || !options.some((option) => option.value === value)) return;
     if (item.display === value) return;
     item.display = value;
+    persist();
+    render();
+  }
+
+  function saveLinkWidget() {
+    if (!widgetConfigTarget) return;
+    const panel = getPanel(widgetConfigTarget.panelId);
+    const item = panel && panel.widgets.find((widget) => widget.id === widgetConfigTarget.widgetId);
+    if (!item || item.type !== 'link') return;
+    const config = document.getElementById('panel-widget-config');
+    const nameInput = config && config.querySelector('#panel-widget-link-name');
+    const urlInput = config && config.querySelector('#panel-widget-link-url');
+    let url = urlInput ? urlInput.value.trim() : '';
+    if (!url) { if (urlInput) urlInput.focus(); return; }
+    const lower = url.toLowerCase();
+    if (!lower.startsWith('http://') && !lower.startsWith('https://') && !lower.startsWith('napture://') && !lower.startsWith('file://')) {
+      url = 'https://' + url;
+    }
+    let parsedUrl = null;
+    try { parsedUrl = new URL(url); } catch (e) { parsedUrl = null; }
+    if (!parsedUrl) {
+      if (urlInput) urlInput.focus();
+      if (ctx.toast) ctx.toast('Enter a valid website URL');
+      return;
+    }
+    let name = nameInput ? nameInput.value.trim() : '';
+    if (!name) name = parsedUrl.hostname.replace(/^www\./, '') || 'Link';
+    item.name = name;
+    item.url = url;
+    item.favicon = ctx && ctx.getFaviconForUrl ? ctx.getFaviconForUrl(url) : null;
+    pendingLinkDraft = null;
+    closeWidgetConfig();
     persist();
     render();
   }
@@ -1803,6 +1910,7 @@
       valueEl.textContent = String(size);
       valueEl.setAttribute('aria-label', size + ' pixels');
     }
+    updateSidebarCutoff();
     schedulePanelViewSync();
   }
 
@@ -1822,6 +1930,89 @@
     }
   }
 
+  function dockHeight(dockId, panels) {
+    const dock = document.getElementById(dockId);
+    const rect = dock && dock.getBoundingClientRect ? dock.getBoundingClientRect() : null;
+    // jsdom reports zero for layout boxes; the panel thicknesses are the
+    // reliable fallback there and on the very first paint.
+    if (rect && rect.height > 0) return Math.round(rect.height);
+    return Math.round(panels.reduce((sum, panel) => sum + currentPanelSize(panel), 0));
+  }
+
+  // How far the rail must grow to cover the cut-off block. For a top block
+  // that is the distance from its first row to the bottom of the dock, so the
+  // rail stops against the full-width bar above it. For a bottom block it is
+  // the distance from the top of the dock to its last row.
+  function cutoffExtent(dockId, panels, edge) {
+    const dock = document.getElementById(dockId);
+    const dockRect = dock && dock.getBoundingClientRect ? dock.getBoundingClientRect() : null;
+    if (dockRect && dockRect.height > 0 && panels.length) {
+      const anchor = getPanelElement(edge === 'top' ? panels[0] : panels[panels.length - 1]);
+      const rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+      if (rect && rect.height > 0) {
+        return Math.round(edge === 'top' ? dockRect.bottom - rect.top : rect.bottom - dockRect.top);
+      }
+    }
+    return Math.round(panels.reduce((sum, panel) => sum + currentPanelSize(panel), 0));
+  }
+
+  // Publish the cut-off geometry as CSS variables on #app. Keeping this in one
+  // place means the bars, the raised rail and the viewport all read the same
+  // sidebar edge.
+  function updateSidebarCutoff() {
+    const app = document.getElementById('app');
+    if (!app || !layout) return;
+    const leftPanels = layout.panels.filter((panel) => panel.edge === 'left');
+    const leftDock = document.getElementById('panel-dock-left');
+    const leftRect = leftDock && leftDock.getBoundingClientRect ? leftDock.getBoundingClientRect() : null;
+    let width = leftRect && leftRect.width > 0 ? Math.round(leftRect.width) : 0;
+    if (width <= 0) {
+      width = Math.round(leftPanels.reduce((sum, panel) => sum + currentPanelSize(panel), 0));
+    }
+    const topPanels = layout.panels.filter((panel) => panel.edge === 'top');
+    const bottomPanels = layout.panels.filter((panel) => panel.edge === 'bottom');
+    const topCut = topPanels.filter((panel) => panel.sidebarCutoff === true);
+    const bottomCut = bottomPanels.filter((panel) => panel.sidebarCutoff === true);
+    // The rail can be the built-in sidebar or any stack of extra left panels;
+    // the freed strip belongs to the left dock either way.
+    const hasRail = width > 0;
+    const topOn = hasRail && topCut.length > 0;
+    const bottomOn = hasRail && bottomCut.length > 0;
+    const topHeight = topOn ? cutoffExtent('panel-dock-top', topCut, 'top') : 0;
+    const bottomHeight = bottomOn ? cutoffExtent('panel-dock-bottom', bottomCut, 'bottom') : 0;
+
+    layout.panels.forEach((panel) => {
+      const el = getPanelElement(panel);
+      if (!el) return;
+      if (hasRail && HORIZONTAL_EDGES.has(panel.edge) && panel.sidebarCutoff === true) {
+        el.dataset.sidebarCutoff = 'true';
+      } else {
+        delete el.dataset.sidebarCutoff;
+      }
+    });
+
+    app.style.setProperty('--sidebar-cutoff-width', width + 'px');
+    app.style.setProperty('--sidebar-cutoff-top', topHeight + 'px');
+    app.style.setProperty('--sidebar-cutoff-bottom', bottomHeight + 'px');
+    if (topOn) app.dataset.sidebarCutoffTop = 'true';
+    else delete app.dataset.sidebarCutoffTop;
+    if (bottomOn) app.dataset.sidebarCutoffBottom = 'true';
+    else delete app.dataset.sidebarCutoffBottom;
+  }
+
+  // The rail can be resized from renderer.js without a panel-layout render,
+  // so follow its live width here. Window and panel-height changes land in the
+  // same callback.
+  function observeCutoffDocks() {
+    if (sidebarCutoffObserver || typeof ResizeObserver !== 'function') return;
+    const docks = ['panel-dock-left', 'panel-dock-top', 'panel-dock-bottom']
+      .map((id) => document.getElementById(id))
+      .filter(Boolean);
+    if (!docks.length) return;
+    sidebarCutoffObserver = new ResizeObserver(() => updateSidebarCutoff());
+    docks.forEach((dock) => sidebarCutoffObserver.observe(dock));
+  }
+
   function stepSelectedPanelSize(delta) {
     const panel = getPanel(selectedPanelId);
     if (!panel) return;
@@ -1835,6 +2026,10 @@
 
   function panelConfigMarkup(panel) {
     const borderOn = panel.border !== false;
+    const cutoffOn = panel.sidebarCutoff === true;
+    // Horizontal bars always expose the option; it becomes visible in the
+    // layout as soon as a rail is present on the left.
+    const showCutoff = isHorizontal(panel);
     return '<div class="panel-widget-config-label">' + esc(tOr('panel_appearance', 'Appearance')) + '</div>' +
       '<label class="panel-widget-config-switch">' +
         '<span class="panel-widget-config-switch-text">' +
@@ -1843,7 +2038,18 @@
         '</span>' +
         '<input type="checkbox" id="panel-config-border"' + (borderOn ? ' checked' : '') + '>' +
         '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
-      '</label>';
+      '</label>' +
+      (showCutoff
+        ? '<div class="panel-widget-config-label">' + esc(tOr('panel_layout', 'Layout')) + '</div>' +
+          '<label class="panel-widget-config-switch">' +
+            '<span class="panel-widget-config-switch-text">' +
+              '<span class="panel-widget-config-option-name">' + esc(tOr('panel_sidebar_cutoff', 'Sidebar Cut-off')) + '</span>' +
+              '<span class="panel-widget-config-option-desc">' + esc(tOr('panel_sidebar_cutoff_desc', 'Stop this bar where the sidebar begins and let the sidebar fill the space.')) + '</span>' +
+            '</span>' +
+            '<input type="checkbox" id="panel-config-sidebar-cutoff"' + (cutoffOn ? ' checked' : '') + '>' +
+            '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
+          '</label>'
+        : '');
   }
 
   function renderPanelConfig(panel) {
@@ -1904,6 +2110,31 @@
     panel.border = !!value;
     applyPanelBorder(getPanelElement(panel), panel);
     persist();
+  }
+
+  function setSidebarCutoff(value) {
+    const panel = getPanel(selectedPanelId);
+    if (!panel || !HORIZONTAL_EDGES.has(panel.edge)) return;
+    const enabled = !!value;
+    const edgePanels = layout.panels.filter((candidate) => candidate.edge === panel.edge);
+    const index = edgePanels.indexOf(panel);
+    if (index < 0) return;
+    // Cut off the selected bar and every bar between it and the rail. Turning
+    // it off clears the selected bar and the bars above it (top) or below it
+    // (bottom), leaving any smaller block that still touches the rail.
+    edgePanels.forEach((candidate, candidateIndex) => {
+      if (enabled) {
+        if (panel.edge === 'top' ? candidateIndex >= index : candidateIndex <= index) {
+          candidate.sidebarCutoff = true;
+        }
+      } else if (panel.edge === 'top' ? candidateIndex <= index : candidateIndex >= index) {
+        candidate.sidebarCutoff = false;
+      }
+    });
+    normalizeSidebarCutoff(panel.edge);
+    persist();
+    render();
+    if (selectedPanelId === panel.id) renderPanelConfig(getPanel(panel.id));
   }
 
   function panelLabel(panel) {
@@ -1986,12 +2217,13 @@
     try { resizer.setPointerCapture(event.pointerId); } catch (e) {}
     document.body.classList.add('is-resizing-panel');
 
-    const move = (moveEvent) => {
+          const move = (moveEvent) => {
       const current = verticalPanel ? moveEvent.clientX : moveEvent.clientY;
       const delta = growingPositive ? current - start : start - current;
       const size = clamp(Math.round(startSize + delta), limits.min, limits.max);
       panel.thickness = size;
       applyPanelSize(getPanelElement(panel), panel);
+      updateSidebarCutoff();
       syncPanelSizeControl(panel);
       if (panel.edge === 'bottom') syncEditorOffsets();
       if (!raf && ctx.syncViewSize) {
@@ -2423,6 +2655,8 @@
     });
 
     layout.panels.forEach(renderPanel);
+    updateSidebarCutoff();
+    observeCutoffDocks();
 
     const sidebarEl = document.getElementById('sidebar');
     if (sidebarEl) {
@@ -2545,7 +2779,17 @@
     if (!targetPanel) return;
 
     if (entry.customLink) {
-      openLinkForm(targetPanel.id, Number.isFinite(Number(index)) ? Number(index) : targetPanel.widgets.length);
+      const widget = { id: nextUid('link'), type: 'link', url: '', favicon: null, enabled: true };
+      insertWidget(targetPanel, widget, Number.isFinite(Number(index)) ? Number(index) : targetPanel.widgets.length);
+      pendingLinkDraft = { panelId: targetPanel.id, widgetId: widget.id };
+      persist();
+      render();
+      selectPanel(targetPanel.id);
+      // Place the widget first so its settings card has a real anchor. The
+      // URL starts empty and is filled from the card without a second dialog.
+      openWidgetConfig(targetPanel.id, widget.id);
+      const urlInput = document.getElementById('panel-widget-link-url');
+      if (urlInput && typeof urlInput.focus === 'function') urlInput.focus();
       return;
     }
 
@@ -2603,7 +2847,19 @@
 
     const wasHorizontal = isHorizontal(panel);
     const wasCompact = !wasHorizontal && panel.thickness <= PANEL_COMPACT_MAX;
+    const previousEdge = panel.edge;
     panel.edge = edge;
+    if (HORIZONTAL_EDGES.has(edge)) {
+      // A panel docked at the end of a top stack lands next to the rail and
+      // joins an existing block there. Appending to a bottom stack lands away
+      // from the rail, so it starts full-width.
+      panel.sidebarCutoff = edge === 'top' && layout.panels.some((candidate) =>
+        candidate.edge === edge && candidate.sidebarCutoff === true);
+    } else {
+      delete panel.sidebarCutoff;
+    }
+    normalizeSidebarCutoff(previousEdge);
+    normalizeSidebarCutoff(edge);
     if (panel.id !== 'panel-sidebar' && wasHorizontal !== isHorizontal(panel)) {
       const limits = sizeLimits(panel);
       if (isHorizontal(panel)) {
@@ -2635,6 +2891,7 @@
     if (a < 0 || b < 0) return;
     layout.panels[a] = swap;
     layout.panels[b] = panel;
+    normalizeSidebarCutoff(panel.edge);
     persist();
     render();
     selectPanel(panel.id);
@@ -2649,6 +2906,8 @@
       name: 'Panel ' + number,
       edge: edge,
       thickness: horizontal ? 44 : 220,
+      sidebarCutoff: edge === 'top' && layout.panels.some((candidate) =>
+        candidate.edge === edge && candidate.sidebarCutoff === true),
       widgets: []
     };
     layout.panels.push(panel);
@@ -2712,6 +2971,7 @@
       });
     }
     layout.panels = layout.panels.filter((candidate) => candidate.id !== panel.id);
+    normalizeSidebarCutoff(panel.edge);
     selectedPanelId = fallback ? fallback.id : 'panel-top';
     persist();
     render();
@@ -2821,18 +3081,7 @@
           '<input type="text" id="panel-widget-search" placeholder="Search widgets…" autocomplete="off">' +
         '</div>' +
         '<div class="panel-palette-groups" id="customizer-palette-grid"></div>' +
-      '</aside>' +
-      '<div class="panel-link-overlay hidden" id="panel-link-overlay">' +
-        '<form class="panel-link-card" id="panel-link-form">' +
-          '<div class="panel-link-title">Add Custom Link</div>' +
-          '<label class="panel-link-field"><span>Title <em>optional</em></span><input type="text" id="panel-link-title" placeholder="GitHub, YouTube, Reddit…" autocomplete="off"></label>' +
-          '<label class="panel-link-field"><span>Website URL</span><input type="text" inputmode="url" id="panel-link-url" placeholder="example.com or https://example.com" autocomplete="off" required></label>' +
-          '<div class="panel-link-actions">' +
-            '<button type="button" class="panel-link-cancel" id="btn-panel-link-cancel">Cancel</button>' +
-            '<button type="submit" class="panel-link-save" id="btn-panel-link-save">Add Link</button>' +
-          '</div>' +
-        '</form>' +
-      '</div>';
+      '</aside>';
   }
 
   function ensureEditor() {
@@ -2898,8 +3147,11 @@
         if (event.target.closest('[data-panel-config-close]')) closePanelConfig();
       });
       panelConfig.addEventListener('change', (event) => {
-        if (event.target.id !== 'panel-config-border') return;
-        setPanelBorder(!!event.target.checked);
+        if (event.target.id === 'panel-config-border') {
+          setPanelBorder(!!event.target.checked);
+        } else if (event.target.id === 'panel-config-sidebar-cutoff') {
+          setSidebarCutoff(!!event.target.checked);
+        }
       });
     }
 
@@ -2957,6 +3209,9 @@
         const entry = getCatalog().find((candidate) => candidate.id === card.dataset.catalogId);
         if (!entry) return;
         const target = getPanel(selectedPanelId) || layout.panels[0];
+        // A custom link opens its settings card inside this click. Keep the
+        // document-level outside-click handler from closing it immediately.
+        if (entry.customLink) event.stopPropagation();
         addWidgetFromCatalog(entry, target.id, target.widgets.length);
       });
       grid.addEventListener('dragstart', (event) => {
@@ -2995,23 +3250,6 @@
       });
     }
 
-    // Custom link dialog
-    const overlay = workspace.querySelector('#panel-link-overlay');
-    const form = workspace.querySelector('#panel-link-form');
-    const cancel = workspace.querySelector('#btn-panel-link-cancel');
-    if (overlay) {
-      overlay.addEventListener('mousedown', (event) => {
-        if (event.target === overlay) closeLinkForm();
-      });
-    }
-    if (cancel) cancel.addEventListener('click', () => closeLinkForm());
-    if (form) {
-      form.addEventListener('submit', (event) => {
-        event.preventDefault();
-        submitLinkForm();
-      });
-    }
-
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       const panelConfig = document.getElementById('panel-config');
@@ -3024,12 +3262,6 @@
       if (widgetConfig && !widgetConfig.classList.contains('hidden')) {
         event.stopPropagation();
         closeWidgetConfig();
-        return;
-      }
-      const linkOverlay = document.getElementById('panel-link-overlay');
-      if (linkOverlay && !linkOverlay.classList.contains('hidden')) {
-        event.stopPropagation();
-        closeLinkForm();
         return;
       }
       if (!editing) return;
@@ -3279,63 +3511,6 @@
     }
   }
 
-  function openLinkForm(panelId, index) {
-    ensureEditor();
-    pendingLinkTarget = { panelId: panelId, index: index };
-    const overlay = document.getElementById('panel-link-overlay');
-    const title = document.getElementById('panel-link-title');
-    const url = document.getElementById('panel-link-url');
-    if (title) title.value = '';
-    if (url) url.value = '';
-    if (overlay) {
-      overlay.classList.remove('hidden');
-      if (url) setTimeout(() => { try { url.focus(); } catch (e) {} }, 30);
-    }
-  }
-
-  function closeLinkForm() {
-    const overlay = document.getElementById('panel-link-overlay');
-    if (overlay) overlay.classList.add('hidden');
-    pendingLinkTarget = null;
-  }
-
-  function submitLinkForm() {
-    if (!pendingLinkTarget) return;
-    const titleInput = document.getElementById('panel-link-title');
-    const urlInput = document.getElementById('panel-link-url');
-    let url = urlInput ? urlInput.value.trim() : '';
-    if (!url) { if (urlInput) urlInput.focus(); return; }
-    const lower = url.toLowerCase();
-    if (!lower.startsWith('http://') && !lower.startsWith('https://') && !lower.startsWith('napture://') && !lower.startsWith('file://')) {
-      url = 'https://' + url;
-    }
-    let parsedUrl = null;
-    try { parsedUrl = new URL(url); } catch (e) { parsedUrl = null; }
-    if (!parsedUrl) {
-      if (urlInput) urlInput.focus();
-      if (ctx.toast) ctx.toast('Enter a valid website URL');
-      return;
-    }
-    let name = titleInput ? titleInput.value.trim() : '';
-    if (!name) name = parsedUrl.hostname.replace(/^www\./, '') || 'Link';
-    const target = getPanel(pendingLinkTarget.panelId);
-    if (!target) { closeLinkForm(); return; }
-    const widget = {
-      id: nextUid('link'),
-      type: 'link',
-      name: name,
-      url: url,
-      favicon: ctx.getFaviconForUrl ? ctx.getFaviconForUrl(url) : null,
-      enabled: true
-    };
-    insertWidget(target, widget, pendingLinkTarget.index);
-    closeLinkForm();
-    persist();
-    render();
-    selectPanel(target.id);
-    if (ctx.toast) ctx.toast('Link added to ' + panelDisplayName(target));
-  }
-
   // ---------------------------------------------------------------------------
   // Public API
   // ---------------------------------------------------------------------------
@@ -3355,7 +3530,6 @@
       openWidgetSheet(false);
       const addMenu = document.getElementById('panel-add-panel-menu');
       if (addMenu) addMenu.classList.add('hidden');
-      closeLinkForm();
       if (workspace) workspace.classList.add('hidden');
     }
     render();
@@ -3427,6 +3601,7 @@
     syncSizes: function () {
       if (!layout) return;
       layout.panels.forEach((panel) => applyPanelSize(getPanelElement(panel), panel));
+      updateSidebarCutoff();
       if (ctx && ctx.syncViewSize) ctx.syncViewSize();
     },
     reset: resetLayout,
