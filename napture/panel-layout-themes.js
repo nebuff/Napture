@@ -1,8 +1,8 @@
-// Napture panel layout themes
+// Napture panel layout presets
 //
 // These are complete panelLayout documents offered from Settings → Toolbar
 // Settings. Applying one replaces the user's whole panel layout, so the
-// definitions must stay valid on their own: every theme includes panel-top, the
+// definitions must stay valid on their own: every preset includes panel-top, the
 // mandatory brand and address widgets, and only known widget ids/types.
 
 const LAYOUT_VERSION = 4;
@@ -32,8 +32,8 @@ const ADDRESS = widget('address-container', 'urlbar');
 const PANEL_LAYOUT_THEMES = [
   {
     id: 'chrome',
-    name: 'Chrome',
-    description: 'Tab strip, classic toolbar and bookmarks bar, with no side panel.',
+    name: 'Tab strip with toolbar and bookmarks',
+    description: 'Tabs and window controls on their own strip, toolbar below, bookmarks at the bottom.',
     layout: {
       version: LAYOUT_VERSION,
       panels: [
@@ -84,8 +84,8 @@ const PANEL_LAYOUT_THEMES = [
   },
   {
     id: 'arc',
-    name: 'Arc',
-    description: 'A navigation row, address bar, pins and tabs in the left panel, with actions along the bottom.',
+    name: 'Sidebar for tabs with linkbar at top',
+    description: 'Navigation, address bar, pins and tabs in the left panel, with actions along the bottom.',
     layout: {
       version: LAYOUT_VERSION,
       panels: [
@@ -127,7 +127,7 @@ const PANEL_LAYOUT_THEMES = [
   },
   {
     id: 'napture',
-    name: 'Napture',
+    name: 'Sidebar for tabs with top linkbar',
     description: 'Toolbar navigation and address bar up top, with pins, tabs and bottom actions in the left panel.',
     layout: {
       version: LAYOUT_VERSION,
@@ -171,55 +171,11 @@ const PANEL_LAYOUT_THEMES = [
         }
       ]
     }
-  },
-  {
-    id: 'zen',
-    name: 'Zen',
-    description: 'A slim address-bar toolbar with navigation, pins and tabs in the left panel.',
-    layout: {
-      version: LAYOUT_VERSION,
-      panels: [
-        {
-          id: 'panel-top',
-          edge: 'top',
-          thickness: 44,
-          border: false,
-          sidebarCutoff: true,
-          widgets: [
-            BRAND,
-            spacer('zen-nav-spacer'),
-            widget('address-container', 'urlbar', { width: 900 }),
-            spacer('zen-top-spacer'),
-            WINDOW_CONTROLS
-          ]
-        },
-        {
-          id: 'panel-sidebar',
-          edge: 'left',
-          thickness: 230,
-          border: false,
-          sidebarCutoff: false,
-          widgets: [
-            widget('reload-btn', 'system'),
-            widget('back-btn', 'system'),
-            widget('forward-btn', 'system'),
-            widget('pinned', 'pinned', { display: 'icons' }),
-            widget('bookmarks', 'bookmarks', { display: 'full' }),
-            widget('tabs', 'tabs', { display: 'full' }),
-            widget('active-widgets', 'active'),
-            widget('downloads-btn', 'system'),
-            widget('history-btn', 'system'),
-            spacer('zen-bottom-spacer'),
-            widget('newtab-btn', 'system')
-          ]
-        }
-      ]
-    }
   }
 ];
 
 function getPanelLayoutTheme(id) {
-  return PANEL_LAYOUT_THEMES.find((theme) => theme.id === id) || null;
+  return PANEL_LAYOUT_THEMES.find((preset) => preset.id === id) || null;
 }
 
 module.exports = {

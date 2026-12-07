@@ -35,7 +35,7 @@ describe('KDE-style panel and widget chrome', () => {
     expect(document.querySelector('[data-widget-id="address-container"] .panel-widget-remove')).toBeNull();
   });
 
-  it('applies every Settings layout theme through the live settings sync path', () => {
+  it('applies every Settings layout preset through the live settings sync path', () => {
     for (const theme of PANEL_LAYOUT_THEMES) {
       setRendererSetting('panelLayout', JSON.stringify(theme.layout));
       const layout = panelLayout.getLayout();

@@ -1072,7 +1072,7 @@ describe('Settings Software Updater UI & Invariants', () => {
   });
 });
 
-describe('Toolbar panel layout themes', () => {
+describe('Toolbar panel layouts', () => {
   const { PANEL_LAYOUT_THEMES } = require('../../napture/panel-layout-themes');
 
   beforeEach(() => {
@@ -1091,31 +1091,32 @@ describe('Toolbar panel layout themes', () => {
     expect(html).toContain('id="setting-inlineAutocomplete"');
   });
 
-  it('renders four contrasty layout previews at the top of the Toolbar section', () => {
+  it('renders a simple layout preset selector with basic names', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const html = buildSettingsPage();
 
-    expect(PANEL_LAYOUT_THEMES.map((theme) => theme.name)).toEqual(['Chrome', 'Arc', 'Napture', 'Zen']);
+    expect(PANEL_LAYOUT_THEMES.map((preset) => preset.name)).toEqual([
+      'Tab strip with toolbar and bookmarks',
+      'Sidebar for tabs with linkbar at top',
+      'Sidebar for tabs with top linkbar'
+    ]);
 
-    for (const theme of PANEL_LAYOUT_THEMES) {
-      expect(html).toContain('data-panel-layout-theme="' + theme.id + '"');
-      expect(html).toContain('layout-theme-preview--' + theme.id);
+    expect(html).toContain('id="panel-layout-preset"');
+    for (const preset of PANEL_LAYOUT_THEMES) {
+      expect(html).toContain('<option value="' + preset.id + '">' + preset.name + '</option>');
     }
 
-    // Every preview shows the Active Widgets pulse chip from "npm start".
-    expect(html.match(/class="lp-active"/g)).toHaveLength(PANEL_LAYOUT_THEMES.length);
-    expect(html).toContain('.lp-active');
-    expect(html).toContain('.lp-frame--napture .lp-active');
+    // The old card gallery, preview artwork and confirmation dialog are gone.
+    expect(html).not.toContain('data-panel-layout-theme');
+    expect(html).not.toContain('layout-theme-preview');
+    expect(html).not.toContain('lp-frame');
+    expect(html).not.toContain('modal-panel-layout-confirm');
 
-    expect(html).toContain('id="modal-panel-layout-confirm"');
-    expect(html).toContain('id="btn-confirm-panel-layout"');
-    expect(html).toContain('id="btn-cancel-panel-layout"');
-
-    // The gallery is the first thing in the section, before the old settings.
-    expect(html.indexOf('layout-theme-gallery')).toBeLessThan(html.indexOf('id="setting-homeUrl"'));
+    // The selector is the first thing in the Toolbar section, before the old settings.
+    expect(html.indexOf('id="panel-layout-preset"')).toBeLessThan(html.indexOf('id="setting-homeUrl"'));
   });
 
-  it('keeps every theme structurally valid for the panel engine', () => {
+  it('keeps every preset structurally valid for the panel engine', () => {
     for (const theme of PANEL_LAYOUT_THEMES) {
       const panels = theme.layout.panels;
       const widgets = panels.reduce((list, panel) => list.concat(panel.widgets), []);
@@ -1184,25 +1185,8 @@ describe('Toolbar panel layout themes', () => {
     ]);
   });
 
-  it('ships the tuned Zen layout with a slim address bar and left-panel navigation', () => {
-    const zen = PANEL_LAYOUT_THEMES.find((theme) => theme.id === 'zen');
-    expect(zen).toBeTruthy();
 
-    const top = zen.layout.panels.find((panel) => panel.id === 'panel-top');
-    const sidebar = zen.layout.panels.find((panel) => panel.id === 'panel-sidebar');
-    expect(top).toMatchObject({ edge: 'top', thickness: 44, border: false, sidebarCutoff: true });
-    expect(top.widgets.map((widget) => widget.id)).toEqual([
-      'brand-menu-btn', 'zen-nav-spacer', 'address-container', 'zen-top-spacer', 'window-controls'
-    ]);
-    expect(top.widgets.find((widget) => widget.id === 'address-container').width).toBe(900);
-    expect(sidebar).toMatchObject({ edge: 'left', thickness: 230, border: false });
-    expect(sidebar.widgets.map((widget) => widget.id)).toEqual([
-      'reload-btn', 'back-btn', 'forward-btn', 'pinned', 'bookmarks', 'tabs', 'active-widgets',
-      'downloads-btn', 'history-btn', 'zen-bottom-spacer', 'newtab-btn'
-    ]);
-  });
-
-  it('asks before overwriting and only saves after confirmation', async () => {
+  it('applies the chosen layout immediately and clears the selector', async () => {
     const savedSettings = [];
     const api = {
       saveSetting: (key, value) => {
@@ -1240,28 +1224,14 @@ describe('Toolbar panel layout themes', () => {
     try {
       await new Promise((resolve) => setTimeout(resolve, 50));
       const document = dom.window.document;
-      const modal = document.getElementById('modal-panel-layout-confirm');
+      const select = document.getElementById('panel-layout-preset');
+      expect(select).not.toBeNull();
+      expect(select.value).toBe('');
 
-      // Opening the dialog must not touch the saved layout yet.
-      document.querySelector('[data-panel-layout-theme="chrome"]').click();
-      expect(modal.style.display).toBe('flex');
-      expect(document.getElementById('panel-layout-confirm-title').textContent)
-        .toContain('Chrome');
-      expect(document.getElementById('panel-layout-confirm-desc').textContent)
-        .toContain('overwrite your current panel layout');
-      expect(savedSettings).toEqual([]);
-
-      // Cancel leaves the layout exactly as it was.
-      document.getElementById('btn-cancel-panel-layout').click();
-      expect(modal.style.display).toBe('none');
-      expect(savedSettings).toEqual([]);
-
-      // Confirm writes a complete panelLayout document.
-      document.querySelector('[data-panel-layout-theme="zen"]').click();
-      document.getElementById('btn-confirm-panel-layout').click();
+      select.value = 'napture';
+      select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
       await new Promise((resolve) => setTimeout(resolve, 30));
 
-      expect(modal.style.display).toBe('none');
       expect(savedSettings).toHaveLength(1);
       expect(savedSettings[0].key).toBe('panelLayout');
 
@@ -1270,8 +1240,9 @@ describe('Toolbar panel layout themes', () => {
       expect(layout.panels.map((panel) => panel.id)).toEqual(['panel-top', 'panel-sidebar']);
       expect(layout.panels[0].widgets.some((widget) => widget.id === 'address-container')).toBe(true);
       expect(layout.panels[0].widgets.some((widget) => widget.id === 'brand-menu-btn')).toBe(true);
-      expect(layout.panels[1].widgets.some((widget) => widget.id === 'reload-btn')).toBe(true);
-      expect(document.getElementById('btn-confirm-panel-layout').textContent).toBe('Apply Theme');
+      expect(layout.panels[1].widgets.some((widget) => widget.id === 'pinned')).toBe(true);
+      expect(select.value).toBe('');
+      expect(select.disabled).toBe(false);
     } finally {
       dom.window.close();
     }
