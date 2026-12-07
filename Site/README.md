@@ -58,6 +58,9 @@ requests may be blocked, so a small local server is recommended.
 
 ## Notes
 
+- Home links use `./` instead of `index.html`. GitHub Pages serves the same file at both
+  `/` and `/index.html`, so linking the file name makes Google crawl a duplicate URL that
+  the canonical tag then has to consolidate. Keep the canonical pointing at `/`.
 - Downloads point at the release assets uploaded by the release workflow; only files named
   `napture-<version>-<arch>-<os>[-portable].<ext>` are listed.
 - Release notes are rendered as Markdown and come straight from the GitHub release body.
