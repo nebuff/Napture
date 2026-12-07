@@ -64,10 +64,16 @@ describe('Active Widgets', () => {
 
   beforeAll(async () => {
     loadRendererFixture();
+    // The renderer polls media 100ms and 250ms after a tab switch, and its
+    // default-browser check resolves asynchronously too. Either can land after
+    // this setup and change the card set a test is asserting on, so pin both:
+    // no media info, and no default-browser notice. The tests drive the cards'
+    // classes directly.
+    window.naptureAPI.getActiveMediaInfo = () => new Promise(() => {});
+    window.naptureAPI.isDefaultBrowser = () => Promise.resolve(true);
     panelLayout = require('../../napture/renderer/panel-layout');
-    // Let the renderer's initial media/update checks settle (including the
-    // delayed tab-switch refresh at 250ms) before a test manipulates the same
-    // cards; a late null media result would hide a card the test just enabled.
+    // Let the rest of the renderer's initial checks settle before a test
+    // manipulates the same cards.
     await tick(320);
   });
 
