@@ -89,6 +89,19 @@ describe('reader-mode extraction', () => {
     expect(state.title).toBe('The Quiet Art of Reading');
   });
 
+  it('checks availability without cloning the live body', () => {
+    document.body.innerHTML = ARTICLE_HTML;
+    const clone = jest.spyOn(document.body, 'cloneNode');
+
+    expect(readerMode.scan(document).available).toBe(true);
+    // Cloning the live body upgrades every custom element a second time. On
+    // YouTube those constructors own the Save and overflow menu state, so the
+    // probe must use an inert snapshot instead (issue #138).
+    expect(clone).not.toHaveBeenCalled();
+
+    clone.mockRestore();
+  });
+
   it('handles pages without extractable article content gracefully', () => {
     document.body.innerHTML = LINK_FARM_HTML;
     expect(readerMode.extractArticle(document)).toBeNull();

@@ -318,11 +318,23 @@
    */
   function extractArticle(doc) {
     if (!doc || !doc.body) return null;
-    // Only the body is cloned, and the clone is discarded afterwards: the page
-    // itself is never modified by extraction.
+    // Extract from a snapshot of the body in an inert document. Cloning the
+    // live body would upgrade every custom element in the page's registry a
+    // second time, and pages such as YouTube keep state in those constructors;
+    // the availability probe then broke their Save and overflow menus
+    // (issue #138). An inert document has no browsing context, so its elements
+    // are never upgraded, and the page itself stays untouched.
     let body;
     try {
-      body = doc.body.cloneNode(true);
+      const inert = doc.implementation && typeof doc.implementation.createHTMLDocument === 'function'
+        ? doc.implementation.createHTMLDocument('')
+        : null;
+      if (inert && inert.body) {
+        inert.body.innerHTML = doc.body.innerHTML;
+        body = inert.body;
+      } else {
+        body = doc.body.cloneNode(true);
+      }
     } catch (e) {
       return null;
     }
