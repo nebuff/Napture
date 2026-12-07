@@ -214,6 +214,9 @@
   --nb-radius-sm: 6px;
   --nb-radius-md: 8px;
   --nb-radius-lg: 10px;
+  /* One curve for the toolbar, docked panels and their widgets: nav buttons,
+     the address bar, tabs and tiles all share the same corner radius. */
+  --nb-radius-chrome: 10px;
   --nb-radius-xl: 12px;
   --nb-radius-2xl: 14px;
   --nb-radius-3xl: 16px;

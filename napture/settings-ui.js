@@ -1168,7 +1168,7 @@ function buildSettingsPage() {
     .builder-section {
       background: rgba(255, 255, 255, 0.02);
       border: 1px solid var(--border-color);
-      border-radius: 12px;
+      border-radius: var(--nb-radius-chrome);
       padding: 12px 16px;
       display: flex;
       flex-direction: column;
@@ -1205,7 +1205,7 @@ function buildSettingsPage() {
       padding: 8px 12px;
       background: rgba(14, 15, 20, 0.95);
       border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 10px;
+      border-radius: var(--nb-radius-chrome);
       min-height: 42px;
       width: 100%;
       box-sizing: border-box;
@@ -1218,7 +1218,7 @@ function buildSettingsPage() {
       gap: 6px;
       padding: 4px 8px;
       background: rgba(255, 255, 255, 0.04);
-      border-radius: 6px;
+      border-radius: var(--nb-radius-chrome);
       border: 1px solid rgba(255, 255, 255, 0.08);
       font-size: 11px;
       font-weight: 600;
@@ -1231,7 +1231,7 @@ function buildSettingsPage() {
       align-items: center;
       justify-content: center;
       height: 28px;
-      border-radius: 6px;
+      border-radius: var(--nb-radius-chrome);
       font-size: 11px;
       background: rgba(255, 255, 255, 0.06);
       color: var(--text-primary);
@@ -1254,7 +1254,7 @@ function buildSettingsPage() {
       min-width: 130px;
       max-width: 440px;
       height: 28px;
-      border-radius: 8px;
+      border-radius: var(--nb-radius-chrome);
       background: rgba(0, 0, 0, 0.4);
       border: 1px solid rgba(127, 140, 255, 0.3);
       color: var(--text-muted);
@@ -1272,7 +1272,7 @@ function buildSettingsPage() {
       height: 24px;
       border: 1px dashed rgba(255, 255, 255, 0.2);
       background: rgba(255, 255, 255, 0.02);
-      border-radius: 6px;
+      border-radius: var(--nb-radius-chrome);
       color: var(--text-muted);
       font-size: 10px;
       display: flex;
@@ -1309,7 +1309,7 @@ function buildSettingsPage() {
       padding: 10px;
       background: rgba(0, 0, 0, 0.25);
       border: 1px dashed rgba(255, 255, 255, 0.12);
-      border-radius: 10px;
+      border-radius: var(--nb-radius-chrome);
       align-items: center;
       transition: background 0.2s ease, border-color 0.2s ease;
     }
@@ -1326,7 +1326,7 @@ function buildSettingsPage() {
       padding: 6px 10px;
       background: var(--bg-hover);
       border: 1px solid var(--border-color);
-      border-radius: 8px;
+      border-radius: var(--nb-radius-chrome);
       font-size: 12px;
       color: var(--text-primary);
       cursor: grab;
@@ -1456,7 +1456,7 @@ function buildSettingsPage() {
       padding: 8px 12px;
       background: rgba(255, 255, 255, 0.03);
       border: 1px solid var(--border-color);
-      border-radius: 8px;
+      border-radius: var(--nb-radius-chrome);
       cursor: grab;
       transition: all 0.15s ease;
       user-select: none;

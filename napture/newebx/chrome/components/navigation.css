@@ -13,7 +13,7 @@
   gap: 4px;
   min-height: 100px;
   border: 1.5px dashed transparent;
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   padding: 4px;
   padding-bottom: 24px;
   transition: border-color 0.2s, background-color 0.2s;
@@ -38,7 +38,7 @@ body.dragging-pinned-site #tabs-container {
   width: 100%;
   background-color: transparent;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--nb-radius-chrome);
   display: flex;
   align-items: center;
   padding: 0 10px;
@@ -59,7 +59,7 @@ body.dragging-pinned-site #tabs-container {
   font-size: 11px;
   font-weight: 500;
   border: 1px dashed rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
+  border-radius: var(--nb-radius-chrome);
   padding: 6px 12px;
   margin: 4px 8px;
   text-align: center;

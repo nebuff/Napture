@@ -1976,12 +1976,17 @@
     return wrapper;
   }
 
-  function isNavWidget(item) {
-    return !!item && item.type === 'system' &&
+  function isToolbarControl(item) {
+    if (!item) return false;
+    // The Napture menu is the same compact height as the navigation buttons,
+    // so it belongs in their row: a brand on a line of its own sat half a row
+    // above the refresh button and never lined up with it.
+    if (item.type === 'brand') return true;
+    return item.type === 'system' &&
       ['back-btn', 'forward-btn', 'reload-btn', 'home-btn'].includes(item.id);
   }
 
-  // Adjacent navigation controls share one row in a vertical panel. One
+  // Adjacent compact controls share one row in a vertical panel. One
   // full-width button per line wastes the rail, while a compact row matches the
   // browser toolbar they came from. The widgets stay separate and draggable.
   function appendVerticalWidgets(host, panel, items, startIndex) {
@@ -1992,12 +1997,12 @@
       if (editing) bindHostDrop(navRow, panel, true, navStart);
       navRow = null;
     };
-    // Separators and flexible spaces only belong inside the nav row when a
-    // navigation button follows them. A trailing divider still spans the
+    // Separators and flexible spaces only belong inside the compact row when
+    // another toolbar control follows them. A trailing divider still spans the
     // whole panel, and a leading one is ordinary content above the row.
     const hasNavAhead = (from) => {
       for (let i = from; i < items.length; i += 1) {
-        if (isNavWidget(items[i])) return true;
+        if (isToolbarControl(items[i])) return true;
         if (!items[i] || (items[i].type !== 'separator' && items[i].type !== 'spacer')) return false;
       }
       return false;
@@ -2005,7 +2010,7 @@
     items.forEach((item, offset) => {
       const index = startIndex + offset;
       const wrapper = buildWidget(panel, item, index);
-      const inRow = isNavWidget(item) ||
+      const inRow = isToolbarControl(item) ||
         (navRow && (item.type === 'separator' || item.type === 'spacer') && hasNavAhead(offset + 1));
       if (inRow) {
         if (!navRow) {

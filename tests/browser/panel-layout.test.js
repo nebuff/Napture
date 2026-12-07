@@ -100,6 +100,44 @@ describe('KDE-style panel and widget chrome', () => {
     panelLayout.reset();
   });
 
+  it('puts the Napture menu in the same row as the navigation buttons', () => {
+    setRendererSetting('panelLayout', JSON.stringify({
+      version: 4,
+      panels: [
+        {
+          id: 'panel-top',
+          edge: 'top',
+          thickness: 48,
+          widgets: [
+            { id: 'address-container', type: 'urlbar', enabled: true }
+          ]
+        },
+        {
+          id: 'panel-sidebar',
+          edge: 'left',
+          thickness: 300,
+          widgets: [
+            { id: 'brand-menu-btn', type: 'brand', enabled: true },
+            { id: 'back-btn', type: 'system', enabled: true },
+            { id: 'forward-btn', type: 'system', enabled: true },
+            { id: 'reload-btn', type: 'system', enabled: true },
+            { id: 'tabs', type: 'tabs', enabled: true }
+          ]
+        }
+      ]
+    }));
+
+    const row = document.querySelector('#sidebar .sidebar-top > .panel-widget-row--nav');
+    expect(row).not.toBeNull();
+    expect(Array.from(row.querySelectorAll(':scope > .panel-widget')).map((widget) => widget.dataset.widgetId))
+      .toEqual(['brand-menu-btn', 'back-btn', 'forward-btn', 'reload-btn']);
+    // The brand's window-edge inset is dropped as a panel widget so it shares
+    // the row's gutter with the refresh button.
+    expect(CHROME_CSS).toMatch(/\.panel-widget \.brand-menu-btn\s*\{[^}]*margin-left:\s*0/s);
+
+    panelLayout.reset();
+  });
+
   it('keeps separators and flexible spaces inside the navigation row', () => {
     setRendererSetting('panelLayout', JSON.stringify({
       version: 4,
@@ -1395,7 +1433,7 @@ describe('KDE-style panel and widget chrome', () => {
   it('switches narrow extra vertical panels to an icon-only rail', () => {
     expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-extra\.chrome-panel--vertical\s*\{[^}]*container-type:\s*inline-size/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-extra\.chrome-panel--vertical\s*\{[^}]*container-name:\s*narrow-vertical-panel/s);
-    expect(CHROME_CSS).toMatch(/@container\s+narrow-vertical-panel\s*\(max-width:\s*99px\)\s*\{/);
+    expect(CHROME_CSS).toMatch(/@container\s+narrow-vertical-panel\s*\(max-width:\s*95px\)\s*\{/);
 
     const queryStart = CHROME_CSS.indexOf('@container narrow-vertical-panel');
     const narrowRules = CHROME_CSS.slice(queryStart, CHROME_CSS.indexOf('@container', queryStart + 1));
@@ -1403,7 +1441,7 @@ describe('KDE-style panel and widget chrome', () => {
     expect(narrowRules).toMatch(/\.panel-widget--bookmarks \.bookmark-item \.tab-title\s*\{[^}]*display:\s*none/s);
     expect(narrowRules).toMatch(/\.panel-widget--pinned \.shortcut-btn\s*\{[^}]*width:\s*32px/s);
     expect(narrowRules).toMatch(/\.panel-widget--pinned \.shortcut-btn\.active\s*\{[^}]*box-shadow:\s*inset/s);
-    expect(narrowRules).toMatch(/\.panel-widgets\s*\{[^}]*margin-left:\s*-7px/s);
+    expect(narrowRules).toMatch(/\.panel-widgets\s*\{[^}]*margin-left:\s*-9px/s);
   });
 
   it('keeps panel editor chrome inside a narrow rail', () => {
@@ -1790,6 +1828,13 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/\.chrome-panel \.nav-btn\s*\{[^}]*width:\s*calc\(32px \* var\(--panel-scale/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel #address-container\s*\{[^}]*height:\s*calc\(36px \* var\(--panel-scale/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel \.tab-title\s*\{[^}]*font-size:\s*max\(9px, calc\(13px \* var\(--panel-scale/s);
+
+    // Gutters and gaps stay on one constant grid, so a scaled top bar and a
+    // scaled sidebar still start their widgets on the same line.
+    expect(CHROME_CSS).toMatch(/#header-bar > \.panel-widgets\s*\{[^}]*padding:\s*0 12px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-extra\.chrome-panel--vertical\s*\{[^}]*padding:\s*12px/s);
+    expect(CHROME_CSS).toMatch(/#sidebar\s*\{[^}]*padding:\s*12px/s);
+    expect(CHROME_CSS).not.toMatch(/gap:\s*calc\(4px \* var\(--panel-scale/);
 
     // The sidebar follows its live width instead of the thickness slider.
     document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));

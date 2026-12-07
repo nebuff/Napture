@@ -99,6 +99,8 @@ const space = {
 
 const radius = {
   xs: '4px', sm: '6px', md: '8px', lg: '10px', xl: '12px',
+  // The shared curve for toolbar controls, docked panels and their widgets.
+  chrome: '10px',
   '2xl': '14px', '3xl': '16px', full: '9999px'
 };
 
