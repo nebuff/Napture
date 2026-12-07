@@ -160,6 +160,45 @@ function buildPanelLayoutPresetOptions() {
   )).join('');
 }
 
+// User-saved layouts live next to the built-in presets in the panelLayout
+// setting family. Each entry keeps its own copy of the complete layout so
+// applying it later cannot be affected by later edits.
+function sanitizeCustomPanelLayouts(value) {
+  let list = value;
+  if (typeof list === 'string') {
+    try { list = JSON.parse(list); } catch (e) { list = null; }
+  }
+  if (!Array.isArray(list)) return [];
+  const usedIds = new Set();
+  const sanitized = [];
+  list.forEach((entry) => {
+    if (!entry || typeof entry !== 'object') return;
+    const name = typeof entry.name === 'string' ? entry.name.trim().slice(0, 60) : '';
+    if (!name) return;
+    const layout = entry.layout;
+    if (!layout || typeof layout !== 'object' || !Array.isArray(layout.panels) || !layout.panels.length) return;
+    let id = typeof entry.id === 'string' ? entry.id.trim().replace(/[^a-zA-Z0-9_-]/g, '-') : '';
+    if (!id) id = 'layout-' + (sanitized.length + 1);
+    while (usedIds.has(id)) id = id + '-copy';
+    usedIds.add(id);
+    sanitized.push({ id: id, name: name, layout: layout });
+  });
+  return sanitized;
+}
+
+// The layout the browser is using right now. The renderer persists every
+// edit, so the stored setting is the live layout; a fresh profile that never
+// opened the editor falls back to the closest built-in preset.
+function currentPanelLayout(settings) {
+  let stored = settings && settings.panelLayout;
+  if (typeof stored === 'string') {
+    try { stored = JSON.parse(stored); } catch (e) { stored = null; }
+  }
+  if (stored && typeof stored === 'object' && Array.isArray(stored.panels) && stored.panels.length) return stored;
+  const fallback = PANEL_LAYOUT_THEMES.find((preset) => preset.id === 'napture') || PANEL_LAYOUT_THEMES[0];
+  return fallback ? fallback.layout : null;
+}
+
 function getDefaultSettings() {
   const isNeEnabled = typeof isNeProtocolSupported === 'function' ? isNeProtocolSupported() : true;
   return {
@@ -177,6 +216,7 @@ function getDefaultSettings() {
     inlineAutocomplete: true,
     showFullUrl: false,
     toolbarLayout: JSON.stringify(DEFAULT_TOOLBAR_LAYOUT),
+    customPanelLayouts: '[]',
     safeBrowsing: 'standard',
     doNotTrack: false,
     httpsOnly: false,
@@ -232,6 +272,8 @@ function buildSettingsPage() {
   const settings = { ...defaults, ...stored };
   const lang = settings.language || 'en-US';
   const t = (k) => (i18n ? i18n.t(k, lang) : k);
+  const savedPanelLayouts = sanitizeCustomPanelLayouts(settings.customPanelLayouts);
+  const livePanelLayout = currentPanelLayout(settings);
   const { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion } = getAppVersions();
   const neSupported = typeof isNeProtocolSupported === 'function' ? isNeProtocolSupported() : true;
 
@@ -544,10 +586,34 @@ function buildSettingsPage() {
       color: var(--text-secondary);
     }
 
-    /* Panel layout presets */
+    /* Panel layout presets and saved layouts */
     .panel-layout-preset-row select {
       min-width: 220px;
       max-width: 340px;
+    }
+
+    .custom-layout-save-controls {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .custom-layout-save-controls input[type="text"] {
+      width: 200px;
+    }
+
+    .custom-layout-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .custom-layout-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     @media (max-width: 540px) {
@@ -2152,6 +2218,19 @@ function buildSettingsPage() {
             </div>
           </div>
           <div class="card-group">
+            <div class="card-row custom-layout-save-row">
+              <div class="row-info">
+                <label class="row-label" for="custom-layout-name">Save current layout</label>
+                <div class="row-desc">Store the panel layout as it is now, then apply it again from your saved layouts.</div>
+              </div>
+              <div class="control-group custom-layout-save-controls">
+                <input type="text" id="custom-layout-name" placeholder="Layout name" maxlength="60" autocomplete="off">
+                <button class="btn btn-primary" id="btn-save-custom-layout">Save layout</button>
+              </div>
+            </div>
+            <div id="custom-layouts-list"></div>
+          </div>
+          <div class="card-group">
             <div class="card-row" id="home-url-row">
               <div class="row-info">
                 <div class="row-label">${t('home_url_label')}</div>
@@ -2831,6 +2910,8 @@ ${getReleaseNotesSource()}
       name: preset.name,
       layout: preset.layout
     })))};
+    const SAVED_PANEL_LAYOUTS = ${JSON.stringify(savedPanelLayouts).replace(/</g, '\\u003c')};
+    const CURRENT_PANEL_LAYOUT = ${JSON.stringify(livePanelLayout).replace(/</g, '\\u003c')};
     const navItems = document.querySelectorAll('.nav-item');
     const sections = document.querySelectorAll('.section');
     const searchInput = document.getElementById('search-filter');
@@ -4033,6 +4114,119 @@ ${getReleaseNotesSource()}
         }
       });
     }
+
+    // --- Saved panel layouts ---
+    let savedPanelLayouts = SAVED_PANEL_LAYOUTS.slice();
+    const savedLayoutsList = document.getElementById('custom-layouts-list');
+    const saveLayoutBtn = document.getElementById('btn-save-custom-layout');
+    const layoutNameInput = document.getElementById('custom-layout-name');
+
+    function renderSavedLayouts() {
+      if (!savedLayoutsList) return;
+      if (!savedPanelLayouts.length) {
+        savedLayoutsList.innerHTML = '<div class="card-row"><div class="row-info"><div class="row-desc">No saved layouts yet. Arrange the panels in the browser, then save the layout here.</div></div></div>';
+        return;
+      }
+      savedLayoutsList.innerHTML = savedPanelLayouts.map((entry) => (
+        '<div class="card-row" data-saved-layout-id="' + escapeHtml(entry.id) + '">' +
+          '<div class="row-info"><div class="row-label custom-layout-name">' + escapeHtml(entry.name) + '</div></div>' +
+          '<div class="custom-layout-actions">' +
+            '<button type="button" class="btn" data-apply-saved-layout="' + escapeHtml(entry.id) + '">Apply</button>' +
+            '<button type="button" class="btn btn-danger" data-delete-saved-layout="' + escapeHtml(entry.id) + '">Delete</button>' +
+          '</div>' +
+        '</div>'
+      )).join('');
+    }
+
+    // The panel editor persists every change, so reading the setting at save
+    // time captures the layout as the user last left it, even if Settings was
+    // already open while they arranged it.
+    async function readLivePanelLayout() {
+      try {
+        if (window.naptureAPI && window.naptureAPI.getSettings) {
+          const all = await window.naptureAPI.getSettings();
+          let parsed = all && all.panelLayout;
+          if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+          if (parsed && typeof parsed === 'object' && Array.isArray(parsed.panels) && parsed.panels.length) return parsed;
+        }
+      } catch (error) {}
+      return CURRENT_PANEL_LAYOUT;
+    }
+
+    function persistSavedLayouts() {
+      return persistSetting('customPanelLayouts', JSON.stringify(savedPanelLayouts));
+    }
+
+    async function saveCurrentLayout() {
+      const name = (layoutNameInput && layoutNameInput.value.trim()) || ('Layout ' + (savedPanelLayouts.length + 1));
+      const layout = await readLivePanelLayout();
+      if (!layout || !Array.isArray(layout.panels)) {
+        showToast('No panel layout to save yet');
+        return;
+      }
+      const copy = JSON.parse(JSON.stringify(layout));
+      const existing = savedPanelLayouts.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+      if (existing) {
+        savedPanelLayouts = savedPanelLayouts.map((entry) => (
+          entry.id === existing.id ? { id: entry.id, name: name, layout: copy } : entry
+        ));
+      } else {
+        savedPanelLayouts = savedPanelLayouts.concat([{ id: 'layout-' + Date.now().toString(36), name: name, layout: copy }]);
+      }
+      if (saveLayoutBtn) saveLayoutBtn.disabled = true;
+      try {
+        await persistSavedLayouts();
+        if (layoutNameInput) layoutNameInput.value = '';
+        renderSavedLayouts();
+        showToast(existing ? 'Saved layout updated' : 'Layout saved');
+      } catch (error) {
+        showToast('Could not save the layout');
+      } finally {
+        if (saveLayoutBtn) saveLayoutBtn.disabled = false;
+      }
+    }
+
+    async function applySavedLayout(id) {
+      const entry = savedPanelLayouts.find((candidate) => candidate.id === id);
+      if (!entry) return;
+      try {
+        await persistSetting('panelLayout', JSON.stringify(entry.layout));
+        showToast(entry.name + ' layout applied');
+      } catch (error) {
+        showToast('Could not apply the saved layout');
+      }
+    }
+
+    async function deleteSavedLayout(id) {
+      const entry = savedPanelLayouts.find((candidate) => candidate.id === id);
+      if (!entry) return;
+      savedPanelLayouts = savedPanelLayouts.filter((candidate) => candidate.id !== id);
+      try {
+        await persistSavedLayouts();
+        renderSavedLayouts();
+        showToast('Deleted ' + entry.name);
+      } catch (error) {
+        showToast('Could not delete the saved layout');
+      }
+    }
+
+    if (saveLayoutBtn) saveLayoutBtn.addEventListener('click', saveCurrentLayout);
+    if (layoutNameInput) {
+      layoutNameInput.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        saveCurrentLayout();
+      });
+    }
+    if (savedLayoutsList) {
+      savedLayoutsList.addEventListener('click', (event) => {
+        const applyBtn = event.target.closest('[data-apply-saved-layout]');
+        if (applyBtn) { applySavedLayout(applyBtn.dataset.applySavedLayout); return; }
+        const deleteBtn = event.target.closest('[data-delete-saved-layout]');
+        if (deleteBtn) deleteSavedLayout(deleteBtn.dataset.deleteSavedLayout);
+      });
+    }
+    renderSavedLayouts();
 
     // --- Toolbar Customizer Visual Builder Controller ---
     const DEFAULT_TOOLBAR_LAYOUT = [
@@ -6023,5 +6217,7 @@ module.exports = {
   buildSettingsPage,
   getDefaultSettings,
   validateToolbarLayout,
+  sanitizeCustomPanelLayouts,
+  currentPanelLayout,
   DEFAULT_TOOLBAR_LAYOUT
 };
