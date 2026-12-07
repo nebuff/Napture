@@ -1249,3 +1249,170 @@ describe('Toolbar panel layouts', () => {
   });
 });
 
+
+describe('Saved panel layouts', () => {
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  function buildPage() {
+    return require('../../napture/settings-ui').buildSettingsPage();
+  }
+
+  function bootPage(api) {
+    return new JSDOM(buildPage(), {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureAPI = new Proxy(api, {
+          get(target, prop) {
+            if (prop in target) return target[prop];
+            return () => Promise.resolve(null);
+          }
+        });
+        window.scrollTo = () => {};
+      }
+    });
+  }
+
+  it('sanitizes stored layouts and keeps only complete ones', () => {
+    const { sanitizeCustomPanelLayouts } = require('../../napture/settings-ui');
+
+    expect(sanitizeCustomPanelLayouts('[]')).toEqual([]);
+    expect(sanitizeCustomPanelLayouts('not json')).toEqual([]);
+    expect(sanitizeCustomPanelLayouts(null)).toEqual([]);
+
+    const layout = { version: 4, panels: [{ id: 'panel-top', edge: 'top', widgets: [] }] };
+    const sanitized = sanitizeCustomPanelLayouts(JSON.stringify([
+      { id: 'work', name: ' Work ', layout: layout },
+      { id: 'work', name: 'Duplicate id', layout: layout },
+      { id: 'empty', name: 'No layout' },
+      { id: 'nameless', layout: layout },
+      null
+    ]));
+
+    expect(sanitized.map((entry) => entry.name)).toEqual(['Work', 'Duplicate id']);
+    expect(sanitized[0].layout).toEqual(layout);
+    // A repeated id is renamed instead of dropped, so no saved layout is lost.
+    expect(sanitized[1].id).toBe('work-copy');
+  });
+
+  it('renders a save control and the stored layouts in Toolbar Settings', () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const layout = { version: 4, panels: [{ id: 'panel-top', edge: 'top', widgets: [] }] };
+    require('../../napture/db/history').getAllSettings.mockReturnValue({
+      customPanelLayouts: JSON.stringify([{ id: 'mine', name: 'My layout', layout: layout }])
+    });
+
+    const html = buildSettingsPage();
+
+    expect(html).toContain('id="custom-layout-name"');
+    expect(html).toContain('id="btn-save-custom-layout"');
+    expect(html).toContain('id="custom-layouts-list"');
+    expect(html).toContain('SAVED_PANEL_LAYOUTS');
+    expect(html).toContain('My layout');
+    // Saved layouts sit in the Toolbar section, before the older toolbar rows.
+    expect(html.indexOf('id="custom-layouts-list"')).toBeLessThan(html.indexOf('id="setting-homeUrl"'));
+    require('../../napture/db/history').getAllSettings.mockReturnValue({});
+  });
+
+  it('saves the live layout under a name and applies it back', async () => {
+    const savedSettings = [];
+    const liveLayout = {
+      version: 4,
+      panels: [
+        { id: 'panel-top', edge: 'top', thickness: 44, widgets: [{ id: 'brand-menu-btn', type: 'brand', enabled: true }] },
+        { id: 'panel-sidebar', edge: 'right', thickness: 260, widgets: [{ id: 'tabs', type: 'tabs', enabled: true }] }
+      ]
+    };
+    const api = {
+      saveSetting: (key, value) => {
+        savedSettings.push({ key, value });
+        return Promise.resolve(true);
+      },
+      getSettings: () => Promise.resolve({ panelLayout: JSON.stringify(liveLayout) }),
+      extensionsList: () => Promise.resolve([]),
+      onExtensionsChanged: () => () => {},
+      onSettingChanged: () => () => {},
+      onSettingsNavigate: () => () => {},
+      onBrowserDataImported: () => () => {},
+      isDefaultBrowser: () => Promise.resolve(false),
+      checkForUpdates: () => Promise.resolve({ updateAvailable: false })
+    };
+
+    const dom = bootPage(api);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const document = dom.window.document;
+
+      expect(document.getElementById('custom-layouts-list').textContent).toContain('No saved layouts yet');
+
+      document.getElementById('custom-layout-name').value = 'Wide sidebar';
+      document.getElementById('btn-save-custom-layout').click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      const stored = savedSettings.find((entry) => entry.key === 'customPanelLayouts');
+      expect(stored).toBeTruthy();
+      const entries = JSON.parse(stored.value);
+      expect(entries).toHaveLength(1);
+      expect(entries[0].name).toBe('Wide sidebar');
+      // The saved copy is the live layout, including a moved sidebar.
+      expect(entries[0].layout.panels[1].edge).toBe('right');
+
+      const row = document.querySelector('[data-saved-layout-id]');
+      expect(row).not.toBeNull();
+      expect(row.textContent).toContain('Wide sidebar');
+
+      row.querySelector('[data-apply-saved-layout]').click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      const applied = savedSettings.filter((entry) => entry.key === 'panelLayout').pop();
+      expect(JSON.parse(applied.value).panels[1].edge).toBe('right');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('replaces a layout saved under the same name and can delete it', async () => {
+    const savedSettings = [];
+    const api = {
+      saveSetting: (key, value) => {
+        savedSettings.push({ key, value });
+        return Promise.resolve(true);
+      },
+      getSettings: () => Promise.resolve({}),
+      extensionsList: () => Promise.resolve([]),
+      onExtensionsChanged: () => () => {},
+      onSettingChanged: () => () => {},
+      onSettingsNavigate: () => () => {},
+      onBrowserDataImported: () => () => {},
+      isDefaultBrowser: () => Promise.resolve(false),
+      checkForUpdates: () => Promise.resolve({ updateAvailable: false })
+    };
+
+    const dom = bootPage(api);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const document = dom.window.document;
+      const nameInput = document.getElementById('custom-layout-name');
+      const saveButton = document.getElementById('btn-save-custom-layout');
+
+      nameInput.value = 'Compact';
+      saveButton.click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      nameInput.value = 'Compact';
+      saveButton.click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      let entries = JSON.parse(savedSettings.filter((entry) => entry.key === 'customPanelLayouts').pop().value);
+      expect(entries).toHaveLength(1);
+
+      document.querySelector('[data-delete-saved-layout]').click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      entries = JSON.parse(savedSettings.filter((entry) => entry.key === 'customPanelLayouts').pop().value);
+      expect(entries).toEqual([]);
+      expect(document.getElementById('custom-layouts-list').textContent).toContain('No saved layouts yet');
+    } finally {
+      dom.window.close();
+    }
+  });
+});
