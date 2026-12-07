@@ -42,8 +42,8 @@ for Actions-based deployments). At the DNS provider, set:
 
 Remove any parking or URL-redirect records first. Once the DNS check passes and the
 certificate is issued, enable **Enforce HTTPS**. If the domain changes, update the
-canonical URL and `og:url` tags in `index.html`, `versions.html`, `releases.html`, plus
-`sitemap.xml`, `robots.txt` and `llms.txt`.
+canonical, `og:url`, `og:image` and `twitter:image` URLs in every HTML page, the JSON-LD
+blocks in their `<head>`, plus `sitemap.xml`, `robots.txt` and `llms.txt`.
 
 ## Local preview
 

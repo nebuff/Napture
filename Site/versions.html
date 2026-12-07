@@ -3,12 +3,53 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Napture Browser — Download Napture</title>
+  <title>Download Napture — Lightweight Browser for All Platforms</title>
 
-  <meta name="description" content="Download Napture for Windows, macOS and Linux. Pick your platform and install type, or browse every installer in the latest release.">
+  <meta name="description" content="Download Napture, a free open-source lightweight browser, for Linux, Windows and macOS. AppImage, .deb, .rpm, installer and .dmg builds.">
+  <meta name="keywords" content="download Napture, Napture browser download, lightweight browser, lightweight browser for all platforms, open source web browser, browser for Linux, browser for Windows, browser for macOS, AppImage browser, deb browser">
   <meta name="author" content="Nebuff, Asumi Hoshino">
-  <meta name="robots" content="index, follow">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <meta name="theme-color" content="#0d0f12">
   <link rel="canonical" href="https://napture.xyz/versions.html" />
+
+  <!-- Open Graph / Meta -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://napture.xyz/versions.html" />
+  <meta property="og:site_name" content="Napture" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:title" content="Download Napture — Lightweight Browser for All Platforms" />
+  <meta property="og:description" content="Free, open-source installers for Linux, Windows and macOS. Pick your platform, architecture and install type." />
+  <meta property="og:image" content="https://napture.xyz/assets/hero_screenshot.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1920" />
+  <meta property="og:image:height" content="1032" />
+  <meta property="og:image:alt" content="Napture browser showing its sidebar, tab bar and start page" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Download Napture — Lightweight Browser for All Platforms" />
+  <meta name="twitter:description" content="Free, open-source installers for Linux, Windows and macOS. Pick your platform, architecture and install type." />
+  <meta name="twitter:image" content="https://napture.xyz/assets/hero_screenshot.png" />
+  <meta name="twitter:image:alt" content="Napture browser showing its sidebar, tab bar and start page" />
+
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Home",
+          "item": "https://napture.xyz/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Download Napture",
+          "item": "https://napture.xyz/versions.html"
+        }
+      ]
+    }
+  </script>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -45,6 +86,7 @@
       <div class="downloads-head">
         <h1 class="page-title">Download Napture</h1>
         <p class="versions-section-desc" id="downloads-summary">Loading the latest release from GitHub...</p>
+        <p class="downloads-intro">Napture is a free, open-source, lightweight browser for Linux, Windows and macOS. Pick your platform below and every installer comes straight from the latest GitHub release.</p>
       </div>
 
       <!-- Download questionnaire -->
@@ -159,6 +201,28 @@
         <p class="versions-section-desc" id="all-downloads-desc">Every installer attached to the latest GitHub release.</p>
         <div class="other-versions-list" id="all-downloads-list"></div>
       </section>
+
+      <!-- Static platform copy for search engines and visitors without JavaScript. -->
+      <section class="platform-downloads" aria-labelledby="downloads-by-platform">
+        <h2 class="versions-section-header" id="downloads-by-platform">Napture downloads by platform</h2>
+        <div class="platform-grid">
+          <article class="platform-card">
+            <span class="platform-kicker">Linux</span>
+            <h3 class="platform-heading">Linux installers</h3>
+            <p class="platform-copy">AppImage for any distribution, plus .deb for Debian/Ubuntu and .rpm for Fedora/RHEL. x86-64 and ARM64 builds are available.</p>
+          </article>
+          <article class="platform-card">
+            <span class="platform-kicker">Windows</span>
+            <h3 class="platform-heading">Windows installers</h3>
+            <p class="platform-copy">A standard installer or a portable .exe for 64-bit and ARM64 PCs running Windows 10 and newer.</p>
+          </article>
+          <article class="platform-card">
+            <span class="platform-kicker">macOS</span>
+            <h3 class="platform-heading">macOS installers</h3>
+            <p class="platform-copy">A disk image or ZIP archive for Apple silicon (M1 and newer) and Intel Macs running macOS 11 and newer.</p>
+          </article>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -180,6 +244,8 @@
           <a href="https://github.com/nebuff" target="_blank" rel="noopener">Nebuff's GitHub</a>
         </nav>
         <nav class="footer-col footer-col-links" aria-label="Napture">
+          <a href="versions.html">Download Napture</a>
+          <a href="releases.html">Release notes</a>
           <a href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">Napture Source Code</a>
           <a href="https://github.com/nebuff/Napture/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
           <a href="legal.html">Privacy Policy</a>

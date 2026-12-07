@@ -1,6 +1,9 @@
 {
   "name": "Napture Browser",
   "short_name": "Napture",
+  "description": "A free, open-source, lightweight Chromium browser for Linux, Windows and macOS.",
+  "lang": "en",
+  "categories": ["browser", "productivity", "utilities"],
   "icons": [
     {
       "src": "assets/favicon-192x192.png",

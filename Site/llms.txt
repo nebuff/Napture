@@ -1,9 +1,21 @@
 # Napture
 
-> A fast, minimal Chromium-based web browser featuring tab hibernation.
+> Napture is a free, open-source, lightweight Chromium-based web browser for Linux, Windows and macOS. It combines a low memory footprint (around 450 MiB with many tabs open) with reader mode, isolated containers, tab hibernation and a built-in media downloader.
+
+## Platforms
+
+- **Linux:** AppImage, Debian/Ubuntu `.deb`, Fedora/RHEL `.rpm` and `.tar.gz`, for x86-64 and ARM64.
+- **Windows:** installer or portable `.exe`, for 64-bit and ARM64 on Windows 10 and newer.
+- **macOS:** `.dmg` or `.zip`, for Apple silicon (M1 and newer) and Intel Macs on macOS 11 and newer.
 
 ## Documentation & Features
-- [Home](https://napture.xyz/): Overview and the latest download.
-- [Downloads](https://napture.xyz/versions.html): Every installer in the latest release.
+
+- [Home](https://napture.xyz/): Overview, platform support, FAQ and the latest download.
+- [Downloads](https://napture.xyz/versions.html): Every installer in the latest release, by platform and install type.
 - [Releases](https://napture.xyz/releases.html): All versions, release notes and downloads.
-- [Source](https://github.com/nebuff/Napture): The Napture repository on GitHub.
+- [Privacy Policy](https://napture.xyz/legal.html): How Napture handles your data.
+- [Source](https://github.com/nebuff/Napture): The Napture repository on GitHub (MIT License).
+
+## Licensing
+
+Napture is released under the MIT License. The source is free to read, build, fork and contribute to.
