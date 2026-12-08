@@ -4224,6 +4224,37 @@ body.sidebar-collapsed #sidebar .tab {
   gap: 0;
 }
 
+/* Pinned entries join the rail's bare square family. The tab and bookmark
+   squares are transparent with no frame of their own, so pins drop their
+   filled tile and border too and only pick up the same soft hover/active
+   background. The return chip and the hidden close button keep their own
+   rail rules. */
+body.sidebar-collapsed #sidebar .shortcut-btn {
+  background-color: transparent;
+  border-color: transparent;
+  transform: none;
+}
+
+body.sidebar-collapsed #sidebar .shortcut-btn:hover {
+  background-color: var(--bg-hover);
+  border-color: transparent;
+  transform: none;
+}
+
+body.sidebar-collapsed #sidebar .shortcut-btn.active,
+body.sidebar-collapsed #sidebar .shortcut-btn.active:hover {
+  background-color: var(--bg-active);
+  border-color: var(--border-overlay);
+  box-shadow: none;
+  transform: none;
+}
+
+/* A pinned entry being dragged keeps the same soft fill the rail tabs use. */
+body.sidebar-collapsed #sidebar .shortcut-btn.dragging {
+  background-color: var(--bg-hover);
+  border-color: transparent;
+}
+
 /* Nested bookmarks keep their order but lose the expanded indent. */
 body.sidebar-collapsed #sidebar .bookmark-item {
   padding-left: 0 !important;
@@ -4896,12 +4927,37 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
     height: 32px;
     min-height: 32px;
     margin: 0 auto;
+    /* Match the bare tab and bookmark squares: no filled tile or frame until
+       the entry is hovered. */
+    background-color: transparent;
+    border-color: transparent;
+    transform: none;
   }
 
-  /* The expanded tile's 2px outer ring is clipped by the rail's narrow
-     gutters. Draw the same highlight inside the active tile instead. */
+  .panel-widget--pinned .shortcut-btn:hover {
+    background-color: var(--bg-hover);
+    border-color: transparent;
+    transform: none;
+  }
+
+  /* The expanded tile's outer ring is clipped by the rail's narrow gutters,
+     so the active tile uses the same inside-the-box frame as the tab
+     squares. */
   .panel-widget--pinned .shortcut-btn.active {
-    box-shadow: inset 0 0 0 2px rgba(127, 140, 255, 0.25);
+    background-color: var(--bg-active);
+    border-color: var(--border-overlay);
+    box-shadow: none;
+  }
+
+  .panel-widget--pinned .shortcut-btn.active:hover {
+    background-color: var(--bg-active);
+    border-color: var(--border-overlay);
+  }
+
+  /* A pinned entry being dragged keeps the same soft fill the rail tabs use. */
+  .panel-widget--pinned .shortcut-btn.dragging {
+    background-color: var(--bg-hover);
+    border-color: transparent;
   }
 
   .panel-widget--tabs .tab,
@@ -7244,8 +7300,39 @@ body.has-light-theme .panel-palette-brand-logo {
   max-width: 118px;
 }
 
-/* Tabs & bookmarks: icons-only mode uses the same square tile grid as pinned
-   sites, so all three widgets read as one family. */
+/* Icons-only pinned sites are bare favicon squares in every placement: an
+   expanded vertical panel, the collapsed rail and a horizontal panel all read
+   the same as the rail's tab and bookmark squares, with no filled tile or
+   frame until the entry is hovered. */
+.panel-widget--pinned[data-display="icons"] .shortcut-btn {
+  background-color: transparent;
+  border-color: transparent;
+  transform: none;
+}
+
+.panel-widget--pinned[data-display="icons"] .shortcut-btn:hover {
+  background-color: var(--bg-hover);
+  border-color: transparent;
+  transform: none;
+}
+
+.panel-widget--pinned[data-display="icons"] .shortcut-btn.active,
+.panel-widget--pinned[data-display="icons"] .shortcut-btn.active:hover {
+  background-color: var(--bg-active);
+  border-color: var(--border-overlay);
+  box-shadow: none;
+  transform: none;
+}
+
+.panel-widget--pinned[data-display="icons"] .shortcut-btn.dragging {
+  background-color: var(--bg-hover);
+  border-color: transparent;
+}
+
+/* Tabs, bookmarks and pins share one icon-only square: a bare favicon with no
+   filled tile or frame until hovered, in an expanded vertical panel, a
+   collapsed rail and a horizontal panel alike. Spacing stays identical in
+   every placement. */
 .panel-widget--tabs[data-display="icons"] .tab {
   position: relative;
   width: 100%;
@@ -7260,28 +7347,33 @@ body.has-light-theme .panel-palette-brand-logo {
   padding: 0;
   gap: 0;
   justify-content: center;
-  background-color: var(--bg-hover);
-  border: 1px solid var(--border-overlay);
+  background-color: transparent;
+  border: 1px solid transparent;
   border-radius: var(--nb-radius-chrome);
   cursor: grab;
   transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
 }
 
 .panel-widget--tabs[data-display="icons"] .tab:hover {
-  background-color: var(--bg-active);
-  border-color: var(--accent);
-  transform: translateY(-1px);
+  background-color: var(--bg-hover);
+  border-color: transparent;
+  transform: none;
 }
 
 .panel-widget--tabs[data-display="icons"] .tab:active {
-  transform: translateY(0);
+  transform: none;
   cursor: grabbing;
 }
 
 .panel-widget--tabs[data-display="icons"] .tab.active {
   background-color: var(--bg-active);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nb-accent) 25%, transparent);
+  border-color: var(--border-overlay);
+  box-shadow: none;
+}
+
+.panel-widget--tabs[data-display="icons"] .tab.dragging {
+  background-color: var(--bg-hover);
+  border-color: transparent;
 }
 
 .panel-widget--tabs[data-display="icons"] .tab-title {
@@ -7382,28 +7474,33 @@ body.has-light-theme .panel-palette-brand-logo {
   padding: 0 !important;
   gap: 0;
   justify-content: center;
-  background-color: var(--bg-hover);
-  border: 1px solid var(--border-overlay);
+  background-color: transparent;
+  border: 1px solid transparent;
   border-radius: var(--nb-radius-chrome);
   cursor: grab;
   transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
 }
 
 .panel-widget--bookmarks[data-display="icons"] .bookmark-item:hover {
-  background-color: var(--bg-active) !important;
-  border-color: var(--accent);
-  transform: translateY(-1px);
+  background-color: var(--bg-hover) !important;
+  border-color: transparent;
+  transform: none;
 }
 
 .panel-widget--bookmarks[data-display="icons"] .bookmark-item:active {
-  transform: translateY(0);
+  transform: none;
   cursor: grabbing;
 }
 
 .panel-widget--bookmarks[data-display="icons"] .bookmark-item.active {
   background-color: var(--bg-active) !important;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nb-accent) 25%, transparent);
+  border-color: var(--border-overlay);
+  box-shadow: none;
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-item.dragging {
+  background-color: var(--bg-hover) !important;
+  border-color: transparent;
 }
 
 .panel-widget--bookmarks[data-display="icons"] .bookmark-item .tab-title {
