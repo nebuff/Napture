@@ -267,7 +267,8 @@ function getDefaultSettings() {
   };
 }
 
-function buildSettingsPage() {
+function buildSettingsPage(options = {}) {
+  const devMode = options && options.devMode === true;
   const stored = getAllSettings();
   const defaults = getDefaultSettings();
   const settings = { ...defaults, ...stored };
@@ -379,6 +380,54 @@ function buildSettingsPage() {
       font-weight: 600;
       transform: none;
     }
+
+    /* Developer category: green so it is instantly recognizable as not a
+       normal preference. Rendered only by unpackaged builds. */
+    .nav-item-dev { color: #4ade80; }
+    .nav-item-dev:hover { background-color: rgba(74, 222, 128, 0.1); color: #86efac; }
+    .nav-item-dev.active {
+      background-color: rgba(74, 222, 128, 0.14);
+      border-color: rgba(74, 222, 128, 0.45);
+      color: #4ade80;
+    }
+    .dev-section-header { display: flex; align-items: center; gap: 10px; }
+    .dev-section-header .section-title { color: #4ade80; }
+    .dev-card-group { border-color: rgba(74, 222, 128, 0.22); }
+    .dev-actions-row { display: block; }
+    .dev-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+    .btn.dev-btn {
+      border: 1px solid rgba(74, 222, 128, 0.35);
+      background: rgba(74, 222, 128, 0.08);
+      color: #86efac;
+      font-size: 12px;
+      padding: 7px 12px;
+      border-radius: 8px;
+    }
+    .btn.dev-btn:hover { background: rgba(74, 222, 128, 0.16); border-color: rgba(74, 222, 128, 0.6); }
+    .btn.dev-btn:disabled { opacity: 0.55; cursor: default; }
+    .btn.dev-btn-primary { background: #16a34a; border-color: #22c55e; color: #f0fdf4; }
+    .btn.dev-btn-primary:hover { background: #15803d; }
+    .btn.dev-btn-danger { border-color: rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.08); color: #fca5a5; }
+    .btn.dev-btn-danger:hover { background: rgba(248, 113, 113, 0.16); }
+    .dev-inline-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .dev-metrics {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1px;
+      background: var(--border-color);
+      border-top: 1px solid var(--border-color);
+    }
+    .dev-metric { display: flex; flex-direction: column; gap: 3px; padding: 11px 16px; background: var(--bg-card); }
+    .dev-metric span { font-size: 11px; color: var(--text-secondary); }
+    .dev-metric strong { font-size: 12px; font-weight: 600; color: var(--text-primary); word-break: break-all; }
+    .dev-metric-wide { grid-column: 1 / -1; }
 
     .nav-item * {
       pointer-events: none;
@@ -2115,6 +2164,14 @@ function buildSettingsPage() {
         </svg>
         <span>${t('nav_default_browser')}</span>
       </li>
+      ${devMode ? `
+      <li class="nav-item nav-item-dev" data-target="dev">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="4 17 10 11 4 5"></polyline>
+          <line x1="12" y1="19" x2="20" y2="19"></line>
+        </svg>
+        <span>Developer</span>
+      </li>` : ''}
       <li class="nav-item" data-target="reset">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="1 4 1 10 7 10"></polyline>
@@ -2687,6 +2744,76 @@ function buildSettingsPage() {
             </div>
           </div>
         </div>
+
+        ${devMode ? `
+        <!-- SECTION: Developer (unpackaged builds only) -->
+        <div class="section" id="sec-dev">
+          <div class="section-header dev-section-header">
+            <h2 class="section-title">Developer</h2>
+          </div>
+
+          <div class="card-group dev-card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">Test profile</div>
+                <div class="row-desc" id="dev-seed-note">Seed tabs, containers, nested bookmark folders, pinned sites, history and test settings.</div>
+              </div>
+              <label class="dev-inline-toggle"><input type="checkbox" id="dev-replace-tabs"> Replace open tabs</label>
+            </div>
+            <div class="card-row dev-actions-row">
+              <div class="dev-actions">
+                <button class="btn dev-btn dev-btn-primary" data-dev-seed="all">Seed everything</button>
+                <button class="btn dev-btn" data-dev-seed="tabs">Tabs</button>
+                <button class="btn dev-btn" data-dev-seed="pins">Pinned sites</button>
+                <button class="btn dev-btn" data-dev-seed="bookmarks">Bookmarks &amp; folders</button>
+                <button class="btn dev-btn" data-dev-seed="containers">Containers</button>
+                <button class="btn dev-btn" data-dev-seed="history">History</button>
+                <button class="btn dev-btn" data-dev-seed="settings">Test settings</button>
+                <button class="btn dev-btn dev-btn-danger" id="btn-dev-clear-seed">Clear seeded data</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-group dev-card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">Runtime</div>
+                <div class="row-desc">Live numbers from the main process. Refreshed after every action.</div>
+              </div>
+              <button class="btn dev-btn" id="btn-dev-refresh">Refresh</button>
+            </div>
+            <div class="dev-metrics">
+              <div class="dev-metric"><span>Version</span><strong id="dev-metric-version">—</strong></div>
+              <div class="dev-metric"><span>Channel</span><strong id="dev-metric-channel">—</strong></div>
+              <div class="dev-metric"><span>Electron / Chromium</span><strong id="dev-metric-runtime">—</strong></div>
+              <div class="dev-metric"><span>Memory / target</span><strong id="dev-metric-memory">—</strong></div>
+              <div class="dev-metric"><span>Pressure</span><strong id="dev-metric-pressure">—</strong></div>
+              <div class="dev-metric"><span>Tabs (live / sleeping)</span><strong id="dev-metric-tabs">—</strong></div>
+              <div class="dev-metric"><span>Containers</span><strong id="dev-metric-containers">—</strong></div>
+              <div class="dev-metric"><span>Saved session tabs</span><strong id="dev-metric-session">—</strong></div>
+              <div class="dev-metric dev-metric-wide"><span>Profile</span><strong id="dev-metric-profile">—</strong></div>
+            </div>
+          </div>
+
+          <div class="card-group dev-card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">Dev actions</div>
+                <div class="row-desc">These touch real browser state for the running development profile.</div>
+              </div>
+            </div>
+            <div class="card-row dev-actions-row">
+              <div class="dev-actions">
+                <button class="btn dev-btn" id="btn-dev-memory-pass">Force memory saver pass</button>
+                <button class="btn dev-btn" id="btn-dev-devtools">Toggle page DevTools</button>
+                <button class="btn dev-btn" id="btn-dev-reload-chrome">Reload browser chrome</button>
+                <button class="btn dev-btn" id="btn-dev-clear-archive">Clear swap archives</button>
+                <button class="btn dev-btn" id="btn-dev-open-profile">Open profile folder</button>
+                <button class="btn dev-btn" id="btn-dev-open-archive">Open swap archive folder</button>
+              </div>
+            </div>
+          </div>
+        </div>` : ''}
 
         <!-- SECTION 11: Reset -->
         <div class="section" id="sec-reset">
@@ -6188,6 +6315,119 @@ ${getReleaseNotesSource()}
       if (tbItem) tbItem.click();
       openCustomizerModal();
     }
+
+    ${devMode ? `
+    // Settings > Developer. Emitted only while building an unpackaged profile,
+    // so a packaged production or beta build contains neither the markup nor
+    // this script (and main never registers the IPC it calls).
+    if (window.naptureAPI && window.naptureAPI.devGetState) {
+      const devMetric = (id, text) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+      };
+      const devErrorText = (err) => String((err && err.message) || err || 'Action failed.');
+
+      async function refreshDevState() {
+        try {
+          const state = await window.naptureAPI.devGetState();
+          const versions = state.versions || {};
+          devMetric('dev-metric-version', 'v' + versions.app + (state.packaged ? ' (packaged)' : ' (dev)'));
+          devMetric('dev-metric-channel', state.channel || 'stable');
+          devMetric('dev-metric-runtime', 'Electron ' + versions.electron + ' / Chromium ' + versions.chromium);
+          const memory = state.memory || {};
+          devMetric('dev-metric-memory', (memory.appMB || 0) + ' MB / ' + (memory.targetMB || 0) + ' MB');
+          devMetric('dev-metric-pressure', String(memory.pressure || 'normal').toUpperCase());
+          devMetric('dev-metric-tabs', state.tabs + ' / ' + state.sleepingTabs);
+          devMetric('dev-metric-containers', String(state.containers));
+          devMetric('dev-metric-session', String(state.sessions));
+          devMetric('dev-metric-profile', state.profilePath || '');
+        } catch (err) {
+          devMetric('dev-metric-version', 'Unavailable');
+        }
+      }
+
+      async function runDevAction(button, action, successText) {
+        if (button) button.disabled = true;
+        try {
+          const result = await action();
+          if (successText) {
+            showToast(typeof successText === 'function' ? successText(result) : successText);
+          }
+          await refreshDevState();
+          return result;
+        } catch (err) {
+          showToast(devErrorText(err));
+        } finally {
+          if (button) button.disabled = false;
+        }
+      }
+
+      document.querySelectorAll('[data-dev-seed]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const scope = button.getAttribute('data-dev-seed');
+          const replaceToggle = document.getElementById('dev-replace-tabs');
+          const replaceTabs = !!(replaceToggle && replaceToggle.checked);
+          runDevAction(button, () => window.naptureAPI.devSeedTestData({ scope, replaceTabs }), (result) => {
+            return 'Seeded ' + result.tabs + ' tabs, ' + result.pins + ' pinned sites, ' +
+              result.bookmarkLinks + ' bookmark links in ' + result.bookmarkFolders + ' folders, ' +
+                            result.containers + ' containers, ' + result.history + ' history rows, ' +
+                  result.settings + ' settings.';
+              }).then(() => setTimeout(refreshDevState, 900));
+            });
+      });
+
+      const devClearSeedBtn = document.getElementById('btn-dev-clear-seed');
+      if (devClearSeedBtn) {
+        devClearSeedBtn.addEventListener('click', () => {
+          if (!window.confirm('Remove the tabs and bookmarks created by the dev seeder?')) return;
+          runDevAction(devClearSeedBtn, () => window.naptureAPI.devClearTestData(), (result) => {
+            return 'Removed ' + result.removedBookmarks + ' seeded bookmark links and closed the seeded tabs. History and settings were left alone.';
+          }).then(() => setTimeout(refreshDevState, 900));
+        });
+      }
+
+      const devRefreshBtn = document.getElementById('btn-dev-refresh');
+      if (devRefreshBtn) devRefreshBtn.addEventListener('click', () => runDevAction(devRefreshBtn, refreshDevState, ''));
+
+      const devMemoryBtn = document.getElementById('btn-dev-memory-pass');
+      if (devMemoryBtn) {
+        devMemoryBtn.addEventListener('click', () => runDevAction(devMemoryBtn, () => window.naptureAPI.devRunMemorySaver(), (result) => {
+          return 'Memory saver slept ' + result.sleptTabIds.length + ' tab(s): ' + result.beforeMB + ' MB to ' + result.afterMB + ' MB (' + result.pressure + ').';
+        }));
+      }
+
+      const devToolsBtn = document.getElementById('btn-dev-devtools');
+      if (devToolsBtn) {
+        devToolsBtn.addEventListener('click', () => runDevAction(devToolsBtn, () => window.naptureAPI.devToggleDevTools(), (result) => {
+          return result.open ? 'Page DevTools opened.' : 'Page DevTools closed.';
+        }));
+      }
+
+      const devReloadBtn = document.getElementById('btn-dev-reload-chrome');
+      if (devReloadBtn) {
+        devReloadBtn.addEventListener('click', () => runDevAction(devReloadBtn, () => window.naptureAPI.devReloadChrome(), (result) => {
+          return 'Reloaded ' + result.reloaded + ' browser window(s).';
+        }));
+      }
+
+      const devArchiveBtn = document.getElementById('btn-dev-clear-archive');
+      if (devArchiveBtn) {
+        devArchiveBtn.addEventListener('click', () => runDevAction(devArchiveBtn, () => window.naptureAPI.devClearSwapArchive(), (result) => {
+          return 'Removed ' + result.removed + ' swap archive file(s).';
+        }));
+      }
+
+      const devOpenProfileBtn = document.getElementById('btn-dev-open-profile');
+      if (devOpenProfileBtn) devOpenProfileBtn.addEventListener('click', () => runDevAction(devOpenProfileBtn, () => window.naptureAPI.devOpenPath('profile'), ''));
+
+      const devOpenArchiveBtn = document.getElementById('btn-dev-open-archive');
+      if (devOpenArchiveBtn) devOpenArchiveBtn.addEventListener('click', () => runDevAction(devOpenArchiveBtn, () => window.naptureAPI.devOpenPath('archive'), ''));
+
+      const devNavItem = document.querySelector('.nav-item-dev');
+      if (devNavItem) devNavItem.addEventListener('click', refreshDevState);
+      refreshDevState();
+    }
+` : ''}
 
     if (window.naptureAPI && window.naptureAPI.onSettingsNavigate) {
       window.naptureAPI.onSettingsNavigate((options) => {

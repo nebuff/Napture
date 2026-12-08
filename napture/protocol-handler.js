@@ -1,6 +1,6 @@
 // Custom URI protocol handler for napture:// and ne:// scheme routing
 
-const { protocol } = require('electron');
+const { protocol, app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { buildSettingsPage } = require('./settings-ui');
@@ -361,7 +361,9 @@ function handleCustomProtocolRequest(request) {
     }
 
     if (route === 'settings') {
-      const html = buildSettingsPage();
+      // The in-tab settings page must match the settings window: the Developer
+      // category only exists while the app is running unpackaged.
+      const html = buildSettingsPage({ devMode: !app.isPackaged });
       return new Response(html, {
         headers: internalPageHeaders()
       });

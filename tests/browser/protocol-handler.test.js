@@ -1,5 +1,6 @@
 let mockSettings = {};
 let mockRows = [];
+let mockIsPackaged = false;
 jest.mock('better-sqlite3', () => function() {
   return {
     exec: jest.fn(),
@@ -12,7 +13,13 @@ jest.mock('better-sqlite3', () => function() {
     })
   };
 }, { virtual: true });
-jest.mock('electron', () => ({ app: { getPath: jest.fn(() => require('os').tmpdir()) }, protocol: { registerStringProtocol: jest.fn() } }));
+jest.mock('electron', () => ({
+  app: {
+    getPath: jest.fn(() => require('os').tmpdir()),
+    get isPackaged() { return mockIsPackaged; }
+  },
+  protocol: { registerStringProtocol: jest.fn() }
+}));
 const { getRouteFromUrl, handleCustomProtocolRequest } = require('../../napture/protocol-handler');
 
 describe('Protocol Handler Security and Asset Routing', () => {
@@ -117,6 +124,38 @@ describe('Protocol Handler Security and Asset Routing', () => {
       expect(response.headers.get('content-type')).toContain('text/html');
       expect(await response.text()).toContain(marker);
     }
+  });
+
+  describe('in-tab settings page Developer category', () => {
+    afterEach(() => {
+      mockIsPackaged = false;
+    });
+
+    it('renders the Developer category for unpackaged builds', async () => {
+      mockIsPackaged = false;
+      const response = await handleCustomProtocolRequest({
+        url: 'napture://settings',
+        method: 'GET',
+        headers: new Headers()
+      });
+      const html = await response.text();
+      expect(html).toContain('data-target="dev"');
+      expect(html).toContain('id="sec-dev"');
+      expect(html).toContain('window.naptureAPI.devGetState');
+    });
+
+    it('omits the Developer category from packaged builds', async () => {
+      mockIsPackaged = true;
+      const response = await handleCustomProtocolRequest({
+        url: 'napture://settings',
+        method: 'GET',
+        headers: new Headers()
+      });
+      const html = await response.text();
+      expect(html).not.toContain('data-target="dev"');
+      expect(html).not.toContain('id="sec-dev"');
+      expect(html).not.toContain('window.naptureAPI.devGetState');
+    });
   });
 
   it('should serve renderer assets with correct MIME types and nosniff', async () => {
