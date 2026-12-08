@@ -30,7 +30,7 @@ const ANNOUNCEMENT_PREFIX = 'GRIMOIRE-LINK/1 ';
 const PROBE = 'GRIMOIRE-LINK-PROBE/1';
 const PROTOCOL_VERSION = 1;
 const ANNOUNCE_TTL_MS = 15000;
-const MANIFEST_TTL_MS = 15000;
+const MANIFEST_TTL_MS = 60000;
 const REQUEST_TIMEOUT_MS = 6000;
 const MAX_DATAGRAM = 4096;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -191,11 +191,11 @@ class GrimoireLink {
     this.manifests = new Map();
     this.thumbs = new Map();
     this.pending = null;
-    // A full local copy of what has been read, so the shelf opens instantly and works when the
-    // Kindle is off. Only the link ever writes it: no cloud, no other path to the network.
+    // A local copy of what has been read, so the shelf opens instantly and works when the Kindle
+    // is off. Only the link ever writes it: no cloud, no other path to the network. Nothing is
+    // copied ahead of reading: the Kindle renders one page per page actually opened here.
     this.cacheDir = typeof options.cacheDir === 'string' && options.cacheDir ? options.cacheDir : null;
     this.refreshing = new Map();
-    this.prefetching = new Map();
 
     this.socket = null;
     this.socketError = null;
@@ -519,6 +519,52 @@ class GrimoireLink {
     return entry ? entry.revision : '';
   }
 
+  /** Anything on disk that is not a whole PNG is a half-written or foreign file. */
+  _isPng(body) {
+    return Buffer.isBuffer(body) && body.length > PNG_MAGIC.length && body.slice(0, PNG_MAGIC.length).equals(PNG_MAGIC);
+  }
+
+  /**
+   * A page from the local copy. Its file name carries the manifest revision, which changes when the
+   * Kindle re-saves a notebook, so the copy for the current revision is preferred and an earlier
+   * one is used next. Reading never waits for the Kindle once a page has been copied.
+   */
+  async _cachedPage(linkId, notebookId, page, ink, revision, anyRevision = true) {
+    const root = this._cacheRoot(linkId);
+    if (!root) return null;
+    const dir = path.join(root, 'pages', this._safeName(notebookId));
+    const name = String(page) + (ink ? '-ink' : '') + '.png';
+    if (revision) {
+      const exact = await this._readCache(path.join(dir, this._safeName(revision), name));
+      if (this._isPng(exact)) return exact;
+    }
+    if (!anyRevision) return null;
+    let entries;
+    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { return null; }
+    const folders = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort().reverse();
+    for (const folder of folders) {
+      const hit = await this._readCache(path.join(dir, folder, name));
+      if (this._isPng(hit)) return hit;
+    }
+    return null;
+  }
+
+  /** A notebook's cover from the local copy, whichever revision it was saved under. */
+  async _cachedThumb(linkId, notebookId) {
+    const root = this._cacheRoot(linkId);
+    if (!root) return null;
+    const dir = path.join(root, 'thumbs');
+    let entries;
+    try { entries = await fs.promises.readdir(dir); } catch (e) { return null; }
+    const prefix = this._safeName(notebookId) + '-';
+    const files = entries.filter((name) => name.startsWith(prefix)).sort().reverse();
+    for (const name of files) {
+      const hit = await this._readCache(path.join(dir, name));
+      if (this._isPng(hit)) return hit;
+    }
+    return null;
+  }
+
   async _readCache(file) {
     if (!file) return null;
     try { return await fs.promises.readFile(file); } catch (e) { return null; }
@@ -583,7 +629,7 @@ class GrimoireLink {
     }
   }
 
-  /** One fetch per link at a time: a reader, a background refresh and a prefetch share it. */
+  /** One fetch per link at a time: a shelf poll and a reader's refresh share it. */
   _refreshManifest(linkId) {
     if (!this.refreshing.has(linkId)) {
       const run = this._fetchManifest(linkId).finally(() => this.refreshing.delete(linkId));
@@ -610,7 +656,6 @@ class GrimoireLink {
     });
     this.manifests.set(linkId, entry);
     await this._saveManifest(linkId, entry);
-    this._prefetch(linkId, entry);
     return entry;
   }
 
@@ -624,46 +669,70 @@ class GrimoireLink {
       ? path.join(root, 'thumbs', this._safeName(notebookId) + '-' + this._safeName(revision || 'none') + '.png')
       : null;
     const stored = await this._readCache(file);
-    if (stored && stored.length > PNG_MAGIC.length && stored.slice(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+    if (this._isPng(stored)) {
       const dataUrl = this._imageDataUrl(stored);
       this.thumbs.set(key, { revision, dataUrl });
       return { dataUrl };
     }
 
-    const res = await this._withLink(linkId, (link) => this._signed(link, {
-      method: 'GET',
-      path: '/link/notebook/' + encodeURIComponent(notebookId) + '/thumb.png'
-    }));
-    const dataUrl = this._imageDataUrl(res.body);
-    this.thumbs.set(key, { revision, dataUrl });
-    if (this.thumbs.size > THUMB_CACHE_LIMIT) {
-      this.thumbs.delete(this.thumbs.keys().next().value);
+    try {
+      const res = await this._withLink(linkId, (link) => this._signed(link, {
+        method: 'GET',
+        path: '/link/notebook/' + encodeURIComponent(notebookId) + '/thumb.png'
+      }));
+      const dataUrl = this._imageDataUrl(res.body);
+      this.thumbs.set(key, { revision, dataUrl });
+      if (this.thumbs.size > THUMB_CACHE_LIMIT) {
+        this.thumbs.delete(this.thumbs.keys().next().value);
+      }
+      await this._writeCache(file, res.body);
+      return { dataUrl };
+    } catch (err) {
+      const code = String((err && err.message) || err);
+      if (/grimoire-not-linked|grimoire-rejected/.test(code)) throw err;
+      // The Kindle is away: a cover copied before a re-save is still this notebook's cover.
+      const older = await this._cachedThumb(linkId, notebookId);
+      if (this._isPng(older)) {
+        const dataUrl = this._imageDataUrl(older);
+        this.thumbs.set(key, { revision, dataUrl });
+        return { dataUrl };
+      }
+      throw err;
     }
-    await this._writeCache(file, res.body);
-    return { dataUrl };
   }
 
   async getPage(linkId, notebookId, page, layer = '') {
     const number = Math.floor(Number(page));
     if (!Number.isFinite(number) || number < 1) throw new Error('grimoire-bad-page');
     const ink = layer === 'ink';
-    const root = this._cacheRoot(linkId);
-    const file = root
-      ? path.join(root, 'pages', this._safeName(notebookId), this._safeName(this._revision(linkId) || 'none'), number + (ink ? '-ink' : '') + '.png')
-      : null;
-    const stored = await this._readCache(file);
-    if (stored && stored.length > PNG_MAGIC.length && stored.slice(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
-      return { dataUrl: this._imageDataUrl(stored) };
-    }
+    // The revision names the local copy's folder: without the manifest, read it back from disk.
+    if (!this.manifests.has(linkId)) await this._loadManifest(linkId);
+    const revision = this._revision(linkId);
+    // The copy for this revision is the page as the Kindle has it now, so it costs the Kindle no
+    // render at all. Nothing is copied ahead: the Kindle renders a page only when it is read.
+    const stored = await this._cachedPage(linkId, notebookId, number, ink, revision, false);
+    if (this._isPng(stored)) return { dataUrl: this._imageDataUrl(stored) };
 
     const suffix = ink ? '?layer=ink' : '';
-    const res = await this._withLink(linkId, (link) => this._signed(link, {
-      method: 'GET',
-      path: '/link/notebook/' + encodeURIComponent(notebookId) + '/page/' + number + '.png' + suffix
-    }));
-    const dataUrl = this._imageDataUrl(res.body);
-    await this._writeCache(file, res.body);
-    return { dataUrl };
+    try {
+      const res = await this._withLink(linkId, (link) => this._signed(link, {
+        method: 'GET',
+        path: '/link/notebook/' + encodeURIComponent(notebookId) + '/page/' + number + '.png' + suffix
+      }));
+      const dataUrl = this._imageDataUrl(res.body);
+      const root = this._cacheRoot(linkId);
+      if (root) {
+        await this._writeCache(path.join(root, 'pages', this._safeName(notebookId), this._safeName(revision || 'none'), number + (ink ? '-ink' : '') + '.png'), res.body);
+      }
+      return { dataUrl };
+    } catch (err) {
+      const code = String((err && err.message) || err);
+      if (/grimoire-not-linked|grimoire-rejected/.test(code)) throw err;
+      // Asleep or away: read the page as it was last copied, and only then say it is not here.
+      const older = await this._cachedPage(linkId, notebookId, number, ink, '', true);
+      if (this._isPng(older)) return { dataUrl: this._imageDataUrl(older) };
+      throw new Error('grimoire-page-missing');
+    }
   }
 
   /**
@@ -679,6 +748,7 @@ class GrimoireLink {
     const id = String(linkId || '');
     const state = { stopped: false, request: null, retry: null, fails: 0, began: this.now() };
     let ended = false;
+    let told = false;
     const end = (err) => {
       if (ended) return;
       ended = true;
@@ -695,6 +765,12 @@ class GrimoireLink {
         const request = state.request;
         state.request = null;
         try { request.destroy(); } catch (e) {}
+      }
+      // However the view ended, the Kindle is told at once: it stops its streams now instead of
+      // waiting out the idle time it keeps for a tab that closed without saying goodbye.
+      if (!told) {
+        told = true;
+        this._liveStop(id);
       }
     };
 
@@ -786,6 +862,20 @@ class GrimoireLink {
 
     attempt();
     return { stop };
+  }
+
+  /**
+   * Tells a Kindle that this Live view is over. Best effort and never awaited: the view may have
+   * ended because the Kindle went away, and a page being left must not wait on it.
+   */
+  _liveStop(linkId) {
+    const link = this.links().find((entry) => entry.id === linkId);
+    if (!link) return;
+    const seen = this.liveDevices().find((entry) => entry.id === linkId);
+    const target = seen && seen.host ? { ...link, host: seen.host, port: seen.port || link.port } : link;
+    this._signed(target, { method: 'POST', path: '/link/live/stop' }).catch((err) => {
+      this.log('Grimoire was not told the Live view ended:', String((err && err.message) || err));
+    });
   }
 
   /** The Kindle's screen, half size, for a still picture of it. */
@@ -892,35 +982,6 @@ class GrimoireLink {
     await walk(root);
     out.saved = out.pages > 0;
     return out;
-  }
-
-  /** Copies every page in the background, one at a time, so reading later needs no Kindle. */
-  _prefetch(linkId, manifest) {
-    if (!this.cacheDir || !manifest || !Array.isArray(manifest.notebooks) || this.prefetching.has(linkId)) return;
-    const total = manifest.notebooks.reduce((sum, nb) => sum + nb.pageCount + 1, 0);
-    const stats = { done: 0, total };
-    this.prefetching.set(linkId, stats);
-    const timer = setTimeout(async () => {
-      try {
-        for (const nb of manifest.notebooks) {
-          if (!this.links().some((entry) => entry.id === linkId)) return;
-          try { await this.getThumbnail(linkId, nb.id, manifest.revision); } catch (e) { if (isNetworkError(e)) return; }
-          stats.done += 1;
-          for (let page = 1; page <= nb.pageCount; page++) {
-            if (!this.links().some((entry) => entry.id === linkId)) return;
-            try {
-              await this.getPage(linkId, nb.id, page);
-              stats.done += 1;
-            } catch (e) {
-              if (isNetworkError(e)) return;
-            }
-          }
-        }
-      } finally {
-        this.prefetching.delete(linkId);
-      }
-    }, 100);
-    if (typeof timer.unref === 'function') timer.unref();
   }
 
   _imageDataUrl(body) {

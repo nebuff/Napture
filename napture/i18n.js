@@ -93,6 +93,7 @@ const TRANSLATIONS = {
     grimoire_pdf_too_big: 'That PDF is too large to send (64 MB at most).',
     grimoire_pdf_missing: 'That file could not be read.',
     grimoire_offline_copy: 'Offline copy. Showing what is saved on this computer.',
+    grimoire_page_missing: 'This page is not saved on this computer yet. Open the notebook once while the Kindle is on.',
     grimoire_page_of: 'Page {page} of {total}',
     grimoire_fit: 'Fit',
     grimoire_actual: 'Actual size',

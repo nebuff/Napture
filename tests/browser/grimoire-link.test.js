@@ -48,7 +48,7 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0
 function fakeAgent() {
   const agent = keyPair();
   const agentId = 'c'.repeat(16);
-  const state = { session: null, key: null, manifests: 0, rejected: 0, sent: null, liveAsked: false, liveRes: null };
+  const state = { session: null, key: null, manifests: 0, pages: 0, rejected: 0, sent: null, liveAsked: false, liveRes: null, stops: 0 };
 
   const server = http.createServer(async (req, res) => {
     const path = req.url.split('?')[0];
@@ -120,6 +120,10 @@ function fakeAgent() {
       return;
     }
 
+    if (path.startsWith('/link/notebook/') && path.includes('/page/')) {
+      state.pages += 1;
+    }
+
     if (path === '/link/notebook/nb1/page/1.png') {
       res.writeHead(200, { 'Content-Type': 'image/png' });
       res.end(PNG);
@@ -129,6 +133,13 @@ function fakeAgent() {
     if (path === '/link/screen.png') {
       res.writeHead(200, { 'Content-Type': 'image/png' });
       res.end(PNG);
+      return;
+    }
+
+    // The computer closing its Live view: the Kindle's streams go at its next tick.
+    if (path === '/link/live/stop') {
+      state.stops += 1;
+      json(200, { ok: true });
       return;
     }
 
@@ -284,6 +295,11 @@ describe('Grimoire link', () => {
 
       const manifest = await link.getManifest(agent.agentId);
       expect(manifest.notebooks).toHaveLength(2);
+
+      // Opening the shelf does not start a render storm: the Kindle is asked for no page.
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(agent.state.pages).toBe(0);
+
       await link.getThumbnail(agent.agentId, 'nb1', manifest.revision);
       await link.getPage(agent.agentId, 'nb1', 1);
 
@@ -310,6 +326,18 @@ describe('Grimoire link', () => {
       expect(cachedManifest.notebooks.map((nb) => nb.id)).toEqual(['nb1', 'nb2']);
       const page = await offline.getPage(agent.agentId, 'nb1', 1);
       expect(page.dataUrl.startsWith('data:image/png;base64,')).toBe(true);
+
+      // A notebook the Kindle re-saved keeps its pages under the older revision: still local.
+      const manifestFile = path.join(cacheDir, agent.agentId, 'manifest.json');
+      const saved = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+      fs.writeFileSync(manifestFile, JSON.stringify({ ...saved, revision: 'rev-9' }));
+      const moved = new GrimoireLink({ settings, cacheDir, discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      expect((await moved.getManifest(agent.agentId)).revision).toBe('rev-9');
+      const older = await moved.getPage(agent.agentId, 'nb1', 1);
+      expect(older.dataUrl.startsWith('data:image/png;base64,')).toBe(true);
+
+      // A page that was never copied says so instead of waiting on a Kindle that is gone.
+      await expect(moved.getPage(agent.agentId, 'nb2', 11)).rejects.toThrow('grimoire-page-missing');
     } finally {
       await agent.close().catch(() => {});
       fs.rmSync(cacheDir, { recursive: true, force: true });
@@ -357,6 +385,11 @@ describe('Grimoire link', () => {
       expect(streamed[4]).toBe(1);
       expect(streamed.readUInt16LE(7)).toBe(1264);
       expect(streamed.readUInt16LE(9)).toBe(1680);
+
+      // Closing the view tells the Kindle, so it never waits out its idle time for a viewer that
+      // is gone (and its streams stop the moment this page leaves Live view).
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(agent.state.stops).toBe(1);
     } finally {
       await agent.close();
     }
