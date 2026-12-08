@@ -81,6 +81,7 @@ const TRANSLATIONS = {
     grimoire_live_starting: 'Starting Live view…',
     grimoire_live_ended: 'Live view ended.',
     grimoire_live_asleep: 'The Kindle is asleep.',
+    grimoire_live_noanswer: 'The Kindle did not answer. Check that Grimoire is open on it and Link is on, then try again.',
     grimoire_search: 'Search notebooks…',
     grimoire_sort_name: 'Name',
     grimoire_sort_recent: 'Recently edited',

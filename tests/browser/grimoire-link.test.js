@@ -48,7 +48,10 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0
 function fakeAgent() {
   const agent = keyPair();
   const agentId = 'c'.repeat(16);
-  const state = { session: null, key: null, manifests: 0, pages: 0, rejected: 0, sent: null, liveAsked: false, liveRes: null, stops: 0 };
+  const state = {
+    session: null, key: null, manifests: 0, pages: 0, rejected: 0, sent: null,
+    livePageAsked: false, badLivePage: false, starting: 0, stops: 0
+  };
 
   const server = http.createServer(async (req, res) => {
     const path = req.url.split('?')[0];
@@ -143,25 +146,19 @@ function fakeAgent() {
       return;
     }
 
-    // Live view: the first ask turns the streams on and is answered 503, as the Kindle's does;
-    // the next one is the stream: a hello frame (w x h), then whatever the Kindle draws.
-    if (path === '/link/live') {
-      if (!state.liveAsked) {
-        state.liveAsked = true;
+    // Live view: Share's own page, with a session minted for this computer (no code to type on the
+    // Kindle), which the view then loads from the Kindle itself.
+    if (path === '/link/live/page') {
+      state.livePageAsked = true;
+      if (state.starting > 0) {
+        state.starting -= 1;
         res.writeHead(503, { 'Content-Type': 'text/plain' });
         res.end('live view is starting');
         return;
       }
-      const hello = Buffer.alloc(13);
-      hello.writeUInt32LE(9, 0);
-      hello[4] = 1;
-      hello.writeUInt16LE(3, 5);
-      hello.writeUInt16LE(1264, 7);
-      hello.writeUInt16LE(1680, 9);
-      hello.writeUInt16LE(64, 11);
-      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
-      res.write(hello);
-      state.liveRes = res;
+      json(200, state.badLivePage
+        ? { path: '/live', name: 'grimoire_session', value: 'not-a-token' }
+        : { path: '/live', name: 'grimoire_session', value: 'a'.repeat(32) });
       return;
     }
 
@@ -192,7 +189,6 @@ function fakeAgent() {
         publicKey: agent.publicKey,
         port: server.address().port,
         close: () => new Promise((done) => {
-          if (state.liveRes) { try { state.liveRes.end(); } catch (e) {} }
           server.close(done);
         })
       });
@@ -344,7 +340,7 @@ describe('Grimoire link', () => {
     }
   });
 
-  test('streams Live view over the link', async () => {
+  test("opens the Kindle's own Live view page", async () => {
     const agent = await fakeAgent();
     const link = new GrimoireLink({
       settings: memorySettings(),
@@ -363,33 +359,27 @@ describe('Grimoire link', () => {
       await link.beginPairing(agent.agentId);
       await link.finishPairing('123456');
 
-      const streamed = await new Promise((resolve, reject) => {
-        const chunks = [];
-        let handle = null;
-        const timer = setTimeout(() => reject(new Error('no live frames')), 4000);
-        handle = link.startLive(agent.agentId, (chunk) => {
-          chunks.push(chunk);
-          const all = Buffer.concat(chunks);
-          if (all.length < 13) return;
-          clearTimeout(timer);
-          handle.stop();
-          resolve(all);
-        }, (error) => {
-          clearTimeout(timer);
-          reject(error || new Error('live ended'));
-        });
-      });
+      // The page a browser opens at /live, with the session that lets this computer have it: the
+      // view loads it from the Kindle itself, so the page draws, scrolls and controls itself as it
+      // does in a browser, and nothing is re-drawn here. The first ask turns the Kindle's streams
+      // on and is answered 503, so it is asked again until the streams are on.
+      agent.state.starting = 1;
+      const page = await link.livePage(agent.agentId);
+      expect(page.origin).toBe('http://127.0.0.1:' + agent.port);
+      expect(page.path).toBe('/live');
+      expect(page.cookie).toEqual({ name: 'grimoire_session', value: 'a'.repeat(32) });
+      expect(agent.state.livePageAsked).toBe(true);
 
-      // The 503 the first ask got was tried again: the hello is the frame that came.
-      expect(agent.state.liveAsked).toBe(true);
-      expect(streamed[4]).toBe(1);
-      expect(streamed.readUInt16LE(7)).toBe(1264);
-      expect(streamed.readUInt16LE(9)).toBe(1680);
-
-      // Closing the view tells the Kindle, so it never waits out its idle time for a viewer that
-      // is gone (and its streams stop the moment this page leaves Live view).
+      // Leaving Live view tells the Kindle at once, so its streams stop instead of waiting out
+      // the idle time it keeps for a viewer that has gone.
+      link.stopLive(agent.agentId);
       await new Promise((resolve) => setTimeout(resolve, 250));
       expect(agent.state.stops).toBe(1);
+
+      // An answer that is not a path, a cookie name and a token is refused: nothing is loaded from
+      // a broken or hostile agent's answer.
+      agent.state.badLivePage = true;
+      await expect(link.livePage(agent.agentId)).rejects.toThrow('grimoire-bad-live-page');
     } finally {
       await agent.close();
     }

@@ -94,6 +94,28 @@ function hashFile(file) {
   });
 }
 
+/** How much of a name the Kindle reads: it cleans what it gets to 252 bytes and adds `.pdf`. */
+const PDF_NAME_BYTES = 180;
+
+/**
+ * The name a PDF takes in the Kindle's library: its own, with what a file name there may not hold
+ * replaced and cut to a header's room, `.pdf` at its end. Percent-encoded when sent, as Share's page
+ * sends it, so a space, a `%` or a letter past ASCII arrives as itself (the Kindle decodes it).
+ */
+function pdfName(file) {
+  const base = path.basename(String(file || ''))
+    .normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, '_')
+    .trim();
+  const stem = base.replace(/\.pdf$/i, '').replace(/[. ]+$/, '');
+  let cut = '';
+  for (const ch of stem) {
+    if (Buffer.byteLength(cut + ch, 'utf8') > PDF_NAME_BYTES) break;
+    cut += ch;
+  }
+  return (cut || 'document') + '.pdf';
+}
+
 /** X25519 exchange bound to the pairing session and the one-time code. */
 function deriveSessionKey(privateKey, peerPublicBase64, session, code) {
   const peer = crypto.createPublicKey({
@@ -736,142 +758,63 @@ class GrimoireLink {
   }
 
   /**
-   * Live view: the Kindle's screen as it draws it, the same tile stream Share > Live gives a
-   * browser (`/link/live`), with no code to type on the Kindle. The first request also turns the
-   * Kindle's live streams on; they stop again a few seconds after this one goes away.
-   *
-   * onChunk gets the stream's bytes as they come (the page reads the frames), onEnd(why) is called
-   * once when it ends on its own (the Kindle went away, or live view was refused). The returned
-   * handle's stop() hangs up.
+   * Share's own Live view page, on the Kindle: the page a browser opens at http://<kindle>/live,
+   * served by the Kindle itself, with a session minted for this link (so there is no code to type
+   * on the Kindle). Napture shows it in a native view, so the page talks to the Kindle directly:
+   * it draws at the speed Share's page draws and has every control Share's page has. The first ask
+   * also turns the Kindle's live streams on; stopLive() turns them off again.
    */
-  startLive(linkId, onChunk, onEnd) {
+  async livePage(linkId) {
     const id = String(linkId || '');
-    const state = { stopped: false, request: null, retry: null, fails: 0, began: this.now() };
-    let ended = false;
-    let told = false;
-    const end = (err) => {
-      if (ended) return;
-      ended = true;
-      stop();
-      if (typeof onEnd === 'function') onEnd(err || null);
-    };
-    const stop = () => {
-      state.stopped = true;
-      if (state.retry) {
-        clearTimeout(state.retry);
-        state.retry = null;
-      }
-      if (state.request) {
-        const request = state.request;
-        state.request = null;
-        try { request.destroy(); } catch (e) {}
-      }
-      // However the view ended, the Kindle is told at once: it stops its streams now instead of
-      // waiting out the idle time it keeps for a tab that closed without saying goodbye.
-      if (!told) {
-        told = true;
-        this._liveStop(id);
-      }
-    };
-
-    const attempt = () => {
-      if (state.stopped) return;
-      const link = this.links().find((entry) => entry.id === id);
-      if (!link) { end(new Error('grimoire-not-linked')); return; }
-      // Follow a new DHCP lease, as every other request does.
-      const seen = this.liveDevices().find((entry) => entry.id === id);
-      const host = seen && seen.host ? seen.host : link.host;
-      const port = seen && seen.port ? seen.port : link.port;
-
-      const timestamp = Math.floor(this.now() / 1000);
-      const nonce = crypto.randomBytes(12).toString('hex');
-      const signature = computeSignature(this._linkKey(link), {
-        method: 'GET', path: '/link/live', timestamp, nonce
-      });
-      const retry = (ms) => {
-        if (state.stopped) return;
-        state.retry = setTimeout(attempt, ms);
-      };
-
-      // One attempt's error is not another retry on top of the one its answer already asked for.
-      let answered = false;
-      let request;
+    // The first ask turns the Kindle's live streams on, and it answers 503 until they are: ask
+    // again in a moment, as Share's page does, so the page is never loaded before it can draw.
+    const began = this.now();
+    let res;
+    for (;;) {
       try {
-        request = http.request({
-          host,
-          port,
+        res = await this._withLink(id, (link) => this._signed(link, {
           method: 'GET',
-          path: '/link/live',
-          agent: false,
-          headers: {
-            'X-Grimoire-Id': this.identity().id,
-            'X-Grimoire-Ts': String(timestamp),
-            'X-Grimoire-Nonce': nonce,
-            'X-Grimoire-Sig': signature,
-            Accept: 'application/octet-stream'
-          }
-        }, (res) => {
-          if (state.stopped) { res.resume(); return; }
-          if (res.statusCode === 503) {
-            answered = true;
-            // The Kindle starts its live streams on the first ask: it answers this one before they
-            // are on, so ask again in a moment (two viewers already would keep saying so: the
-            // retries then stop after a while).
-            res.resume();
-            state.request = null;
-            if (this.now() - state.began > 30000) { end(new Error('grimoire-live-refused')); return; }
-            retry(350);
-            return;
-          }
-          if (res.statusCode === 401 || res.statusCode === 403) {
-            answered = true;
-            res.resume();
-            end(new Error('grimoire-rejected'));
-            return;
-          }
-          if (res.statusCode !== 200) {
-            answered = true;
-            res.resume();
-            end(new Error('grimoire-http-' + (res.statusCode || 0)));
-            return;
-          }
-          state.fails = 0;
-          res.on('data', (chunk) => {
-            if (!state.stopped) onChunk(chunk);
-          });
-          res.on('end', () => end(new Error('grimoire-live-ended')));
-          res.on('error', (err) => end(err));
-        });
-      } catch (e) {
-        state.fails += 1;
-        if (state.fails > 3) { end(e); return; }
-        retry(1200);
-        return;
+          path: '/link/live/page'
+        }));
+        break;
+      } catch (err) {
+        if (!/grimoire-http-503/.test(String((err && err.message) || err)) || this.now() - began > 20000) {
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400));
       }
-      state.request = request;
-      request.on('error', (err) => {
-        if (state.stopped || answered) return;
-        state.request = null;
-        state.fails += 1;
-        // A Kindle that is asleep or has just moved answers nothing: try a few times, then say so.
-        if (state.fails > 8) { end(err); return; }
-        retry(1200);
-      });
-      request.end();
+    }
+    let page = null;
+    try { page = JSON.parse(res.body.toString('utf8')); } catch (e) { page = null; }
+    // (What the Kindle sends is a path under its own origin, a cookie name and a token: nothing
+    // else is taken from it, and the view loads only that path from that origin.)
+    if (!page || typeof page.path !== 'string' || !/^\/[a-z\/]*$/.test(page.path) ||
+        typeof page.name !== 'string' || !/^[a-z_]{1,40}$/.test(page.name) ||
+        typeof page.value !== 'string' || !/^[0-9a-f]{32}$/.test(page.value)) {
+      throw new Error('grimoire-bad-live-page');
+    }
+    const link = this.links().find((entry) => entry.id === id);
+    if (!link) throw new Error('grimoire-not-linked');
+    const seen = this.liveDevices().find((entry) => entry.id === id);
+    const host = seen && seen.host ? seen.host : link.host;
+    const port = seen && seen.port ? seen.port : link.port;
+    return {
+      origin: 'http://' + host + ':' + port,
+      path: page.path,
+      cookie: { name: page.name, value: page.value }
     };
-
-    attempt();
-    return { stop };
   }
 
   /**
-   * Tells a Kindle that this Live view is over. Best effort and never awaited: the view may have
-   * ended because the Kindle went away, and a page being left must not wait on it.
+   * Tells a Kindle that this Live view is over, so its streams stop now instead of when its wait
+   * for a viewer runs out. Best effort and never awaited: the page may have ended because the
+   * Kindle went away, and leaving Live view must not wait on it.
    */
-  _liveStop(linkId) {
-    const link = this.links().find((entry) => entry.id === linkId);
+  stopLive(linkId) {
+    const id = String(linkId || '');
+    const link = this.links().find((entry) => entry.id === id);
     if (!link) return;
-    const seen = this.liveDevices().find((entry) => entry.id === linkId);
+    const seen = this.liveDevices().find((entry) => entry.id === id);
     const target = seen && seen.host ? { ...link, host: seen.host, port: seen.port || link.port } : link;
     this._signed(target, { method: 'POST', path: '/link/live/stop' }).catch((err) => {
       this.log('Grimoire was not told the Live view ended:', String((err && err.message) || err));
@@ -902,12 +845,10 @@ class GrimoireLink {
     if (stat.size > MAX_PDF_BYTES) throw new Error('grimoire-pdf-too-big');
 
     const hash = await hashFile(file);
-    // An HTTP header carries ASCII only: a name with other characters is sent with them replaced.
-    const stem = path.basename(file, path.extname(file))
-      .replace(/[^\x20-\x7E]/g, '_')
-      .replace(/["\\]/g, '_')
-      .slice(0, 92) || 'document';
-    const name = stem + '.pdf';
+    // The file's own name, percent-encoded (an HTTP header carries ASCII only: this is how Share's
+    // page sends one too, and the Kindle decodes it back to the name it shows).
+    const name = pdfName(file);
+    const headerName = encodeURIComponent(name);
     const timestamp = Math.floor(this.now() / 1000);
     const nonce = crypto.randomBytes(12).toString('hex');
     const signature = computeSignature(this._linkKey(link), {
@@ -919,7 +860,7 @@ class GrimoireLink {
       'X-Grimoire-Nonce': nonce,
       'X-Grimoire-Sig': signature,
       'X-Grimoire-Body-Sha256': hash,
-      'X-Grimoire-Name': name,
+      'X-Grimoire-Name': headerName,
       'Content-Length': String(stat.size),
       'Content-Type': 'application/pdf'
     };

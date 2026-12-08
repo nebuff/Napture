@@ -258,6 +258,13 @@ const {
   getActiveView
 } = require('./main/window-registry');
 
+// Live view's page: the Kindle's own /live page in a native view over the grimoire page's pane.
+const { createGrimoireLive } = require('./main/grimoire-live');
+const grimoireLive = createGrimoireLive({
+  getActiveView,
+  log: (...args) => console.warn('[grimoire]', ...args)
+});
+
 let contextMenuActions = new Map();
 let currentContextMenuTarget = null;
 
@@ -2248,6 +2255,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
       try { activeView.setBorderRadius(0); } catch (e) {}
     }
     activeView.setBounds({ x: 0, y: 0, width: winW, height: winH });
+    try { grimoireLive.sync(win); } catch (e) {}
     return;
   }
 
@@ -2255,6 +2263,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
   // WebContentsView. Park the view so it is visible instead of being covered.
   if (state.isToolbarCustomizing) {
     activeView.setBounds({ x: -10000, y: -10000, width: Math.max(1, winW), height: Math.max(1, winH) });
+    try { grimoireLive.sync(win); } catch (e) {}
     return;
   }
 
@@ -2293,6 +2302,9 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     try { activeView.setBounds({ x, y, width: w - 1, height: h }); } catch (e) {}
   }
   activeView.setBounds({ x, y, width: w, height: h });
+  // The grimoire page's Live view pane sits on this view: it moved with it (or the tab showing is
+  // another one, and its page goes out of sight).
+  try { grimoireLive.sync(win); } catch (e) {}
   if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
     try {
       if (typeof activeView.webContents.invalidate === 'function') {
@@ -7334,6 +7346,7 @@ const grimoireLink = new GrimoireLink({
 require('./main/ipc/grimoire')({
   ipcMain,
   link: grimoireLink,
+  live: grimoireLive,
   getMainWindow,
   dialog
 });

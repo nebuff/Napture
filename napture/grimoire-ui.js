@@ -12,8 +12,10 @@
 // The shelf is the Kindle's Library, as it is on the device: All, Notebooks and
 // Folders chips with Sort on the right, folders you open, and notebooks as
 // covers. A notebook opens here, on the page, with the whole page scaled down to
-// fit one screen; Live view is the Share screen's Live view watched through the
-// link (the same tile stream, drawn on a canvas).
+// fit one screen; Live view is Share's own Live view page, served by the Kindle
+// and shown in a native view over this page's pane (main/grimoire-live.js), so
+// the page talks to the Kindle itself and draws and controls itself as it does
+// in a browser at http://<kindle>:<port>/live.
 
 'use strict';
 
@@ -75,8 +77,7 @@ function buildGrimoirePage() {
     liveTitle: t('grimoire_live_title'),
     liveHint: t('grimoire_live_hint'),
     liveStarting: t('grimoire_live_starting'),
-    liveEnded: t('grimoire_live_ended'),
-    liveAsleep: t('grimoire_live_asleep'),
+    liveNoAnswer: t('grimoire_live_noanswer'),
     cached: t('grimoire_cached'),
     saving: t('grimoire_saving'),
     sendingPdf: t('grimoire_sending_pdf'),
@@ -94,6 +95,9 @@ function buildGrimoirePage() {
       'grimoire-pair-refused': t('grimoire_error_code'),
       'grimoire-device-missing': t('grimoire_error_device_missing'),
       'grimoire-offline': t('grimoire_offline'),
+      'grimoire-live-timeout': t('grimoire_live_noanswer'),
+      'grimoire-live-silent': t('grimoire_live_noanswer'),
+      'grimoire-live-refused': t('grimoire_live_noanswer'),
       'grimoire-page-missing': t('grimoire_page_missing'),
       'grimoire-pdf-too-big': t('grimoire_pdf_too_big'),
       'grimoire-pdf-missing': t('grimoire_pdf_missing')
@@ -256,42 +260,17 @@ body {
 }
 .g-msg { color: var(--text-secondary, #9a9aac); display: flex; align-items: center; gap: 8px; font-size: 12px; }
 
-/* Live view: the Kindle's own stream, drawn on a canvas, scaled to the window. */
+/* Live view: Share's own page, in a native view over this pane (main/grimoire-live.js). The page
+   draws itself, so the pane is only the dark frame the view is measured against: no padding or
+   border, which would be covered by the view anyway. */
 .g-live-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .g-live-head strong { font-size: 14px; }
 .g-live-note { font-size: 11px; color: var(--text-secondary, #9a9aac); margin-right: auto; }
 .g-live-stage {
-  height: calc(100vh - 178px); min-height: 260px;
+  position: relative; height: calc(100vh - 178px); min-height: 260px;
   display: flex; align-items: center; justify-content: center;
-  background: #0b0b10; border: 1px solid var(--border-color, #2a2a36); border-radius: 14px;
-  padding: 12px; overflow: hidden;
+  background: #0b0b10; border-radius: 14px; overflow: hidden;
 }
-/* liveFit() sizes the frame: the whole Kindle screen fits the window at its own aspect ratio, and
-   the layers drawn over it land exactly where they are on the device. */
-.g-live-frame { position: relative; flex: none; line-height: 0; isolation: isolate; }
-/* The picture as the Kindle shows it: the page, and the toolbar, clock and toast over it. Invert
-   colors covers all of them, as Share's Live view does, not just the page under them. */
-.g-live-pic { position: absolute; inset: 0; }
-.g-live-pic.inverted { filter: invert(1); }
-.g-live-frame canvas.screen {
-  display: block; width: 100%; height: 100%;
-  background: #fff; border-radius: 4px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
-}
-.g-live-frame canvas.layer { position: absolute; pointer-events: none; image-rendering: auto; }
-/* The front light's warmth, drawn as Share draws it: the paper takes the light's color, its ink
-   stays as dark as it is (a multiply), and the pen stays in its own color above it. */
-.g-live-light {
-  position: absolute; inset: 0; border-radius: 4px; pointer-events: none;
-  background: #fff; mix-blend-mode: multiply;
-}
-/* The pen: Share's dot, sized to this window by placePen(), see-through while it hovers. */
-.g-live-frame .pen {
-  position: absolute; width: 0; height: 0; margin: 0; border-radius: 50%;
-  background: #f03c28; pointer-events: none; display: none;
-  transform: translate(-50%, -50%);
-}
-.g-live-frame .pen.on { display: block; }
-.g-live-frame .pen.hover { opacity: .55; }
 .g-modal {
   position: fixed; inset: 0; z-index: 60; display: none; place-items: center;
   background: rgba(6,6,10,.72); padding: 20px;
@@ -387,16 +366,6 @@ body {
     </div>
     <div class="g-live-stage" id="g-live-stage">
       <div class="g-msg" id="g-live-msg"><span class="g-spinner"></span> ${L.liveStarting}</div>
-      <div class="g-live-frame" id="g-live-frame" hidden>
-        <div class="g-live-pic" id="g-live-pic">
-          <canvas class="screen" id="g-live-canvas" width="1" height="1"></canvas>
-          <canvas class="layer" id="g-live-layer-0" hidden></canvas>
-          <canvas class="layer" id="g-live-layer-1" hidden></canvas>
-          <canvas class="layer" id="g-live-layer-2" hidden></canvas>
-        </div>
-        <div class="g-live-light" id="g-live-light" hidden></div>
-        <div class="pen" id="g-live-pen"></div>
-      </div>
     </div>
   </div>
 </div>
@@ -431,6 +400,7 @@ body {
     sort: 'name',
     cache: null,
     sending: false,
+    pdfWatch: null,
     notice: '',
     noticeTimer: null,
     noticeError: false,
@@ -895,11 +865,39 @@ body {
       }
       showNotice(L.sentPdf.replace('{name}', res.name || 'PDF'));
       refresh(true);
+      watchForPdf();
     }).catch(function () {
       state.sending = false;
       updateAddButtons();
       showNotice(L.pdfMissing, true);
     });
+  }
+
+  // The Kindle answers before it imports the PDF (it renders the pages first), so the shelf is
+  // asked again every few seconds until the new notebook is there, or a minute has passed.
+  function watchForPdf() {
+    var linkId = state.linkId;
+    var count = notebooks().length;
+    var tries = 0;
+    if (state.pdfWatch) clearTimeout(state.pdfWatch);
+    (function again() {
+      state.pdfWatch = setTimeout(function () {
+        if (tries >= 20 || state.linkId !== linkId || !linkId) {
+          state.pdfWatch = null;
+          return;
+        }
+        tries += 1;
+        refresh(true).then(function () {
+          if (state.linkId !== linkId) {
+            state.pdfWatch = null;
+          } else if (notebooks().length !== count) {
+            state.pdfWatch = null;
+          } else {
+            again();
+          }
+        });
+      }, 3000);
+    })();
   }
 
   // --- A notebook, on this page -------------------------------------------
@@ -984,218 +982,45 @@ body {
     if (state.view === 'reader') showView('library');
   }
 
-  // --- Live view: the Kindle's own stream (Share > Live), through the link --
+  // --- Live view: Share's own page, on the Kindle --------------------------------------------
+  // The Kindle serves the very page a browser opens at http://<kindle>:<port>/live (Grimoire's
+  // live.js and live.css, with every control Share's page has), and this pane is where that page
+  // shows: a native view over it, so the page's own script talks to the Kindle directly instead of
+  // being re-drawn here. All this page gives it is the pane's rectangle; the Kindle's streams stop
+  // when the view closes, and the view follows the pane as the window or the page moves.
 
-  function LiveFrames() {
-    this.parts = [];
-    this.size = 0;
-  }
-  LiveFrames.prototype.push = function (chunk) {
-    if (!chunk || !chunk.length) return [];
-    var bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-    this.parts.push(bytes);
-    this.size += bytes.length;
-    var out = [];
-    for (;;) {
-      if (this.size < 5) break;
-      var all = new Uint8Array(this.size);
-      var at = 0;
-      for (var i = 0; i < this.parts.length; i++) { all.set(this.parts[i], at); at += this.parts[i].length; }
-      var len = all[0] | all[1] << 8 | all[2] << 16 | (all[3] << 24 >>> 0);
-      if (len < 1 || len > 64 * 1024 * 1024) { this.parts = []; this.size = 0; throw new Error('bad frame'); }
-      if (this.size < 4 + len) break;
-      out.push({ type: all[4], body: all.subarray(5, 4 + len), head: all });
-      this.parts = [all.subarray(4 + len)];
-      this.size = all.length - 4 - len;
-    }
-    return out;
-  };
+  var liveListening = false;
 
-  function u16(body, at) { return body[at] | body[at + 1] << 8; }
+  function livePane() { return el('g-live-stage'); }
 
-  function liveCanvas() { return el('g-live-canvas'); }
-
-  // Where the Kindle's pen is, as its last pen frame said: {x, y, touch} in the screen's pixels.
-  var livePenAt = null;
-  // The front light's warmth (255: no warm light) and Invert colors the Kindle last reported.
-  var liveWarm = 255;
-  var liveInv = false;
-
-  // The Kindle's screen at its own aspect ratio, as large as the window allows, no cropping.
-  function liveFit() {
-    var frame = el('g-live-frame');
-    var canvas = liveCanvas();
-    var stage = el('g-live-stage');
-    if (!frame || !canvas || !stage || !canvas.width || !canvas.height || frame.hidden) return;
-    var availW = Math.max(64, stage.clientWidth - 24);
-    var availH = Math.max(64, stage.clientHeight - 24);
-    var scale = Math.min(availW / canvas.width, availH / canvas.height);
-    if (!Number.isFinite(scale) || scale <= 0) return;
-    frame.style.width = Math.round(canvas.width * scale) + 'px';
-    frame.style.height = Math.round(canvas.height * scale) + 'px';
-    placePen(); // (the dot is sized from this window, so it follows the frame)
-  }
-  window.addEventListener('resize', liveFit);
-
-  function liveHello(body, gen) {
-    var w = u16(body, 2);
-    var h = u16(body, 4);
-    if (!w || !h) return;
-    // A new stream: the Kindle's own look is unknown until its first state frame, and no pen.
-    liveWarm = 255;
-    liveInv = false;
-    liveLook(liveInv, liveWarm);
-    livePenAt = null;
-    el('g-live-pen').className = 'pen';
-    var canvas = liveCanvas();
-    canvas.width = w;
-    canvas.height = h;
-    var ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, w, h);
-    el('g-live-frame').hidden = false;
-    el('g-live-msg').hidden = true;
-    for (var i = 0; i < 3; i++) {
-      var layer = el('g-live-layer-' + i);
-      layer.hidden = true;
-      layer.width = 1;
-      layer.height = 1;
-    }
-    liveFit();
-    setTimeout(liveFit, 60);
-    return gen;
+  function liveRect() {
+    var pane = livePane();
+    if (!pane) return null;
+    var box = pane.getBoundingClientRect();
+    return { x: box.left, y: box.top, width: box.width, height: box.height };
   }
 
-  // Tiles decode asynchronously: paint them in the order they arrived, so an older patch never
-  // lands on top of a newer one (which shows as stale, torn parts of the screen).
-  function liveQueued(draw) {
-    state.liveQueue = (state.liveQueue || Promise.resolve()).then(draw).catch(function () {});
-  }
-
-  function liveTile(body, gen) {
-    if (gen !== state.liveGen) return;
-    var x = u16(body, 0), y = u16(body, 2), w = u16(body, 4), h = u16(body, 6);
-    if (!w || !h || body.length <= 8) return;
-    var png = body.subarray(8);
-    var image = new Blob([png], { type: 'image/png' });
-    createImageBitmap(image).then(function (bitmap) {
-      liveQueued(function () {
-        if (gen !== state.liveGen) { bitmap.close && bitmap.close(); return; }
-        var ctx = liveCanvas().getContext('2d');
-        ctx.drawImage(bitmap, x, y, w, h);
-        bitmap.close && bitmap.close();
-      });
-    }).catch(function () {});
-  }
-
-  function liveLayer(body, gen) {
-    if (gen !== state.liveGen) return;
-    var index = body[0];
-    if (index > 2) return;
-    var x = u16(body, 2), y = u16(body, 4), w = u16(body, 6), h = u16(body, 8);
-    var layer = el('g-live-layer-' + index);
-    if (!w || !h || body.length <= 10) {
-      layer.hidden = true;
-      return;
-    }
-    var png = body.subarray(10);
-    var frame = el('g-live-frame');
-    var screen = liveCanvas();
-    createImageBitmap(new Blob([png], { type: 'image/png' })).then(function (bitmap) {
-      if (gen !== state.liveGen) { bitmap.close && bitmap.close(); return; }
-      layer.width = w;
-      layer.height = h;
-      var ctx = layer.getContext('2d');
-      ctx.clearRect(0, 0, w, h);
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close && bitmap.close();
-      // The layer sits where it does on the screen, as a share of the picture: the canvas is
-      // scaled by CSS, and so is what is over it.
-      layer.style.left = (x / screen.width * 100) + '%';
-      layer.style.top = (y / screen.height * 100) + '%';
-      layer.style.width = (w / screen.width * 100) + '%';
-      layer.style.height = (h / screen.height * 100) + '%';
-      layer.hidden = false;
-      frame.hidden = false;
-    }).catch(function () {});
-  }
-
-  // The front light's color at a warmth (0..24, the Kindle's amber level): 6500 K at 0 (white, the
-  // color is taken relative to it) to 2400 K at the warmest, in even steps of mireds, as the eye
-  // sees them (Tanner Helland's fit of the blackbody colors), which is the light Share's Live view
-  // draws the Kindle's screen in.
-  function lightColor(level) {
-    function rgb(kelvin) {
-      var t = kelvin / 100;
-      return [255, 99.4708025861 * Math.log(t) - 161.1195681661,
-        t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307];
-    }
-    var w = Math.min(Math.max(Number(level) || 0, 0), 24) / 24;
-    var c = rgb(1e6 / (1e6 / 6500 + (1e6 / 2400 - 1e6 / 6500) * w));
-    var white = rgb(6500);
-    return c.map(function (v, i) {
-      return Math.round(Math.min(255, Math.max(0, v * 255 / white[i])));
+  function liveSendRect() {
+    var live = state.live;
+    if (!live) return;
+    if (live.raf) return;
+    live.raf = requestAnimationFrame(function () {
+      live.raf = 0;
+      if (state.live !== live) return;
+      api.grimoireLivePageRect(liveRect()).catch(function () {});
     });
   }
 
-  // The Kindle's screen as it looks on the device: inverted colors over everything on it (the page,
-  // the toolbar, the clock, a toast), and the front light's warmth on the paper (255: a Kindle with
-  // no warm light). The pen keeps its own color over the light, as on Share's Live view.
-  function liveLook(inverted, warmth) {
-    var pic = el('g-live-pic');
-    if (pic) pic.className = 'g-live-pic' + (inverted ? ' inverted' : '');
-    var light = warmth === 255 || warmth === null || warmth === undefined ? [255, 255, 255] : lightColor(warmth);
-    var node = el('g-live-light');
-    if (!node) return;
-    node.style.background = 'rgb(' + light.join(',') + ')';
-    node.hidden = light[1] === 255 && light[2] === 255;
-  }
-
-  function liveState(body) {
-    var linkState = body[0] || 0;
-    // (a frame that says only the state leaves the look as it was)
-    if (body.length >= 2) liveInv = !!body[1];
-    if (body.length >= 3) liveWarm = body[2];
-    liveLook(liveInv, liveWarm);
-    if (linkState === 3) { liveEnded(L.liveEnded); return; }
-    if (linkState !== 0) {
-      // Asleep, pairing or ended: the pen is not on the screen to show.
-      livePenAt = null;
-      el('g-live-pen').className = 'pen';
-    }
-    if (linkState === 1) el('g-live-note').textContent = L.liveAsleep;
-    else if (linkState === 0) el('g-live-note').textContent = L.liveHint;
-  }
-
-  // The Kindle's pen, drawn as Share draws it: a dot in its own color with a light edge and a dark
-  // one around it, so it shows on paper, on ink and on an inverted page alike; smaller and solid
-  // while it touches, and see-through while it hovers. Its size is this window's, not the screen's:
-  // four of the screen's pixels across (three touching) scaled to the frame, and never a speck.
-  function livePen(body) {
-    if (!body || body.length < 5) return;
-    if (!body[4]) { livePenAt = null; el('g-live-pen').className = 'pen'; return; }
-    livePenAt = { x: u16(body, 0), y: u16(body, 2), touch: body[4] === 2 };
-    placePen();
-  }
-
-  function placePen() {
-    var pen = el('g-live-pen');
-    var frame = el('g-live-frame');
-    var screen = liveCanvas();
-    if (!pen || !frame || !screen.width || !frame.clientWidth) {
-      if (pen) pen.className = 'pen';
-      return;
-    }
-    if (!livePenAt) { pen.className = 'pen'; return; }
-    var unit = Math.max(frame.clientWidth / screen.width, 0.5); // (the screen's pixels, this window's)
-    var radius = (livePenAt.touch ? 3 : 4) * unit;
-    var edge = Math.max(1, Math.round(unit));
-    pen.className = 'pen on' + (livePenAt.touch ? '' : ' hover');
-    pen.style.left = (livePenAt.x / screen.width * 100) + '%';
-    pen.style.top = (livePenAt.y / screen.height * 100) + '%';
-    pen.style.width = pen.style.height = (radius * 2) + 'px';
-    pen.style.boxShadow = '0 0 0 ' + edge + 'px rgba(255,255,255,.9), 0 0 0 ' +
-      (edge * 2 + 1) + 'px rgba(0,0,0,.45)';
+  // The page could not be shown (the Kindle is away, or its answer was not the page): the pane
+  // says so, and the view is gone.
+  function liveEnded(message) {
+    var live = state.live;
+    if (!live) return;
+    state.live = null;
+    if (live.raf) { cancelAnimationFrame(live.raf); live.raf = 0; }
+    api.grimoireLivePageClose(live.linkId).catch(function () {});
+    el('g-live-msg').hidden = false;
+    el('g-live-msg').innerHTML = esc(message);
   }
 
   function openLive() {
@@ -1203,70 +1028,39 @@ body {
     // (a notebook open under it is put away: Live view is the whole view, as the Kindle's is)
     state.reader = null;
     state.readerSeq += 1;
-    // A counter that only grows: a draw queued by an earlier Live view is always stale.
-    state.live = { frames: new LiveFrames(), gen: state.liveGen || 0, unsubscribe: null, stopped: false };
-    state.liveQueue = null;
-    el('g-live-frame').hidden = true;
+    var live = { linkId: state.linkId, raf: 0 };
+    state.live = live;
     el('g-live-msg').hidden = false;
     el('g-live-msg').innerHTML = '<span class="g-spinner"></span> ' + esc(L.liveStarting);
     el('g-live-note').textContent = L.liveHint;
-    el('g-live-pen').className = 'pen';
     showView('live');
-
-    var linkId = state.linkId;
-    var live = state.live;
-    live.unsubscribe = api.onGrimoireLive(function (chunk) {
+    if (!liveListening) {
+      liveListening = true;
+      window.addEventListener('resize', liveSendRect);
+      document.addEventListener('scroll', liveSendRect, true);
+    }
+    // The pane has a box only once its view is on screen.
+    requestAnimationFrame(function () {
       if (state.live !== live) return;
-      var frames;
-      try { frames = live.frames.push(chunk); } catch (e) { liveEnded(L.liveEnded); return; }
-      for (var i = 0; i < frames.length; i++) {
-        var frame = frames[i];
-        if (frame.type === 1) {
-          state.liveGen = ++live.gen;
-          liveHello(frame.body, live.gen);
-        } else if (frame.type === 2) {
-          liveTile(frame.body, live.gen);
-        } else if (frame.type === 5) {
-          liveState(frame.body);
-        } else if (frame.type === 6) {
-          livePen(frame.body);
-        } else if (frame.type === 9) {
-          liveLayer(frame.body, live.gen);
-        }
-      }
-    }, function (error) {
-      if (state.live !== live) return;
-      liveEnded(error && error !== 'grimoire-live-ended' ? errorText(error) : L.liveEnded);
+      liveSendRect();
+      api.grimoireLivePageOpen(live.linkId, liveRect()).then(function (res) {
+        if (state.live !== live) return;
+        if (!res || !res.ok) liveEnded(errorText(res && res.error));
+        else el('g-live-msg').hidden = true; // (the page itself covers the pane now)
+      }).catch(function () {
+        if (state.live === live) liveEnded(L.offline);
+      });
     });
-    api.grimoireLiveStart(linkId).then(function (res) {
-      if (state.live !== live) return;
-      if (!res || !res.ok) liveEnded(errorText(res && res.error));
-    }).catch(function () {
-      if (state.live !== live) return;
-      liveEnded(L.offline);
-    });
-  }
-
-  function liveEnded(message) {
-    var live = state.live;
-    if (!live) return;
-    if (live.unsubscribe) { try { live.unsubscribe(); } catch (e) {} live.unsubscribe = null; }
-    live.stopped = true;
-    if (state.linkId) api.grimoireLiveStop(state.linkId).catch(function () {});
-    el('g-live-msg').hidden = false;
-    el('g-live-msg').innerHTML = esc(message);
-    el('g-live-frame').hidden = true;
   }
 
   function closeLive(silent) {
     var live = state.live;
     if (!live) return;
     state.live = null;
-    if (live.unsubscribe) { try { live.unsubscribe(); } catch (e) {} }
-    if (state.linkId) api.grimoireLiveStop(state.linkId).catch(function () {});
-    el('g-live-frame').hidden = true;
-    el('g-live-pen').className = 'pen';
-    livePenAt = null;
+    if (live.raf) { cancelAnimationFrame(live.raf); live.raf = 0; }
+    api.grimoireLivePageClose(live.linkId).catch(function () {});
+    el('g-live-msg').innerHTML = '';
+    el('g-live-msg').hidden = false;
     if (!silent && state.view === 'live') showView('library');
   }
 
@@ -1276,6 +1070,17 @@ body {
   el('g-refresh').addEventListener('click', function () { refresh(true); });
   el('g-live-open').addEventListener('click', openLive);
   el('g-live-back').addEventListener('click', function () { closeLive(false); });
+  // The view itself: a page the Kindle never served, and Escape pressed while it has the keys.
+  if (api.onGrimoireLivePageFailed) {
+    api.onGrimoireLivePageFailed(function () {
+      if (state.live) liveEnded(L.offline);
+    });
+  }
+  if (api.onGrimoireLivePageEscape) {
+    api.onGrimoireLivePageEscape(function () {
+      if (state.view === 'live') closeLive(false);
+    });
+  }
   el('g-unlink').addEventListener('click', unlink);
   el('g-reader-back').addEventListener('click', closeReader);
   el('g-reader-prev').addEventListener('click', function () { stepReader(-1); });

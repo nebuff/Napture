@@ -27,9 +27,11 @@ describe('Grimoire shelf page', () => {
       'grimoireManifest',
       'grimoireThumbnail',
       'grimoirePage',
-      'grimoireLiveStart',
-      'grimoireLiveStop',
-      'onGrimoireLive',
+      'grimoireLivePageOpen',
+      'grimoireLivePageRect',
+      'grimoireLivePageClose',
+      'onGrimoireLivePageFailed',
+      'onGrimoireLivePageEscape',
       'grimoireCache',
       'grimoireAddPdf',
       'grimoireUnlink'
@@ -48,16 +50,15 @@ describe('Grimoire shelf page', () => {
     expect(html).toContain('data-filter="2"');
     expect(html).toContain('id="g-sort"');
     expect(html).toContain('data-folder');
-    // Live view is the Kindle's own tile stream, drawn on a canvas.
-    expect(html).toContain('id="g-live-canvas"');
-    expect(html).toContain('createImageBitmap');
-    // Drawn as Share draws it: the front light's warmth over the picture, inversion over the layers
-    // too, and a pen dot sized to the window.
-    expect(html).toContain('id="g-live-pic"');
-    expect(html).toContain('id="g-live-light"');
-    expect(html).toContain('mix-blend-mode: multiply');
-    expect(html).toContain('function lightColor');
-    expect(html).toContain('function placePen');
+    // Live view is Share's own page, served by the Kindle and placed over this pane: the page
+    // itself draws and controls itself, so nothing here draws tiles or ink.
+    expect(html).toContain('id="g-live-stage"');
+    expect(html).toContain('function liveRect');
+    expect(html).toContain('grimoireLivePageOpen');
+    expect(html).toContain('grimoireLivePageRect');
+    expect(html).toContain('grimoireLivePageClose');
+    expect(html).not.toContain('g-live-canvas');
+    expect(html).not.toContain('createImageBitmap');
     // A notebook is read on the page, scaled to fit, not in a full-screen overlay.
     expect(html).toContain('g-page-stage');
     expect(html).not.toContain('position: fixed; inset: 0; z-index: 40');

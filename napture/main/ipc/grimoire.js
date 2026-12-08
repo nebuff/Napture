@@ -9,19 +9,33 @@ function describeError(err) {
   if (/grimoire-not-linked/.test(code)) return 'grimoire-not-linked';
   if (/grimoire-rejected/.test(code)) return 'grimoire-rejected';
   if (/grimoire-code-invalid/.test(code)) return 'grimoire-code-invalid';
-  if (/grimoire-pdf-too-big/.test(code)) return 'grimoire-pdf-too-big';
-  if (/grimoire-pdf-missing|grimoire-pdf-empty/.test(code)) return 'grimoire-pdf-missing';
+  if (/grimoire-pdf-too-big|grimoire-http-413/.test(code)) return 'grimoire-pdf-too-big';
+  if (/grimoire-pdf-missing|grimoire-pdf-empty|grimoire-http-415/.test(code)) return 'grimoire-pdf-missing';
   if (/grimoire-pair-proof|grimoire-pair-refused/.test(code)) return 'grimoire-pair-refused';
   if (/grimoire-device-missing/.test(code)) return 'grimoire-device-missing';
   if (/grimoire-http-5/.test(code)) return 'grimoire-offline';
+  if (/grimoire-bad-live-page|grimoire-no-window/.test(code)) return 'grimoire-offline';
   if (/ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|ENOTFOUND|timeout|socket hang up/.test(code)) {
     return 'grimoire-offline';
   }
   return code.slice(0, 80);
 }
 
+// The pane's rectangle in the page's CSS pixels: a rectangle the view can be placed from, whatever
+// a page that measured nothing sends.
+function paneRect(rect) {
+  const num = (value) => (Number.isFinite(Number(value)) ? Math.round(Number(value)) : 0);
+  const out = {
+    x: num(rect && rect.x),
+    y: num(rect && rect.y),
+    width: Math.max(1, num(rect && rect.width)),
+    height: Math.max(1, num(rect && rect.height))
+  };
+  return out;
+}
+
 module.exports = function registerGrimoireIpc(deps) {
-  const { ipcMain, link, getMainWindow, dialog } = deps;
+  const { ipcMain, link, live, getMainWindow, dialog } = deps;
 
   const wrap = (fn) => async (...args) => {
     try {
@@ -67,42 +81,56 @@ module.exports = function registerGrimoireIpc(deps) {
     return link.getScreen(String(linkId || ''));
   }));
 
-  // Live view: one stream per tab, forwarded to it as it comes (the page parses the frames).
-  const lives = new Map();
-  const liveKey = (event, linkId) => event.sender.id + ':' + String(linkId || '');
-  const stopLives = (sender) => {
-    for (const [key, handle] of lives) {
-      if (sender && !key.startsWith(sender.id + ':')) continue;
-      handle.stop();
-      lives.delete(key);
-    }
+  // Live view: the Kindle's own /live page, in a native view over the pane the page measured
+  // (main/grimoire-live.js). The Kindle mints a session for this computer, so the page asks the
+  // Kindle for its streams itself: the same page, speed and controls a browser gets at /live.
+  const liveLinks = new Map(); // the page that hosts Live view -> its link id
+  const liveOpens = new Map(); // the page that hosts Live view -> the open it is waiting for
+  const watched = new Set();
+  let openSerial = 0;
+
+  // A tab going away (closed, crashed) takes its Live view with it, and tells the Kindle.
+  const watchSender = (sender) => {
+    if (watched.has(sender.id)) return;
+    watched.add(sender.id);
+    sender.once('destroyed', () => {
+      watched.delete(sender.id);
+      const id = liveLinks.get(sender.id);
+      liveLinks.delete(sender.id);
+      if (id) link.stopLive(id);
+    });
   };
 
-  ipcMain.handle('grimoire:live-start', wrap(async (event, linkId) => {
+  ipcMain.handle('grimoire:live-page-open', wrap(async (event, payload) => {
+    const { linkId, rect } = payload || {};
     const id = String(linkId || '');
-    const key = liveKey(event, id);
-    // One stream for the tab that asks again (a second Live view click keeps the first).
-    if (lives.has(key)) return { started: true };
-    const sender = event.sender;
-    const handle = link.startLive(id, (chunk) => {
-      if (!sender.isDestroyed()) sender.send('grimoire:live-frame', chunk);
-    }, (error) => {
-      lives.delete(key);
-      if (!sender.isDestroyed()) sender.send('grimoire:live-end', describeError(error || 'grimoire-live-ended'));
-    });
-    lives.set(key, handle);
-    sender.once('destroyed', () => stopLives(sender));
+    const win = typeof getMainWindow === 'function' ? getMainWindow() : null;
+    if (!win) throw new Error('grimoire-no-window');
+    const token = ++openSerial;
+    liveOpens.set(event.sender.id, token);
+    const page = await link.livePage(id);
+    // The Kindle can take a moment to start its streams, and the page can be left meanwhile: a
+    // Live view closed while its page was being fetched never puts its view up.
+    if (liveOpens.get(event.sender.id) !== token) return { started: false };
+    watchSender(event.sender);
+    liveLinks.set(event.sender.id, id);
+    await live.open({ win, owner: event.sender, ...page, rect: paneRect(rect) });
     return { started: true };
   }));
 
-  ipcMain.handle('grimoire:live-stop', wrap(async (event, linkId) => {
-    const key = liveKey(event, linkId);
-    const handle = lives.get(key);
-    if (handle) {
-      lives.delete(key);
-      handle.stop();
-    }
-    return { stopped: !!handle };
+  ipcMain.handle('grimoire:live-page-rect', (event, rect) => {
+    live.place(event.sender, paneRect(rect));
+    return { ok: true };
+  });
+
+  // Leaving Live view hangs up now, not when the Kindle's wait for a viewer runs out.
+  ipcMain.handle('grimoire:live-page-close', wrap(async (event, linkId) => {
+    liveOpens.delete(event.sender.id);
+    live.close(event.sender);
+    const id = String(linkId || '') || liveLinks.get(event.sender.id) || '';
+    liveLinks.delete(event.sender.id);
+    if (id) link.stopLive(id);
+    return { stopped: !!id };
   }));
 
   ipcMain.handle('grimoire:cache', wrap(async (event, linkId) => {
