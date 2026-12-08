@@ -78,6 +78,14 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   syncBookmarkTabs: (ids) => ipcRenderer.send('sync-bookmark-tabs', ids),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
+  getWhatsNewCardState: () => ipcRenderer.invoke('whats-new:get-card-state'),
+  dismissWhatsNewCard: () => ipcRenderer.invoke('whats-new:dismiss-card'),
+  openWhatsNew: (options) => ipcRenderer.invoke('whats-new:open', options),
+  onWhatsNewCard: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('whats-new-card', subscription);
+    return () => ipcRenderer.removeListener('whats-new-card', subscription);
+  },
   installUpdate: () => ipcRenderer.invoke('install-update'),
   cancelUpdate: () => ipcRenderer.invoke('cancel-update'),
   downloadUpdatePackage: () => ipcRenderer.invoke('download-update-package'),

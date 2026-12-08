@@ -12,7 +12,55 @@
       .replace(/"/g, '&quot;');
   }
 
-  function renderReleaseNotesInline(value) {
+  const HTML_IMAGE_ATTRIBUTES = new Set(['src', 'alt', 'title', 'width', 'height']);
+
+  function decodeHtmlAttribute(value) {
+    return String(value == null ? '' : value)
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+  }
+
+  // GitHub's markdown editor turns a pasted screenshot into a raw HTML tag:
+  //   <img width="595" height="844" alt="image" src="https://…" />
+  // Accept exactly those image attributes and reject everything else, so a
+  // release body can show screenshots without allowing arbitrary HTML.
+  function renderReleaseNotesHtmlImage(tag, imageResolver) {
+    const attributes = {};
+    const attributePattern = /([a-zA-Z][\w:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+    let match;
+    while ((match = attributePattern.exec(tag))) {
+      const name = match[1].toLowerCase();
+      if (!HTML_IMAGE_ATTRIBUTES.has(name)) continue;
+      const raw = match[2] != null ? match[2] : (match[3] != null ? match[3] : (match[4] || ''));
+      attributes[name] = decodeHtmlAttribute(raw);
+    }
+
+    let src = attributes.src ? attributes.src.trim() : '';
+    if (!src) return '';
+    if (typeof imageResolver === 'function') {
+      try {
+        src = imageResolver(src, attributes.alt || '');
+      } catch (e) {
+        src = '';
+      }
+    }
+    if (!src || !/^(?:https?:\/\/|data:image\/)/i.test(String(src))) return '';
+
+    const out = [
+      '<img class="release-notes-image" src="' + escapeHtml(src) + '"',
+      ' alt="' + escapeHtml(attributes.alt || '') + '"'
+    ];
+    if (/^\d{1,5}$/.test(attributes.width || '')) out.push(' width="' + attributes.width + '"');
+    if (/^\d{1,5}$/.test(attributes.height || '')) out.push(' height="' + attributes.height + '"');
+    if (attributes.title) out.push(' title="' + escapeHtml(attributes.title) + '"');
+    out.push('>');
+    return out.join('');
+  }
+
+  function renderReleaseNotesInline(value, imageResolver) {
     const tokens = [];
     const store = (html) => {
       const token = '@@NAPTURETOKEN' + tokens.length + '@@';
@@ -20,10 +68,36 @@
       return token;
     };
 
-    let html = escapeHtml(value);
+    let source = String(value == null ? '' : value);
 
-    // Code spans are stored first so their contents never get formatted.
-    html = html.replace(/`([^`]+)`/g, (_, code) => store('<code>' + code + '</code>'));
+    // Code spans are stored first so their contents never get formatted, and
+    // so an <img> written inside inline code stays literal code.
+    source = source.replace(/`([^`]+)`/g, (_, code) => store('<code>' + escapeHtml(code) + '</code>'));
+
+    // Raw HTML is escaped below, except for sanitized release-note images.
+    source = source.replace(/<img\b[^>]*>/gi, (tag) => {
+      const image = renderReleaseNotesHtmlImage(tag, imageResolver);
+      return image ? store(image) : tag;
+    });
+
+    let html = escapeHtml(source);
+
+    // Images come before links: ![alt](url) also contains a [alt](url) link
+    // shape. Relative URLs are left to the caller's resolver (What's New uses
+    // it to find a bundled asset or its GitHub copy); without one, only an
+    // absolute http(s) URL or an inline image is rendered.
+    html = html.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (match, alt, rawUrl) => {
+      let url = rawUrl.replace(/&amp;/g, '&');
+      if (typeof imageResolver === 'function') {
+        try {
+          url = imageResolver(url, alt);
+        } catch (e) {
+          url = '';
+        }
+      }
+      if (!url || !/^(?:https?:\/\/|data:image\/)/i.test(String(url))) return match;
+      return store('<img class="release-notes-image" src="' + escapeHtml(url) + '" alt="' + alt + '">');
+    });
 
     // Only http(s) links; stored so URL characters are not treated as markup.
     html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
@@ -221,7 +295,11 @@
     }
   }
 
-  function renderReleaseNotesMarkdown(markdown) {
+  function renderReleaseNotesMarkdown(markdown, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const imageResolver = typeof opts.imageUrl === 'function' ? opts.imageUrl : null;
+    const headingOffset = Number.isFinite(opts.headingOffset) ? opts.headingOffset : 2;
+    const inline = (value) => renderReleaseNotesInline(value, imageResolver);
     const text = String(markdown == null ? '' : markdown)
       .replace(/\r\n?/g, '\n')
       .trim();
@@ -288,8 +366,8 @@
       if (heading) {
         flushParagraph();
         closeList();
-        const level = Math.min(6, heading[1].length + 2);
-        output.push('<h' + level + '>' + renderReleaseNotesInline(heading[2]) + '</h' + level + '>');
+        const level = Math.max(1, Math.min(6, heading[1].length + headingOffset));
+        output.push('<h' + level + '>' + inline(heading[2]) + '</h' + level + '>');
         continue;
       }
 
@@ -297,7 +375,7 @@
       if (unordered) {
         flushParagraph();
         openList('ul');
-        output.push('<li>' + renderReleaseNotesInline(unordered[1]) + '</li>');
+        output.push('<li>' + inline(unordered[1]) + '</li>');
         continue;
       }
 
@@ -305,14 +383,14 @@
       if (ordered) {
         flushParagraph();
         openList('ol');
-        output.push('<li>' + renderReleaseNotesInline(ordered[1]) + '</li>');
+        output.push('<li>' + inline(ordered[1]) + '</li>');
         continue;
       }
 
       if (/^>\s?/.test(trimmed)) {
         flushParagraph();
         closeList();
-        output.push('<blockquote>' + renderReleaseNotesInline(trimmed.replace(/^>\s?/, '')) + '</blockquote>');
+        output.push('<blockquote>' + inline(trimmed.replace(/^>\s?/, '')) + '</blockquote>');
         continue;
       }
 
@@ -324,7 +402,7 @@
       }
 
       closeList();
-      paragraph.push(renderReleaseNotesInline(trimmed));
+      paragraph.push(inline(trimmed));
     }
 
     if (codeLines !== null) {

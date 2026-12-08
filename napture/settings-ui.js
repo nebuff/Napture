@@ -1801,6 +1801,15 @@ function buildSettingsPage(options = {}) {
       text-decoration: none;
     }
     .update-release-notes a:hover { text-decoration: underline; }
+    .update-release-notes img,
+    .update-release-notes .release-notes-image {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      margin: 8px 0;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+    }
     .update-release-notes code {
       padding: 1px 4px;
       border-radius: 3px;

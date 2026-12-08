@@ -2380,6 +2380,11 @@ body.sidebar-collapsed #sidebar .active-widgets-content.active-widget-menu-open 
   box-shadow: none;
 }
 
+.active-widget-icon--whats-new {
+  background: transparent;
+  color: #a78bfa;
+}
+
 .active-widget-icon--update:hover {
   background: transparent;
 }
@@ -2475,8 +2480,9 @@ body.sidebar-collapsed #sidebar .active-widgets-placeholder-text,
 }
 
 
-/* Update Notice & Default Browser Card */
+/* Update Notice, What's New & Default Browser Card */
 .update-card,
+.whats-new-card,
 .default-browser-card {
   padding: 0;
 }

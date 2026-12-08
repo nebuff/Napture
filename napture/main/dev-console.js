@@ -72,6 +72,9 @@ function createDevConsoleHandlers(deps) {
     cancelActivePermissionPrompt,
     simulateUpdateInstall,
     clearDevUpdate,
+    getWhatsNewPreviewInfo,
+    openWhatsNewWindow,
+    closeWhatsNewWindow,
     write = (text) => process.stdout.write(text)
   } = deps;
 
@@ -281,6 +284,37 @@ function createDevConsoleHandlers(deps) {
       return ['Update card ' + (visible ? 'shown' : 'hidden') + '.'];
     },
 
+    'whatsNew:set': ({ value }) => {
+      let enabled;
+      if (value === 'toggle') enabled = !devState.whatsNew;
+      else if (value === 'true' || value === 'on') enabled = true;
+      else if (value === 'false' || value === 'off') enabled = false;
+      else return ['Usage: whatsNew:true|false|toggle'];
+
+      devState.whatsNew = enabled;
+      if (!enabled) {
+        const closed = typeof closeWhatsNewWindow === 'function' ? closeWhatsNewWindow() : false;
+        return [closed ? 'What\'s New preview closed.' : 'No What\'s New preview was open.'];
+      }
+
+      const info = typeof getWhatsNewPreviewInfo === 'function' ? getWhatsNewPreviewInfo() : null;
+      if (!info) return ['What\'s New preview is not available.'];
+      if (!info.available) {
+        return [
+          'No local What\'s New content for ' + info.version + '.',
+          'Add ' + info.markdownPath + ' and run whatsNew:true again.'
+        ];
+      }
+      const opened = typeof openWhatsNewWindow === 'function'
+        ? openWhatsNewWindow({ preview: true })
+        : false;
+      if (!opened) return ['Could not open the What\'s New page.'];
+      return [
+        'Showing local What\'s New for ' + info.version + '.',
+        info.markdownPath
+      ];
+    },
+
     'widget:defaultBrowser': ({ action, value }) => {
       if (action !== 'show') return ['Usage: widget:defaultBrowser:show:true|false'];
       const visible = value !== 'false';
@@ -294,6 +328,7 @@ function createDevConsoleHandlers(deps) {
       'Napture ' + app.getVersion() + ' — dev console',
       '  fake update:    ' + (devState.fakeUpdateVersion || 'none'),
       '  layout bounds:  ' + (devState.layoutBounds ? 'on' : 'off'),
+      '  what\'s new:     ' + (devState.whatsNew ? 'previewing' : 'off'),
       '  forced widgets: ' + (devState.widgets.size ? Array.from(devState.widgets).join(', ') : 'none'),
       '  windows:        ' + browserWindows.size
     ],
@@ -301,6 +336,8 @@ function createDevConsoleHandlers(deps) {
     clear: async () => {
       devState.fakeUpdateVersion = null;
       if (typeof clearDevUpdate === 'function') clearDevUpdate();
+      devState.whatsNew = false;
+      if (typeof closeWhatsNewWindow === 'function') closeWhatsNewWindow();
       devState.widgets.clear();
       broadcastMediaState({ tabId: DEV_MEDIA_TAB_ID, state: 'stopped', mediaInfo: null });
       await setLayoutBounds(false);

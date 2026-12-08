@@ -90,6 +90,7 @@
     "files": [
       "napture/**/*",
       "!napture/bin/**",
+      "WHATSNEW/**/*",
       "versions.json",
       "package.json"
     ],

@@ -193,4 +193,46 @@ describe('release note charts', () => {
     expect(html).toContain('<pre><code>');
     expect(html).not.toContain('release-chart');
   });
+
+  test('renders raw GitHub image tags with their dimensions', () => {
+    const html = renderReleaseNotesMarkdown(
+      '<img width="780" height="1032" alt="Napture browser" src="https://github.com/user-attachments/assets/94b00a66-d433-4367-be94-a8fae47731f7" />'
+    );
+
+    expect(html).toContain('<img class="release-notes-image"');
+    expect(html).toContain('src="https://github.com/user-attachments/assets/94b00a66-d433-4367-be94-a8fae47731f7"');
+    expect(html).toContain('width="780"');
+    expect(html).toContain('height="1032"');
+    expect(html).toContain('alt="Napture browser"');
+    expect(html).not.toContain('&lt;img');
+  });
+
+  test('drops event handlers and unsafe sources from raw image tags', () => {
+    const html = renderReleaseNotesMarkdown(
+      '<img src="https://example.com/shot.png" onerror="alert(1)" onclick="evil()">'
+    );
+    expect(html).toContain('src="https://example.com/shot.png"');
+    expect(html).not.toContain('onerror');
+    expect(html).not.toContain('onclick');
+
+    const unsafe = renderReleaseNotesMarkdown('<img src="javascript:alert(1)">');
+    expect(unsafe).not.toContain('<img');
+    expect(unsafe).toContain('&lt;img');
+  });
+
+  test('keeps an image tag inside inline code literal', () => {
+    const html = renderReleaseNotesMarkdown('`<img src="https://example.com/a.png">`');
+
+    expect(html).toContain('<code>');
+    expect(html).not.toContain('<img');
+  });
+
+  test('resolves relative raw image tags through the image resolver', () => {
+    const html = renderReleaseNotesMarkdown('<img src="./shot.png" alt="Shot">', {
+      imageUrl: () => 'https://example.com/resolved.png'
+    });
+
+    expect(html).toContain('src="https://example.com/resolved.png"');
+    expect(html).toContain('alt="Shot"');
+  });
 });
