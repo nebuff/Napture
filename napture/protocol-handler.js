@@ -6,6 +6,7 @@ const path = require('path');
 const { buildSettingsPage } = require('./settings-ui');
 const { buildHistoryPage } = require('./history-ui');
 const { buildDownloadsPage } = require('./downloads-ui');
+const { buildGrimoirePage } = require('./grimoire-ui');
 const { getSetting, searchHistory, getBookmarks } = require('./db/history');
 const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const i18n = require('./i18n');
@@ -146,6 +147,7 @@ function getRouteFromUrl(requestUrl) {
       if (['about'].includes(c)) return 'about';
       if (['settings'].includes(c)) return 'settings';
       if (['history'].includes(c)) return 'history';
+      if (['grimoire', 'kindle'].includes(c)) return 'grimoire';
       if (['keyboard', 'shortcuts'].includes(c)) return 'keyboard';
       if (['update-force', 'force-update', 'updateforce'].includes(c)) return 'update-force';
       if (['logo', 'logo.png'].includes(c)) return 'logo';
@@ -165,7 +167,7 @@ function getRouteFromUrl(requestUrl) {
 // page on https://... gets no CORS header and cannot see the response.
 const INTERNAL_PAGE_HOSTS = new Set([
   'welcome', 'newtab', 'start', 'settings', 'history', 'about', 'keyboard',
-  'shortcuts', 'downloads', 'logo', 'error', 'suggest'
+  'shortcuts', 'downloads', 'grimoire', 'logo', 'error', 'suggest'
 ]);
 
 function isInternalPageOrigin(origin) {
@@ -371,6 +373,13 @@ function handleCustomProtocolRequest(request) {
 
     if (route === 'history') {
       const html = buildHistoryPage();
+      return new Response(html, {
+        headers: internalPageHeaders()
+      });
+    }
+
+    if (route === 'grimoire') {
+      const html = buildGrimoirePage();
       return new Response(html, {
         headers: internalPageHeaders()
       });

@@ -7324,6 +7324,21 @@ require('./main/ipc/sync')({
   getCookiesForSync
 });
 
+// Grimoire link: a paired Kindle Scribe, its notebooks, and napture://grimoire.
+const { GrimoireLink } = require('./grimoire-link');
+const grimoireLink = new GrimoireLink({
+  settings: { get: getSetting, set: setSetting },
+  log: (...args) => console.warn('[grimoire]', ...args)
+});
+require('./main/ipc/grimoire')({
+  ipcMain,
+  link: grimoireLink,
+  getMainWindow
+});
+if (app.isReady()) grimoireLink.start();
+else app.whenReady().then(() => grimoireLink.start());
+app.on('before-quit', () => grimoireLink.stop());
+
 // Omnibar popup and page-click IPC.
 require('./main/ipc/omnibar-popup')({
   ipcMain,

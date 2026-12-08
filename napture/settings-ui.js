@@ -2125,6 +2125,14 @@ function buildSettingsPage(options = {}) {
         </svg>
         <span>${t('nav_containers')}</span>
       </li>
+      <li class="nav-item" data-target="grimoire">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+          <path d="M10 7h6M10 11h6"></path>
+        </svg>
+        <span>${t('nav_grimoire')}</span>
+      </li>
 
       <li class="nav-item" data-target="sites">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -2559,6 +2567,26 @@ function buildSettingsPage(options = {}) {
         </div>
 
         <!-- SECTION: Site data & permissions -->
+        <div class="section" id="sec-grimoire">
+          <div class="section-header"><h2 class="section-title">${t('sec_grimoire')}</h2></div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('grimoire_label')}</div>
+                <div class="row-desc" id="grimoire-settings-status">${t('grimoire_status_none')}</div>
+              </div>
+              <button class="btn btn-primary" id="grimoire-open-shelf">${t('grimoire_open_shelf')}</button>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('grimoire_unlink')}</div>
+                <div class="row-desc">${t('grimoire_unlink_desc')}</div>
+              </div>
+              <button class="btn" id="grimoire-unlink" hidden>${t('grimoire_unlink')}</button>
+            </div>
+          </div>
+        </div>
+
         <div class="section" id="sec-sites">
           <div class="section-header"><h2 class="section-title">Site settings</h2></div>
           <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 16px;">
@@ -3078,6 +3106,47 @@ ${getReleaseNotesSource()}
     }
 
     const toast = document.getElementById('toast-bar');
+
+    // Grimoire link: Settings > Grimoire shows the paired Kindle and opens the
+    // shelf, which owns discovery and the one-time code pairing.
+    (function initGrimoireSettings() {
+      const statusEl = document.getElementById('grimoire-settings-status');
+      const unlinkBtn = document.getElementById('grimoire-unlink');
+      const openBtn = document.getElementById('grimoire-open-shelf');
+      if (!statusEl || !openBtn || !window.naptureAPI || !window.naptureAPI.grimoireStatus) return;
+
+      let linked = null;
+      const noneLabel = ${JSON.stringify(t('grimoire_status_none'))};
+      const linkedLabel = ${JSON.stringify(t('grimoire_status_linked'))};
+      const confirmLabel = ${JSON.stringify(t('grimoire_unlink_confirm'))};
+
+      function renderGrimoireSettings() {
+        if (!linked) {
+          statusEl.textContent = noneLabel;
+          if (unlinkBtn) unlinkBtn.hidden = true;
+          return;
+        }
+        statusEl.textContent = linkedLabel.replace('{name}', linked.name);
+        if (unlinkBtn) unlinkBtn.hidden = false;
+      }
+
+      window.naptureAPI.grimoireStatus().then((status) => {
+        linked = (status && status.links && status.links[0]) || null;
+        renderGrimoireSettings();
+      }, () => renderGrimoireSettings());
+
+      openBtn.addEventListener('click', () => window.naptureAPI.openGrimoireShelf());
+      if (unlinkBtn) {
+        unlinkBtn.addEventListener('click', () => {
+          if (!linked) return;
+          if (!window.confirm(confirmLabel.replace('{name}', linked.name))) return;
+          window.naptureAPI.grimoireUnlink(linked.id).then(() => {
+            linked = null;
+            renderGrimoireSettings();
+          }, () => {});
+        });
+      }
+    })();
     function showToast(msg) {
       if (!toast) return;
       toast.textContent = msg;

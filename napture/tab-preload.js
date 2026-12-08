@@ -1308,6 +1308,16 @@ if (isInternalPage()) {
         return () => ipcRenderer.removeListener('setting-changed', subscription);
       },
       // Napture Zero-Knowledge Sync APIs
+      // Grimoire link (napture://grimoire and Settings > Grimoire).
+      grimoireStatus: () => ipcRenderer.invoke('grimoire:status'),
+      grimoireDiscover: () => ipcRenderer.invoke('grimoire:discover'),
+      grimoirePairBegin: (deviceId) => ipcRenderer.invoke('grimoire:pair-begin', deviceId),
+      grimoirePairFinish: (code) => ipcRenderer.invoke('grimoire:pair-finish', code),
+      grimoireUnlink: (linkId) => ipcRenderer.invoke('grimoire:unlink', linkId),
+      grimoireManifest: (linkId, force) => ipcRenderer.invoke('grimoire:manifest', { linkId, force }),
+      grimoireThumbnail: (linkId, notebookId, revision) => ipcRenderer.invoke('grimoire:thumbnail', { linkId, notebookId, revision }),
+      grimoirePage: (linkId, notebookId, page, layer) => ipcRenderer.invoke('grimoire:page', { linkId, notebookId, page, layer }),
+      openGrimoireShelf: () => ipcRenderer.invoke('grimoire:open-shelf'),
       getSyncStatus: () => ipcRenderer.invoke('sync:get-status'),
       initSyncGroup: (name) => ipcRenderer.invoke('sync:init-group', name),
       generatePairingCode: () => ipcRenderer.invoke('sync:generate-code'),
