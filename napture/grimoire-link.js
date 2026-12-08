@@ -197,6 +197,33 @@ function isNetworkError(err) {
   return /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|timeout|socket hang up|grimoire-offline/i.test(text);
 }
 
+/**
+ * A failure that proves the request never got to the Kindle (no connection was made). Only these can
+ * be tried again without any risk: nothing was sent, so a second try keeps no second copy.
+ */
+function isConnectError(err) {
+  const text = String((err && (err.code || err.message)) || err);
+  return /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN/i.test(text);
+}
+
+/**
+ * What the Kindle said when it did not take a PDF. It answers a refusal with a short plain-text
+ * reason ("no room", "another PDF is being sent", "Link to Napture is off."), which is the only way
+ * to tell the user which one it was instead of calling every failure "not reachable".
+ */
+function sendError(status, body) {
+  const said = String((body && body.toString('utf8')) || '').trim().slice(0, 120);
+  const refused = (name) => new Error(name + (said ? ': ' + said : ''));
+  if (status === 401) return new Error('grimoire-rejected');
+  if (status === 403) return /off/i.test(said) ? refused('grimoire-link-off') : new Error('grimoire-rejected');
+  if (status === 408) return refused('grimoire-pdf-slow');
+  if (status === 409) return refused('grimoire-pdf-busy');
+  if (status === 413) return refused('grimoire-pdf-too-big');
+  if (status === 415) return refused('grimoire-pdf-invalid');
+  if (status === 507) return refused('grimoire-pdf-no-room');
+  return refused('grimoire-http-' + (status || 0));
+}
+
 class GrimoireLink {
   constructor(options = {}) {
     if (!options.settings || typeof options.settings.get !== 'function' || typeof options.settings.set !== 'function') {
@@ -277,6 +304,9 @@ class GrimoireLink {
 
   getStatus() {
     const me = this.identity();
+    // Connected means heard from just now: a Kindle that went to sleep (or off the network) stops
+    // announcing, and the dot must not go on saying it is there. liveDevices() drops what timed out.
+    const live = new Set(this.liveDevices().map((device) => device.id));
     return {
       deviceId: me.id,
       deviceName: me.name,
@@ -284,7 +314,7 @@ class GrimoireLink {
       discoveryError: this.socketError,
       links: this.links().map((link) => ({
         ...publicLink(link),
-        online: this.devices.has(link.id)
+        online: live.has(link.id)
       }))
     };
   }
@@ -844,11 +874,67 @@ class GrimoireLink {
     if (stat.size < 5) throw new Error('grimoire-pdf-empty');
     if (stat.size > MAX_PDF_BYTES) throw new Error('grimoire-pdf-too-big');
 
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    // Hashed before the ask, so the send follows the Kindle's answer at once: a Kindle near its idle
+    // timer has no pause here in which to fall asleep between the preflight and the body.
     const hash = await hashFile(file);
-    // The file's own name, percent-encoded (an HTTP header carries ASCII only: this is how Share's
-    // page sends one too, and the Kindle decodes it back to the name it shows).
     const name = pdfName(file);
-    const headerName = encodeURIComponent(name);
+    // A small signed request first: a Kindle that is asleep, off the network or not answering the
+    // link fails here in seconds, instead of after a whole PDF was pushed at a socket nobody reads.
+    // A Kindle that has just woken has no server up for a moment: one connect failure is tried
+    // again, as a send's is, so the first Add PDF after waking is not called "did not answer".
+    // (a longer leash than the shelf's: the Kindle lists its notebooks for this, and a big library
+    // takes a moment there; it is still seconds, not the minutes a whole PDF would wait)
+    const ask = (target) => this._signed(target, { method: 'GET', path: '/link/manifest', timeout: 15000 });
+    const preflight = async () => {
+      try {
+        await this._withLink(linkId, ask);
+      } catch (err) {
+        if (!isConnectError(err)) throw err;
+        try { this._probe(); } catch (e) {}
+        await pause(1500);
+        await this._withLink(linkId, ask);
+      }
+    };
+    try {
+      await preflight();
+    } catch (err) {
+      const said = String((err && err.message) || err);
+      if (/grimoire-not-linked|grimoire-rejected|grimoire-code-invalid/.test(said)) throw err;
+      throw new Error('grimoire-pdf-offline: ' + said);
+    }
+
+    const send = (target) => this._streamPdf(target, file, stat, name, hash);
+
+    // Sent where the Kindle is now, not only where it was paired: a new DHCP lease is the normal
+    // case, and the shelf's reads already heal from one (this used to be the one request that did
+    // not, so a Kindle that moved could be browsed but never given a PDF).
+    try {
+      return await this._withLink(linkId, send);
+    } catch (err) {
+      const said = String((err && err.message) || err);
+      if (isConnectError(err)) {
+        // A Kindle that has just woken has no server up yet: look on the LAN once more, then try
+        // again. Nothing was sent, so this cannot keep the PDF twice.
+        this.log('Grimoire send: no answer from', link.host + ':' + link.port, '-', said);
+        try { this._probe(); } catch (e) {}
+        await pause(1500);
+        return await this._withLink(linkId, send);
+      }
+      if (/grimoire-pdf-slow|grimoire-pdf-busy/.test(said)) {
+        // The Kindle dropped the part, so nothing was kept: after a stall of half a minute (a Wi-Fi
+        // hiccup, or the Kindle busy with the last import) one more try often goes straight through.
+        this.log('Grimoire send:', said, '- trying once more');
+        await pause(2000);
+        return await this._withLink(linkId, send);
+      }
+      throw err;
+    }
+  }
+
+  /** One try at `POST /link/send`, streamed from disk, never held in memory. */
+  _streamPdf(link, file, stat, name, hash) {
+    this.log('Grimoire send:', name, '(' + Math.round(stat.size / 1024) + ' KB) to', link.host + ':' + link.port);
     const timestamp = Math.floor(this.now() / 1000);
     const nonce = crypto.randomBytes(12).toString('hex');
     const signature = computeSignature(this._linkKey(link), {
@@ -860,19 +946,30 @@ class GrimoireLink {
       'X-Grimoire-Nonce': nonce,
       'X-Grimoire-Sig': signature,
       'X-Grimoire-Body-Sha256': hash,
-      'X-Grimoire-Name': headerName,
+      // The file's own name, percent-encoded: an HTTP header carries ASCII only, this is how Share's
+      // page sends one too, and the Kindle decodes it back to the name it shows.
+      'X-Grimoire-Name': encodeURIComponent(name),
+      'Accept': 'application/json',
       'Content-Length': String(stat.size),
       'Content-Type': 'application/pdf'
     };
 
-    return await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       let settled = false;
+      let stream = null;
+      let request = null;
       const done = (err, value) => {
         if (settled) return;
         settled = true;
+        // A refusal comes while the body may still be going out: stop reading the file, and let the
+        // connection go, rather than pushing a whole PDF into one the Kindle already answered.
+        if (err) {
+          if (stream) stream.destroy();
+          if (request) request.destroy();
+        }
         if (err) reject(err); else resolve(value);
       };
-      const request = http.request({
+      request = http.request({
         host: link.host,
         port: link.port,
         method: 'POST',
@@ -884,16 +981,14 @@ class GrimoireLink {
         const chunks = [];
         res.on('data', (chunk) => chunks.push(chunk));
         res.on('end', () => {
-          const body = Buffer.concat(chunks);
-          if (res.statusCode === 401 || res.statusCode === 403) return done(new Error('grimoire-rejected'));
-          if (res.statusCode !== 200) return done(new Error('grimoire-http-' + (res.statusCode || 0)));
+          if (res.statusCode !== 200) return done(sendError(res.statusCode, Buffer.concat(chunks)));
           done(null, { name, size: stat.size });
         });
         res.on('error', (err) => done(err));
       });
       request.on('timeout', () => request.destroy(new Error('timeout')));
       request.on('error', (err) => done(err));
-      const stream = fs.createReadStream(file);
+      stream = fs.createReadStream(file);
       stream.on('error', (err) => { request.destroy(); done(err); });
       stream.pipe(request);
     });
@@ -968,7 +1063,7 @@ class GrimoireLink {
     return fromBase64(link.key);
   }
 
-  async _signed(link, { method, path, body = null }) {
+  async _signed(link, { method, path, body = null, timeout = REQUEST_TIMEOUT_MS }) {
     const payload = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0);
     const timestamp = Math.floor(this.now() / 1000);
     const nonce = crypto.randomBytes(12).toString('hex');
@@ -989,7 +1084,8 @@ class GrimoireLink {
       method,
       path,
       headers,
-      body: payload.length ? payload : null
+      body: payload.length ? payload : null,
+      timeout
     });
 
     if (res.status === 401 || res.status === 403) throw new Error('grimoire-rejected');

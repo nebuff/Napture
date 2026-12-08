@@ -473,6 +473,12 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   grimoireThumbnail: (linkId, notebookId, revision) => ipcRenderer.invoke('grimoire:thumbnail', { linkId, notebookId, revision }),
   grimoirePage: (linkId, notebookId, page, layer) => ipcRenderer.invoke('grimoire:page', { linkId, notebookId, page, layer }),
   grimoireScreen: (linkId) => ipcRenderer.invoke('grimoire:screen', linkId),
+  // A PDF was picked for the Kindle: the page says "Sending" from now, not while the picker is open.
+  onGrimoirePdfPicked: (callback) => {
+    const picked = (event, data) => callback(data || {});
+    ipcRenderer.on('grimoire:add-pdf-picked', picked);
+    return () => ipcRenderer.removeListener('grimoire:add-pdf-picked', picked);
+  },
   // Live view: the Kindle's own /live page, in a native view over the pane whose rectangle the
   // page measures (the page talks to the Kindle itself, with the session the Kindle minted).
   grimoireLivePageOpen: (linkId, rect) => ipcRenderer.invoke('grimoire:live-page-open', { linkId, rect }),

@@ -6,11 +6,19 @@ const path = require('path');
 
 function describeError(err) {
   const code = String((err && err.message) || err || 'grimoire-error');
+  // The terminal is where a failure can be read in full: the page only gets a short code, and
+  // "not reachable" for everything would hide what the Kindle actually said.
+  console.warn('[grimoire]', code.slice(0, 200));
   if (/grimoire-not-linked/.test(code)) return 'grimoire-not-linked';
   if (/grimoire-rejected/.test(code)) return 'grimoire-rejected';
+  if (/grimoire-link-off/.test(code)) return 'grimoire-link-off';
+  if (/grimoire-pdf-offline/.test(code)) return 'grimoire-pdf-offline';
   if (/grimoire-code-invalid/.test(code)) return 'grimoire-code-invalid';
   if (/grimoire-pdf-too-big|grimoire-http-413/.test(code)) return 'grimoire-pdf-too-big';
-  if (/grimoire-pdf-missing|grimoire-pdf-empty|grimoire-http-415/.test(code)) return 'grimoire-pdf-missing';
+  if (/grimoire-pdf-busy/.test(code)) return 'grimoire-pdf-busy';
+  if (/grimoire-pdf-no-room/.test(code)) return 'grimoire-pdf-no-room';
+  if (/grimoire-pdf-slow/.test(code)) return 'grimoire-pdf-slow';
+  if (/grimoire-pdf-invalid|grimoire-pdf-missing|grimoire-pdf-empty|grimoire-http-415/.test(code)) return 'grimoire-pdf-missing';
   if (/grimoire-pair-proof|grimoire-pair-refused/.test(code)) return 'grimoire-pair-refused';
   if (/grimoire-device-missing/.test(code)) return 'grimoire-device-missing';
   if (/grimoire-http-5/.test(code)) return 'grimoire-offline';
@@ -148,6 +156,9 @@ module.exports = function registerGrimoireIpc(deps) {
     const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
     if (picked.canceled || !picked.filePaths || !picked.filePaths.length) return { canceled: true };
     const file = picked.filePaths[0];
+    // The page says "Sending" only from here: clicking the button opens a picker, and until a file
+    // is chosen nothing is being sent.
+    try { event.sender.send('grimoire:add-pdf-picked', { name: path.basename(file) }); } catch (e) {}
     const sent = await link.sendPdf(String(linkId || ''), file);
     return { ...sent, name: path.basename(file) };
   }));

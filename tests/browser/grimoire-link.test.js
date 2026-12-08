@@ -50,7 +50,8 @@ function fakeAgent() {
   const agentId = 'c'.repeat(16);
   const state = {
     session: null, key: null, manifests: 0, pages: 0, rejected: 0, sent: null,
-    livePageAsked: false, badLivePage: false, starting: 0, stops: 0
+    livePageAsked: false, badLivePage: false, starting: 0, stops: 0, refuseSend: null, sends: 0,
+    refuseManifest: null
   };
 
   const server = http.createServer(async (req, res) => {
@@ -106,6 +107,10 @@ function fakeAgent() {
 
     if (path === '/link/manifest') {
       state.manifests += 1;
+      if (state.refuseManifest) {
+        json(state.refuseManifest.status, { error: 'no' });
+        return;
+      }
       json(200, {
         v: 1,
         revision: 'rev-7',
@@ -163,11 +168,20 @@ function fakeAgent() {
     }
 
     if (path === '/link/send') {
+      state.sends += 1;
       state.sent = {
         name: req.headers['x-grimoire-name'],
         hash: req.headers['x-grimoire-body-sha256'],
         body
       };
+      if (state.refuseSend) {
+        // The agent answers a refusal with a short plain-text reason, as Grimoire does.
+        const refusal = state.refuseSend;
+        if (refusal.once) state.refuseSend = null;
+        res.writeHead(refusal.status, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(refusal.text + '\n');
+        return;
+      }
       json(200, { ok: true });
       return;
     }
@@ -336,6 +350,185 @@ describe('Grimoire link', () => {
       await expect(moved.getPage(agent.agentId, 'nb2', 11)).rejects.toThrow('grimoire-page-missing');
     } finally {
       await agent.close().catch(() => {});
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  test("tells why the Kindle refused a PDF", async () => {
+    const agent = await fakeAgent();
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-grimoire-'));
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      cacheDir,
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1'
+    });
+
+    try {
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: agent.port,
+        pub: agent.publicKey
+      });
+      await link.beginPairing(agent.agentId);
+      await link.finishPairing('123456');
+
+      const file = path.join(cacheDir, 'plan.pdf');
+      fs.writeFileSync(file, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(64, 3)]));
+
+      // Every refusal the agent can give has its own answer: "not reachable" for all of them hid
+      // which one it was.
+      const refusals = [
+        [{ status: 403, text: 'Link to Napture is off.' }, 'grimoire-link-off'],
+        [{ status: 409, text: 'another PDF is being sent' }, 'grimoire-pdf-busy'],
+        [{ status: 507, text: 'no room' }, 'grimoire-pdf-no-room'],
+        [{ status: 408, text: 'too slow' }, 'grimoire-pdf-slow'],
+        [{ status: 413, text: 'too big' }, 'grimoire-pdf-too-big'],
+        [{ status: 415, text: 'not a PDF' }, 'grimoire-pdf-invalid'],
+        [{ status: 500, text: 'could not keep it' }, 'grimoire-http-500']
+      ];
+      for (const [refusal, code] of refusals) {
+        agent.state.refuseSend = refusal;
+        await expect(link.sendPdf(agent.agentId, file)).rejects.toThrow(code);
+      }
+    } finally {
+      await agent.close();
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  test('tries once more when the Kindle drops an upload it called too slow', async () => {
+    const agent = await fakeAgent();
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-grimoire-'));
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      cacheDir,
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1'
+    });
+
+    try {
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: agent.port,
+        pub: agent.publicKey
+      });
+      await link.beginPairing(agent.agentId);
+      await link.finishPairing('123456');
+
+      const file = path.join(cacheDir, 'plan.pdf');
+      fs.writeFileSync(file, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(64, 3)]));
+
+      // A stalled Wi-Fi link of half a minute: the Kindle keeps nothing, so the same PDF is sent again.
+      agent.state.refuseSend = { status: 408, text: 'too slow', once: true };
+      const sent = await link.sendPdf(agent.agentId, file);
+      expect(sent).toMatchObject({ name: 'plan.pdf' });
+      expect(agent.state.sends).toBe(2);
+      expect(agent.state.sent.body.length).toBe(fs.statSync(file).size);
+    } finally {
+      await agent.close();
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  test('asks the Kindle before it sends a PDF, and sends nothing when it is away', async () => {
+    const agent = await fakeAgent();
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-grimoire-'));
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      cacheDir,
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1'
+    });
+
+    try {
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: agent.port,
+        pub: agent.publicKey
+      });
+      await link.beginPairing(agent.agentId);
+      await link.finishPairing('123456');
+
+      const file = path.join(cacheDir, 'plan.pdf');
+      fs.writeFileSync(file, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(64, 3)]));
+
+      // A Kindle that is asleep (or still starting its link) answers nothing a PDF could go to.
+      agent.state.refuseManifest = { status: 503 };
+      await expect(link.sendPdf(agent.agentId, file)).rejects.toThrow('grimoire-pdf-offline');
+      expect(agent.state.sends).toBe(0);
+    } finally {
+      await agent.close();
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  test('shows a Kindle as connected only while it is still announcing', () => {
+    let clock = 1000;
+    const id = 'd'.repeat(16);
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      now: () => clock,
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1'
+    });
+    link.identity(); // (before the link: a fresh identity forgets pairings made with another)
+    link.saveLinks([{
+      id, name: 'Kindle Scribe', key: Buffer.alloc(32, 1).toString('base64'),
+      pub: '', host: '127.0.0.1', port: 8799, pairedAt: null
+    }]);
+
+    link.noteDevice({ id, name: 'Kindle Scribe', host: '127.0.0.1', port: 8799 });
+    expect(link.getStatus().links[0].online).toBe(true);
+
+    // It went to sleep: no announcement for longer than one lives, so the dot goes out with it.
+    clock += 16000;
+    expect(link.getStatus().links[0].online).toBe(false);
+
+    clock += 1000;
+    link.noteDevice({ id, name: 'Kindle Scribe', host: '127.0.0.1', port: 8799 });
+    expect(link.getStatus().links[0].online).toBe(true);
+  });
+
+  test('sends a PDF to where the Kindle is now', async () => {
+    const agent = await fakeAgent();
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-grimoire-'));
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      cacheDir,
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1'
+    });
+
+    try {
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: agent.port,
+        pub: agent.publicKey
+      });
+      await link.beginPairing(agent.agentId);
+      await link.finishPairing('123456');
+
+      // The address the pairing kept is dead (a new lease); the Kindle is announcing where it is.
+      link.saveLinks(link.links().map((saved) => ({ ...saved, port: 1 })));
+
+      const file = path.join(cacheDir, 'plan.pdf');
+      fs.writeFileSync(file, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(64, 3)]));
+
+      const sent = await link.sendPdf(agent.agentId, file);
+      expect(sent).toMatchObject({ name: 'plan.pdf' });
+      expect(agent.state.sent.body.length).toBe(fs.statSync(file).size);
+      expect(link.links()[0].port).toBe(agent.port);
+    } finally {
+      await agent.close();
       fs.rmSync(cacheDir, { recursive: true, force: true });
     }
   });

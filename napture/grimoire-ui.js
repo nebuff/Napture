@@ -100,7 +100,12 @@ function buildGrimoirePage() {
       'grimoire-live-refused': t('grimoire_live_noanswer'),
       'grimoire-page-missing': t('grimoire_page_missing'),
       'grimoire-pdf-too-big': t('grimoire_pdf_too_big'),
-      'grimoire-pdf-missing': t('grimoire_pdf_missing')
+      'grimoire-pdf-missing': t('grimoire_pdf_missing'),
+      'grimoire-link-off': t('grimoire_link_off'),
+      'grimoire-pdf-offline': t('grimoire_pdf_offline'),
+      'grimoire-pdf-busy': t('grimoire_pdf_busy'),
+      'grimoire-pdf-no-room': t('grimoire_pdf_no_room'),
+      'grimoire-pdf-slow': t('grimoire_pdf_slow')
     }
   };
 
@@ -476,12 +481,13 @@ body {
     return n;
   }
 
-  function showNotice(text, isError) {
+  function showNotice(text, isError, sticky) {
     state.notice = text || '';
     state.noticeError = !!isError;
-    if (state.noticeTimer) clearTimeout(state.noticeTimer);
+    if (state.noticeTimer) { clearTimeout(state.noticeTimer); state.noticeTimer = null; }
     renderNotice();
-    if (state.notice) {
+    // (a sticky notice says what the shelf is waiting for: it goes when that is over, not on a timer)
+    if (state.notice && !sticky) {
       state.noticeTimer = setTimeout(function () {
         state.notice = '';
         renderNotice();
@@ -759,7 +765,10 @@ body {
       }
       return api.grimoireManifest(link.id, !!force).then(function (res) {
         if (res && res.ok) {
-          state.manifest = res.manifest;
+          // A listing overtaken on its way here never puts back a library the Kindle has already grown
+          // (a forced look and the shelf's own minute can be in flight together).
+          var seen = Number(res.manifest && res.manifest.fetchedAt) || 0;
+          if (!state.manifest || seen >= (Number(state.manifest.fetchedAt) || 0)) state.manifest = res.manifest;
         } else if (state.manifest && state.manifest.notebooks) {
           // The Kindle is away: keep the shelf the local copy already gave us, never blank it.
           state.manifest = Object.assign({}, state.manifest, { stale: true, cached: true });
@@ -851,7 +860,7 @@ body {
     if (!state.linkId || state.sending) return;
     state.sending = true;
     updateAddButtons();
-    showNotice(L.sendingPdf.replace('{name}', 'PDF'));
+    showNotice(''); // the picker comes first: nothing is sent until a file is chosen
     api.grimoireAddPdf(state.linkId).then(function (res) {
       state.sending = false;
       updateAddButtons();
@@ -863,9 +872,9 @@ body {
         showNotice(errorText(res.error), true);
         return;
       }
-      showNotice(L.sentPdf.replace('{name}', res.name || 'PDF'));
+      showNotice(L.sentPdf.replace('{name}', res.name || 'PDF'), false, true);
       refresh(true);
-      watchForPdf();
+      watchForPdf(res.name || '');
     }).catch(function () {
       state.sending = false;
       updateAddButtons();
@@ -873,30 +882,43 @@ body {
     });
   }
 
+  function pdfNamed(name) {
+    var want = String(name || '').replace(/\.pdf$/i, '').trim().toLowerCase();
+    if (!want) return null;
+    for (var i = 0; i < notebooks().length; i++) {
+      if (String(notebooks()[i].name || '').trim().toLowerCase() === want) return notebooks()[i];
+    }
+    return null;
+  }
+
   // The Kindle answers before it imports the PDF (it renders the pages first), so the shelf is
-  // asked again every few seconds until the new notebook is there, or a minute has passed.
-  function watchForPdf() {
+  // asked again, with a fresh listing, until the new notebook is there. A big PDF renders on the
+  // Kindle for minutes: the first minute is asked every 3 s, then every 10 s for five more, and the
+  // notice stays up meanwhile, saying what the shelf is waiting for.
+  function watchForPdf(name) {
     var linkId = state.linkId;
     var count = notebooks().length;
     var tries = 0;
     if (state.pdfWatch) clearTimeout(state.pdfWatch);
     (function again() {
       state.pdfWatch = setTimeout(function () {
-        if (tries >= 20 || state.linkId !== linkId || !linkId) {
+        if (tries >= 50 || state.linkId !== linkId || !linkId) {
           state.pdfWatch = null;
+          showNotice('');
           return;
         }
         tries += 1;
         refresh(true).then(function () {
-          if (state.linkId !== linkId) {
+          if (state.linkId !== linkId || !linkId) {
             state.pdfWatch = null;
-          } else if (notebooks().length !== count) {
+          } else if (notebooks().length !== count || pdfNamed(name)) {
             state.pdfWatch = null;
+            showNotice('');
           } else {
             again();
           }
         });
-      }, 3000);
+      }, tries < 20 ? 3000 : 10000);
     })();
   }
 
@@ -1081,6 +1103,13 @@ body {
       if (state.view === 'live') closeLive(false);
     });
   }
+  // The picker returned a file, so the send has really begun: say so with its name.
+  if (api.onGrimoirePdfPicked) {
+    api.onGrimoirePdfPicked(function (info) {
+      if (!state.sending) return;
+      showNotice(L.sendingPdf.replace('{name}', (info && info.name) || 'PDF'));
+    });
+  }
   el('g-unlink').addEventListener('click', unlink);
   el('g-reader-back').addEventListener('click', closeReader);
   el('g-reader-prev').addEventListener('click', function () { stepReader(-1); });
@@ -1126,11 +1155,13 @@ body {
     else if (state.view === 'reader' && event.key === 'ArrowRight') stepReader(1);
   });
 
+  // The shelf is looked at again every minute while it is in front, with a fresh listing: an import the
+  // Kindle finished after the send's own wait shows by itself, as does anything added on the device.
   setInterval(function () {
     if (document.hidden) return;
     if (!state.status.links.length) return;
     if (state.view !== 'library') return;
-    refresh(false);
+    refresh(true);
   }, 60000);
 
   refresh(false);
