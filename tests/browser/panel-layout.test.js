@@ -1447,7 +1447,9 @@ describe('KDE-style panel and widget chrome', () => {
     expect(narrowRules).toMatch(/\.panel-widget--bookmarks \.bookmark-item\s*\{[^}]*width:\s*32px/s);
     expect(narrowRules).toMatch(/\.panel-widget--bookmarks \.bookmark-item \.tab-title\s*\{[^}]*display:\s*none/s);
     expect(narrowRules).toMatch(/\.panel-widget--pinned \.shortcut-btn\s*\{[^}]*width:\s*32px/s);
-    expect(narrowRules).toMatch(/\.panel-widget--pinned \.shortcut-btn\.active\s*\{[^}]*box-shadow:\s*inset/s);
+    // Pins use the same bare squares as the rail's tabs and bookmarks.
+    expect(narrowRules).toMatch(/\.panel-widget--pinned \.shortcut-btn\s*\{[^}]*background-color:\s*transparent/s);
+    expect(narrowRules).toMatch(/\.panel-widget--pinned \.shortcut-btn\.active\s*\{[^}]*background-color:\s*var\(--bg-active\)/s);
     expect(narrowRules).toMatch(/\.panel-widgets\s*\{[^}]*margin-left:\s*-9px/s);
   });
 
