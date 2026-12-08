@@ -288,6 +288,10 @@ async function main() {
             // Napture Application Package & Subdirectories
             addFolder('napture');
 
+            // Release notes are read from WHATSNEW/<version>/NEW.md at runtime;
+            // the update zip replaces the app folder, so it has to carry them.
+            addFolder('WHATSNEW');
+
             // Assets & Manifests
             addFile('versions.json');
             addFile('package.json');

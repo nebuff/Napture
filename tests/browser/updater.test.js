@@ -185,6 +185,9 @@ fi
   test('build-update-packages.js script includes napture folder', () => {
     const buildScript = fs.readFileSync(path.resolve(__dirname, '../../scripts/build-update-packages.js'), 'utf8');
     expect(buildScript).toContain("addFolder('napture')");
+    // The extractable update bundle replaces the app folder, so it must carry
+    // WHATSNEW/<version>/NEW.md or an update silently loses its release notes.
+    expect(buildScript).toContain("addFolder('WHATSNEW')");
   });
 });
 
