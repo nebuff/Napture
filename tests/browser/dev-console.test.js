@@ -35,6 +35,7 @@ describe('dev console parsing and help', () => {
     expect(help).toContain('update:start:0.24.6');
     expect(help).toContain('popup:open:microphoneAsk');
     expect(help).toContain('widget:multiMedia:playing:true');
+    expect(help).toContain('whatsNew:true');
   });
 
   test('? <group> and <group>:? both show group help', () => {
@@ -42,6 +43,25 @@ describe('dev console parsing and help', () => {
     expect(parseDevConsoleLine('update:?')).toEqual({ kind: 'group-help', group: 'update' });
     expect(parseDevConsoleLine('layoutBounds:?')).toEqual({ kind: 'group-help', group: 'layoutBounds' });
     expect(parseDevConsoleLine('popup:?')).toEqual({ kind: 'group-help', group: 'popup' });
+    expect(parseDevConsoleLine('whatsNew:?')).toEqual({ kind: 'group-help', group: 'whatsNew' });
+  });
+
+  test('whatsNew accepts true, false and toggle', () => {
+    expect(parseDevConsoleLine('whatsNew:true')).toEqual({
+      kind: 'command',
+      key: 'whatsNew:set',
+      args: { action: 'true', value: 'true' }
+    });
+    expect(parseDevConsoleLine('whatsNew:false')).toEqual({
+      kind: 'command',
+      key: 'whatsNew:set',
+      args: { action: 'false', value: 'false' }
+    });
+    expect(parseDevConsoleLine('whatsNew:toggle')).toEqual({
+      kind: 'command',
+      key: 'whatsNew:set',
+      args: { action: 'toggle', value: 'toggle' }
+    });
   });
 
   test('update commands carry the version value', () => {
@@ -169,7 +189,15 @@ function makeHandlerDeps() {
   const clearDevUpdate = jest.fn();
   const requestSitePermissionDecision = jest.fn(async () => true);
   const cancelActivePermissionPrompt = jest.fn();
-  const devState = { fakeUpdateVersion: null, layoutBounds: false, widgets: new Set() };
+  const devState = { fakeUpdateVersion: null, layoutBounds: false, whatsNew: false, widgets: new Set() };
+  const openWhatsNewWindow = jest.fn(() => true);
+  const closeWhatsNewWindow = jest.fn(() => true);
+  const getWhatsNewPreviewInfo = jest.fn(() => ({
+    version: '0.24.9-beta',
+    available: true,
+    reason: null,
+    markdownPath: '/repo/WHATSNEW/0.24.9-beta/NEW.md'
+  }));
 
   const handlers = createDevConsoleHandlers({
     app: { getVersion: () => '0.24.9-beta' },
@@ -185,6 +213,9 @@ function makeHandlerDeps() {
     cancelActivePermissionPrompt,
     simulateUpdateInstall,
     clearDevUpdate,
+    getWhatsNewPreviewInfo,
+    openWhatsNewWindow,
+    closeWhatsNewWindow,
     write: (text) => writes.push(text)
   }).handlers;
 
@@ -200,6 +231,9 @@ function makeHandlerDeps() {
     clearDevUpdate,
     requestSitePermissionDecision,
     cancelActivePermissionPrompt,
+    openWhatsNewWindow,
+    closeWhatsNewWindow,
+    getWhatsNewPreviewInfo,
     insertCSS,
     removeInsertedCSS
   };
@@ -277,6 +311,49 @@ describe('dev console main-process commands', () => {
       channel: 'dev-console-event',
       payload: { type: 'widget', widget: 'defaultBrowser', visible: false }
     });
+  });
+
+  test("whatsNew:true opens the local preview without touching release state", async () => {
+    const deps = makeHandlerDeps();
+    const lines = await deps.handlers['whatsNew:set']({ value: 'true' });
+
+    expect(deps.devState.whatsNew).toBe(true);
+    expect(deps.openWhatsNewWindow).toHaveBeenCalledWith({ preview: true });
+    expect(lines.join(' ')).toContain('Showing local What\'s New for 0.24.9-beta');
+    expect(lines.join(' ')).toContain('/repo/WHATSNEW/0.24.9-beta/NEW.md');
+
+    const off = await deps.handlers['whatsNew:set']({ value: 'false' });
+    expect(deps.devState.whatsNew).toBe(false);
+    expect(deps.closeWhatsNewWindow).toHaveBeenCalled();
+    expect(off.join(' ')).toContain('preview closed');
+  });
+
+  test('whatsNew:true points at the missing local NEW.md', async () => {
+    const deps = makeHandlerDeps();
+    deps.getWhatsNewPreviewInfo.mockReturnValue({
+      version: '0.24.9-beta',
+      available: false,
+      reason: 'no-markdown',
+      markdownPath: '/repo/WHATSNEW/0.24.9-beta/NEW.md'
+    });
+
+    const lines = await deps.handlers['whatsNew:set']({ value: 'true' });
+
+    expect(deps.openWhatsNewWindow).not.toHaveBeenCalled();
+    expect(lines.join(' ')).toContain('No local What\'s New content for 0.24.9-beta');
+    expect(lines.join(' ')).toContain('/repo/WHATSNEW/0.24.9-beta/NEW.md');
+  });
+
+  test('whatsNew:toggle flips the preview state', async () => {
+    const deps = makeHandlerDeps();
+
+    await deps.handlers['whatsNew:set']({ value: 'toggle' });
+    expect(deps.devState.whatsNew).toBe(true);
+    expect(deps.openWhatsNewWindow).toHaveBeenCalledTimes(1);
+
+    await deps.handlers['whatsNew:set']({ value: 'toggle' });
+    expect(deps.devState.whatsNew).toBe(false);
+    expect(deps.closeWhatsNewWindow).toHaveBeenCalledTimes(1);
   });
 
   test('layout bounds insert and then remove CSS from chrome windows', async () => {
@@ -357,12 +434,15 @@ describe('dev console main-process commands', () => {
     const status = (await deps.handlers.status()).join('\n');
     expect(status).toContain('0.24.9-beta');
     expect(status).toContain('fake update:    0.24.6');
+    expect(status).toContain("what's new:     off");
     expect(status).toContain('multiMedia');
 
     const cleared = await deps.handlers.clear();
     expect(deps.devState.fakeUpdateVersion).toBeNull();
     expect(deps.devState.widgets.size).toBe(0);
     expect(deps.devState.layoutBounds).toBe(false);
+    expect(deps.devState.whatsNew).toBe(false);
+    expect(deps.closeWhatsNewWindow).toHaveBeenCalled();
     expect(cleared.join(' ')).toContain('All dev overrides cleared');
   });
 });

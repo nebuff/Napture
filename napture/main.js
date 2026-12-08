@@ -16,8 +16,11 @@ const {
   stripTrackingParams,
   isPopupWindowRequest,
   popupWindowBounds,
-  authPopupLayout
+  authPopupLayout,
+  getAppVersions
 } = require('./shared-utils');
+const whatsNew = require('./whats-new');
+const { getWhatsNewHtml } = require('./whats-new-ui');
 const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -2107,6 +2110,10 @@ function createBrowserWindow(options = {}) {
     win.setBackgroundColor(isBlurEnabled ? '#00000000' : '#171720');
     win.show();
     if (isBlurEnabled) applyLinuxWindowBlur(win);
+
+    // Only the first normal window checks for an unseen What's New page for the
+    // running version; detached windows must not open it a second time.
+    if (!options.isDetached) scheduleWhatsNewPrompt(win);
 
     // Handle cold start URLs from process.argv or macOS open-url
     if (pendingOpenUrl) {
@@ -4813,6 +4820,10 @@ function closeSecondaryWindows(exceptWindow = null) {
     try { settingsWindow.close(); } catch (e) { console.error('Error closing settings window:', e); }
     settingsWindow = null;
   }
+  if (whatsNewWindow && whatsNewWindow !== exceptWindow && !whatsNewWindow.isDestroyed()) {
+    try { whatsNewWindow.close(); } catch (e) { console.error('Error closing What\'s New window:', e); }
+    whatsNewWindow = null;
+  }
 }
 
 // Secondary windows, external links and language IPC.
@@ -4825,6 +4836,18 @@ require('./main/ipc/windows')({
   openAboutWindow,
   openSettingsWindow,
   createBrowserWindow
+});
+
+// What's New card state, reopening the window, and its close/link bridge.
+require('./main/ipc/whats-new')({
+  ipcMain,
+  BrowserWindow,
+  shell,
+  getSetting,
+  setSetting,
+  getWhatsNewCardState,
+  openWhatsNewWindow,
+  acknowledgeWhatsNewWindow
 });
 
 function openShortcutsWindow() {
@@ -5085,6 +5108,221 @@ function openSettingsWindow(options) {
   settingsWindow.on('closed', () => {
     settingsWindow = null;
   });
+}
+
+let whatsNewWindow = null;
+let whatsNewOwner = null;
+let whatsNewPromptScheduled = false;
+let whatsNewAcknowledged = false;
+let appIsQuitting = false;
+
+function getWhatsNewVersion() {
+  try {
+    const { naptureVersion } = getAppVersions();
+    return whatsNew.normalizeVersion(naptureVersion || app.getVersion());
+  } catch (e) {
+    return whatsNew.normalizeVersion(app.getVersion());
+  }
+}
+
+function getWhatsNewCardState() {
+  const version = getWhatsNewVersion();
+  const content = whatsNew.getWhatsNew(version);
+  return whatsNew.resolveWhatsNewState(
+    version,
+    content,
+    getSetting('whatsNewSeenVersion', ''),
+    getSetting('whatsNewWidgetDismissedVersion', '')
+  );
+}
+
+function markWhatsNewSeen(version) {
+  const normalized = whatsNew.normalizeVersion(version || getWhatsNewVersion());
+  try {
+    if (normalized) setSetting('whatsNewSeenVersion', normalized);
+  } catch (e) {}
+  return normalized;
+}
+
+function notifyWhatsNewCard(win, show, version, options = {}) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    win.webContents.send('whats-new-card', {
+      show: !!show,
+      version: whatsNew.normalizeVersion(version || getWhatsNewVersion()),
+      preview: !!(options && options.preview)
+    });
+  } catch (e) {}
+}
+
+function acknowledgeWhatsNewWindow(win) {
+  if (!win || win.isDestroyed() || win !== whatsNewWindow) return false;
+  whatsNewAcknowledged = true;
+  return true;
+}
+
+function closeWhatsNewWindow() {
+  if (!whatsNewWindow || whatsNewWindow.isDestroyed()) return false;
+  try {
+    whatsNewWindow.close();
+  } catch (e) {
+    return false;
+  }
+  return true;
+}
+
+function getWhatsNewPreviewInfo() {
+  const version = getWhatsNewVersion();
+  const content = whatsNew.getWhatsNew(version);
+  return {
+    version,
+    available: content.available,
+    reason: content.reason,
+    markdownPath: path.join(content.root, content.directory || version, whatsNew.MARKDOWN_FILE)
+  };
+}
+
+function openWhatsNewWindow(options = {}) {
+  const version = whatsNew.normalizeVersion(options.version || getWhatsNewVersion());
+  const content = whatsNew.getWhatsNew(version);
+  if (!content.available) return false;
+  // The dev console preview reads the same local NEW.md, but must not change
+  // the user's seen/dismissed state or spawn the follow-up card.
+  const preview = !!options.preview;
+  whatsNewAcknowledged = false;
+
+  const parent = options.parent && !options.parent.isDestroyed()
+    ? options.parent
+    : getMainWindow();
+
+  if (whatsNewWindow && !whatsNewWindow.isDestroyed()) {
+    whatsNewWindow.focus();
+    return true;
+  }
+
+  // Compact reading width, matching the release-page layout. Clamp it to the
+  // parent window when the browser itself is smaller than the preferred size.
+  const bounds = parent && !parent.isDestroyed() ? parent.getBounds() : null;
+  const width = bounds
+    ? Math.max(420, Math.min(500, bounds.width - 80))
+    : 500;
+  const height = bounds
+    ? Math.max(520, Math.min(760, bounds.height - 40))
+    : 760;
+  const x = bounds ? Math.round(bounds.x + (bounds.width - width) / 2) : undefined;
+  const y = bounds ? Math.round(bounds.y + (bounds.height - height) / 2) : undefined;
+
+  whatsNewOwner = parent && !parent.isDestroyed() ? parent : null;
+  const htmlPath = path.join(app.getPath('userData'), 'whats-new.html');
+  try {
+    fs.writeFileSync(htmlPath, getWhatsNewHtml(content, { lang: getSetting('language', 'en-US') }), 'utf8');
+  } catch (e) {
+    console.error('Failed to write What\'s New page:', e);
+    whatsNewOwner = null;
+    return false;
+  }
+
+  whatsNewWindow = new BrowserWindow({
+    width,
+    height,
+    x,
+    y,
+    parent: parent && !parent.isDestroyed() ? parent : undefined,
+    modal: false,
+    frame: false,
+    show: false,
+    resizable: true,
+    minimizable: true,
+    maximizable: true,
+    autoHideMenuBar: true,
+    title: t('whats_new_title'),
+    icon: path.join(__dirname, 'logo.png'),
+    backgroundColor: '#0b0c10',
+    webPreferences: {
+      preload: path.join(__dirname, 'whats-new-preload.js'),
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+
+  whatsNewWindow.setMenuBarVisibility(false);
+  whatsNewWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
+    return { action: 'deny' };
+  });
+  whatsNewWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!/^https?:\/\//i.test(targetUrl)) return;
+    event.preventDefault();
+    shell.openExternal(targetUrl).catch(() => {});
+  });
+  whatsNewWindow.once('ready-to-show', () => {
+    if (whatsNewWindow && !whatsNewWindow.isDestroyed()) {
+      whatsNewWindow.show();
+      whatsNewWindow.focus();
+    }
+  });
+  whatsNewWindow.on('closed', () => {
+    whatsNewWindow = null;
+    const owner = whatsNewOwner;
+    const acknowledged = whatsNewAcknowledged;
+    whatsNewOwner = null;
+    whatsNewAcknowledged = false;
+    // Quitting with the page still open is not a dismissal: leave the version
+    // unseen so the next launch shows it again.
+    if (appIsQuitting) return;
+    if (preview) {
+      // A preview does not mark the version seen or dismissals as permanent.
+      // X still demonstrates the follow-up card; "Got it" removes it.
+      notifyWhatsNewCard(owner, !acknowledged, version, { preview: true });
+      return;
+    }
+    // Dismissing the full screen page is what marks the version as seen; until
+    // then a relaunch can show it again. "Got it" is an explicit
+    // acknowledgment, so it also removes the reminder card; X/Escape leaves the
+    // card behind instead.
+    const normalized = markWhatsNewSeen(version);
+    if (acknowledged) {
+      try {
+        setSetting('whatsNewWidgetDismissedVersion', normalized);
+      } catch (e) {}
+      notifyWhatsNewCard(owner, false, normalized);
+      return;
+    }
+    const dismissed = whatsNew.normalizeVersion(getSetting('whatsNewWidgetDismissedVersion', ''));
+    if (content.available && normalized !== dismissed) {
+      notifyWhatsNewCard(owner, true, normalized);
+    }
+  });
+
+  whatsNewWindow.loadFile(htmlPath);
+  return true;
+}
+
+function scheduleWhatsNewPrompt(win) {
+  if (whatsNewPromptScheduled) return;
+  whatsNewPromptScheduled = true;
+  setTimeout(() => {
+    if (!win || win.isDestroyed()) return;
+    const version = getWhatsNewVersion();
+    const content = whatsNew.getWhatsNew(version);
+    if (!content.available) return;
+    if (devConsoleState.whatsNew) {
+      openWhatsNewWindow({ parent: win, version, preview: true });
+      return;
+    }
+    const state = whatsNew.resolveWhatsNewState(
+      version,
+      content,
+      getSetting('whatsNewSeenVersion', ''),
+      getSetting('whatsNewWidgetDismissedVersion', '')
+    );
+    if (state.autoShow) {
+      openWhatsNewWindow({ parent: win, version });
+    } else if (state.showCard) {
+      notifyWhatsNewCard(win, true, version);
+    }
+  }, 900);
 }
 
 
@@ -7920,7 +8158,7 @@ app.whenReady().then(async () => {
 
 // Development-only overrides driven by the terminal console that `npm start`
 // attaches to. The updater reads the fake version from this shared object.
-const devConsoleState = { fakeUpdateVersion: null, layoutBounds: false, widgets: new Set() };
+const devConsoleState = { fakeUpdateVersion: null, layoutBounds: false, whatsNew: false, widgets: new Set() };
 
 // Auto updater: update check, download, install and restart bookkeeping.
 const updater = require('./main/updater')({
@@ -7961,7 +8199,10 @@ if (!app.isPackaged) {
       requestSitePermissionDecision,
       cancelActivePermissionPrompt,
       simulateUpdateInstall: () => updater.simulateDevInstall(),
-      clearDevUpdate: () => updater.clearDevUpdate()
+      clearDevUpdate: () => updater.clearDevUpdate(),
+      getWhatsNewPreviewInfo,
+      openWhatsNewWindow,
+      closeWhatsNewWindow
     });
   } catch (err) {
     console.warn('[DevConsole] Failed to start:', err);
@@ -8000,6 +8241,7 @@ app.on('will-quit', (event) => {
 });
 
 app.on('before-quit', () => {
+  appIsQuitting = true;
   saveCurrentSessionFromMain();
   // Do not leave orphaned yt-dlp processes writing into Downloads.
   for (const task of activeMediaDownloads.values()) {

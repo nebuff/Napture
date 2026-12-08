@@ -86,6 +86,7 @@
     active: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"></path></svg>',
     music: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="16" cy="16" r="3"></circle></svg>',
     update: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="6 11 12 5 18 11"></polyline></svg>',
+    sparkle: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.7 4.6L18.3 9.3l-4.6 1.7L12 15.6l-1.7-4.6L5.7 9.3l4.6-1.7z"></path><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></svg>',
     sync: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6"></path><path d="M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path></svg>',
     sidebar: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line></svg>',
     panel: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="12" y1="9" x2="12" y2="15"></line><line x1="9" y1="12" x2="15" y2="12"></line></svg>',
@@ -183,7 +184,7 @@
   let activeOverlayContent = null;
   let activeOverlayCloseTimer = null;
 
-  const ACTIVE_CARD_IDS = ['media-card', 'update-card', 'default-browser-card', 'sync-card'];
+  const ACTIVE_CARD_IDS = ['media-card', 'update-card', 'whats-new-card', 'default-browser-card', 'sync-card'];
 
   const sources = new Map();
   const dynamicNodes = new Map();
@@ -1259,6 +1260,7 @@
     switch (key) {
       case 'media': return tOr('active_widgets_media', 'Media playing');
       case 'update': return tOr('active_widgets_update', 'Update available');
+      case 'whats-new': return tOr('active_widgets_whats_new', 'What\'s new');
       case 'default-browser': return tOr('active_widgets_default_browser', 'Default browser notice');
       case 'sync': return tOr('active_widgets_sync', 'Sync activity');
       default: return tOr('active_widgets', 'Active widgets');
@@ -1290,6 +1292,8 @@
         }
       } else if (key === 'update') {
         button.innerHTML = ICONS.update;
+      } else if (key === 'whats-new') {
+        button.innerHTML = ICONS.sparkle;
       } else if (key === 'default-browser') {
         button.innerHTML = ICONS.window;
       } else if (key === 'sync') {

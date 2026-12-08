@@ -6315,6 +6315,7 @@ if (sidebarEl) {
 const activityCardsContainer = document.getElementById('activity-cards-container');
 const defaultBrowserCard = document.getElementById('default-browser-card');
 const updateCard = document.getElementById('update-card');
+const whatsNewCard = document.getElementById('whats-new-card');
 const mediaCard = document.getElementById('media-card');
 const updateRestartBtn = document.getElementById('update-restart-btn');
 let latestUpdateCheck = null;
@@ -6323,6 +6324,8 @@ const makeDefaultBtn = document.getElementById('make-default-btn');
 // Close buttons
 const defaultBrowserCloseBtn = document.getElementById('default-browser-close-btn');
 const updateCloseBtn = document.getElementById('update-close-btn');
+const whatsNewCloseBtn = document.getElementById('whats-new-close-btn');
+const whatsNewOpenBtn = document.getElementById('whats-new-open-btn');
 const mediaCloseBtn = document.getElementById('media-close-btn');
 const mediaBtnPrev = document.getElementById('media-btn-prev');
 const mediaBtnPlay = document.getElementById('media-btn-play');
@@ -6544,6 +6547,63 @@ if (updateCloseBtn) {
     updateActivityCardsVisibility();
   });
 }
+
+// The What's New card is a follow-up to the full screen page: dismissing that
+// page leaves this card until the user dismisses it too. Main owns the stored
+// per-version state, so a reload or restart restores the same card.
+let whatsNewCardPreview = false;
+
+function applyWhatsNewCardState(show, options) {
+  if (!whatsNewCard) return;
+  whatsNewCardPreview = !!show && !!(options && options.preview);
+  if (show) {
+    whatsNewCard.classList.remove('hidden');
+    whatsNewCard.classList.remove('dismissed');
+  } else {
+    whatsNewCard.classList.add('hidden');
+    whatsNewCard.classList.add('dismissed');
+  }
+  updateActivityCardsVisibility();
+}
+
+if (whatsNewCloseBtn) {
+  whatsNewCloseBtn.addEventListener('click', () => {
+    const preview = whatsNewCardPreview;
+    applyWhatsNewCardState(false);
+    if (preview) return;
+    try {
+      if (window.naptureAPI && window.naptureAPI.dismissWhatsNewCard) {
+        Promise.resolve(window.naptureAPI.dismissWhatsNewCard()).catch(() => {});
+      }
+    } catch (e) {}
+  });
+}
+
+if (whatsNewOpenBtn) {
+  whatsNewOpenBtn.addEventListener('click', () => {
+    try {
+      if (window.naptureAPI && window.naptureAPI.openWhatsNew) {
+        Promise.resolve(window.naptureAPI.openWhatsNew({ preview: whatsNewCardPreview })).catch(() => {});
+      }
+    } catch (e) {}
+  });
+}
+
+if (window.naptureAPI && window.naptureAPI.onWhatsNewCard) {
+  window.naptureAPI.onWhatsNewCard((data) => {
+    applyWhatsNewCardState(!!(data && data.show), { preview: !!(data && data.preview) });
+  });
+}
+
+async function initWhatsNewCard() {
+  if (!whatsNewCard || !window.naptureAPI || typeof window.naptureAPI.getWhatsNewCardState !== 'function') return;
+  try {
+    const state = await window.naptureAPI.getWhatsNewCardState();
+    if (state && state.show) applyWhatsNewCardState(true);
+  } catch (e) {}
+}
+
+setTimeout(initWhatsNewCard, 400);
 
 if (mediaCloseBtn) {
   mediaCloseBtn.addEventListener('click', () => {

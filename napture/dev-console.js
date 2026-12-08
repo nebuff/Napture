@@ -54,6 +54,16 @@ const GROUPS = [
     ]
   },
   {
+    name: 'whatsNew',
+    summary: "Preview the local What's New page for the running version.",
+    commands: [
+      ['whatsNew:true', "Open WHATSNEW/<version>/NEW.md without marking it seen."],
+      ['whatsNew:false', 'Close the What\'s New preview.'],
+      ['whatsNew:toggle', 'Open or close the preview.'],
+      ['whatsNew:?', 'List these commands.']
+    ]
+  },
+  {
     name: 'status',
     summary: 'Inspect or reset the active dev overrides.',
     commands: [
@@ -123,6 +133,7 @@ function formatHelp() {
     '  popup:open:microphoneAsk',
     '  layoutBounds:true',
     '  widget:multiMedia:playing:true',
+    '  whatsNew:true',
     '',
     'Groups:'
   ];
@@ -183,6 +194,10 @@ function parseDevConsoleLine(raw) {
       key: 'widget:' + action,
       args: { action: (tokens[2] || '').toLowerCase(), value: tokens.slice(3).join(':') }
     };
+  }
+  if (group.toLowerCase() === 'whatsnew') {
+    const flag = action.toLowerCase();
+    return { kind: 'command', key: 'whatsNew:set', args: { action: flag, value: flag } };
   }
   return { kind: 'error', message: 'Unknown command "' + line + '". Try ? for help.' };
 }
