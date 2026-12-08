@@ -6807,6 +6807,67 @@ if (window.naptureAPI && window.naptureAPI.onDevConsoleEvent) {
   });
 }
 
+// Settings > Developer seeds the tab strip and pinned sites through the same
+// tab APIs the user drives. Main sends this event only from unpackaged builds.
+if (window.naptureAPI && window.naptureAPI.onDevSeedAction) {
+  window.naptureAPI.onDevSeedAction(async (payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    try {
+      const prefix = payload.tabPrefix || 'dev-seed-';
+      const sameUrl = (a, b) => String(a || '').trim().replace(/\/+$/, '') === String(b || '').trim().replace(/\/+$/, '');
+
+      if (payload.action === 'clear') {
+        for (const tab of tabs.slice()) {
+          if (tab && typeof tab.id === 'string' && tab.id.indexOf(prefix) === 0) closeTab(tab.id);
+        }
+        for (const pin of payload.pins || []) {
+          if (pin && typeof unpinPinnedSite === 'function') unpinPinnedSite(pin);
+        }
+        if (typeof renderPinnedSites === 'function') renderPinnedSites();
+        if (typeof loadBookmarks === 'function') await loadBookmarks();
+        if (typeof renderCustomBookmarks === 'function') renderCustomBookmarks();
+        renderTabs();
+        return;
+      }
+
+      if (payload.replaceTabs) {
+        const pinnedTabIds = new Set(pinnedSites.map((pin) => pin.tabId));
+        for (const tab of tabs.slice()) {
+          if (!tab || pinnedTabIds.has(tab.id) || isWelcomeUrl(tab.url)) continue;
+          closeTab(tab.id);
+        }
+      }
+
+      const createdTabIds = [];
+      for (const seed of payload.tabs || []) {
+        if (!seed || !seed.url) continue;
+        const existing = tabs.find((tab) => tab && tab.url && sameUrl(tab.url, seed.url) &&
+          normalizeContainerId(tab.containerId) === normalizeContainerId(seed.containerId));
+        const tabId = existing
+          ? existing.id
+          : createTab(seed.url, false, seed.tabId || null, true, true, seed.containerId || null);
+        createdTabIds.push(tabId);
+      }
+
+      // Pins adopt the matching seeded tab, so pinning does not start another
+      // load for every shortcut.
+      for (const pin of payload.pins || []) {
+        if (!pin || !pin.url) continue;
+        if (pinnedSites.some((site) => sameUrl(site.url, pin.url))) continue;
+        const openTab = tabs.find((tab) => tab && tab.url && sameUrl(tab.url, pin.url));
+        addPinnedSite(pin.title || pin.url, pin.url, pin.favicon || null, openTab ? openTab.id : null, pin.containerId || null);
+      }
+
+      if (typeof loadBookmarks === 'function') await loadBookmarks();
+      if (typeof renderCustomBookmarks === 'function') renderCustomBookmarks();
+      renderTabs();
+      if (createdTabIds.length > 0) switchTab(createdTabIds[0]);
+    } catch (err) {
+      console.error('Failed to apply the developer seed:', err);
+    }
+  });
+}
+
 // 3. Multimedia Controls & Artwork
 // Rapid refreshes (focus moves, media events) can overlap; only the newest
 // request may apply its result, otherwise an older async check can re-show the

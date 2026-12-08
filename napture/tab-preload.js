@@ -1166,6 +1166,17 @@ if (isInternalPage()) {
         ipcRenderer.on('settings-navigate', subscription);
         return () => ipcRenderer.removeListener('settings-navigate', subscription);
       },
+      // Settings > Developer, for the in-tab settings page. Main registers these
+      // channels only in unpackaged builds; packaged production and beta builds
+      // never render the section, so no call below is ever made there.
+      devGetState: () => ipcRenderer.invoke('dev:get-state'),
+      devSeedTestData: (options) => ipcRenderer.invoke('dev:seed-test-data', options),
+      devClearTestData: () => ipcRenderer.invoke('dev:clear-test-data'),
+      devRunMemorySaver: () => ipcRenderer.invoke('dev:run-memory-saver'),
+      devReloadChrome: () => ipcRenderer.invoke('dev:reload-chrome'),
+      devToggleDevTools: () => ipcRenderer.invoke('dev:toggle-devtools'),
+      devClearSwapArchive: () => ipcRenderer.invoke('dev:clear-swap-archive'),
+      devOpenPath: (target) => ipcRenderer.invoke('dev:open-path', target),
       getSettings: () => ipcRenderer.invoke('get-settings'),
       getDrmStatus,
       saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),

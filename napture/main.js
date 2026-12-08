@@ -5030,7 +5030,9 @@ let settingsWindow = null;
 let adblockCustomFilterReloader = null;
 
 function getSettingsHtml() {
-  return buildSettingsPage();
+  // The Developer category exists only in unpackaged builds. Packaged
+  // production and beta builds get a page with no dev nav entry or section.
+  return buildSettingsPage({ devMode: !app.isPackaged });
 }
 
 function openSettingsWindow(options) {
@@ -6732,6 +6734,37 @@ require('./main/ipc/settings')({
   tabViews,
   getSettingsWindow: () => settingsWindow
 });
+
+// Development tooling for Settings > Developer. Registered only when the app is
+// unpackaged: packaged production and beta builds have no IPC surface for it,
+// so the buttons cannot run even if a stale settings page calls the channels.
+if (!app.isPackaged) {
+  try {
+    require('./main/ipc/dev-tools')({
+      ipcMain,
+      app,
+      shell,
+      fs,
+      path,
+      getSetting,
+      setSetting,
+      historyDb: require('./db/history'),
+      containerStore,
+      getArchivePath,
+      broadcastSettingChanged,
+      broadcastContainersChanged,
+      browserWindows,
+      getWindowState,
+      getActiveView,
+      getMainWindow,
+      runMemorySaver,
+      DEFAULT_MEMORY_TARGET_MB,
+      classifyMemoryPressure
+    });
+  } catch (err) {
+    console.warn('[DevTools] Failed to register developer IPC:', err);
+  }
+}
 
 function calculateRemainingTimeStr(receivedBytes, totalBytes, startTime) {
   const elapsedSeconds = (Date.now() - startTime) / 1000;

@@ -104,6 +104,21 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     ipcRenderer.on('dev-console-event', subscription);
     return () => ipcRenderer.removeListener('dev-console-event', subscription);
   },
+  // Settings > Developer. Main registers these channels only in unpackaged
+  // builds; packaged production and beta builds reject every call below.
+  devGetState: () => ipcRenderer.invoke('dev:get-state'),
+  devSeedTestData: (options) => ipcRenderer.invoke('dev:seed-test-data', options),
+  devClearTestData: () => ipcRenderer.invoke('dev:clear-test-data'),
+  devRunMemorySaver: () => ipcRenderer.invoke('dev:run-memory-saver'),
+  devReloadChrome: () => ipcRenderer.invoke('dev:reload-chrome'),
+  devToggleDevTools: () => ipcRenderer.invoke('dev:toggle-devtools'),
+  devClearSwapArchive: () => ipcRenderer.invoke('dev:clear-swap-archive'),
+  devOpenPath: (target) => ipcRenderer.invoke('dev:open-path', target),
+  onDevSeedAction: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('dev-seed-action', subscription);
+    return () => ipcRenderer.removeListener('dev-seed-action', subscription);
+  },
   controlMedia: (action, value) => ipcRenderer.send('control-media', { action, value }),
   getActiveMediaInfo: () => ipcRenderer.invoke('get-active-media-info'),
   onMediaStateChanged: (callback) => {
