@@ -7323,9 +7323,10 @@ body.has-light-theme .panel-palette-brand-logo {
   border-color: transparent;
 }
 
-/* Tabs & bookmarks: icons-only mode uses the same square tile grid as pinned
-   sites, so all three widgets read as one family. Their tiles keep the filled
-   skin; pins are the bare squares above. */
+/* Tabs, bookmarks and pins share one icon-only square: a bare favicon with no
+   filled tile or frame until hovered, in an expanded vertical panel, a
+   collapsed rail and a horizontal panel alike. Spacing stays identical in
+   every placement. */
 .panel-widget--tabs[data-display="icons"] .tab {
   position: relative;
   width: 100%;
@@ -7340,28 +7341,33 @@ body.has-light-theme .panel-palette-brand-logo {
   padding: 0;
   gap: 0;
   justify-content: center;
-  background-color: var(--bg-hover);
-  border: 1px solid var(--border-overlay);
+  background-color: transparent;
+  border: 1px solid transparent;
   border-radius: var(--nb-radius-chrome);
   cursor: grab;
   transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
 }
 
 .panel-widget--tabs[data-display="icons"] .tab:hover {
-  background-color: var(--bg-active);
-  border-color: var(--accent);
-  transform: translateY(-1px);
+  background-color: var(--bg-hover);
+  border-color: transparent;
+  transform: none;
 }
 
 .panel-widget--tabs[data-display="icons"] .tab:active {
-  transform: translateY(0);
+  transform: none;
   cursor: grabbing;
 }
 
 .panel-widget--tabs[data-display="icons"] .tab.active {
   background-color: var(--bg-active);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nb-accent) 25%, transparent);
+  border-color: var(--border-overlay);
+  box-shadow: none;
+}
+
+.panel-widget--tabs[data-display="icons"] .tab.dragging {
+  background-color: var(--bg-hover);
+  border-color: transparent;
 }
 
 .panel-widget--tabs[data-display="icons"] .tab-title {
@@ -7462,28 +7468,33 @@ body.has-light-theme .panel-palette-brand-logo {
   padding: 0 !important;
   gap: 0;
   justify-content: center;
-  background-color: var(--bg-hover);
-  border: 1px solid var(--border-overlay);
+  background-color: transparent;
+  border: 1px solid transparent;
   border-radius: var(--nb-radius-chrome);
   cursor: grab;
   transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
 }
 
 .panel-widget--bookmarks[data-display="icons"] .bookmark-item:hover {
-  background-color: var(--bg-active) !important;
-  border-color: var(--accent);
-  transform: translateY(-1px);
+  background-color: var(--bg-hover) !important;
+  border-color: transparent;
+  transform: none;
 }
 
 .panel-widget--bookmarks[data-display="icons"] .bookmark-item:active {
-  transform: translateY(0);
+  transform: none;
   cursor: grabbing;
 }
 
 .panel-widget--bookmarks[data-display="icons"] .bookmark-item.active {
   background-color: var(--bg-active) !important;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nb-accent) 25%, transparent);
+  border-color: var(--border-overlay);
+  box-shadow: none;
+}
+
+.panel-widget--bookmarks[data-display="icons"] .bookmark-item.dragging {
+  background-color: var(--bg-hover) !important;
+  border-color: transparent;
 }
 
 .panel-widget--bookmarks[data-display="icons"] .bookmark-item .tab-title {

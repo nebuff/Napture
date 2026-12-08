@@ -28,6 +28,7 @@ const suggestionSelectedHandlers = [];
 const zoomHandlers = [];
 const pasteAndGoHandlers = [];
 const readerModeHandlers = [];
+const toolbarFolderItemHandlers = [];
 
 function installBrowserStubs() {
   // jsdom has no layout/observer/timer machinery; the renderer expects them.
@@ -89,6 +90,7 @@ function installApiMock(options = {}) {
   zoomHandlers.length = 0;
   pasteAndGoHandlers.length = 0;
   readerModeHandlers.length = 0;
+  toolbarFolderItemHandlers.length = 0;
   const overrides = {
     getSettings: () => Promise.resolve({}),
     onSettingChanged: (cb) => { settingHandlers.push(cb); return () => {}; },
@@ -103,6 +105,7 @@ function installApiMock(options = {}) {
     onZoomChanged: (cb) => { zoomHandlers.push(cb); return () => {}; },
     onPasteAndGo: (cb) => { pasteAndGoHandlers.push(cb); return () => {}; },
     onReaderModeState: (cb) => { readerModeHandlers.push(cb); return () => {}; },
+    onToolbarFolderItemClicked: (cb) => { toolbarFolderItemHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
     getRecentDownloads: () => Promise.resolve([]),
@@ -210,6 +213,12 @@ function sendReaderModeState(data) {
   for (const handler of readerModeHandlers) handler(data);
 }
 
+// Dispatches the bookmark the main process sends after a row in a bookmark
+// folder menu is clicked.
+function sendToolbarFolderItemClicked(child) {
+  for (const handler of toolbarFolderItemHandlers) handler(child);
+}
+
 module.exports = {
   loadRendererFixture,
   setRendererSetting,
@@ -223,5 +232,6 @@ module.exports = {
   sendSuggestionSelected,
   sendZoomChanged,
   sendPasteAndGo,
-  sendReaderModeState
+  sendReaderModeState,
+  sendToolbarFolderItemClicked
 };
