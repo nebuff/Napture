@@ -21,6 +21,15 @@ function getDesignSystemCss() {
   }
 }
 
+// Scroll edge fades for the .nb-scroll regions on this page.
+function getScrollMaskScript() {
+  try {
+    return require('./src/components/shared-ui').getSharedScrollMaskScript();
+  } catch (e) {
+    return '';
+  }
+}
+
 function buildDownloadsPage() {
   const lang = (typeof getSetting === 'function' ? getSetting('language', 'en-US') : 'en-US') || 'en-US';
   const t = (k) => (i18n ? i18n.t(k, lang) : k);
@@ -676,7 +685,7 @@ function buildDownloadsPage() {
       <span class="sidebar-title">${t('sec_downloads')}</span>
     </div>
 
-    <ul class="nav-list">
+    <ul class="nav-list nb-scroll">
       <li class="nav-item active" data-filter="all" id="nav-all">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -746,7 +755,7 @@ function buildDownloadsPage() {
       </div>
     </div>
 
-    <div class="content-viewport" id="viewport">
+    <div class="content-viewport nb-scroll" id="viewport">
       <div class="downloads-container">
 
         <!-- Tabs Header -->
@@ -1482,6 +1491,7 @@ function buildDownloadsPage() {
     // Initial load
     loadDownloads();
   </script>
+${getScrollMaskScript()}
 </body>
 </html>`;
 }

@@ -28,6 +28,15 @@ function getDesignSystemCss() {
   }
 }
 
+// Scroll edge fades for the .nb-scroll regions on this page.
+function getScrollMaskScript() {
+  try {
+    return require('./src/components/shared-ui').getSharedScrollMaskScript();
+  } catch (e) {
+    return '';
+  }
+}
+
 // The release-notes renderer is injected into the settings page script so it
 // can format GitHub markdown without adding a runtime dependency.
 let _releaseNotesSource = null;
@@ -2045,7 +2054,7 @@ function buildSettingsPage(options = {}) {
       </svg>
       <span class="sidebar-title">${t('settings_title')}</span>
     </div>
-    <ul class="nav-list">
+    <ul class="nav-list nb-scroll">
       <li class="nav-item active" data-target="appearance">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
@@ -2202,7 +2211,7 @@ function buildSettingsPage(options = {}) {
       </div>
     </div>
 
-    <div class="content-viewport" id="viewport">
+    <div class="content-viewport nb-scroll" id="viewport">
       <div class="settings-container">
 
         <!-- SECTION 1: Appearance -->
@@ -6442,6 +6451,7 @@ ${getReleaseNotesSource()}
       });
     }
   </script>
+${getScrollMaskScript()}
 </body>
 </html>`;
 }

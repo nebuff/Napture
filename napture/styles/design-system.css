@@ -112,6 +112,10 @@
   --nb-bg-scrim: rgba(10, 11, 14, 0.85);
   --nb-bg-transparent: transparent;
 
+  /* --- Scroll regions ---------------------------------------------------
+     Depth of the edge fade a scroll region draws over its content. */
+  --nb-scroll-fade-size: 28px;
+
   /* --- Popup surfaces ---------------------------------------------------
      Menus and tooltips read their tone from the page currently on screen.
      The renderer overrides these inline with the values produced by
@@ -2079,37 +2083,113 @@ svg {
    8.13 Scroll region with edge masking
    -------------------------------------------------------------------------- */
 
+/* Mark a scrolling element with .nb-scroll. napture/scroll-mask.js keeps the
+   can-scroll-* classes in sync with its live position, so an edge fades only
+   while there is content past it — the fade is the cue that a list continues
+   beyond the fold. It is a mask rather than a painted gradient, so it works
+   over the chrome's translucent panels and wallpapers. Tune the depth with
+   --nb-scroll-fade-size (or --nb-scroll-fade on one region). */
 .nb-scroll {
+  --nb-scroll-fade: var(--nb-scroll-fade-size, 28px);
   position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
+/* Horizontal regions (the top tab strip) scroll sideways only. */
+.nb-scroll--x {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
 .nb-scroll.can-scroll-up {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 24px, black 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, black 24px, black 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--nb-scroll-fade));
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--nb-scroll-fade));
 }
 
 .nb-scroll.can-scroll-down {
-  -webkit-mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 24px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to top, transparent 0, #000 var(--nb-scroll-fade));
+  mask-image: linear-gradient(to top, transparent 0, #000 var(--nb-scroll-fade));
 }
 
 .nb-scroll.can-scroll-up.can-scroll-down {
   -webkit-mask-image: linear-gradient(
     to bottom,
-    transparent 0%,
-    black 24px,
-    black calc(100% - 24px),
+    transparent 0,
+    #000 var(--nb-scroll-fade),
+    #000 calc(100% - var(--nb-scroll-fade)),
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
-    transparent 0%,
-    black 24px,
-    black calc(100% - 24px),
+    transparent 0,
+    #000 var(--nb-scroll-fade),
+    #000 calc(100% - var(--nb-scroll-fade)),
     transparent 100%
   );
+}
+
+.nb-scroll.can-scroll-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--nb-scroll-fade));
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--nb-scroll-fade));
+}
+
+.nb-scroll.can-scroll-right {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 var(--nb-scroll-fade));
+  mask-image: linear-gradient(to left, transparent 0, #000 var(--nb-scroll-fade));
+}
+
+.nb-scroll.can-scroll-left.can-scroll-right {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--nb-scroll-fade),
+    #000 calc(100% - var(--nb-scroll-fade)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--nb-scroll-fade),
+    #000 calc(100% - var(--nb-scroll-fade)),
+    transparent 100%
+  );
+}
+
+/* A region that overflows on both axes keeps the fades on every side. */
+.nb-scroll.can-scroll-up.can-scroll-down.can-scroll-left.can-scroll-right {
+  -webkit-mask-image:
+    linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 var(--nb-scroll-fade),
+      #000 calc(100% - var(--nb-scroll-fade)),
+      transparent 100%
+    ),
+    linear-gradient(
+      to right,
+      transparent 0,
+      #000 var(--nb-scroll-fade),
+      #000 calc(100% - var(--nb-scroll-fade)),
+      transparent 100%
+    );
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 var(--nb-scroll-fade),
+      #000 calc(100% - var(--nb-scroll-fade)),
+      transparent 100%
+    ),
+    linear-gradient(
+      to right,
+      transparent 0,
+      #000 var(--nb-scroll-fade),
+      #000 calc(100% - var(--nb-scroll-fade)),
+      transparent 100%
+    );
+  mask-composite: intersect;
 }
 
 /* --------------------------------------------------------------------------

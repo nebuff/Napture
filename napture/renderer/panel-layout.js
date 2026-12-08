@@ -3350,6 +3350,9 @@
     host.innerHTML = '';
     host.classList.toggle('panel-widgets--horizontal', horizontal);
     host.classList.toggle('panel-widgets--vertical', !horizontal);
+    // Vertical hosts scroll their widgets, so they get the design system's
+    // edge fade like every other scroll region.
+    host.classList.toggle('nb-scroll', !horizontal);
     if (horizontal) {
       topWidgets.forEach((item, index) => {
         host.appendChild(buildWidget(panel, item, index));

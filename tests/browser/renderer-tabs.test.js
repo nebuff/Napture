@@ -207,6 +207,46 @@ describe('Renderer tab management', () => {
       }
     });
 
+    it('scrolls the tab list itself when the tabs overflow but the sidebar fits', () => {
+      const scroller = document.querySelector('.sidebar-top');
+      const firstId = renderer.createTab('https://one.example', true);
+      const latestId = renderer.createTab('https://two.example', true);
+      const scrollSpy = jest.fn();
+      const original = Object.getOwnPropertyDescriptor(window.Element.prototype, 'scrollIntoView');
+      Object.defineProperty(window.Element.prototype, 'scrollIntoView', {
+        configurable: true,
+        writable: true,
+        value: scrollSpy
+      });
+      const setGeometry = (el, scrollHeight, clientHeight) => {
+        Object.defineProperty(el, 'scrollHeight', { configurable: true, value: scrollHeight });
+        Object.defineProperty(el, 'clientHeight', { configurable: true, value: clientHeight });
+        Object.defineProperty(el, 'scrollWidth', { configurable: true, value: 200 });
+        Object.defineProperty(el, 'clientWidth', { configurable: true, value: 200 });
+      };
+
+      try {
+        renderer.switchTab(firstId);
+        // The whole sidebar fits; only the tab strip is taller than its slot.
+        setGeometry(scroller, 800, 800);
+        setGeometry(tabsContainer, 1200, 400);
+
+        renderer.switchTab(latestId);
+        expect(scrollSpy).toHaveBeenCalled();
+      } finally {
+        delete scroller.scrollHeight;
+        delete scroller.clientHeight;
+        delete scroller.scrollWidth;
+        delete scroller.clientWidth;
+        delete tabsContainer.scrollHeight;
+        delete tabsContainer.clientHeight;
+        delete tabsContainer.scrollWidth;
+        delete tabsContainer.clientWidth;
+        if (original) Object.defineProperty(window.Element.prototype, 'scrollIntoView', original);
+        else delete window.Element.prototype.scrollIntoView;
+      }
+    });
+
     it('shows the welcome chrome when switching to the welcome tab', () => {
       const welcomeId = renderer.createTab('napture://welcome', true);
       renderer.createTab('https://example.com', true);
