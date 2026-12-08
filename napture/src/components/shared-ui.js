@@ -27,6 +27,27 @@ function getSharedThemeCss() {
 /** Back-compat alias — older call sites used this name. */
 const getSharedDesignSystemCss = getSharedThemeCss;
 
+const SCROLL_MASK_PATH = path.join(__dirname, '..', '..', 'scroll-mask.js');
+
+let _cachedScrollMaskScript = null;
+
+/**
+ * The shared scroll-edge fade runtime (napture/scroll-mask.js), inlined as a
+ * <script> because generated pages are served as HTML strings and cannot load
+ * local files next to themselves. Pairs with .nb-scroll in the design system.
+ */
+function getSharedScrollMaskScript() {
+  if (_cachedScrollMaskScript) return _cachedScrollMaskScript;
+  try {
+    const source = fs.readFileSync(SCROLL_MASK_PATH, 'utf8');
+    _cachedScrollMaskScript = `<script>\n${source}\n</script>`;
+    return _cachedScrollMaskScript;
+  } catch (e) {
+    console.error('[ScrollMask] Failed to load scroll-mask.js:', e);
+  }
+  return '';
+}
+
 /**
  * Common <head> contents for a generated Napture page.
  * `surface` selects the token scope: 'chrome' (translucent) or 'page' (opaque).
@@ -50,7 +71,9 @@ function generateCommonHead(title, surface = 'page') {
 
 module.exports = {
   DESIGN_SYSTEM_PATH,
+  SCROLL_MASK_PATH,
   getSharedThemeCss,
   getSharedDesignSystemCss,
+  getSharedScrollMaskScript,
   generateCommonHead
 };

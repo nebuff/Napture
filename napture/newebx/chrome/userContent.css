@@ -2033,27 +2033,9 @@ body:not(.is-welcome-tab) .welcome-search-wrapper {
   text-overflow: ellipsis;
 }
 
-/* Dynamic Scroll Masking for Lists */
-.downloads-list.can-scroll-up,
-.history-list.can-scroll-up,
-.quick-menu-list.can-scroll-up {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 24px, black 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, black 24px, black 100%);
-}
-
-.downloads-list.can-scroll-down,
-.history-list.can-scroll-down,
-.quick-menu-list.can-scroll-down {
-  -webkit-mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 24px), transparent 100%);
-}
-
-.downloads-list.can-scroll-up.can-scroll-down,
-.history-list.can-scroll-up.can-scroll-down,
-.quick-menu-list.can-scroll-up.can-scroll-down {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 24px, black calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, black 24px, black calc(100% - 24px), transparent 100%);
-}
+/* Scroll edge fades are the design system's .nb-scroll component; the lists
+   themselves opt in with the class and napture/scroll-mask.js keeps their
+   can-scroll-* classes current. */
 
 /* --- Bookmarks Section & Context Menu Styles --- */
 .bookmarks-section {

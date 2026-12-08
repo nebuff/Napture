@@ -516,11 +516,15 @@ function scrollActiveTabIntoView() {
     return;
   }
 
-  // Vertical strips (sidebar) scroll themselves. Only a strip that overflows
-  // can scroll; calling scrollIntoView on one that fits forces layout work on
-  // every switch.
+  // Vertical strips scroll their own tab list, and the sidebar scrolls as a
+  // whole when the pinned and bookmark widgets above the tabs take the room.
+  // Only a strip that overflows can scroll; calling scrollIntoView on one that
+  // fits forces layout work on every switch.
   const scroller = typeof tabsContainer.closest === 'function' ? tabsContainer.closest('.sidebar-top') : null;
-  const overflows = !scroller ||
+  const overflows =
+    tabsContainer.scrollHeight > tabsContainer.clientHeight + 1 ||
+    tabsContainer.scrollWidth > tabsContainer.clientWidth + 1 ||
+    !scroller ||
     scroller.scrollHeight > scroller.clientHeight + 1 ||
     scroller.scrollWidth > scroller.clientWidth + 1;
   if (overflows) {
@@ -6303,48 +6307,9 @@ if (sidebarEl) {
   });
 }
 
-// Debounce helper using requestAnimationFrame for high performance scroll masking
-function debounceScroll(fn) {
-  let ticking = false;
-  return function(...args) {
-    if (!ticking) {
-      requestAnimationFrame(() => {
-        fn.apply(this, args);
-        ticking = false;
-      });
-      ticking = true;
-    }
-  };
-}
-
-// Dynamic scroll masking for lists
-function updateScrollMask(el) {
-  if (!el) return;
-  const isScrollable = el.scrollHeight > el.clientHeight;
-  const isScrolledTop = el.scrollTop > 0;
-  const isScrolledBottom = Math.ceil(el.scrollTop + el.clientHeight) < el.scrollHeight;
-
-  const canScrollUp = isScrollable && isScrolledTop;
-  const canScrollDown = isScrollable && isScrolledBottom;
-  if (canScrollUp !== el.classList.contains('can-scroll-up')) {
-    el.classList.toggle('can-scroll-up', canScrollUp);
-  }
-  if (canScrollDown !== el.classList.contains('can-scroll-down')) {
-    el.classList.toggle('can-scroll-down', canScrollDown);
-  }
-}
-window.updateScrollMask = updateScrollMask;
-
-document.querySelectorAll('.downloads-list, .history-list, .quick-menu-list').forEach(list => {
-  const debouncedUpdate = debounceScroll(() => updateScrollMask(list));
-  list.addEventListener('scroll', debouncedUpdate, { passive: true });
-  // Observe content and attribute changes, but updateScrollMask() only writes
-  // a class when its state changes; unconditional classList writes would
-  // retrigger this observer and keep the chrome UI at display refresh rate.
-  new MutationObserver(debouncedUpdate).observe(list, { childList: true, subtree: true, attributes: true });
-  // Initial check
-  updateScrollMask(list);
-});
+// Scroll edge fades are the design system's .nb-scroll component. The shared
+// runtime (napture/scroll-mask.js, loaded before this script) tags every
+// .nb-scroll region with can-scroll-* classes as it scrolls.
 
 // --- Activity Cards Controller ---
 const activityCardsContainer = document.getElementById('activity-cards-container');

@@ -1830,27 +1830,10 @@ body:not(.is-welcome-tab) .welcome-search-wrapper {
   text-overflow: ellipsis;
 }
 
-/* Dynamic Scroll Masking for Popup Lists (exclude sidebar-top to prevent Chromium layer hit-test drops) */
-.downloads-list.can-scroll-up,
-.history-list.can-scroll-up,
-.quick-menu-list.can-scroll-up {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 24px, black 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, black 24px, black 100%);
-}
-
-.downloads-list.can-scroll-down,
-.history-list.can-scroll-down,
-.quick-menu-list.can-scroll-down {
-  -webkit-mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 24px), transparent 100%);
-}
-
-.downloads-list.can-scroll-up.can-scroll-down,
-.history-list.can-scroll-up.can-scroll-down,
-.quick-menu-list.can-scroll-up.can-scroll-down {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 24px, black calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, black 24px, black calc(100% - 24px), transparent 100%);
-}
+/* Scroll edge fades are the design system's .nb-scroll component; the lists
+   themselves opt in with the class and napture/scroll-mask.js keeps their
+   can-scroll-* classes current. Masks are deliberately not applied to
+   .sidebar-top: Chromium drops hit-testing on that composited layer. */
 
 /* --- Bookmarks Section & Context Menu Styles --- */
 .bookmarks-section {
@@ -4818,6 +4801,22 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
 #sidebar .sidebar-top > .panel-widget--tabs {
   align-items: stretch;
   justify-content: flex-start;
+}
+
+/* The tab list is the one widget in the sidebar that shrinks below its
+   content. Sidebar widgets are otherwise fixed-size (flex-shrink: 0), which
+   let the strip grow with every tab: the list never overflowed, so tabs past
+   the bottom edge could not be reached. Shrinking hands the overflow to
+   #tabs-container, which scrolls its own tabs while the pinned and bookmark
+   widgets above stay put. The 100px floor matches the list's own min-height
+   so a crowded sidebar scrolls as a whole instead of hiding the tabs. */
+#sidebar .sidebar-top > .panel-widget--tabs {
+  flex: 1 1 auto;
+  min-height: 100px;
+}
+
+#sidebar .sidebar-top > .panel-widget--tabs #tabs-container {
+  min-height: 0;
 }
 
 .panel-widget--pinned,

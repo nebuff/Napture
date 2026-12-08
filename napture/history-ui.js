@@ -21,6 +21,15 @@ function getDesignSystemCss() {
   }
 }
 
+// Scroll edge fades for the .nb-scroll regions on this page.
+function getScrollMaskScript() {
+  try {
+    return require('./src/components/shared-ui').getSharedScrollMaskScript();
+  } catch (e) {
+    return '';
+  }
+}
+
 function buildHistoryPage() {
   const lang = (typeof getSetting === 'function' ? getSetting('language', 'en-US') : 'en-US') || 'en-US';
   const t = (k) => (i18n ? i18n.t(k, lang) : k);
@@ -744,7 +753,7 @@ function buildHistoryPage() {
       </svg>
       <span class="sidebar-title">${t('history_title')}</span>
     </div>
-    <ul class="nav-list">
+    <ul class="nav-list nb-scroll">
       <li class="nav-item active" id="nav-history">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="12" cy="12" r="10"></circle>
@@ -777,7 +786,7 @@ function buildHistoryPage() {
       </div>
     </div>
 
-    <div class="content-viewport" id="viewport">
+    <div class="content-viewport nb-scroll" id="viewport">
       <div class="history-container">
 
         <!-- Tabs Header -->
@@ -1238,6 +1247,7 @@ function buildHistoryPage() {
     // Initial load
     loadHistory();
   </script>
+${getScrollMaskScript()}
 </body>
 </html>`;
 }
