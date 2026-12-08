@@ -282,7 +282,7 @@
           <div class="bookmarks-divider"></div>
           
           <div class="tabs-section">
-            <div id="tabs-container">
+            <div id="tabs-container" class="nb-scroll">
               <!-- Dynamic tabs will be inserted here -->
             </div>
           </div>
@@ -396,7 +396,7 @@
             <div class="downloads-header">
               <h3 data-i18n="recent_download_history">Recent download history</h3>
             </div>
-            <div id="downloads-list" class="downloads-list">
+            <div id="downloads-list" class="downloads-list nb-scroll">
               <!-- Dynamic download items -->
             </div>
           </div>
@@ -419,7 +419,7 @@
                 <input type="text" id="history-search-input" placeholder="Search history..." autocomplete="off" data-i18n-placeholder="search_history_short">
               </div>
             </div>
-            <div id="history-list" class="history-list">
+            <div id="history-list" class="history-list nb-scroll">
               <!-- Dynamic history items -->
             </div>
           </div>
@@ -463,6 +463,7 @@
   <script src="../media-download-options.js"></script>
   <script src="../page-actions.js"></script>
   <script src="../favicon-contrast.js"></script>
+  <script src="../scroll-mask.js"></script>
   <script src="dom-utils.js"></script>
   <script src="snippets-core.js"></script>
   <script src="bookmarks.js"></script>

@@ -495,9 +495,22 @@ Skeleton variants: `--text`, `--title`, `--avatar`.
 
 ### 4.18 Scroll region — `.nb-scroll`
 
-Adds edge masking. Toggle `can-scroll-up` / `can-scroll-down` from JS based on
-`scrollTop`:
-`up = scrollTop > 0`, `down = scrollTop + clientHeight < scrollHeight - 1`.
+Edge fades for any scrollable surface. Put `nb-scroll` on the scrolling
+element; `napture/scroll-mask.js` adds `can-scroll-up`, `can-scroll-down`,
+`can-scroll-left` and `can-scroll-right` from the live scroll position, and
+the class rules turn those into mask gradients. A fade therefore exists only
+while content continues past that edge, and it works over translucent panels
+because it masks the content instead of painting a gradient.
+
+```html
+<div class="nb-scroll">…</div>
+<div class="nb-scroll nb-scroll--x">…</div> <!-- horizontal only -->
+```
+
+Depth: `--nb-scroll-fade-size` (28px default) or `--nb-scroll-fade` per
+region. The chrome renderer loads the runtime with a `<script>` tag; generated
+pages inline it via `getSharedScrollMaskScript()` from
+`napture/src/components/shared-ui.js`.
 
 ---
 

@@ -919,6 +919,13 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top > \.panel-widget--tabs[\s\S]*?justify-content:\s*flex-start/s);
   });
 
+  it('lets the sidebar tab list shrink and scroll instead of pushing tabs out of view', () => {
+    // Sidebar widgets are fixed-size, so the tab widget must opt back into
+    // shrinking; only then does its own list overflow and scroll.
+    expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top > \.panel-widget--tabs\s*\{[^}]*flex:\s*1 1 auto/s);
+    expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top > \.panel-widget--tabs #tabs-container\s*\{[^}]*min-height:\s*0/s);
+  });
+
   it('adds a flexible space at the top of a vertical panel', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
     panelLayout.enterEditMode();
