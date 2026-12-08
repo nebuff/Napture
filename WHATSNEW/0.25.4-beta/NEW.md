@@ -1,5 +1,7 @@
 ## Build your own browser
 
+<img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/fb81f932-73af-4dfd-a02f-ce97457d8908" />
+
 The biggest change is the brand-new **Panel Layout** editor: the entire browser chrome is now yours to arrange.
 
 - Open it from the Napture menu → **Edit Layout**, or right-click any panel. The chrome dims and a floating editor bar appears.
@@ -29,6 +31,8 @@ Napture now tells you what changed after an update, without sending you to GitHu
 - Picking a bookmark from the menu reuses its saved tab and container instead of opening a duplicate.
 - Empty folders now say **No bookmarks in this folder**.
 
+<img width="619" height="158" alt="image" src="https://github.com/user-attachments/assets/5350d1ee-dce2-4e00-9b1a-53487cadd0ad" />
+
 ## Developer settings
 
 Settings has a new green **Developer** category. It is only built into unpackaged development builds and never appears in packaged releases.
@@ -37,6 +41,8 @@ Settings has a new green **Developer** category. It is only built into unpackage
 - **Clear seeded data** removes the fixtures without touching your own bookmarks or history.
 - **Runtime metrics** show version, channel, Electron and Chromium versions, memory against the target, memory pressure, live and sleeping tabs, containers, saved session tabs, and the profile path.
 - **Dev actions** force a memory saver pass, toggle page DevTools, reload the browser chrome, clear swap archives, and open the profile or swap archive folder.
+
+<img width="1416" height="861" alt="image" src="https://github.com/user-attachments/assets/f30efe8b-7329-425f-beb4-fad7c23fd72e" />
 
 ## Interface polish
 
