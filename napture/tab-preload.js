@@ -1317,6 +1317,21 @@ if (isInternalPage()) {
       grimoireManifest: (linkId, force) => ipcRenderer.invoke('grimoire:manifest', { linkId, force }),
       grimoireThumbnail: (linkId, notebookId, revision) => ipcRenderer.invoke('grimoire:thumbnail', { linkId, notebookId, revision }),
       grimoirePage: (linkId, notebookId, page, layer) => ipcRenderer.invoke('grimoire:page', { linkId, notebookId, page, layer }),
+      grimoireScreen: (linkId) => ipcRenderer.invoke('grimoire:screen', linkId),
+      grimoireLiveStart: (linkId) => ipcRenderer.invoke('grimoire:live-start', linkId),
+      grimoireLiveStop: (linkId) => ipcRenderer.invoke('grimoire:live-stop', linkId),
+      onGrimoireLive: (onFrame, onEnd) => {
+        const frame = (event, chunk) => onFrame(chunk);
+        const done = (event, error) => { if (onEnd) onEnd(error || null); };
+        ipcRenderer.on('grimoire:live-frame', frame);
+        ipcRenderer.on('grimoire:live-end', done);
+        return () => {
+          ipcRenderer.removeListener('grimoire:live-frame', frame);
+          ipcRenderer.removeListener('grimoire:live-end', done);
+        };
+      },
+      grimoireCache: (linkId) => ipcRenderer.invoke('grimoire:cache', linkId),
+      grimoireAddPdf: (linkId) => ipcRenderer.invoke('grimoire:add-pdf', linkId),
       openGrimoireShelf: () => ipcRenderer.invoke('grimoire:open-shelf'),
       getSyncStatus: () => ipcRenderer.invoke('sync:get-status'),
       initSyncGroup: (name) => ipcRenderer.invoke('sync:init-group', name),

@@ -20,8 +20,10 @@
 
 const crypto = require('crypto');
 const dgram = require('dgram');
+const fs = require('fs');
 const http = require('http');
 const os = require('os');
+const path = require('path');
 
 const DISCOVERY_PORT = 47823;
 const ANNOUNCEMENT_PREFIX = 'GRIMOIRE-LINK/1 ';
@@ -33,10 +35,20 @@ const REQUEST_TIMEOUT_MS = 6000;
 const MAX_DATAGRAM = 4096;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const THUMB_CACHE_LIMIT = 80;
+/** A PDF sent to the Kindle: below the agent's own upload ceiling, and streamed, never held. */
+const MAX_PDF_BYTES = 64 * 1024 * 1024;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function toBase64(buffer) {
   return Buffer.from(buffer).toString('base64');
+}
+
+// Pairing carries its small payload in the query, as Grimoire's /live/pair does: the agent then
+// reads no request body. encodeURIComponent keeps `+`, `/` and `=` of a base64 key intact.
+function queryString(params) {
+  return Object.keys(params)
+    .map((key) => encodeURIComponent(key) + '=' + encodeURIComponent(String(params[key])))
+    .join('&');
 }
 
 function fromBase64(value) {
@@ -61,15 +73,25 @@ function equalHex(a, b) {
  * The signature an agent verifies on every request after pairing. The body hash
  * means a relay cannot swap the bytes of a request without the key.
  */
-function computeSignature(key, { method, path, timestamp, nonce, body }) {
-  const bodyHash = sha256Hex(body && body.length ? body : Buffer.alloc(0));
+function computeSignature(key, { method, path, timestamp, nonce, body, bodyHash }) {
+  const hash = bodyHash || sha256Hex(body && body.length ? body : Buffer.alloc(0));
   return hmacHex(key, [
     String(method || 'GET').toUpperCase(),
     String(path || '/'),
     String(timestamp),
     String(nonce),
-    bodyHash
+    hash
   ].join('\n'));
+}
+
+function hashFile(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    fs.createReadStream(file)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('error', reject)
+      .on('end', () => resolve(hash.digest('hex')));
+  });
 }
 
 /** X25519 exchange bound to the pairing session and the one-time code. */
@@ -169,6 +191,11 @@ class GrimoireLink {
     this.manifests = new Map();
     this.thumbs = new Map();
     this.pending = null;
+    // A full local copy of what has been read, so the shelf opens instantly and works when the
+    // Kindle is off. Only the link ever writes it: no cloud, no other path to the network.
+    this.cacheDir = typeof options.cacheDir === 'string' && options.cacheDir ? options.cacheDir : null;
+    this.refreshing = new Map();
+    this.prefetching = new Map();
 
     this.socket = null;
     this.socketError = null;
@@ -385,12 +412,13 @@ class GrimoireLink {
       host: device.host,
       port: device.port,
       method: 'POST',
-      path: '/link/pair/begin',
-      headers: { 'Content-Type': 'application/json' },
-      body: Buffer.from(JSON.stringify({ v: PROTOCOL_VERSION, id: me.id, name: me.name, pub: me.publicKey }))
+      path: '/link/pair/begin?' + queryString({ v: PROTOCOL_VERSION, id: me.id, name: me.name, pub: me.publicKey })
     });
 
-    if (res.status !== 200) throw new Error('grimoire-pair-refused');
+    if (res.status !== 200) {
+      this.log('Grimoire pairing was refused (' + res.status + '):', res.body.toString('utf8').slice(0, 200));
+      throw new Error('grimoire-pair-refused');
+    }
     let data = null;
     try { data = JSON.parse(res.body.toString('utf8')); } catch (e) { data = null; }
     if (!data || typeof data.session !== 'string' || !/^[a-f0-9]{16,64}$/.test(data.session)) {
@@ -413,18 +441,19 @@ class GrimoireLink {
       host,
       port,
       method: 'POST',
-      path: '/link/pair/finish',
-      headers: { 'Content-Type': 'application/json' },
-      body: Buffer.from(JSON.stringify({
+      path: '/link/pair/finish?' + queryString({
         v: PROTOCOL_VERSION,
         session,
         code: digits,
         id: me.id,
         name: me.name,
         pub: me.publicKey
-      }))
+      })
     });
-    if (res.status !== 200) throw new Error('grimoire-pair-refused');
+    if (res.status !== 200) {
+      this.log('Grimoire pairing was refused (' + res.status + '):', res.body.toString('utf8').slice(0, 200));
+      throw new Error('grimoire-pair-refused');
+    }
 
     let data = null;
     try { data = JSON.parse(res.body.toString('utf8')); } catch (e) { data = null; }
@@ -468,43 +497,138 @@ class GrimoireLink {
     for (const key of Array.from(this.thumbs.keys())) {
       if (key.startsWith(linkId + ':')) this.thumbs.delete(key);
     }
+    const root = this._cacheRoot(linkId);
+    if (root) fs.promises.rm(root, { recursive: true, force: true }).catch(() => {});
     return { links: this.getStatus().links };
   }
 
   // --- Notebook data --------------------------------------------------------
 
-  async getManifest(linkId, { force = false } = {}) {
-    const cached = this.manifests.get(linkId);
-    if (!force && cached && this.now() - cached.fetchedAt < MANIFEST_TTL_MS) return cached;
+  /** A safe file-name part for the cache: ids are hex/alnum, revisions are whatever the Kindle says. */
+  _safeName(value) {
+    return String(value == null ? '' : value).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 96) || 'x';
+  }
 
+  _cacheRoot(linkId) {
+    if (!this.cacheDir || !/^[a-f0-9]{16,64}$/.test(String(linkId))) return null;
+    return path.join(this.cacheDir, linkId);
+  }
+
+  _revision(linkId) {
+    const entry = this.manifests.get(linkId);
+    return entry ? entry.revision : '';
+  }
+
+  async _readCache(file) {
+    if (!file) return null;
+    try { return await fs.promises.readFile(file); } catch (e) { return null; }
+  }
+
+  async _writeCache(file, data) {
+    if (!file) return;
     try {
-      const entry = await this._withLink(linkId, async (link) => {
-        const res = await this._signed(link, { method: 'GET', path: '/link/manifest' });
-        let data = null;
-        try { data = JSON.parse(res.body.toString('utf8')); } catch (e) { data = null; }
-        if (!data || typeof data !== 'object') throw new Error('grimoire-bad-manifest');
-        const notebooks = Array.isArray(data.notebooks)
-          ? data.notebooks.map(normalizeNotebook).filter(Boolean)
-          : [];
-        return {
-          linkId,
-          revision: String(data.revision || ''),
-          notebooks,
-          fetchedAt: this.now()
-        };
-      });
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      const temp = file + '.' + process.pid + '.' + crypto.randomBytes(4).toString('hex') + '.part';
+      await fs.promises.writeFile(temp, data);
+      await fs.promises.rename(temp, file);
+    } catch (e) {
+      this.log('Grimoire cache: could not write:', e && e.message);
+    }
+  }
+
+  async _loadManifest(linkId) {
+    const root = this._cacheRoot(linkId);
+    const raw = root ? await this._readCache(path.join(root, 'manifest.json')) : null;
+    if (!raw) return null;
+    try {
+      const data = JSON.parse(raw.toString('utf8'));
+      if (!data || !Array.isArray(data.notebooks)) return null;
+      const entry = {
+        linkId,
+        revision: String(data.revision || ''),
+        notebooks: data.notebooks.map(normalizeNotebook).filter(Boolean),
+        fetchedAt: Number(data.fetchedAt) || 0
+      };
       this.manifests.set(linkId, entry);
       return entry;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async _saveManifest(linkId, entry) {
+    const root = this._cacheRoot(linkId);
+    if (!root) return;
+    await this._writeCache(path.join(root, 'manifest.json'), Buffer.from(JSON.stringify({
+      revision: entry.revision,
+      fetchedAt: entry.fetchedAt,
+      notebooks: entry.notebooks
+    })));
+  }
+
+  async getManifest(linkId, { force = false } = {}) {
+    const cached = this.manifests.get(linkId) || (await this._loadManifest(linkId));
+    if (!force && cached) {
+      if (this.now() - cached.fetchedAt < MANIFEST_TTL_MS) return cached;
+      // Stale-while-revalidate: the shelf opens at once from the copy, and the link updates it.
+      this._refreshManifest(linkId).catch(() => {});
+      return { ...cached, cached: true };
+    }
+
+    try {
+      return await this._refreshManifest(linkId);
     } catch (err) {
-      if (cached) return { ...cached, stale: true, error: err.message };
+      if (cached) return { ...cached, stale: true, cached: true, error: err.message };
       throw err;
     }
+  }
+
+  /** One fetch per link at a time: a reader, a background refresh and a prefetch share it. */
+  _refreshManifest(linkId) {
+    if (!this.refreshing.has(linkId)) {
+      const run = this._fetchManifest(linkId).finally(() => this.refreshing.delete(linkId));
+      this.refreshing.set(linkId, run);
+    }
+    return this.refreshing.get(linkId);
+  }
+
+  async _fetchManifest(linkId) {
+    const entry = await this._withLink(linkId, async (link) => {
+      const res = await this._signed(link, { method: 'GET', path: '/link/manifest' });
+      let data = null;
+      try { data = JSON.parse(res.body.toString('utf8')); } catch (e) { data = null; }
+      if (!data || typeof data !== 'object') throw new Error('grimoire-bad-manifest');
+      const notebooks = Array.isArray(data.notebooks)
+        ? data.notebooks.map(normalizeNotebook).filter(Boolean)
+        : [];
+      return {
+        linkId,
+        revision: String(data.revision || ''),
+        notebooks,
+        fetchedAt: this.now()
+      };
+    });
+    this.manifests.set(linkId, entry);
+    await this._saveManifest(linkId, entry);
+    this._prefetch(linkId, entry);
+    return entry;
   }
 
   async getThumbnail(linkId, notebookId, revision = '') {
     const key = linkId + ':' + notebookId;
     const cached = this.thumbs.get(key);
     if (cached && cached.revision === revision) return { dataUrl: cached.dataUrl };
+
+    const root = this._cacheRoot(linkId);
+    const file = root
+      ? path.join(root, 'thumbs', this._safeName(notebookId) + '-' + this._safeName(revision || 'none') + '.png')
+      : null;
+    const stored = await this._readCache(file);
+    if (stored && stored.length > PNG_MAGIC.length && stored.slice(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+      const dataUrl = this._imageDataUrl(stored);
+      this.thumbs.set(key, { revision, dataUrl });
+      return { dataUrl };
+    }
 
     const res = await this._withLink(linkId, (link) => this._signed(link, {
       method: 'GET',
@@ -515,18 +639,288 @@ class GrimoireLink {
     if (this.thumbs.size > THUMB_CACHE_LIMIT) {
       this.thumbs.delete(this.thumbs.keys().next().value);
     }
+    await this._writeCache(file, res.body);
     return { dataUrl };
   }
 
   async getPage(linkId, notebookId, page, layer = '') {
     const number = Math.floor(Number(page));
     if (!Number.isFinite(number) || number < 1) throw new Error('grimoire-bad-page');
-    const suffix = layer === 'ink' ? '?layer=ink' : '';
+    const ink = layer === 'ink';
+    const root = this._cacheRoot(linkId);
+    const file = root
+      ? path.join(root, 'pages', this._safeName(notebookId), this._safeName(this._revision(linkId) || 'none'), number + (ink ? '-ink' : '') + '.png')
+      : null;
+    const stored = await this._readCache(file);
+    if (stored && stored.length > PNG_MAGIC.length && stored.slice(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+      return { dataUrl: this._imageDataUrl(stored) };
+    }
+
+    const suffix = ink ? '?layer=ink' : '';
     const res = await this._withLink(linkId, (link) => this._signed(link, {
       method: 'GET',
       path: '/link/notebook/' + encodeURIComponent(notebookId) + '/page/' + number + '.png' + suffix
     }));
+    const dataUrl = this._imageDataUrl(res.body);
+    await this._writeCache(file, res.body);
+    return { dataUrl };
+  }
+
+  /**
+   * Live view: the Kindle's screen as it draws it, the same tile stream Share > Live gives a
+   * browser (`/link/live`), with no code to type on the Kindle. The first request also turns the
+   * Kindle's live streams on; they stop again a few seconds after this one goes away.
+   *
+   * onChunk gets the stream's bytes as they come (the page reads the frames), onEnd(why) is called
+   * once when it ends on its own (the Kindle went away, or live view was refused). The returned
+   * handle's stop() hangs up.
+   */
+  startLive(linkId, onChunk, onEnd) {
+    const id = String(linkId || '');
+    const state = { stopped: false, request: null, retry: null, fails: 0, began: this.now() };
+    let ended = false;
+    const end = (err) => {
+      if (ended) return;
+      ended = true;
+      stop();
+      if (typeof onEnd === 'function') onEnd(err || null);
+    };
+    const stop = () => {
+      state.stopped = true;
+      if (state.retry) {
+        clearTimeout(state.retry);
+        state.retry = null;
+      }
+      if (state.request) {
+        const request = state.request;
+        state.request = null;
+        try { request.destroy(); } catch (e) {}
+      }
+    };
+
+    const attempt = () => {
+      if (state.stopped) return;
+      const link = this.links().find((entry) => entry.id === id);
+      if (!link) { end(new Error('grimoire-not-linked')); return; }
+      // Follow a new DHCP lease, as every other request does.
+      const seen = this.liveDevices().find((entry) => entry.id === id);
+      const host = seen && seen.host ? seen.host : link.host;
+      const port = seen && seen.port ? seen.port : link.port;
+
+      const timestamp = Math.floor(this.now() / 1000);
+      const nonce = crypto.randomBytes(12).toString('hex');
+      const signature = computeSignature(this._linkKey(link), {
+        method: 'GET', path: '/link/live', timestamp, nonce
+      });
+      const retry = (ms) => {
+        if (state.stopped) return;
+        state.retry = setTimeout(attempt, ms);
+      };
+
+      // One attempt's error is not another retry on top of the one its answer already asked for.
+      let answered = false;
+      let request;
+      try {
+        request = http.request({
+          host,
+          port,
+          method: 'GET',
+          path: '/link/live',
+          agent: false,
+          headers: {
+            'X-Grimoire-Id': this.identity().id,
+            'X-Grimoire-Ts': String(timestamp),
+            'X-Grimoire-Nonce': nonce,
+            'X-Grimoire-Sig': signature,
+            Accept: 'application/octet-stream'
+          }
+        }, (res) => {
+          if (state.stopped) { res.resume(); return; }
+          if (res.statusCode === 503) {
+            answered = true;
+            // The Kindle starts its live streams on the first ask: it answers this one before they
+            // are on, so ask again in a moment (two viewers already would keep saying so: the
+            // retries then stop after a while).
+            res.resume();
+            state.request = null;
+            if (this.now() - state.began > 30000) { end(new Error('grimoire-live-refused')); return; }
+            retry(350);
+            return;
+          }
+          if (res.statusCode === 401 || res.statusCode === 403) {
+            answered = true;
+            res.resume();
+            end(new Error('grimoire-rejected'));
+            return;
+          }
+          if (res.statusCode !== 200) {
+            answered = true;
+            res.resume();
+            end(new Error('grimoire-http-' + (res.statusCode || 0)));
+            return;
+          }
+          state.fails = 0;
+          res.on('data', (chunk) => {
+            if (!state.stopped) onChunk(chunk);
+          });
+          res.on('end', () => end(new Error('grimoire-live-ended')));
+          res.on('error', (err) => end(err));
+        });
+      } catch (e) {
+        state.fails += 1;
+        if (state.fails > 3) { end(e); return; }
+        retry(1200);
+        return;
+      }
+      state.request = request;
+      request.on('error', (err) => {
+        if (state.stopped || answered) return;
+        state.request = null;
+        state.fails += 1;
+        // A Kindle that is asleep or has just moved answers nothing: try a few times, then say so.
+        if (state.fails > 8) { end(err); return; }
+        retry(1200);
+      });
+      request.end();
+    };
+
+    attempt();
+    return { stop };
+  }
+
+  /** The Kindle's screen, half size, for a still picture of it. */
+  async getScreen(linkId) {
+    const res = await this._withLink(linkId, (link) => this._signed(link, {
+      method: 'GET',
+      path: '/link/screen.png'
+    }));
     return { dataUrl: this._imageDataUrl(res.body) };
+  }
+
+  /**
+   * A PDF for the Kindle's library, streamed from disk. The signature covers the file's SHA-256
+   * (`X-Grimoire-Body-Sha256`), and the agent hashes what it receives and compares before keeping
+   * it, so a relay cannot swap the bytes.
+   */
+  async sendPdf(linkId, file) {
+    const link = this.links().find((entry) => entry.id === linkId);
+    if (!link) throw new Error('grimoire-not-linked');
+    let stat;
+    try { stat = await fs.promises.stat(file); } catch (e) { throw new Error('grimoire-pdf-missing'); }
+    if (!stat.isFile()) throw new Error('grimoire-pdf-missing');
+    if (stat.size < 5) throw new Error('grimoire-pdf-empty');
+    if (stat.size > MAX_PDF_BYTES) throw new Error('grimoire-pdf-too-big');
+
+    const hash = await hashFile(file);
+    // An HTTP header carries ASCII only: a name with other characters is sent with them replaced.
+    const stem = path.basename(file, path.extname(file))
+      .replace(/[^\x20-\x7E]/g, '_')
+      .replace(/["\\]/g, '_')
+      .slice(0, 92) || 'document';
+    const name = stem + '.pdf';
+    const timestamp = Math.floor(this.now() / 1000);
+    const nonce = crypto.randomBytes(12).toString('hex');
+    const signature = computeSignature(this._linkKey(link), {
+      method: 'POST', path: '/link/send', timestamp, nonce, bodyHash: hash
+    });
+    const headers = {
+      'X-Grimoire-Id': this.identity().id,
+      'X-Grimoire-Ts': String(timestamp),
+      'X-Grimoire-Nonce': nonce,
+      'X-Grimoire-Sig': signature,
+      'X-Grimoire-Body-Sha256': hash,
+      'X-Grimoire-Name': name,
+      'Content-Length': String(stat.size),
+      'Content-Type': 'application/pdf'
+    };
+
+    return await new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (err, value) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err); else resolve(value);
+      };
+      const request = http.request({
+        host: link.host,
+        port: link.port,
+        method: 'POST',
+        path: '/link/send',
+        headers,
+        agent: false,
+        timeout: 120000
+      }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const body = Buffer.concat(chunks);
+          if (res.statusCode === 401 || res.statusCode === 403) return done(new Error('grimoire-rejected'));
+          if (res.statusCode !== 200) return done(new Error('grimoire-http-' + (res.statusCode || 0)));
+          done(null, { name, size: stat.size });
+        });
+        res.on('error', (err) => done(err));
+      });
+      request.on('timeout', () => request.destroy(new Error('timeout')));
+      request.on('error', (err) => done(err));
+      const stream = fs.createReadStream(file);
+      stream.on('error', (err) => { request.destroy(); done(err); });
+      stream.pipe(request);
+    });
+  }
+
+  /** What the local copy holds: pages, thumbnails and bytes, for the shelf's badge. */
+  async getCacheStatus(linkId) {
+    const out = { pages: 0, thumbs: 0, bytes: 0, saved: false };
+    const root = this._cacheRoot(linkId);
+    if (!root) return out;
+    const walk = async (dir) => {
+      let entries;
+      try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { return; }
+      for (const entry of entries) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(file);
+          continue;
+        }
+        try { out.bytes += (await fs.promises.stat(file)).size; } catch (e) {}
+        if (entry.name.endsWith('.png')) {
+          if (file.includes(path.sep + 'pages' + path.sep)) out.pages += 1;
+          else out.thumbs += 1;
+        }
+      }
+    };
+    await walk(root);
+    out.saved = out.pages > 0;
+    return out;
+  }
+
+  /** Copies every page in the background, one at a time, so reading later needs no Kindle. */
+  _prefetch(linkId, manifest) {
+    if (!this.cacheDir || !manifest || !Array.isArray(manifest.notebooks) || this.prefetching.has(linkId)) return;
+    const total = manifest.notebooks.reduce((sum, nb) => sum + nb.pageCount + 1, 0);
+    const stats = { done: 0, total };
+    this.prefetching.set(linkId, stats);
+    const timer = setTimeout(async () => {
+      try {
+        for (const nb of manifest.notebooks) {
+          if (!this.links().some((entry) => entry.id === linkId)) return;
+          try { await this.getThumbnail(linkId, nb.id, manifest.revision); } catch (e) { if (isNetworkError(e)) return; }
+          stats.done += 1;
+          for (let page = 1; page <= nb.pageCount; page++) {
+            if (!this.links().some((entry) => entry.id === linkId)) return;
+            try {
+              await this.getPage(linkId, nb.id, page);
+              stats.done += 1;
+            } catch (e) {
+              if (isNetworkError(e)) return;
+            }
+          }
+        }
+      } finally {
+        this.prefetching.delete(linkId);
+      }
+    }, 100);
+    if (typeof timer.unref === 'function') timer.unref();
   }
 
   _imageDataUrl(body) {

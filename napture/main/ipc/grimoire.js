@@ -2,11 +2,15 @@
 // notebook requests; this module only forwards channel calls and opens the
 // shelf in the browser window (the settings window has no tabs of its own).
 
+const path = require('path');
+
 function describeError(err) {
   const code = String((err && err.message) || err || 'grimoire-error');
   if (/grimoire-not-linked/.test(code)) return 'grimoire-not-linked';
   if (/grimoire-rejected/.test(code)) return 'grimoire-rejected';
   if (/grimoire-code-invalid/.test(code)) return 'grimoire-code-invalid';
+  if (/grimoire-pdf-too-big/.test(code)) return 'grimoire-pdf-too-big';
+  if (/grimoire-pdf-missing|grimoire-pdf-empty/.test(code)) return 'grimoire-pdf-missing';
   if (/grimoire-pair-proof|grimoire-pair-refused/.test(code)) return 'grimoire-pair-refused';
   if (/grimoire-device-missing/.test(code)) return 'grimoire-device-missing';
   if (/grimoire-http-5/.test(code)) return 'grimoire-offline';
@@ -17,7 +21,7 @@ function describeError(err) {
 }
 
 module.exports = function registerGrimoireIpc(deps) {
-  const { ipcMain, link, getMainWindow } = deps;
+  const { ipcMain, link, getMainWindow, dialog } = deps;
 
   const wrap = (fn) => async (...args) => {
     try {
@@ -57,6 +61,67 @@ module.exports = function registerGrimoireIpc(deps) {
   ipcMain.handle('grimoire:page', wrap(async (event, payload) => {
     const { linkId, notebookId, page, layer } = payload || {};
     return link.getPage(String(linkId || ''), String(notebookId || ''), page, String(layer || ''));
+  }));
+
+  ipcMain.handle('grimoire:screen', wrap(async (event, linkId) => {
+    return link.getScreen(String(linkId || ''));
+  }));
+
+  // Live view: one stream per tab, forwarded to it as it comes (the page parses the frames).
+  const lives = new Map();
+  const liveKey = (event, linkId) => event.sender.id + ':' + String(linkId || '');
+  const stopLives = (sender) => {
+    for (const [key, handle] of lives) {
+      if (sender && !key.startsWith(sender.id + ':')) continue;
+      handle.stop();
+      lives.delete(key);
+    }
+  };
+
+  ipcMain.handle('grimoire:live-start', wrap(async (event, linkId) => {
+    const id = String(linkId || '');
+    const key = liveKey(event, id);
+    // One stream for the tab that asks again (a second Live view click keeps the first).
+    if (lives.has(key)) return { started: true };
+    const sender = event.sender;
+    const handle = link.startLive(id, (chunk) => {
+      if (!sender.isDestroyed()) sender.send('grimoire:live-frame', chunk);
+    }, (error) => {
+      lives.delete(key);
+      if (!sender.isDestroyed()) sender.send('grimoire:live-end', describeError(error || 'grimoire-live-ended'));
+    });
+    lives.set(key, handle);
+    sender.once('destroyed', () => stopLives(sender));
+    return { started: true };
+  }));
+
+  ipcMain.handle('grimoire:live-stop', wrap(async (event, linkId) => {
+    const key = liveKey(event, linkId);
+    const handle = lives.get(key);
+    if (handle) {
+      lives.delete(key);
+      handle.stop();
+    }
+    return { stopped: !!handle };
+  }));
+
+  ipcMain.handle('grimoire:cache', wrap(async (event, linkId) => {
+    return { cache: await link.getCacheStatus(String(linkId || '')) };
+  }));
+
+  // Adding a PDF is a native pick then a streamed, signed send; nothing is held in memory.
+  ipcMain.handle('grimoire:add-pdf', wrap(async (event, linkId) => {
+    const win = typeof getMainWindow === 'function' ? getMainWindow() : null;
+    const options = {
+      title: 'Add a PDF to the Kindle',
+      properties: ['openFile'],
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    };
+    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    if (picked.canceled || !picked.filePaths || !picked.filePaths.length) return { canceled: true };
+    const file = picked.filePaths[0];
+    const sent = await link.sendPdf(String(linkId || ''), file);
+    return { ...sent, name: path.basename(file) };
   }));
 
   ipcMain.handle('grimoire:open-shelf', () => {

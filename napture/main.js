@@ -7328,16 +7328,17 @@ require('./main/ipc/sync')({
 const { GrimoireLink } = require('./grimoire-link');
 const grimoireLink = new GrimoireLink({
   settings: { get: getSetting, set: setSetting },
+  cacheDir: path.join(app.getPath('userData'), 'grimoire-cache'),
   log: (...args) => console.warn('[grimoire]', ...args)
 });
 require('./main/ipc/grimoire')({
   ipcMain,
   link: grimoireLink,
-  getMainWindow
+  getMainWindow,
+  dialog
 });
 if (app.isReady()) grimoireLink.start();
 else app.whenReady().then(() => grimoireLink.start());
-app.on('before-quit', () => grimoireLink.stop());
 
 // Omnibar popup and page-click IPC.
 require('./main/ipc/omnibar-popup')({
@@ -8258,6 +8259,7 @@ app.on('will-quit', (event) => {
 app.on('before-quit', () => {
   appIsQuitting = true;
   saveCurrentSessionFromMain();
+  grimoireLink.stop();
   // Do not leave orphaned yt-dlp processes writing into Downloads.
   for (const task of activeMediaDownloads.values()) {
     try { task.child.kill(); } catch (e) {}

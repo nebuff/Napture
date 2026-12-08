@@ -4,7 +4,15 @@
 // The page is a generated internal page (like settings-ui.js and history-ui.js)
 // and talks to the main process only through the `naptureAPI` bridge, so the
 // Kindle is reached from the main process: no mixed-content fetch from the
-// secure napture:// origin, no CORS, and images arrive as data URLs.
+// secure napture:// origin, no CORS, and images arrive as data URLs. The link
+// engine keeps a local copy of the manifest and every page, so the shelf opens
+// at once and keeps working when the Kindle is asleep or away.
+//
+// The shelf is the Kindle's Library, as it is on the device: All, Notebooks and
+// Folders chips with Sort on the right, folders you open, and notebooks as
+// covers. A notebook opens here, on the page, with the whole page scaled down to
+// fit one screen; Live view is the Share screen's Live view watched through the
+// link (the same tile stream, drawn on a canvas).
 
 'use strict';
 
@@ -38,8 +46,19 @@ function buildGrimoirePage() {
     codeDesc: t('grimoire_code_desc'),
     codeSubmit: t('grimoire_code_submit'),
     cancel: t('grimoire_cancel'),
+    all: t('grimoire_all'),
     notebooks: t('grimoire_notebooks'),
+    folders: t('grimoire_folders'),
+    sort: t('grimoire_sort'),
+    sortName: t('grimoire_sort_name'),
+    sortRecent: t('grimoire_sort_recent'),
+    sortPages: t('grimoire_sort_pages'),
+    search: t('grimoire_search'),
     noNotebooks: t('grimoire_no_notebooks'),
+    noMatches: t('grimoire_no_matches'),
+    folderEmpty: t('grimoire_folder_empty'),
+    folderCount: t('grimoire_folder_count'),
+    back: t('grimoire_back'),
     pages: t('grimoire_pages'),
     offline: t('grimoire_offline'),
     stale: t('grimoire_stale'),
@@ -50,14 +69,31 @@ function buildGrimoirePage() {
     step1: t('grimoire_step_1'),
     step2: t('grimoire_step_2'),
     step3: t('grimoire_step_3'),
-    noWindow: t('grimoire_error_window'),
+    addPdf: t('grimoire_add_pdf'),
+    live: t('grimoire_live'),
+    liveTitle: t('grimoire_live_title'),
+    liveHint: t('grimoire_live_hint'),
+    liveStarting: t('grimoire_live_starting'),
+    liveEnded: t('grimoire_live_ended'),
+    liveAsleep: t('grimoire_live_asleep'),
+    cached: t('grimoire_cached'),
+    saving: t('grimoire_saving'),
+    sendingPdf: t('grimoire_sending_pdf'),
+    sentPdf: t('grimoire_sent_pdf'),
+    pdfTooBig: t('grimoire_pdf_too_big'),
+    pdfMissing: t('grimoire_pdf_missing'),
+    offlineCopy: t('grimoire_offline_copy'),
+    pageOf: t('grimoire_page_of'),
+    count: t('grimoire_count'),
     errors: {
       'grimoire-not-linked': t('grimoire_error_not_linked'),
       'grimoire-rejected': t('grimoire_error_rejected'),
       'grimoire-code-invalid': t('grimoire_error_code'),
       'grimoire-pair-refused': t('grimoire_error_code'),
       'grimoire-device-missing': t('grimoire_error_device_missing'),
-      'grimoire-offline': t('grimoire_offline')
+      'grimoire-offline': t('grimoire_offline'),
+      'grimoire-pdf-too-big': t('grimoire_pdf_too_big'),
+      'grimoire-pdf-missing': t('grimoire_pdf_missing')
     }
   };
 
@@ -82,8 +118,8 @@ body {
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
 }
-.g-wrap { max-width: 1040px; margin: 0 auto; padding: 28px 28px 64px; }
-.g-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+.g-wrap { max-width: 1180px; margin: 0 auto; padding: 24px 28px 48px; }
+.g-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
 .g-mark {
   width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center;
   background: var(--bg-card, #17171f); border: 1px solid var(--border-color, #2a2a36);
@@ -96,21 +132,23 @@ body {
   display: inline-flex; align-items: center; gap: 7px; font-size: 12px;
   color: var(--text-secondary, #9a9aac); background: var(--bg-card, #17171f);
   border: 1px solid var(--border-color, #2a2a36); border-radius: 999px; padding: 5px 11px;
+  max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.g-dot { width: 7px; height: 7px; border-radius: 50%; background: #6b7280; }
+.g-dot { width: 7px; height: 7px; border-radius: 50%; background: #6b7280; flex: none; }
 .g-dot.on { background: #34d399; }
 .g-btn {
   appearance: none; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
   color: var(--text-primary, #f4f4f8); background: var(--bg-card, #17171f);
   border: 1px solid var(--border-color, #2a2a36); border-radius: 9px; padding: 8px 13px;
   transition: background .15s ease, border-color .15s ease;
+  white-space: nowrap;
 }
 .g-btn:hover { background: var(--bg-hover, #20202b); border-color: #3a3a4a; }
 .g-btn:disabled { opacity: .55; cursor: default; }
 .g-btn.primary { background: var(--accent, #7f8cff); border-color: var(--accent, #7f8cff); color: #0b0b12; }
 .g-btn.danger { color: #fca5a5; }
 .g-btn.danger:hover { background: rgba(248,113,113,.12); border-color: rgba(248,113,113,.4); }
-.g-body { margin-top: 6px; }
+.g-view[hidden] { display: none !important; }
 .g-card {
   background: var(--bg-card, #17171f); border: 1px solid var(--border-color, #2a2a36);
   border-radius: 14px; padding: 22px;
@@ -126,44 +164,115 @@ body {
 .g-device-info { display: flex; flex-direction: column; gap: 2px; margin-right: auto; }
 .g-device-info strong { font-size: 13px; font-weight: 600; }
 .g-device-info span { font-size: 11px; color: var(--text-secondary, #9a9aac); font-variant-numeric: tabular-nums; }
-.g-hint { margin-top: 14px; font-size: 12px; color: var(--text-secondary, #9a9aac); }
+.g-hint { margin-top: 12px; font-size: 12px; color: var(--text-secondary, #9a9aac); line-height: 1.6; }
 .g-banner {
   margin: 0 0 14px; padding: 9px 12px; border-radius: 9px; font-size: 12px;
   color: #fcd34d; background: rgba(252,211,77,.08); border: 1px solid rgba(252,211,77,.25);
 }
-.g-shelf {
+.g-notice {
+  margin: 12px 0 0; padding: 9px 12px; border-radius: 9px; font-size: 12px;
+  color: #a7f3d0; background: rgba(52,211,153,.08); border: 1px solid rgba(52,211,153,.25);
+}
+.g-notice.error { color: #fca5a5; background: rgba(248,113,113,.08); border-color: rgba(248,113,113,.3); }
+
+/* The Kindle's home: its chips on the left, Sort on the right, the grid under them. */
+.g-nav { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.g-chips { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.g-chip {
+  appearance: none; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  padding: 8px 16px; border-radius: 999px; white-space: nowrap;
+  color: var(--text-secondary, #9a9aac); background: transparent;
+  border: 1px solid var(--border-color, #2a2a36);
+}
+.g-chip:hover { color: var(--text-primary, #f4f4f8); border-color: #3a3a4a; }
+.g-chip.on { color: var(--text-primary, #f4f4f8); background: var(--bg-card, #17171f); border-color: #4a4a5e; }
+.g-sort {
+  margin-left: auto; font: inherit; font-size: 12px; padding: 8px 10px; max-width: 200px;
+  color: var(--text-primary, #f4f4f8); background: var(--bg-card, #17171f);
+  border: 1px solid var(--border-color, #2a2a36); border-radius: 9px; outline: none;
+}
+.g-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.g-search {
+  flex: 1 1 220px; min-width: 160px; font: inherit; font-size: 12px; padding: 8px 11px;
+  color: var(--text-primary, #f4f4f8); background: var(--bg-app, #0f0f14);
+  border: 1px solid var(--border-color, #2a2a36); border-radius: 9px; outline: none;
+}
+.g-search:focus { border-color: var(--accent, #7f8cff); }
+.g-cache { font-size: 11px; color: #7dd3fc; margin-left: auto; }
+.g-crumb { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 16px 0 0; font-size: 12px; color: var(--text-secondary, #9a9aac); }
+.g-crumb b { color: var(--text-primary, #f4f4f8); font-weight: 600; }
+.g-crumb .g-btn { padding: 5px 10px; }
+.g-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; margin-top: 18px;
 }
 .g-book {
-  text-align: left; padding: 0; overflow: hidden; cursor: pointer;
-  background: var(--bg-card, #17171f); border: 1px solid var(--border-color, #2a2a36);
+  text-align: left; padding: 0; overflow: hidden; cursor: pointer; font: inherit;
+  background: var(--bg-app, #0f0f14); border: 1px solid var(--border-color, #2a2a36);
   border-radius: 13px; transition: transform .15s ease, border-color .15s ease;
 }
 .g-book:hover { transform: translateY(-2px); border-color: #3f3f52; }
 .g-thumb {
   aspect-ratio: 3 / 4; width: 100%; display: grid; place-items: center;
-  background: #0b0b10; overflow: hidden;
+  background: #0b0b10; overflow: hidden; position: relative;
 }
 .g-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .g-thumb .g-placeholder { color: #4b4b5c; font-size: 26px; }
-.g-book-meta { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 3px; }
+.g-book.folder .g-thumb { background: linear-gradient(160deg, #1b1b24, #121218); }
+.g-book.folder .g-thumb svg { width: 46%; height: auto; opacity: .75; }
+.g-book-meta { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 4px; }
 .g-book-name {
   font-size: 12.5px; font-weight: 600; color: var(--text-primary, #f4f4f8);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.g-book-pages { font-size: 11px; color: var(--text-secondary, #9a9aac); }
-.g-viewer {
-  position: fixed; inset: 0; z-index: 40; display: none;
-  background: rgba(6, 6, 10, .94); padding: 18px;
+.g-book-sub {
+  font-size: 10.5px; color: var(--text-secondary, #9a9aac); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.g-viewer.open { display: flex; flex-direction: column; gap: 12px; }
-.g-viewer-bar { display: flex; align-items: center; gap: 10px; }
-.g-viewer-title { font-size: 13px; font-weight: 600; margin-right: auto; }
-.g-viewer-stage { flex: 1; display: grid; place-items: center; min-height: 0; }
-.g-viewer-stage img { max-width: 100%; max-height: 100%; border-radius: 6px; background: #fff; }
-.g-viewer-msg { color: var(--text-secondary, #9a9aac); }
+
+/* A notebook, on this page: the whole page fits one screen, scaled down if need be. */
+.g-reader-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.g-reader-title { font-size: 14px; font-weight: 650; margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-page-input {
+  width: 58px; font: inherit; font-size: 12px; text-align: center; padding: 7px 6px;
+  color: var(--text-primary, #f4f4f8); background: var(--bg-card, #17171f);
+  border: 1px solid var(--border-color, #2a2a36); border-radius: 8px; outline: none;
+}
+.g-page-total { font-size: 11px; color: var(--text-secondary, #9a9aac); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.g-page-stage {
+  height: calc(100vh - 178px); min-height: 240px; display: grid; place-items: center;
+  background: #0b0b10; border: 1px solid var(--border-color, #2a2a36); border-radius: 14px;
+  padding: 14px; overflow: hidden;
+}
+.g-page-stage img {
+  max-width: 100%; max-height: 100%; width: auto; height: auto; display: block;
+  object-fit: contain; background: #fff; border-radius: 4px;
+}
+.g-msg { color: var(--text-secondary, #9a9aac); display: flex; align-items: center; gap: 8px; font-size: 12px; }
+
+/* Live view: the Kindle's own stream, drawn on a canvas, scaled to the window. */
+.g-live-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.g-live-head strong { font-size: 14px; }
+.g-live-note { font-size: 11px; color: var(--text-secondary, #9a9aac); margin-right: auto; }
+.g-live-stage {
+  height: calc(100vh - 178px); min-height: 260px; display: grid; place-items: center;
+  background: #0b0b10; border: 1px solid var(--border-color, #2a2a36); border-radius: 14px;
+  padding: 12px; overflow: hidden;
+}
+.g-live-frame { position: relative; display: inline-block; line-height: 0; max-width: 100%; max-height: 100%; }
+.g-live-frame canvas.screen {
+  display: block; max-width: 100%; height: auto; max-height: calc(100vh - 202px); width: auto;
+  background: #fff; border-radius: 4px;
+}
+.g-live-frame canvas.screen.inverted { filter: invert(1); }
+.g-live-frame canvas.layer { position: absolute; pointer-events: none; image-rendering: auto; }
+.g-live-frame .pen {
+  position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+  background: #f03c28; box-shadow: 0 0 0 2px rgba(255,255,255,.85), 0 0 0 3px rgba(0,0,0,.45);
+  pointer-events: none; display: none;
+}
+.g-live-frame .pen.on { display: block; }
 .g-modal {
-  position: fixed; inset: 0; z-index: 50; display: none; place-items: center;
+  position: fixed; inset: 0; z-index: 60; display: none; place-items: center;
   background: rgba(6,6,10,.72); padding: 20px;
 }
 .g-modal.open { display: grid; }
@@ -205,10 +314,67 @@ body {
     </div>
     <span class="g-status"><span class="g-dot" id="g-dot"></span><span id="g-status">${L.noKindle}</span></span>
     <button class="g-btn" id="g-find">${L.find}</button>
+    <button class="g-btn" id="g-live-open" hidden>${L.live}</button>
     <button class="g-btn" id="g-refresh" hidden>${L.refresh}</button>
     <button class="g-btn danger" id="g-unlink" hidden>${L.unlink}</button>
   </div>
-  <div class="g-body" id="g-body"></div>
+
+  <div class="g-view" id="g-library">
+    <div class="g-nav">
+      <div class="g-chips" role="tablist">
+        <button class="g-chip" id="g-chip-all" data-filter="0" role="tab">${L.all}</button>
+        <button class="g-chip" id="g-chip-notebooks" data-filter="1" role="tab">${L.notebooks}</button>
+        <button class="g-chip" id="g-chip-folders" data-filter="2" role="tab">${L.folders}</button>
+      </div>
+      <select class="g-sort" id="g-sort" aria-label="${L.sort}">
+        <option value="name">${L.sortName}</option>
+        <option value="recent">${L.sortRecent}</option>
+        <option value="pages">${L.sortPages}</option>
+      </select>
+    </div>
+    <div class="g-tools">
+      <input class="g-search" id="g-search" type="search" placeholder="${L.search}">
+      <button class="g-btn" data-add-pdf="1">${L.addPdf}</button>
+      <span class="g-cache" id="g-cache"></span>
+    </div>
+    <div class="g-crumb" id="g-crumb" hidden></div>
+    <div id="g-banner"></div>
+    <div class="g-notice" id="g-notice" hidden></div>
+    <div id="g-body"></div>
+  </div>
+
+  <div class="g-view" id="g-reader" hidden>
+    <div class="g-reader-head">
+      <button class="g-btn" id="g-reader-back">${L.back}</button>
+      <span class="g-reader-title" id="g-reader-title"></span>
+      <button class="g-btn" id="g-reader-prev">${L.previous}</button>
+      <input class="g-page-input" id="g-reader-page" inputmode="numeric" min="1" value="1" aria-label="${L.pageOf}">
+      <span class="g-page-total" id="g-reader-total"></span>
+      <button class="g-btn" id="g-reader-next">${L.next}</button>
+    </div>
+    <div class="g-page-stage" id="g-reader-stage">
+      <div class="g-msg" id="g-reader-msg"><span class="g-spinner"></span> ${L.loading}</div>
+      <img id="g-reader-img" alt="" hidden>
+    </div>
+  </div>
+
+  <div class="g-view" id="g-live" hidden>
+    <div class="g-live-head">
+      <button class="g-btn" id="g-live-back">${L.back}</button>
+      <strong>${L.liveTitle}</strong>
+      <span class="g-live-note" id="g-live-note">${L.liveHint}</span>
+    </div>
+    <div class="g-live-stage" id="g-live-stage">
+      <div class="g-msg" id="g-live-msg"><span class="g-spinner"></span> ${L.liveStarting}</div>
+      <div class="g-live-frame" id="g-live-frame" hidden>
+        <canvas class="screen" id="g-live-canvas" width="1" height="1"></canvas>
+        <canvas class="layer" id="g-live-layer-0" hidden></canvas>
+        <canvas class="layer" id="g-live-layer-1" hidden></canvas>
+        <canvas class="layer" id="g-live-layer-2" hidden></canvas>
+        <div class="pen" id="g-live-pen"></div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <div class="g-modal" id="g-code-modal" role="dialog" aria-modal="true">
@@ -224,19 +390,6 @@ body {
   </div>
 </div>
 
-<div class="g-viewer" id="g-viewer">
-  <div class="g-viewer-bar">
-    <span class="g-viewer-title" id="g-viewer-title"></span>
-    <button class="g-btn" id="g-viewer-prev">${L.previous}</button>
-    <button class="g-btn" id="g-viewer-next">${L.next}</button>
-    <button class="g-btn" id="g-viewer-close">${L.close}</button>
-  </div>
-  <div class="g-viewer-stage">
-    <div class="g-viewer-msg" id="g-viewer-msg">${L.loading}</div>
-    <img id="g-viewer-img" alt="" hidden>
-  </div>
-</div>
-
 <script>
 (function () {
   var L = ${locale};
@@ -248,7 +401,19 @@ body {
     devices: null,
     busy: false,
     pendingDevice: null,
-    viewer: null
+    filter: 0,
+    folder: '',
+    query: '',
+    sort: 'name',
+    cache: null,
+    sending: false,
+    notice: '',
+    noticeTimer: null,
+    noticeError: false,
+    view: 'library',
+    reader: null,
+    readerSeq: 0,
+    live: null
   };
 
   function el(id) { return document.getElementById(id); }
@@ -266,6 +431,76 @@ body {
     }
     return state.status.links[0] || null;
   }
+  function fmtDate(seconds) {
+    if (!seconds) return '';
+    try { return new Date(seconds * 1000).toLocaleDateString(); } catch (e) { return ''; }
+  }
+  function fmtSize(bytes) {
+    if (!bytes) return '';
+    if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+  }
+  function notebooks() { return (state.manifest && state.manifest.notebooks) || []; }
+
+  // --- Folders: the manifests carry each notebook's folder path, and the Kindle's home shows the
+  // ones directly under the folder it is in. A path with no notebook on it is still a folder when
+  // something lives under it.
+
+  function normFolder(value) {
+    return String(value == null ? '' : value).replace(/^\\/+/, '').replace(/\\/+$/, '');
+  }
+  function folderLeaf(path) {
+    var at = path.lastIndexOf('/');
+    return at < 0 ? path : path.slice(at + 1);
+  }
+  function childFolders(path) {
+    var seen = {};
+    var out = [];
+    var prefix = path ? path + '/' : '';
+    for (var i = 0; i < notebooks().length; i++) {
+      var f = normFolder(notebooks()[i].folder);
+      if (!f) continue;
+      if (path && f.indexOf(prefix) !== 0) continue;
+      var rest = path ? f.slice(prefix.length) : f;
+      if (!rest) continue;
+      var leaf = rest.split('/')[0];
+      var full = prefix + leaf;
+      if (seen[full]) continue;
+      seen[full] = true;
+      out.push(full);
+    }
+    out.sort(function (a, b) { return folderLeaf(a).localeCompare(folderLeaf(b)); });
+    return out;
+  }
+  function folderCount(path) {
+    var prefix = path + '/';
+    var n = 0;
+    for (var i = 0; i < notebooks().length; i++) {
+      var f = normFolder(notebooks()[i].folder);
+      if (f === path || f.indexOf(prefix) === 0) n += 1;
+    }
+    return n;
+  }
+
+  function showNotice(text, isError) {
+    state.notice = text || '';
+    state.noticeError = !!isError;
+    if (state.noticeTimer) clearTimeout(state.noticeTimer);
+    renderNotice();
+    if (state.notice) {
+      state.noticeTimer = setTimeout(function () {
+        state.notice = '';
+        renderNotice();
+      }, 7000);
+    }
+  }
+  function renderNotice() {
+    var node = el('g-notice');
+    if (!node) return;
+    node.hidden = !state.notice;
+    node.textContent = state.notice;
+    node.className = 'g-notice' + (state.noticeError ? ' error' : '');
+  }
 
   function renderBar() {
     var link = currentLink();
@@ -273,30 +508,46 @@ body {
     el('g-dot').className = 'g-dot' + (link && link.online ? ' on' : '');
     el('g-refresh').hidden = !link;
     el('g-unlink').hidden = !link;
+    el('g-live-open').hidden = !link;
     el('g-find').hidden = !!link;
+    updateAddButtons();
+  }
+  function updateAddButtons() {
+    var buttons = document.querySelectorAll('[data-add-pdf]');
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].disabled = state.sending || !state.linkId;
+    }
   }
 
-  function renderEmpty() {
-    el('g-body').innerHTML =
-      '<div class="g-card g-empty">' +
-        '<h2>' + esc(L.noDevices) + '</h2>' +
-        '<ol class="g-steps">' +
-          '<li>' + esc(L.step1) + '</li>' +
-          '<li>' + esc(L.step2) + '</li>' +
-          '<li>' + esc(L.step3) + '</li>' +
-        '</ol>' +
-      '</div>';
+  function showView(view) {
+    state.view = view;
+    el('g-library').hidden = view !== 'library';
+    el('g-reader').hidden = view !== 'reader';
+    el('g-live').hidden = view !== 'live';
+  }
+
+  // --- Library -------------------------------------------------------------
+
+  function renderEmptyDevices() {
+    return '<div class="g-card g-empty">' +
+      '<h2>' + esc(L.noDevices) + '</h2>' +
+      '<ol class="g-steps">' +
+        '<li>' + esc(L.step1) + '</li>' +
+        '<li>' + esc(L.step2) + '</li>' +
+        '<li>' + esc(L.step3) + '</li>' +
+      '</ol>' +
+    '</div>';
   }
 
   function renderDevices(devices) {
-    if (!devices || !devices.length) { renderEmpty(); return; }
+    if (!devices || !devices.length) { el('g-body').innerHTML = renderEmptyDevices(); return; }
     var html = '<div class="g-card"><h2>' + esc(L.find) + '</h2><div class="g-list">';
     for (var i = 0; i < devices.length; i++) {
       var device = devices[i];
       html += '<div class="g-device">' +
         '<div class="g-device-info"><strong>' + esc(device.name) + '</strong>' +
         '<span>' + esc(device.host + ':' + device.port) + '</span></div>' +
-        '<button class="g-btn primary" data-link-device="' + esc(device.id) + '">' + esc(L.link) + '</button>' +
+        '<button class="g-btn primary" data-link-device="' + esc(device.id) + '"' + (state.busy ? ' disabled' : '') + '>' + esc(L.link) + '</button>' +
       '</div>';
     }
     html += '</div></div>';
@@ -310,56 +561,159 @@ body {
     }
   }
 
-  function renderShelf() {
+  // What the Kindle's home shows for the chips, the folder and the search: folders first, then
+  // notebooks, as on the device. A search looks through every folder, as the Kindle's does.
+  function visibleItems() {
+    var query = state.query.trim().toLowerCase();
+    var all = notebooks();
+    var folders = [];
+    var books = [];
+    var i;
+    if (query) {
+      if (state.filter !== 1) {
+        for (i = 0; i < all.length; i++) {
+          var f = normFolder(all[i].folder);
+          if (!f) continue;
+          var leaf = folderLeaf(f);
+          if (leaf.toLowerCase().indexOf(query) < 0) continue;
+          if (folders.indexOf(f) < 0) folders.push(f);
+        }
+      }
+      if (state.filter !== 2) {
+        for (i = 0; i < all.length; i++) {
+          if (all[i].name.toLowerCase().indexOf(query) >= 0) books.push(all[i]);
+        }
+      }
+    } else {
+      if (state.filter !== 1) folders = childFolders(state.folder);
+      if (state.filter !== 2) {
+        for (i = 0; i < all.length; i++) {
+          if (normFolder(all[i].folder) === state.folder) books.push(all[i]);
+        }
+      }
+    }
+
+    var items = [];
+    for (i = 0; i < folders.length; i++) {
+      items.push({ type: 'folder', path: folders[i], name: folderLeaf(folders[i]), count: folderCount(folders[i]) });
+    }
+    items.sort(function (a, b) { return a.name.localeCompare(b.name); });
+    books.sort(function (a, b) {
+      if (state.sort === 'recent') return (b.updatedAt || 0) - (a.updatedAt || 0) || a.name.localeCompare(b.name);
+      if (state.sort === 'pages') return (b.pageCount || 0) - (a.pageCount || 0) || a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name);
+    });
+    return items.concat(books.map(function (nb) { return { type: 'notebook', notebook: nb }; }));
+  }
+
+  var FOLDER_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.2l2 2.5h7.8A2.5 2.5 0 0 1 21 10v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17V7.5z"></path></svg>';
+
+  function renderLibrary() {
     var link = currentLink();
-    if (!link) { renderEmpty(); return; }
+    if (!link) {
+      el('g-crumb').hidden = true;
+      el('g-banner').innerHTML = '';
+      el('g-body').innerHTML = renderEmptyDevices();
+      return;
+    }
     var manifest = state.manifest;
+    el('g-banner').innerHTML = manifest && manifest.stale
+      ? '<div class="g-banner">' + esc(manifest.cached ? L.offlineCopy : L.stale) + '</div>'
+      : '';
+
+    var chips = document.querySelectorAll('.g-chip');
+    for (var c = 0; c < chips.length; c++) {
+      var on = Number(chips[c].getAttribute('data-filter')) === state.filter;
+      chips[c].className = 'g-chip' + (on ? ' on' : '');
+      chips[c].setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    el('g-sort').value = state.sort;
+
+    var crumb = el('g-crumb');
+    if (state.folder) {
+      var parts = state.folder.split('/');
+      var html = '<button class="g-btn" id="g-crumb-up">' + esc(L.back) + '</button><span>' + esc(L.notebooks) + ' › </span>';
+      var walked = '';
+      for (var p = 0; p < parts.length; p++) {
+        walked = walked ? walked + '/' + parts[p] : parts[p];
+        html += p === parts.length - 1
+          ? '<b>' + esc(parts[p]) + '</b>'
+          : '<span>' + esc(parts[p]) + ' › </span>';
+      }
+      crumb.innerHTML = html;
+      crumb.hidden = false;
+      el('g-crumb-up').addEventListener('click', goUp);
+    } else {
+      crumb.innerHTML = '';
+      crumb.hidden = true;
+    }
+
+    var items = visibleItems();
+    var total = notebooks().length;
+    renderGrid(items, total);
+    renderNotice();
+    updateAddButtons();
+    loadCache();
+  }
+
+  function renderGrid(items, total) {
+    var grid = el('g-grid');
+    if (!grid) {
+      grid = document.createElement('div');
+      grid.className = 'g-grid';
+      grid.id = 'g-grid';
+      el('g-body').innerHTML = '';
+      el('g-body').appendChild(grid);
+    }
+    if (!items.length) {
+      var empty = total === 0 ? L.noNotebooks : (state.query.trim() ? L.noMatches : (state.folder ? L.folderEmpty : L.noNotebooks));
+      grid.innerHTML = '<p class="g-hint">' + esc(empty) + '</p>';
+      return;
+    }
+    var revision = (state.manifest && state.manifest.revision) || '';
     var html = '';
-    if (manifest && manifest.stale) {
-      html += '<div class="g-banner">' + esc(L.stale) + '</div>';
-    }
-    html += '<div class="g-card"><h2>' + esc(L.notebooks) + '</h2>';
-    if (!manifest) {
-      html += '<p class="g-hint"><span class="g-spinner"></span> ' + esc(L.loading) + '</p></div>';
-      el('g-body').innerHTML = html;
-      return;
-    }
-    if (!manifest.notebooks.length) {
-      html += '<p class="g-hint">' + esc(manifest.error ? errorText(manifest.error) : L.noNotebooks) + '</p></div>';
-      el('g-body').innerHTML = html;
-      return;
-    }
-    html += '<div class="g-shelf">';
-    for (var i = 0; i < manifest.notebooks.length; i++) {
-      var nb = manifest.notebooks[i];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      if (item.type === 'folder') {
+        html += '<button class="g-book folder" data-folder="' + esc(item.path) + '">' +
+          '<div class="g-thumb">' + FOLDER_SVG + '</div>' +
+          '<div class="g-book-meta"><span class="g-book-name">' + esc(item.name) + '</span>' +
+          '<span class="g-book-sub">' + esc(L.folderCount.replace('{count}', String(item.count))) + '</span></div>' +
+        '</button>';
+        continue;
+      }
+      var nb = item.notebook;
+      var sub = [L.pages.replace('{count}', String(nb.pageCount))];
+      var when = fmtDate(nb.updatedAt);
+      if (when) sub.push(when);
       html += '<button class="g-book" data-notebook="' + esc(nb.id) + '">' +
         '<div class="g-thumb" data-thumb="' + esc(nb.id) + '"><span class="g-placeholder">▤</span></div>' +
         '<div class="g-book-meta"><span class="g-book-name">' + esc(nb.name) + '</span>' +
-        '<span class="g-book-pages">' + esc(L.pages.replace('{count}', String(nb.pageCount))) + '</span></div>' +
+        '<span class="g-book-sub">' + esc(sub.join(' · ')) + '</span></div>' +
       '</button>';
     }
-    html += '</div></div>';
-    el('g-body').innerHTML = html;
-
-    var books = el('g-body').querySelectorAll('[data-notebook]');
-    for (var b = 0; b < books.length; b++) {
-      books[b].addEventListener('click', function (event) {
-        openNotebook(event.currentTarget.getAttribute('data-notebook'));
-      });
-    }
-    loadThumbs(manifest.notebooks);
+    grid.innerHTML = html;
+    grid.onclick = function (event) {
+      var folder = event.target.closest && event.target.closest('[data-folder]');
+      if (folder) { openFolder(folder.getAttribute('data-folder')); return; }
+      var book = event.target.closest && event.target.closest('[data-notebook]');
+      if (book) openReader(book.getAttribute('data-notebook'));
+    };
+    loadThumbs(items, revision);
   }
 
-  function loadThumbs(notebooks) {
+  function loadThumbs(items, revision) {
+    var books = items.filter(function (item) { return item.type === 'notebook'; });
     var index = 0;
-    var revision = (state.manifest && state.manifest.revision) || '';
     function next() {
-      if (index >= notebooks.length) return;
-      var nb = notebooks[index++];
+      if (index >= books.length || state.view !== 'library') return;
+      var nb = books[index++].notebook;
       api.grimoireThumbnail(state.linkId, nb.id, revision).then(function (res) {
-        if (!res || !res.ok) { next(); return; }
-        var holder = document.querySelector('[data-thumb="' + nb.id + '"]');
-        if (holder) holder.innerHTML = '<img alt="" src="' + res.dataUrl + '">';
+        if (res && res.ok) {
+          var holder = document.querySelector('[data-thumb="' + nb.id + '"]');
+          if (holder) holder.innerHTML = '<img alt="" src="' + res.dataUrl + '">';
+        }
         next();
       }).catch(function () { next(); });
     }
@@ -367,23 +721,57 @@ body {
     next();
   }
 
-  function refresh() {
+  function openFolder(path) {
+    state.folder = path;
+    state.query = '';
+    el('g-search').value = '';
+    renderLibrary();
+  }
+  function goUp() {
+    var at = state.folder.lastIndexOf('/');
+    state.folder = at < 0 ? '' : state.folder.slice(0, at);
+    renderLibrary();
+  }
+
+  function loadCache() {
+    if (!state.linkId) { state.cache = null; return; }
+    api.grimoireCache(state.linkId).then(function (res) {
+      if (!res || !res.ok) return;
+      state.cache = res.cache || null;
+      var node = el('g-cache');
+      if (!node || !state.cache) return;
+      if (state.cache.pages > 0) {
+        node.textContent = L.cached.replace('{count}', String(state.cache.pages)) + (state.cache.bytes ? ' · ' + fmtSize(state.cache.bytes) : '');
+      } else {
+        node.textContent = L.saving;
+      }
+    }).catch(function () {});
+  }
+
+  function refresh(force) {
     return api.grimoireStatus().then(function (status) {
       state.status = status || { links: [] };
       var link = currentLink();
       state.linkId = link ? link.id : null;
       renderBar();
-      if (!link) { state.manifest = null; renderEmpty(); return; }
-      return api.grimoireManifest(link.id, false).then(function (res) {
-        if (res && res.ok) {
-          state.manifest = res.manifest;
-        } else {
-          state.manifest = { notebooks: [], revision: '', stale: true, error: res && res.error };
-        }
-        renderShelf();
+      if (!link) {
+        state.manifest = null;
+        state.cache = null;
+        closeReader();
+        closeLive(true);
+        showView('library');
+        renderLibrary();
+        return;
+      }
+      return api.grimoireManifest(link.id, !!force).then(function (res) {
+        if (res && res.ok) state.manifest = res.manifest;
+        else state.manifest = { notebooks: [], revision: '', stale: true, error: res && res.error };
+        if (state.folder && childFolders(state.folder).length === 0 && visibleItems().length === 0) state.folder = '';
+        if (state.view === 'library') renderLibrary();
       });
     }).catch(function () {
-      renderEmpty();
+      state.manifest = null;
+      renderLibrary();
     });
   }
 
@@ -404,7 +792,7 @@ body {
     }).catch(function () {
       state.busy = false;
       el('g-find').disabled = false;
-      renderEmpty();
+      renderLibrary();
     });
   }
 
@@ -425,7 +813,7 @@ body {
   }
 
   function submitCode() {
-    var code = el('g-code-input').value.replace(/\D/g, '');
+    var code = el('g-code-input').value.replace(/\\D/g, '');
     if (code.length !== 6) {
       el('g-code-error').textContent = errorText('grimoire-code-invalid');
       return;
@@ -440,7 +828,7 @@ body {
       el('g-code-modal').classList.remove('open');
       state.pendingDevice = null;
       state.linkId = res.link && res.link.id;
-      refresh();
+      refresh(true);
     });
   }
 
@@ -451,68 +839,331 @@ body {
     api.grimoireUnlink(link.id).then(function () {
       state.linkId = null;
       state.manifest = null;
-      refresh();
+      state.cache = null;
+      state.folder = '';
+      closeReader();
+      closeLive(true);
+      showView('library');
+      refresh(true);
     });
   }
 
-  function openNotebook(notebookId) {
-    var nb = null;
-    var list = (state.manifest && state.manifest.notebooks) || [];
-    for (var i = 0; i < list.length; i++) if (list[i].id === notebookId) nb = list[i];
-    if (!nb) return;
-    state.viewer = { notebook: nb, page: 1 };
-    el('g-viewer-title').textContent = nb.name;
-    el('g-viewer').classList.add('open');
-    loadPage();
-  }
-
-  function loadPage() {
-    var viewer = state.viewer;
-    if (!viewer) return;
-    var nb = viewer.notebook;
-    el('g-viewer-msg').hidden = false;
-    el('g-viewer-msg').textContent = L.loading;
-    el('g-viewer-img').hidden = true;
-    el('g-viewer-prev').disabled = viewer.page <= 1;
-    el('g-viewer-next').disabled = viewer.page >= nb.pageCount;
-    el('g-viewer-title').textContent = nb.name + ' · ' + viewer.page + ' / ' + nb.pageCount;
-    api.grimoirePage(state.linkId, nb.id, viewer.page).then(function (res) {
-      if (!state.viewer || state.viewer.page !== viewer.page) return;
-      if (!res || !res.ok) {
-        el('g-viewer-msg').textContent = errorText(res && res.error);
+  function addPdf() {
+    if (!state.linkId || state.sending) return;
+    state.sending = true;
+    updateAddButtons();
+    showNotice(L.sendingPdf.replace('{name}', 'PDF'));
+    api.grimoireAddPdf(state.linkId).then(function (res) {
+      state.sending = false;
+      updateAddButtons();
+      if (!res || (res.ok && res.canceled)) {
+        showNotice('');
         return;
       }
-      el('g-viewer-msg').hidden = true;
-      var img = el('g-viewer-img');
+      if (!res.ok) {
+        showNotice(errorText(res.error), true);
+        return;
+      }
+      showNotice(L.sentPdf.replace('{name}', res.name || 'PDF'));
+      refresh(true);
+    }).catch(function () {
+      state.sending = false;
+      updateAddButtons();
+      showNotice(L.pdfMissing, true);
+    });
+  }
+
+  // --- A notebook, on this page -------------------------------------------
+
+  function openReader(notebookId) {
+    var nb = null;
+    for (var i = 0; i < notebooks().length; i++) {
+      if (notebooks()[i].id === notebookId) nb = notebooks()[i];
+    }
+    if (!nb) return;
+    closeLive(true);
+    state.reader = { notebook: nb, page: 1 };
+    showView('reader');
+    el('g-reader-title').textContent = nb.name;
+    el('g-reader-page').max = String(nb.pageCount);
+    el('g-reader-page').value = '1';
+    el('g-reader-total').textContent = '/ ' + nb.pageCount;
+    renderReaderNav();
+    loadReaderPage();
+  }
+
+  function renderReaderNav() {
+    var reader = state.reader;
+    if (!reader) return;
+    el('g-reader-prev').disabled = reader.page <= 1;
+    el('g-reader-next').disabled = reader.page >= reader.notebook.pageCount;
+    el('g-reader-page').value = String(reader.page);
+  }
+
+  function loadReaderPage() {
+    var reader = state.reader;
+    if (!reader) return;
+    var seq = ++state.readerSeq;
+    var img = el('g-reader-img');
+    img.hidden = true;
+    img.removeAttribute('src');
+    el('g-reader-msg').hidden = false;
+    el('g-reader-msg').innerHTML = '<span class="g-spinner"></span> ' + esc(L.loading);
+    renderReaderNav();
+    api.grimoirePage(state.linkId, reader.notebook.id, reader.page).then(function (res) {
+      if (!state.reader || state.readerSeq !== seq) return;
+      if (!res || !res.ok) {
+        el('g-reader-msg').hidden = false;
+        el('g-reader-msg').textContent = errorText(res && res.error);
+        return;
+      }
+      el('g-reader-msg').hidden = true;
       img.src = res.dataUrl;
       img.hidden = false;
     }).catch(function () {
-      el('g-viewer-msg').textContent = L.offline;
+      if (state.readerSeq !== seq) return;
+      el('g-reader-msg').hidden = false;
+      el('g-reader-msg').textContent = L.offline;
     });
   }
 
-  function closeViewer() {
-    state.viewer = null;
-    el('g-viewer').classList.remove('open');
-    el('g-viewer-img').src = '';
+  function setReaderPage(page) {
+    var reader = state.reader;
+    if (!reader) return;
+    var next = Math.floor(Number(page));
+    if (!Number.isFinite(next)) { renderReaderNav(); return; }
+    next = Math.max(1, Math.min(reader.notebook.pageCount, next));
+    if (next === reader.page) { renderReaderNav(); return; }
+    reader.page = next;
+    loadReaderPage();
+  }
+  function stepReader(delta) {
+    if (!state.reader) return;
+    setReaderPage(state.reader.page + delta);
+  }
+  function closeReader() {
+    state.reader = null;
+    state.readerSeq += 1;
+    el('g-reader-img').removeAttribute('src');
+    if (state.view === 'reader') showView('library');
   }
 
-  function step(delta) {
-    if (!state.viewer) return;
-    var next = state.viewer.page + delta;
-    if (next < 1 || next > state.viewer.notebook.pageCount) return;
-    state.viewer.page = next;
-    loadPage();
+  // --- Live view: the Kindle's own stream (Share > Live), through the link --
+
+  function LiveFrames() {
+    this.parts = [];
+    this.size = 0;
   }
+  LiveFrames.prototype.push = function (chunk) {
+    if (!chunk || !chunk.length) return [];
+    var bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+    this.parts.push(bytes);
+    this.size += bytes.length;
+    var out = [];
+    for (;;) {
+      if (this.size < 5) break;
+      var all = new Uint8Array(this.size);
+      var at = 0;
+      for (var i = 0; i < this.parts.length; i++) { all.set(this.parts[i], at); at += this.parts[i].length; }
+      var len = all[0] | all[1] << 8 | all[2] << 16 | (all[3] << 24 >>> 0);
+      if (len < 1 || len > 64 * 1024 * 1024) { this.parts = []; this.size = 0; throw new Error('bad frame'); }
+      if (this.size < 4 + len) break;
+      out.push({ type: all[4], body: all.subarray(5, 4 + len), head: all });
+      this.parts = [all.subarray(4 + len)];
+      this.size = all.length - 4 - len;
+    }
+    return out;
+  };
+
+  function u16(body, at) { return body[at] | body[at + 1] << 8; }
+
+  function liveCanvas() { return el('g-live-canvas'); }
+
+  function liveHello(body, gen) {
+    var w = u16(body, 2);
+    var h = u16(body, 4);
+    if (!w || !h) return;
+    var canvas = liveCanvas();
+    canvas.width = w;
+    canvas.height = h;
+    var ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    el('g-live-frame').hidden = false;
+    el('g-live-msg').hidden = true;
+    for (var i = 0; i < 3; i++) {
+      var layer = el('g-live-layer-' + i);
+      layer.hidden = true;
+      layer.width = 1;
+      layer.height = 1;
+    }
+    return gen;
+  }
+
+  function liveTile(body, gen) {
+    if (gen !== state.liveGen) return;
+    var x = u16(body, 0), y = u16(body, 2), w = u16(body, 4), h = u16(body, 6);
+    if (!w || !h || body.length <= 8) return;
+    var png = body.subarray(8);
+    var image = new Blob([png], { type: 'image/png' });
+    createImageBitmap(image).then(function (bitmap) {
+      if (gen !== state.liveGen) { bitmap.close && bitmap.close(); return; }
+      var ctx = liveCanvas().getContext('2d');
+      ctx.drawImage(bitmap, x, y, w, h);
+      bitmap.close && bitmap.close();
+    }).catch(function () {});
+  }
+
+  function liveLayer(body, gen) {
+    if (gen !== state.liveGen) return;
+    var index = body[0];
+    if (index > 2) return;
+    var x = u16(body, 2), y = u16(body, 4), w = u16(body, 6), h = u16(body, 8);
+    var layer = el('g-live-layer-' + index);
+    if (!w || !h || body.length <= 10) {
+      layer.hidden = true;
+      return;
+    }
+    var png = body.subarray(10);
+    var frame = el('g-live-frame');
+    var screen = liveCanvas();
+    createImageBitmap(new Blob([png], { type: 'image/png' })).then(function (bitmap) {
+      if (gen !== state.liveGen) { bitmap.close && bitmap.close(); return; }
+      layer.width = w;
+      layer.height = h;
+      var ctx = layer.getContext('2d');
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close && bitmap.close();
+      // The layer sits where it does on the screen, as a share of the picture: the canvas is
+      // scaled by CSS, and so is what is over it.
+      layer.style.left = (x / screen.width * 100) + '%';
+      layer.style.top = (y / screen.height * 100) + '%';
+      layer.style.width = (w / screen.width * 100) + '%';
+      layer.style.height = (h / screen.height * 100) + '%';
+      layer.hidden = false;
+      frame.hidden = false;
+    }).catch(function () {});
+  }
+
+  function liveState(body) {
+    var linkState = body[0] || 0;
+    var inverted = !!body[1];
+    liveCanvas().className = 'screen' + (inverted ? ' inverted' : '');
+    if (linkState === 3) { liveEnded(L.liveEnded); return; }
+    if (linkState === 1) el('g-live-note').textContent = L.liveAsleep;
+    else if (linkState === 0) el('g-live-note').textContent = L.liveHint;
+  }
+
+  function livePen(body) {
+    var pen = el('g-live-pen');
+    var screen = liveCanvas();
+    if (!body[4] || !screen.width) { pen.className = 'pen'; return; }
+    var x = u16(body, 0), y = u16(body, 2);
+    pen.className = 'pen on';
+    pen.style.left = (x / screen.width * 100) + '%';
+    pen.style.top = (y / screen.height * 100) + '%';
+  }
+
+  function openLive() {
+    if (!state.linkId || state.live) return;
+    // (a notebook open under it is put away: Live view is the whole view, as the Kindle's is)
+    state.reader = null;
+    state.readerSeq += 1;
+    state.live = { frames: new LiveFrames(), gen: 0, unsubscribe: null, stopped: false };
+    state.liveGen = 0;
+    el('g-live-frame').hidden = true;
+    el('g-live-msg').hidden = false;
+    el('g-live-msg').innerHTML = '<span class="g-spinner"></span> ' + esc(L.liveStarting);
+    el('g-live-note').textContent = L.liveHint;
+    el('g-live-pen').className = 'pen';
+    showView('live');
+
+    var linkId = state.linkId;
+    var live = state.live;
+    live.unsubscribe = api.onGrimoireLive(function (chunk) {
+      if (state.live !== live) return;
+      var frames;
+      try { frames = live.frames.push(chunk); } catch (e) { liveEnded(L.liveEnded); return; }
+      for (var i = 0; i < frames.length; i++) {
+        var frame = frames[i];
+        if (frame.type === 1) {
+          state.liveGen = ++live.gen;
+          liveHello(frame.body, live.gen);
+        } else if (frame.type === 2) {
+          liveTile(frame.body, live.gen);
+        } else if (frame.type === 5) {
+          liveState(frame.body);
+        } else if (frame.type === 6) {
+          livePen(frame.body);
+        } else if (frame.type === 9) {
+          liveLayer(frame.body, live.gen);
+        }
+      }
+    }, function (error) {
+      if (state.live !== live) return;
+      liveEnded(error && error !== 'grimoire-live-ended' ? errorText(error) : L.liveEnded);
+    });
+    api.grimoireLiveStart(linkId).then(function (res) {
+      if (state.live !== live) return;
+      if (!res || !res.ok) liveEnded(errorText(res && res.error));
+    }).catch(function () {
+      if (state.live !== live) return;
+      liveEnded(L.offline);
+    });
+  }
+
+  function liveEnded(message) {
+    var live = state.live;
+    if (!live) return;
+    if (live.unsubscribe) { try { live.unsubscribe(); } catch (e) {} live.unsubscribe = null; }
+    live.stopped = true;
+    if (state.linkId) api.grimoireLiveStop(state.linkId).catch(function () {});
+    el('g-live-msg').hidden = false;
+    el('g-live-msg').innerHTML = esc(message);
+    el('g-live-frame').hidden = true;
+  }
+
+  function closeLive(silent) {
+    var live = state.live;
+    if (!live) return;
+    state.live = null;
+    if (live.unsubscribe) { try { live.unsubscribe(); } catch (e) {} }
+    if (state.linkId) api.grimoireLiveStop(state.linkId).catch(function () {});
+    el('g-live-frame').hidden = true;
+    el('g-live-pen').className = 'pen';
+    if (!silent && state.view === 'live') showView('library');
+  }
+
+  // --- Wiring --------------------------------------------------------------
 
   el('g-find').addEventListener('click', findDevices);
-  el('g-refresh').addEventListener('click', function () {
-    if (state.linkId) api.grimoireManifest(state.linkId, true).then(function (res) {
-      if (res && res.ok) { state.manifest = res.manifest; renderShelf(); }
-      else { state.manifest = { notebooks: [], revision: '', stale: true }; renderShelf(); }
-    });
-  });
+  el('g-refresh').addEventListener('click', function () { refresh(true); });
+  el('g-live-open').addEventListener('click', openLive);
+  el('g-live-back').addEventListener('click', function () { closeLive(false); });
   el('g-unlink').addEventListener('click', unlink);
+  el('g-reader-back').addEventListener('click', closeReader);
+  el('g-reader-prev').addEventListener('click', function () { stepReader(-1); });
+  el('g-reader-next').addEventListener('click', function () { stepReader(1); });
+  el('g-reader-page').addEventListener('change', function () { setReaderPage(this.value); });
+  el('g-search').addEventListener('input', function () {
+    state.query = this.value;
+    if (state.view === 'library') renderLibrary();
+  });
+  el('g-sort').addEventListener('change', function () {
+    state.sort = this.value;
+    if (state.view === 'library') renderLibrary();
+  });
+  var chipButtons = document.querySelectorAll('.g-chip');
+  for (var c = 0; c < chipButtons.length; c++) {
+    chipButtons[c].addEventListener('click', function (event) {
+      state.filter = Number(event.currentTarget.getAttribute('data-filter')) || 0;
+      if (state.view === 'library') renderLibrary();
+    });
+  }
+  el('g-library').addEventListener('click', function (event) {
+    if (event.target.closest && event.target.closest('[data-add-pdf]')) addPdf();
+  });
   el('g-code-cancel').addEventListener('click', function () {
     el('g-code-modal').classList.remove('open');
     state.pendingDevice = null;
@@ -521,25 +1172,23 @@ body {
   el('g-code-input').addEventListener('keydown', function (event) {
     if (event.key === 'Enter') submitCode();
   });
-  el('g-viewer-close').addEventListener('click', closeViewer);
-  el('g-viewer-prev').addEventListener('click', function () { step(-1); });
-  el('g-viewer-next').addEventListener('click', function () { step(1); });
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') {
-      if (state.viewer) closeViewer();
+      if (state.view === 'live') closeLive(false);
+      else if (state.view === 'reader') closeReader();
       else el('g-code-modal').classList.remove('open');
-    } else if (state.viewer && event.key === 'ArrowLeft') step(-1);
-    else if (state.viewer && event.key === 'ArrowRight') step(1);
+    } else if (state.view === 'reader' && event.key === 'ArrowLeft') stepReader(-1);
+    else if (state.view === 'reader' && event.key === 'ArrowRight') stepReader(1);
   });
 
   setInterval(function () {
     if (document.hidden) return;
     if (!state.status.links.length) return;
-    if (state.viewer) return;
-    refresh();
+    if (state.view !== 'library') return;
+    refresh(false);
   }, 30000);
 
-  refresh();
+  refresh(false);
 })();
 </script>
 </body>
