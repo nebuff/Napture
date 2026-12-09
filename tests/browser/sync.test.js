@@ -162,6 +162,47 @@ describe('Napture Zero-Knowledge Sync Engine (E2EE)', () => {
     expect(deduplicated[2].url).toBe('https://google.com/');
   });
 
+  test("keeps this computer's Grimoire keys and pairings out of sync, both ways", () => {
+    const { getChangedUserSettings, applyRemoteDelta } = require('../../napture/db/sync-engine');
+    const historyDb = require('../../napture/db/history');
+    const grimoire = {
+      grimoire_device_private_key: 'safe:c2VhbGVkIGhlcmU=',
+      grimoire_device_id: '0123456789abcdef',
+      grimoire_device_name: 'Desk',
+      grimoire_links: [{ id: 'kindle', key: 'safe:a2V5' }]
+    };
+    const storedSettings = { customTheme: 'nord', settings_last_modified: 1000, ...grimoire };
+
+    const orig = {
+      getAllSettings: historyDb.getAllSettings,
+      getSetting: historyDb.getSetting,
+      setSetting: historyDb.setSetting
+    };
+    historyDb.getAllSettings = jest.fn(() => ({ ...storedSettings }));
+    historyDb.getSetting = jest.fn((key, def) => storedSettings[key] !== undefined ? storedSettings[key] : def);
+    historyDb.setSetting = jest.fn((key, val) => { storedSettings[key] = val; return true; });
+
+    try {
+      const pushed = getChangedUserSettings();
+      expect(pushed.customTheme).toBe('nord');
+      for (const key of Object.keys(grimoire)) expect(pushed).not.toHaveProperty(key);
+
+      // Another computer's (sealed with its own key store) never replaces this computer's.
+      const remote = encryptPayload({
+        customTheme: 'solar',
+        grimoire_device_private_key: 'safe:b3RoZXI=',
+        grimoire_device_id: 'fedcba9876543210',
+        grimoire_device_name: 'Laptop',
+        grimoire_links: []
+      }, testKey);
+      expect(applyRemoteDelta({ dataType: 'settings', payload: remote, timestamp: 2000 }, testKey)).toBe(true);
+      expect(storedSettings.customTheme).toBe('solar');
+      for (const [key, value] of Object.entries(grimoire)) expect(storedSettings[key]).toEqual(value);
+    } finally {
+      Object.assign(historyDb, orig);
+    }
+  });
+
   test('enforces Last-Write-Wins conflict resolution: ignores stale remote deltas and applies newer ones', () => {
     const { applyRemoteDelta } = require('../../napture/db/sync-engine');
     const historyDb = require('../../napture/db/history');
