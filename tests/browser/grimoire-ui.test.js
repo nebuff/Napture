@@ -98,6 +98,11 @@ function bootShelf(api) {
     beforeParse(window) {
       const later = window.setTimeout.bind(window);
       window.setTimeout = (fn, ms, ...rest) => later(fn, ms >= 3000 ? 0 : ms, ...rest);
+      // (jsdom draws no frames: Live view's pane is measured on the next turn instead)
+      if (!window.requestAnimationFrame) {
+        window.requestAnimationFrame = (fn) => later(() => fn(Date.now()), 0);
+        window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+      }
       window.naptureAPI = api;
     }
   });
@@ -322,6 +327,254 @@ describe('Grimoire shelf folders and status', () => {
     dom.window.dispatchEvent(new dom.window.Event('focus'));
     await waitFor(() => dot.className.includes('on'));
     expect(base.calls.manifests).toBeGreaterThanOrEqual(2);
+    dom.window.close();
+  });
+});
+
+// --- Grimoire 2.4: pairing, Live view, PDF push and a dropped pairing -------------
+
+const KINDLE = { id: 'kindle', name: 'Kindle', host: '192.168.1.20', port: 8765 };
+
+function unpairedComputer(overrides) {
+  const calls = { begin: 0, finish: 0, discover: 0 };
+  const api = Object.assign({
+    grimoireStatus: () => Promise.resolve({ links: [] }),
+    grimoireDiscover: () => { calls.discover += 1; return Promise.resolve({ ok: true, devices: [KINDLE] }); },
+    grimoirePairBegin: () => { calls.begin += 1; return Promise.resolve({ ok: true, device: KINDLE }); },
+    grimoirePairFinish: () => { calls.finish += 1; return Promise.resolve({ ok: true, link: { id: 'kindle' } }); },
+    grimoireCache: () => Promise.resolve({ ok: true, cache: null })
+  }, overrides || {});
+  return { api, calls };
+}
+
+async function findAndLink(dom) {
+  const doc = dom.window.document;
+  doc.getElementById('g-find').click();
+  const button = await waitFor(() => doc.querySelector('[data-link-device="kindle"]'));
+  button.click();
+}
+
+describe('Grimoire shelf pairing with Grimoire 2.4', () => {
+  test('says where the pairing card is before Link, and shows a refusal without asking again', async () => {
+    const { api, calls } = unpairedComputer({
+      grimoirePairBegin: () => {
+        calls.begin += 1;
+        return Promise.resolve({ ok: false, error: 'grimoire-pair-no-card' });
+      }
+    });
+    const dom = bootShelf(api);
+    const doc = dom.window.document;
+
+    doc.getElementById('g-find').click();
+    await waitFor(() => doc.querySelector('[data-link-device="kindle"]'));
+    expect(doc.getElementById('g-body').textContent)
+      .toContain('On the Kindle, open Settings > General > Pair a computer, then press Link.');
+
+    doc.querySelector('[data-link-device="kindle"]').click();
+    const error = await waitFor(() => doc.getElementById('g-pair-error').textContent && doc.getElementById('g-pair-error'));
+    expect(error.textContent).toBe('Open the pairing card on the Kindle first.');
+    // Nothing is tried again by itself, and no code is asked for.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.begin).toBe(1);
+    expect(doc.getElementById('g-code-modal').classList.contains('open')).toBe(false);
+    dom.window.close();
+  });
+
+  test('keeps the code dialog for a wrong code and closes it when pairing locks', async () => {
+    const answers = [
+      { ok: false, error: 'grimoire-pair-refused' },
+      { ok: false, error: 'grimoire-pair-locked' }
+    ];
+    const { api, calls } = unpairedComputer({
+      grimoirePairFinish: () => { calls.finish += 1; return Promise.resolve(answers.shift()); }
+    });
+    const dom = bootShelf(api);
+    const doc = dom.window.document;
+    await findAndLink(dom);
+    const modal = await waitFor(() => doc.getElementById('g-code-modal').classList.contains('open') && doc.getElementById('g-code-modal'));
+
+    doc.getElementById('g-code-input').value = '000000';
+    doc.getElementById('g-code-submit').click();
+    await waitFor(() => doc.getElementById('g-code-error').textContent);
+    expect(doc.getElementById('g-code-error').textContent)
+      .toBe('That code did not match. Check the code on the Kindle and try again.');
+    expect(modal.classList.contains('open')).toBe(true);
+
+    // The fifth wrong code ends the card on the Kindle: the next attempt starts from Link.
+    doc.getElementById('g-code-input').value = '111111';
+    doc.getElementById('g-code-submit').click();
+    await waitFor(() => !modal.classList.contains('open'));
+    expect(doc.getElementById('g-pair-error').textContent).toBe('Too many wrong codes. Try again in 30 seconds.');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.finish).toBe(2);
+    expect(calls.begin).toBe(1);
+    dom.window.close();
+  });
+});
+
+function pairedComputer(overrides) {
+  const manifest = {
+    notebooks: [{ id: 'nb1', name: 'Algebra', folder: '', pageCount: 3, updatedAt: 1 }],
+    folders: [],
+    revision: 'r1',
+    fetchedAt: 1000
+  };
+  const calls = { manifests: 0, discover: 0, begin: 0, finish: 0 };
+  const api = Object.assign({
+    grimoireStatus: () => Promise.resolve({ links: [{ id: 'kindle', name: 'Kindle', online: true }] }),
+    grimoireManifest: () => { calls.manifests += 1; return Promise.resolve({ ok: true, manifest }); },
+    grimoireThumbnail: () => Promise.resolve({ ok: false }),
+    grimoireFolderFace: () => Promise.resolve({ ok: false }),
+    grimoireCache: () => Promise.resolve({ ok: true, cache: null }),
+    grimoireLivePageRect: () => Promise.resolve({ ok: true }),
+    grimoireLivePageClose: () => Promise.resolve({ ok: true }),
+    grimoireDiscover: () => { calls.discover += 1; return Promise.resolve({ ok: true, devices: [KINDLE] }); },
+    grimoirePairBegin: () => { calls.begin += 1; return Promise.resolve({ ok: true, device: KINDLE }); },
+    grimoirePairFinish: () => { calls.finish += 1; return Promise.resolve({ ok: true, link: { id: 'kindle' } }); }
+  }, overrides || {});
+  return { api, calls, manifest };
+}
+
+describe('Grimoire shelf Live view with Grimoire 2.4', () => {
+  test('asks to allow it on the Kindle while the Kindle asks, then says it was declined', async () => {
+    let tell = null;
+    let answer = null;
+    const { api } = pairedComputer({
+      onGrimoireLivePageState: (callback) => { tell = callback; },
+      grimoireLivePageOpen: () => new Promise((resolve) => { answer = resolve; })
+    });
+    const dom = bootShelf(api);
+    const doc = dom.window.document;
+    await waitFor(() => shelfNames(dom).length === 1);
+    const message = doc.getElementById('g-live-msg');
+
+    doc.getElementById('g-live-open').click();
+    await waitFor(() => answer);
+    tell({ state: 'waiting' });
+    expect(message.hidden).toBe(false);
+    expect(message.textContent.trim()).toBe('Allow on the Kindle to start watching');
+    tell({ state: 'starting' });
+    expect(message.textContent.trim()).toBe('Starting Live view…');
+
+    // Not now on the Kindle: declined there, and nothing says the pairing is broken.
+    answer({ ok: false, error: 'grimoire-live-refused' });
+    await waitFor(() => message.textContent.includes('declined'));
+    expect(message.textContent).toBe('Live view was declined on the Kindle. This computer is still paired.');
+    expect(message.querySelector('[data-repair]')).toBeNull();
+    dom.window.close();
+  });
+
+  test('says when nobody allowed it on the Kindle in time', async () => {
+    const { api } = pairedComputer({
+      grimoireLivePageOpen: () => Promise.resolve({ ok: false, error: 'grimoire-live-timeout' })
+    });
+    const dom = bootShelf(api);
+    const doc = dom.window.document;
+    await waitFor(() => shelfNames(dom).length === 1);
+
+    doc.getElementById('g-live-open').click();
+    const message = doc.getElementById('g-live-msg');
+    await waitFor(() => message.textContent.includes('in time'));
+    expect(message.textContent).toBe('Live view was not allowed on the Kindle in time. Try again, then choose Allow on the Kindle.');
+    dom.window.close();
+  });
+});
+
+describe('Grimoire shelf PDF push with Grimoire 2.4', () => {
+  test('says the Kindle asks before importing a sent PDF', async () => {
+    const { api } = kindleWithLateImport(1000);
+    const dom = bootShelf(api);
+    await waitFor(() => shelfNames(dom).length === 1);
+    const notice = dom.window.document.getElementById('g-notice');
+
+    dom.window.document.querySelector('[data-add-pdf]').click();
+    await waitFor(() => notice.textContent.startsWith('Sent'));
+    expect(notice.textContent).toBe('Sent New Notebook.pdf. The Kindle asks before importing it.');
+    expect(notice.className).not.toContain('error');
+    dom.window.close();
+  });
+
+  test('says nothing new was sent while the Kindle still asks about the last PDF', async () => {
+    const base = kindleWithLateImport(1000);
+    let sends = 0;
+    const api = Object.assign({}, base.api, {
+      grimoireAddPdf: () => { sends += 1; return Promise.resolve({ ok: false, error: 'grimoire-pdf-busy' }); }
+    });
+    const dom = bootShelf(api);
+    await waitFor(() => shelfNames(dom).length === 1);
+    const notice = dom.window.document.getElementById('g-notice');
+    // (the page's own timer takes an error notice down again, and this test shortens it to nothing:
+    // what the notice said is read as it changes)
+    const said = [];
+    new dom.window.MutationObserver(() => {
+      if (!notice.hidden) said.push({ text: notice.textContent, className: notice.className });
+    }).observe(notice, { attributes: true, childList: true, characterData: true, subtree: true });
+
+    dom.window.document.querySelector('[data-add-pdf]').click();
+    const shown = await waitFor(() => said.find((entry) => entry.text));
+    expect(shown.text).toBe('The Kindle is still asking about the last PDF. Nothing new was sent.');
+    expect(shown.className).toContain('error');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sends).toBe(1);
+    dom.window.close();
+  });
+});
+
+describe('Grimoire shelf after the Kindle drops this computer', () => {
+  test('says the Kindle no longer knows this computer and pairs it again', async () => {
+    let dropped = true;
+    const base = pairedComputer();
+    const { api, calls } = pairedComputer({
+      grimoireManifest: () => {
+        calls.manifests += 1;
+        // The Kindle answers 401: the shelf keeps its local copy, and the link says why it is stale.
+        const manifest = dropped
+          ? Object.assign({}, base.manifest, { stale: true, cached: true, error: 'grimoire-unpaired' })
+          : Object.assign({}, base.manifest, { fetchedAt: 2000 });
+        return Promise.resolve({ ok: true, manifest });
+      },
+      grimoirePairFinish: () => {
+        calls.finish += 1;
+        dropped = false;
+        return Promise.resolve({ ok: true, link: { id: 'kindle' } });
+      }
+    });
+    const dom = bootShelf(api);
+    const doc = dom.window.document;
+    const repair = await waitFor(() => doc.querySelector('#g-banner [data-repair]'));
+    expect(doc.getElementById('g-banner').textContent).toContain('The Kindle no longer knows this computer. Pair it again.');
+    expect(repair.textContent).toBe('Pair again');
+    // The notebooks saved on this computer stay on the shelf meanwhile.
+    expect(shelfNames(dom)).toEqual(['Algebra']);
+
+    repair.click();
+    const link = await waitFor(() => doc.querySelector('[data-link-device="kindle"]'));
+    expect(calls.discover).toBe(1);
+    expect(doc.getElementById('g-repair-cancel')).not.toBeNull();
+    link.click();
+    await waitFor(() => doc.getElementById('g-code-modal').classList.contains('open'));
+    doc.getElementById('g-code-input').value = '123456';
+    doc.getElementById('g-code-submit').click();
+
+    await waitFor(() => shelfNames(dom).length === 1 && !doc.querySelector('#g-banner [data-repair]'));
+    expect(calls.finish).toBe(1);
+    expect(doc.getElementById('g-banner').textContent).toBe('');
+    dom.window.close();
+  });
+
+  test('offers to pair again from a page the Kindle refused to render', async () => {
+    const { api } = pairedComputer({
+      grimoirePage: () => Promise.resolve({ ok: false, error: 'grimoire-unpaired' })
+    });
+    const dom = bootShelf(api);
+    const doc = dom.window.document;
+    await waitFor(() => shelfNames(dom).length === 1);
+
+    doc.querySelector('[data-notebook="nb1"]').click();
+    const message = doc.getElementById('g-reader-msg');
+    const repair = await waitFor(() => message.querySelector('[data-repair]'));
+    expect(message.textContent).toContain('The Kindle no longer knows this computer. Pair it again.');
+    expect(repair.textContent).toBe('Pair again');
     dom.window.close();
   });
 });

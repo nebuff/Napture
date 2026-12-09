@@ -3,6 +3,7 @@
 // shelf in the browser window (the settings window has no tabs of its own).
 
 const path = require('path');
+const { fileURLToPath } = require('url');
 
 function describeError(err) {
   const code = String((err && err.message) || err || 'grimoire-error');
@@ -10,8 +11,14 @@ function describeError(err) {
   // "not reachable" for everything would hide what the Kindle actually said.
   console.warn('[grimoire]', code.slice(0, 200));
   if (/grimoire-not-linked/.test(code)) return 'grimoire-not-linked';
+  if (/grimoire-unpaired/.test(code)) return 'grimoire-unpaired';
   if (/grimoire-rejected/.test(code)) return 'grimoire-rejected';
   if (/grimoire-link-off/.test(code)) return 'grimoire-link-off';
+  if (/grimoire-live-refused/.test(code)) return 'grimoire-live-refused';
+  if (/grimoire-live-timeout/.test(code)) return 'grimoire-live-timeout';
+  if (/grimoire-pair-no-card/.test(code)) return 'grimoire-pair-no-card';
+  if (/grimoire-pair-locked/.test(code)) return 'grimoire-pair-locked';
+  if (/grimoire-locked/.test(code)) return 'grimoire-locked';
   if (/grimoire-pdf-offline/.test(code)) return 'grimoire-pdf-offline';
   if (/grimoire-code-invalid/.test(code)) return 'grimoire-code-invalid';
   if (/grimoire-pdf-too-big|grimoire-http-413/.test(code)) return 'grimoire-pdf-too-big';
@@ -42,8 +49,46 @@ function paneRect(rect) {
   return out;
 }
 
+// The ne:// hosts Napture serves itself, as tab-preload.js lists them before it gives a page the bridge.
+const NE_INTERNAL_HOSTS = ['', 'welcome', 'start', 'newtab', 'settings', 'history', 'about', 'keyboard', 'shortcuts', 'logo', 'error'];
+
+// Whether a message comes from one of the link's own pages: a page Napture serves itself, by the
+// rule tab-preload.js uses before it gives a page the bridge, or the settings window's own file.
+// It is read from the frame that sent the message, as the main process knows it, so a web page,
+// or a frame inside one of Napture's pages, is refused even if it reached the channel.
+function isLinkPage(frame, settingsFile) {
+  if (!frame) return false;
+  let url;
+  try {
+    if (frame.parent) return false;
+    url = new URL(String(frame.url || ''));
+  } catch (e) {
+    return false;
+  }
+  if (url.protocol === 'napture:') return true;
+  if (url.protocol === 'ne:') return NE_INTERNAL_HOSTS.includes(url.hostname.toLowerCase());
+  if (url.protocol !== 'file:' || !settingsFile) return false;
+  try {
+    const file = path.resolve(fileURLToPath(url));
+    const settings = path.resolve(settingsFile);
+    return process.platform === 'win32' ? file.toLowerCase() === settings.toLowerCase() : file === settings;
+  } catch (e) {
+    return false;
+  }
+}
+
 module.exports = function registerGrimoireIpc(deps) {
-  const { ipcMain, link, live, getMainWindow, dialog } = deps;
+  const { ipcMain, link, live, getMainWindow, dialog, settingsFile } = deps;
+
+  // Every channel here acts for the paired Kindle (pairing, its notebooks, Live view, a PDF to
+  // send), so each one answers only the link's own pages.
+  const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => {
+    if (!isLinkPage(event && event.senderFrame, settingsFile)) {
+      console.warn('[grimoire] refused', channel, 'from a page Napture does not serve');
+      return { ok: false, error: 'grimoire-forbidden' };
+    }
+    return fn(event, ...args);
+  });
 
   const wrap = (fn) => async (...args) => {
     try {
@@ -53,45 +98,41 @@ module.exports = function registerGrimoireIpc(deps) {
     }
   };
 
-  ipcMain.handle('grimoire:status', () => link.getStatus());
+  handle('grimoire:status', () => link.getStatus());
 
-  ipcMain.handle('grimoire:discover', wrap(async () => link.discover({ timeoutMs: 1800 })));
+  handle('grimoire:discover', wrap(async () => link.discover({ timeoutMs: 1800 })));
 
-  ipcMain.handle('grimoire:pair-begin', wrap(async (event, deviceId) => {
+  handle('grimoire:pair-begin', wrap(async (event, deviceId) => {
     return link.beginPairing(String(deviceId || ''));
   }));
 
-  ipcMain.handle('grimoire:pair-finish', wrap(async (event, code) => {
+  handle('grimoire:pair-finish', wrap(async (event, code) => {
     return link.finishPairing(String(code || ''));
   }));
 
-  ipcMain.handle('grimoire:unlink', wrap(async (event, linkId) => {
+  handle('grimoire:unlink', wrap(async (event, linkId) => {
     return link.unlink(String(linkId || ''));
   }));
 
-  ipcMain.handle('grimoire:manifest', wrap(async (event, payload) => {
+  handle('grimoire:manifest', wrap(async (event, payload) => {
     const { linkId, force } = payload || {};
     const manifest = await link.getManifest(String(linkId || ''), { force: !!force });
     return { manifest };
   }));
 
-  ipcMain.handle('grimoire:thumbnail', wrap(async (event, payload) => {
+  handle('grimoire:thumbnail', wrap(async (event, payload) => {
     const { linkId, notebookId, revision } = payload || {};
     return link.getThumbnail(String(linkId || ''), String(notebookId || ''), String(revision || ''));
   }));
 
-  ipcMain.handle('grimoire:folder-face', wrap(async (event, payload) => {
+  handle('grimoire:folder-face', wrap(async (event, payload) => {
     const { linkId, path: folderPath, version } = payload || {};
     return link.getFolderFace(String(linkId || ''), String(folderPath || ''), String(version || ''));
   }));
 
-  ipcMain.handle('grimoire:page', wrap(async (event, payload) => {
+  handle('grimoire:page', wrap(async (event, payload) => {
     const { linkId, notebookId, page, layer } = payload || {};
     return link.getPage(String(linkId || ''), String(notebookId || ''), page, String(layer || ''));
-  }));
-
-  ipcMain.handle('grimoire:screen', wrap(async (event, linkId) => {
-    return link.getScreen(String(linkId || ''));
   }));
 
   // Live view: the Kindle's own /live page, in a native view over the pane the page measured
@@ -114,30 +155,38 @@ module.exports = function registerGrimoireIpc(deps) {
     });
   };
 
-  ipcMain.handle('grimoire:live-page-open', wrap(async (event, payload) => {
+  handle('grimoire:live-page-open', wrap(async (event, payload) => {
     const { linkId, rect } = payload || {};
     const id = String(linkId || '');
     const win = typeof getMainWindow === 'function' ? getMainWindow() : null;
     if (!win) throw new Error('grimoire-no-window');
     const token = ++openSerial;
     liveOpens.set(event.sender.id, token);
-    const page = await link.livePage(id);
-    // The Kindle can take a moment to start its streams, and the page can be left meanwhile: a
-    // Live view closed while its page was being fetched never puts its view up.
-    if (liveOpens.get(event.sender.id) !== token) return { started: false };
+    const current = () => liveOpens.get(event.sender.id) === token;
+    // The Kindle asks its user first, then takes a moment to start its streams: the page says
+    // which it is waiting for, and a page left meanwhile stops the asking.
+    const page = await link.livePage(id, {
+      onState: (state) => {
+        if (!current()) return;
+        try { event.sender.send('grimoire:live-page-state', { state }); } catch (e) {}
+      },
+      cancelled: () => !current()
+    });
+    // A Live view closed while its page was being fetched never puts its view up.
+    if (!page || !current()) return { started: false };
     watchSender(event.sender);
     liveLinks.set(event.sender.id, id);
     await live.open({ win, owner: event.sender, ...page, rect: paneRect(rect) });
     return { started: true };
   }));
 
-  ipcMain.handle('grimoire:live-page-rect', (event, rect) => {
+  handle('grimoire:live-page-rect', (event, rect) => {
     live.place(event.sender, paneRect(rect));
     return { ok: true };
   });
 
   // Leaving Live view hangs up now, not when the Kindle's wait for a viewer runs out.
-  ipcMain.handle('grimoire:live-page-close', wrap(async (event, linkId) => {
+  handle('grimoire:live-page-close', wrap(async (event, linkId) => {
     liveOpens.delete(event.sender.id);
     live.close(event.sender);
     const id = String(linkId || '') || liveLinks.get(event.sender.id) || '';
@@ -146,12 +195,12 @@ module.exports = function registerGrimoireIpc(deps) {
     return { stopped: !!id };
   }));
 
-  ipcMain.handle('grimoire:cache', wrap(async (event, linkId) => {
+  handle('grimoire:cache', wrap(async (event, linkId) => {
     return { cache: await link.getCacheStatus(String(linkId || '')) };
   }));
 
   // Adding a PDF is a native pick then a streamed, signed send; nothing is held in memory.
-  ipcMain.handle('grimoire:add-pdf', wrap(async (event, linkId) => {
+  handle('grimoire:add-pdf', wrap(async (event, linkId) => {
     const win = typeof getMainWindow === 'function' ? getMainWindow() : null;
     const options = {
       title: 'Add a PDF to the Kindle',
@@ -168,7 +217,7 @@ module.exports = function registerGrimoireIpc(deps) {
     return { ...sent, name: path.basename(file) };
   }));
 
-  ipcMain.handle('grimoire:open-shelf', () => {
+  handle('grimoire:open-shelf', () => {
     const win = typeof getMainWindow === 'function' ? getMainWindow() : null;
     if (!win || win.isDestroyed()) return { ok: false, error: 'grimoire-no-window' };
     try {

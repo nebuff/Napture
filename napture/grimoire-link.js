@@ -49,7 +49,24 @@ const HOST_PROOF_TIMEOUT_MS = 2500;
 const THUMB_CACHE_LIMIT = 80;
 /** A PDF sent to the Kindle: below the agent's own upload ceiling, and streamed, never held. */
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
+/**
+ * The Kindle asks its user before a computer watches, and drops an ask nobody answered 20 s after
+ * the computer's first try; a try after that puts a new question up. The asking stops short of it,
+ * so a slow try never reaches the Kindle after its ask has gone. (After Allow the Kindle keeps the
+ * answer as long again, so the wait for its streams has the same limit.)
+ */
+const LIVE_ASK_MS = 19000;
+/** A person answers the ask: once a second is soon enough, and spares the Kindle a signed request every 0.4 s. */
+const LIVE_ASK_RETRY_MS = 1000;
+/** After Allow the streams start in a moment: asked as often as Share's page asks. */
+const LIVE_START_RETRY_MS = 400;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/** A key sealed with the OS's own key store (safeStorage) is stored as this, then its bytes in base64. */
+const SEALED_PREFIX = 'safe:';
+
+function isSealed(value) {
+  return typeof value === 'string' && value.startsWith(SEALED_PREFIX);
+}
 
 function toBase64(buffer) {
   return Buffer.from(buffer).toString('base64');
@@ -287,7 +304,7 @@ function isConnectError(err) {
 function sendError(status, body) {
   const said = String((body && body.toString('utf8')) || '').trim().slice(0, 120);
   const refused = (name) => new Error(name + (said ? ': ' + said : ''));
-  if (status === 401) return new Error('grimoire-rejected');
+  if (status === 401) return new Error('grimoire-unpaired');
   if (status === 403) return /off/i.test(said) ? refused('grimoire-link-off') : new Error('grimoire-rejected');
   if (status === 408) return refused('grimoire-pdf-slow');
   if (status === 409) return refused('grimoire-pdf-busy');
@@ -297,6 +314,37 @@ function sendError(status, body) {
   return refused('grimoire-http-' + (status || 0));
 }
 
+/**
+ * What a signed request's refusal means. A 401 is the Kindle not knowing this computer: it drops
+ * pairings made with earlier test builds, and Forget on the Kindle does the same. A 403 is the link
+ * switched off, or Live view declined on the Kindle, and either leaves the pairing as it was. Other
+ * answers keep their status and the Kindle's reason, which the Live view wait reads.
+ */
+function replyError(status, body) {
+  const said = String((body && body.toString('utf8')) || '').trim().slice(0, 120);
+  if (status === 401) return new Error('grimoire-unpaired');
+  if (status === 403) {
+    if (/refused on the Kindle/i.test(said)) return new Error('grimoire-live-refused');
+    if (/off/i.test(said)) return new Error('grimoire-link-off');
+    return new Error('grimoire-rejected' + (said ? ': ' + said : ''));
+  }
+  return new Error('grimoire-http-' + (status || 0) + (said ? ': ' + said : ''));
+}
+
+/**
+ * Why the Kindle refused a pairing step. It takes one only while its pairing card is open, and
+ * after five wrong codes it ends the card and locks pairing for 30 s. Its reasons are plain English
+ * on the Kindle, so they are matched here and shown in the user's language.
+ */
+function pairError(status, body) {
+  const said = String((body && body.toString('utf8')) || '').trim().slice(0, 120);
+  const refused = (name) => new Error(name + (said ? ': ' + said : ''));
+  if (status === 403 && /pairing card/i.test(said)) return refused('grimoire-pair-no-card');
+  if (status === 403 && /too many/i.test(said)) return refused('grimoire-pair-locked');
+  if (status === 403 && /off/i.test(said)) return refused('grimoire-link-off');
+  return refused('grimoire-pair-refused');
+}
+
 class GrimoireLink {
   constructor(options = {}) {
     if (!options.settings || typeof options.settings.get !== 'function' || typeof options.settings.set !== 'function') {
@@ -304,6 +352,9 @@ class GrimoireLink {
     }
     this.settings = options.settings;
     this.now = typeof options.now === 'function' ? options.now : Date.now;
+    this.sleep = typeof options.sleep === 'function'
+      ? options.sleep
+      : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     this.log = typeof options.log === 'function' ? options.log : () => {};
 
     this.discoveryPort = Number(options.discoveryPort) || DISCOVERY_PORT;
@@ -329,29 +380,26 @@ class GrimoireLink {
     this.socketError = null;
     this.probeTimer = null;
     this._identity = null;
+    this._self = null;
+
+    // safeStorage: this computer's private key and each pairing's key are sealed with the OS's own
+    // key store and never kept in the clear in the settings database. Without it, or where the OS
+    // has no key store, they are kept as before.
+    this.safeStorage = options.safeStorage && typeof options.safeStorage.encryptStringAsync === 'function'
+      ? options.safeStorage
+      : null;
+    // A sealed key -> its text, for this run only.
+    this._opened = new Map();
+    this._sealing = false;
+    this._unlocked = false;
+    this._unlocking = null;
   }
 
   // --- Identity -------------------------------------------------------------
 
-  identity() {
-    if (this._identity) return this._identity;
-
-    let privateKey = null;
-    const stored = this.settings.get('grimoire_device_private_key', null);
-    if (typeof stored === 'string' && stored) {
-      try {
-        privateKey = crypto.createPrivateKey({ key: fromBase64(stored), format: 'der', type: 'pkcs8' });
-      } catch (e) {
-        privateKey = null;
-      }
-    }
-
-    if (!privateKey) {
-      privateKey = crypto.generateKeyPairSync('x25519').privateKey;
-      this.settings.set('grimoire_device_private_key', toBase64(privateKey.export({ type: 'pkcs8', format: 'der' })));
-      // A fresh key cannot open pairings made with the old one.
-      this.settings.set('grimoire_links', []);
-    }
+  /** This computer's id and name: public, so the status and announcements need no key opened. */
+  me() {
+    if (this._self) return this._self;
 
     let id = this.settings.get('grimoire_device_id', null);
     if (typeof id !== 'string' || !/^[a-f0-9]{16,64}$/.test(id)) {
@@ -365,9 +413,135 @@ class GrimoireLink {
       this.settings.set('grimoire_device_name', name);
     }
 
+    this._self = { id, name: name.slice(0, 64) };
+    return this._self;
+  }
+
+  identity() {
+    if (this._identity) return this._identity;
+
+    let privateKey = this._storedPrivateKey();
+    // A sealed key is opened by unlock(), which everything that needs the key waits for: until
+    // then, or while the OS's key store cannot be reached, it is never replaced, which would drop
+    // every pairing.
+    if (privateKey === undefined) throw new Error('grimoire-locked');
+
+    if (!privateKey) {
+      privateKey = crypto.generateKeyPairSync('x25519').privateKey;
+      this.settings.set('grimoire_device_private_key', toBase64(privateKey.export({ type: 'pkcs8', format: 'der' })));
+      // A fresh key cannot open pairings made with the old one.
+      this.settings.set('grimoire_links', []);
+    }
+
+    const { id, name } = this.me();
     const publicKey = crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
-    this._identity = { id, name: name.slice(0, 64), privateKey, publicKey: toBase64(publicKey) };
+    this._identity = { id, name, privateKey, publicKey: toBase64(publicKey) };
     return this._identity;
+  }
+
+  /** The stored private key: null when there is none (or none this computer can open), undefined while a sealed one cannot be opened yet. */
+  _storedPrivateKey() {
+    const text = this._open(this.settings.get('grimoire_device_private_key', null));
+    if (text === undefined) return undefined;
+    if (!text) return null;
+    try {
+      return crypto.createPrivateKey({ key: fromBase64(text), format: 'der', type: 'pkcs8' });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // --- Sealed keys ----------------------------------------------------------
+
+  /**
+   * Opens the sealed keys, once (safeStorage works asynchronously), and seals what is still stored
+   * in the clear: keys written before they were sealed, and a new identity, which is sealed before
+   * it is stored. Every request that signs waits for this; nothing else needs a key.
+   */
+  unlock() {
+    if (!this._unlocking) {
+      this._unlocking = this._unlockKeys().catch((err) => {
+        this.log('Grimoire: the link keys could not be sealed:', String((err && err.message) || err));
+      }).then(() => {
+        this._unlocked = true;
+      });
+    }
+    return this._unlocking;
+  }
+
+  async _unlockKeys() {
+    const store = this.safeStorage;
+    let sealing = false;
+    try { sealing = Boolean(store && await store.isAsyncEncryptionAvailable()); } catch (e) { sealing = false; }
+    // (sealed under a key the OS store has replaced since: sealed again below)
+    const stale = new Set();
+    const open = async (stored) => {
+      if (!sealing || !isSealed(stored) || this._opened.has(stored)) return;
+      try {
+        const out = await store.decryptStringAsync(Buffer.from(stored.slice(SEALED_PREFIX.length), 'base64'));
+        if (!out || typeof out.result !== 'string') return;
+        this._opened.set(stored, out.result);
+        if (out.shouldReEncrypt) stale.add(stored);
+      } catch (e) {
+        this.log('Grimoire: a link key could not be opened:', String((e && e.message) || e));
+      }
+    };
+    await open(this.settings.get('grimoire_device_private_key', null));
+    for (const link of this.links()) await open(link.key);
+    this._sealing = sealing;
+    this._unlocked = true;
+    if (!sealing) return;
+
+    // No key yet, or one this computer cannot open (another computer's key store, or one reset since):
+    // a new identity, sealed before it is stored. Pairings made with the old key cannot be used again.
+    if (!this._storedPrivateKey()) {
+      const fresh = crypto.generateKeyPairSync('x25519').privateKey;
+      this.settings.set('grimoire_device_private_key', await this._seal(toBase64(fresh.export({ type: 'pkcs8', format: 'der' }))));
+      this.settings.set('grimoire_links', []);
+      this._identity = null;
+    }
+    const stored = this.settings.get('grimoire_device_private_key', null);
+    if (!isSealed(stored) || stale.has(stored)) {
+      this.settings.set('grimoire_device_private_key', await this._seal(this._open(stored)));
+    }
+    let resealed = false;
+    const links = [];
+    for (const link of this.links()) {
+      const text = this._open(link.key);
+      if (text && (!isSealed(link.key) || stale.has(link.key))) {
+        links.push({ ...link, key: await this._seal(text) });
+        resealed = true;
+      } else {
+        links.push(link);
+      }
+    }
+    if (resealed) this.saveLinks(links);
+  }
+
+  /** A key sealed with the OS's key store; as it is where there is none (or it refuses). */
+  async _seal(text) {
+    if (!this._sealing) return text;
+    try {
+      const sealed = SEALED_PREFIX + Buffer.from(await this.safeStorage.encryptStringAsync(text)).toString('base64');
+      this._opened.set(sealed, text);
+      return sealed;
+    } catch (e) {
+      this.log('Grimoire: a link key could not be sealed:', String((e && e.message) || e));
+      return text;
+    }
+  }
+
+  /**
+   * A stored key's text: null when there is none, or the OS's key store cannot open it (sealed on
+   * another computer, or before the store was reset). Undefined while a sealed one cannot be opened
+   * yet: before unlock(), or in a run where the key store could not be reached, which keeps the key
+   * for a run that can reach it.
+   */
+  _open(stored) {
+    if (typeof stored !== 'string' || !stored) return null;
+    if (!isSealed(stored)) return stored;
+    if (this._opened.has(stored)) return this._opened.get(stored);
+    return this._unlocked && this._sealing ? null : undefined;
   }
 
   // --- Paired Kindles -------------------------------------------------------
@@ -382,7 +556,7 @@ class GrimoireLink {
   }
 
   getStatus() {
-    const me = this.identity();
+    const me = this.me();
     // Connected means heard from just now: a Kindle that went to sleep (or off the network) stops
     // announcing, and the dot must not go on saying it is there. liveDevices() drops what timed out.
     const live = new Set(this.liveDevices().map((device) => device.id));
@@ -401,6 +575,8 @@ class GrimoireLink {
   // --- Discovery ------------------------------------------------------------
 
   start() {
+    // (opened now, so pairings stored in the clear by an earlier version are sealed at launch)
+    this.unlock();
     if (!this._ensureSocket()) return false;
     this._probe();
     if (!this.probeTimer) {
@@ -501,7 +677,8 @@ class GrimoireLink {
     const event = parseEvent(raw);
     if (!event) return;
     const link = this.links().find((entry) => entry.id === event.id);
-    if (!link) return;
+    // (a key not opened, or not openable here, proves nothing: an empty key is anyone's)
+    if (!link || !this._open(link.key)) return;
     const expected = hmacHex(this._linkKey(link), 'grimoire-event-v1:' + event.id + ':' + event.boot + ':' + event.serial);
     if (!equalHex(expected, event.sig)) return;
 
@@ -521,7 +698,7 @@ class GrimoireLink {
   }
 
   _onAnnouncement(message, rinfo) {
-    const device = parseAnnouncement(message.toString('utf8'), this.identity().id);
+    const device = parseAnnouncement(message.toString('utf8'), this.me().id);
     if (!device || !rinfo || !rinfo.address) return;
     this.noteDevice({ ...device, host: rinfo.address });
   }
@@ -577,6 +754,7 @@ class GrimoireLink {
   async beginPairing(deviceId) {
     const device = this.liveDevices().find((entry) => entry.id === deviceId);
     if (!device) throw new Error('grimoire-device-missing');
+    await this.unlock();
 
     const me = this.identity();
     const res = await this._http({
@@ -588,7 +766,7 @@ class GrimoireLink {
 
     if (res.status !== 200) {
       this.log('Grimoire pairing was refused (' + res.status + '):', res.body.toString('utf8').slice(0, 200));
-      throw new Error('grimoire-pair-refused');
+      throw pairError(res.status, res.body);
     }
     let data = null;
     try { data = JSON.parse(res.body.toString('utf8')); } catch (e) { data = null; }
@@ -606,6 +784,7 @@ class GrimoireLink {
     if (!/^\d{6}$/.test(digits)) throw new Error('grimoire-code-invalid');
 
     const { session, host, port, deviceId } = this.pending;
+    await this.unlock();
     const me = this.identity();
 
     const res = await this._http({
@@ -623,7 +802,11 @@ class GrimoireLink {
     });
     if (res.status !== 200) {
       this.log('Grimoire pairing was refused (' + res.status + '):', res.body.toString('utf8').slice(0, 200));
-      throw new Error('grimoire-pair-refused');
+      const err = pairError(res.status, res.body);
+      // The card closed, or locked after five wrong codes: this session is over on the Kindle, and
+      // the next attempt starts from Link again. A wrong code keeps it, for the code to be typed again.
+      if (/grimoire-pair-no-card|grimoire-pair-locked|grimoire-link-off/.test(err.message)) this.pending = null;
+      throw err;
     }
 
     let data = null;
@@ -642,7 +825,7 @@ class GrimoireLink {
     const link = {
       id: peerId,
       name: typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 64) : 'Kindle Scribe',
-      key: toBase64(key),
+      key: await this._seal(toBase64(key)),
       pub: data.pub,
       host,
       port,
@@ -873,7 +1056,7 @@ class GrimoireLink {
       return { dataUrl };
     } catch (err) {
       const code = String((err && err.message) || err);
-      if (/grimoire-not-linked|grimoire-rejected/.test(code)) throw err;
+      if (/grimoire-not-linked|grimoire-rejected|grimoire-unpaired|grimoire-link-off/.test(code)) throw err;
       // The Kindle is away: a cover copied before a re-save is still this notebook's cover.
       const older = await this._cachedThumb(linkId, notebookId);
       if (this._isPng(older)) {
@@ -922,7 +1105,7 @@ class GrimoireLink {
       return { dataUrl };
     } catch (err) {
       const code = String((err && err.message) || err);
-      if (/grimoire-not-linked|grimoire-rejected/.test(code)) throw err;
+      if (/grimoire-not-linked|grimoire-rejected|grimoire-unpaired|grimoire-link-off/.test(code)) throw err;
       // The Kindle is away: a face copied before an icon changed is still this folder's own icon.
       const older = await this._cachedFace(linkId, folder.path);
       if (this._isPng(older)) {
@@ -975,7 +1158,7 @@ class GrimoireLink {
       return { dataUrl };
     } catch (err) {
       const code = String((err && err.message) || err);
-      if (/grimoire-not-linked|grimoire-rejected/.test(code)) throw err;
+      if (/grimoire-not-linked|grimoire-rejected|grimoire-unpaired|grimoire-link-off/.test(code)) throw err;
       // Asleep or away: read the page as it was last copied, and only then say it is not here.
       const older = await this._cachedPage(linkId, notebookId, number, ink, '', true);
       if (this._isPng(older)) return { dataUrl: this._imageDataUrl(older) };
@@ -987,14 +1170,24 @@ class GrimoireLink {
    * Share's own Live view page, on the Kindle: the page a browser opens at http://<kindle>/live,
    * served by the Kindle itself, with a session minted for this link (so there is no code to type
    * on the Kindle). Napture shows it in a native view, so the page talks to the Kindle directly:
-   * it draws at the speed Share's page draws and has every control Share's page has. The first ask
-   * also turns the Kindle's live streams on; stopLive() turns them off again.
+   * it draws at the speed Share's page draws and has every control Share's page has. Once the Kindle
+   * allows it, the ask also turns the Kindle's live streams on; stopLive() turns them off again.
+   *
+   * `onState` hears 'waiting' while the Kindle asks its user and 'starting' while the streams start;
+   * `cancelled` says the Live view was left, and the asking stops (resolving null).
    */
-  async livePage(linkId) {
+  async livePage(linkId, { onState, cancelled } = {}) {
     const id = String(linkId || '');
-    // The first ask turns the Kindle's live streams on, and it answers 503 until they are: ask
-    // again in a moment, as Share's page does, so the page is never loaded before it can draw.
-    const began = this.now();
+    const tell = (state) => {
+      if (typeof onState !== 'function') return;
+      try { onState(state); } catch (e) {}
+    };
+    // The Kindle asks its user first, every time: it answers 503 "waiting for the Kindle" while it
+    // asks, 403 "refused on the Kindle" after Not now, and after Allow 503 "live view is starting"
+    // until its streams are on. Each 503 is asked again in a moment, so the page is never loaded
+    // before it can draw, and never past the time the Kindle keeps its ask or its answer.
+    let began = this.now();
+    let phase = '';
     let res;
     for (;;) {
       try {
@@ -1004,10 +1197,22 @@ class GrimoireLink {
         }));
         break;
       } catch (err) {
-        if (!/grimoire-http-503/.test(String((err && err.message) || err)) || this.now() - began > 20000) {
-          throw err;
+        const said = String((err && err.message) || err);
+        if (!/grimoire-http-503/.test(said)) throw err;
+        const next = /waiting for the Kindle/i.test(said) ? 'waiting' : 'starting';
+        if (next !== phase) {
+          // (the Kindle keeps its Allow for as long again from the answer)
+          if (phase === 'waiting') began = this.now();
+          phase = next;
+          tell(phase);
         }
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        const pause = phase === 'waiting' ? LIVE_ASK_RETRY_MS : LIVE_START_RETRY_MS;
+        if (this.now() - began + pause >= LIVE_ASK_MS) {
+          throw phase === 'waiting' ? new Error('grimoire-live-timeout') : err;
+        }
+        await this.sleep(pause);
+        // Live view was left while the Kindle asked: no more tries, so its ask goes in its own time.
+        if (typeof cancelled === 'function' && cancelled()) return null;
       }
     }
     let page = null;
@@ -1046,15 +1251,6 @@ class GrimoireLink {
     });
   }
 
-  /** The Kindle's screen, half size, for a still picture of it. */
-  async getScreen(linkId) {
-    const res = await this._withLink(linkId, (link) => this._signed(link, {
-      method: 'GET',
-      path: '/link/screen.png'
-    }));
-    return { dataUrl: this._imageDataUrl(res.body) };
-  }
-
   /**
    * A PDF for the Kindle's library, streamed from disk. The signature covers the file's SHA-256
    * (`X-Grimoire-Body-Sha256`), and the agent hashes what it receives and compares before keeping
@@ -1069,7 +1265,7 @@ class GrimoireLink {
     if (stat.size < 5) throw new Error('grimoire-pdf-empty');
     if (stat.size > MAX_PDF_BYTES) throw new Error('grimoire-pdf-too-big');
 
-    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const pause = (ms) => this.sleep(ms);
     // Hashed before the ask, so the send follows the Kindle's answer at once: a Kindle near its idle
     // timer has no pause here in which to fall asleep between the preflight and the body.
     const hash = await hashFile(file);
@@ -1095,7 +1291,7 @@ class GrimoireLink {
       await preflight();
     } catch (err) {
       const said = String((err && err.message) || err);
-      if (/grimoire-not-linked|grimoire-rejected|grimoire-code-invalid/.test(said)) throw err;
+      if (/grimoire-not-linked|grimoire-rejected|grimoire-unpaired|grimoire-link-off|grimoire-code-invalid/.test(said)) throw err;
       throw new Error('grimoire-pdf-offline: ' + said);
     }
 
@@ -1250,6 +1446,7 @@ class GrimoireLink {
       });
       let data = null;
       try { data = JSON.parse(res.body.toString('utf8')); } catch (e) { data = null; }
+      if (!this._open(link.key)) return false;
       const expected = hmacHex(this._linkKey(link), 'grimoire-host-v1:' + challenge);
       if (!data || !equalHex(expected, data.proof)) return false;
       this.provenHosts.set(seen, this.now());
@@ -1306,10 +1503,14 @@ class GrimoireLink {
   }
 
   _linkKey(link) {
-    return fromBase64(link.key);
+    // (a key this computer cannot open signs nothing the Kindle accepts: it answers 401, and the
+    // shelf offers to pair again)
+    return fromBase64(this._open(link.key) || '');
   }
 
   async _signed(link, { method, path, body = null, timeout = REQUEST_TIMEOUT_MS }) {
+    await this.unlock();
+    if (this._open(link.key) === undefined) throw new Error('grimoire-locked');
     const payload = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0);
     const timestamp = Math.floor(this.now() / 1000);
     const nonce = crypto.randomBytes(12).toString('hex');
@@ -1334,8 +1535,7 @@ class GrimoireLink {
       timeout
     });
 
-    if (res.status === 401 || res.status === 403) throw new Error('grimoire-rejected');
-    if (res.status !== 200) throw new Error('grimoire-http-' + res.status);
+    if (res.status !== 200) throw replyError(res.status, res.body);
     return res;
   }
 

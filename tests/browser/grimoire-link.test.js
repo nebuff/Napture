@@ -62,19 +62,32 @@ function fakeAgent() {
   const state = {
     session: null, key: null, manifests: 0, pages: 0, rejected: 0, sent: null,
     livePageAsked: false, badLivePage: false, starting: 0, stops: 0, refuseSend: null, sends: 0,
-    refuseManifest: null, faces: 0, hugeManifest: false, hugeImage: false
+    refuseManifest: null, faces: 0, hugeManifest: false, hugeImage: false, asked: [],
+    // Grimoire 2.4's refusals: a pairing step refused with its plain-text reason, and the ask on
+    // the Kindle before a computer watches ({ waiting: tries answered 503, then: 'allow' | 'refuse' }).
+    refuseBegin: null, refuseFinish: null, ask: null, liveTries: [], clock: null
   };
 
   const server = http.createServer(async (req, res) => {
     const path = req.url.split('?')[0];
+    state.asked.push(path);
     const body = await readBody(req);
     const json = (status, value) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(value));
     };
+    // Grimoire answers a refusal with a short plain-text reason.
+    const text = (status, value) => {
+      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(value);
+    };
 
     // Pairing data is in the query, as Grimoire's agent reads it (no body).
     if (path === '/link/pair/begin') {
+      if (state.refuseBegin) {
+        text(state.refuseBegin.status, state.refuseBegin.text);
+        return;
+      }
       const url = new URL(req.url, 'http://kindle');
       state.session = 'ab'.repeat(16);
       state.clientPub = url.searchParams.get('pub');
@@ -87,8 +100,12 @@ function fakeAgent() {
       const code = url.searchParams.get('code');
       const session = url.searchParams.get('session');
       const clientPub = url.searchParams.get('pub');
+      if (state.refuseFinish) {
+        text(state.refuseFinish.status, state.refuseFinish.text);
+        return;
+      }
       if (code !== '123456' || session !== state.session) {
-        json(403, { error: 'wrong' });
+        text(403, 'wrong code');
         return;
       }
       state.key = deriveSessionKey(agent.privateKey, clientPub, state.session, code);
@@ -133,7 +150,8 @@ function fakeAgent() {
         return;
       }
       if (state.refuseManifest) {
-        json(state.refuseManifest.status, { error: 'no' });
+        if (state.refuseManifest.text) text(state.refuseManifest.status, state.refuseManifest.text);
+        else json(state.refuseManifest.status, { error: 'no' });
         return;
       }
       json(200, {
@@ -179,12 +197,6 @@ function fakeAgent() {
       return;
     }
 
-    if (path === '/link/screen.png') {
-      res.writeHead(200, { 'Content-Type': 'image/png' });
-      res.end(PNG);
-      return;
-    }
-
     // The computer closing its Live view: the Kindle's streams go at its next tick.
     if (path === '/link/live/stop') {
       state.stops += 1;
@@ -196,6 +208,24 @@ function fakeAgent() {
     // Kindle), which the view then loads from the Kindle itself.
     if (path === '/link/live/page') {
       state.livePageAsked = true;
+      state.liveTries.push(state.clock ? state.clock() : Date.now());
+      // The Kindle asks its user each time a computer starts watching: 503 while it asks, then
+      // 403 after Not now, or the streams start after Allow.
+      if (state.ask) {
+        if (state.ask.waiting > 0) {
+          state.ask.waiting -= 1;
+          text(503, 'waiting for the Kindle');
+          return;
+        }
+        const answer = state.ask.then;
+        if (answer !== 'allow') {
+          if (answer === 'refuse') state.ask = null;
+          if (answer === 'refuse') text(403, 'refused on the Kindle');
+          else text(503, 'waiting for the Kindle');
+          return;
+        }
+        state.ask = null;
+      }
       if (state.starting > 0) {
         state.starting -= 1;
         res.writeHead(503, { 'Content-Type': 'text/plain' });
@@ -586,7 +616,7 @@ describe('Grimoire link', () => {
     }
   });
 
-  test('keeps a local copy, sends a PDF and mirrors the screen', async () => {
+  test('keeps a local copy and sends a PDF', async () => {
     const agent = await fakeAgent();
     const settings = memorySettings();
     const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-grimoire-'));
@@ -623,8 +653,10 @@ describe('Grimoire link', () => {
       expect(cache.pages).toBeGreaterThanOrEqual(1);
       expect(cache.bytes).toBeGreaterThan(0);
 
-      const screen = await link.getScreen(agent.agentId);
-      expect(screen.dataUrl.startsWith('data:image/png;base64,')).toBe(true);
+      // Grimoire 2.4 serves no still picture of the screen (only Live view shows it), and the link
+      // no longer asks for one.
+      expect(link.getScreen).toBeUndefined();
+      expect(agent.state.asked).not.toContain('/link/screen.png');
 
       const file = path.join(cacheDir, 'notes.pdf');
       fs.writeFileSync(file, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(64, 7)]));
@@ -934,10 +966,380 @@ describe('Grimoire link', () => {
       links[0].key = Buffer.alloc(32, 7).toString('base64');
       settings.set('grimoire_links', links);
 
-      await expect(link.getManifest(agent.agentId, { force: true })).rejects.toThrow('grimoire-rejected');
+      // The Kindle answers 401, which is its way of saying it does not know this computer: the
+      // shelf then offers to pair again.
+      await expect(link.getManifest(agent.agentId, { force: true })).rejects.toThrow('grimoire-unpaired');
       expect(agent.state.rejected).toBeGreaterThan(0);
     } finally {
       await agent.close();
     }
+  });
+});
+
+// --- What Grimoire 2.4 answers ----------------------------------------------
+
+async function pairedLink(agent, options = {}) {
+  const link = new GrimoireLink({
+    settings: memorySettings(),
+    discoveryPort: 0,
+    broadcastHost: '127.0.0.1',
+    ...options
+  });
+  link.noteDevice({
+    id: agent.agentId,
+    name: 'Kindle Scribe',
+    host: '127.0.0.1',
+    port: agent.port,
+    pub: agent.publicKey
+  });
+  await link.beginPairing(agent.agentId);
+  await link.finishPairing('123456');
+  return link;
+}
+
+describe('Grimoire 2.4 replies', () => {
+  test('says why the Kindle refused to pair, and asks it once per attempt', async () => {
+    const agent = await fakeAgent();
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1'
+    });
+    const asked = (route) => agent.state.asked.filter((path) => path === route).length;
+
+    try {
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: agent.port,
+        pub: agent.publicKey
+      });
+
+      // The pairing card is not open on the Kindle: said so, and not asked again by itself.
+      agent.state.refuseBegin = { status: 403, text: 'Open the pairing card on the Kindle first.' };
+      await expect(link.beginPairing(agent.agentId)).rejects.toThrow('grimoire-pair-no-card');
+      agent.state.refuseBegin = { status: 403, text: 'Link to Napture is off.' };
+      await expect(link.beginPairing(agent.agentId)).rejects.toThrow('grimoire-link-off');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(asked('/link/pair/begin')).toBe(2);
+
+      // The card is open: a wrong code keeps the attempt, for the code to be typed again.
+      agent.state.refuseBegin = null;
+      await link.beginPairing(agent.agentId);
+      await expect(link.finishPairing('000000')).rejects.toThrow('grimoire-pair-refused');
+      expect(link.pending).not.toBeNull();
+
+      // Five wrong codes end the card and lock pairing: the attempt is over, and the next one
+      // starts from Link again (nothing is sent with the old session).
+      agent.state.refuseFinish = { status: 403, text: 'Too many wrong codes. Try again in 30 seconds.' };
+      await expect(link.finishPairing('111111')).rejects.toThrow('grimoire-pair-locked');
+      await expect(link.finishPairing('123456')).rejects.toThrow('grimoire-no-pending');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(asked('/link/pair/finish')).toBe(2);
+      expect(link.getStatus().links).toHaveLength(0);
+
+      agent.state.refuseFinish = null;
+      await link.beginPairing(agent.agentId);
+      await link.finishPairing('123456');
+      expect(link.getStatus().links).toHaveLength(1);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('tells a switched-off link from a Kindle that no longer knows this computer', async () => {
+    const agent = await fakeAgent();
+    try {
+      const link = await pairedLink(agent);
+
+      agent.state.refuseManifest = { status: 403, text: 'Link to Napture is off.' };
+      await expect(link.getManifest(agent.agentId, { force: true })).rejects.toThrow('grimoire-link-off');
+
+      // Pairings made with earlier test builds are dropped by the Kindle, which then answers 401.
+      agent.state.refuseManifest = { status: 401, text: 'unauthorized' };
+      await expect(link.getManifest(agent.agentId, { force: true })).rejects.toThrow('grimoire-unpaired');
+      // (the pairing stays here until a new one replaces it)
+      expect(link.links()).toHaveLength(1);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('waits while the Kindle asks, then opens Live view after Allow', async () => {
+    const agent = await fakeAgent();
+    try {
+      const link = await pairedLink(agent, { sleep: async () => {} });
+      agent.state.ask = { waiting: 3, then: 'allow' };
+      agent.state.starting = 1;
+      const states = [];
+
+      const page = await link.livePage(agent.agentId, { onState: (state) => states.push(state) });
+
+      expect(page.cookie).toEqual({ name: 'grimoire_session', value: 'a'.repeat(32) });
+      // Asked while the Kindle asked its user, then while the streams started, then the page.
+      expect(states).toEqual(['waiting', 'starting']);
+      expect(agent.state.liveTries).toHaveLength(5);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('says Live view was declined on the Kindle and keeps the pairing', async () => {
+    const agent = await fakeAgent();
+    try {
+      const link = await pairedLink(agent, { sleep: async () => {} });
+      agent.state.ask = { waiting: 1, then: 'refuse' };
+
+      await expect(link.livePage(agent.agentId)).rejects.toThrow('grimoire-live-refused');
+      // Not asked again after Not now, and still paired: the shelf reads on as before.
+      expect(agent.state.liveTries).toHaveLength(2);
+      expect(link.links()).toHaveLength(1);
+      const manifest = await link.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test("stops asking before the Kindle's own wait for an answer runs out", async () => {
+    const agent = await fakeAgent();
+    try {
+      let clock = 5000000;
+      const link = await pairedLink(agent, { now: () => clock, sleep: async (ms) => { clock += ms; } });
+      agent.state.clock = () => clock;
+      agent.state.ask = { waiting: Infinity, then: null };
+
+      await expect(link.livePage(agent.agentId)).rejects.toThrow('grimoire-live-timeout');
+
+      // The Kindle drops an unanswered ask 20 s after the first try, and a try after that would put
+      // a new question up: the asking goes on about once a second and ends short of it.
+      const tries = agent.state.liveTries;
+      const last = Math.max(...tries) - tries[0];
+      expect(tries.length).toBeGreaterThan(10);
+      expect(last).toBeLessThan(19000);
+      expect(last).toBeGreaterThanOrEqual(17000);
+      for (let i = 1; i < tries.length; i++) expect(tries[i] - tries[i - 1]).toBeGreaterThanOrEqual(1000);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('stops asking once Live view is left', async () => {
+    const agent = await fakeAgent();
+    try {
+      const link = await pairedLink(agent, { sleep: async () => {} });
+      agent.state.ask = { waiting: Infinity, then: null };
+
+      const page = await link.livePage(agent.agentId, { cancelled: () => agent.state.liveTries.length >= 2 });
+
+      expect(page).toBeNull();
+      expect(agent.state.liveTries).toHaveLength(2);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('tells a PDF still waiting on the Kindle and a dropped pairing apart', async () => {
+    const agent = await fakeAgent();
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-grimoire-'));
+    try {
+      const link = await pairedLink(agent, { cacheDir, sleep: async () => {} });
+      const file = path.join(cacheDir, 'plan.pdf');
+      fs.writeFileSync(file, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(64, 3)]));
+
+      // One PDF of each computer waits for the Kindle's answer at a time: a second one is refused,
+      // and nothing new is kept (it is tried once more, as a busy Kindle's is, and no more).
+      agent.state.refuseSend = { status: 409, text: 'another PDF is waiting on the Kindle' };
+      await expect(link.sendPdf(agent.agentId, file)).rejects.toThrow('grimoire-pdf-busy');
+      expect(agent.state.sends).toBe(2);
+
+      agent.state.refuseSend = { status: 401, text: 'unauthorized' };
+      await expect(link.sendPdf(agent.agentId, file)).rejects.toThrow('grimoire-unpaired');
+      expect(agent.state.sends).toBe(3);
+    } finally {
+      await agent.close();
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+});
+
+// --- Keys sealed with the OS's key store ------------------------------------
+
+// safeStorage, stood in: `store` names the OS key store that sealed a value, and only the same store
+// opens it again.
+function fakeSafeStorage({ available = true, store = 'store-1' } = {}) {
+  const fake = {
+    sealed: 0,
+    isAsyncEncryptionAvailable: async () => available,
+    encryptStringAsync: async (text) => {
+      fake.sealed += 1;
+      return Buffer.from(store + ':' + Buffer.from(text, 'utf8').toString('hex'));
+    },
+    decryptStringAsync: async (buffer) => {
+      const value = Buffer.from(buffer).toString('utf8');
+      if (!value.startsWith(store + ':')) throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.');
+      return { shouldReEncrypt: false, result: Buffer.from(value.slice(store.length + 1), 'hex').toString('utf8') };
+    }
+  };
+  return fake;
+}
+
+function storedKeys(settings) {
+  return [settings.get('grimoire_device_private_key')].concat(settings.get('grimoire_links', []).map((link) => link.key));
+}
+
+describe('Grimoire link keys', () => {
+  test('are sealed with the OS key store, and opened again on the next launch', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      await pairedLink(agent, { settings, safeStorage: fakeSafeStorage() });
+
+      const keys = storedKeys(settings);
+      expect(keys).toHaveLength(2);
+      for (const key of keys) expect(key).toMatch(/^safe:[A-Za-z0-9+/]+=*$/);
+
+      const next = new GrimoireLink({ settings, safeStorage: fakeSafeStorage(), discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      const manifest = await next.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+      expect(storedKeys(settings)).toEqual(keys);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('stored in the clear by an earlier version are sealed, and the pairing kept', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      await pairedLink(agent, { settings });
+      const [deviceKey, linkKey] = storedKeys(settings);
+      expect(deviceKey).not.toMatch(/^safe:/);
+      const id = settings.get('grimoire_device_id');
+
+      const store = fakeSafeStorage();
+      const next = new GrimoireLink({ settings, safeStorage: store, discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      await next.unlock();
+
+      const sealed = storedKeys(settings);
+      expect(sealed).toHaveLength(2);
+      for (const key of sealed) expect(key).toMatch(/^safe:/);
+      expect(sealed.join(' ')).not.toContain(deviceKey);
+      expect(sealed.join(' ')).not.toContain(linkKey);
+      expect(store.sealed).toBe(2);
+      expect(settings.get('grimoire_device_id')).toBe(id);
+      const manifest = await next.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('stay in the clear where the OS has no key store', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      const store = fakeSafeStorage({ available: false });
+      const link = await pairedLink(agent, { settings, safeStorage: store });
+
+      for (const key of storedKeys(settings)) expect(key).not.toMatch(/^safe:/);
+      expect(store.sealed).toBe(0);
+      const manifest = await link.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('that this computer cannot open are replaced, and the Kindle is paired again', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      await pairedLink(agent, { settings, safeStorage: fakeSafeStorage({ store: 'old' }) });
+      const [oldKey] = storedKeys(settings);
+      const id = settings.get('grimoire_device_id');
+
+      // The key store was reset since (or the keys came from another computer): what it sealed is gone.
+      const next = new GrimoireLink({ settings, safeStorage: fakeSafeStorage({ store: 'new' }), discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      await next.unlock();
+
+      expect(next.getStatus().links).toEqual([]);
+      expect(settings.get('grimoire_device_private_key')).toMatch(/^safe:/);
+      expect(settings.get('grimoire_device_private_key')).not.toBe(oldKey);
+      expect(settings.get('grimoire_device_id')).toBe(id);
+      next.noteDevice({ id: agent.agentId, name: 'Kindle Scribe', host: '127.0.0.1', port: agent.port, pub: agent.publicKey });
+      await next.beginPairing(agent.agentId);
+      await next.finishPairing('123456');
+      const manifest = await next.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('are kept for a later launch while the key store cannot be reached', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      await pairedLink(agent, { settings, safeStorage: fakeSafeStorage() });
+      const keys = storedKeys(settings);
+      const asked = agent.state.asked.length;
+
+      const locked = new GrimoireLink({ settings, safeStorage: fakeSafeStorage({ available: false }), discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      await expect(locked.getManifest(agent.agentId, { force: true })).rejects.toThrow('grimoire-locked');
+      locked.noteDevice({ id: agent.agentId, name: 'Kindle Scribe', host: '127.0.0.1', port: agent.port, pub: agent.publicKey });
+      await expect(locked.beginPairing(agent.agentId)).rejects.toThrow('grimoire-locked');
+      // Nothing was sent, and nothing replaced: the pairing works again once the store is back.
+      expect(agent.state.asked.length).toBe(asked);
+      expect(storedKeys(settings)).toEqual(keys);
+      expect(locked.getStatus().links).toHaveLength(1);
+
+      const back = new GrimoireLink({ settings, safeStorage: fakeSafeStorage(), discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      const manifest = await back.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('that cannot be opened here prove no change from the Kindle', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      await pairedLink(agent, { settings, safeStorage: fakeSafeStorage({ store: 'old' }) });
+      // A pairing whose key the key store no longer opens (the device key opens, so it is kept).
+      const sealedDevice = await fakeSafeStorage({ store: 'new' }).encryptStringAsync(
+        Buffer.from(await fakeSafeStorage({ store: 'old' }).decryptStringAsync(
+          Buffer.from(settings.get('grimoire_device_private_key').slice(5), 'base64')).then((out) => out.result))
+      );
+      settings.set('grimoire_device_private_key', 'safe:' + Buffer.from(sealedDevice).toString('base64'));
+      const changed = [];
+      const next = new GrimoireLink({
+        settings,
+        safeStorage: fakeSafeStorage({ store: 'new' }),
+        discoveryPort: 0,
+        broadcastHost: '127.0.0.1',
+        onLibraryChange: (linkId) => changed.push(linkId)
+      });
+      await next.unlock();
+      expect(next.links()).toHaveLength(1);
+
+      // Signed with an empty key, which is all an unopened key would give.
+      const saved = next.links()[0];
+      const boot = '0123456789abcdef';
+      const sig = crypto.createHmac('sha256', Buffer.alloc(0)).update('grimoire-event-v1:' + saved.id + ':' + boot + ':1').digest('hex');
+      next._onDatagram(Buffer.from(EVENT_PREFIX + JSON.stringify({ v: 1, id: saved.id, boot, serial: 1, sig })), { address: '127.0.0.1' });
+      expect(changed).toEqual([]);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('are sealed in the app: main.js hands the link safeStorage', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const setup = source.slice(source.indexOf('new GrimoireLink({'), source.indexOf('new GrimoireLink({') + 600);
+
+    expect(setup).toMatch(/safeStorage: require\('electron'\)\.safeStorage/);
   });
 });

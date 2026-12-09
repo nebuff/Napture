@@ -465,7 +465,13 @@ const EXCLUDED_SETTINGS_KEYS = new Set([
   'last_synced_timestamp',
   'installed_version',
   'update_status',
-  'downloadPath'
+  'downloadPath',
+  // This computer's own Grimoire identity and pairings: sealed with this computer's key store, so
+  // no other computer can open them, and each computer is paired with the Kindle on its own.
+  'grimoire_device_private_key',
+  'grimoire_device_id',
+  'grimoire_device_name',
+  'grimoire_links'
 ]);
 
 function getChangedUserSettings() {

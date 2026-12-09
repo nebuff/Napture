@@ -473,7 +473,6 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   grimoireThumbnail: (linkId, notebookId, revision) => ipcRenderer.invoke('grimoire:thumbnail', { linkId, notebookId, revision }),
   grimoireFolderFace: (linkId, path, version) => ipcRenderer.invoke('grimoire:folder-face', { linkId, path, version }),
   grimoirePage: (linkId, notebookId, page, layer) => ipcRenderer.invoke('grimoire:page', { linkId, notebookId, page, layer }),
-  grimoireScreen: (linkId) => ipcRenderer.invoke('grimoire:screen', linkId),
   // The Kindle reports a change in its Library: the shelf reads the listing again at once.
   onGrimoireChanged: (callback) => {
     const changed = (event, data) => callback(data || {});
@@ -500,6 +499,12 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     const escape = () => done();
     ipcRenderer.on('grimoire:live-page-escape', escape);
     return () => ipcRenderer.removeListener('grimoire:live-page-escape', escape);
+  },
+  // While the Kindle asks its user whether this computer may watch, and while the streams start.
+  onGrimoireLivePageState: (callback) => {
+    const changed = (event, data) => callback(data || {});
+    ipcRenderer.on('grimoire:live-page-state', changed);
+    return () => ipcRenderer.removeListener('grimoire:live-page-state', changed);
   },
   grimoireCache: (linkId) => ipcRenderer.invoke('grimoire:cache', linkId),
   grimoireAddPdf: (linkId) => ipcRenderer.invoke('grimoire:add-pdf', linkId),
