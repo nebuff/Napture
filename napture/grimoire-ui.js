@@ -36,7 +36,6 @@ function buildGrimoirePage() {
 
   const L = {
     title: t('grimoire_page_title'),
-    subtitle: t('grimoire_subtitle'),
     find: t('grimoire_find'),
     refresh: t('grimoire_refresh'),
     unlink: t('grimoire_unlink'),
@@ -134,14 +133,8 @@ body {
 }
 .g-wrap { max-width: 1180px; margin: 0 auto; padding: 24px 28px 48px; }
 .g-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
-.g-mark {
-  width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center;
-  background: var(--bg-card, #17171f); border: 1px solid var(--border-color, #2a2a36);
-}
-.g-mark svg { width: 20px; height: 20px; }
-.g-heading { display: flex; flex-direction: column; gap: 2px; margin-right: auto; }
+.g-heading { margin-right: auto; min-width: 0; }
 .g-heading h1 { font-size: 17px; font-weight: 650; letter-spacing: -0.2px; }
-.g-heading p { font-size: 12px; color: var(--text-secondary, #9a9aac); }
 .g-status {
   display: inline-flex; align-items: center; gap: 7px; font-size: 12px;
   color: var(--text-secondary, #9a9aac); background: var(--bg-card, #17171f);
@@ -212,7 +205,8 @@ body {
   border: 1px solid var(--border-color, #2a2a36); border-radius: 9px; outline: none;
 }
 .g-search:focus { border-color: var(--accent, #7f8cff); }
-.g-cache { font-size: 11px; color: #7dd3fc; margin-left: auto; }
+.g-foot { display: flex; justify-content: flex-end; margin-top: 14px; min-height: 14px; }
+.g-cache { font-size: 11px; color: #7dd3fc; }
 .g-crumb { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 16px 0 0; font-size: 12px; color: var(--text-secondary, #9a9aac); }
 .g-crumb b { color: var(--text-primary, #f4f4f8); font-weight: 600; }
 .g-crumb .g-btn { padding: 5px 10px; }
@@ -231,8 +225,9 @@ body {
 }
 .g-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .g-thumb .g-placeholder { color: #4b4b5c; font-size: 26px; }
-.g-book.folder .g-thumb { background: linear-gradient(160deg, #1b1b24, #121218); }
-.g-book.folder .g-thumb svg { width: 46%; height: auto; opacity: .75; }
+.g-book.folder .g-thumb { background: #f6f3eb; }
+.g-book.folder .g-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.g-book.folder .g-thumb svg { width: 46%; height: auto; color: #8b8577; opacity: .9; }
 .g-book-meta { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 4px; }
 .g-book-name {
   font-size: 12.5px; font-weight: 600; color: var(--text-primary, #f4f4f8);
@@ -306,16 +301,8 @@ body {
 <body>
 <div class="g-wrap">
   <div class="g-bar">
-    <div class="g-mark" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
-        <path d="M10 7h6M10 11h6"></path>
-      </svg>
-    </div>
     <div class="g-heading">
       <h1>${L.title}</h1>
-      <p>${L.subtitle}</p>
     </div>
     <span class="g-status"><span class="g-dot" id="g-dot"></span><span id="g-status">${L.noKindle}</span></span>
     <button class="g-btn" id="g-find">${L.find}</button>
@@ -340,12 +327,12 @@ body {
     <div class="g-tools">
       <input class="g-search" id="g-search" type="search" placeholder="${L.search}">
       <button class="g-btn" data-add-pdf="1">${L.addPdf}</button>
-      <span class="g-cache" id="g-cache"></span>
     </div>
     <div class="g-crumb" id="g-crumb" hidden></div>
     <div id="g-banner"></div>
     <div class="g-notice" id="g-notice" hidden></div>
     <div id="g-body"></div>
+    <div class="g-foot"><span class="g-cache" id="g-cache"></span></div>
   </div>
 
   <div class="g-view" id="g-reader" hidden>
@@ -404,6 +391,10 @@ body {
     query: '',
     sort: 'name',
     cache: null,
+    thumbs: {},
+    faces: {},
+    faceLoading: {},
+    gridSig: '',
     sending: false,
     pdfWatch: null,
     notice: '',
@@ -440,6 +431,32 @@ body {
     return Math.max(1, Math.round(bytes / 1024)) + ' KB';
   }
   function notebooks() { return (state.manifest && state.manifest.notebooks) || []; }
+  function manifestFolders() { return (state.manifest && state.manifest.folders) || []; }
+
+  // The look the Kindle's folder-looks.ini gives a folder, carried in its manifest: its icon's name
+  // (library.rs's FOLDER_ICONS) or a picture. Empty for a folder with neither: the plain folder.
+  function lookFor(path) {
+    var list = manifestFolders();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].path === path) return list[i];
+    }
+    return { path: path, icon: '', picture: '' };
+  }
+  // Every folder the Kindle's home knows, empty ones included (a folder a notebook names may be old
+  // to the manifest, so both are read).
+  function allFolderPaths() {
+    var seen = {};
+    var out = [];
+    function add(value) {
+      var f = normFolder(value);
+      if (!f || seen[f]) return;
+      seen[f] = true;
+      out.push(f);
+    }
+    for (var i = 0; i < manifestFolders().length; i++) add(manifestFolders()[i].path);
+    for (var n = 0; n < notebooks().length; n++) add(notebooks()[n].folder);
+    return out;
+  }
 
   // --- Folders: the manifests carry each notebook's folder path, and the Kindle's home shows the
   // ones directly under the folder it is in. A path with no notebook on it is still a folder when
@@ -456,9 +473,9 @@ body {
     var seen = {};
     var out = [];
     var prefix = path ? path + '/' : '';
-    for (var i = 0; i < notebooks().length; i++) {
-      var f = normFolder(notebooks()[i].folder);
-      if (!f) continue;
+    var all = allFolderPaths();
+    for (var i = 0; i < all.length; i++) {
+      var f = all[i];
       if (path && f.indexOf(prefix) !== 0) continue;
       var rest = path ? f.slice(prefix.length) : f;
       if (!rest) continue;
@@ -571,12 +588,9 @@ body {
     var i;
     if (query) {
       if (state.filter !== 1) {
-        for (i = 0; i < all.length; i++) {
-          var f = normFolder(all[i].folder);
-          if (!f) continue;
-          var leaf = folderLeaf(f);
-          if (leaf.toLowerCase().indexOf(query) < 0) continue;
-          if (folders.indexOf(f) < 0) folders.push(f);
+        var paths = allFolderPaths();
+        for (i = 0; i < paths.length; i++) {
+          if (folderLeaf(paths[i]).toLowerCase().indexOf(query) >= 0) folders.push(paths[i]);
         }
       }
       if (state.filter !== 2) {
@@ -595,7 +609,7 @@ body {
 
     var items = [];
     for (i = 0; i < folders.length; i++) {
-      items.push({ type: 'folder', path: folders[i], name: folderLeaf(folders[i]), count: folderCount(folders[i]) });
+      items.push({ type: 'folder', path: folders[i], name: folderLeaf(folders[i]), count: folderCount(folders[i]), look: lookFor(folders[i]) });
     }
     items.sort(function (a, b) { return a.name.localeCompare(b.name); });
     books.sort(function (a, b) {
@@ -614,6 +628,9 @@ body {
     if (!link) {
       el('g-crumb').hidden = true;
       el('g-banner').innerHTML = '';
+      state.gridSig = '';
+      state.cache = null;
+      renderCache();
       el('g-body').innerHTML = renderEmptyDevices();
       return;
     }
@@ -650,11 +667,21 @@ body {
     }
 
     var items = visibleItems();
-    var total = notebooks().length;
+    // Empty folders count as a library too: the hint must not say it is empty when one is shown.
+    var total = notebooks().length + allFolderPaths().length;
     renderGrid(items, total);
     renderNotice();
     updateAddButtons();
+    renderCache();
     loadCache();
+  }
+
+  function thumbKey(nb) {
+    return (state.linkId || '') + ':' + nb.id + ':' + String(nb.updatedAt || '');
+  }
+  function faceKey(path) {
+    var look = lookFor(path);
+    return (state.linkId || '') + ':' + path + ':' + look.icon + ':' + look.picture;
   }
 
   function renderGrid(items, total) {
@@ -666,6 +693,20 @@ body {
       el('g-body').innerHTML = '';
       el('g-body').appendChild(grid);
     }
+    // The same shelf is drawn once: a refresh every twenty seconds must not rebuild covers (or ask
+    // for them again) when nothing in the listing changed. A changed cover, name, count or folder
+    // face changes the stamp and the grid is drawn again.
+    var sig = (state.linkId || '') + '|' + state.filter + '|' + state.folder + '|' + state.query + '|' + state.sort + '|' +
+      items.map(function (item) {
+        return item.type === 'folder'
+          ? 'f:' + item.path + ':' + item.name + ':' + item.count + ':' + (item.look ? item.look.icon + ':' + item.look.picture : '')
+          : 'n:' + item.notebook.id + ':' + item.notebook.name + ':' + item.notebook.pageCount + ':' + item.notebook.updatedAt;
+      }).join('\\n');
+    if (state.gridSig === sig) {
+      loadFaces(items);
+      return;
+    }
+    state.gridSig = sig;
     if (!items.length) {
       var empty = total === 0 ? L.noNotebooks : (state.query.trim() ? L.noMatches : (state.folder ? L.folderEmpty : L.noNotebooks));
       grid.innerHTML = '<p class="g-hint">' + esc(empty) + '</p>';
@@ -675,8 +716,11 @@ body {
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
       if (item.type === 'folder') {
+        var face = state.faces[faceKey(item.path)];
         html += '<button class="g-book folder" data-folder="' + esc(item.path) + '">' +
-          '<div class="g-thumb">' + FOLDER_SVG + '</div>' +
+          '<div class="g-thumb" data-folder-thumb="' + esc(item.path) + '">' +
+            (face ? '<img alt="" src="' + face + '">' : FOLDER_SVG) +
+          '</div>' +
           '<div class="g-book-meta"><span class="g-book-name">' + esc(item.name) + '</span>' +
           '<span class="g-book-sub">' + esc(L.folderCount.replace('{count}', String(item.count))) + '</span></div>' +
         '</button>';
@@ -686,8 +730,11 @@ body {
       var sub = [L.pages.replace('{count}', String(nb.pageCount))];
       var when = fmtDate(nb.updatedAt);
       if (when) sub.push(when);
+      var thumb = state.thumbs[thumbKey(nb)];
       html += '<button class="g-book" data-notebook="' + esc(nb.id) + '">' +
-        '<div class="g-thumb" data-thumb="' + esc(nb.id) + '"><span class="g-placeholder">▤</span></div>' +
+        '<div class="g-thumb" data-thumb="' + esc(nb.id) + '">' +
+          (thumb ? '<img alt="" src="' + thumb + '">' : '<span class="g-placeholder">▤</span>') +
+        '</div>' +
         '<div class="g-book-meta"><span class="g-book-name">' + esc(nb.name) + '</span>' +
         '<span class="g-book-sub">' + esc(sub.join(' · ')) + '</span></div>' +
       '</button>';
@@ -699,23 +746,64 @@ body {
       var book = event.target.closest && event.target.closest('[data-notebook]');
       if (book) openReader(book.getAttribute('data-notebook'));
     };
-    loadThumbs(items);
+    loadFaces(items);
   }
 
-  function loadThumbs(items) {
-    var books = items.filter(function (item) { return item.type === 'notebook'; });
-    var index = 0;
-    function next() {
-      if (index >= books.length || state.view !== 'library') return;
-      var nb = books[index++].notebook;
-      // A cover is read again only when its own notebook changes, not when any notebook does.
-      api.grimoireThumbnail(state.linkId, nb.id, String(nb.updatedAt || '')).then(function (res) {
-        if (res && res.ok) {
-          var holder = document.querySelector('[data-thumb="' + nb.id + '"]');
+  function folderHolder(path) {
+    var nodes = document.querySelectorAll('[data-folder-thumb]');
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].getAttribute('data-folder-thumb') === path) return nodes[i];
+    }
+    return null;
+  }
+
+  // Covers and folder faces are read once and kept while the page is open. A refresh asks only for
+  // the ones it has never seen, two at a time: nothing already drawn is replaced, so the shelf never
+  // flickers, and the Kindle is not asked for a cover it has already given.
+  function loadFaces(items) {
+    var linkId = state.linkId;
+    if (!linkId) return;
+    var jobs = [];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      if (item.type === 'folder') {
+        var key = faceKey(item.path);
+        if (state.faces[key] || state.faceLoading[key]) continue;
+        var look = lookFor(item.path);
+        jobs.push({ kind: 'face', key: key, path: item.path, version: look.icon + '|' + look.picture });
+      } else {
+        var tkey = thumbKey(item.notebook);
+        if (state.thumbs[tkey] || state.faceLoading[tkey]) continue;
+        jobs.push({ kind: 'thumb', key: tkey, notebook: item.notebook });
+      }
+    }
+    var at = 0;
+    function run(job) {
+      state.faceLoading[job.key] = true;
+      var request;
+      if (job.kind === 'face') {
+        request = api.grimoireFolderFace(linkId, job.path, job.version).then(function (res) {
+          if (!res || !res.ok || !res.dataUrl) return;
+          state.faces[job.key] = res.dataUrl;
+          var holder = folderHolder(job.path);
           if (holder) holder.innerHTML = '<img alt="" src="' + res.dataUrl + '">';
-        }
+        });
+      } else {
+        request = api.grimoireThumbnail(linkId, job.notebook.id, String(job.notebook.updatedAt || '')).then(function (res) {
+          if (!res || !res.ok || !res.dataUrl) return;
+          state.thumbs[job.key] = res.dataUrl;
+          var holder = document.querySelector('[data-thumb="' + job.notebook.id + '"]');
+          if (holder) holder.innerHTML = '<img alt="" src="' + res.dataUrl + '">';
+        });
+      }
+      request.catch(function () {}).then(function () {
+        delete state.faceLoading[job.key];
         next();
-      }).catch(function () { next(); });
+      });
+    }
+    function next() {
+      if (at >= jobs.length || state.view !== 'library' || state.linkId !== linkId) return;
+      run(jobs[at++]);
     }
     next();
     next();
@@ -733,18 +821,22 @@ body {
     renderLibrary();
   }
 
+  function renderCache() {
+    var node = el('g-cache');
+    if (!node) return;
+    var cache = state.cache;
+    if (!cache || !cache.pages) { node.textContent = ''; return; }
+    node.textContent = L.cached + (cache.bytes ? ' · ' + fmtSize(cache.bytes) : '');
+  }
+
   function loadCache() {
-    if (!state.linkId) { state.cache = null; return; }
-    api.grimoireCache(state.linkId).then(function (res) {
-      if (!res || !res.ok) return;
-      state.cache = res.cache || null;
-      var node = el('g-cache');
-      if (!node || !state.cache) return;
-      if (state.cache.pages > 0) {
-        node.textContent = L.cached.replace('{count}', String(state.cache.pages)) + (state.cache.bytes ? ' · ' + fmtSize(state.cache.bytes) : '');
-      } else {
-        node.textContent = '';
-      }
+    var linkId = state.linkId;
+    if (!linkId) { state.cache = null; renderCache(); return; }
+    api.grimoireCache(linkId).then(function (res) {
+      // An answer for the Kindle that was shown when it was asked is the only one that shows.
+      if (state.linkId !== linkId) return;
+      state.cache = res && res.ok ? res.cache || null : null;
+      renderCache();
     }).catch(function () {});
   }
 
@@ -752,6 +844,11 @@ body {
     return api.grimoireStatus().then(function (status) {
       state.status = status || { links: [] };
       var link = currentLink();
+      if (state.linkId !== (link ? link.id : null)) {
+        // Another Kindle (or none): its own covers, faces and saved size, never the last one's.
+        state.cache = null;
+        state.gridSig = '';
+      }
       state.linkId = link ? link.id : null;
       renderBar();
       if (!link) {
@@ -975,6 +1072,7 @@ body {
       el('g-reader-msg').hidden = true;
       img.src = res.dataUrl;
       img.hidden = false;
+      loadCache();
     }).catch(function () {
       clearTimeout(watchdog);
       if (state.readerSeq !== seq) return;
@@ -1002,6 +1100,7 @@ body {
     state.readerSeq += 1;
     el('g-reader-img').removeAttribute('src');
     if (state.view === 'reader') showView('library');
+    if (state.linkId) loadCache();
   }
 
   // --- Live view: Share's own page, on the Kindle --------------------------------------------
@@ -1103,6 +1202,19 @@ body {
       if (state.view === 'live') closeLive(false);
     });
   }
+  // The Kindle itself says when its Library changed, so the shelf reads it again at once rather
+  // than waiting for the twenty-second look. A burst of changes (autosave while drawing) is
+  // coalesced; the link engine already shares one manifest read between callers.
+  var lastKindleChange = 0;
+  if (api.onGrimoireChanged) {
+    api.onGrimoireChanged(function (change) {
+      if (!change || change.linkId !== state.linkId || state.busy) return;
+      var now = Date.now();
+      if (now - lastKindleChange < 1000) return;
+      lastKindleChange = now;
+      refresh(true);
+    });
+  }
   // The picker returned a file, so the send has really begun: say so with its name.
   if (api.onGrimoirePdfPicked) {
     api.onGrimoirePdfPicked(function (info) {
@@ -1145,7 +1257,9 @@ body {
   // its streams are not kept up for a tab that has gone somewhere else).
   document.addEventListener('visibilitychange', function () {
     if (document.hidden && state.live) closeLive(false);
+    if (!document.hidden) pollStatus();
   });
+  window.addEventListener('focus', function () { pollStatus(); });
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') {
       if (state.view === 'live') closeLive(false);
@@ -1155,14 +1269,56 @@ body {
     else if (state.view === 'reader' && event.key === 'ArrowRight') stepReader(1);
   });
 
-  // The shelf is looked at again every minute while it is in front, with a fresh listing: an import the
-  // Kindle finished after the send's own wait shows by itself, as does anything added on the device.
+  // The status (the dot and the Kindle's name) is read every five seconds, so a Kindle that wakes,
+  // comes into range or goes away shows it without anyone clicking Refresh. Only a change of state
+  // fetches the listing; the listing itself is looked at again every twenty seconds as well.
+  function pollStatus() {
+    if (state.busy) return;
+    api.grimoireStatus().then(function (status) {
+      var before = currentLink();
+      var wasId = before ? before.id : null;
+      var wasOnline = !!(before && before.online);
+      state.status = status || { links: [] };
+      var link = currentLink();
+      var id = link ? link.id : null;
+      var online = !!(link && link.online);
+      renderBar();
+      if (id !== state.linkId) {
+        state.linkId = id;
+        if (id) {
+          refresh(true);
+        } else {
+          state.manifest = null;
+          state.cache = null;
+          state.gridSig = '';
+          renderLibrary();
+        }
+      } else if (online && !wasOnline) {
+        // Woken, plugged in or back in range: the shelf catches up at once.
+        refresh(true);
+      } else if (!id && wasId) {
+        state.manifest = null;
+        state.cache = null;
+        state.gridSig = '';
+        renderLibrary();
+      }
+    }).catch(function () {});
+  }
+
+  setInterval(function () {
+    if (document.hidden) return;
+    pollStatus();
+  }, 5000);
+
+  // The shelf is looked at again every twenty seconds while it is in front, as a fallback: the
+  // Kindle announces its changes itself (far sooner), but a datagram lost on the LAN must not leave
+  // the shelf stale.
   setInterval(function () {
     if (document.hidden) return;
     if (!state.status.links.length) return;
     if (state.view !== 'library') return;
     refresh(true);
-  }, 60000);
+  }, 20000);
 
   refresh(false);
 })();

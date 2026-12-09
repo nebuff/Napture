@@ -1316,8 +1316,15 @@ if (isInternalPage()) {
       grimoireUnlink: (linkId) => ipcRenderer.invoke('grimoire:unlink', linkId),
       grimoireManifest: (linkId, force) => ipcRenderer.invoke('grimoire:manifest', { linkId, force }),
       grimoireThumbnail: (linkId, notebookId, revision) => ipcRenderer.invoke('grimoire:thumbnail', { linkId, notebookId, revision }),
+      grimoireFolderFace: (linkId, path, version) => ipcRenderer.invoke('grimoire:folder-face', { linkId, path, version }),
       grimoirePage: (linkId, notebookId, page, layer) => ipcRenderer.invoke('grimoire:page', { linkId, notebookId, page, layer }),
       grimoireScreen: (linkId) => ipcRenderer.invoke('grimoire:screen', linkId),
+      // The Kindle reports a change in its Library: the shelf reads the listing again at once.
+      onGrimoireChanged: (callback) => {
+        const changed = (event, data) => callback(data || {});
+        ipcRenderer.on('grimoire:changed', changed);
+        return () => ipcRenderer.removeListener('grimoire:changed', changed);
+      },
       // Live view: the Kindle's own /live page, in a native view over the pane whose rectangle the
       // page measures (the page talks to the Kindle itself, with the session the Kindle minted).
       grimoireLivePageOpen: (linkId, rect) => ipcRenderer.invoke('grimoire:live-page-open', { linkId, rect }),

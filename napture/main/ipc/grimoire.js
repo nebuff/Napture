@@ -80,6 +80,11 @@ module.exports = function registerGrimoireIpc(deps) {
     return link.getThumbnail(String(linkId || ''), String(notebookId || ''), String(revision || ''));
   }));
 
+  ipcMain.handle('grimoire:folder-face', wrap(async (event, payload) => {
+    const { linkId, path: folderPath, version } = payload || {};
+    return link.getFolderFace(String(linkId || ''), String(folderPath || ''), String(version || ''));
+  }));
+
   ipcMain.handle('grimoire:page', wrap(async (event, payload) => {
     const { linkId, notebookId, page, layer } = payload || {};
     return link.getPage(String(linkId || ''), String(notebookId || ''), page, String(layer || ''));

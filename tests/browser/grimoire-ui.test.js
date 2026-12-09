@@ -27,12 +27,14 @@ describe('Grimoire shelf page', () => {
       'grimoirePairFinish',
       'grimoireManifest',
       'grimoireThumbnail',
+      'grimoireFolderFace',
       'grimoirePage',
       'grimoireLivePageOpen',
       'grimoireLivePageRect',
       'grimoireLivePageClose',
       'onGrimoireLivePageFailed',
       'onGrimoireLivePageEscape',
+      'onGrimoireChanged',
       'onGrimoirePdfPicked',
       'grimoireCache',
       'grimoireAddPdf',
@@ -72,6 +74,15 @@ describe('Grimoire shelf page', () => {
     // A display rule on .g-msg or the live frame used to beat the browser's [hidden] rule, which
     // left the spinner over a page that had already loaded.
     expect(html).toContain('*[hidden] { display: none !important; }');
+  });
+
+  test('leaves the header to the title and puts the saved size at the foot', () => {
+    const html = buildGrimoirePage();
+
+    expect(html).not.toContain('class="g-mark"');
+    expect(html).not.toContain('Your Kindle Scribe notebooks');
+    expect(html).toContain('<div class="g-foot"><span class="g-cache" id="g-cache"></span></div>');
+    expect(html).not.toContain('<span class="g-cache" id="g-cache"></span>\n    </div>');
   });
 });
 
@@ -124,6 +135,7 @@ function kindleWithLateImport(appearAt) {
         return Promise.resolve({ ok: true, manifest: state.manifest });
       },
       grimoireThumbnail: () => Promise.resolve({ ok: false }),
+      grimoireFolderFace: () => Promise.resolve({ ok: false }),
       grimoireCache: () => Promise.resolve({ ok: true, cache: null }),
       grimoireAddPdf: () => Promise.resolve({ ok: true, name: 'New Notebook.pdf' })
     }
@@ -184,6 +196,132 @@ describe('Grimoire shelf after Add PDF', () => {
     await waitFor(() => shelfNames(dom).includes('New Notebook'));
 
     expect(state.looks).toBeGreaterThanOrEqual(30);
+    dom.window.close();
+  });
+});
+
+// --- The shelf's folders and its live status -------------------------------
+
+function kindleWithFolders() {
+  const manifest = {
+    notebooks: [{ id: 'nb1', name: 'Algebra', folder: 'School', pageCount: 3, updatedAt: 1 }],
+    folders: [
+      { path: 'School', icon: 'book', picture: '' },
+      { path: 'Empty', icon: '', picture: '' }
+    ],
+    revision: 'r1',
+    fetchedAt: 1000
+  };
+  const calls = { thumb: 0, face: 0, manifests: 0 };
+  return {
+    calls,
+    api: {
+      grimoireStatus: () => Promise.resolve({ links: [{ id: 'kindle', name: 'Kindle', online: true }] }),
+      grimoireManifest: () => { calls.manifests += 1; return Promise.resolve({ ok: true, manifest }); },
+      grimoireThumbnail: () => { calls.thumb += 1; return Promise.resolve({ ok: true, dataUrl: 'data:image/png;base64,AAAA' }); },
+      grimoireFolderFace: () => { calls.face += 1; return Promise.resolve({ ok: true, dataUrl: 'data:image/png;base64,BBBB' }); },
+      grimoireCache: () => Promise.resolve({ ok: true, cache: { pages: 12, bytes: 26100000, saved: true } }),
+      grimoireAddPdf: () => Promise.resolve({ ok: false })
+    }
+  };
+}
+
+describe('Grimoire shelf folders and status', () => {
+  test('draws empty folders and the icon the Kindle gives a folder', async () => {
+    const { api, calls } = kindleWithFolders();
+    const dom = bootShelf(api);
+    await waitFor(() => dom.window.document.querySelector('[data-folder="School"] img'));
+    const doc = dom.window.document;
+
+    // A folder with no notebook on it is still the Kindle's folder, and it draws the icon from the
+    // Kindle's folder-looks.ini, not a shape guessed here.
+    expect(doc.querySelector('[data-folder="Empty"]')).not.toBeNull();
+    expect(doc.querySelector('[data-folder="Empty"] img').getAttribute('src')).toBe('data:image/png;base64,BBBB');
+    expect(calls.face).toBe(2);
+
+    // The saved size is the shelf's foot, in bytes only: no page count above the grid.
+    const cache = doc.getElementById('g-cache');
+    expect(cache.closest('.g-foot')).not.toBeNull();
+    expect(cache.textContent).toBe('Saved on this computer · 24.9 MB');
+
+    // Refreshing the same listing redraws nothing: the same grid and image nodes, no new requests.
+    const img = doc.querySelector('[data-folder="School"] img');
+    const grid = doc.getElementById('g-grid');
+    doc.getElementById('g-refresh').click();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(doc.getElementById('g-grid')).toBe(grid);
+    expect(doc.querySelector('[data-folder="School"] img')).toBe(img);
+    expect(calls.face).toBe(2);
+    expect(calls.thumb).toBe(0);
+    dom.window.close();
+  });
+
+  test('reads the listing at once when the Kindle reports a change', async () => {
+    const base = kindleWithFolders();
+    let changed = null;
+    base.api.onGrimoireChanged = (callback) => { changed = callback; };
+    const dom = bootShelf(base.api);
+    await waitFor(() => dom.window.document.querySelector('[data-folder="School"]'));
+
+    const before = base.calls.manifests;
+    expect(typeof changed).toBe('function');
+    changed({ linkId: 'another-kindle' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(base.calls.manifests).toBe(before);
+
+    // The Kindle's own signed event reaches the shelf as a forced read, without waiting for the
+    // five-second status poll or the twenty-second listing look.
+    changed({ linkId: 'kindle' });
+    await waitFor(() => base.calls.manifests > before);
+    expect(base.calls.manifests).toBeGreaterThan(before);
+    dom.window.close();
+  });
+
+  test('coalesces a burst of Kindle changes into one read', async () => {
+    const base = kindleWithFolders();
+    let changed = null;
+    base.api.onGrimoireChanged = (callback) => { changed = callback; };
+    const dom = bootShelf(base.api);
+    await waitFor(() => dom.window.document.querySelector('[data-folder="School"]'));
+    const before = base.calls.manifests;
+
+    // Autosave can report several changes in a moment: the shelf reads once, not once per event.
+    for (let i = 0; i < 5; i++) changed({ linkId: 'kindle' });
+    await waitFor(() => base.calls.manifests === before + 1);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(base.calls.manifests).toBe(before + 1);
+
+    // The rest of the burst is inside the one-second window and adds no read.
+    changed({ linkId: 'kindle' });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(base.calls.manifests).toBe(before + 1);
+
+    // After the window, the next change is heard again.
+    await new Promise((resolve) => setTimeout(resolve, 1050));
+    changed({ linkId: 'kindle' });
+    await waitFor(() => base.calls.manifests === before + 2);
+    dom.window.close();
+  });
+
+  test('sees the Kindle wake up without a manual Refresh', async () => {
+    const base = kindleWithFolders();
+    let statusCalls = 0;
+    const api = Object.assign({}, base.api, {
+      grimoireStatus: () => {
+        statusCalls += 1;
+        return Promise.resolve({ links: [{ id: 'kindle', name: 'Kindle', online: statusCalls > 1 }] });
+      }
+    });
+    const dom = bootShelf(api);
+    await waitFor(() => statusCalls >= 1);
+    const dot = dom.window.document.getElementById('g-dot');
+    expect(dot.className).not.toContain('on');
+
+    // The page asks on its own clock (and when the window is looked at again); the dot turns green
+    // and the shelf asks for the listing again, with no click on Refresh.
+    dom.window.dispatchEvent(new dom.window.Event('focus'));
+    await waitFor(() => dot.className.includes('on'));
+    expect(base.calls.manifests).toBeGreaterThanOrEqual(2);
     dom.window.close();
   });
 });

@@ -7341,6 +7341,14 @@ const { GrimoireLink } = require('./grimoire-link');
 const grimoireLink = new GrimoireLink({
   settings: { get: getSetting, set: setSetting },
   cacheDir: path.join(app.getPath('userData'), 'grimoire-cache'),
+  // The Kindle says its Library changed: every page that has the shelf open reads it again now,
+  // instead of waiting for its own poll. The event is signed by the Kindle, not by this process.
+  onLibraryChange: (linkId) => {
+    BrowserWindow.getAllWindows().forEach((win) => {
+      if (win.isDestroyed()) return;
+      try { win.webContents.send('grimoire:changed', { linkId }); } catch (e) {}
+    });
+  },
   log: (...args) => console.warn('[grimoire]', ...args)
 });
 require('./main/ipc/grimoire')({

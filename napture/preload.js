@@ -471,8 +471,15 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   grimoireUnlink: (linkId) => ipcRenderer.invoke('grimoire:unlink', linkId),
   grimoireManifest: (linkId, force) => ipcRenderer.invoke('grimoire:manifest', { linkId, force }),
   grimoireThumbnail: (linkId, notebookId, revision) => ipcRenderer.invoke('grimoire:thumbnail', { linkId, notebookId, revision }),
+  grimoireFolderFace: (linkId, path, version) => ipcRenderer.invoke('grimoire:folder-face', { linkId, path, version }),
   grimoirePage: (linkId, notebookId, page, layer) => ipcRenderer.invoke('grimoire:page', { linkId, notebookId, page, layer }),
   grimoireScreen: (linkId) => ipcRenderer.invoke('grimoire:screen', linkId),
+  // The Kindle reports a change in its Library: the shelf reads the listing again at once.
+  onGrimoireChanged: (callback) => {
+    const changed = (event, data) => callback(data || {});
+    ipcRenderer.on('grimoire:changed', changed);
+    return () => ipcRenderer.removeListener('grimoire:changed', changed);
+  },
   // A PDF was picked for the Kindle: the page says "Sending" from now, not while the picker is open.
   onGrimoirePdfPicked: (callback) => {
     const picked = (event, data) => callback(data || {});

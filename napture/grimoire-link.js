@@ -27,6 +27,8 @@ const path = require('path');
 
 const DISCOVERY_PORT = 47823;
 const ANNOUNCEMENT_PREFIX = 'GRIMOIRE-LINK/1 ';
+/** A paired Kindle's "the Library changed" datagram, signed with this computer's link key. */
+const EVENT_PREFIX = 'GRIMOIRE-LINK-EVENT/1 ';
 const PROBE = 'GRIMOIRE-LINK-PROBE/1';
 const PROTOCOL_VERSION = 1;
 const ANNOUNCE_TTL_MS = 15000;
@@ -34,6 +36,16 @@ const MANIFEST_TTL_MS = 60000;
 const REQUEST_TIMEOUT_MS = 6000;
 const MAX_DATAGRAM = 4096;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+/** No answer may make the app hold more than this: a hostile or broken agent must not exhaust memory. */
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+/** A short refusal or proof is all a send's answer holds. */
+const MAX_ANSWER_BYTES = 64 * 1024;
+/** A PNG header may name any size; the renderer must not be asked to allocate a huge bitmap. */
+const MAX_IMAGE_PIXELS = 12 * 1024 * 1024;
+const MAX_IMAGE_SIDE = 8192;
+/** A moved address is checked again after this long, in case a spoof took the name meanwhile. */
+const HOST_PROOF_TTL_MS = 30000;
+const HOST_PROOF_TIMEOUT_MS = 2500;
 const THUMB_CACHE_LIMIT = 80;
 /** A PDF sent to the Kindle: below the agent's own upload ceiling, and streamed, never held. */
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -67,6 +79,21 @@ function equalHex(a, b) {
   const left = Buffer.from(String(a || ''), 'hex');
   const right = Buffer.from(String(b || ''), 'hex');
   return left.length === right.length && left.length > 0 && crypto.timingSafeEqual(left, right);
+}
+
+/**
+ * A PNG's size from its IHDR. A small file can claim millions of pixels; decoding that is a
+ * memory bomb, so the header is checked before the image is handed to the renderer.
+ */
+function pngSize(body) {
+  if (!Buffer.isBuffer(body) || body.length < 29) return null;
+  if (!body.slice(0, PNG_MAGIC.length).equals(PNG_MAGIC)) return null;
+  if (body.toString('latin1', 12, 16) !== 'IHDR') return null;
+  const width = body.readUInt32BE(16);
+  const height = body.readUInt32BE(20);
+  if (!width || !height || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE) return null;
+  if (width * height > MAX_IMAGE_PIXELS) return null;
+  return { width, height };
 }
 
 /**
@@ -168,6 +195,34 @@ function parseAnnouncement(raw, selfId) {
   };
 }
 
+/**
+ * One change event from a Kindle: `GRIMOIRE-LINK-EVENT/1 {"v":1,"id":"…","boot":"…","serial":n,"sig":"…"}`.
+ * The boot names one run of the Kindle app (the counter starts again after a restart), and the
+ * signature is over both, with the link key, so a spoofed or replayed datagram is ignored.
+ */
+function parseEvent(raw) {
+  const text = String(raw == null ? '' : raw);
+  if (!text.startsWith(EVENT_PREFIX) || text.length > MAX_DATAGRAM) return null;
+
+  let data;
+  try {
+    data = JSON.parse(text.slice(EVENT_PREFIX.length));
+  } catch (e) {
+    return null;
+  }
+  if (!data || typeof data !== 'object') return null;
+
+  const id = typeof data.id === 'string' ? data.id.trim().toLowerCase() : '';
+  if (!/^[a-f0-9]{16,64}$/.test(id)) return null;
+  const boot = typeof data.boot === 'string' ? data.boot : '';
+  if (!/^[a-f0-9]{8,32}$/.test(boot)) return null;
+  const serial = Number(data.serial);
+  if (!Number.isInteger(serial) || serial < 1 || serial > 0xffffffff) return null;
+  const sig = typeof data.sig === 'string' ? data.sig : '';
+  if (!/^[a-f0-9]{64}$/.test(sig)) return null;
+  return { id, boot, serial, sig };
+}
+
 function normalizeNotebook(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = typeof raw.id === 'string' ? raw.id.trim() : '';
@@ -179,6 +234,24 @@ function normalizeNotebook(raw) {
     folder: typeof raw.folder === 'string' ? raw.folder.slice(0, 128) : '',
     pageCount: Number.isFinite(pageCount) ? Math.max(0, Math.min(10000, Math.floor(pageCount))) : 0,
     updatedAt: Number(raw.updatedAt) || 0
+  };
+}
+
+function normalizeFolder(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const folder = String(raw.path == null ? '' : raw.path)
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .replace(/^\/+|\/+$/g, '')
+    .slice(0, 128);
+  if (!folder) return null;
+  // `.` and `..` are directory references, never a folder the Kindle lists.
+  if (folder.split(/[\\/]/).some((part) => part === '.' || part === '..')) return null;
+  return {
+    path: folder,
+    // library.rs's FOLDER_ICONS names: a folder with none gets the plain folder icon.
+    icon: typeof raw.icon === 'string' ? raw.icon.replace(/[^a-z0-9-]/g, '').slice(0, 31) : '',
+    picture: typeof raw.picture === 'string' ? raw.picture.slice(0, 128) : ''
   };
 }
 
@@ -239,6 +312,12 @@ class GrimoireLink {
     this.devices = new Map();
     this.manifests = new Map();
     this.thumbs = new Map();
+    this.faces = new Map();
+    // Addresses that proved they hold the pairing key, before a move is believed.
+    this.provenHosts = new Map();
+    // The last change event seen per link, so a datagram sent twice (or replayed) is one refresh.
+    this.events = new Map();
+    this.onLibraryChange = typeof options.onLibraryChange === 'function' ? options.onLibraryChange : null;
     this.pending = null;
     // A local copy of what has been read, so the shelf opens instantly and works when the Kindle
     // is off. Only the link ever writes it: no cloud, no other path to the network. Nothing is
@@ -353,7 +432,7 @@ class GrimoireLink {
       return false;
     }
 
-    socket.on('message', (message, rinfo) => this._onAnnouncement(message, rinfo));
+    socket.on('message', (message, rinfo) => this._onDatagram(message, rinfo));
     socket.on('error', (err) => {
       this.socketError = err && err.message ? err.message : String(err);
       this.log('Grimoire discovery failed:', this.socketError);
@@ -405,6 +484,42 @@ class GrimoireLink {
     }
   }
 
+  _onDatagram(message, rinfo) {
+    const text = message.toString('utf8');
+    if (text.startsWith(EVENT_PREFIX)) {
+      this._onEvent(text);
+      return;
+    }
+    this._onAnnouncement(message, rinfo);
+  }
+
+  /**
+   * A change in the Kindle's Library: verify it came from that Kindle, then let the shelf know it
+   * is out of date. Only one event per boot and serial is acted on.
+   */
+  _onEvent(raw) {
+    const event = parseEvent(raw);
+    if (!event) return;
+    const link = this.links().find((entry) => entry.id === event.id);
+    if (!link) return;
+    const expected = hmacHex(this._linkKey(link), 'grimoire-event-v1:' + event.id + ':' + event.boot + ':' + event.serial);
+    if (!equalHex(expected, event.sig)) return;
+
+    const seen = this.events.get(link.id);
+    if (seen && seen.boot === event.boot && event.serial <= seen.serial) return;
+    this.events.set(link.id, { boot: event.boot, serial: event.serial });
+
+    // The listing is stale from now on, even if the shelf asks without asking for a fresh read.
+    this.manifests.delete(link.id);
+    if (this.onLibraryChange) {
+      try {
+        this.onLibraryChange(link.id);
+      } catch (err) {
+        this.log('Grimoire change callback failed:', String((err && err.message) || err));
+      }
+    }
+  }
+
   _onAnnouncement(message, rinfo) {
     const device = parseAnnouncement(message.toString('utf8'), this.identity().id);
     if (!device || !rinfo || !rinfo.address) return;
@@ -414,6 +529,10 @@ class GrimoireLink {
   /** Records a device seen on the network (also the seam tests use). */
   noteDevice(device) {
     if (!device || typeof device.id !== 'string') return;
+    // A paired Kindle is known by its key: an announcement reusing its id under another key is
+    // not it. (The key alone is not proof of an address; _proveHost checks that before a move.)
+    const paired = this.links().find((entry) => entry.id === device.id);
+    if (paired && paired.pub && device.pub !== paired.pub) return;
     this.devices.set(device.id, {
       id: device.id,
       name: device.name || 'Kindle Scribe',
@@ -549,6 +668,13 @@ class GrimoireLink {
     for (const key of Array.from(this.thumbs.keys())) {
       if (key.startsWith(linkId + ':')) this.thumbs.delete(key);
     }
+    for (const key of Array.from(this.faces.keys())) {
+      if (key.startsWith(linkId + ':')) this.faces.delete(key);
+    }
+    for (const key of Array.from(this.provenHosts.keys())) {
+      if (key.startsWith(linkId + ':')) this.provenHosts.delete(key);
+    }
+    this.events.delete(linkId);
     const root = this._cacheRoot(linkId);
     if (root) fs.promises.rm(root, { recursive: true, force: true }).catch(() => {});
     return { links: this.getStatus().links };
@@ -558,7 +684,9 @@ class GrimoireLink {
 
   /** A safe file-name part for the cache: ids are hex/alnum, revisions are whatever the Kindle says. */
   _safeName(value) {
-    return String(value == null ? '' : value).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 96) || 'x';
+    const name = String(value == null ? '' : value).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 96);
+    // `.` and `..` are directory references, not file names: never join one into a cache path.
+    return name && !/^\.+$/.test(name) ? name : 'x';
   }
 
   _cacheRoot(linkId) {
@@ -625,9 +753,10 @@ class GrimoireLink {
   async _writeCache(file, data) {
     if (!file) return;
     try {
-      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      // Notebook pages are private: the cache and every file in it are the owner's alone.
+      await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       const temp = file + '.' + process.pid + '.' + crypto.randomBytes(4).toString('hex') + '.part';
-      await fs.promises.writeFile(temp, data);
+      await fs.promises.writeFile(temp, data, { mode: 0o600 });
       await fs.promises.rename(temp, file);
     } catch (e) {
       this.log('Grimoire cache: could not write:', e && e.message);
@@ -645,6 +774,7 @@ class GrimoireLink {
         linkId,
         revision: String(data.revision || ''),
         notebooks: data.notebooks.map(normalizeNotebook).filter(Boolean),
+        folders: Array.isArray(data.folders) ? data.folders.map(normalizeFolder).filter(Boolean) : [],
         fetchedAt: Number(data.fetchedAt) || 0
       };
       this.manifests.set(linkId, entry);
@@ -660,7 +790,8 @@ class GrimoireLink {
     await this._writeCache(path.join(root, 'manifest.json'), Buffer.from(JSON.stringify({
       revision: entry.revision,
       fetchedAt: entry.fetchedAt,
-      notebooks: entry.notebooks
+      notebooks: entry.notebooks,
+      folders: entry.folders
     })));
   }
 
@@ -703,6 +834,7 @@ class GrimoireLink {
         linkId,
         revision: String(data.revision || ''),
         notebooks,
+        folders: Array.isArray(data.folders) ? data.folders.map(normalizeFolder).filter(Boolean) : [],
         fetchedAt: this.now()
       };
     });
@@ -751,6 +883,70 @@ class GrimoireLink {
       }
       throw err;
     }
+  }
+
+  /**
+   * A folder's card face as the Kindle's Library draws it: its folder-looks.ini icon on white paper.
+   * The copy is kept per look, so changing the icon on the Kindle fetches the new one and a re-render
+   * never asks again.
+   */
+  async getFolderFace(linkId, folderPath, version = '') {
+    const folder = normalizeFolder({ path: folderPath });
+    if (!folder) throw new Error('grimoire-bad-folder');
+    const key = linkId + ':' + folder.path + ':' + version;
+    const cached = this.faces.get(key);
+    if (cached) return { dataUrl: cached };
+
+    const root = this._cacheRoot(linkId);
+    const file = root
+      ? path.join(root, 'folders', this._safeName(folder.path) + '-' + sha256Hex(folder.path + '\n' + version).slice(0, 16) + '.png')
+      : null;
+    const stored = await this._readCache(file);
+    if (this._isPng(stored)) {
+      const dataUrl = this._imageDataUrl(stored);
+      this.faces.set(key, dataUrl);
+      return { dataUrl };
+    }
+
+    try {
+      const res = await this._withLink(linkId, (link) => this._signed(link, {
+        method: 'GET',
+        path: '/link/folder/' + encodeURIComponent(folder.path) + '/face.png'
+      }));
+      const dataUrl = this._imageDataUrl(res.body);
+      this.faces.set(key, dataUrl);
+      if (this.faces.size > THUMB_CACHE_LIMIT) {
+        this.faces.delete(this.faces.keys().next().value);
+      }
+      await this._writeCache(file, res.body);
+      return { dataUrl };
+    } catch (err) {
+      const code = String((err && err.message) || err);
+      if (/grimoire-not-linked|grimoire-rejected/.test(code)) throw err;
+      // The Kindle is away: a face copied before an icon changed is still this folder's own icon.
+      const older = await this._cachedFace(linkId, folder.path);
+      if (this._isPng(older)) {
+        const dataUrl = this._imageDataUrl(older);
+        this.faces.set(key, dataUrl);
+        return { dataUrl };
+      }
+      throw err;
+    }
+  }
+
+  async _cachedFace(linkId, folderPath) {
+    const root = this._cacheRoot(linkId);
+    if (!root) return null;
+    const dir = path.join(root, 'folders');
+    const base = this._safeName(folderPath) + '-';
+    try {
+      const names = (await fs.promises.readdir(dir)).filter((name) => name.startsWith(base) && name.endsWith('.png'));
+      for (const name of names.sort()) {
+        const data = await this._readCache(path.join(dir, name));
+        if (this._isPng(data)) return data;
+      }
+    } catch (e) {}
+    return null;
   }
 
   async getPage(linkId, notebookId, page, layer = '') {
@@ -825,11 +1021,10 @@ class GrimoireLink {
     }
     const link = this.links().find((entry) => entry.id === id);
     if (!link) throw new Error('grimoire-not-linked');
-    const seen = this.liveDevices().find((entry) => entry.id === id);
-    const host = seen && seen.host ? seen.host : link.host;
-    const port = seen && seen.port ? seen.port : link.port;
+    // The address the signed session came from, never one that only an announcement named: an
+    // unproven host must not get the page that holds the Kindle's own live session.
     return {
-      origin: 'http://' + host + ':' + port,
+      origin: 'http://' + link.host + ':' + link.port,
       path: page.path,
       cookie: { name: page.name, value: page.value }
     };
@@ -844,9 +1039,9 @@ class GrimoireLink {
     const id = String(linkId || '');
     const link = this.links().find((entry) => entry.id === id);
     if (!link) return;
-    const seen = this.liveDevices().find((entry) => entry.id === id);
-    const target = seen && seen.host ? { ...link, host: seen.host, port: seen.port || link.port } : link;
-    this._signed(target, { method: 'POST', path: '/link/live/stop' }).catch((err) => {
+    // The saved address is where a signed request has reached (a move is saved only after the new
+    // host proved it holds the key), so a spoofed announcement cannot draw this POST.
+    this._signed(link, { method: 'POST', path: '/link/live/stop' }).catch((err) => {
       this.log('Grimoire was not told the Live view ended:', String((err && err.message) || err));
     });
   }
@@ -979,7 +1174,15 @@ class GrimoireLink {
         timeout: 120000
       }, (res) => {
         const chunks = [];
-        res.on('data', (chunk) => chunks.push(chunk));
+        let total = 0;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total > MAX_ANSWER_BYTES) {
+            request.destroy(new Error('grimoire-response-too-big'));
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on('end', () => {
           if (res.statusCode !== 200) return done(sendError(res.statusCode, Buffer.concat(chunks)));
           done(null, { name, size: stat.size });
@@ -1024,8 +1227,36 @@ class GrimoireLink {
     if (!Buffer.isBuffer(body) || body.length === 0 || body.length > MAX_IMAGE_BYTES) {
       throw new Error('grimoire-bad-image');
     }
-    if (!body.slice(0, PNG_MAGIC.length).equals(PNG_MAGIC)) throw new Error('grimoire-bad-image');
+    if (!pngSize(body)) throw new Error('grimoire-bad-image');
     return 'data:image/png;base64,' + body.toString('base64');
+  }
+
+  /**
+   * Whether a newly announced address is really the paired Kindle. The announcement's public key
+   * is public, so it proves nothing; a signed challenge answered with an HMAC only the pairing key
+   * can make does. Without it, a spoofed announcement could draw signed requests to another host.
+   */
+  async _proveHost(link, host, port) {
+    const seen = link.id + ':' + host + ':' + port;
+    const at = this.provenHosts.get(seen);
+    if (at && this.now() - at < HOST_PROOF_TTL_MS) return true;
+
+    const challenge = crypto.randomBytes(16).toString('hex');
+    try {
+      const res = await this._signed({ ...link, host, port }, {
+        method: 'GET',
+        path: '/link/ping?c=' + challenge,
+        timeout: HOST_PROOF_TIMEOUT_MS
+      });
+      let data = null;
+      try { data = JSON.parse(res.body.toString('utf8')); } catch (e) { data = null; }
+      const expected = hmacHex(this._linkKey(link), 'grimoire-host-v1:' + challenge);
+      if (!data || !equalHex(expected, data.proof)) return false;
+      this.provenHosts.set(seen, this.now());
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   // --- Transport ------------------------------------------------------------
@@ -1039,12 +1270,27 @@ class GrimoireLink {
       try {
         request = http.request({ host, port, method, path, headers: requestHeaders, timeout, agent: false }, (res) => {
           const chunks = [];
-          res.on('data', (chunk) => chunks.push(chunk));
-          res.on('end', () => resolve({
-            status: res.statusCode || 0,
-            headers: res.headers || {},
-            body: Buffer.concat(chunks)
-          }));
+          let total = 0;
+          let tooBig = false;
+          res.on('data', (chunk) => {
+            if (tooBig) return;
+            total += chunk.length;
+            if (total > MAX_RESPONSE_BYTES) {
+              tooBig = true;
+              chunks.length = 0;
+              request.destroy(new Error('grimoire-response-too-big'));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          res.on('end', () => {
+            if (tooBig) return;
+            resolve({
+              status: res.statusCode || 0,
+              headers: res.headers || {},
+              body: Buffer.concat(chunks)
+            });
+          });
           res.on('error', reject);
         });
       } catch (e) {
@@ -1107,6 +1353,9 @@ class GrimoireLink {
       if (!isNetworkError(err)) throw err;
       const device = this.liveDevices().find((entry) => entry.id === linkId);
       if (!device || (device.host === link.host && device.port === link.port)) throw err;
+      // Anyone on the LAN can announce any address: believe a move only from a host that answers
+      // a signed challenge with the pairing key.
+      if (!(await this._proveHost(link, device.host, device.port))) throw err;
 
       const moved = { ...link, host: device.host, port: device.port };
       this.saveLinks(this.links().map((entry) => (entry.id === linkId ? moved : entry)));
@@ -1119,12 +1368,16 @@ module.exports = {
   GrimoireLink,
   DISCOVERY_PORT,
   ANNOUNCEMENT_PREFIX,
+  EVENT_PREFIX,
   PROBE,
   PROTOCOL_VERSION,
+  MAX_RESPONSE_BYTES,
   computeSignature,
   deriveSessionKey,
   pairProof,
   parseAnnouncement,
+  parseEvent,
   normalizeNotebook,
+  normalizeFolder,
   publicLink
 };

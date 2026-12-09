@@ -5,10 +5,15 @@ const os = require('os');
 const path = require('path');
 const {
   GrimoireLink,
+  MAX_RESPONSE_BYTES,
+  ANNOUNCEMENT_PREFIX,
+  EVENT_PREFIX,
   parseAnnouncement,
+  parseEvent,
   computeSignature,
   deriveSessionKey,
-  pairProof
+  pairProof,
+  normalizeFolder
 } = require('../../napture/grimoire-link');
 
 function memorySettings(initial = {}) {
@@ -41,7 +46,13 @@ function readBody(req) {
   });
 }
 
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
+// A 1x1 PNG header (magic, IHDR length/type, 1x1, 8 bits, RGBA): enough for the size check.
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from([0x00, 0x00, 0x00, 0x0d]),
+  Buffer.from('IHDR', 'latin1'),
+  Buffer.from([0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00])
+]);
 
 // A stand-in for Grimoire's link agent: the same key exchange, proof and
 // signature check, serving one notebook.
@@ -51,7 +62,7 @@ function fakeAgent() {
   const state = {
     session: null, key: null, manifests: 0, pages: 0, rejected: 0, sent: null,
     livePageAsked: false, badLivePage: false, starting: 0, stops: 0, refuseSend: null, sends: 0,
-    refuseManifest: null
+    refuseManifest: null, faces: 0, hugeManifest: false, hugeImage: false
   };
 
   const server = http.createServer(async (req, res) => {
@@ -105,8 +116,22 @@ function fakeAgent() {
       return;
     }
 
+    // A computer checks a newly discovered address with a challenge only the pairing key can
+    // answer; a spoofed address cannot get past this.
+    if (path === '/link/ping') {
+      const challenge = new URL(req.url, 'http://kindle').searchParams.get('c') || '';
+      const proof = crypto.createHmac('sha256', key).update('grimoire-host-v1:' + challenge).digest('hex');
+      json(200, { proof });
+      return;
+    }
+
     if (path === '/link/manifest') {
       state.manifests += 1;
+      if (state.hugeManifest) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(Buffer.alloc(MAX_RESPONSE_BYTES + 1, 0x20));
+        return;
+      }
       if (state.refuseManifest) {
         json(state.refuseManifest.status, { error: 'no' });
         return;
@@ -117,12 +142,28 @@ function fakeAgent() {
         notebooks: [
           { id: 'nb1', name: 'Ideas', folder: '', pageCount: 3, updatedAt: 1700000000 },
           { id: 'nb2', name: 'Sketchbook', folder: 'Art', pageCount: 12, updatedAt: 1700000100 }
+        ],
+        folders: [
+          { path: 'Art', icon: 'art', picture: '' },
+          { path: 'Empty', icon: '', picture: '' }
         ]
       });
       return;
     }
 
     if (path === '/link/notebook/nb1/thumb.png') {
+      const header = Buffer.from(PNG);
+      if (state.hugeImage) {
+        header.writeUInt32BE(100000, 16);
+        header.writeUInt32BE(100000, 20);
+      }
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      res.end(header);
+      return;
+    }
+
+    if (path.startsWith('/link/folder/') && path.endsWith('/face.png')) {
+      state.faces += 1;
       res.writeHead(200, { 'Content-Type': 'image/png' });
       res.end(PNG);
       return;
@@ -238,6 +279,259 @@ describe('Grimoire link', () => {
     }), self)).toBeNull();
   });
 
+  test('reads folder looks and refuses one with no path', () => {
+    expect(normalizeFolder({ path: '/School/Math/', icon: 'school!', picture: 'photo.jpg' }))
+      .toEqual({ path: 'School/Math', icon: 'school', picture: 'photo.jpg' });
+    expect(normalizeFolder({ path: '   ' })).toBeNull();
+    expect(normalizeFolder(null)).toBeNull();
+  });
+
+  test('reads only signed, well-formed change events', () => {
+    const id = 'b'.repeat(16);
+    const event = { v: 1, id, boot: '0123456789abcdef', serial: 2, sig: 'a'.repeat(64) };
+
+    expect(parseEvent(EVENT_PREFIX + JSON.stringify(event))).toEqual({
+      id, boot: '0123456789abcdef', serial: 2, sig: 'a'.repeat(64)
+    });
+    // An announcement is not an event, and a broken or unsigned one is no event at all.
+    expect(parseEvent(ANNOUNCEMENT_PREFIX + JSON.stringify(event))).toBeNull();
+    expect(parseEvent(EVENT_PREFIX + '{')).toBeNull();
+    expect(parseEvent(EVENT_PREFIX + JSON.stringify({ ...event, id: 'nope' }))).toBeNull();
+    expect(parseEvent(EVENT_PREFIX + JSON.stringify({ ...event, boot: 'nope' }))).toBeNull();
+    expect(parseEvent(EVENT_PREFIX + JSON.stringify({ ...event, serial: 0 }))).toBeNull();
+    expect(parseEvent(EVENT_PREFIX + JSON.stringify({ ...event, sig: 'nope' }))).toBeNull();
+  });
+
+  test('refuses folder paths that climb out of the library', () => {
+    expect(normalizeFolder({ path: '../etc' })).toBeNull();
+    expect(normalizeFolder({ path: 'Art/../Secrets' })).toBeNull();
+    expect(normalizeFolder({ path: 'Art\\..\\Secrets' })).toBeNull();
+    // Control bytes have no place in a path (and no folder can hold one).
+    expect(normalizeFolder({ path: 'A\u0000B' })).toEqual({ path: 'AB', icon: '', picture: '' });
+  });
+
+  test('does not follow an address that cannot prove the pairing key', async () => {
+    const agent = await fakeAgent();
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1'
+    });
+    const asked = [];
+    const spoof = http.createServer((req, res) => {
+      asked.push(req.url);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ proof: '0'.repeat(64) }));
+    });
+
+    try {
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: agent.port,
+        pub: agent.publicKey
+      });
+      await link.beginPairing(agent.agentId);
+      await link.finishPairing('123456');
+      // The paired address is dead, and a spoofed announcement names another host that has the
+      // Kindle's public key (announcements carry it) but not its pairing key.
+      link.saveLinks(link.links().map((saved) => ({ ...saved, port: 1 })));
+      await new Promise((resolve) => spoof.listen(0, '127.0.0.1', resolve));
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: spoof.address().port,
+        pub: agent.publicKey
+      });
+
+      await expect(link.getManifest(agent.agentId, { force: true })).rejects.toThrow();
+      expect(asked.some((path) => path.startsWith('/link/ping'))).toBe(true);
+      expect(asked.some((path) => path === '/link/manifest')).toBe(false);
+      expect(link.links()[0].port).toBe(1);
+    } finally {
+      await new Promise((resolve) => spoof.close(resolve));
+      await agent.close();
+    }
+  });
+
+  test('caps an answer that would exhaust memory', async () => {
+    const agent = await fakeAgent();
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1'
+    });
+
+    try {
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: agent.port,
+        pub: agent.publicKey
+      });
+      await link.beginPairing(agent.agentId);
+      await link.finishPairing('123456');
+      agent.state.hugeManifest = true;
+      await expect(link.getManifest(agent.agentId, { force: true }))
+        .rejects.toThrow('grimoire-response-too-big');
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('refuses an image whose header names a huge bitmap', async () => {
+    const agent = await fakeAgent();
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1'
+    });
+
+    try {
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: agent.port,
+        pub: agent.publicKey
+      });
+      await link.beginPairing(agent.agentId);
+      await link.finishPairing('123456');
+      agent.state.hugeImage = true;
+      await expect(link.getThumbnail(agent.agentId, 'nb1', 'rev-7'))
+        .rejects.toThrow('grimoire-bad-image');
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('refreshes at once on a signed change from the Kindle', async () => {
+    const agent = await fakeAgent();
+    const changed = [];
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1',
+      onLibraryChange: (linkId) => changed.push(linkId)
+    });
+
+    try {
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: agent.port,
+        pub: agent.publicKey
+      });
+      await link.beginPairing(agent.agentId);
+      await link.finishPairing('123456');
+      await link.getManifest(agent.agentId);
+      expect(link.manifests.has(agent.agentId)).toBe(true);
+
+      const saved = link.links()[0];
+      const event = (serial, boot = '0123456789abcdef', key = saved.key) => {
+        const sig = crypto.createHmac('sha256', Buffer.from(key, 'base64'))
+          .update('grimoire-event-v1:' + saved.id + ':' + boot + ':' + serial)
+          .digest('hex');
+        return Buffer.from(EVENT_PREFIX + JSON.stringify({
+          v: 1, id: saved.id, boot, serial, sig
+        }));
+      };
+      const receive = (datagram) => link._onDatagram(datagram, { address: '127.0.0.1' });
+
+      // A signed change makes the cached listing stale and tells the shelf to read it again.
+      receive(event(1));
+      expect(changed).toEqual([agent.agentId]);
+      expect(link.manifests.has(agent.agentId)).toBe(false);
+
+      // Each event is sent twice; the duplicate is not a second refresh.
+      receive(event(1));
+      expect(changed).toHaveLength(1);
+
+      receive(event(2));
+      expect(changed).toHaveLength(2);
+      receive(event(1)); // a replay after something newer
+      expect(changed).toHaveLength(2);
+
+      // A new run of the Kindle app starts its counter again; the new boot makes it a new event.
+      receive(event(1, 'fedcba9876543210'));
+      expect(changed).toHaveLength(3);
+
+      // A datagram not signed with this link's key is ignored.
+      receive(event(9, '0123456789abcdef', Buffer.alloc(32, 7).toString('base64')));
+      expect(changed).toHaveLength(3);
+
+      // A signed event altered after signing (another serial or boot) is not that event.
+      link.manifests.set(agent.agentId, { manifest: { revision: 'kept' } });
+      const signed = JSON.parse(event(4).toString().slice(EVENT_PREFIX.length));
+      receive(Buffer.from(EVENT_PREFIX + JSON.stringify({ ...signed, serial: 5 })));
+      receive(Buffer.from(EVENT_PREFIX + JSON.stringify({ ...signed, boot: 'fedcba9876543210' })));
+      expect(changed).toHaveLength(3);
+
+      // A well-formed event for a Kindle that is not paired here, or a truncated one, is nothing
+      // to act on: neither stales the listing.
+      receive(Buffer.from(EVENT_PREFIX + JSON.stringify({
+        v: 1, id: 'e'.repeat(16), boot: '0123456789abcdef', serial: 1, sig: 'a'.repeat(64)
+      })));
+      receive(Buffer.from(EVENT_PREFIX + '{"v":1}'));
+      expect(changed).toHaveLength(3);
+      expect(link.manifests.has(agent.agentId)).toBe(true);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('makes the shelf read the changed Kindle again, leaving the others alone', async () => {
+    const agent = await fakeAgent();
+    const changed = [];
+    const link = new GrimoireLink({
+      settings: memorySettings(),
+      discoveryPort: 0,
+      broadcastHost: '127.0.0.1',
+      onLibraryChange: (linkId) => changed.push(linkId)
+    });
+
+    try {
+      link.noteDevice({
+        id: agent.agentId,
+        name: 'Kindle Scribe',
+        host: '127.0.0.1',
+        port: agent.port,
+        pub: agent.publicKey
+      });
+      await link.beginPairing(agent.agentId);
+      await link.finishPairing('123456');
+      await link.getManifest(agent.agentId);
+      const before = agent.state.manifests;
+
+      // Another Kindle's listing is cached too: an event for this one must not stale it.
+      const other = 'f'.repeat(16);
+      link.manifests.set(other, { manifest: { revision: 'other' } });
+
+      const saved = link.links()[0];
+      const boot = '0123456789abcdef';
+      const sig = crypto.createHmac('sha256', Buffer.from(saved.key, 'base64'))
+        .update('grimoire-event-v1:' + saved.id + ':' + boot + ':1')
+        .digest('hex');
+      link._onDatagram(Buffer.from(EVENT_PREFIX + JSON.stringify({
+        v: 1, id: saved.id, boot, serial: 1, sig
+      })), { address: '127.0.0.1' });
+
+      expect(changed).toEqual([agent.agentId]);
+      expect(link.manifests.has(agent.agentId)).toBe(false);
+      expect(link.manifests.has(other)).toBe(true);
+
+      // The next look is a real read even though the shelf did not ask for a forced one.
+      await link.getManifest(agent.agentId);
+      expect(agent.state.manifests).toBe(before + 1);
+    } finally {
+      await agent.close();
+    }
+  });
+
   test('pairs with a code and reads signed notebook data', async () => {
     const agent = await fakeAgent();
     const link = new GrimoireLink({
@@ -266,6 +560,17 @@ describe('Grimoire link', () => {
       expect(manifest.revision).toBe('rev-7');
       expect(manifest.notebooks.map((nb) => nb.id)).toEqual(['nb1', 'nb2']);
       expect(manifest.notebooks[0]).toMatchObject({ name: 'Ideas', pageCount: 3 });
+      expect(manifest.folders).toEqual([
+        { path: 'Art', icon: 'art', picture: '' },
+        { path: 'Empty', icon: '', picture: '' }
+      ]);
+
+      const face = await link.getFolderFace(agent.agentId, 'Art', 'art|');
+      expect(face.dataUrl.startsWith('data:image/png;base64,')).toBe(true);
+      expect(agent.state.faces).toBe(1);
+      // The same look is not asked again on a re-render.
+      await link.getFolderFace(agent.agentId, 'Art', 'art|');
+      expect(agent.state.faces).toBe(1);
 
       // A second read inside the TTL is served from the cache.
       await link.getManifest(agent.agentId);
@@ -312,6 +617,7 @@ describe('Grimoire link', () => {
 
       await link.getThumbnail(agent.agentId, 'nb1', manifest.revision);
       await link.getPage(agent.agentId, 'nb1', 1);
+      await link.getFolderFace(agent.agentId, 'Art', 'art|');
 
       const cache = await link.getCacheStatus(agent.agentId);
       expect(cache.pages).toBeGreaterThanOrEqual(1);
@@ -330,8 +636,10 @@ describe('Grimoire link', () => {
 
       await agent.close();
 
-      // The Kindle is gone: the shelf and its pages still come from the local copy.
+      // The Kindle is gone: the shelf, its pages and the folder's face still come from the local copy.
       const offline = new GrimoireLink({ settings, cacheDir, discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      const offlineFace = await offline.getFolderFace(agent.agentId, 'Art', 'another-icon|');
+      expect(offlineFace.dataUrl.startsWith('data:image/png;base64,')).toBe(true);
       const cachedManifest = await offline.getManifest(agent.agentId);
       expect(cachedManifest.notebooks.map((nb) => nb.id)).toEqual(['nb1', 'nb2']);
       const page = await offline.getPage(agent.agentId, 'nb1', 1);

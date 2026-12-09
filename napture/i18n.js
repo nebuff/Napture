@@ -86,7 +86,7 @@ const TRANSLATIONS = {
     grimoire_sort_name: 'Name',
     grimoire_sort_recent: 'Recently edited',
     grimoire_sort_pages: 'Most pages',
-    grimoire_cached: '{count} pages saved on this computer',
+    grimoire_cached: 'Saved on this computer',
     grimoire_saving: 'Saving a local copy…',
     grimoire_no_matches: 'No notebooks match.',
     grimoire_sending_pdf: 'Sending {name}…',
