@@ -49,6 +49,17 @@ const HOST_PROOF_TIMEOUT_MS = 2500;
 const THUMB_CACHE_LIMIT = 80;
 /** A PDF sent to the Kindle: below the agent's own upload ceiling, and streamed, never held. */
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
+/**
+ * The Kindle asks its user before a computer watches, and drops an ask nobody answered 20 s after
+ * the computer's first try; a try after that puts a new question up. The asking stops short of it,
+ * so a slow try never reaches the Kindle after its ask has gone. (After Allow the Kindle keeps the
+ * answer as long again, so the wait for its streams has the same limit.)
+ */
+const LIVE_ASK_MS = 19000;
+/** A person answers the ask: once a second is soon enough, and spares the Kindle a signed request every 0.4 s. */
+const LIVE_ASK_RETRY_MS = 1000;
+/** After Allow the streams start in a moment: asked as often as Share's page asks. */
+const LIVE_START_RETRY_MS = 400;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function toBase64(buffer) {
@@ -287,7 +298,7 @@ function isConnectError(err) {
 function sendError(status, body) {
   const said = String((body && body.toString('utf8')) || '').trim().slice(0, 120);
   const refused = (name) => new Error(name + (said ? ': ' + said : ''));
-  if (status === 401) return new Error('grimoire-rejected');
+  if (status === 401) return new Error('grimoire-unpaired');
   if (status === 403) return /off/i.test(said) ? refused('grimoire-link-off') : new Error('grimoire-rejected');
   if (status === 408) return refused('grimoire-pdf-slow');
   if (status === 409) return refused('grimoire-pdf-busy');
@@ -297,6 +308,37 @@ function sendError(status, body) {
   return refused('grimoire-http-' + (status || 0));
 }
 
+/**
+ * What a signed request's refusal means. A 401 is the Kindle not knowing this computer: it drops
+ * pairings made with earlier test builds, and Forget on the Kindle does the same. A 403 is the link
+ * switched off, or Live view declined on the Kindle, and either leaves the pairing as it was. Other
+ * answers keep their status and the Kindle's reason, which the Live view wait reads.
+ */
+function replyError(status, body) {
+  const said = String((body && body.toString('utf8')) || '').trim().slice(0, 120);
+  if (status === 401) return new Error('grimoire-unpaired');
+  if (status === 403) {
+    if (/refused on the Kindle/i.test(said)) return new Error('grimoire-live-refused');
+    if (/off/i.test(said)) return new Error('grimoire-link-off');
+    return new Error('grimoire-rejected' + (said ? ': ' + said : ''));
+  }
+  return new Error('grimoire-http-' + (status || 0) + (said ? ': ' + said : ''));
+}
+
+/**
+ * Why the Kindle refused a pairing step. It takes one only while its pairing card is open, and
+ * after five wrong codes it ends the card and locks pairing for 30 s. Its reasons are plain English
+ * on the Kindle, so they are matched here and shown in the user's language.
+ */
+function pairError(status, body) {
+  const said = String((body && body.toString('utf8')) || '').trim().slice(0, 120);
+  const refused = (name) => new Error(name + (said ? ': ' + said : ''));
+  if (status === 403 && /pairing card/i.test(said)) return refused('grimoire-pair-no-card');
+  if (status === 403 && /too many/i.test(said)) return refused('grimoire-pair-locked');
+  if (status === 403 && /off/i.test(said)) return refused('grimoire-link-off');
+  return refused('grimoire-pair-refused');
+}
+
 class GrimoireLink {
   constructor(options = {}) {
     if (!options.settings || typeof options.settings.get !== 'function' || typeof options.settings.set !== 'function') {
@@ -304,6 +346,9 @@ class GrimoireLink {
     }
     this.settings = options.settings;
     this.now = typeof options.now === 'function' ? options.now : Date.now;
+    this.sleep = typeof options.sleep === 'function'
+      ? options.sleep
+      : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     this.log = typeof options.log === 'function' ? options.log : () => {};
 
     this.discoveryPort = Number(options.discoveryPort) || DISCOVERY_PORT;
@@ -588,7 +633,7 @@ class GrimoireLink {
 
     if (res.status !== 200) {
       this.log('Grimoire pairing was refused (' + res.status + '):', res.body.toString('utf8').slice(0, 200));
-      throw new Error('grimoire-pair-refused');
+      throw pairError(res.status, res.body);
     }
     let data = null;
     try { data = JSON.parse(res.body.toString('utf8')); } catch (e) { data = null; }
@@ -623,7 +668,11 @@ class GrimoireLink {
     });
     if (res.status !== 200) {
       this.log('Grimoire pairing was refused (' + res.status + '):', res.body.toString('utf8').slice(0, 200));
-      throw new Error('grimoire-pair-refused');
+      const err = pairError(res.status, res.body);
+      // The card closed, or locked after five wrong codes: this session is over on the Kindle, and
+      // the next attempt starts from Link again. A wrong code keeps it, for the code to be typed again.
+      if (/grimoire-pair-no-card|grimoire-pair-locked|grimoire-link-off/.test(err.message)) this.pending = null;
+      throw err;
     }
 
     let data = null;
@@ -873,7 +922,7 @@ class GrimoireLink {
       return { dataUrl };
     } catch (err) {
       const code = String((err && err.message) || err);
-      if (/grimoire-not-linked|grimoire-rejected/.test(code)) throw err;
+      if (/grimoire-not-linked|grimoire-rejected|grimoire-unpaired|grimoire-link-off/.test(code)) throw err;
       // The Kindle is away: a cover copied before a re-save is still this notebook's cover.
       const older = await this._cachedThumb(linkId, notebookId);
       if (this._isPng(older)) {
@@ -922,7 +971,7 @@ class GrimoireLink {
       return { dataUrl };
     } catch (err) {
       const code = String((err && err.message) || err);
-      if (/grimoire-not-linked|grimoire-rejected/.test(code)) throw err;
+      if (/grimoire-not-linked|grimoire-rejected|grimoire-unpaired|grimoire-link-off/.test(code)) throw err;
       // The Kindle is away: a face copied before an icon changed is still this folder's own icon.
       const older = await this._cachedFace(linkId, folder.path);
       if (this._isPng(older)) {
@@ -975,7 +1024,7 @@ class GrimoireLink {
       return { dataUrl };
     } catch (err) {
       const code = String((err && err.message) || err);
-      if (/grimoire-not-linked|grimoire-rejected/.test(code)) throw err;
+      if (/grimoire-not-linked|grimoire-rejected|grimoire-unpaired|grimoire-link-off/.test(code)) throw err;
       // Asleep or away: read the page as it was last copied, and only then say it is not here.
       const older = await this._cachedPage(linkId, notebookId, number, ink, '', true);
       if (this._isPng(older)) return { dataUrl: this._imageDataUrl(older) };
@@ -987,14 +1036,24 @@ class GrimoireLink {
    * Share's own Live view page, on the Kindle: the page a browser opens at http://<kindle>/live,
    * served by the Kindle itself, with a session minted for this link (so there is no code to type
    * on the Kindle). Napture shows it in a native view, so the page talks to the Kindle directly:
-   * it draws at the speed Share's page draws and has every control Share's page has. The first ask
-   * also turns the Kindle's live streams on; stopLive() turns them off again.
+   * it draws at the speed Share's page draws and has every control Share's page has. Once the Kindle
+   * allows it, the ask also turns the Kindle's live streams on; stopLive() turns them off again.
+   *
+   * `onState` hears 'waiting' while the Kindle asks its user and 'starting' while the streams start;
+   * `cancelled` says the Live view was left, and the asking stops (resolving null).
    */
-  async livePage(linkId) {
+  async livePage(linkId, { onState, cancelled } = {}) {
     const id = String(linkId || '');
-    // The first ask turns the Kindle's live streams on, and it answers 503 until they are: ask
-    // again in a moment, as Share's page does, so the page is never loaded before it can draw.
-    const began = this.now();
+    const tell = (state) => {
+      if (typeof onState !== 'function') return;
+      try { onState(state); } catch (e) {}
+    };
+    // The Kindle asks its user first, every time: it answers 503 "waiting for the Kindle" while it
+    // asks, 403 "refused on the Kindle" after Not now, and after Allow 503 "live view is starting"
+    // until its streams are on. Each 503 is asked again in a moment, so the page is never loaded
+    // before it can draw, and never past the time the Kindle keeps its ask or its answer.
+    let began = this.now();
+    let phase = '';
     let res;
     for (;;) {
       try {
@@ -1004,10 +1063,22 @@ class GrimoireLink {
         }));
         break;
       } catch (err) {
-        if (!/grimoire-http-503/.test(String((err && err.message) || err)) || this.now() - began > 20000) {
-          throw err;
+        const said = String((err && err.message) || err);
+        if (!/grimoire-http-503/.test(said)) throw err;
+        const next = /waiting for the Kindle/i.test(said) ? 'waiting' : 'starting';
+        if (next !== phase) {
+          // (the Kindle keeps its Allow for as long again from the answer)
+          if (phase === 'waiting') began = this.now();
+          phase = next;
+          tell(phase);
         }
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        const pause = phase === 'waiting' ? LIVE_ASK_RETRY_MS : LIVE_START_RETRY_MS;
+        if (this.now() - began + pause >= LIVE_ASK_MS) {
+          throw phase === 'waiting' ? new Error('grimoire-live-timeout') : err;
+        }
+        await this.sleep(pause);
+        // Live view was left while the Kindle asked: no more tries, so its ask goes in its own time.
+        if (typeof cancelled === 'function' && cancelled()) return null;
       }
     }
     let page = null;
@@ -1060,7 +1131,7 @@ class GrimoireLink {
     if (stat.size < 5) throw new Error('grimoire-pdf-empty');
     if (stat.size > MAX_PDF_BYTES) throw new Error('grimoire-pdf-too-big');
 
-    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const pause = (ms) => this.sleep(ms);
     // Hashed before the ask, so the send follows the Kindle's answer at once: a Kindle near its idle
     // timer has no pause here in which to fall asleep between the preflight and the body.
     const hash = await hashFile(file);
@@ -1086,7 +1157,7 @@ class GrimoireLink {
       await preflight();
     } catch (err) {
       const said = String((err && err.message) || err);
-      if (/grimoire-not-linked|grimoire-rejected|grimoire-code-invalid/.test(said)) throw err;
+      if (/grimoire-not-linked|grimoire-rejected|grimoire-unpaired|grimoire-link-off|grimoire-code-invalid/.test(said)) throw err;
       throw new Error('grimoire-pdf-offline: ' + said);
     }
 
@@ -1325,8 +1396,7 @@ class GrimoireLink {
       timeout
     });
 
-    if (res.status === 401 || res.status === 403) throw new Error('grimoire-rejected');
-    if (res.status !== 200) throw new Error('grimoire-http-' + res.status);
+    if (res.status !== 200) throw replyError(res.status, res.body);
     return res;
   }
 

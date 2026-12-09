@@ -10,8 +10,13 @@ function describeError(err) {
   // "not reachable" for everything would hide what the Kindle actually said.
   console.warn('[grimoire]', code.slice(0, 200));
   if (/grimoire-not-linked/.test(code)) return 'grimoire-not-linked';
+  if (/grimoire-unpaired/.test(code)) return 'grimoire-unpaired';
   if (/grimoire-rejected/.test(code)) return 'grimoire-rejected';
   if (/grimoire-link-off/.test(code)) return 'grimoire-link-off';
+  if (/grimoire-live-refused/.test(code)) return 'grimoire-live-refused';
+  if (/grimoire-live-timeout/.test(code)) return 'grimoire-live-timeout';
+  if (/grimoire-pair-no-card/.test(code)) return 'grimoire-pair-no-card';
+  if (/grimoire-pair-locked/.test(code)) return 'grimoire-pair-locked';
   if (/grimoire-pdf-offline/.test(code)) return 'grimoire-pdf-offline';
   if (/grimoire-code-invalid/.test(code)) return 'grimoire-code-invalid';
   if (/grimoire-pdf-too-big|grimoire-http-413/.test(code)) return 'grimoire-pdf-too-big';
@@ -117,10 +122,18 @@ module.exports = function registerGrimoireIpc(deps) {
     if (!win) throw new Error('grimoire-no-window');
     const token = ++openSerial;
     liveOpens.set(event.sender.id, token);
-    const page = await link.livePage(id);
-    // The Kindle can take a moment to start its streams, and the page can be left meanwhile: a
-    // Live view closed while its page was being fetched never puts its view up.
-    if (liveOpens.get(event.sender.id) !== token) return { started: false };
+    const current = () => liveOpens.get(event.sender.id) === token;
+    // The Kindle asks its user first, then takes a moment to start its streams: the page says
+    // which it is waiting for, and a page left meanwhile stops the asking.
+    const page = await link.livePage(id, {
+      onState: (state) => {
+        if (!current()) return;
+        try { event.sender.send('grimoire:live-page-state', { state }); } catch (e) {}
+      },
+      cancelled: () => !current()
+    });
+    // A Live view closed while its page was being fetched never puts its view up.
+    if (!page || !current()) return { started: false };
     watchSender(event.sender);
     liveLinks.set(event.sender.id, id);
     await live.open({ win, owner: event.sender, ...page, rect: paneRect(rect) });
