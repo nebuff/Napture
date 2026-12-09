@@ -1308,6 +1308,41 @@ if (isInternalPage()) {
         return () => ipcRenderer.removeListener('setting-changed', subscription);
       },
       // Napture Zero-Knowledge Sync APIs
+      // Grimoire link (napture://grimoire and Settings > Grimoire).
+      grimoireStatus: () => ipcRenderer.invoke('grimoire:status'),
+      grimoireDiscover: () => ipcRenderer.invoke('grimoire:discover'),
+      grimoirePairBegin: (deviceId) => ipcRenderer.invoke('grimoire:pair-begin', deviceId),
+      grimoirePairFinish: (code) => ipcRenderer.invoke('grimoire:pair-finish', code),
+      grimoireUnlink: (linkId) => ipcRenderer.invoke('grimoire:unlink', linkId),
+      grimoireManifest: (linkId, force) => ipcRenderer.invoke('grimoire:manifest', { linkId, force }),
+      grimoireThumbnail: (linkId, notebookId, revision) => ipcRenderer.invoke('grimoire:thumbnail', { linkId, notebookId, revision }),
+      grimoireFolderFace: (linkId, path, version) => ipcRenderer.invoke('grimoire:folder-face', { linkId, path, version }),
+      grimoirePage: (linkId, notebookId, page, layer) => ipcRenderer.invoke('grimoire:page', { linkId, notebookId, page, layer }),
+      grimoireScreen: (linkId) => ipcRenderer.invoke('grimoire:screen', linkId),
+      // The Kindle reports a change in its Library: the shelf reads the listing again at once.
+      onGrimoireChanged: (callback) => {
+        const changed = (event, data) => callback(data || {});
+        ipcRenderer.on('grimoire:changed', changed);
+        return () => ipcRenderer.removeListener('grimoire:changed', changed);
+      },
+      // Live view: the Kindle's own /live page, in a native view over the pane whose rectangle the
+      // page measures (the page talks to the Kindle itself, with the session the Kindle minted).
+      grimoireLivePageOpen: (linkId, rect) => ipcRenderer.invoke('grimoire:live-page-open', { linkId, rect }),
+      grimoireLivePageRect: (rect) => ipcRenderer.invoke('grimoire:live-page-rect', rect),
+      grimoireLivePageClose: (linkId) => ipcRenderer.invoke('grimoire:live-page-close', linkId),
+      onGrimoireLivePageFailed: (done) => {
+        const failed = () => done();
+        ipcRenderer.on('grimoire:live-page-failed', failed);
+        return () => ipcRenderer.removeListener('grimoire:live-page-failed', failed);
+      },
+      onGrimoireLivePageEscape: (done) => {
+        const escape = () => done();
+        ipcRenderer.on('grimoire:live-page-escape', escape);
+        return () => ipcRenderer.removeListener('grimoire:live-page-escape', escape);
+      },
+      grimoireCache: (linkId) => ipcRenderer.invoke('grimoire:cache', linkId),
+      grimoireAddPdf: (linkId) => ipcRenderer.invoke('grimoire:add-pdf', linkId),
+      openGrimoireShelf: () => ipcRenderer.invoke('grimoire:open-shelf'),
       getSyncStatus: () => ipcRenderer.invoke('sync:get-status'),
       initSyncGroup: (name) => ipcRenderer.invoke('sync:init-group', name),
       generatePairingCode: () => ipcRenderer.invoke('sync:generate-code'),
