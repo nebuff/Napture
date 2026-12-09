@@ -357,7 +357,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   closeSecondaryWindows: () => ipcRenderer.send('close-secondary-windows'),
   onAddressBarFocused: () => ipcRenderer.send('address-bar-focused'),
   getDownloadsHistory: () => ipcRenderer.invoke('get-downloads-history'),
-  getHistory: (query) => ipcRenderer.invoke('get-history', query),
+  getHistory: (query, limit) => ipcRenderer.invoke('get-history', query, limit),
   deleteHistoryItem: (id) => ipcRenderer.invoke('delete-history-item', id),
   deleteHistoryItems: (ids) => ipcRenderer.invoke('delete-history-items', ids),
   clearAllHistory: () => ipcRenderer.invoke('clear-all-history'),
