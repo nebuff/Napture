@@ -16,6 +16,14 @@ const { WebContentsView, session } = require('electron');
 // is gone with the view (nothing is written to disk).
 const PARTITION_PREFIX = 'grimoire-live-';
 
+function sameOrigin(url, origin) {
+  try {
+    return new URL(String(url)).origin === new URL(origin).origin;
+  } catch (e) {
+    return false;
+  }
+}
+
 function createGrimoireLive({ getActiveView, log }) {
   const entries = new Map(); // the page that asked -> { win, ownerId, view, rect, origin }
   // A page or a window is watched once, however often Live view is opened on it.
@@ -131,6 +139,15 @@ function createGrimoireLive({ getActiveView, log }) {
     view.setBounds({ x: 0, y: 0, width: 1, height: 1 });
     const entry = { win, owner, ownerId: owner.id, session: ses, view, rect, origin };
     entries.set(owner.id, entry);
+
+    // The view shows the Kindle's own page and nothing else: it opens no window, and a navigation
+    // or a redirect to anywhere but the Kindle's origin is refused (the page may still reload).
+    view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    const stayOnKindle = (event, url) => {
+      if (!sameOrigin((event && event.url) || url, origin)) event.preventDefault();
+    };
+    view.webContents.on('will-navigate', stayOnKindle);
+    view.webContents.on('will-redirect', stayOnKindle);
 
     // Escape inside the page leaves Live view, as it does on the page itself: the pane's own page
     // never sees a key pressed while the view has focus.
