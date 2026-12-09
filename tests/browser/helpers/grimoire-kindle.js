@@ -141,6 +141,10 @@ class Kindle {
     this.eventsHoldMs = 0;
     this.heldEvents = [];
     this.finds = [];
+    // (Napture's: what each sealed request asked, and the picture a cover, page or folder icon answers
+    // with: `(route, head) => Buffer`; unset, test.mjs's PNG(len))
+    this.asked = [];
+    this.picture = null;
   }
 
   // ---- added for Napture's tests ----
@@ -442,15 +446,17 @@ class Kindle {
       return seal({ ok: false, error: 'bad-request' });
     }
     const data = Buffer.concat(got.plains.slice(1));
+    this.asked.push({ route, head });
+    const picture = (len) => (this.picture ? this.picture(route, head) : PNG(len));
     switch (route) {
       case 'library':
         return seal({ ok: true, type: 'application/json' }, Buffer.from(JSON.stringify(this.listing)));
       case 'cover':
       case 'page':
         if (head.notebook !== 'nb1') return seal({ ok: false, error: 'not-found' });
-        return seal({ ok: true, type: 'image/png' }, PNG(route === 'page' ? 150000 : 2000));
+        return seal({ ok: true, type: 'image/png' }, picture(route === 'page' ? 150000 : 2000));
       case 'folder-icon':
-        return seal({ ok: true, type: 'image/png' }, PNG(900));
+        return seal({ ok: true, type: 'image/png' }, picture(900));
       case 'events': {
         if (head.revision !== this.listing.revision || !this.eventsHoldMs) {
           return seal({ ok: true, revision: this.listing.revision, changed: head.revision !== this.listing.revision });
