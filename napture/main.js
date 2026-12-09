@@ -7356,7 +7356,9 @@ require('./main/ipc/grimoire')({
   link: grimoireLink,
   live: grimoireLive,
   getMainWindow,
-  dialog
+  dialog,
+  // The settings window's page (openSettingsWindow writes it there): its Grimoire section uses the link.
+  settingsFile: path.join(app.getPath('userData'), 'settings.html')
 });
 if (app.isReady()) grimoireLink.start();
 else app.whenReady().then(() => grimoireLink.start());

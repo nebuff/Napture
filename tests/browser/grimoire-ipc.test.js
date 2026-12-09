@@ -1,10 +1,14 @@
 // The Grimoire IPC module, run with a stand-in ipcMain: what each channel answers and what reaches
 // the link engine, without the app running.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const registerGrimoireIpc = require('../../napture/main/ipc/grimoire');
 
 const ROOT = path.resolve(__dirname, '../..');
+// Where the settings window's page is written (in a folder with a space in its name).
+const SETTINGS_FILE = path.join(os.tmpdir(), 'Napture Test Data', 'settings.html');
 
 function harness({ win = null } = {}) {
   const handlers = new Map();
@@ -25,8 +29,9 @@ function harness({ win = null } = {}) {
     sendPdf: jest.fn(async () => ({ name: 'a.pdf', size: 10 }))
   };
   const live = { open: jest.fn(async () => {}), place: jest.fn(), close: jest.fn() };
-  registerGrimoireIpc({ ipcMain, link, live, getMainWindow: () => win, dialog: {} });
-  return { handlers, link, live };
+  const dialog = { showOpenDialog: jest.fn(async () => ({ canceled: true })) };
+  registerGrimoireIpc({ ipcMain, link, live, getMainWindow: () => win, dialog, settingsFile: SETTINGS_FILE });
+  return { handlers, link, live, dialog };
 }
 
 // The grimoire page, as the main process sees a message from it.
@@ -125,5 +130,44 @@ describe('Grimoire IPC answers for Grimoire 2.4', () => {
     expect(live.open).not.toHaveBeenCalled();
     // Nothing more is said to a page that has left.
     expect(event.sender.send.mock.calls).toEqual([['grimoire:live-page-state', { state: 'waiting' }]]);
+  });
+});
+
+describe('Grimoire IPC senders', () => {
+  const sender = { id: 9, send: jest.fn(), once: jest.fn(), isDestroyed: () => false };
+  const from = (url, parent = null) => ({ senderFrame: url === null ? null : { url, parent }, sender });
+
+  test.each([
+    ['a web page', from('https://example.com/')],
+    ['a frame inside the grimoire page', from('napture://grimoire', { url: 'napture://grimoire' })],
+    ['a frame that is gone', from(null)],
+    ['a local file', from('file:///tmp/notes.html')],
+    ['an ne:// site', from('ne://example')],
+    ['a frame whose address cannot be read', { senderFrame: { get url() { throw new Error('disposed'); }, parent: null }, sender }]
+  ])('refuses every channel from %s', async (name, event) => {
+    const win = { id: 1, isDestroyed: () => false, webContents: { send: jest.fn() }, focus: jest.fn() };
+    const { handlers, link, live, dialog } = harness({ win });
+
+    for (const [channel, handler] of handlers) {
+      const res = await handler(event, { linkId: 'kindle', rect: {} });
+      expect([channel, res]).toEqual([channel, { ok: false, error: 'grimoire-forbidden' }]);
+    }
+    for (const fn of Object.values(link).concat(Object.values(live), [dialog.showOpenDialog, win.webContents.send])) {
+      expect(fn).not.toHaveBeenCalled();
+    }
+  });
+
+  test.each([
+    ['the grimoire page', from('napture://grimoire')],
+    ['the settings page in a tab', from('napture://settings')],
+    ['the settings page on ne://', from('ne://settings')],
+    ["the settings window's file", from(pathToFileURL(SETTINGS_FILE).href + '#grimoire')]
+  ])('answers %s', async (name, event) => {
+    const { handlers, link } = harness();
+
+    expect(await handlers.get('grimoire:status')(event)).toEqual({ links: [] });
+    expect(await handlers.get('grimoire:manifest')(event, { linkId: 'kindle' })).toEqual({ ok: true, manifest: { notebooks: [] } });
+    expect(link.getStatus).toHaveBeenCalledTimes(1);
+    expect(link.getManifest).toHaveBeenCalledTimes(1);
   });
 });
