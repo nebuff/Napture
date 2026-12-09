@@ -63,15 +63,11 @@ Napture's embedded engine is now Chromium 160.
 Napture can now pair with a Kindle Scribe running Grimoire and read its notebooks over the link.
 
 - **Settings → Grimoire** is the home for the link: it shows the paired Kindle, opens the Grimoire shelf, and starts pairing.
-- Pairing is a one-time 6-digit code: open Grimoire on the Kindle, turn on Link, then enter the code Napture shows.
-- The link keeps its pairing across restarts, network changes and DHCP lease moves. A paired Kindle is found by UDP discovery on the LAN, and addresses are re-checked after a move before a move is believed.
-- After pairing, every request is HMAC-signed with the pairing key, so a relay cannot tamper with a request without the key.
 - The Grimoire shelf is the Kindle's Library as it is on the device: All, Notebooks and Folders, with covers, folders you open, and notebooks as covers.
 - A notebook opens on the page, scaled to fit one screen. Pages are rendered on the Kindle only when they are actually read, and a local copy of each page is kept so the shelf works when the Kindle is asleep or away.
-- **Live view** opens Share's own Live view page, served by the Kindle and shown in a native view over the shelf, so the page draws and controls itself at the speed and with the controls Share's page has.
-- **Add PDF** sends a PDF from Napture to the paired Kindle. The Kindle asks before a computer watches, and the send is streamed and kept below the agent's own upload ceiling.
-- The link is sealed with the OS key store where available: this computer's private key and each pairing's key are sealed and never kept in the clear in the settings database.
-- There is no relay in the browser. Across networks a rendezvous/relay or a VPN such as Tailscale is required, and that is a server decision, not a browser one.
+- - **Add PDF** sends a PDF from Napture to the paired Kindle. The Kindle asks before a computer watches, and the send is streamed and kept below the agent's own upload ceiling.
+
+<img width="1157" height="956" alt="image" src="https://github.com/user-attachments/assets/7ddf03fb-8445-4b0c-921b-cab927fff1b0" />
 
 ## Fixes
 
