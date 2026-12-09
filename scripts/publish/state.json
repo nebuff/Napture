@@ -1,5 +1,5 @@
 {
-  "version": "0.26.0",
-  "channel": "stable",
-  "tag": "v0.26.0"
+  "version": "0.25.7-beta",
+  "channel": "beta",
+  "tag": "v0.25.7-beta"
 }
