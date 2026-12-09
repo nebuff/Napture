@@ -36,6 +36,14 @@ const PERMISSION_KINDS = {
     deviceKind: '',
     names: ['clipboard'],
     choices: ['block', 'allow']
+  },
+  // Screen mirroring never remembers a decision: every share starts with the
+  // user picking a screen or one of the Napture tabs.
+  screen: {
+    media: 'display',
+    deviceKind: '',
+    names: ['screen'],
+    choices: ['allow', 'block']
   }
 };
 
@@ -63,6 +71,9 @@ function describePermissionRequest(permission, details) {
     return null;
   }
 
+  if (permission === 'display-capture') {
+    return { kind: 'screen', names: ['screen'], choices: ['allow', 'block'] };
+  }
   if (permission === 'notifications') {
     return { kind: 'notifications', names: ['notifications'], choices: ['block', 'allow'] };
   }
@@ -121,6 +132,19 @@ function describePromptDevices(devices, kind, labels = {}) {
   return out;
 }
 
+// The screen prompt answers with the source the user picked. The tab id is
+// checked against the live Napture tabs in the main process before it is used,
+// so this only enforces the shape of the answer.
+function normalizeDisplaySource(answer) {
+  if (!answer) return null;
+  if (answer.source === 'screen') return { source: 'screen' };
+  if (answer.source === 'tab') {
+    const tabId = String(answer.tabId || '');
+    return tabId ? { source: 'tab', tabId } : null;
+  }
+  return null;
+}
+
 const VALID_ANSWERS = ['allow', 'once', 'block', 'dismiss'];
 
 function isValidAnswer(answer, kind) {
@@ -136,5 +160,6 @@ module.exports = {
   summarizeStoredDecisions,
   normalizeChoice,
   describePromptDevices,
+  normalizeDisplaySource,
   isValidAnswer
 };

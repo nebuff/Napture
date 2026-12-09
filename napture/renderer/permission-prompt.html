@@ -121,7 +121,75 @@
     .permission-select-wrap { margin-top: var(--nb-space-4); }
     .permission-select-wrap .nb-select { cursor: pointer; }
 
+    .permission-share-panel {
+      margin-top: var(--nb-space-6);
+      display: flex;
+      flex-direction: column;
+      gap: var(--nb-space-4);
+    }
+    .permission-share-panel[hidden] { display: none !important; }
+
+    .permission-share-option {
+      height: auto;
+      padding: var(--nb-space-4) var(--nb-space-5);
+      justify-content: flex-start;
+      text-align: left;
+      gap: var(--nb-space-4);
+    }
+    .permission-share-option svg { flex-shrink: 0; }
+
+    .permission-tab-panel {
+      border: 1px solid var(--nb-border-subtle);
+      border-radius: var(--nb-radius-xl);
+      background: var(--nb-bg-input-soft);
+      padding: var(--nb-space-3);
+    }
+    .permission-tab-panel[hidden] { display: none !important; }
+    .permission-tab-heading {
+      padding: 0 var(--nb-space-2) var(--nb-space-3);
+      font-size: var(--nb-text-sm);
+      color: var(--nb-text-muted);
+    }
+    .permission-tab-list {
+      display: flex;
+      flex-direction: column;
+      gap: var(--nb-space-2);
+      max-height: 176px;
+      overflow-y: auto;
+    }
+    .permission-tab {
+      display: block;
+      width: 100%;
+      padding: var(--nb-space-3) var(--nb-space-4);
+      border: 1px solid transparent;
+      border-radius: var(--nb-radius-md);
+      background: transparent;
+      color: var(--nb-text-primary);
+      font-family: var(--nb-font-sans);
+      font-size: var(--nb-text-sm);
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+    .permission-tab:hover,
+    .permission-tab:focus-visible {
+      background: var(--nb-bg-input-soft);
+      border-color: var(--nb-border-subtle);
+      outline: none;
+    }
+    .permission-tab-empty {
+      padding: var(--nb-space-3) var(--nb-space-4);
+      font-size: var(--nb-text-sm);
+      color: var(--nb-text-muted);
+    }
+    .permission-tab-empty[hidden] { display: none !important; }
+
+    .permission-share-cancel { width: 100%; }
+
     .permission-actions { justify-content: flex-end; }
+    .permission-actions[hidden] { display: none !important; }
     .permission-actions.is-stacked {
       flex-direction: column;
       align-items: stretch;
@@ -146,6 +214,30 @@
       <div class="permission-request">
         <span id="permission-icon" class="permission-request-icon"></span>
         <span id="permission-label"></span>
+      </div>
+
+      <div id="permission-share-panel" class="permission-share-panel" hidden>
+        <button type="button" id="permission-share-screen" class="nb-btn nb-btn--primary permission-share-option">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="4" width="20" height="13" rx="2"></rect>
+            <line x1="8" y1="21" x2="16" y2="21"></line>
+            <line x1="12" y1="17" x2="12" y2="21"></line>
+          </svg>
+          <span id="permission-share-screen-label"></span>
+        </button>
+        <button type="button" id="permission-share-tab" class="nb-btn nb-btn--secondary permission-share-option">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+            <line x1="2" y1="9" x2="22" y2="9"></line>
+          </svg>
+          <span id="permission-share-tab-label"></span>
+        </button>
+        <div id="permission-tab-panel" class="permission-tab-panel" hidden>
+          <div id="permission-tab-heading" class="permission-tab-heading"></div>
+          <div id="permission-tab-list" class="permission-tab-list" role="listbox"></div>
+        </div>
+        <div id="permission-tab-empty" class="permission-tab-empty" hidden></div>
+        <button type="button" id="permission-share-cancel" class="nb-btn nb-btn--ghost permission-share-cancel"></button>
       </div>
 
       <div id="permission-device-panel" class="permission-device-panel" hidden>

@@ -737,3 +737,92 @@ describe('main.js saveCurrentSessionFromMain', () => {
     ]);
   });
 });
+
+describe('main.js screen mirroring helpers', () => {
+  test('lists live tabs for the share prompt and skips the requesting tab', () => {
+    const views = new Map([
+      ['tab-1', { webContents: { isDestroyed: () => false, getTitle: () => 'Docs', getURL: () => 'https://docs.example/guide' } }],
+      ['tab-2', { webContents: { isDestroyed: () => false, getTitle: () => '', getURL: () => 'https://mail.example/inbox' } }],
+      ['tab-dead', { webContents: { isDestroyed: () => true, getTitle: () => 'Gone', getURL: () => '' } }]
+    ]);
+    const requesting = views.get('tab-1').webContents;
+    const { listShareableTabs } = loadFunctions(['listShareableTabs'], {
+      getWindowState: (win) => win.state,
+      tabViews: views,
+      siteData: { hostFromUrl: (url) => { try { return new URL(url).hostname; } catch (e) { return ''; } } }
+    });
+    const win = { state: { tabs: new Set(['tab-1', 'tab-2', 'tab-dead', 'tab-missing']), activeTabId: 'tab-1' } };
+
+    expect(listShareableTabs(win, requesting)).toEqual([
+      { id: 'tab-2', title: 'mail.example' }
+    ]);
+  });
+
+  test('grants the picked screen through the display media handler', async () => {
+    const selections = new Map([[1, { source: 'screen' }]]);
+    const callback = jest.fn();
+    const { handleDisplayMediaRequest } = loadFunctions(
+      ['handleDisplayMediaRequest', 'takeDisplaySelection'],
+      {
+        webContents: { fromFrame: () => ({ id: 1 }) },
+        pendingDisplaySelections: selections,
+        desktopCapturer: { getSources: () => Promise.resolve([{ id: 'screen:0:0' }]) },
+        getWindowFromWebContents: () => null,
+        getWindowState: () => null,
+        tabViews: new Map()
+      }
+    );
+
+    handleDisplayMediaRequest({ frame: {} }, callback);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(callback).toHaveBeenCalledWith({ video: { id: 'screen:0:0' } });
+    expect(selections.has(1)).toBe(false);
+  });
+
+  test('grants a selected Napture tab and denies stale or missing choices', () => {
+    const mainFrame = { id: 'frame-tab-2' };
+    const views = new Map([['tab-2', { webContents: { isDestroyed: () => false, mainFrame } }]]);
+    const win = { state: { tabs: new Set(['tab-2']) } };
+    const callback = jest.fn();
+    const { handleDisplayMediaRequest } = loadFunctions(
+      ['handleDisplayMediaRequest', 'takeDisplaySelection'],
+      {
+        webContents: { fromFrame: () => ({ id: 1 }) },
+        pendingDisplaySelections: new Map([[1, { source: 'tab', tabId: 'tab-2' }]]),
+        tabViews: views,
+        getWindowFromWebContents: () => win,
+        getWindowState: (target) => target.state,
+        desktopCapturer: { getSources: jest.fn() }
+      }
+    );
+
+    handleDisplayMediaRequest({ frame: {} }, callback);
+    expect(callback).toHaveBeenCalledWith({ video: mainFrame });
+
+    const staleCallback = jest.fn();
+    const stale = loadFunctions(['handleDisplayMediaRequest', 'takeDisplaySelection'], {
+      webContents: { fromFrame: () => ({ id: 2 }) },
+      pendingDisplaySelections: new Map([[2, { source: 'tab', tabId: 'tab-2' }]]),
+      tabViews: new Map([['tab-2', { webContents: { isDestroyed: () => false, mainFrame } }]]),
+      getWindowFromWebContents: () => ({ state: { tabs: new Set() } }),
+      getWindowState: (target) => target.state,
+      desktopCapturer: { getSources: jest.fn() }
+    });
+    stale.handleDisplayMediaRequest({ frame: {} }, staleCallback);
+    expect(staleCallback).toHaveBeenCalledWith(null);
+
+    const noneCallback = jest.fn();
+    const none = loadFunctions(['handleDisplayMediaRequest', 'takeDisplaySelection'], {
+      webContents: { fromFrame: () => ({ id: 3 }) },
+      pendingDisplaySelections: new Map(),
+      tabViews: new Map(),
+      getWindowFromWebContents: () => null,
+      getWindowState: () => null,
+      desktopCapturer: { getSources: jest.fn() }
+    });
+    none.handleDisplayMediaRequest({ frame: {} }, noneCallback);
+    expect(noneCallback).toHaveBeenCalledWith(null);
+  });
+});
