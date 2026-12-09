@@ -220,6 +220,32 @@ describe('History DB', () => {
       expect(results.length).toBe(2);
     });
 
+    it('should keep the default 50-row cap for callers that omit the limit', () => {
+      for (let i = 0; i < 60; i++) {
+        history.addHistory(`https://today-${i}.example`, `Today ${i}`, '', 2000000 + i * 1000);
+      }
+
+      expect(history.searchHistory('')).toHaveLength(50);
+    });
+
+    it('should return entries from every date when the limit is 0', () => {
+      for (let i = 0; i < 60; i++) {
+        history.addHistory(`https://today-${i}.example`, `Today ${i}`, '', 2000000 + i * 1000);
+      }
+
+      const results = history.searchHistory('', 0);
+      expect(results).toHaveLength(63);
+      expect(results.map((row) => row.title)).toContain('Apple');
+    });
+
+    it('should apply the unlimited limit together with a search query', () => {
+      for (let i = 0; i < 60; i++) {
+        history.addHistory(`https://archive-${i}.example`, `Archive ${i}`, '', 2000000 + i * 1000);
+      }
+
+      expect(history.searchHistory('archive-', 0)).toHaveLength(60);
+    });
+
     it('should return matching results based on url query', () => {
       const results = history.searchHistory('banana', 10);
       expect(results.length).toBe(1);
