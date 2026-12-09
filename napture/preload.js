@@ -466,13 +466,18 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   // Grimoire link (napture://grimoire and Settings > Grimoire).
   grimoireStatus: () => ipcRenderer.invoke('grimoire:status'),
   grimoireDiscover: () => ipcRenderer.invoke('grimoire:discover'),
+  // Pairing by comparing a number: begin shows it, reveal makes the Kindle show it, confirm or cancel.
   grimoirePairBegin: (deviceId) => ipcRenderer.invoke('grimoire:pair-begin', deviceId),
-  grimoirePairFinish: (code) => ipcRenderer.invoke('grimoire:pair-finish', code),
+  grimoirePairReveal: () => ipcRenderer.invoke('grimoire:pair-reveal'),
+  grimoirePairConfirm: () => ipcRenderer.invoke('grimoire:pair-confirm'),
+  grimoirePairCancel: () => ipcRenderer.invoke('grimoire:pair-cancel'),
   grimoireUnlink: (linkId) => ipcRenderer.invoke('grimoire:unlink', linkId),
   grimoireManifest: (linkId, force) => ipcRenderer.invoke('grimoire:manifest', { linkId, force }),
   grimoireThumbnail: (linkId, notebookId, revision) => ipcRenderer.invoke('grimoire:thumbnail', { linkId, notebookId, revision }),
   grimoireFolderFace: (linkId, path, version) => ipcRenderer.invoke('grimoire:folder-face', { linkId, path, version }),
   grimoirePage: (linkId, notebookId, page, layer) => ipcRenderer.invoke('grimoire:page', { linkId, notebookId, page, layer }),
+  // While the page shows a Kindle, the link holds a request there that answers when its library changes.
+  grimoireWatch: (linkId, on) => ipcRenderer.invoke('grimoire:watch', { linkId, on }),
   // The Kindle reports a change in its Library: the shelf reads the listing again at once.
   onGrimoireChanged: (callback) => {
     const changed = (event, data) => callback(data || {});
@@ -484,6 +489,12 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     const picked = (event, data) => callback(data || {});
     ipcRenderer.on('grimoire:add-pdf-picked', picked);
     return () => ipcRenderer.removeListener('grimoire:add-pdf-picked', picked);
+  },
+  // The Kindle asks its user about the PDF ('asking'), then takes it ('sending').
+  onGrimoirePdfState: (callback) => {
+    const changed = (event, data) => callback(data || {});
+    ipcRenderer.on('grimoire:add-pdf-state', changed);
+    return () => ipcRenderer.removeListener('grimoire:add-pdf-state', changed);
   },
   // Live view: the Kindle's own /live page, in a native view over the pane whose rectangle the
   // page measures (the page talks to the Kindle itself, with the session the Kindle minted).
@@ -508,6 +519,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   grimoireCache: (linkId) => ipcRenderer.invoke('grimoire:cache', linkId),
   grimoireAddPdf: (linkId) => ipcRenderer.invoke('grimoire:add-pdf', linkId),
+  grimoireAddPdfCancel: () => ipcRenderer.invoke('grimoire:add-pdf-cancel'),
   openGrimoireShelf: () => ipcRenderer.invoke('grimoire:open-shelf'),
   getSyncStatus: () => ipcRenderer.invoke('sync:get-status'),
   initSyncGroup: (name) => ipcRenderer.invoke('sync:init-group', name),

@@ -3108,7 +3108,7 @@ ${getReleaseNotesSource()}
     const toast = document.getElementById('toast-bar');
 
     // Grimoire link: Settings > Grimoire shows the paired Kindle and opens the
-    // shelf, which owns discovery and the one-time code pairing.
+    // shelf, which owns discovery and pairing by comparing a number.
     (function initGrimoireSettings() {
       const statusEl = document.getElementById('grimoire-settings-status');
       const unlinkBtn = document.getElementById('grimoire-unlink');
@@ -3119,6 +3119,7 @@ ${getReleaseNotesSource()}
       const noneLabel = ${JSON.stringify(t('grimoire_status_none'))};
       const linkedLabel = ${JSON.stringify(t('grimoire_status_linked'))};
       const confirmLabel = ${JSON.stringify(t('grimoire_unlink_confirm'))};
+      const forgetLabel = ${JSON.stringify(t('grimoire_forget_on_kindle'))};
 
       function renderGrimoireSettings() {
         if (!linked) {
@@ -3140,9 +3141,11 @@ ${getReleaseNotesSource()}
         unlinkBtn.addEventListener('click', () => {
           if (!linked) return;
           if (!window.confirm(confirmLabel.replace('{name}', linked.name))) return;
-          window.naptureAPI.grimoireUnlink(linked.id).then(() => {
+          window.naptureAPI.grimoireUnlink(linked.id).then((res) => {
             linked = null;
             renderGrimoireSettings();
+            // The pairing is gone here either way; a Kindle that was not reached forgets it there by hand.
+            if (res && res.ok && res.reached === false) statusEl.textContent = forgetLabel;
           }, () => {});
         });
       }

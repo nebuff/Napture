@@ -1311,13 +1311,18 @@ if (isInternalPage()) {
       // Grimoire link (napture://grimoire and Settings > Grimoire).
       grimoireStatus: () => ipcRenderer.invoke('grimoire:status'),
       grimoireDiscover: () => ipcRenderer.invoke('grimoire:discover'),
+      // Pairing by comparing a number: begin shows it, reveal makes the Kindle show it, confirm or cancel.
       grimoirePairBegin: (deviceId) => ipcRenderer.invoke('grimoire:pair-begin', deviceId),
-      grimoirePairFinish: (code) => ipcRenderer.invoke('grimoire:pair-finish', code),
+      grimoirePairReveal: () => ipcRenderer.invoke('grimoire:pair-reveal'),
+      grimoirePairConfirm: () => ipcRenderer.invoke('grimoire:pair-confirm'),
+      grimoirePairCancel: () => ipcRenderer.invoke('grimoire:pair-cancel'),
       grimoireUnlink: (linkId) => ipcRenderer.invoke('grimoire:unlink', linkId),
       grimoireManifest: (linkId, force) => ipcRenderer.invoke('grimoire:manifest', { linkId, force }),
       grimoireThumbnail: (linkId, notebookId, revision) => ipcRenderer.invoke('grimoire:thumbnail', { linkId, notebookId, revision }),
       grimoireFolderFace: (linkId, path, version) => ipcRenderer.invoke('grimoire:folder-face', { linkId, path, version }),
       grimoirePage: (linkId, notebookId, page, layer) => ipcRenderer.invoke('grimoire:page', { linkId, notebookId, page, layer }),
+      // While the page shows a Kindle, the link holds a request there that answers when its library changes.
+      grimoireWatch: (linkId, on) => ipcRenderer.invoke('grimoire:watch', { linkId, on }),
       // The Kindle reports a change in its Library: the shelf reads the listing again at once.
       onGrimoireChanged: (callback) => {
         const changed = (event, data) => callback(data || {});
@@ -1347,6 +1352,19 @@ if (isInternalPage()) {
       },
       grimoireCache: (linkId) => ipcRenderer.invoke('grimoire:cache', linkId),
       grimoireAddPdf: (linkId) => ipcRenderer.invoke('grimoire:add-pdf', linkId),
+      grimoireAddPdfCancel: () => ipcRenderer.invoke('grimoire:add-pdf-cancel'),
+      // A PDF was picked for the Kindle: the page says "Sending" from now, not while the picker is open.
+      onGrimoirePdfPicked: (callback) => {
+        const picked = (event, data) => callback(data || {});
+        ipcRenderer.on('grimoire:add-pdf-picked', picked);
+        return () => ipcRenderer.removeListener('grimoire:add-pdf-picked', picked);
+      },
+      // The Kindle asks its user about the PDF ('asking'), then takes it ('sending').
+      onGrimoirePdfState: (callback) => {
+        const changed = (event, data) => callback(data || {});
+        ipcRenderer.on('grimoire:add-pdf-state', changed);
+        return () => ipcRenderer.removeListener('grimoire:add-pdf-state', changed);
+      },
       openGrimoireShelf: () => ipcRenderer.invoke('grimoire:open-shelf'),
       getSyncStatus: () => ipcRenderer.invoke('sync:get-status'),
       initSyncGroup: (name) => ipcRenderer.invoke('sync:init-group', name),
