@@ -1163,3 +1163,183 @@ describe('Grimoire 2.4 replies', () => {
     }
   });
 });
+
+// --- Keys sealed with the OS's key store ------------------------------------
+
+// safeStorage, stood in: `store` names the OS key store that sealed a value, and only the same store
+// opens it again.
+function fakeSafeStorage({ available = true, store = 'store-1' } = {}) {
+  const fake = {
+    sealed: 0,
+    isAsyncEncryptionAvailable: async () => available,
+    encryptStringAsync: async (text) => {
+      fake.sealed += 1;
+      return Buffer.from(store + ':' + Buffer.from(text, 'utf8').toString('hex'));
+    },
+    decryptStringAsync: async (buffer) => {
+      const value = Buffer.from(buffer).toString('utf8');
+      if (!value.startsWith(store + ':')) throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.');
+      return { shouldReEncrypt: false, result: Buffer.from(value.slice(store.length + 1), 'hex').toString('utf8') };
+    }
+  };
+  return fake;
+}
+
+function storedKeys(settings) {
+  return [settings.get('grimoire_device_private_key')].concat(settings.get('grimoire_links', []).map((link) => link.key));
+}
+
+describe('Grimoire link keys', () => {
+  test('are sealed with the OS key store, and opened again on the next launch', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      await pairedLink(agent, { settings, safeStorage: fakeSafeStorage() });
+
+      const keys = storedKeys(settings);
+      expect(keys).toHaveLength(2);
+      for (const key of keys) expect(key).toMatch(/^safe:[A-Za-z0-9+/]+=*$/);
+
+      const next = new GrimoireLink({ settings, safeStorage: fakeSafeStorage(), discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      const manifest = await next.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+      expect(storedKeys(settings)).toEqual(keys);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('stored in the clear by an earlier version are sealed, and the pairing kept', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      await pairedLink(agent, { settings });
+      const [deviceKey, linkKey] = storedKeys(settings);
+      expect(deviceKey).not.toMatch(/^safe:/);
+      const id = settings.get('grimoire_device_id');
+
+      const store = fakeSafeStorage();
+      const next = new GrimoireLink({ settings, safeStorage: store, discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      await next.unlock();
+
+      const sealed = storedKeys(settings);
+      expect(sealed).toHaveLength(2);
+      for (const key of sealed) expect(key).toMatch(/^safe:/);
+      expect(sealed.join(' ')).not.toContain(deviceKey);
+      expect(sealed.join(' ')).not.toContain(linkKey);
+      expect(store.sealed).toBe(2);
+      expect(settings.get('grimoire_device_id')).toBe(id);
+      const manifest = await next.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('stay in the clear where the OS has no key store', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      const store = fakeSafeStorage({ available: false });
+      const link = await pairedLink(agent, { settings, safeStorage: store });
+
+      for (const key of storedKeys(settings)) expect(key).not.toMatch(/^safe:/);
+      expect(store.sealed).toBe(0);
+      const manifest = await link.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('that this computer cannot open are replaced, and the Kindle is paired again', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      await pairedLink(agent, { settings, safeStorage: fakeSafeStorage({ store: 'old' }) });
+      const [oldKey] = storedKeys(settings);
+      const id = settings.get('grimoire_device_id');
+
+      // The key store was reset since (or the keys came from another computer): what it sealed is gone.
+      const next = new GrimoireLink({ settings, safeStorage: fakeSafeStorage({ store: 'new' }), discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      await next.unlock();
+
+      expect(next.getStatus().links).toEqual([]);
+      expect(settings.get('grimoire_device_private_key')).toMatch(/^safe:/);
+      expect(settings.get('grimoire_device_private_key')).not.toBe(oldKey);
+      expect(settings.get('grimoire_device_id')).toBe(id);
+      next.noteDevice({ id: agent.agentId, name: 'Kindle Scribe', host: '127.0.0.1', port: agent.port, pub: agent.publicKey });
+      await next.beginPairing(agent.agentId);
+      await next.finishPairing('123456');
+      const manifest = await next.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('are kept for a later launch while the key store cannot be reached', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      await pairedLink(agent, { settings, safeStorage: fakeSafeStorage() });
+      const keys = storedKeys(settings);
+      const asked = agent.state.asked.length;
+
+      const locked = new GrimoireLink({ settings, safeStorage: fakeSafeStorage({ available: false }), discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      await expect(locked.getManifest(agent.agentId, { force: true })).rejects.toThrow('grimoire-locked');
+      locked.noteDevice({ id: agent.agentId, name: 'Kindle Scribe', host: '127.0.0.1', port: agent.port, pub: agent.publicKey });
+      await expect(locked.beginPairing(agent.agentId)).rejects.toThrow('grimoire-locked');
+      // Nothing was sent, and nothing replaced: the pairing works again once the store is back.
+      expect(agent.state.asked.length).toBe(asked);
+      expect(storedKeys(settings)).toEqual(keys);
+      expect(locked.getStatus().links).toHaveLength(1);
+
+      const back = new GrimoireLink({ settings, safeStorage: fakeSafeStorage(), discoveryPort: 0, broadcastHost: '127.0.0.1' });
+      const manifest = await back.getManifest(agent.agentId, { force: true });
+      expect(manifest.notebooks).toHaveLength(2);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('that cannot be opened here prove no change from the Kindle', async () => {
+    const agent = await fakeAgent();
+    try {
+      const settings = memorySettings();
+      await pairedLink(agent, { settings, safeStorage: fakeSafeStorage({ store: 'old' }) });
+      // A pairing whose key the key store no longer opens (the device key opens, so it is kept).
+      const sealedDevice = await fakeSafeStorage({ store: 'new' }).encryptStringAsync(
+        Buffer.from(await fakeSafeStorage({ store: 'old' }).decryptStringAsync(
+          Buffer.from(settings.get('grimoire_device_private_key').slice(5), 'base64')).then((out) => out.result))
+      );
+      settings.set('grimoire_device_private_key', 'safe:' + Buffer.from(sealedDevice).toString('base64'));
+      const changed = [];
+      const next = new GrimoireLink({
+        settings,
+        safeStorage: fakeSafeStorage({ store: 'new' }),
+        discoveryPort: 0,
+        broadcastHost: '127.0.0.1',
+        onLibraryChange: (linkId) => changed.push(linkId)
+      });
+      await next.unlock();
+      expect(next.links()).toHaveLength(1);
+
+      // Signed with an empty key, which is all an unopened key would give.
+      const saved = next.links()[0];
+      const boot = '0123456789abcdef';
+      const sig = crypto.createHmac('sha256', Buffer.alloc(0)).update('grimoire-event-v1:' + saved.id + ':' + boot + ':1').digest('hex');
+      next._onDatagram(Buffer.from(EVENT_PREFIX + JSON.stringify({ v: 1, id: saved.id, boot, serial: 1, sig })), { address: '127.0.0.1' });
+      expect(changed).toEqual([]);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test('are sealed in the app: main.js hands the link safeStorage', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
+    const setup = source.slice(source.indexOf('new GrimoireLink({'), source.indexOf('new GrimoireLink({') + 600);
+
+    expect(setup).toMatch(/safeStorage: require\('electron'\)\.safeStorage/);
+  });
+});

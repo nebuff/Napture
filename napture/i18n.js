@@ -51,6 +51,7 @@ const TRANSLATIONS = {
     grimoire_pair_no_card: 'Open the pairing card on the Kindle first.',
     grimoire_pair_locked: 'Too many wrong codes. Try again in 30 seconds.',
     grimoire_pair_again: 'Pair again',
+    grimoire_error_locked: 'Napture cannot open its Kindle pairing keys because the system key store is not available. Unlock it, then restart Napture.',
     grimoire_code_title: 'Enter the code from your Kindle',
     grimoire_code_desc: 'Grimoire shows a 6-digit code when you link a computer. Enter it here to finish pairing.',
     grimoire_code_submit: 'Link Kindle',

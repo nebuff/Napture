@@ -18,6 +18,7 @@ function describeError(err) {
   if (/grimoire-live-timeout/.test(code)) return 'grimoire-live-timeout';
   if (/grimoire-pair-no-card/.test(code)) return 'grimoire-pair-no-card';
   if (/grimoire-pair-locked/.test(code)) return 'grimoire-pair-locked';
+  if (/grimoire-locked/.test(code)) return 'grimoire-locked';
   if (/grimoire-pdf-offline/.test(code)) return 'grimoire-pdf-offline';
   if (/grimoire-code-invalid/.test(code)) return 'grimoire-code-invalid';
   if (/grimoire-pdf-too-big|grimoire-http-413/.test(code)) return 'grimoire-pdf-too-big';

@@ -7340,6 +7340,8 @@ require('./main/ipc/sync')({
 const { GrimoireLink } = require('./grimoire-link');
 const grimoireLink = new GrimoireLink({
   settings: { get: getSetting, set: setSetting },
+  // This computer's private key and each pairing's key are sealed with the OS's key store.
+  safeStorage: require('electron').safeStorage,
   cacheDir: path.join(app.getPath('userData'), 'grimoire-cache'),
   // The Kindle says its Library changed: every page that has the shelf open reads it again now,
   // instead of waiting for its own poll. The event is signed by the Kindle, not by this process.

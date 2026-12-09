@@ -98,6 +98,7 @@ function buildGrimoirePage() {
       'grimoire-pair-refused': t('grimoire_error_code'),
       'grimoire-pair-no-card': t('grimoire_pair_no_card'),
       'grimoire-pair-locked': t('grimoire_pair_locked'),
+      'grimoire-locked': t('grimoire_error_locked'),
       'grimoire-device-missing': t('grimoire_error_device_missing'),
       'grimoire-offline': t('grimoire_offline'),
       'grimoire-live-timeout': t('grimoire_live_ask_timeout'),
