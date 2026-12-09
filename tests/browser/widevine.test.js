@@ -266,7 +266,7 @@ describe('Widevine CDM support', () => {
   test('packaging uses the Content Security runtime that installs the CDM', () => {
     const pkg = require('../../package.json');
 
-    expect(pkg.build.electronVersion).toBe('46.0.0-alpha.7+wvcus');
+    expect(pkg.build.electronVersion).toBe('46.0.0-alpha.15+wvcus');
     expect(pkg.build.electronDownload).toEqual({
       mirror: 'https://github.com/castlabs/electron-releases/releases/download/'
     });

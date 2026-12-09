@@ -40,7 +40,7 @@
   "homepage": "https://github.com/nebuff/Napture",
   "license": "MIT",
   "devDependencies": {
-    "electron": "46.0.0-alpha.16",
+    "electron": "46.0.0-alpha.15",
     "electron-builder": "^26.18.0",
     "express": "^5.3.0",
     "jest": "^30.5.2",
@@ -83,7 +83,7 @@
     "directories": {
       "output": "dist"
     },
-    "electronVersion": "46.0.0-alpha.7+wvcus",
+    "electronVersion": "46.0.0-alpha.15+wvcus",
     "electronDownload": {
       "mirror": "https://github.com/castlabs/electron-releases/releases/download/"
     },
