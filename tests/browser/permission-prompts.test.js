@@ -29,7 +29,21 @@ describe('Permission prompt model', () => {
     expect(prompts.describePermissionRequest('clipboard-read').names).toEqual(['clipboard']);
     expect(prompts.describePermissionRequest('clipboard-write')).toBeNull();
     expect(prompts.describePermissionRequest('fullscreen')).toBeNull();
-    expect(prompts.describePermissionRequest('display-capture')).toBeNull();
+  });
+
+  it('asks for a source when a site wants to mirror the screen', () => {
+    expect(prompts.describePermissionRequest('display-capture', { mediaTypes: ['video'] })).toEqual({
+      kind: 'screen',
+      names: ['screen'],
+      choices: ['allow', 'block']
+    });
+    expect(prompts.normalizeDisplaySource({ source: 'screen' })).toEqual({ source: 'screen' });
+    expect(prompts.normalizeDisplaySource({ source: 'tab', tabId: 'tab-2' })).toEqual({ source: 'tab', tabId: 'tab-2' });
+    expect(prompts.normalizeDisplaySource({ source: 'tab' })).toBeNull();
+    expect(prompts.normalizeDisplaySource({ source: 'window' })).toBeNull();
+    expect(prompts.normalizeDisplaySource(null)).toBeNull();
+    expect(prompts.isValidAnswer('allow', 'screen')).toBe(true);
+    expect(prompts.isValidAnswer('once', 'screen')).toBe(false);
   });
 
   it('lets one recorded block deny a multi-name request', () => {

@@ -38,7 +38,12 @@ function basePayload(overrides = {}) {
       camera: 'Camera',
       microphone: 'Microphone',
       device: 'Device',
-      close: 'Close'
+      close: 'Close',
+      shareScreen: 'Share your screen',
+      shareTab: 'Share a Napture tab',
+      chooseTab: 'Choose a tab',
+      noTabs: 'No other tabs to share',
+      cancel: 'Cancel'
     }
   }, overrides);
 }
@@ -121,6 +126,67 @@ describe('Permission prompt overlay', () => {
     showPrompt(basePayload({ requestId: 9 }));
     document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
     expect(api.respondPermission).toHaveBeenCalledWith({ requestId: 9, choice: 'dismiss' });
+  });
+
+  it('offers the screen or a Napture tab as the screen-mirroring source', () => {
+    showPrompt(basePayload({
+      requestId: 11,
+      kind: 'screen',
+      choices: ['allow', 'block'],
+      label: 'Choose what to share',
+      tabs: [
+        { id: 'tab-1', title: 'Docs' },
+        { id: 'tab-2', title: 'Mail' }
+      ]
+    }));
+
+    expect(document.getElementById('permission-share-panel').hidden).toBe(false);
+    expect(document.getElementById('permission-device-panel').hidden).toBe(true);
+    expect(document.querySelectorAll('#permission-actions .permission-btn')).toHaveLength(0);
+    expect(document.getElementById('permission-share-screen-label').textContent).toBe('Share your screen');
+    expect(document.getElementById('permission-share-tab-label').textContent).toBe('Share a Napture tab');
+
+    document.getElementById('permission-share-tab').click();
+    expect(document.getElementById('permission-tab-panel').hidden).toBe(false);
+    expect(document.getElementById('permission-tab-heading').textContent).toBe('Choose a tab');
+    const tabs = Array.from(document.querySelectorAll('#permission-tab-list .permission-tab'));
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Docs', 'Mail']);
+
+    tabs[1].click();
+    expect(api.respondPermission).toHaveBeenCalledWith({
+      requestId: 11,
+      choice: 'allow',
+      source: 'tab',
+      tabId: 'tab-2'
+    });
+  });
+
+  it('shares the whole screen, or cancels without starting a share', () => {
+    showPrompt(basePayload({
+      requestId: 12,
+      kind: 'screen',
+      choices: ['allow', 'block'],
+      label: 'Choose what to share',
+      tabs: []
+    }));
+
+    expect(document.getElementById('permission-share-tab').disabled).toBe(true);
+    expect(document.getElementById('permission-tab-empty').hidden).toBe(false);
+    expect(document.getElementById('permission-tab-empty').textContent).toBe('No other tabs to share');
+
+    document.getElementById('permission-share-screen').click();
+    expect(api.respondPermission).toHaveBeenCalledWith({ requestId: 12, choice: 'allow', source: 'screen' });
+
+    jest.clearAllMocks();
+    showPrompt(basePayload({
+      requestId: 13,
+      kind: 'screen',
+      choices: ['allow', 'block'],
+      label: 'Choose what to share',
+      tabs: [{ id: 'tab-1', title: 'Docs' }]
+    }));
+    document.getElementById('permission-share-cancel').click();
+    expect(api.respondPermission).toHaveBeenCalledWith({ requestId: 13, choice: 'dismiss' });
   });
 
   it('ignores answers for a request that is already settled', () => {

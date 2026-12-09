@@ -1273,6 +1273,7 @@ function permissionPromptLabel(kind, names) {
   if (kind === 'microphone') {
     return { label: t('permission_use_microphones', { count: 1 }), template: t('permission_use_microphones', { count: '{count}' }) };
   }
+  if (kind === 'screen') return { label: t('permission_share_screen_label'), template: '' };
   if (kind === 'notifications') return { label: t('permission_show_notifications'), template: '' };
   if (kind === 'geolocation') return { label: t('permission_know_location'), template: '' };
   if (kind === 'clipboard') return { label: t('permission_read_clipboard'), template: '' };
@@ -1288,6 +1289,8 @@ function buildPermissionPromptPayload(request) {
     kind: request.prompt.kind,
     deviceKind: config.deviceKind || '',
     choices: request.prompt.choices || config.choices || ['block', 'allow'],
+    // Only the screen prompt needs the tab list; it is empty for every other kind.
+    tabs: Array.isArray(request.tabs) ? request.tabs : [],
     label: text.label,
     labelTemplate: text.template,
     labels: {
@@ -1303,7 +1306,12 @@ function buildPermissionPromptPayload(request) {
       camera: t('permission_camera'),
       microphone: t('permission_microphone'),
       device: t('permission_device'),
-      close: t('permission_prompt_close')
+      close: t('permission_prompt_close'),
+      shareScreen: t('permission_share_your_screen'),
+      shareTab: t('permission_share_napture_tab'),
+      chooseTab: t('permission_select_tab'),
+      noTabs: t('permission_no_shareable_tabs'),
+      cancel: t('permission_cancel')
     }
   };
 }
@@ -1408,14 +1416,15 @@ function showNextPermissionPrompt(win, state) {
   if (state.isPermissionPromptLoaded) sendActivePermissionPrompt(win, state);
 }
 
-function settlePermissionRequest(request, granted) {
+function settlePermissionRequest(request, result) {
   if (!request || request.settled) return false;
   request.settled = true;
   if (request.cleanup) {
     try { request.cleanup(); } catch (e) {}
     request.cleanup = null;
   }
-  try { request.resolve(!!granted); } catch (e) {}
+  // Booleans for ordinary prompts; the screen prompt resolves with its source.
+  try { request.resolve(result); } catch (e) {}
   return true;
 }
 
@@ -1466,6 +1475,7 @@ function requestSitePermissionDecision(win, webContents, origin, containerId, pr
       host: siteData.normalizeHost(origin),
       containerId,
       prompt,
+      tabs: Array.isArray(options && options.tabs) ? options.tabs : [],
       // Dev-console previews show the prompt without touching the per-site
       // decisions Settings displays.
       dev: !!(options && options.dev),
@@ -1496,16 +1506,23 @@ function respondToPermissionPrompt(win, state, payload) {
   if (Number(payload.requestId) !== request.id) return;
   if (!permissionPrompts.isValidAnswer(payload.choice, request.prompt.kind)) return;
 
-  let granted = false;
+  let result = false;
   const names = request.prompt.names || [];
   if (payload.choice === 'allow') {
-    if (!request.dev) {
-      for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'allow');
+    if (request.prompt.kind === 'screen') {
+      // A share with no usable source is not an answer; keep the card open so
+      // the user can pick again.
+      result = permissionPrompts.normalizeDisplaySource(payload);
+      if (!result) return;
+    } else {
+      if (!request.dev) {
+        for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'allow');
+      }
+      result = true;
     }
-    granted = true;
   } else if (payload.choice === 'once') {
     if (!request.dev) grantEphemeralPermission(request.webContents, request.origin, names);
-    granted = true;
+    result = true;
   } else if (payload.choice === 'block') {
     if (!request.dev) {
       for (const name of names) recordSitePermission(request.origin, name, request.containerId, 'block');
@@ -1513,10 +1530,10 @@ function respondToPermissionPrompt(win, state, payload) {
   }
 
   state.activePermissionPrompt = null;
-  settlePermissionRequest(request, granted);
+  settlePermissionRequest(request, result);
   destroyPermissionPromptView(win, state);
   showNextPermissionPrompt(win, state);
-  return granted;
+  return result;
 }
 
 ipcMain.on('permission-prompt:respond', (event, payload) => {
