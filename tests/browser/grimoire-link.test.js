@@ -62,11 +62,12 @@ function fakeAgent() {
   const state = {
     session: null, key: null, manifests: 0, pages: 0, rejected: 0, sent: null,
     livePageAsked: false, badLivePage: false, starting: 0, stops: 0, refuseSend: null, sends: 0,
-    refuseManifest: null, faces: 0, hugeManifest: false, hugeImage: false
+    refuseManifest: null, faces: 0, hugeManifest: false, hugeImage: false, asked: []
   };
 
   const server = http.createServer(async (req, res) => {
     const path = req.url.split('?')[0];
+    state.asked.push(path);
     const body = await readBody(req);
     const json = (status, value) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -174,12 +175,6 @@ function fakeAgent() {
     }
 
     if (path === '/link/notebook/nb1/page/1.png') {
-      res.writeHead(200, { 'Content-Type': 'image/png' });
-      res.end(PNG);
-      return;
-    }
-
-    if (path === '/link/screen.png') {
       res.writeHead(200, { 'Content-Type': 'image/png' });
       res.end(PNG);
       return;
@@ -586,7 +581,7 @@ describe('Grimoire link', () => {
     }
   });
 
-  test('keeps a local copy, sends a PDF and mirrors the screen', async () => {
+  test('keeps a local copy and sends a PDF', async () => {
     const agent = await fakeAgent();
     const settings = memorySettings();
     const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-grimoire-'));
@@ -623,8 +618,10 @@ describe('Grimoire link', () => {
       expect(cache.pages).toBeGreaterThanOrEqual(1);
       expect(cache.bytes).toBeGreaterThan(0);
 
-      const screen = await link.getScreen(agent.agentId);
-      expect(screen.dataUrl.startsWith('data:image/png;base64,')).toBe(true);
+      // Grimoire 2.4 serves no still picture of the screen (only Live view shows it), and the link
+      // no longer asks for one.
+      expect(link.getScreen).toBeUndefined();
+      expect(agent.state.asked).not.toContain('/link/screen.png');
 
       const file = path.join(cacheDir, 'notes.pdf');
       fs.writeFileSync(file, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(64, 7)]));

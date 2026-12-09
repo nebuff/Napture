@@ -1046,15 +1046,6 @@ class GrimoireLink {
     });
   }
 
-  /** The Kindle's screen, half size, for a still picture of it. */
-  async getScreen(linkId) {
-    const res = await this._withLink(linkId, (link) => this._signed(link, {
-      method: 'GET',
-      path: '/link/screen.png'
-    }));
-    return { dataUrl: this._imageDataUrl(res.body) };
-  }
-
   /**
    * A PDF for the Kindle's library, streamed from disk. The signature covers the file's SHA-256
    * (`X-Grimoire-Body-Sha256`), and the agent hashes what it receives and compares before keeping

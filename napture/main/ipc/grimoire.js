@@ -90,10 +90,6 @@ module.exports = function registerGrimoireIpc(deps) {
     return link.getPage(String(linkId || ''), String(notebookId || ''), page, String(layer || ''));
   }));
 
-  ipcMain.handle('grimoire:screen', wrap(async (event, linkId) => {
-    return link.getScreen(String(linkId || ''));
-  }));
-
   // Live view: the Kindle's own /live page, in a native view over the pane the page measured
   // (main/grimoire-live.js). The Kindle mints a session for this computer, so the page asks the
   // Kindle for its streams itself: the same page, speed and controls a browser gets at /live.

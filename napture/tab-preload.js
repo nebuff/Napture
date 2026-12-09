@@ -1318,7 +1318,6 @@ if (isInternalPage()) {
       grimoireThumbnail: (linkId, notebookId, revision) => ipcRenderer.invoke('grimoire:thumbnail', { linkId, notebookId, revision }),
       grimoireFolderFace: (linkId, path, version) => ipcRenderer.invoke('grimoire:folder-face', { linkId, path, version }),
       grimoirePage: (linkId, notebookId, page, layer) => ipcRenderer.invoke('grimoire:page', { linkId, notebookId, page, layer }),
-      grimoireScreen: (linkId) => ipcRenderer.invoke('grimoire:screen', linkId),
       // The Kindle reports a change in its Library: the shelf reads the listing again at once.
       onGrimoireChanged: (callback) => {
         const changed = (event, data) => callback(data || {});
