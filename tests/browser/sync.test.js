@@ -167,9 +167,12 @@ describe('Napture Zero-Knowledge Sync Engine (E2EE)', () => {
     const historyDb = require('../../napture/db/history');
     const grimoire = {
       grimoire_device_private_key: 'safe:c2VhbGVkIGhlcmU=',
-      grimoire_device_id: '0123456789abcdef',
+      grimoire_device_id: '0123456789abcdef0123456789abcdef',
       grimoire_device_name: 'Desk',
-      grimoire_links: [{ id: 'kindle', key: 'safe:a2V5' }]
+      grimoire_links: [{ id: 'kindle', key: 'safe:a2V5' }],
+      // (version 2: each pairing record sealed with this computer's key store, and the re-pair notice)
+      grimoire_link2: [{ id: 'ab'.repeat(16), name: 'Study Kindle', host: '192.168.1.30', port: 8765, sealed: 'safe:cmVjb3Jk' }],
+      grimoire_link2_notice: true
     };
     const storedSettings = { customTheme: 'nord', settings_last_modified: 1000, ...grimoire };
 
@@ -193,7 +196,9 @@ describe('Napture Zero-Knowledge Sync Engine (E2EE)', () => {
         grimoire_device_private_key: 'safe:b3RoZXI=',
         grimoire_device_id: 'fedcba9876543210',
         grimoire_device_name: 'Laptop',
-        grimoire_links: []
+        grimoire_links: [],
+        grimoire_link2: [{ id: 'cd'.repeat(16), name: 'Other', host: '192.168.1.31', port: 8765, sealed: 'safe:b3RoZXI=' }],
+        grimoire_link2_notice: false
       }, testKey);
       expect(applyRemoteDelta({ dataType: 'settings', payload: remote, timestamp: 2000 }, testKey)).toBe(true);
       expect(storedSettings.customTheme).toBe('solar');

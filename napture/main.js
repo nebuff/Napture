@@ -7336,15 +7336,16 @@ require('./main/ipc/sync')({
   getCookiesForSync
 });
 
-// Grimoire link: a paired Kindle Scribe, its notebooks, and napture://grimoire.
+// Grimoire link: a paired Kindle running Grimoire, its notebooks, and napture://grimoire.
 const { GrimoireLink } = require('./grimoire-link');
 const grimoireLink = new GrimoireLink({
   settings: { get: getSetting, set: setSetting },
-  // This computer's private key and each pairing's key are sealed with the OS's key store.
+  // Each pairing record (it holds the link's long-term key) is stored only sealed with the OS's key
+  // store; without one, Napture does not pair.
   safeStorage: require('electron').safeStorage,
   cacheDir: path.join(app.getPath('userData'), 'grimoire-cache'),
   // The Kindle says its Library changed: every page that has the shelf open reads it again now,
-  // instead of waiting for its own poll. The event is signed by the Kindle, not by this process.
+  // instead of waiting for its own poll. The answer comes sealed in the Kindle's session.
   onLibraryChange: (linkId) => {
     BrowserWindow.getAllWindows().forEach((win) => {
       if (win.isDestroyed()) return;

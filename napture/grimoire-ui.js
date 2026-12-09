@@ -43,12 +43,17 @@ function buildGrimoirePage() {
     noKindle: t('grimoire_status_none'),
     searching: t('grimoire_searching'),
     noDevices: t('grimoire_no_devices'),
-    link: t('grimoire_link_btn'),
+    pair: t('grimoire_pair_btn'),
     pairHint: t('grimoire_pair_hint'),
     pairAgain: t('grimoire_pair_again'),
-    codeTitle: t('grimoire_code_title'),
-    codeDesc: t('grimoire_code_desc'),
-    codeSubmit: t('grimoire_code_submit'),
+    repairNotice: t('grimoire_repair_notice'),
+    pairTitle: t('grimoire_pair_title'),
+    pairWith: t('grimoire_pair_with'),
+    pairQuestion: t('grimoire_pair_question'),
+    pairRevealing: t('grimoire_pair_revealing'),
+    pairCompare: t('grimoire_pair_compare'),
+    pairWaiting: t('grimoire_pair_waiting'),
+    pairConfirm: t('grimoire_pair_confirm'),
     cancel: t('grimoire_cancel'),
     all: t('grimoire_all'),
     notebooks: t('grimoire_notebooks'),
@@ -83,35 +88,29 @@ function buildGrimoirePage() {
     cached: t('grimoire_cached'),
     saving: t('grimoire_saving'),
     sendingPdf: t('grimoire_sending_pdf'),
+    askingPdf: t('grimoire_asking_pdf'),
     sentPdf: t('grimoire_sent_pdf'),
+    forgetOnKindle: t('grimoire_forget_on_kindle'),
     pdfTooBig: t('grimoire_pdf_too_big'),
     pdfMissing: t('grimoire_pdf_missing'),
     offlineCopy: t('grimoire_offline_copy'),
     pageMissing: t('grimoire_page_missing'),
     pageOf: t('grimoire_page_of'),
     count: t('grimoire_count'),
+    // Napture's own failures. A failure of the link protocol itself comes with the protocol module's
+    // own English sentence, which the page shows as it is.
     errors: {
       'grimoire-not-linked': t('grimoire_error_not_linked'),
-      'grimoire-unpaired': t('grimoire_error_unpaired'),
-      'grimoire-rejected': t('grimoire_error_rejected'),
-      'grimoire-code-invalid': t('grimoire_error_code'),
-      'grimoire-pair-refused': t('grimoire_error_code'),
-      'grimoire-pair-no-card': t('grimoire_pair_no_card'),
-      'grimoire-pair-locked': t('grimoire_pair_locked'),
       'grimoire-locked': t('grimoire_error_locked'),
+      'grimoire-key-unreadable': t('grimoire_error_key_unreadable'),
+      'grimoire-no-keystore': t('grimoire_error_no_keystore'),
+      'grimoire-basic-text': t('grimoire_error_basic_text'),
       'grimoire-device-missing': t('grimoire_error_device_missing'),
+      'grimoire-pair-none': t('grimoire_error_pair_none'),
       'grimoire-offline': t('grimoire_offline'),
-      'grimoire-live-timeout': t('grimoire_live_ask_timeout'),
-      'grimoire-live-silent': t('grimoire_live_noanswer'),
-      'grimoire-live-refused': t('grimoire_live_declined'),
       'grimoire-page-missing': t('grimoire_page_missing'),
       'grimoire-pdf-too-big': t('grimoire_pdf_too_big'),
-      'grimoire-pdf-missing': t('grimoire_pdf_missing'),
-      'grimoire-link-off': t('grimoire_link_off'),
-      'grimoire-pdf-offline': t('grimoire_pdf_offline'),
-      'grimoire-pdf-busy': t('grimoire_pdf_busy'),
-      'grimoire-pdf-no-room': t('grimoire_pdf_no_room'),
-      'grimoire-pdf-slow': t('grimoire_pdf_slow')
+      'grimoire-pdf-missing': t('grimoire_pdf_missing')
     }
   };
 
@@ -289,13 +288,14 @@ body {
 }
 .g-dialog h2 { font-size: 15px; font-weight: 650; margin-bottom: 6px; }
 .g-dialog p { font-size: 12px; line-height: 1.6; color: var(--text-secondary, #9a9aac); }
-.g-code {
-  width: 100%; margin: 16px 0 6px; padding: 12px 14px; font: inherit; font-size: 22px;
-  letter-spacing: 8px; text-align: center; font-variant-numeric: tabular-nums;
-  color: var(--text-primary, #f4f4f8); background: var(--bg-app, #0f0f14);
-  border: 1px solid var(--border-color, #2a2a36); border-radius: 10px; outline: none;
+/* The number both screens show while pairing: large, so it is read and compared, never typed. */
+.g-number {
+  margin: 18px 0 6px; padding: 12px 14px; font-size: 34px; font-weight: 650; letter-spacing: 4px;
+  text-align: center; font-variant-numeric: tabular-nums; color: var(--text-primary, #f4f4f8);
+  background: var(--bg-app, #0f0f14); border: 1px solid var(--border-color, #2a2a36); border-radius: 10px;
 }
-.g-code:focus { border-color: var(--accent, #7f8cff); }
+.g-pair-step { min-height: 38px; margin: 10px 0 8px; }
+.g-device-old { font-size: 11px; color: #fcd34d; max-width: 46ch; text-align: right; line-height: 1.5; }
 .g-error { min-height: 16px; font-size: 12px; color: #fca5a5; margin-bottom: 10px; }
 .g-dialog-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .g-spinner {
@@ -369,15 +369,16 @@ body {
   </div>
 </div>
 
-<div class="g-modal" id="g-code-modal" role="dialog" aria-modal="true">
+<div class="g-modal" id="g-pair-modal" role="dialog" aria-modal="true" aria-labelledby="g-pair-title">
   <div class="g-dialog">
-    <h2>${L.codeTitle}</h2>
-    <p>${L.codeDesc}</p>
-    <input class="g-code" id="g-code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
-    <div class="g-error" id="g-code-error"></div>
+    <h2 id="g-pair-title">${L.pairTitle}</h2>
+    <p id="g-pair-kindle"></p>
+    <div class="g-number" id="g-pair-number" aria-live="polite"></div>
+    <p>${L.pairQuestion}</p>
+    <p class="g-pair-step" id="g-pair-step"></p>
     <div class="g-dialog-actions">
-      <button class="g-btn" id="g-code-cancel">${L.cancel}</button>
-      <button class="g-btn primary" id="g-code-submit">${L.codeSubmit}</button>
+      <button class="g-btn" id="g-pair-cancel">${L.cancel}</button>
+      <button class="g-btn primary" id="g-pair-confirm" disabled>${L.pairConfirm}</button>
     </div>
   </div>
 </div>
@@ -392,9 +393,12 @@ body {
     manifest: null,
     devices: null,
     busy: false,
-    pendingDevice: null,
-    unpaired: false,
+    // The pairing on screen: { seq, stage: 'begin' | 'reveal' | 'compare' | 'confirm' }, or null.
+    pair: null,
+    pairSeq: 0,
+    unpaired: null,
     repair: false,
+    watching: '',
     filter: 0,
     folder: '',
     query: '',
@@ -405,6 +409,7 @@ body {
     faceLoading: {},
     gridSig: '',
     sending: false,
+    pdfAsking: false,
     pdfWatch: null,
     notice: '',
     noticeTimer: null,
@@ -421,15 +426,27 @@ body {
       return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
     });
   }
-  function errorText(code) {
+  // A failure's text: the link protocol's own English sentence when the main process sent one (the
+  // module's messages are fixed text, shown as they are), else Napture's own for its code.
+  function errorText(code, message) {
+    if (message) return String(message);
     return (L.errors && L.errors[code]) || L.offline;
   }
-  // An error in its place. The Kindle no longer knowing this computer (a 401) comes with Pair again,
-  // and the shelf goes on offering it until this computer is paired again.
-  function showError(node, code) {
-    node.textContent = errorText(code);
-    if (code !== 'grimoire-unpaired') return;
-    state.unpaired = true;
+  function errorOf(res) {
+    return errorText(res && res.error, res && res.message);
+  }
+  // Failures that Pair again answers: the Kindle does not recognise this computer, or this computer
+  // cannot open its own pairing key. The pairing is kept until the user decides (the Kindle's word
+  // is not authenticated).
+  function needsPairing(code) {
+    return code === 'grimoire-unknown-peer' || code === 'grimoire-key-unreadable';
+  }
+  // An error in its place. One that Pair again answers comes with the button, and the shelf goes on
+  // offering it until this computer is paired again.
+  function showError(node, code, message) {
+    node.textContent = errorText(code, message);
+    if (!needsPairing(code)) return;
+    state.unpaired = { code: code, message: message || '' };
     var button = document.createElement('button');
     button.className = 'g-btn';
     button.setAttribute('data-repair', '1');
@@ -567,8 +584,13 @@ body {
 
   // --- Library -------------------------------------------------------------
 
+  // Pairings made with Grimoire 2.4 were removed: said in the pairing card until a Kindle is paired again.
+  function repairNote() {
+    return state.status && state.status.repairNotice ? '<p class="g-banner">' + esc(L.repairNotice) + '</p>' : '';
+  }
+
   function renderEmptyDevices() {
-    return '<div class="g-card g-empty">' +
+    return '<div class="g-card g-empty">' + repairNote() +
       '<h2>' + esc(L.noDevices) + '</h2>' +
       '<ol class="g-steps">' +
         '<li>' + esc(L.step1) + '</li>' +
@@ -580,15 +602,19 @@ body {
 
   function renderDevices(devices) {
     if (!devices || !devices.length) { el('g-body').innerHTML = renderEmptyDevices(); return; }
-    // The Kindle takes a pairing only while its pairing card is open: say where that is before Link.
-    var html = '<div class="g-card"><h2>' + esc(L.find) + '</h2>' +
+    // Only a Kindle whose pairing card is open is listed to pair with: say where the card is first.
+    // A Kindle still on Grimoire 2.4 is listed with what to do, and no Pair button.
+    var html = '<div class="g-card">' + repairNote() + '<h2>' + esc(L.find) + '</h2>' +
       '<p class="g-hint">' + esc(L.pairHint) + '</p><div class="g-list">';
     for (var i = 0; i < devices.length; i++) {
       var device = devices[i];
+      var old = device.kind === 'old-kindle';
       html += '<div class="g-device">' +
         '<div class="g-device-info"><strong>' + esc(device.name) + '</strong>' +
-        '<span>' + esc(device.host + ':' + device.port) + '</span></div>' +
-        '<button class="g-btn primary" data-link-device="' + esc(device.id) + '"' + (state.busy ? ' disabled' : '') + '>' + esc(L.link) + '</button>' +
+        '<span>' + esc(old ? device.host : device.host + ':' + device.port) + '</span></div>' +
+        (old
+          ? '<span class="g-device-old" data-old-kindle="' + esc(device.id) + '">' + esc(device.message) + '</span>'
+          : '<button class="g-btn primary" data-pair-device="' + esc(device.id) + '"' + (state.busy || state.pair ? ' disabled' : '') + '>' + esc(L.pair) + '</button>') +
       '</div>';
     }
     html += '</div><p class="g-hint g-error" id="g-pair-error" role="alert"></p>' +
@@ -596,13 +622,17 @@ body {
       '</div>';
     el('g-body').innerHTML = html;
     if (state.repair) el('g-repair-cancel').addEventListener('click', function () { endRepair(''); });
-    var buttons = el('g-body').querySelectorAll('[data-link-device]');
+    var buttons = el('g-body').querySelectorAll('[data-pair-device]');
     for (var b = 0; b < buttons.length; b++) {
       buttons[b].addEventListener('click', function (event) {
-        var id = event.currentTarget.getAttribute('data-link-device');
-        if (!state.busy) pairBegin(id);
+        var id = event.currentTarget.getAttribute('data-pair-device');
+        if (!state.busy && !state.pair) pairStart(id);
       });
     }
+  }
+  function setPairButtons(disabled) {
+    var buttons = document.querySelectorAll('[data-pair-device]');
+    for (var i = 0; i < buttons.length; i++) buttons[i].disabled = disabled;
   }
 
   // What the Kindle's home shows for the chips, the folder and the search: folders first, then
@@ -664,11 +694,16 @@ body {
       return;
     }
     var manifest = state.manifest;
+    // What stops the link (an older or newer Grimoire, the link off on the Kindle) says so in the
+    // module's words; a pairing the Kindle no longer recognises adds Pair again.
+    var blocked = manifest && manifest.stale && /^grimoire-(old-kindle|newer-kindle|off|refused|locked)$/.test(String(manifest.error || ''));
     el('g-banner').innerHTML = state.unpaired
-      ? '<div class="g-banner">' + esc(L.errors['grimoire-unpaired']) + ' <button class="g-btn" data-repair="1">' + esc(L.pairAgain) + '</button></div>'
-      : manifest && manifest.stale && manifest.notebooks && manifest.notebooks.length
-        ? '<div class="g-banner">' + esc(manifest.cached ? L.offlineCopy : L.stale) + '</div>'
-        : '';
+      ? '<div class="g-banner">' + esc(errorText(state.unpaired.code, state.unpaired.message)) + ' <button class="g-btn" data-repair="1">' + esc(L.pairAgain) + '</button></div>'
+      : blocked
+        ? '<div class="g-banner">' + esc(errorText(manifest.error, manifest.message)) + '</div>'
+        : manifest && manifest.stale && manifest.notebooks && manifest.notebooks.length
+          ? '<div class="g-banner">' + esc(manifest.cached ? L.offlineCopy : L.stale) + '</div>'
+          : '';
 
     var chips = document.querySelectorAll('.g-chip');
     for (var c = 0; c < chips.length; c++) {
@@ -882,6 +917,7 @@ body {
       }
       state.linkId = link ? link.id : null;
       renderBar();
+      watchKindle();
       if (!link) {
         state.manifest = null;
         state.cache = null;
@@ -892,9 +928,11 @@ body {
         return;
       }
       return api.grimoireManifest(link.id, !!force).then(function (res) {
-        // A 401 is the Kindle no longer knowing this computer: the shelf says so, with Pair again.
-        var said = res ? (res.ok ? res.manifest && res.manifest.error : res.error) : '';
-        state.unpaired = /grimoire-unpaired/.test(String(said || ''));
+        // The Kindle no longer recognising this computer (or this computer not opening its own
+        // pairing key): the shelf says so, with Pair again.
+        var code = res ? (res.ok ? res.manifest && res.manifest.error : res.error) : '';
+        var message = res ? (res.ok ? res.manifest && res.manifest.message : res.message) : '';
+        state.unpaired = needsPairing(code) ? { code: code, message: message || '' } : null;
         if (res && res.ok) {
           // A listing overtaken on its way here never puts back a library the Kindle has already grown
           // (a forced look and the shelf's own minute can be in flight together).
@@ -904,7 +942,7 @@ body {
           // The Kindle is away: keep the shelf the local copy already gave us, never blank it.
           state.manifest = Object.assign({}, state.manifest, { stale: true, cached: true });
         } else {
-          state.manifest = { notebooks: [], revision: '', stale: true, cached: true, error: res && res.error };
+          state.manifest = { notebooks: [], revision: '', stale: true, cached: true, error: res && res.error, message: res && res.message };
         }
         if (state.folder && childFolders(state.folder).length === 0 && visibleItems().length === 0) state.folder = '';
         if (state.view === 'library') renderLibrary();
@@ -912,6 +950,16 @@ body {
     }).catch(function () {
       renderLibrary();
     });
+  }
+
+  // While this page shows a Kindle and is in front, the link holds a request on that Kindle that
+  // answers as soon as its library changes (onGrimoireChanged then reads the listing again).
+  function watchKindle() {
+    if (!api.grimoireWatch) return;
+    var want = state.linkId && !document.hidden ? state.linkId : '';
+    if (want === state.watching) return;
+    state.watching = want;
+    api.grimoireWatch(want, !!want).catch(function () {});
   }
 
   function findDevices() {
@@ -923,8 +971,8 @@ body {
       state.busy = false;
       el('g-find').disabled = false;
       if (!res || !res.ok) {
-        if (endRepair(errorText(res && res.error))) return;
-        el('g-body').innerHTML = '<div class="g-card g-empty"><h2>' + esc(errorText(res && res.error)) + '</h2></div>';
+        if (endRepair(errorOf(res))) return;
+        el('g-body').innerHTML = '<div class="g-card g-empty"><h2>' + esc(errorOf(res)) + '</h2></div>';
         return;
       }
       state.devices = res.devices || [];
@@ -948,69 +996,104 @@ body {
     return true;
   }
 
-  // A refusal shows where the next attempt starts, by the Link buttons, in the Kindle's own words
-  // (the card is not open, too many wrong codes). Nothing is tried again by itself: the next
-  // attempt is the user's.
+  // A failure shows where the next attempt starts, by the Pair buttons, in the protocol's own words.
+  // Nothing is tried again by itself: every attempt is one more guess for a machine in the middle, so
+  // the next attempt is the user's.
   function showPairError(text) {
     var node = el('g-pair-error');
     if (node) node.textContent = text || '';
   }
 
-  function pairBegin(deviceId) {
-    state.busy = true;
+  // --- Pairing: compare the number ---------------------------------------
+  // Pair starts exactly one attempt. The number shows at once, Confirm is enabled only once the
+  // Kindle shows its number too, and Cancel works at every step. Nobody types a code: the users
+  // compare the number on both screens, which is what authenticates the pairing.
+
+  function pairCurrent(seq) {
+    return state.pair && state.pair.seq === seq;
+  }
+
+  function pairStep(text) {
+    el('g-pair-step').textContent = text || '';
+  }
+
+  function pairStart(deviceId) {
+    if (state.pair) return;
+    var seq = ++state.pairSeq;
+    state.pair = { seq: seq, stage: 'begin' };
     showPairError('');
+    setPairButtons(true);
     api.grimoirePairBegin(deviceId).then(function (res) {
-      state.busy = false;
-      if (!res || !res.ok) {
-        showPairError(errorText(res && res.error));
-        return;
-      }
-      state.pendingDevice = res.device;
-      el('g-code-error').textContent = '';
-      el('g-code-input').value = '';
-      el('g-code-modal').classList.add('open');
-      el('g-code-input').focus();
+      if (!pairCurrent(seq)) return;
+      if (!res || !res.ok) { pairFailed(res); return; }
+      state.pair.stage = 'reveal';
+      el('g-pair-kindle').textContent = L.pairWith.replace('{name}', res.kindleName || '');
+      el('g-pair-number').textContent = res.numberText || '';
+      el('g-pair-confirm').disabled = true;
+      pairStep(L.pairRevealing);
+      el('g-pair-modal').classList.add('open');
+      el('g-pair-cancel').focus();
+      return api.grimoirePairReveal().then(function (revealed) {
+        if (!pairCurrent(seq)) return;
+        if (!revealed || !revealed.ok) { pairFailed(revealed); return; }
+        state.pair.stage = 'compare';
+        pairStep(L.pairCompare);
+        el('g-pair-confirm').disabled = false;
+      });
+    }).catch(function () {
+      if (pairCurrent(seq)) pairFailed(null);
     });
   }
 
-  function submitCode() {
-    var code = el('g-code-input').value.replace(/\\D/g, '');
-    if (code.length !== 6) {
-      el('g-code-error').textContent = errorText('grimoire-code-invalid');
-      return;
-    }
-    el('g-code-submit').disabled = true;
-    api.grimoirePairFinish(code).then(function (res) {
-      el('g-code-submit').disabled = false;
-      if (!res || !res.ok) {
-        var error = res && res.error;
-        // The card closed, or locked after five wrong codes: no code finishes this attempt now, so
-        // the dialog goes and the reason shows by the Link buttons. A wrong code stays here, to be
-        // typed again.
-        if (error === 'grimoire-pair-no-card' || error === 'grimoire-pair-locked' || error === 'grimoire-link-off') {
-          el('g-code-modal').classList.remove('open');
-          state.pendingDevice = null;
-          showPairError(errorText(error));
-          return;
-        }
-        el('g-code-error').textContent = errorText(error);
-        return;
-      }
-      el('g-code-modal').classList.remove('open');
-      state.pendingDevice = null;
+  function pairConfirm() {
+    var pair = state.pair;
+    if (!pair || pair.stage !== 'compare') return;
+    var seq = pair.seq;
+    pair.stage = 'confirm';
+    el('g-pair-confirm').disabled = true;
+    pairStep(L.pairWaiting);
+    api.grimoirePairConfirm().then(function (res) {
+      if (!pairCurrent(seq)) return;
+      if (!res || !res.ok) { pairFailed(res); return; }
+      pairEnd();
       state.linkId = res.link && res.link.id;
-      state.unpaired = false;
+      state.unpaired = null;
       state.repair = false;
       state.gridSig = '';
       refresh(true);
+    }).catch(function () {
+      if (pairCurrent(seq)) pairFailed(null);
     });
   }
 
+  // Cancel pressed, Escape, or the page going away: the attempt ends here and on the Kindle.
+  function pairCancel() {
+    if (!state.pair) return;
+    pairEnd();
+    api.grimoirePairCancel().catch(function () {});
+  }
+
+  function pairEnd() {
+    state.pair = null;
+    el('g-pair-modal').classList.remove('open');
+    el('g-pair-number').textContent = '';
+    pairStep('');
+    setPairButtons(state.busy);
+  }
+
+  function pairFailed(res) {
+    pairEnd();
+    showPairError(errorOf(res));
+  }
+
+  // Forget: the Kindle is asked to forget this computer, and the pairing goes here whatever it says.
+  // When the Kindle could not be reached, its user forgets this computer there too.
   function unlink() {
     var link = currentLink();
     if (!link) return;
     if (!window.confirm(L.unlinkConfirm.replace('{name}', link.name))) return;
-    api.grimoireUnlink(link.id).then(function () {
+    api.grimoireUnlink(link.id).then(function (res) {
+      if (res && res.ok && res.reached === false) showNotice(L.forgetOnKindle, true, true);
       state.linkId = null;
       state.manifest = null;
       state.cache = null;
@@ -1022,9 +1105,9 @@ body {
     });
   }
 
-  // Pair again, for a Kindle that no longer knows this computer (it drops pairings made with its
-  // earlier test builds, and Forget on the Kindle does the same): the same Link and code as a first
-  // pairing. The shelf and its local copy stay, and the new pairing replaces the old key.
+  // Pair again, for a Kindle that does not recognise this computer (Forget on the Kindle, or a key
+  // this computer cannot open): the same Pair and number as a first pairing. The shelf and its local
+  // copy stay, and the new pairing replaces the old record.
   function pairAgain() {
     if (state.busy) return;
     closeReader();
@@ -1034,38 +1117,60 @@ body {
     findDevices();
   }
 
+  // Add PDF: the picker, then an offer the Kindle's user answers. While the Kindle asks, the notice
+  // says so with Cancel; a declined PDF, or one nobody answered, is never offered again by itself.
   function addPdf() {
     if (!state.linkId || state.sending) return;
     state.sending = true;
+    state.pdfAsking = false;
     updateAddButtons();
     showNotice(''); // the picker comes first: nothing is sent until a file is chosen
     api.grimoireAddPdf(state.linkId).then(function (res) {
       state.sending = false;
+      state.pdfAsking = false;
       updateAddButtons();
       if (!res || (res.ok && res.canceled)) {
         showNotice('');
         return;
       }
       if (!res.ok) {
-        if (res.error === 'grimoire-unpaired') {
+        if (needsPairing(res.error)) {
           // (the shelf's banner says it, with Pair again)
           showNotice('');
-          state.unpaired = true;
+          state.unpaired = { code: res.error, message: res.message || '' };
           renderLibrary();
           return;
         }
-        showNotice(errorText(res.error), true);
+        showNotice(errorOf(res), true);
         return;
       }
-      // The Kindle holds the PDF and asks its user before importing it.
+      // The Kindle took the PDF and imports it: the shelf watches for the notebook it makes.
       showNotice(L.sentPdf.replace('{name}', res.name || 'PDF'), false, true);
       refresh(true);
       watchForPdf(res.name || '');
     }).catch(function () {
       state.sending = false;
+      state.pdfAsking = false;
       updateAddButtons();
       showNotice(L.pdfMissing, true);
     });
+  }
+
+  // While the Kindle asks its user about the PDF: the notice says so, with Cancel.
+  function showPdfAsking(name) {
+    state.pdfAsking = true;
+    showNotice(L.askingPdf.replace('{name}', name || 'PDF'), false, true);
+    var node = el('g-notice');
+    var button = document.createElement('button');
+    button.className = 'g-btn';
+    button.id = 'g-pdf-cancel';
+    button.textContent = L.cancel;
+    button.addEventListener('click', function () {
+      button.disabled = true;
+      api.grimoireAddPdfCancel().catch(function () {});
+    });
+    node.appendChild(document.createTextNode(' '));
+    node.appendChild(button);
   }
 
   function pdfNamed(name) {
@@ -1155,7 +1260,7 @@ body {
       if (!state.reader || state.readerSeq !== seq) return;
       if (!res || !res.ok) {
         el('g-reader-msg').hidden = false;
-        showError(el('g-reader-msg'), res && res.error);
+        showError(el('g-reader-msg'), res && res.error, res && res.message);
         return;
       }
       el('g-reader-msg').hidden = true;
@@ -1221,16 +1326,16 @@ body {
     });
   }
 
-  // The page could not be shown (the Kindle is away, declined on the Kindle, or its answer was
-  // not the page): the pane says so, and the view is gone.
-  function liveEnded(code) {
+  // The page could not be shown (the Kindle is away, declined on the Kindle, nobody answered there,
+  // or its answer was not the page): the pane says so, and the view is gone.
+  function liveEnded(code, message) {
     var live = state.live;
     if (!live) return;
     state.live = null;
     if (live.raf) { cancelAnimationFrame(live.raf); live.raf = 0; }
     api.grimoireLivePageClose(live.linkId).catch(function () {});
     el('g-live-msg').hidden = false;
-    showError(el('g-live-msg'), code);
+    showError(el('g-live-msg'), code, message);
   }
 
   function openLive() {
@@ -1255,7 +1360,7 @@ body {
       liveSendRect();
       api.grimoireLivePageOpen(live.linkId, liveRect()).then(function (res) {
         if (state.live !== live) return;
-        if (!res || !res.ok) liveEnded(res && res.error);
+        if (!res || !res.ok) liveEnded(res && res.error, res && res.message);
         else el('g-live-msg').hidden = true; // (the page itself covers the pane now)
       }).catch(function () {
         if (state.live === live) liveEnded('grimoire-offline');
@@ -1320,6 +1425,18 @@ body {
       showNotice(L.sendingPdf.replace('{name}', (info && info.name) || 'PDF'));
     });
   }
+  // The Kindle asks its user before it takes the PDF (Cancel withdraws the offer), then takes it.
+  if (api.onGrimoirePdfState) {
+    api.onGrimoirePdfState(function (info) {
+      if (!state.sending || !info) return;
+      var name = info.name || 'PDF';
+      if (info.state === 'asking') showPdfAsking(name);
+      else if (info.state === 'sending') {
+        state.pdfAsking = false;
+        showNotice(L.sendingPdf.replace('{name}', name), false, true);
+      }
+    });
+  }
   el('g-unlink').addEventListener('click', unlink);
   el('g-reader-back').addEventListener('click', closeReader);
   el('g-reader-prev').addEventListener('click', function () { stepReader(-1); });
@@ -1346,26 +1463,23 @@ body {
   document.addEventListener('click', function (event) {
     if (event.target.closest && event.target.closest('[data-repair]')) pairAgain();
   });
-  el('g-code-cancel').addEventListener('click', function () {
-    el('g-code-modal').classList.remove('open');
-    state.pendingDevice = null;
-  });
-  el('g-code-submit').addEventListener('click', submitCode);
-  el('g-code-input').addEventListener('keydown', function (event) {
-    if (event.key === 'Enter') submitCode();
-  });
+  el('g-pair-cancel').addEventListener('click', pairCancel);
+  el('g-pair-confirm').addEventListener('click', pairConfirm);
+  // A page that goes away ends its pairing attempt (the main process does too, once the page is gone).
+  window.addEventListener('pagehide', pairCancel);
   // A page nobody is looking at does not watch the Kindle: Live view stops (the Kindle is told, so
-  // its streams are not kept up for a tab that has gone somewhere else).
+  // its streams are not kept up for a tab that has gone somewhere else), and no events request is held.
   document.addEventListener('visibilitychange', function () {
     if (document.hidden && state.live) closeLive(false);
+    watchKindle();
     if (!document.hidden) pollStatus();
   });
   window.addEventListener('focus', function () { pollStatus(); });
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') {
-      if (state.view === 'live') closeLive(false);
+      if (state.pair) pairCancel();
+      else if (state.view === 'live') closeLive(false);
       else if (state.view === 'reader') closeReader();
-      else el('g-code-modal').classList.remove('open');
     } else if (state.view === 'reader' && event.key === 'ArrowLeft') stepReader(-1);
     else if (state.view === 'reader' && event.key === 'ArrowRight') stepReader(1);
   });
@@ -1386,6 +1500,7 @@ body {
       renderBar();
       if (id !== state.linkId) {
         state.linkId = id;
+        watchKindle();
         if (id) {
           refresh(true);
         } else {

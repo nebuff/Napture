@@ -1,4 +1,5 @@
-// The Kindle's signed change crosses two IPC borders before the shelf sees it:
+// A change on the Kindle (the answer to the link's held events request) crosses two IPC borders
+// before the shelf sees it:
 // GrimoireLink -> main.js broadcast -> preload bridge. These run the real code from each file, so
 // deleting or renaming a hop fails here instead of only on a Kindle.
 const fs = require('fs');
