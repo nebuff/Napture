@@ -1,5 +1,3 @@
-# Napture 0.26.0
-
 ## Build your own browser
 
 <img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/fb81f932-73af-4dfd-a02f-ce97457d8908" />
