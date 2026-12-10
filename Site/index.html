@@ -149,8 +149,9 @@
       ]
     }
   </script>
-  <!-- Google AdSense -->
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7125180059018575"
+  <!-- Google AdSense: inert until the visitor accepts ads; consent.js turns it on. -->
+  <script src="consent.js" defer></script>
+  <script type="text/plain" data-consent="ads" src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7125180059018575"
      crossorigin="anonymous"></script>
 
   <link rel="stylesheet" href="style.css">
@@ -376,6 +377,7 @@
           <a href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">Napture Source Code</a>
           <a href="https://github.com/nebuff/Napture/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
           <a href="legal.html">Privacy Policy</a>
+          <button type="button" class="footer-consent-link" data-consent-settings>Cookie settings</button>
         </nav>
       </div>
       <div class="footer-wordmark reveal" aria-hidden="true">Napture</div>

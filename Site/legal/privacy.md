@@ -45,6 +45,8 @@ napture.xyz is a static site served by GitHub Pages. We run no analytics and pro
 
 We show ads on this site through Google AdSense. Google and its partners may use cookies or similar identifiers to serve and measure those ads, including personalized ads based on your visits to this and other sites. We do not receive or store any of that data ourselves. You can review the data Google uses and manage ad personalization in [Google's Ads Settings](https://adssettings.google.com/) and read [How Google uses information from sites that use its services](https://policies.google.com/technologies/partner-sites). Advertising cookies can also be blocked in your browser or with an ad blocker.
 
+The AdSense script is only loaded after you choose **Accept ads** in the cookie notice, and no request is made to Google until then. Rejecting leaves ads off. You can change your choice at any time with the **Cookie settings** link in the footer; it is stored in your browser's local storage, not on our servers.
+
 ## Third parties
 
 We rely on GitHub for hosting and releases, on Google AdSense for the ads on this website, on our own sync server for optional sync, and on the search engine and favicon service you or the browser pick. Each of them handles data under its own policy, and none of them receive anything from us beyond the requests described above (for AdSense, the ad requests your browser makes directly to Google).
