@@ -928,7 +928,10 @@ function buildHistoryPage() {
 
     async function loadHistory() {
       if (window.naptureAPI && window.naptureAPI.getHistory) {
-        historyRecords = await window.naptureAPI.getHistory(currentFilter);
+        // 0 asks for the whole history. This page groups rows by date, so the
+        // 50-row default used by the panel and omnibar would hide every day
+        // older than the newest 50 visits.
+        historyRecords = await window.naptureAPI.getHistory(currentFilter, 0);
       } else {
         historyRecords = [];
       }

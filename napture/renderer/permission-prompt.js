@@ -21,6 +21,16 @@
   const selectEl = document.getElementById('permission-device-select');
   const actionsEl = document.getElementById('permission-actions');
   const closeBtn = document.getElementById('permission-close');
+  const sharePanel = document.getElementById('permission-share-panel');
+  const shareScreenBtn = document.getElementById('permission-share-screen');
+  const shareScreenLabel = document.getElementById('permission-share-screen-label');
+  const shareTabBtn = document.getElementById('permission-share-tab');
+  const shareTabLabel = document.getElementById('permission-share-tab-label');
+  const shareCancelBtn = document.getElementById('permission-share-cancel');
+  const tabPanel = document.getElementById('permission-tab-panel');
+  const tabHeading = document.getElementById('permission-tab-heading');
+  const tabListEl = document.getElementById('permission-tab-list');
+  const tabEmpty = document.getElementById('permission-tab-empty');
 
   if (!card) return;
 
@@ -29,7 +39,8 @@
     microphone: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>',
     notifications: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.7 21a2 2 0 0 1-3.4 0"></path></svg>',
     geolocation: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>',
-    clipboard: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect></svg>'
+    clipboard: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect></svg>',
+    screen: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>'
   };
 
   let current = null;
@@ -174,8 +185,47 @@
     sendHeight();
   }
 
+  function clearScreenPrompt() {
+    if (tabListEl) tabListEl.innerHTML = '';
+    if (tabPanel) tabPanel.hidden = true;
+  }
+
+  // Screen mirroring asks for a source instead of an allow/block decision: the
+  // two buttons map to the OS screen flow or one of Napture's own tabs.
+  function renderScreenPrompt(payload) {
+    const labels = payload.labels || {};
+    const tabs = Array.isArray(payload.tabs) ? payload.tabs : [];
+    if (shareScreenLabel) shareScreenLabel.textContent = labels.shareScreen || translate('permission_share_your_screen');
+    if (shareTabLabel) shareTabLabel.textContent = labels.shareTab || translate('permission_share_napture_tab');
+    if (shareCancelBtn) shareCancelBtn.textContent = labels.cancel || translate('permission_cancel');
+    if (tabHeading) tabHeading.textContent = labels.chooseTab || translate('permission_select_tab');
+    if (tabEmpty) tabEmpty.textContent = labels.noTabs || translate('permission_no_shareable_tabs');
+    clearScreenPrompt();
+
+    if (shareTabBtn) shareTabBtn.disabled = tabs.length === 0;
+    if (tabEmpty) tabEmpty.hidden = tabs.length > 0;
+    if (tabListEl) {
+      for (const tab of tabs) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'permission-tab';
+        button.setAttribute('role', 'option');
+        button.dataset.tabId = tab.id;
+        button.textContent = tab.title || tab.id;
+        button.addEventListener('click', () => respond('allow', { source: 'tab', tabId: tab.id }));
+        tabListEl.appendChild(button);
+      }
+    }
+  }
+
   function renderActions(payload) {
     actionsEl.innerHTML = '';
+    if (payload.kind === 'screen') {
+      actionsEl.classList.remove('is-stacked');
+      actionsEl.hidden = true;
+      return;
+    }
+    actionsEl.hidden = false;
     const stacked = payload.kind === 'camera' || payload.kind === 'microphone';
     actionsEl.classList.toggle('is-stacked', stacked);
     const choices = Array.isArray(payload.choices) ? payload.choices : [];
@@ -199,12 +249,14 @@
     }
   }
 
-  function respond(choice) {
+  function respond(choice, extra) {
     if (answered || !current) return;
     answered = true;
     stopPreview();
     const requestId = current.requestId;
-    if (api().respondPermission) api().respondPermission({ requestId, choice });
+    if (api().respondPermission) {
+      api().respondPermission(Object.assign({ requestId, choice }, extra || {}));
+    }
     card.hidden = true;
   }
 
@@ -225,7 +277,11 @@
     closeBtn.setAttribute('aria-label', payload.labels.close || 'Close');
 
     const mediaPanel = payload.kind === 'camera' || payload.kind === 'microphone';
+    const screenPrompt = payload.kind === 'screen';
     panelEl.hidden = !mediaPanel;
+    if (sharePanel) sharePanel.hidden = !screenPrompt;
+    if (screenPrompt) renderScreenPrompt(payload);
+    else clearScreenPrompt();
     previewEl.hidden = payload.kind !== 'camera';
     audioEl.hidden = payload.kind !== 'microphone';
     previewLabel.textContent = payload.labels.preview;
@@ -259,6 +315,17 @@
       if (current && current.kind === 'camera') toggleCameraPreview();
     });
   }
+  if (shareScreenBtn) {
+    shareScreenBtn.addEventListener('click', () => respond('allow', { source: 'screen' }));
+  }
+  if (shareTabBtn) {
+    shareTabBtn.addEventListener('click', () => {
+      if (!tabPanel || shareTabBtn.disabled) return;
+      tabPanel.hidden = !tabPanel.hidden;
+      sendHeight();
+    });
+  }
+  if (shareCancelBtn) shareCancelBtn.addEventListener('click', dismiss);
   if (selectEl) {
     selectEl.addEventListener('change', () => {
       if (!current || !previewing) return;

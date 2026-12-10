@@ -71,6 +71,7 @@ Napture can now pair with a Kindle Scribe running Grimoire and read its notebook
 
 ## Fixes
 
+- History now shows every date instead of stopping after the newest 50 visits, which could leave older days missing.
 - Reader Mode no longer breaks YouTube's Save and overflow menus — extraction now reads from an inert copy of the page, leaving the live page untouched.
 - Bookmark folder menus stay open while your pointer is inside them and close when it leaves.
 - Favicons in bookmark folder menus are limited to safe image sources.

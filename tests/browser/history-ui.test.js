@@ -42,6 +42,12 @@ describe('Full Screen History UI (buildHistoryPage)', () => {
     }).not.toThrow();
   });
 
+  it('requests the full history instead of the 50-row panel default', () => {
+    const html = buildHistoryPage();
+
+    expect(html).toContain('getHistory(currentFilter, 0)');
+  });
+
   it('contains helper functions formatTime, formatDateGroup, and getDomain in client script', () => {
     const html = buildHistoryPage();
 

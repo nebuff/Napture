@@ -5,7 +5,7 @@ process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
 
 // `components` only exists in castlabs' Electron for Content Security builds;
 // it installs and updates the Widevine CDM that packaged releases use.
-const { app, BrowserWindow, WebContentsView, View, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, nativeTheme, powerMonitor, components } = require('electron');
+const { app, BrowserWindow, WebContentsView, View, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, desktopCapturer, nativeTheme, powerMonitor, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -241,6 +241,45 @@ function hasEphemeralPermission(webContents, origin, names) {
   if (!grant) return false;
   if (grant.origin !== siteData.normalizeOrigin(origin)) return false;
   return names.every((name) => grant.names.has(name));
+}
+
+// The screen prompt runs in the permission handler; Chromium calls the display
+// media handler right after it is granted. The chosen source is parked here for
+// that one request and consumed when the stream is created.
+const pendingDisplaySelections = new Map(); // webContents.id -> { source, tabId? }
+
+function rememberDisplaySelection(targetContents, selection) {
+  if (!targetContents) return;
+  pendingDisplaySelections.set(targetContents.id, selection);
+  try {
+    targetContents.once('destroyed', () => pendingDisplaySelections.delete(targetContents.id));
+  } catch (e) {}
+}
+
+function takeDisplaySelection(targetContents) {
+  if (!targetContents) return null;
+  const selection = pendingDisplaySelections.get(targetContents.id) || null;
+  pendingDisplaySelections.delete(targetContents.id);
+  return selection;
+}
+
+// Tabs offered by the screen-share prompt. The requesting tab is left out so a
+// site cannot mirror its own video back into itself.
+function listShareableTabs(win, requestingContents) {
+  const state = getWindowState(win);
+  if (!state || !state.tabs) return [];
+  const tabs = [];
+  for (const tabId of state.tabs) {
+    const view = tabViews.get(tabId);
+    if (!view || !view.webContents || view.webContents.isDestroyed()) continue;
+    if (requestingContents && view.webContents === requestingContents) continue;
+    let title = '';
+    let url = '';
+    try { title = String(view.webContents.getTitle() || '').trim(); } catch (e) {}
+    try { url = view.webContents.getURL() || ''; } catch (e) {}
+    tabs.push({ id: tabId, title: title || siteData.hostFromUrl(url) || tabId });
+  }
+  return tabs;
 }
 
 // Media downloads run through yt-dlp, not Chromium's DownloadItem, so they need
@@ -7977,6 +8016,24 @@ app.whenReady().then(async () => {
 
     const win = getWindowFromWebContents(webContents);
     if (!win || win.isDestroyed()) return callback(false);
+
+    if (prompt.kind === 'screen') {
+      const tabs = listShareableTabs(win, webContents);
+      requestSitePermissionDecision(win, webContents, origin, permissionContainerId, prompt, { tabs })
+        .then((selection) => {
+          if (!selection || !selection.source) {
+            try { callback(false); } catch (e) {}
+            return;
+          }
+          rememberDisplaySelection(webContents, selection);
+          try { callback(true); } catch (e) {}
+        })
+        .catch(() => {
+          try { callback(false); } catch (e) {}
+        });
+      return;
+    }
+
     requestSitePermissionDecision(win, webContents, origin, permissionContainerId, prompt)
       .then((granted) => {
         try { callback(!!granted); } catch (e) {}
@@ -7984,6 +8041,41 @@ app.whenReady().then(async () => {
       .catch(() => {
         try { callback(false); } catch (e) {}
       });
+  }
+
+  // Turns the source picked in the permission prompt into a display stream.
+  // Wayland uses the desktop portal picker here; elsewhere the first screen is
+  // captured. A Napture tab is captured through its own frame.
+  function handleDisplayMediaRequest(request, callback) {
+    const reply = (streams) => {
+      try { callback(streams); } catch (e) {}
+    };
+    const frame = request && request.frame;
+    const requestingContents = frame ? webContents.fromFrame(frame) : null;
+    const selection = takeDisplaySelection(requestingContents);
+    if (!selection) return reply(null);
+
+    if (selection.source === 'tab') {
+      const win = getWindowFromWebContents(requestingContents);
+      const state = getWindowState(win);
+      const view = tabViews.get(selection.tabId);
+      if (!state || !state.tabs.has(selection.tabId) || !view || !view.webContents || view.webContents.isDestroyed()) {
+        return reply(null);
+      }
+      return reply({ video: view.webContents.mainFrame });
+    }
+
+    if (selection.source === 'screen') {
+      desktopCapturer.getSources({ types: ['screen'] })
+        .then((sources) => {
+          const source = Array.isArray(sources) ? sources[0] : null;
+          reply(source ? { video: source } : null);
+        })
+        .catch(() => reply(null));
+      return;
+    }
+
+    reply(null);
   }
   function handlePermissionCheck(webContents, permission, requestingOrigin, details) {
     if (isPermissionPromptWebContents(webContents)) return true;
@@ -8142,6 +8234,7 @@ app.whenReady().then(async () => {
     } catch (e) {}
     targetSession.setPermissionRequestHandler(handlePermissionRequest);
     targetSession.setPermissionCheckHandler(handlePermissionCheck);
+    targetSession.setDisplayMediaRequestHandler(handleDisplayMediaRequest);
     targetSession.on('will-download', handleWillDownload);
     if (adBlocker) registerAdblockPreload(targetSession);
 

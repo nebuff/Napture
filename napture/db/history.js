@@ -245,25 +245,32 @@ function escapeLikePattern(value) {
   return String(value).replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+// `limit` caps how many rows come back. Pass 0 (or Infinity) to read every
+// match: the full-page history view groups the whole list by date, and the
+// 50-row default used by the omnibar and suggestions cut the list off inside
+// today as soon as that day alone had more than 50 visits.
 function searchHistory(query, limit = 50) {
   if (!db) initDB();
+
+  const unlimited = limit === 0 || limit === Infinity;
+  const limitClause = unlimited ? '' : 'LIMIT ?';
 
   if (query) {
     const stmt = prepareCached(`
       SELECT * FROM history
       WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
       ORDER BY last_visited_timestamp DESC
-      LIMIT ?
+      ${limitClause}
     `);
     const likeQuery = `%${escapeLikePattern(query)}%`;
-    return stmt.all(likeQuery, likeQuery, limit);
+    return unlimited ? stmt.all(likeQuery, likeQuery) : stmt.all(likeQuery, likeQuery, limit);
   } else {
     const stmt = prepareCached(`
       SELECT * FROM history
       ORDER BY last_visited_timestamp DESC
-      LIMIT ?
+      ${limitClause}
     `);
-    return stmt.all(limit);
+    return unlimited ? stmt.all() : stmt.all(limit);
   }
 }
 
