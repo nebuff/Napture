@@ -7858,7 +7858,14 @@ app.whenReady().then(async () => {
     'pubmatic.com',
     'rubiconproject.com',
     'criteo.com',
-    'moatads.com'
+    'moatads.com',
+    // YouTube serves its video ads from its own host, so the third-party list
+    // above never matched them (issue #161). Block the endpoints the player
+    // calls for a pre-roll or a mid-roll; the ad breaks themselves are stripped
+    // from the player response by the YouTube script in tab-preload.js.
+    'youtube.com/pagead/',
+    'youtube.com/api/stats/ads',
+    'youtube.com/get_midroll_info'
   ];
 
   // Electron has no chrome.declarativeNetRequest, so MV3 ad blockers installed as
@@ -7959,6 +7966,13 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.error('Ad blocker unavailable:', err && err.message);
   }
+
+  // The tab preload asks once per YouTube frame whether blocking is on. The
+  // answer comes from the cached settings, so the check never queries SQLite on
+  // the preload's synchronous IPC path.
+  ipcMain.on('napture:ad-block-enabled', (event) => {
+    event.returnValue = Boolean(getRequestSettings().adBlock);
+  });
 
   function handleBeforeRequest(details, callback) {
     const requestSettings = getRequestSettings();
