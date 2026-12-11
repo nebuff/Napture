@@ -1445,7 +1445,9 @@ describe('KDE-style panel and widget chrome', () => {
     const queryStart = CHROME_CSS.indexOf('@container narrow-vertical-panel');
     const narrowRules = CHROME_CSS.slice(queryStart, CHROME_CSS.indexOf('@container', queryStart + 1));
     expect(narrowRules).toMatch(/\.panel-widget--bookmarks \.bookmark-item\s*\{[^}]*width:\s*32px/s);
-    expect(narrowRules).toMatch(/\.panel-widget--bookmarks \.bookmark-item \.tab-title\s*\{[^}]*display:\s*none/s);
+    // The rail slides the label shut instead of hiding it, so crossing into
+    // the narrow layout morphs the entry rather than snapping it.
+    expect(narrowRules).toMatch(/\.panel-widget--bookmarks \.bookmark-item \.tab-title\s*\{[^}]*max-width:\s*0/s);
     expect(narrowRules).toMatch(/\.panel-widget--pinned \.shortcut-btn\s*\{[^}]*width:\s*32px/s);
     // Pins use the same bare squares as the rail's tabs and bookmarks.
     expect(narrowRules).toMatch(/\.panel-widget--pinned \.shortcut-btn\s*\{[^}]*background-color:\s*transparent/s);
