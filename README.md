@@ -13,6 +13,10 @@
 
 ---
 
+[Install Napture](https://napture.xyz/versions.html)
+
+---
+
 # How to help!!!
 
 **When I first started contributing too github projects I was really scared... to do something wrong or something, Thats fine! I really want to make contributing too napture Fun! So help out if you want!!!**
