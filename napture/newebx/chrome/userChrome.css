@@ -1997,7 +1997,7 @@ body.dragging-pinned-site .bookmarks-section {
   max-height: 48px;
   opacity: 1;
   overflow: hidden;
-  transition: height 0.22s cubic-bezier(0.2, 0, 0, 1), max-height 0.22s cubic-bezier(0.2, 0, 0, 1), opacity 0.2s ease, padding 0.22s ease, margin 0.22s ease, background-color 0.2s ease, border-color 0.2s ease;
+  transition: height 0.22s cubic-bezier(0.2, 0, 0, 1), max-height 0.22s cubic-bezier(0.2, 0, 0, 1), opacity 0.2s ease, padding 0.22s ease, margin 0.22s ease, gap 0.22s cubic-bezier(0.2, 0, 0, 1), background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .bookmark-item.folder-minimized-hidden,
@@ -4272,8 +4272,12 @@ body.sidebar-collapsed #sidebar .bookmark-item {
   padding-left: 0 !important;
 }
 
+/* The label slides shut and fades instead of disappearing in one frame, so
+   the full-width row and the rail square read as the same entry changing
+   shape. A zero-width label keeps the entry's tooltip intact. */
 body.sidebar-collapsed #sidebar .tab-title {
-  display: none !important;
+  max-width: 0 !important;
+  opacity: 0 !important;
 }
 
 /* Every top-right corner control on a rail entry - the tab close button and
@@ -4987,9 +4991,12 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
     justify-content: center;
   }
 
+  /* Slide the label shut rather than removing it, so a panel edge drag that
+     crosses the rail breakpoint morphs the entry instead of snapping it. */
   .panel-widget--tabs .tab-title,
   .panel-widget--bookmarks .bookmark-item .tab-title {
-    display: none !important;
+    max-width: 0 !important;
+    opacity: 0 !important;
   }
 
   .panel-widget--bookmarks .bookmark-folder-icon {
@@ -7669,7 +7676,8 @@ body.sidebar-collapsed #sidebar .panel-widget--pinned[data-display="rows"] .shor
 }
 
 body.sidebar-collapsed #sidebar .panel-widget--pinned[data-display="rows"] .shortcut-label {
-  display: none;
+  max-width: 0 !important;
+  opacity: 0 !important;
 }
 
 body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] #tabs-container,
@@ -7726,7 +7734,8 @@ body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] .tabs-
   }
 
   .chrome-panel--vertical .panel-widget--pinned[data-display="rows"] .shortcut-label {
-    display: none;
+    max-width: 0 !important;
+    opacity: 0 !important;
   }
 
   .chrome-panel--vertical .panel-widget--tabs[data-display="icons"] #tabs-container,
@@ -8066,4 +8075,53 @@ body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] .tabs-
   bottom: 0;
   left: 0;
   width: 1px;
+}
+
+/* --------------------------------------------------------------------------
+   Rail entry morph
+   A vertical panel that folds into its icon rail swaps every full-width row
+   for a 32px square. Morphing the row height, padding and gap while the label
+   slides shut makes that swap read as one motion instead of the entries
+   snapping between the two layouts. Widths are deliberately left out of the
+   transition: dragging a panel edge rewrites them on every pointer move, and
+   a transition there would trail the pointer.
+   -------------------------------------------------------------------------- */
+#sidebar .panel-widget--tabs .tab,
+.chrome-panel--vertical .panel-widget--tabs .tab {
+  transition: height 0.18s cubic-bezier(0.2, 0, 0, 1),
+    min-height 0.18s cubic-bezier(0.2, 0, 0, 1),
+    max-height 0.18s cubic-bezier(0.2, 0, 0, 1),
+    padding 0.18s cubic-bezier(0.2, 0, 0, 1),
+    gap 0.18s cubic-bezier(0.2, 0, 0, 1),
+    border-radius 0.18s cubic-bezier(0.2, 0, 0, 1),
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    opacity 0.18s ease,
+    transform 0.1s ease;
+}
+
+#sidebar .panel-widget--pinned .shortcut-btn,
+.chrome-panel--vertical .panel-widget--pinned .shortcut-btn {
+  transition: height 0.18s cubic-bezier(0.2, 0, 0, 1),
+    min-height 0.18s cubic-bezier(0.2, 0, 0, 1),
+    padding 0.18s cubic-bezier(0.2, 0, 0, 1),
+    gap 0.18s cubic-bezier(0.2, 0, 0, 1),
+    border-radius 0.18s cubic-bezier(0.2, 0, 0, 1),
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    opacity 0.18s ease,
+    transform 0.1s ease;
+}
+
+/* The label needs a resolved max-width while the panel is expanded, so the
+   rail can animate it down to zero. display: none has nothing to animate.
+   Its opacity is left alone here so the sleeping-tab dimming still applies. */
+#sidebar .panel-widget--tabs .tab .tab-title,
+#sidebar .panel-widget--bookmarks .bookmark-item .tab-title,
+#sidebar .panel-widget--pinned .shortcut-btn .shortcut-label,
+.chrome-panel--vertical .panel-widget--tabs .tab .tab-title,
+.chrome-panel--vertical .panel-widget--bookmarks .bookmark-item .tab-title,
+.chrome-panel--vertical .panel-widget--pinned .shortcut-btn .shortcut-label {
+  max-width: 100%;
+  transition: max-width 0.18s cubic-bezier(0.2, 0, 0, 1), opacity 0.12s ease;
 }

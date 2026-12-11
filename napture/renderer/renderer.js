@@ -3303,21 +3303,9 @@ function renderTabs() {
   const regularTabs = tabs.filter(tab => !pinnedTabIds.has(tab.id) && !bookmarkTabIds.has(tab.id) && !isWelcomeUrl(tab.url));
   const fragment = document.createDocumentFragment();
 
-  if (regularTabs.length === 0) {
-    // Show a friendly empty-state where a tab would be
-    const emptyEl = document.createElement('div');
-    emptyEl.className = 'tabs-empty';
-    emptyEl.title = 'Double click here to open a new tab';
-    emptyEl.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" style="opacity: 0.7; flex-shrink: 0;"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg><span>Double click to open tab</span>`;
-    emptyEl.addEventListener('dblclick', () => {
-      if (isToolbarCustomizing) return;
-      // The topmost top-edge panel is the window titlebar and keeps its
-      // drag-only role, so its empty tab strip does not open a tab.
-      if (emptyEl.closest('.panel-window-drag')) return;
-      createTab('napture://welcome', true);
-    });
-    fragment.appendChild(emptyEl);
-  } else {
+  // With no regular tabs the strip simply stays empty: the old "+" card
+  // advertised a double-click shortcut that no longer exists.
+  if (regularTabs.length > 0) {
     regularTabs.forEach(tab => {
       const tabEl = document.createElement('div');
       tabEl.className = `tab ${tab.id === activeTabId ? 'active' : ''}`;
@@ -5727,8 +5715,7 @@ if (headerBarEl) {
   headerBarEl.addEventListener('dblclick', (e) => {
     if (isToolbarCustomizing) return;
     // Only the topmost top-edge panel owns the titlebar. While another panel
-    // holds that role this bar is a normal panel, so the shared panel gesture
-    // (new tab) handles its double clicks instead of maximizing the window.
+    // holds that role this bar is a normal panel and must not maximize.
     const titlebarPanel = document.querySelector('.chrome-panel.panel-window-drag');
     if (titlebarPanel && titlebarPanel !== headerBarEl) return;
     if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, .panel-widget, .panel-resizer, .napture-dropdown-menu, .brand-menu-btn, .nav-btn, .win-btn, #address-container')) {
@@ -6248,47 +6235,6 @@ if (sidebarEl) {
       sendViewResize();
     });
   }
-
-  // Double click on empty space in any panel opens a new tab; Shift replaces
-  // the current tab in place. The topmost top-edge panel is the window
-  // titlebar and keeps its drag-only role, so it is exempt.
-  const PANEL_GESTURE_PANEL_SELECTOR = '.chrome-panel, #sidebar, #header-bar';
-  const PANEL_GESTURE_BLOCKER = '.tab, .tabs-empty, .bookmark-item, .bookmark-folder, .shortcut-btn, .sidebar-resizer, .panel-resizer, .panel-widget-remove, .panel-widget-width-resizer, button, a, input, textarea, select, [contenteditable="true"], .history-panel, .downloads-panel, .quick-menu-panel, .activity-card, .napture-dropdown-menu, #napture-main-menu, #address-suggestions, #brand-menu-btn';
-
-  document.addEventListener('dblclick', (e) => {
-    if (isToolbarCustomizing) return;
-    const target = e.target;
-    if (!target || typeof target.closest !== 'function') return;
-    // Tabs, bookmarks, shortcuts and every real control keep their own
-    // double-click behaviour.
-    if (target.closest(PANEL_GESTURE_BLOCKER)) return;
-    const panel = target.closest(PANEL_GESTURE_PANEL_SELECTOR);
-    if (!panel) return;
-    // The titlebar drags the window; it is never a client area.
-    if (panel.classList.contains('panel-window-drag')) return;
-
-    const pinnedTabIds = new Set(pinnedSites.map(p => p.tabId));
-    const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
-    const isPinnedOrBookmarked = activeTabId && (pinnedTabIds.has(activeTabId) || bookmarkTabIds.has(activeTabId));
-
-    if (e.shiftKey) {
-      const activeTab = tabs.find(t => t.id === activeTabId);
-      if (activeTab && !isPinnedOrBookmarked) {
-        activeTab.url = 'napture://welcome';
-        activeTab.favicon = null;
-        activeTab.title = 'New Tab';
-        window.naptureAPI.navigate('napture://welcome');
-        updateHeaderVisibility('napture://welcome');
-        updateSecurityIcon('napture://welcome');
-        updateAddressBarDisplay('napture://welcome', 'New Tab');
-        renderTabs();
-      } else {
-        createTab('napture://welcome', true);
-      }
-    } else {
-      createTab('napture://welcome', true);
-    }
-  });
 
   // Drag from empty space in any panel and release outside that panel to open
   // a new window on the new tab screen. This mirrors dragging a tab out of the
