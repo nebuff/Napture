@@ -6302,6 +6302,49 @@ if (sidebarEl) {
     });
   }
 
+  // Double click on empty space in any panel opens a new tab; Shift replaces
+  // the active tab with the new-tab page in place. Tabs, bookmarks, widget
+  // controls and panels acting as the window titlebar keep their own
+  // double-click behaviour.
+  const PANEL_DBLCLICK_PANEL_SELECTOR = '.chrome-panel, #sidebar, #header-bar';
+  const PANEL_DBLCLICK_BLOCKER = '.tab, .bookmark-item, .bookmark-folder, .shortcut-btn, .sidebar-resizer, .panel-resizer, .panel-widget-remove, .panel-widget-width-resizer, button, a, input, textarea, select, [contenteditable="true"], .history-panel, .downloads-panel, .quick-menu-panel, .activity-card, .napture-dropdown-menu, #napture-main-menu, #address-suggestions, #brand-menu-btn';
+
+  document.addEventListener('dblclick', (e) => {
+    if (isToolbarCustomizing) return;
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
+    if (target.closest(PANEL_DBLCLICK_BLOCKER)) return;
+    const panel = target.closest(PANEL_DBLCLICK_PANEL_SELECTOR);
+    if (!panel) return;
+    // The titlebar drags the window; it is never a client area.
+    if (panel.classList.contains('panel-window-drag')) return;
+
+    if (e.shiftKey) {
+      const activeTab = tabs.find(t => t.id === activeTabId);
+      const pinnedTabIds = new Set(pinnedSites.map(p => p.tabId));
+      const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
+      const canReplace = activeTab && !pinnedTabIds.has(activeTab.id) && !bookmarkTabIds.has(activeTab.id);
+      if (canReplace) {
+        const welcomeUrl = 'napture://welcome';
+        activeTab.url = welcomeUrl;
+        activeTab.title = 'New Tab';
+        activeTab.favicon = null;
+        activeTab.themeColor = null;
+        activeTab.isLoading = false;
+        window.naptureAPI.navigate(welcomeUrl);
+        updatePageLoadingState(false);
+        updateHeaderVisibility(welcomeUrl);
+        updateSecurityIcon(welcomeUrl);
+        updateAddressBarDisplay(welcomeUrl, activeTab.title);
+        applyThemeColor(null);
+        renderTabs();
+        return;
+      }
+    }
+
+    createTab('napture://welcome', true);
+  });
+
   // Drag from empty space in any panel and release outside that panel to open
   // a new window on the new tab screen. This mirrors dragging a tab out of the
   // window, except the new window starts with a welcome tab. The topmost

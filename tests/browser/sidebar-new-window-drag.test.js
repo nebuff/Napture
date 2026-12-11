@@ -242,7 +242,7 @@ describe('Panel double-click gestures', () => {
     }));
   }
 
-  it('no longer opens or replaces a tab from empty panel space', () => {
+  it('opens a new tab from empty panel space', () => {
     addTopPanel();
     window.tabs = [];
     window.activeTabId = null;
@@ -250,10 +250,40 @@ describe('Panel double-click gestures', () => {
     window.naptureAPI.createTab = createTabMock;
 
     dblclick(document.querySelector('#header-bar > .panel-widgets'));
+
+    expect(createTabMock).toHaveBeenCalledTimes(1);
+    expect(window.tabs).toHaveLength(1);
+    expect(window.tabs[0].url).toBe('napture://welcome');
+    expect(window.activeTabId).toBe(window.tabs[0].id);
+  });
+
+  it('replaces the active tab with the new-tab page on Shift+double-click', () => {
+    addTopPanel();
+    window.tabs = [{
+      id: 'tab-page',
+      url: 'https://example.com/page',
+      title: 'Example',
+      favicon: 'https://example.com/favicon.ico',
+      themeColor: '#123456'
+    }];
+    window.activeTabId = 'tab-page';
+    const createTabMock = jest.fn();
+    window.naptureAPI.createTab = createTabMock;
+    const navigateMock = jest.fn();
+    window.naptureAPI.navigate = navigateMock;
+
     dblclick(document.querySelector('#header-bar > .panel-widgets'), { shiftKey: true });
 
     expect(createTabMock).not.toHaveBeenCalled();
-    expect(window.tabs.length).toBe(0);
+    expect(window.tabs).toHaveLength(1);
+    expect(window.tabs[0]).toMatchObject({
+      id: 'tab-page',
+      url: 'napture://welcome',
+      title: 'New Tab',
+      favicon: null,
+      themeColor: null
+    });
+    expect(navigateMock).toHaveBeenCalledWith('napture://welcome');
   });
 
 });
