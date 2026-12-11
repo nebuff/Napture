@@ -11,6 +11,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const detectedDownloadBtn = document.getElementById('detected-download-btn');
   const detectedDownloadTitle = document.getElementById('detected-download-title');
   const detectedDownloadMeta = document.getElementById('detected-download-meta');
+  const downloadCount = document.getElementById('download-count');
 
   const latestReleaseSummary = document.getElementById('latest-release-summary');
   const latestReleaseDownload = document.getElementById('latest-release-download');
@@ -47,6 +48,12 @@ document.addEventListener('DOMContentLoaded', async () => {
           latestReleaseSummary.textContent = `${version}${release.prerelease ? ' (pre-release)' : ''} • ${date}`;
         }
         if (detectedDownloadMeta) detectedDownloadMeta.textContent = `${version} • pick your install type`;
+
+        const latestDownloads = Site.releaseDownloads(release);
+        if (downloadCount && latestDownloads > 0) {
+          downloadCount.textContent = `${latestDownloads.toLocaleString('en-US')} downloads already for ${version}.`;
+          downloadCount.hidden = false;
+        }
         if (latestReleaseDownloadMeta) latestReleaseDownloadMeta.textContent = version;
         if (latestReleaseNotes) latestReleaseNotes.href = `${RELEASE_NOTES_URL}#release-${release.tag_name}`;
       }

@@ -118,6 +118,12 @@
     return (releases || []).find(release => !release.prerelease) || (releases || [])[0] || null;
   }
 
+  // GitHub's per-asset download_count, added up for a single release.
+  function releaseDownloads(release) {
+    const assets = release && Array.isArray(release.assets) ? release.assets : [];
+    return assets.reduce((sum, asset) => sum + (Number(asset && asset.download_count) || 0), 0);
+  }
+
   function detectOS() {
     const userAgent = (navigator.userAgent || '').toLowerCase();
     const platform = (navigator.platform || '').toLowerCase();
@@ -553,6 +559,7 @@
     releaseAssets,
     getReleases,
     latestRelease,
+    releaseDownloads,
     detectOS,
     detectArch,
     preferredFormats,

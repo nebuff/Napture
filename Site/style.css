@@ -297,6 +297,13 @@ body {
   font-size: 1rem;
 }
 
+.download-count {
+  margin-top: 12px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  animation: fadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.3s both;
+}
+
 .download-cards-grid {
   display: grid;
   grid-template-columns: 1fr;
