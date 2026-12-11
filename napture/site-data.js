@@ -7,14 +7,20 @@
 
 const DEFAULT_CONTAINER_ID = 'none';
 
-const TRACKED_PERMISSIONS = ['camera', 'microphone', 'location', 'notifications', 'clipboard'];
+const TRACKED_PERMISSIONS = [
+  'camera', 'microphone', 'location', 'notifications', 'clipboard',
+  'bluetooth', 'encrypted-media', 'nfc'
+];
 
 const PERMISSION_LABELS = {
   camera: 'Camera',
   microphone: 'Microphone',
   location: 'Location',
   notifications: 'Notifications',
-  clipboard: 'Clipboard'
+  clipboard: 'Clipboard',
+  bluetooth: 'Bluetooth',
+  'encrypted-media': 'Encrypted Media',
+  nfc: 'NFC'
 };
 
 const HOST_PATTERN = /^(\[[0-9a-fA-F:.]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)$/;
@@ -75,8 +81,8 @@ function hostFromOrigin(origin) {
 }
 
 // Electron reports one permission request per API, but a site's data record is
-// user-facing, so media turns into camera and/or microphone and both clipboard
-// APIs collapse into "clipboard".
+// user-facing, so media turns into camera and/or microphone, both clipboard
+// APIs collapse into "clipboard", and Encrypted Media becomes one row.
 function permissionNamesForRequest(permission, details) {
   switch (permission) {
     case 'media': {
@@ -94,6 +100,13 @@ function permissionNamesForRequest(permission, details) {
     case 'clipboard-write':
     case 'clipboard-sanitized-write':
       return ['clipboard'];
+    case 'bluetooth':
+      return ['bluetooth'];
+    // Electron reports the Encrypted Media Extensions API under this name.
+    case 'mediaKeySystem':
+      return ['encrypted-media'];
+    case 'nfc':
+      return ['nfc'];
     default:
       return [];
   }

@@ -160,11 +160,14 @@ describe('dev console parsing and help', () => {
 
   test('the prompt presets cover every documented popup name', () => {
     expect(Object.keys(POPUP_PRESETS).sort()).toEqual([
+      'bluetoothAsk',
       'cameraAndMicrophoneAsk',
       'cameraAsk',
       'clipboardAsk',
+      'encryptedMediaAsk',
       'locationAsk',
       'microphoneAsk',
+      'nfcAsk',
       'notificationsAsk'
     ]);
   });

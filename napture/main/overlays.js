@@ -1228,7 +1228,8 @@ function hidePageColorPicker(win, state) {
   scheduleOverlayTeardown(win, state, 'pageColor');
 }
 
-// ---- Site permission prompts (camera, microphone, notifications, location) ----
+// ---- Site permission prompts (media, location, notifications, clipboard, ----
+// ---- Bluetooth, Encrypted Media, NFC) ----
 // The card is a WebContentsView floating above the page, like the eyedropper
 // overlay, so it is never covered by the native page view and never affects
 // page layout. Requests are queued per window: one prompt is visible at a time.
@@ -1306,6 +1307,9 @@ function permissionPromptLabel(kind, names) {
   if (kind === 'notifications') return { label: t('permission_show_notifications'), template: '' };
   if (kind === 'geolocation') return { label: t('permission_know_location'), template: '' };
   if (kind === 'clipboard') return { label: t('permission_read_clipboard'), template: '' };
+  if (kind === 'bluetooth') return { label: t('permission_use_bluetooth'), template: '' };
+  if (kind === 'encrypted-media') return { label: t('permission_play_protected_content'), template: '' };
+  if (kind === 'nfc') return { label: t('permission_use_nfc'), template: '' };
   return { label: '', template: '' };
 }
 

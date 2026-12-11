@@ -26,7 +26,7 @@ const GROUPS = [
     name: 'popup',
     summary: 'Open the site permission prompt card.',
     commands: [
-      ['popup:open:<name>', 'Open a prompt: microphoneAsk, cameraAsk, cameraAndMicrophoneAsk, notificationsAsk, locationAsk, clipboardAsk.'],
+      ['popup:open:<name>', 'Open a prompt: microphoneAsk, cameraAsk, cameraAndMicrophoneAsk, notificationsAsk, locationAsk, clipboardAsk, bluetoothAsk, encryptedMediaAsk, nfcAsk.'],
       ['popup:close', 'Dismiss the prompt that is open.'],
       ['popup:?', 'List the prompt names.']
     ]
@@ -83,7 +83,10 @@ const POPUP_PRESETS = {
   cameraAndMicrophoneAsk: { kind: 'camera', names: ['camera', 'microphone'] },
   notificationsAsk: { kind: 'notifications', names: ['notifications'] },
   locationAsk: { kind: 'geolocation', names: ['location'] },
-  clipboardAsk: { kind: 'clipboard', names: ['clipboard'] }
+  clipboardAsk: { kind: 'clipboard', names: ['clipboard'] },
+  bluetoothAsk: { kind: 'bluetooth', names: ['bluetooth'] },
+  encryptedMediaAsk: { kind: 'encrypted-media', names: ['encrypted-media'] },
+  nfcAsk: { kind: 'nfc', names: ['nfc'] }
 };
 
 const POPUP_NAMES = Object.keys(POPUP_PRESETS);

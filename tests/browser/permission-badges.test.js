@@ -18,33 +18,34 @@ describe('permission submenu model', () => {
   const blockedMic = [{ name: 'microphone', label: 'Microphone', decision: 'block' }];
   const allowedCamera = [{ name: 'camera', label: 'Camera', decision: 'allow' }];
 
-  it('offers Allow for a blocked permission and keeps the state visible', () => {
+  it('offers Allow, Ask every time and Block for a blocked permission', () => {
     const rows = pageActions.buildPermissionMenu(blockedMic);
     expect(rows).toHaveLength(1);
     expect(rows[0].label).toBe('Microphone');
     expect(rows[0].accelerator).toBe('Blocked');
 
-    const allow = rows[0].submenu.find((item) => item.payload && item.payload.decision === 'allow');
-    expect(allow).toEqual(expect.objectContaining({
+    expect(rows[0].submenu.map((item) => item.payload.decision)).toEqual(['allow', 'ask', 'block']);
+    expect(rows[0].submenu[0]).toEqual(expect.objectContaining({
       label: 'Allow',
       action: 'page-actions-set-permission',
       payload: { name: 'microphone', decision: 'allow' }
     }));
-    expect(rows[0].submenu.some((item) => item.payload && item.payload.decision === 'ask')).toBe(true);
+    expect(rows[0].submenu[1].label).toBe('Ask every time');
   });
 
-  it('offers Block for an allowed permission', () => {
+  it('keeps the same three answers for an allowed permission and marks it', () => {
     const rows = pageActions.buildPermissionMenu(allowedCamera);
-    const block = rows[0].submenu.find((item) => item.payload && item.payload.decision === 'block');
-    expect(block.label).toBe('Block');
-    expect(rows[0].submenu.some((item) => item.payload && item.payload.decision === 'allow')).toBe(false);
+    expect(rows[0].submenu.map((item) => item.payload.decision)).toEqual(['allow', 'ask', 'block']);
+    expect(rows[0].submenu.find((item) => item.payload.decision === 'block').label).toBe('Block');
+    expect(rows[0].submenu.find((item) => item.payload.decision === 'allow').accelerator).toBe('Current');
+    expect(rows[0].submenu.find((item) => item.payload.decision === 'ask').accelerator).toBe('');
   });
 
-  it('lets an undecided permission be allowed or blocked', () => {
+  it('lets an undecided permission be allowed, asked every time, or blocked', () => {
     const rows = pageActions.buildPermissionMenu([{ name: 'camera', label: 'Camera', decision: 'ask' }]);
     expect(rows[0].accelerator).toBe('Ask');
-    const decisions = rows[0].submenu.filter((item) => item.payload).map((item) => item.payload.decision);
-    expect(decisions.sort()).toEqual(['allow', 'block']);
+    expect(rows[0].submenu.map((item) => item.payload.decision)).toEqual(['allow', 'ask', 'block']);
+    expect(rows[0].submenu.find((item) => item.payload.decision === 'ask').accelerator).toBe('Current');
   });
 
   it('adds a Permissions submenu to the lock-badge menu for the active site', () => {
@@ -192,11 +193,20 @@ describe('link-bar permission badge wiring', () => {
     expect(preload).toContain('setSitePermission');
     expect(main).toContain("require('./main/ipc/permissions')");
     expect(main).toContain('function reloadTabsForSite(');
+    // Without this Blink switch NDEFReader never exists, so Chromium never asks
+    // for NFC and the per-site decision can never be used.
+    expect(main).toContain("appendSwitch('enable-blink-features', 'WebNFC')");
   });
 });
 
 describe('permission badges in the chrome renderer', () => {
   let renderer;
+
+  // Opening the lock menu re-asks the main process first, which chains a few
+  // promise hops on top of the IPC result.
+  async function flushMicrotasks() {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  }
 
   beforeAll(async () => {
     jest.useFakeTimers();
@@ -246,12 +256,38 @@ describe('permission badges in the chrome renderer', () => {
     await Promise.resolve();
 
     document.getElementById('security-badge').click();
+    await flushMicrotasks();
 
     const [items, coords] = window.naptureAPI.showTabContextMenu.mock.calls[0];
     expect(items[0]).toEqual(expect.objectContaining({ label: 'Connection is secure (HTTPS)' }));
     expect(items.some((item) => item.label === 'Permissions')).toBe(true);
     expect(items.some((item) => item.label === 'Site Data')).toBe(true);
     expect(coords).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+  });
+
+  it('re-asks for site permissions before opening the lock menu', async () => {
+    // The refresh that runs while the tab is opening can land before the window
+    // has an active tab, leaving an empty cache. Opening the menu must ask
+    // again instead of dropping the Permissions submenu.
+    window.naptureAPI.getSitePermissions = jest.fn(() => Promise.resolve({
+      host: 'example.com',
+      permissions: []
+    }));
+    renderer.createTab('https://example.com/page', true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    window.naptureAPI.getSitePermissions = jest.fn(() => Promise.resolve({
+      host: 'example.com',
+      permissions: [{ name: 'camera', label: 'Camera', decision: 'ask' }]
+    }));
+    document.getElementById('security-badge').click();
+    await flushMicrotasks();
+
+    const [items] = window.naptureAPI.showTabContextMenu.mock.calls[0];
+    const permissions = items.find((item) => item.label === 'Permissions');
+    expect(permissions).toBeTruthy();
+    expect(permissions.submenu[0]).toEqual(expect.objectContaining({ label: 'Camera' }));
   });
 
   it('opens the permission menu from the badge and dispatches the decision', async () => {
