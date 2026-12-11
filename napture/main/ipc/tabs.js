@@ -18,6 +18,7 @@ module.exports = function registerTabIpc(deps) {
     claimWarmWindow,
     clampSidebarWidth,
     clearOverlayTeardown,
+    closeTabPopupWindows,
     createBrowserWindow,
     fetchProviderSuggestions,
     fs,
@@ -54,6 +55,7 @@ module.exports = function registerTabIpc(deps) {
     setupTabView,
     stopMediaVideoStream,
     stopSidebarResizeTracking,
+    stopTabPlayback,
     syncMediaStateToWindows,
     tabContainers,
     tabFavicons,
@@ -645,6 +647,12 @@ ipcMain.on('close-tab', (event, tabId) => {
   if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
   state.tabs.delete(tabId);
 
+  // A window the page opened with window.open() (a popup video player, an
+  // autoplay advert, an OAuth helper) is a separate renderer with its own
+  // audio, so it has to be closed with the tab it belongs to or it keeps
+  // playing after the tab is gone (issue #164).
+  try { closeTabPopupWindows(tabId); } catch (e) {}
+
   // Clear shared media tracking if it belongs to the closing tab.
   mediaSessionTabIds.delete(tabId);
   mediaFrameByTabId.delete(tabId);
@@ -691,6 +699,12 @@ ipcMain.on('close-tab', (event, tabId) => {
       win.contentView.removeChildView(view);
     } catch (e) {}
   }
+
+  // Cut the sound before the renderer goes away: destroying a WebContents asks
+  // Chromium to end the renderer, which is not instant, and until it finishes
+  // the page's audio output could still be heard after the tab had closed
+  // (issue #164).
+  stopTabPlayback(view.webContents);
 
   try {
     view.webContents.destroy();

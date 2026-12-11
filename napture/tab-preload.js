@@ -150,6 +150,117 @@ ipcRenderer.on('napture-popup:event', (event, payload) => {
 
 installInAppPopups(contextBridge);
 
+// ---- YouTube video ads (issue #161) ----
+// YouTube plays pre-rolls and mid-rolls from the same host and the same player
+// payload as the video, so a filter list can only stop the ad endpoints; the
+// ads themselves still arrive. Remove the ad breaks from the player response
+// inside the page, before YouTube's player reads them, the way uBlock Origin's
+// json-prune scriptlet does.
+function isYouTubeHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return host === 'youtube.com' || host.endsWith('.youtube.com') ||
+    host === 'youtube-nocookie.com' || host.endsWith('.youtube-nocookie.com');
+}
+
+function isAdBlockEnabled() {
+  try {
+    return ipcRenderer.sendSync('napture:ad-block-enabled') !== false;
+  } catch (e) {
+    // A missing handler must not switch blocking off: the setting defaults on.
+    return true;
+  }
+}
+
+function installYouTubeAdblock() {
+  try {
+    if (window.__naptureYouTubeAdblock) return;
+    window.__naptureYouTubeAdblock = true;
+
+    var AD_FIELDS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
+    var AD_MARKERS = ['adPlacements', 'adSlots', 'playerAds'];
+
+    var prune = function prune(value, depth) {
+      if (!value || typeof value !== 'object' || depth > 3) return value;
+      for (var i = 0; i < AD_FIELDS.length; i++) {
+        var field = AD_FIELDS[i];
+        if (!Object.prototype.hasOwnProperty.call(value, field)) continue;
+        try {
+          delete value[field];
+        } catch (e) {
+          try { value[field] = undefined; } catch (ignored) {}
+        }
+      }
+      if (value.playerResponse && typeof value.playerResponse === 'object') {
+        prune(value.playerResponse, depth + 1);
+      }
+      return value;
+    };
+
+    var looksLikeAdPayload = function (text) {
+      for (var i = 0; i < AD_MARKERS.length; i++) {
+        if (text.indexOf(AD_MARKERS[i]) !== -1) return true;
+      }
+      return false;
+    };
+
+    // The watch page's first player response is an inline
+    // `var ytInitialPlayerResponse = {...}`. A configurable accessor catches that
+    // assignment before YouTube's own scripts read the ads out of it.
+    try {
+      var playerResponse;
+      try { playerResponse = window.ytInitialPlayerResponse; } catch (e) {}
+      prune(playerResponse, 0);
+      Object.defineProperty(window, 'ytInitialPlayerResponse', {
+        configurable: true,
+        enumerable: true,
+        get: function () { return playerResponse; },
+        set: function (next) { playerResponse = prune(next, 0); }
+      });
+    } catch (e) {}
+
+    // Navigating inside YouTube fetches the next player response as JSON.
+    var nativeParse = JSON.parse;
+    JSON.parse = function parse(text, reviver) {
+      var parsed = nativeParse.apply(this, arguments);
+      try {
+        if (typeof text === 'string' && looksLikeAdPayload(text)) prune(parsed, 0);
+      } catch (e) {}
+      return parsed;
+    };
+
+    if (window.Response && Response.prototype && typeof Response.prototype.json === 'function') {
+      var nativeJson = Response.prototype.json;
+      Response.prototype.json = function json() {
+        return nativeJson.apply(this, arguments).then(function (body) {
+          try { return prune(body, 0); } catch (e) { return body; }
+        });
+      };
+    }
+  } catch (e) {}
+}
+
+function applyYouTubeAdblock() {
+  let hostname = '';
+  try { hostname = window.location.hostname; } catch (e) { return; }
+  if (!isYouTubeHost(hostname) || !isAdBlockEnabled()) return;
+  // Main-world script executed at preload time, so it lands before the page's
+  // own scripts and the inline player response is cleaned as it is assigned.
+  const source = '(' + installYouTubeAdblock.toString() + ')();';
+  try {
+    const pending = webFrame.executeJavaScript(source);
+    // A rejection here is not fatal for the page; never leave it unhandled.
+    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    return;
+  } catch (e) {}
+  try {
+    if (contextBridge.executeInMainWorld) {
+      contextBridge.executeInMainWorld({ func: installYouTubeAdblock });
+    }
+  } catch (e) {}
+}
+
+applyYouTubeAdblock();
+
 const isExtensionPage = () => {
   try {
     return window.location.protocol === 'chrome-extension:';
