@@ -21,6 +21,9 @@ describe('Per-site data helpers', () => {
     expect(siteData.permissionNamesForRequest('geolocation')).toEqual(['location']);
     expect(siteData.permissionNamesForRequest('notifications')).toEqual(['notifications']);
     expect(siteData.permissionNamesForRequest('clipboard-read')).toEqual(['clipboard']);
+    expect(siteData.permissionNamesForRequest('bluetooth')).toEqual(['bluetooth']);
+    expect(siteData.permissionNamesForRequest('mediaKeySystem')).toEqual(['encrypted-media']);
+    expect(siteData.permissionNamesForRequest('nfc')).toEqual(['nfc']);
     expect(siteData.permissionNamesForRequest('media', { mediaTypes: ['audio'] })).toEqual(['microphone']);
     expect(siteData.permissionNamesForRequest('media', { mediaTypes: ['video'] })).toEqual(['camera']);
     expect(siteData.permissionNamesForRequest('media', {})).toEqual(['camera', 'microphone']);

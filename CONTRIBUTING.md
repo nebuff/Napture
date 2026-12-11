@@ -85,7 +85,8 @@ update:start:0.24.6                Pretend that version is available; every wind
 update:install                     Run the simulated installer (nothing is downloaded or changed)
 update:clear                       Drop the fake update
 popup:open:microphoneAsk           Open the microphone permission prompt (also cameraAsk,
-                                   cameraAndMicrophoneAsk, notificationsAsk, locationAsk, clipboardAsk)
+                                   cameraAndMicrophoneAsk, notificationsAsk, locationAsk, clipboardAsk,
+                                   bluetoothAsk, encryptedMediaAsk, nfcAsk)
 popup:close                        Dismiss the open prompt
 layoutBounds:true|false|toggle     Outline the header, sidebar, page viewport and activity cards
 widget:multiMedia:playing:true     Force the media widget into playing (or :pause:true, :stop:true)

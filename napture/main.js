@@ -1419,6 +1419,14 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization,WebGL,WebAssembly,VaapiVideoDecoder');
 }
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
+// Web NFC ships compiled in but hidden behind a Blink runtime feature on
+// desktop, so `NDEFReader` stays undefined and a site's scan()/write() would
+// never reach the permission handler. Exposing the API is what lets the
+// per-site NFC decision (allow / ask every time / block) actually be asked.
+// Web Bluetooth needs the same treatment with `enable-features=WebBluetooth`;
+// it stays off until Napture can offer a device picker, because Electron
+// cancels the chooser when the app has no `select-bluetooth-device` handler.
+app.commandLine.appendSwitch('enable-blink-features', 'WebNFC');
 
 // Apply configured language before app is ready
 initDB();
@@ -8065,7 +8073,8 @@ app.whenReady().then(async () => {
   const allowedPermissions = [
     'media', 'display-capture', 'notifications', 'fullscreen', 'pointerLock',
     'clipboard-read', 'clipboard-write', 'clipboard-sanitized-write',
-    'storage-access', 'top-level-storage-access', 'idle-detection', 'window-management'
+    'storage-access', 'top-level-storage-access', 'idle-detection', 'window-management',
+    'bluetooth', 'mediaKeySystem', 'nfc'
   ];
   // The overlay's own camera/microphone previews must not prompt again.
   function permissionPromptOrigin(permission, details) {
