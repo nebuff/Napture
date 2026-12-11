@@ -1,6 +1,6 @@
 {
   "name": "napture",
-  "version": "0.26.2-beta",
+  "version": "0.26.3-beta",
   "desktopName": "Napture",
   "description": "Fast, modern, lightweight desktop web browser powered by Electron and Chromium",
   "main": "napture/main.js",
