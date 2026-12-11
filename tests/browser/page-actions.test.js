@@ -120,12 +120,8 @@ describe('page-actions menu model', () => {
     expect(move.submenu.some((item) => item.action === 'page-actions-manage-containers')).toBe(true);
   });
 
-  it('offers per-site cache and cookie clearing for the current host', () => {
-    const items = pageActions.buildPageActionsMenu({
-      url: 'https://docs.example.com/guide',
-      containers,
-      currentContainerId: 'none'
-    });
+  it('offers per-site cache and cookie clearing from the lock badge menu', () => {
+    const items = pageActions.buildSecurityMenu({ url: 'https://docs.example.com/guide' });
 
     const siteData = findTopLevel(items, 'Site Data');
     expect(siteData).toBeTruthy();
@@ -142,7 +138,15 @@ describe('page-actions menu model', () => {
       })
     ]);
 
-    const emptyMenu = pageActions.buildPageActionsMenu({ url: '', containers: [] });
+    // The three-dot menu stays about the page itself.
+    const pageMenu = pageActions.buildPageActionsMenu({
+      url: 'https://docs.example.com/guide',
+      containers,
+      currentContainerId: 'none'
+    });
+    expect(flattenLabels(pageMenu)).not.toContain('Site Data');
+
+    const emptyMenu = pageActions.buildSecurityMenu({ url: '' });
     expect(flattenLabels(emptyMenu)).not.toContain('Site Data');
   });
 

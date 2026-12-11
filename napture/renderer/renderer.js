@@ -2517,6 +2517,40 @@ function openPermissionMenu(anchor) {
   }
 }
 
+// The lock badge owns the connection state plus the permission and per-site
+// data rows, so the three-dot menu can stay about the page itself.
+// Both menus dispatch the same page-actions-* actions.
+function buildSecurityMenuItems() {
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  if (!window.NapturePageActions || typeof window.NapturePageActions.buildSecurityMenu !== 'function') return [];
+  return window.NapturePageActions.buildSecurityMenu({
+    url: activeTab ? activeTab.url : '',
+    permissions: sitePermissionsState.list
+  });
+}
+
+function openSecurityMenu() {
+  if (!securityBadge || isToolbarCustomizing) return;
+  const items = buildSecurityMenuItems();
+  if (!items.length) return;
+  if (typeof closeAllPopups === 'function') closeAllPopups(securityBadge);
+  if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+    const rect = securityBadge.getBoundingClientRect();
+    window.naptureAPI.showTabContextMenu(items, {
+      x: Math.max(8, Math.round(rect.left)),
+      y: Math.round(rect.bottom + 6)
+    });
+  }
+}
+
+if (securityBadge) {
+  securityBadge.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openSecurityMenu();
+  });
+}
+
 function updateSitePermission(name, decision) {
   const api = window.naptureAPI || {};
   if (!name || typeof api.setSitePermission !== 'function') return Promise.resolve(null);
@@ -3500,22 +3534,25 @@ function isInternalUrl(url) {
 }
 
 function updateSecurityIcon(url) {
+  let label;
   if (url.startsWith('https://')) {
     securityBadge.style.color = '#10b981';
-    securityBadge.title = t('security_secure_https');
+    label = t('security_secure_https');
   } else if (url.startsWith('napture://')) {
     securityBadge.style.color = '#7f8cff';
-    securityBadge.title = t('security_system_page');
+    label = t('security_system_page');
   } else if (url.startsWith('ne://')) {
     securityBadge.style.color = '#73daca';
-    securityBadge.title = t('security_ne_protocol');
+    label = t('security_ne_protocol');
   } else if (url.startsWith('file://')) {
     securityBadge.style.color = '#3b82f6';
-    securityBadge.title = t('security_local_file');
+    label = t('security_local_file');
   } else {
     securityBadge.style.color = '#f59e0b';
-    securityBadge.title = t('security_not_secure_http');
+    label = t('security_not_secure_http');
   }
+  securityBadge.title = label;
+  securityBadge.setAttribute('aria-label', label);
 }
 
 function updateNavButtons(canGoBack, canGoForward) {
@@ -3753,6 +3790,10 @@ function updateAddressBarDisplay(url, title) {
 }
 
 let isSelectingAddress = false;
+// Only a freshly opened bar selects the whole address. A focus that follows a
+// transient blur (the native suggestion overlay taking focus) must keep the
+// caret where the user left it.
+let selectAllOnOpen = false;
 // The native context menu is an overlay view that takes focus when a row is
 // clicked. Keep the address bar open in the meantime so its cut/copy/paste
 // actions still have the focused, editable target they operate on.
@@ -3813,14 +3854,39 @@ function showAddressInput() {
   if (!addressInput || !addressDisplay) return;
   addressDisplay.classList.add('hidden');
   addressInput.classList.remove('hidden');
+  // Editing is a state of its own: the bar keeps the focused look for the
+  // moment the native dropdown can hold native focus, so typing never makes it
+  // flash unhighlighted and highlighted again.
+  if (addressContainer) addressContainer.classList.add('is-editing');
+  // Build and load the dropdown renderer when the bar opens, not on the first
+  // keystroke, so showing suggestions no longer creates a view mid-word.
+  if (window.naptureAPI && typeof window.naptureAPI.onAddressBarFocused === 'function') {
+    window.naptureAPI.onAddressBarFocused();
+  }
+  selectAllOnOpen = true;
   isSelectingAddress = true;
   addressInput.focus();
   addressInput.select();
 }
 
+// The suggestion dropdown is its own native view, so showing or resizing it can
+// blur the chrome for a frame. Re-assert the editor that is being typed into —
+// restoring the caret instead of selecting the whole address — so the bar keeps
+// its focus ring and highlight while the list is open.
+function refocusAddressInput() {
+  if (!addressInput || addressInput.classList.contains('hidden')) return;
+  if (document.activeElement === addressInput) return;
+  addressInput.focus();
+  try {
+    addressInput.setSelectionRange(savedSelStart, savedSelEnd);
+  } catch (e) {}
+}
+
 function hideAddressInput(force = false) {
   if (!addressInput || !addressDisplay) return;
   if (!force && isAddressSuggestionsActive && document.activeElement === addressInput) return;
+  if (addressContainer) addressContainer.classList.remove('is-editing');
+  selectAllOnOpen = false;
   if (addressInput.setSelectionRange) {
     try { addressInput.setSelectionRange(0, 0); } catch (e) {}
   }
@@ -3863,6 +3929,10 @@ let addressDebounce = null;
 let addressSuggestionRequest = 0;
 let isAddressSuggestionsActive = false;
 let inlinePrefix = '';
+// Caret and selection kept while the bar is open, so a transient blur (the
+// native suggestion dropdown taking focus) can hand the user's place back.
+let savedSelStart = 0;
+let savedSelEnd = 0;
 
 function hideAddressSuggestions() {
   // Invalidate any in-flight lookup so a slow response cannot reopen the list.
@@ -3907,6 +3977,10 @@ function applyInlineCompletion(typed, suggestion) {
   try {
     addressInput.setSelectionRange(typed.length, addressInput.value.length);
   } catch (e) {}
+  // Keep the highlighted suffix as the place to return to after a blur: the
+  // next keystroke must replace the completion, not the text the user typed.
+  savedSelStart = typed.length;
+  savedSelEnd = addressInput.value.length;
 }
 
 function revertInlineCompletion() {
@@ -3916,6 +3990,8 @@ function revertInlineCompletion() {
   if (prefix) {
     addressInput.value = prefix;
     try { addressInput.setSelectionRange(prefix.length, prefix.length); } catch (e) {}
+    savedSelStart = prefix.length;
+    savedSelEnd = prefix.length;
   }
 }
 
@@ -3927,6 +4003,8 @@ function acceptInlineCompletion() {
   try {
     const end = addressInput.value.length;
     addressInput.setSelectionRange(end, end);
+    savedSelStart = end;
+    savedSelEnd = end;
   } catch (e) {}
 }
 
@@ -3950,11 +4028,16 @@ function renderAddressSuggestions() {
     } catch (e) {}
     window.naptureAPI.updateSuggestionsOverlay({
       suggestions: currentAddressSuggestions,
-      bounds: { x: rect.left, y: rect.bottom, width: rect.width },
+      // Full rect: the dropdown is a native view, and the main process needs
+      // the bar's top edge as well to flip the card above it near the bottom.
+      bounds: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
       isLight: isLight,
       selectedIndex: addressSugIndex,
       palette: popupPalette
     });
+    // The overlay can take focus as soon as it appears; take it straight back
+    // so the text box never looks dehighlighted mid-word.
+    requestAnimationFrame(refocusAddressInput);
   }
 }
 
@@ -4041,7 +4124,13 @@ if (addressInput && addressSuggestions) {
       }
     }
 
-    hideAddressSuggestions();
+    // A newer keystroke invalidates any in-flight lookup, but the visible list
+    // keeps its rows until the fresh results arrive. Hiding and re-showing the
+    // native overlay on every key press made it take focus back from the bar in
+    // the middle of a word. The pending inline prefix is dropped here so Escape
+    // cannot revert to text the user has already typed past.
+    addressSuggestionRequest++;
+    inlinePrefix = '';
 
     // Domain completion follows inlineAutocomplete; the visible list follows
     // the Search Engine Suggestions setting. Either one alone is enough to ask
@@ -4079,6 +4168,8 @@ if (addressInput && addressSuggestions) {
           addressSugIndex = -1;
           if (list.length > 0) {
             renderAddressSuggestions();
+          } else {
+            hideAddressSuggestions();
           }
           // Only a bare domain can be appended inline, and local domains are
           // always ranked first, so the first entry is the completion to use.
@@ -4124,9 +4215,6 @@ if (addressInput && addressSuggestions) {
 
   });
 
-  let savedSelStart = 0;
-  let savedSelEnd = 0;
-
   function saveInputSelection() {
     if (addressInput && document.activeElement === addressInput) {
       try {
@@ -4142,10 +4230,20 @@ if (addressInput && addressSuggestions) {
   addressInput.addEventListener('click', saveInputSelection);
 
   addressInput.addEventListener('focus', () => {
-    isSelectingAddress = true;
-    clearInlineCompletion();
+    // Selecting the whole address is only right when the bar is being opened.
+    // Doing it on every focus meant each transient blur (the suggestion
+    // overlay taking focus) wiped the text the user was typing.
+    const selectAll = selectAllOnOpen;
+    selectAllOnOpen = false;
+    if (selectAll) {
+      isSelectingAddress = true;
+      clearInlineCompletion();
+    }
     requestAnimationFrame(() => {
-      addressInput.select();
+      if (!addressInput || document.activeElement !== addressInput) return;
+      if (selectAll) {
+        try { addressInput.select(); } catch (e) {}
+      }
       saveInputSelection();
     });
   });
@@ -4160,26 +4258,28 @@ if (addressInput && addressSuggestions) {
 
   addressInput.addEventListener('blur', () => {
     if (isAddressContextMenuOpen) return;
-    if (isAddressSuggestionsActive) {
-      requestAnimationFrame(() => {
-        if (addressInput && isAddressSuggestionsActive) {
-          addressInput.focus();
-          try {
-            if (savedSelStart !== null && savedSelEnd !== null) {
-              addressInput.setSelectionRange(savedSelStart, savedSelEnd);
-            }
-          } catch (e) {}
-        }
-      });
-      return;
-    }
-    isSelectingAddress = false;
-    setTimeout(() => {
-      if (document.activeElement === addressInput) return;
-      if (isAddressSuggestionsActive) return;
-      clearInlineCompletion();
-      hideAddressInput();
-    }, 100);
+    requestAnimationFrame(() => {
+      if (!addressInput || document.activeElement === addressInput) return;
+      // An outside click already closed the bar: leave it closed instead of
+      // pulling focus back into a hidden field.
+      if (addressInput.classList.contains('hidden')) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement) {
+        // A real control (tab, menu row, other field) took focus on purpose.
+        isSelectingAddress = false;
+        setTimeout(() => {
+          if (document.activeElement === addressInput) return;
+          if (isAddressSuggestionsActive) return;
+          clearInlineCompletion();
+          hideAddressInput();
+        }, 100);
+        return;
+      }
+      // The suggestion/menu overlay is a separate native view; while it holds
+      // focus the bar must neither collapse nor select its whole address, or
+      // the next keystroke would replace everything the user typed.
+      refocusAddressInput();
+    });
   });
 
   window.addEventListener('blur', () => {
@@ -4538,7 +4638,12 @@ window.naptureAPI.onTriggerResize(() => {
   scheduleToolbarVisibilityCheck();
 });
 
-window.addEventListener('resize', scheduleToolbarVisibilityCheck);
+window.addEventListener('resize', () => {
+  scheduleToolbarVisibilityCheck();
+  // The dropdown is a native view positioned from the bar's rect, so a layout
+  // change that moves the bar has to be re-measured while it is open.
+  if (isAddressSuggestionsActive) requestAnimationFrame(renderAddressSuggestions);
+});
 
 window.naptureAPI.onWindowMaximizeState((isMaximized) => {
   if (isMaximized) {
@@ -5574,6 +5679,10 @@ document.addEventListener('mousedown', (e) => {
 if (window.naptureAPI && window.naptureAPI.onCloseAllPopups) {
   window.naptureAPI.onCloseAllPopups(() => {
     closeAllPopups();
+    // A press in the page (or Escape there) also ends address editing, even
+    // while the native suggestion list is open and the bar still holds focus.
+    clearInlineCompletion();
+    hideAddressInput(true);
   });
 }
 

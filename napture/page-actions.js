@@ -24,6 +24,7 @@
     container: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 9h18"></path><path d="M9 21V9"></path></svg>',
     database: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5v14a9 3 0 0 0 18 0V5"></path><path d="M3 12a9 3 0 0 0 18 0"></path></svg>',
     reader: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"></path></svg>',
+    lock: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>',
     permissions: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 6v6c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6z"></path><path d="m9 12 2 2 4-4"></path></svg>'
   };
 
@@ -106,6 +107,16 @@
       choices.push({ label: translate('no_container'), action: 'page-actions-move-container', payload: { containerId: DEFAULT_CONTAINER_ID } });
     }
     return choices;
+  }
+
+  /** Human-readable connection state for the lock badge's own menu. */
+  function connectionLabel(url) {
+    const value = typeof url === 'string' ? url : '';
+    if (value.startsWith('https://')) return translate('security_secure_https');
+    if (value.startsWith('napture://')) return translate('security_system_page');
+    if (value.startsWith('ne://')) return translate('security_ne_protocol');
+    if (value.startsWith('file://')) return translate('security_local_file');
+    return translate('security_not_secure_http');
   }
 
   function permissionStateLabel(decision) {
@@ -237,27 +248,6 @@
       ])
     });
 
-    // Per-site data actions. The tab's own session (and therefore its container)
-    // decides which cookie jar and cache are cleared.
-    if (host) {
-      const permissionRows = buildPermissionSubmenu(ctx.permissions);
-      if (permissionRows.length > 0) {
-        items.push({
-          label: translate('permissions_menu'),
-          icon: ICONS.permissions,
-          submenu: permissionRows
-        });
-      }
-      items.push({
-        label: translate('site_data_menu'),
-        icon: ICONS.database,
-        submenu: [
-          { label: translate('clear_site_cache'), action: 'page-actions-clear-site-cache', payload: { host } },
-          { label: translate('clear_site_cookies'), action: 'page-actions-clear-site-cookies', payload: { host } }
-        ]
-      });
-    }
-
     items.push({ type: 'separator' });
     items.push({ label: translate('mute_unmute_tab'), action: 'page-actions-mute' });
     items.push({ label: translate('copy_page_address'), action: 'page-actions-copy-url' });
@@ -282,12 +272,54 @@
     return items;
   }
 
+  /**
+   * Build the lock-badge menu: the connection state first, then the site's
+   * permissions and per-site data actions that used to live in the three-dot
+   * menu. The tab's own session (and therefore its container) decides which
+   * cookie jar and cache are cleared.
+   *
+   * @param {object} context
+   * @param {string} context.url Active tab URL.
+   * @param {Array} context.permissions Tracked permissions for the site.
+   */
+  function buildSecurityMenu(context) {
+    const ctx = context || {};
+    const url = typeof ctx.url === 'string' ? ctx.url : '';
+    const host = hostFromUrl(url);
+    const items = [{
+      label: connectionLabel(url),
+      icon: ICONS.lock,
+      enabled: false
+    }];
+    if (!host) return items;
+
+    const permissionRows = buildPermissionSubmenu(ctx.permissions);
+    if (permissionRows.length > 0) {
+      items.push({
+        label: translate('permissions_menu'),
+        icon: ICONS.permissions,
+        submenu: permissionRows
+      });
+    }
+    items.push({
+      label: translate('site_data_menu'),
+      icon: ICONS.database,
+      submenu: [
+        { label: translate('clear_site_cache'), action: 'page-actions-clear-site-cache', payload: { host } },
+        { label: translate('clear_site_cookies'), action: 'page-actions-clear-site-cookies', payload: { host } }
+      ]
+    });
+    return items;
+  }
+
   return {
     ICONS,
     hostFromUrl,
     normalizeContainerId,
+    connectionLabel,
     buildPermissionSubmenu,
     buildPermissionMenu: buildPermissionSubmenu,
-    buildPageActionsMenu
+    buildPageActionsMenu,
+    buildSecurityMenu
   };
 });

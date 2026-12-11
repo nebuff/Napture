@@ -4,7 +4,8 @@
 const {
   loadRendererFixture,
   setRendererSetting,
-  sendSuggestionSelected
+  sendSuggestionSelected,
+  sendCloseAllPopups
 } = require('./helpers/renderer-fixture');
 
 let addressInput;
@@ -217,6 +218,99 @@ describe('Address bar inline domain autocomplete', () => {
     addressInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
     expect(overlay).toHaveBeenLastCalledWith(expect.objectContaining({ suggestions: [] }));
+  });
+
+  it('closes the bar when the page is pressed while the list is open', async () => {
+    const overlay = jest.fn();
+    window.naptureAPI.updateSuggestionsOverlay = overlay;
+    getSuggestions.mockResolvedValue(['weather', ['weather tomorrow']]);
+
+    document.getElementById('address-display').click();
+    dispatchInput('weather');
+    await flushCompletion();
+    expect(overlay).toHaveBeenCalledWith(expect.objectContaining({
+      suggestions: ['weather tomorrow']
+    }));
+
+    // The main process broadcasts this when a press lands inside the page view.
+    sendCloseAllPopups();
+
+    expect(addressInput.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('address-display').classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('address-container').classList.contains('is-editing')).toBe(false);
+    expect(overlay).toHaveBeenLastCalledWith(expect.objectContaining({ suggestions: [] }));
+  });
+
+  it('pre-warms the dropdown and marks the bar as editing when it opens', () => {
+    const prewarm = jest.fn();
+    const previous = window.naptureAPI.onAddressBarFocused;
+    window.naptureAPI.onAddressBarFocused = prewarm;
+    const container = document.getElementById('address-container');
+
+    document.getElementById('address-display').click();
+
+    expect(prewarm).toHaveBeenCalled();
+    expect(addressInput.classList.contains('hidden')).toBe(false);
+    expect(container.classList.contains('is-editing')).toBe(true);
+
+    // A click outside the bar closes it and drops the editing highlight.
+    document.body.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    expect(container.classList.contains('is-editing')).toBe(false);
+
+    window.naptureAPI.onAddressBarFocused = previous;
+  });
+
+  it('keeps the highlighted completion when the list takes focus', async () => {
+    const overlay = jest.fn();
+    window.naptureAPI.updateSuggestionsOverlay = overlay;
+    getSuggestions.mockResolvedValue(['you', ['youtube.com', 'youtube music']]);
+
+    dispatchInput('you');
+    await flushCompletion();
+    expect(overlay).toHaveBeenCalledWith(expect.objectContaining({
+      suggestions: ['youtube.com', 'youtube music']
+    }));
+    expect(addressInput.value).toBe('youtube.com');
+
+    // The dropdown appearing must not dehighlight the bar: focus, the value
+    // and the selected completed suffix all survive.
+    addressInput.blur();
+
+    expect(document.activeElement).toBe(addressInput);
+    expect(addressInput.value).toBe('youtube.com');
+    expect(addressInput.selectionStart).toBe(3);
+    expect(addressInput.selectionEnd).toBe(11);
+  });
+
+  it('keeps the bar focused and the text intact when the list takes focus', async () => {
+    const overlay = jest.fn();
+    window.naptureAPI.updateSuggestionsOverlay = overlay;
+    getSuggestions.mockResolvedValue(['weather', ['weather tomorrow']]);
+
+    dispatchInput('weather');
+    await flushCompletion();
+    expect(overlay).toHaveBeenCalledWith(expect.objectContaining({ suggestions: ['weather tomorrow'] }));
+
+    addressInput.blur();
+
+    // The native overlay view is a separate focus target; losing focus to it
+    // must not collapse the bar or select its whole address.
+    expect(document.activeElement).toBe(addressInput);
+    expect(addressInput.value).toBe('weather');
+    expect(addressInput.selectionStart).toBe(addressInput.value.length);
+    expect(addressInput.selectionEnd).toBe(addressInput.value.length);
+  });
+
+  it('does not select the whole address when the bar regains focus', () => {
+    addressInput.value = 'weather';
+    addressInput.setSelectionRange(7, 7);
+
+    addressInput.blur();
+    addressInput.focus();
+
+    const fullySelected = addressInput.selectionStart === 0
+      && addressInput.selectionEnd === addressInput.value.length;
+    expect(fullySelected).toBe(false);
   });
 
   it('uses the selected suggestion to navigate', async () => {

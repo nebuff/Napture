@@ -47,18 +47,32 @@ describe('permission submenu model', () => {
     expect(decisions.sort()).toEqual(['allow', 'block']);
   });
 
-  it('adds a Permissions submenu to the three-dot menu for the active site', () => {
-    const items = pageActions.buildPageActionsMenu({
+  it('adds a Permissions submenu to the lock-badge menu for the active site', () => {
+    const items = pageActions.buildSecurityMenu({
       url: 'https://discord.com/channels/1',
-      containers: [],
       permissions: blockedMic
     });
     const permissions = items.find((item) => item.label === 'Permissions');
     expect(permissions).toBeTruthy();
     expect(permissions.submenu[0]).toEqual(expect.objectContaining({ label: 'Microphone' }));
+    expect(items[0]).toEqual(expect.objectContaining({
+      label: 'Connection is secure (HTTPS)',
+      enabled: false
+    }));
 
-    const withoutData = pageActions.buildPageActionsMenu({ url: 'https://discord.com/', containers: [] });
-    expect(withoutData.some((item) => item.label === 'Permissions')).toBe(false);
+    const withoutData = pageActions.buildSecurityMenu({
+      url: 'https://discord.com/',
+      permissions: blockedMic
+    });
+    expect(withoutData.some((item) => item.label === 'Permissions')).toBe(true);
+
+    // The three-dot menu no longer carries the permission rows.
+    const pageMenu = pageActions.buildPageActionsMenu({
+      url: 'https://discord.com/channels/1',
+      containers: [],
+      permissions: blockedMic
+    });
+    expect(pageMenu.some((item) => item.label === 'Permissions')).toBe(false);
   });
 });
 
@@ -166,7 +180,11 @@ describe('link-bar permission badge wiring', () => {
     expect(renderer).toContain('function renderPermissionBadges()');
     expect(renderer).toContain('function refreshSitePermissions(force)');
     expect(renderer).toContain('function openPermissionMenu(anchor)');
+    expect(renderer).toContain('function openSecurityMenu()');
+    expect(renderer).toContain('NapturePageActions.buildSecurityMenu');
     expect(renderer).toContain('buildPermissionMenu');
+    expect(shell).toContain('id="security-badge"');
+    expect(shell).toContain('aria-haspopup="menu"');
     expect(renderer).toContain('updateSitePermission');
     expect(renderer).toContain("case 'page-actions-set-permission'");
     expect(renderer).toContain('permissions: sitePermissionsState.list');
@@ -220,6 +238,20 @@ describe('permission badges in the chrome renderer', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].getAttribute('aria-label')).toBe('Microphone blocked');
     expect(rows[0].classList.contains('is-entering')).toBe(true);
+  });
+
+  it('opens the connection, permissions and site-data menu from the lock badge', async () => {
+    renderer.createTab('https://discord.com/channels/1', true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    document.getElementById('security-badge').click();
+
+    const [items, coords] = window.naptureAPI.showTabContextMenu.mock.calls[0];
+    expect(items[0]).toEqual(expect.objectContaining({ label: 'Connection is secure (HTTPS)' }));
+    expect(items.some((item) => item.label === 'Permissions')).toBe(true);
+    expect(items.some((item) => item.label === 'Site Data')).toBe(true);
+    expect(coords).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
   });
 
   it('opens the permission menu from the badge and dispatches the decision', async () => {

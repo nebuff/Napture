@@ -318,7 +318,10 @@ describe('Design system - adoption', () => {
     expect(main).toContain('nb-list-item__title');
     expect(main).toContain('is-highlighted');
     expect(main).toContain('POPUP_TOKENS');
-    expect(main).toContain('window.updateContent = function(html, isLight)');
+    expect(main).toContain('window.updateContent = function(html, isLight, palette, layout)');
+    // The card is positioned from the link bar's own rect, so the dropdown stays
+    // centred on the bar wherever the toolbar puts it.
+    expect(main).toContain('computeSuggestionOverlayLayout');
     expect(main).not.toContain('nb-card nb-card--glass nb-card--list');
     expect(main).not.toContain('sug-item');
     expect(main).not.toContain('suggestions-card');

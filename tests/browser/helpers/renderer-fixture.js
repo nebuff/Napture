@@ -29,6 +29,7 @@ const zoomHandlers = [];
 const pasteAndGoHandlers = [];
 const readerModeHandlers = [];
 const toolbarFolderItemHandlers = [];
+const closeAllPopupsHandlers = [];
 
 function installBrowserStubs() {
   // jsdom has no layout/observer/timer machinery; the renderer expects them.
@@ -91,6 +92,7 @@ function installApiMock(options = {}) {
   pasteAndGoHandlers.length = 0;
   readerModeHandlers.length = 0;
   toolbarFolderItemHandlers.length = 0;
+  closeAllPopupsHandlers.length = 0;
   const overrides = {
     getSettings: () => Promise.resolve({}),
     onSettingChanged: (cb) => { settingHandlers.push(cb); return () => {}; },
@@ -106,6 +108,7 @@ function installApiMock(options = {}) {
     onPasteAndGo: (cb) => { pasteAndGoHandlers.push(cb); return () => {}; },
     onReaderModeState: (cb) => { readerModeHandlers.push(cb); return () => {}; },
     onToolbarFolderItemClicked: (cb) => { toolbarFolderItemHandlers.push(cb); return () => {}; },
+    onCloseAllPopups: (cb) => { closeAllPopupsHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
     getRecentDownloads: () => Promise.resolve([]),
@@ -219,6 +222,12 @@ function sendToolbarFolderItemClicked(child) {
   for (const handler of toolbarFolderItemHandlers) handler(child);
 }
 
+// Fires the dismissal the main process broadcasts when the user presses inside
+// the page (or presses Escape there).
+function sendCloseAllPopups() {
+  for (const handler of closeAllPopupsHandlers) handler();
+}
+
 module.exports = {
   loadRendererFixture,
   setRendererSetting,
@@ -233,5 +242,6 @@ module.exports = {
   sendZoomChanged,
   sendPasteAndGo,
   sendReaderModeState,
-  sendToolbarFolderItemClicked
+  sendToolbarFolderItemClicked,
+  sendCloseAllPopups
 };
