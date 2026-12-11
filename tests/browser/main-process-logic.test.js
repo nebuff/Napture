@@ -826,3 +826,48 @@ describe('main.js screen mirroring helpers', () => {
     expect(noneCallback).toHaveBeenCalledWith(null);
   });
 });
+
+describe('main.js stopTabPlayback', () => {
+  function fakeWebContents(overrides = {}) {
+    return {
+      muted: [],
+      scripts: [],
+      destroyed: false,
+      isDestroyed() { return this.destroyed; },
+      setAudioMuted(value) { this.muted.push(value); },
+      executeJavaScript(script) { this.scripts.push(script); return Promise.resolve(); },
+      ...overrides
+    };
+  }
+
+  test('mutes right away and asks the page to pause its media', () => {
+    const { stopTabPlayback } = loadFunctions(['stopTabPlayback']);
+    const wc = fakeWebContents();
+
+    stopTabPlayback(wc);
+
+    // Muting is synchronous, so the sound stops before the renderer teardown
+    // finishes (issue #164).
+    expect(wc.muted).toEqual([true]);
+    expect(wc.scripts).toHaveLength(1);
+    expect(wc.scripts[0]).toContain("querySelectorAll('video, audio')");
+    expect(wc.scripts[0]).toContain('.pause()');
+  });
+
+  test('skips a destroyed tab and never throws on a page that is gone', () => {
+    const { stopTabPlayback } = loadFunctions(['stopTabPlayback']);
+    const destroyed = fakeWebContents();
+    destroyed.destroyed = true;
+
+    expect(() => stopTabPlayback(destroyed)).not.toThrow();
+    expect(destroyed.muted).toEqual([]);
+    expect(destroyed.scripts).toEqual([]);
+    expect(() => stopTabPlayback(null)).not.toThrow();
+
+    const throwing = fakeWebContents({
+      setAudioMuted() { throw new Error('already gone'); },
+      executeJavaScript() { throw new Error('already gone'); }
+    });
+    expect(() => stopTabPlayback(throwing)).not.toThrow();
+  });
+});

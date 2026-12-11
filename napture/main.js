@@ -29,6 +29,10 @@ const {
   rankTabsForDiscard
 } = require('./memory-manager');
 const tabSleeper = require('./tab-sleeper');
+const { createTabPopupRegistry } = require('./main/tab-popups');
+// Windows page scripts opened with window.open, tracked against their tab so a
+// closed tab (or a quit) takes them with it (issue #164).
+const tabPopups = createTabPopupRegistry();
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
 const customBackgroundRules = require('./custom-background-rules');
@@ -1692,6 +1696,29 @@ function broadcastContainersChanged() {
   }
 }
 
+// A tab that is going away has to stop making noise before its renderer is
+// torn down. webContents.destroy() asks Chromium to end the renderer, which is
+// not instant: a page that is playing audio (a YouTube player, a WebAudio
+// engine) can still be heard while the teardown is pending, and on some systems
+// that audio output outlived the tab until the whole Napture process stopped
+// (issue #164). Muting is synchronous, so the sound is cut right away, and the
+// page is asked to pause its own media so nothing starts again in the meantime.
+function stopTabPlayback(webContents) {
+  if (!webContents || (typeof webContents.isDestroyed === 'function' && webContents.isDestroyed())) return;
+  try { webContents.setAudioMuted(true); } catch (e) {}
+  try {
+    webContents.executeJavaScript(`
+      (function() {
+        try {
+          document.querySelectorAll('video, audio').forEach(function(el) {
+            try { el.pause(); } catch (e) {}
+          });
+        } catch (e) {}
+      })()
+    `).catch(() => {});
+  } catch (e) {}
+}
+
 function closeTabsInContainer(containerId) {
   const id = containerStore.normalizeContainerId(containerId);
   if (id === containerStore.DEFAULT_CONTAINER_ID) return [];
@@ -1703,10 +1730,12 @@ function closeTabsInContainer(containerId) {
     for (const tabId of Array.from(state.tabs)) {
       if (getTabContainerId(tabId) !== id) continue;
       closed.push(tabId);
+      tabPopups.closeForTab(tabId);
       const view = tabViews.get(tabId);
       if (view) {
         try {
           if (win.contentView && win.contentView.children.includes(view)) win.contentView.removeChildView(view);
+          stopTabPlayback(view.webContents);
           if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
         } catch (e) {}
         tabViews.delete(tabId);
@@ -2053,9 +2082,11 @@ function claimWarmWindow(x, y, width, height) {
       // closing the window never loses the login on the next start (issue #115).
       const sessionsToFlush = new Set();
       for (const tabId of state.tabs) {
+        tabPopups.closeForTab(tabId);
         const view = tabViews.get(tabId);
         if (view) {
           try { sessionsToFlush.add(view.webContents.session); } catch (e) {}
+          stopTabPlayback(view.webContents);
           try { view.webContents.destroy(); } catch(e) {}
           tabViews.delete(tabId);
         }
@@ -2243,9 +2274,11 @@ function createBrowserWindow(options = {}) {
         // restart that follows closing the window (issue #115).
         const closedTabSessions = new Set();
         for (const tabId of state.tabs) {
+          tabPopups.closeForTab(tabId);
           const view = tabViews.get(tabId);
           if (view) {
             try { closedTabSessions.add(view.webContents.session); } catch (e) {}
+            stopTabPlayback(view.webContents);
             try { view.webContents.destroy(); } catch(e) {}
             tabViews.delete(tabId);
           }
@@ -3261,6 +3294,9 @@ function setupTabView(view, tabId, win) {
 
   webContents.on('did-create-window', (childWindow) => {
     if (!childWindow || childWindow.isDestroyed()) return;
+
+    // The popup's own audio must stop when this tab closes (issue #164).
+    tabPopups.track(tabId, childWindow);
 
     try {
       childWindow.webContents.setUserAgent(cleanUserAgent);
@@ -8440,6 +8476,13 @@ app.on('before-quit', () => {
     try { task.child.kill(); } catch (e) {}
   }
   activeMediaDownloads.clear();
+  // Quitting flushes the profile asynchronously, so the process outlives the
+  // windows for a moment. Nothing may still be audible in that window, and a
+  // popup a page opened must not be left playing (issue #164).
+  for (const quitView of tabViews.values()) {
+    try { stopTabPlayback(quitView && quitView.webContents); } catch (e) {}
+  }
+  tabPopups.closeAll();
   destroyViewPool();
   if (warmWindow && !warmWindow.isDestroyed()) {
     try { warmWindow.destroy(); } catch (e) {}
@@ -8470,6 +8513,7 @@ require('./main/ipc/tabs')({
   claimWarmWindow,
   clampSidebarWidth,
   clearOverlayTeardown,
+  closeTabPopupWindows: (tabId) => tabPopups.closeForTab(tabId),
   createBrowserWindow,
   fetchProviderSuggestions,
   fs,
@@ -8506,6 +8550,7 @@ require('./main/ipc/tabs')({
   setupTabView,
   stopMediaVideoStream,
   stopSidebarResizeTracking,
+  stopTabPlayback,
   syncMediaStateToWindows,
   tabContainers,
   tabFavicons,
