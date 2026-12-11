@@ -2,6 +2,8 @@
 // navigation, suggestions, tab ownership and previews, detaching and zoom.
 // Window/tab state and the view pool stay in the main process; the reassigned
 // media bookkeeping values are reached through getter/setter pairs.
+const { computeSuggestionOverlayLayout } = require('../../suggestion-layout');
+
 module.exports = function registerTabIpc(deps) {
   const {
     ipcMain,
@@ -999,17 +1001,25 @@ ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight,
   clearOverlayTeardown(state, 'suggestions');
   const suggestionsView = state.suggestionsView;
 
+  // The dropdown is display-only: its WebContentsView must never keep native
+  // keyboard focus (attaching or resizing one can take it, notably on Wayland).
+  // Losing focus mid-word is what made the address bar look dehighlighted, so
+  // hand the caret back to the chrome before the next keystroke lands.
+  const keepChromeFocused = () => {
+    if (!win || win.isDestroyed() || !win.isFocused()) return;
+    if (!win.webContents || win.webContents.isDestroyed() || win.webContents.isFocused()) return;
+    try { win.webContents.focus(); } catch (e) {}
+  };
+
   if (!suggestions || suggestions.length === 0) {
     hideSuggestionsView(win);
     return;
   }
 
-  const paddingOffset = 16;
-  const cardHeight = suggestions.length * 30 + 12;
-  const height = cardHeight + (paddingOffset * 2);
-  const x = Math.round(bounds.x - paddingOffset);
-  const y = Math.round(bounds.y + 4 - paddingOffset);
-  const width = Math.round(bounds.width + (paddingOffset * 2));
+  // The card is measured from the bar's own rect, so it stays centred on the
+  // bar wherever the toolbar puts it: top toolbar, chrome panel, sidebar, or
+  // against a window edge.
+  const layout = computeSuggestionOverlayLayout(bounds, win.getContentBounds(), suggestions.length);
 
   const itemsHtml = suggestions.map((sug, idx) => {
     const isSelected = idx === selectedIndex;
@@ -1030,10 +1040,12 @@ ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight,
 
   if (!win.contentView.children.includes(suggestionsView)) {
     win.contentView.addChildView(suggestionsView);
+    keepChromeFocused();
   }
-  suggestionsView.setBounds({ x, y, width, height });
+  suggestionsView.setBounds(layout.view);
+  keepChromeFocused();
 
-  const script = `if (window.updateContent) { window.updateContent(${JSON.stringify(itemsHtml)}, ${isLight ? 'true' : 'false'}, ${JSON.stringify(palette)}); }`;
+  const script = `if (window.updateContent) { window.updateContent(${JSON.stringify(itemsHtml)}, ${isLight ? 'true' : 'false'}, ${JSON.stringify(palette)}, ${JSON.stringify(layout.card)}); }`;
   suggestionsView.webContents.executeJavaScript(script).catch(() => {});
 });
 

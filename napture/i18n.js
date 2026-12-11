@@ -414,6 +414,7 @@ const TRANSLATIONS = {
     security_ne_protocol: 'Authoritative Neweb Protocol (ne://)',
     security_local_file: 'Local System File',
     security_not_secure_http: 'Connection is not secure (HTTP)',
+    site_information: 'Site information',
 
     // Toolbar customizer
     customizer_workspace_title: 'Drag items into the toolbar, or click to add.',

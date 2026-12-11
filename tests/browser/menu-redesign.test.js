@@ -90,6 +90,11 @@ describe('Popup menu redesign', () => {
   it('tints the address suggestions dropdown with the page palette', () => {
     expect(main).toContain('nb-menu nb-menu--list');
     expect(main).toContain("ipcMain.on('update-suggestions-overlay'");
+    // The dropdown view must hand native keyboard focus back to the chrome, or
+    // the address bar loses its caret while the user is still typing.
+    expect(main).toContain('keepChromeFocused');
+    // The bar stays lit while editing, even when the dropdown holds native focus.
+    expect(chrome).toContain('#address-container.is-editing');
     expect(main).toContain('palette = null');
     expect(renderer).toContain('palette: popupPalette');
     expect(renderer).toContain('buildSitePalette(activeSuggestionTab.themeColor)');

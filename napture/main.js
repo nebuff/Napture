@@ -1758,10 +1758,16 @@ function initSuggestionsView(win, state) {
       background: transparent !important;
       overflow: hidden;
       margin: 0;
-      /* The view is offset by this padding to leave room for the card shadow. */
-      padding: 16px;
+      padding: 0;
       width: 100vw;
       height: 100vh;
+    }
+    /* Placed by the main process from the address bar's rect, so the card's
+       edges line up with the bar and it follows the bar anywhere in the chrome. */
+    #card {
+      position: absolute;
+      left: 16px;
+      top: 16px;
     }
   </style>
 </head>
@@ -1776,8 +1782,7 @@ function initSuggestionsView(win, state) {
       }
     }
     // The design system owns the menu and row skin; the palette carries the page tone.
-    window.updateContent = function(html, isLight) {
-      const palette = arguments[2];
+    window.updateContent = function(html, isLight, palette, layout) {
       document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
       POPUP_TOKENS.forEach(function(name) {
         document.documentElement.style.removeProperty(name);
@@ -1790,16 +1795,35 @@ function initSuggestionsView(win, state) {
         });
       }
       const card = document.getElementById('card');
-      if (card) card.innerHTML = html;
+      if (card) {
+        card.innerHTML = html;
+        if (layout) {
+          card.style.left = Math.round(layout.left) + 'px';
+          card.style.top = Math.round(layout.top) + 'px';
+          card.style.width = Math.round(layout.width) + 'px';
+        }
+      }
     };
   </script>
 </body>
 </html>`;
 
-  win.contentView.addChildView(state.suggestionsView);
+  // Stay detached until there are rows to show. Attaching a view that is still
+  // loading is what pulled focus off the address bar mid-word: the update
+  // handler attaches an already loaded view and hands native focus back in the
+  // same task, so the bar never visibly unhighlights while typing.
   state.suggestionsView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
   state.suggestionsView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(popupHtml));
   state.isSuggestionsViewLoaded = true;
+
+  // A view that finishes loading while it is on screen can grab native focus.
+  // The dropdown only displays rows, so give the caret back to the address bar.
+  state.suggestionsView.webContents.on('did-finish-load', () => {
+    if (!win || win.isDestroyed() || !win.isFocused()) return;
+    const bounds = state.suggestionsView.getBounds();
+    if (!bounds || !bounds.width || !bounds.height) return;
+    try { win.webContents.focus(); } catch (e) {}
+  });
 }
 
 // ---- Warm Window Pool for instant tab detachment ----
