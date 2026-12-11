@@ -27,6 +27,17 @@ describe('Permission prompt model', () => {
     });
     expect(prompts.describePermissionRequest('geolocation').names).toEqual(['location']);
     expect(prompts.describePermissionRequest('clipboard-read').names).toEqual(['clipboard']);
+    expect(prompts.describePermissionRequest('bluetooth')).toEqual({
+      kind: 'bluetooth',
+      names: ['bluetooth'],
+      choices: ['block', 'allow']
+    });
+    expect(prompts.describePermissionRequest('mediaKeySystem')).toEqual({
+      kind: 'encrypted-media',
+      names: ['encrypted-media'],
+      choices: ['block', 'allow']
+    });
+    expect(prompts.describePermissionRequest('nfc').names).toEqual(['nfc']);
     expect(prompts.describePermissionRequest('clipboard-write')).toBeNull();
     expect(prompts.describePermissionRequest('fullscreen')).toBeNull();
   });

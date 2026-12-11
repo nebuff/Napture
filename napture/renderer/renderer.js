@@ -558,7 +558,10 @@ const PERMISSION_ICONS = {
   microphone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>',
   location: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>',
   notifications: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.7 21a2 2 0 0 1-3.4 0"></path></svg>',
-  clipboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1"></rect></svg>'
+  clipboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1"></rect></svg>',
+  bluetooth: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 10 10-5 4V3l5 4L7 17"></path></svg>',
+  'encrypted-media': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="m10 9 5 3-5 3z"></path></svg>',
+  nfc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8.5a8 8 0 0 0 0 7"></path><path d="M9.5 6a12 12 0 0 0 0 12"></path><path d="M13 3.5a16 16 0 0 1 0 17"></path><path d="M16.5 2v2"></path></svg>'
 };
 let sitePermissionsState = { key: '', list: [], token: 0 };
 let permissionBadgeSignature = '';
@@ -2493,6 +2496,10 @@ function refreshSitePermissions(force) {
     .then((result) => {
       if (token !== sitePermissionsState.token) return sitePermissionsState.list;
       if (!result || !Array.isArray(result.permissions)) return sitePermissionsState.list;
+      // The main process answers for its own active tab; if that is still the
+      // previous site, keep the cache empty instead of pinning its decisions
+      // under this URL.
+      if (result.host && context.host && result.host !== context.host) return sitePermissionsState.list;
       sitePermissionsState = { key, list: result.permissions, token };
       renderPermissionBadges();
       return result.permissions;
@@ -2531,16 +2538,22 @@ function buildSecurityMenuItems() {
 
 function openSecurityMenu() {
   if (!securityBadge || isToolbarCustomizing) return;
-  const items = buildSecurityMenuItems();
-  if (!items.length) return;
-  if (typeof closeAllPopups === 'function') closeAllPopups(securityBadge);
-  if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
-    const rect = securityBadge.getBoundingClientRect();
-    window.naptureAPI.showTabContextMenu(items, {
-      x: Math.max(8, Math.round(rect.left)),
-      y: Math.round(rect.bottom + 6)
-    });
-  }
+  const rect = securityBadge.getBoundingClientRect();
+  const showMenu = () => {
+    const items = buildSecurityMenuItems();
+    if (!items.length) return;
+    if (typeof closeAllPopups === 'function') closeAllPopups(securityBadge);
+    if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+      window.naptureAPI.showTabContextMenu(items, {
+        x: Math.max(8, Math.round(rect.left)),
+        y: Math.round(rect.bottom + 6)
+      });
+    }
+  };
+  // The Permissions rows come from the cached per-site list. Re-ask before
+  // building the menu so a site whose first refresh landed before the window
+  // had an active tab still gets its Permissions submenu.
+  refreshSitePermissions(true).then(showMenu, showMenu);
 }
 
 if (securityBadge) {

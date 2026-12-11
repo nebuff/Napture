@@ -2,8 +2,8 @@
 //
 // Napture used to grant every supported permission silently. The prompt system
 // turns the user-facing permissions (camera, microphone, notifications,
-// location, clipboard reads) into an explicit decision that can be remembered
-// per site and container. Everything here is pure so the main process and the
+// location, clipboard reads, Bluetooth, Encrypted Media and NFC) into an
+// explicit decision that can be remembered per site and container. Everything here is pure so the main process and the
 // tests can share the exact same rules.
 
 const PERMISSION_KINDS = {
@@ -29,12 +29,34 @@ const PERMISSION_KINDS = {
     media: null,
     deviceKind: '',
     names: ['location'],
-    choices: ['block', 'allow']
+    // "Allow this time" keeps the grant for the current visit only, so a site
+    // whose setting is "Ask every time" can grant temporary location access.
+    choices: ['allow', 'once', 'block']
   },
   clipboard: {
     media: null,
     deviceKind: '',
     names: ['clipboard'],
+    choices: ['block', 'allow']
+  },
+  bluetooth: {
+    media: null,
+    deviceKind: '',
+    names: ['bluetooth'],
+    choices: ['block', 'allow']
+  },
+  // Electron reports the Encrypted Media Extensions API as `mediaKeySystem`;
+  // the user-facing name is the DRM/protected-content permission.
+  'encrypted-media': {
+    media: null,
+    deviceKind: '',
+    names: ['encrypted-media'],
+    choices: ['block', 'allow']
+  },
+  nfc: {
+    media: null,
+    deviceKind: '',
+    names: ['nfc'],
     choices: ['block', 'allow']
   },
   // Screen mirroring never remembers a decision: every share starts with the
@@ -78,10 +100,19 @@ function describePermissionRequest(permission, details) {
     return { kind: 'notifications', names: ['notifications'], choices: ['block', 'allow'] };
   }
   if (permission === 'geolocation') {
-    return { kind: 'geolocation', names: ['location'], choices: ['block', 'allow'] };
+    return { kind: 'geolocation', names: ['location'], choices: ['allow', 'once', 'block'] };
   }
   if (permission === 'clipboard-read') {
     return { kind: 'clipboard', names: ['clipboard'], choices: ['block', 'allow'] };
+  }
+  if (permission === 'bluetooth') {
+    return { kind: 'bluetooth', names: ['bluetooth'], choices: ['block', 'allow'] };
+  }
+  if (permission === 'mediaKeySystem') {
+    return { kind: 'encrypted-media', names: ['encrypted-media'], choices: ['block', 'allow'] };
+  }
+  if (permission === 'nfc') {
+    return { kind: 'nfc', names: ['nfc'], choices: ['block', 'allow'] };
   }
   return null;
 }

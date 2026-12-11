@@ -130,35 +130,30 @@
    * current state on the right and the opposite action in its hover submenu.
    * The same rows back the badge's own menu, so both entry points stay in step.
    */
+  function permissionDecisionLabel(decision) {
+    if (decision === 'allow') return translate('permission_allow');
+    if (decision === 'block') return translate('permission_block');
+    return translate('permission_ask_again');
+  }
+
   function buildPermissionSubmenu(permissions) {
     const list = Array.isArray(permissions) ? permissions : [];
     const rows = [];
     for (const permission of list) {
       if (!permission || !permission.name) continue;
-      const allowed = permission.decision === 'allow';
-      const blocked = permission.decision === 'block';
-      const actions = [];
-      if (!allowed) {
-        actions.push({
-          label: translate('permission_allow'),
-          action: 'page-actions-set-permission',
-          payload: { name: permission.name, decision: 'allow' }
-        });
-      }
-      if (!blocked) {
-        actions.push({
-          label: translate('permission_block'),
-          action: 'page-actions-set-permission',
-          payload: { name: permission.name, decision: 'block' }
-        });
-      }
-      if (allowed || blocked) {
-        actions.push({
-          label: translate('permission_ask_again'),
-          action: 'page-actions-set-permission',
-          payload: { name: permission.name, decision: 'ask' }
-        });
-      }
+      const current = permission.decision === 'allow' || permission.decision === 'block'
+        ? permission.decision
+        : 'ask';
+      // Every permission always offers the same three answers: Allow remembers
+      // the grant, Ask every time forgets the decision so the site prompts on
+      // each visit (and that grant is temporary), and Block never lets it ask
+      // again. The current answer is marked instead of being hidden.
+      const actions = ['allow', 'ask', 'block'].map((decision) => ({
+        label: permissionDecisionLabel(decision),
+        action: 'page-actions-set-permission',
+        payload: { name: permission.name, decision },
+        accelerator: decision === current ? translate('current') : ''
+      }));
       rows.push({
         label: permission.label || permission.name,
         accelerator: permissionStateLabel(permission.decision),
