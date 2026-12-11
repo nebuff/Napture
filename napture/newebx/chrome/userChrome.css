@@ -5389,6 +5389,13 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
   display: none;
 }
 
+/* Folders in a horizontal bar always open in the popup menu. The inline tree
+   is a vertical-panel affordance: expanding it here would push the rest of the
+   bar sideways, so keep it closed even when a saved folder state says open. */
+.chrome-panel--horizontal .panel-widget--bookmarks .bookmark-children-wrapper {
+  display: none;
+}
+
 .chrome-panel--horizontal .panel-widget--bookmarks .bookmark-children {
   flex-direction: row;
   gap: 4px;
@@ -7294,11 +7301,21 @@ body.has-light-theme .panel-palette-brand-logo {
   gap: 8px;
 }
 
+/* Labelled pins in a horizontal bar hug their labels and only shrink when the
+   strip runs out of room. They sit flush with just the small grid gap between
+   them, and no label is cut while the bar still has space. */
+.chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
 .chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] .shortcuts-grid {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
+  min-width: 0;
   min-height: 0;
   padding: 2px;
 }
@@ -7306,17 +7323,23 @@ body.has-light-theme .panel-palette-brand-logo {
 .chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] .shortcut-btn {
   width: auto;
   min-width: 0;
-  max-width: 170px;
+  max-width: none;
   height: 30px;
   min-height: 30px;
   aspect-ratio: auto;
   padding: 0 8px;
   gap: 6px;
+  flex: 0 1 auto;
+}
+
+.chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] .shortcut-icon {
   flex-shrink: 0;
 }
 
 .chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] .shortcut-label {
-  max-width: 118px;
+  min-width: 0;
+  max-width: none;
+  flex: 1 1 auto;
 }
 
 /* Icons-only pinned sites are bare favicon squares in every placement: an
@@ -7616,23 +7639,25 @@ body.has-light-theme .panel-palette-brand-logo {
 }
 
 /* Full-width bookmarks in a horizontal panel read like the tab strip, with a
-   favicon and title per entry instead of a 32px tile. */
+   favicon and title per entry instead of a 32px tile. The widget and its
+   entries hug their titles, so nothing is truncated while the bar has room;
+   they only shrink when the strip is genuinely full. */
 .chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] {
-  flex: 1 1 260px;
+  flex: 0 1 auto;
   width: auto;
   min-width: 0;
 }
 
 .chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] #bookmarks-container {
-  gap: 3px;
+  gap: 4px;
 }
 
 .chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-item,
 #header-bar .panel-widget--bookmarks[data-display="full"] .bookmark-item {
-  width: 190px;
-  min-width: 190px;
-  max-width: 230px;
-  flex: 0 0 190px;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  flex: 0 1 auto;
   height: 32px;
   min-height: 32px;
   padding: 0 8px !important;
@@ -7641,8 +7666,26 @@ body.has-light-theme .panel-palette-brand-logo {
   margin: 0;
 }
 
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-folder-group {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 4px;
+}
+
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-children-wrapper,
+.chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-children {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 4px;
+}
+
 .chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-item .tab-title {
   display: block !important;
+  /* The base tab title has flex-basis 0, which lets a content-sized bookmark
+     collapse to its favicon and truncate even when the bar is wide. A content
+     basis makes the tile measure the whole name first; it only shrinks when
+     the strip really is full. */
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7938,10 +7981,10 @@ body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] .tabs-
 
 .chrome-panel--horizontal .panel-widget--bookmarks[data-display="full"] .bookmark-item,
 #header-bar .panel-widget--bookmarks[data-display="full"] .bookmark-item {
-  width: calc(190px * var(--panel-scale, 1));
-  min-width: calc(190px * var(--panel-scale, 1));
-  max-width: calc(230px * var(--panel-scale, 1));
-  flex-basis: calc(190px * var(--panel-scale, 1));
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  flex: 0 1 auto;
   height: calc(32px * var(--panel-scale, 1));
   min-height: calc(32px * var(--panel-scale, 1));
   padding-left: calc(8px * var(--panel-scale, 1)) !important;
@@ -7961,7 +8004,8 @@ body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] .tabs-
 .chrome-panel--horizontal .panel-widget--pinned[data-display="rows"] .shortcut-btn {
   height: calc(30px * var(--panel-scale, 1));
   min-height: calc(30px * var(--panel-scale, 1));
-  max-width: calc(170px * var(--panel-scale, 1));
+  min-width: 0;
+  max-width: none;
   padding-left: calc(8px * var(--panel-scale, 1));
   padding-right: calc(8px * var(--panel-scale, 1));
   gap: calc(6px * var(--panel-scale, 1));

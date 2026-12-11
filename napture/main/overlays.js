@@ -747,7 +747,10 @@ function ensureContextMenuOverlay(win, state) {
       placePanel(panel, level + 1);
       panel.classList.remove('is-hidden');
       // Line the panel up with the row that opened it, inside this overlay.
-      const parentTop = level > 0 ? panelForLevel(level).offsetTop : 0;
+      // The parent panel's offset matters too: a menu anchored above a bottom
+      // bar is bottom-aligned, not at the top of the overlay.
+      const parentPanel = panelForLevel(level);
+      const parentTop = parentPanel ? parentPanel.offsetTop : 0;
       const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight);
       panel.style.top = Math.max(0, Math.min(parentTop + item.offsetTop, maxTop)) + 'px';
       clearExpanded();
@@ -761,7 +764,7 @@ function ensureContextMenuOverlay(win, state) {
     window.__submenus = [];
     window.pendingUpdate = null;
     // The design system owns the skin; the palette carries the page tone.
-    window.updateContent = function(html, isLight, palette, submenus, submenuSide, depth, hoverClose) {
+    window.updateContent = function(html, isLight, palette, submenus, submenuSide, depth, hoverClose, alignBottom) {
       window.pendingUpdate = null;
       const container = document.getElementById('menuContainer');
       if (!container) return;
@@ -790,6 +793,12 @@ function ensureContextMenuOverlay(win, state) {
       container.innerHTML = html;
       container.classList.remove('is-hidden');
       placePanel(container, 0);
+      // The overlay is sized for the parent menu plus its nested panels. When
+      // it was anchored above a bottom bar, bottom-align the parent so it sits
+      // just above that bar while the nested panels use the room above.
+      container.style.top = alignBottom
+        ? Math.max(0, window.innerHeight - container.offsetHeight) + 'px'
+        : '0px';
       hoverCloseEnabled = !!hoverClose;
       menuPointerInside = false;
     };
@@ -878,7 +887,7 @@ function ensureContextMenuOverlay(win, state) {
     const pending = state.pendingContextMenu;
     state.pendingContextMenu = null;
     if (pending) {
-      showCustomContextMenu(pending.template, pending.x, pending.y, pending.target);
+      showCustomContextMenu(pending.template, pending.x, pending.y, pending.target, pending.options);
     }
   });
   state.contextMenuView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(popupHtml));
@@ -892,6 +901,12 @@ function showCustomContextMenu(template, x, y, webContentsTarget, options) {
     const state = getWindowState(win);
     if (!state) return;
     const hoverClose = !!(options && options.hoverClose);
+    // A caller can anchor the menu to the panel it belongs to, so a brand menu
+    // docked in the bottom bar opens above the bar instead of under the pointer.
+    const placement = options && (options.placement === 'above' || options.placement === 'below')
+      ? options.placement
+      : null;
+    const anchorRect = placement && options.anchor ? options.anchor : null;
     state.isContextMenuHovered = false;
 
     hideExtensionPopup(win);
@@ -901,7 +916,7 @@ function showCustomContextMenu(template, x, y, webContentsTarget, options) {
       ensureContextMenuOverlay(win, state);
     }
     if (!state.isContextMenuViewLoaded) {
-      state.pendingContextMenu = { template, x, y, target: webContentsTarget };
+      state.pendingContextMenu = { template, x, y, target: webContentsTarget, options };
       return;
     }
     const contextMenuView = state.contextMenuView;
@@ -1013,9 +1028,19 @@ function showCustomContextMenu(template, x, y, webContentsTarget, options) {
         finalX = Math.max(8, winContentBounds.width - menuWidth - 8);
       }
     }
+    if (anchorRect) {
+      const anchorTop = Number(anchorRect.top);
+      const anchorBottom = Number(anchorRect.bottom);
+      if (placement === 'above' && Number.isFinite(anchorTop)) {
+        finalY = Math.round(anchorTop - menuHeight - 8);
+      } else if (placement === 'below' && Number.isFinite(anchorBottom)) {
+        finalY = Math.round(anchorBottom + 8);
+      }
+    }
     if (finalY + menuHeight > winContentBounds.height) {
       finalY = Math.max(8, winContentBounds.height - menuHeight - 8);
     }
+    finalY = Math.max(8, finalY);
 
     if (win.contentView && win.contentView.children) {
       if (!win.contentView.children.includes(contextMenuView)) {
@@ -1043,7 +1068,11 @@ function showCustomContextMenu(template, x, y, webContentsTarget, options) {
       submenus.map((submenu) => ({ html: submenu.html })),
       submenuSide,
       menuDepthCount,
-      hoverClose
+      hoverClose,
+      // A menu reserved above a bottom bar is taller than its visible parent;
+      // the popup hangs the parent at the bottom of that box so it stays near
+      // the bar instead of floating at the top of the reserved space.
+      placement === 'above'
     ];
 
     const updateScript = `(function() {

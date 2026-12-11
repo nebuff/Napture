@@ -123,6 +123,18 @@ function isFolderMenuEnabled() {
   return false;
 }
 
+// A horizontal bookmark strip has no room for an expanded folder tree: opening
+// one inline would push the rest of the bar sideways. Folders there always use
+// the popup menu, whatever the "Open Folders in a Menu" setting says.
+function isHorizontalPanelAnchor(el) {
+  const panel = el && el.closest ? el.closest('.chrome-panel') : null;
+  return Boolean(panel && panel.classList && panel.classList.contains('chrome-panel--horizontal'));
+}
+
+function folderUsesMenu(anchor) {
+  return isFolderMenuEnabled() || isHorizontalPanelAnchor(anchor);
+}
+
 // Convert a folder tree into menu rows. Nested folders become submenus, and a
 // leaf keeps the bookmark id so the click can open it with its saved tab and
 // container instead of treating it as a fresh URL.
@@ -164,14 +176,33 @@ function openBookmarkFolderMenu(folder, anchor) {
   // window and flips submenus to the left when there is no room on the right.
   activeFolderMenuId = folder && folder.id ? folder.id : null;
   const rect = anchor.getBoundingClientRect();
-  api.showToolbarFolderMenu({
+  // A folder docked in a top or bottom bar opens its menu off the bar edge:
+  // below a top bar, above a bottom bar, instead of over the bar itself.
+  const panelEl = anchor.closest ? anchor.closest('.chrome-panel') : null;
+  const edge = panelEl && panelEl.dataset ? panelEl.dataset.edge : '';
+  const horizontalPanel = panelEl && (edge === 'top' || edge === 'bottom') && panelEl.getBoundingClientRect
+    ? panelEl.getBoundingClientRect()
+    : null;
+  const payload = {
     items: items,
-    x: Math.round(rect.right + 4),
-    y: Math.round(rect.top),
+    x: Math.round(horizontalPanel ? rect.left : rect.right + 4),
+    y: Math.round(horizontalPanel
+      ? (edge === 'bottom' ? horizontalPanel.top : horizontalPanel.bottom)
+      : rect.top),
     // Hover-opened menus follow the pointer: leaving the folder or the menu
     // closes them again. Click-opened menus keep the usual dismiss rules.
     hoverClose: isFolderHoverEnabled()
-  });
+  };
+  if (horizontalPanel) {
+    payload.placement = edge === 'bottom' ? 'above' : 'below';
+    payload.anchor = {
+      top: horizontalPanel.top,
+      bottom: horizontalPanel.bottom,
+      left: horizontalPanel.left,
+      right: horizontalPanel.right
+    };
+  }
+  api.showToolbarFolderMenu(payload);
   return true;
 }
 
@@ -583,6 +614,8 @@ function renderCustomBookmarks() {
   container.innerHTML = '';
   
   const currentList = (typeof window !== 'undefined' && Array.isArray(window.customBookmarks)) ? window.customBookmarks : customBookmarks;
+  const horizontalFolders = isHorizontalPanelAnchor(container);
+  const folderMenuOnly = isFolderMenuEnabled() || horizontalFolders;
   const section = container.closest ? container.closest('.bookmarks-section') : null;
   if (section) {
     if ((currentList || []).length === 0) {
@@ -716,8 +749,10 @@ function renderCustomBookmarks() {
       });
 
       if (item.type === 'folder') {
-        const isDirectlyOpen = Boolean(item.isOpen) && !isFolderMenuEnabled();
-        const hasActive = hasActiveDescendant(item);
+        const isDirectlyOpen = Boolean(item.isOpen) && !folderMenuOnly;
+        // Menu mode still reveals a folder that holds the active bookmark in a
+        // vertical panel; only a horizontal bar suppresses the inline tree.
+        const hasActive = !horizontalFolders && hasActiveDescendant(item);
         const hasRenaming = Boolean(item._pendingRename || hasRenamingDescendant(item));
         const hasGrace = _renameGraceFolderIds.has(item.id);
         const shouldBeOpenInRender = isDirectlyOpen || hasRenaming || hasGrace;
@@ -815,7 +850,7 @@ function renderCustomBookmarks() {
           // Hover opens the folder menu too. The flag stops the repeated
           // mousemove events from re-showing the menu while the pointer stays
           // on the folder.
-          if (isFolderMenuEnabled()) {
+          if (folderUsesMenu(btn)) {
             if (btn.dataset.menuOpened === 'true') return;
             btn.dataset.menuOpened = 'true';
             openBookmarkFolderMenu(item, btn);
@@ -890,9 +925,17 @@ function renderCustomBookmarks() {
           }
           // Menu mode keeps the inline tree closed; the folder's bookmarks
           // appear in the shared popup menu instead.
-          if (isFolderMenuEnabled() && openBookmarkFolderMenu(item, btn)) {
-            e.stopPropagation();
-            return;
+          if (folderUsesMenu(btn)) {
+            if (openBookmarkFolderMenu(item, btn)) {
+              e.stopPropagation();
+              return;
+            }
+            // A horizontal bar must never fall back to the inline tree, even
+            // if the native menu is unavailable.
+            if (isHorizontalPanelAnchor(btn)) {
+              e.stopPropagation();
+              return;
+            }
           }
           const liveItem = (item && item.id) ? (findBookmark(currentList, item.id)?.item || item) : item;
           liveItem.isOpen = !liveItem.isOpen;
@@ -2279,12 +2322,14 @@ function updateActiveBookmark() {
       const btn = btnMapById.get(item.id) || null;
       if (item.type === 'folder' || item.children) {
         const wrapper = btn ? btn.nextElementSibling : null;
-        const hasActive = hasActiveDescendant(item);
+        const horizontalFolders = isHorizontalPanelAnchor(btn);
+        const menuOnly = isFolderMenuEnabled() || horizontalFolders;
+        const hasActive = !horizontalFolders && hasActiveDescendant(item);
         const hasRenaming = Boolean(item._pendingRename || hasRenamingDescendant(item));
         const hasGrace = _renameGraceFolderIds.has(item.id);
-        const isDirectlyOpen = Boolean(item.isOpen) && !isFolderMenuEnabled();
-        const isMenuTarget = menuTargetFolderIds.has(item.id);
-        const isCurrentlyHovered = isFolderHoverEnabled() && Boolean(btn && btn.dataset && btn.dataset.hovered === 'true');
+        const isDirectlyOpen = Boolean(item.isOpen) && !menuOnly;
+        const isMenuTarget = !horizontalFolders && menuTargetFolderIds.has(item.id);
+        const isCurrentlyHovered = !horizontalFolders && isFolderHoverEnabled() && Boolean(btn && btn.dataset && btn.dataset.hovered === 'true');
         const shouldBeOpen = isDirectlyOpen || Boolean(isMenuTarget) || isCurrentlyHovered || hasRenaming || hasGrace;
         const isThisFolderMinimizedWithActive = !shouldBeOpen && hasActive;
         const isWrapperCollapsed = !shouldBeOpen && !hasActive;
