@@ -72,7 +72,10 @@ module.exports = function registerContextMenuIpc(deps) {
 
       const template = buildTemplate(items);
 
-      showCustomContextMenu(template, coords ? coords.x : null, coords ? coords.y : null, event.sender);
+      showCustomContextMenu(template, coords ? coords.x : null, coords ? coords.y : null, event.sender, {
+        placement: coords ? coords.placement : null,
+        anchor: coords ? coords.anchor : null
+      });
     } catch (err) {
       console.error('[ContextMenu] show-tab-context-menu error:', err);
     }
@@ -113,7 +116,9 @@ module.exports = function registerContextMenuIpc(deps) {
       const template = buildFolderTemplate(data.items);
 
       showCustomContextMenu(template, data.x, data.y, event.sender, {
-        hoverClose: !!data.hoverClose
+        hoverClose: !!data.hoverClose,
+        placement: data.placement,
+        anchor: data.anchor
       });
     } catch (err) {
       console.error('[ContextMenu] show-toolbar-folder-menu error:', err);

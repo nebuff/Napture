@@ -348,6 +348,12 @@
     const entry = BASE_CATALOG.find((candidate) => candidate.id === item.id);
     if (!entry) return null;
     const widget = { id: entry.id, type: entry.type, enabled: true };
+    if (entry.type === 'bookmarks') {
+      const width = Number(item.width);
+      if (Number.isFinite(width) && width > 0) {
+        widget.width = clamp(Math.round(width), WIDGET_WIDTH_MIN, WIDGET_WIDTH_MAX);
+      }
+    }
     const display = widgetDisplay(widget);
     if (display) widget.display = display;
     return widget;
@@ -444,9 +450,11 @@
         type: known ? known.type : type,
         enabled: raw.enabled !== false
       };
-      if (normalized.type === 'urlbar') {
+      if (normalized.type === 'urlbar' || normalized.type === 'bookmarks') {
         const width = Number(raw.width);
-        if (Number.isFinite(width)) normalized.width = clamp(Math.round(width), WIDGET_WIDTH_MIN, WIDGET_WIDTH_MAX);
+        if (Number.isFinite(width) && width > 0) {
+          normalized.width = clamp(Math.round(width), WIDGET_WIDTH_MIN, WIDGET_WIDTH_MAX);
+        }
       }
       const display = widgetDisplay({ type: normalized.type, display: raw.display });
       if (display) normalized.display = display;
@@ -1804,7 +1812,7 @@
 
   function applyWidgetWidth(wrapper, item, panel) {
     if (!wrapper) return;
-    if (item.type !== 'urlbar' || !isHorizontal(panel) || !item.width) {
+    if ((item.type !== 'urlbar' && item.type !== 'bookmarks') || !isHorizontal(panel) || !item.width) {
       wrapper.style.removeProperty('flex');
       wrapper.style.removeProperty('width');
       return;
@@ -1868,12 +1876,17 @@
       // (address input, bookmark, window buttons) from firing while dragging.
       wrapper.appendChild(makeDiv('panel-widget-shield'));
 
-      if (item.type === 'urlbar' && isHorizontal(panel)) {
+      if ((item.type === 'urlbar' || item.type === 'bookmarks') && isHorizontal(panel)) {
+        const isBookmarks = item.type === 'bookmarks';
         const widthHandle = makeDiv('panel-widget-width-resizer');
         widthHandle.setAttribute('role', 'separator');
         widthHandle.setAttribute('aria-orientation', 'vertical');
-        widthHandle.title = tOr('panel_resize_address_tip', 'Drag to resize the address bar. Double-click to reset.');
-        widthHandle.setAttribute('aria-label', tOr('panel_resize_address', 'Resize address bar'));
+        widthHandle.title = isBookmarks
+          ? tOr('panel_resize_bookmarks_tip', 'Drag to resize the bookmarks widget. Double-click to reset.')
+          : tOr('panel_resize_address_tip', 'Drag to resize the address bar. Double-click to reset.');
+        widthHandle.setAttribute('aria-label', isBookmarks
+          ? tOr('panel_resize_bookmarks', 'Resize bookmarks widget')
+          : tOr('panel_resize_address', 'Resize address bar'));
         widthHandle.addEventListener('pointerdown', (event) => beginWidgetWidthResize(event, widthHandle, panel.id, item.id));
         widthHandle.addEventListener('dblclick', (event) => {
           event.preventDefault();

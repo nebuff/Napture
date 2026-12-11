@@ -4913,6 +4913,33 @@ function resetNaptureMainMenuPosition() {
   naptureMainMenu.style.maxHeight = '';
 }
 
+// The brand mark can be docked in any panel. In a top or bottom bar the menu
+// should hang off the bar itself: below a top bar, above a bottom bar. Other
+// panels keep the usual pointer/native placement.
+function brandMenuPanelPlacement() {
+  if (!brandMenuBtn || typeof brandMenuBtn.getBoundingClientRect !== 'function') return null;
+  if (typeof brandMenuBtn.closest !== 'function') return null;
+  const panelEl = brandMenuBtn.closest('.chrome-panel');
+  if (!panelEl || typeof panelEl.getBoundingClientRect !== 'function') return null;
+  const edge = panelEl.dataset ? panelEl.dataset.edge : '';
+  if (edge !== 'top' && edge !== 'bottom') return null;
+  const brandRect = brandMenuBtn.getBoundingClientRect();
+  const panelRect = panelEl.getBoundingClientRect();
+  // An unmeasured panel (hidden, or a test DOM) cannot anchor anything; fall
+  // back to the pointer so the menu still opens where it was clicked.
+  if (!(panelRect.width > 0 && panelRect.height > 0)) return null;
+  return {
+    x: Math.round(brandRect.left),
+    placement: edge === 'bottom' ? 'above' : 'below',
+    anchor: {
+      top: panelRect.top,
+      bottom: panelRect.bottom,
+      left: panelRect.left,
+      right: panelRect.right
+    }
+  };
+}
+
 function openNaptureMainMenu(options = {}) {
   if (!naptureMainMenu) return;
 
@@ -4935,7 +4962,12 @@ function openNaptureMainMenu(options = {}) {
       x = x === null ? anchor.left : x;
       y = y === null ? anchor.bottom : y;
     }
-    window.naptureAPI.showTabContextMenu(buildNaptureMenuItems(), { x, y });
+    const coords = { x, y };
+    if ((options.placement === 'above' || options.placement === 'below') && options.anchor) {
+      coords.placement = options.placement;
+      coords.anchor = options.anchor;
+    }
+    window.naptureAPI.showTabContextMenu(buildNaptureMenuItems(), coords);
     naptureMenuOpen = true;
     return;
   }
@@ -4949,6 +4981,10 @@ function openNaptureMainMenu(options = {}) {
   // instead of being squeezed into the 52px rail.
   let x = Number.isFinite(options.x) ? options.x : null;
   let y = Number.isFinite(options.y) ? options.y : null;
+  const placement = (options.placement === 'above' || options.placement === 'below') && options.anchor
+    ? options.placement
+    : null;
+  const menuAnchor = placement ? options.anchor : null;
   if (sidebarCollapsed && (x === null || y === null) && brandMenuBtn && brandMenuBtn.getBoundingClientRect) {
     const rect = brandMenuBtn.getBoundingClientRect();
     x = x === null ? rect.left : x;
@@ -4962,7 +4998,15 @@ function openNaptureMainMenu(options = {}) {
     const menuHeight = naptureMainMenu.offsetHeight || 320;
     const maxLeft = Math.max(8, sidebarWidth - menuWidth - 8);
     const left = Math.max(8, Math.min(x, maxLeft));
-    const top = Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8));
+    let top;
+    if (placement === 'above' && menuAnchor) {
+      top = Math.round(menuAnchor.top - menuHeight - 8);
+    } else if (placement === 'below' && menuAnchor) {
+      top = Math.round(menuAnchor.bottom + 8);
+    } else {
+      top = Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8));
+    }
+    top = Math.max(8, Math.min(top, window.innerHeight - menuHeight - 8));
     naptureMainMenu.style.left = `${left}px`;
     naptureMainMenu.style.top = `${top}px`;
     naptureMainMenu.style.maxHeight = `${Math.max(120, window.innerHeight - top - 8)}px`;
@@ -5009,18 +5053,40 @@ if (brandMenuBtn && naptureMainMenu) {
     // The menu is an overlay, so it opens from the collapsed rail too; opening
     // it must not expand the sidebar the user deliberately collapsed.
 
+    const placementInfo = brandMenuPanelPlacement();
+    const placedY = placementInfo
+      ? (placementInfo.placement === 'above' ? placementInfo.anchor.top : placementInfo.anchor.bottom)
+      : null;
+
     if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
       const rect = brandMenuBtn.getBoundingClientRect();
       const keyboardOpen = e.detail === 0;
-      const x = !keyboardOpen && Number.isFinite(e.clientX) ? e.clientX : rect.left;
-      const y = !keyboardOpen && Number.isFinite(e.clientY) ? e.clientY : rect.bottom;
-      openNaptureMainMenu({ x, y, toggle: true });
+      const x = placementInfo
+        ? placementInfo.x
+        : (!keyboardOpen && Number.isFinite(e.clientX) ? e.clientX : rect.left);
+      const y = placementInfo
+        ? placedY
+        : (!keyboardOpen && Number.isFinite(e.clientY) ? e.clientY : rect.bottom);
+      openNaptureMainMenu({
+        x, y, toggle: true,
+        placement: placementInfo ? placementInfo.placement : undefined,
+        anchor: placementInfo ? placementInfo.anchor : undefined
+      });
       return;
     }
 
     const willOpen = naptureMainMenu.classList.contains('hidden') || naptureMainMenu.classList.contains('closing');
     if (willOpen) {
-      openNaptureMainMenu();
+      if (placementInfo) {
+        openNaptureMainMenu({
+          x: placementInfo.x,
+          y: placedY,
+          placement: placementInfo.placement,
+          anchor: placementInfo.anchor
+        });
+      } else {
+        openNaptureMainMenu();
+      }
     } else {
       resetNaptureMainMenuPosition();
       hidePanel(naptureMainMenu);

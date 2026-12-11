@@ -1128,6 +1128,12 @@ describe('Toolbar panel layouts', () => {
       expect(ids).toContain('address-container');
       expect(new Set(ids).size).toBe(ids.length);
 
+      // Templates carry the bookmark widget configuration, so applying one
+      // restores its display mode rather than leaving the default implicit.
+      for (const widget of widgets.filter((candidate) => candidate.id === 'bookmarks')) {
+        expect(['full', 'icons']).toContain(widget.display);
+      }
+
       if (theme.id === 'chrome') {
         expect(panels.some((panel) => panel.id === 'panel-sidebar')).toBe(false);
         expect(panels.filter((panel) => panel.edge === 'top')).toHaveLength(3);
@@ -1322,7 +1328,10 @@ describe('Saved panel layouts', () => {
       version: 4,
       panels: [
         { id: 'panel-top', edge: 'top', thickness: 44, widgets: [{ id: 'brand-menu-btn', type: 'brand', enabled: true }] },
-        { id: 'panel-sidebar', edge: 'right', thickness: 260, widgets: [{ id: 'tabs', type: 'tabs', enabled: true }] }
+        { id: 'panel-sidebar', edge: 'right', thickness: 260, widgets: [
+          { id: 'tabs', type: 'tabs', enabled: true },
+          { id: 'bookmarks', type: 'bookmarks', enabled: true, display: 'icons', width: 320 }
+        ] }
       ]
     };
     const api = {
@@ -1358,6 +1367,9 @@ describe('Saved panel layouts', () => {
       expect(entries[0].name).toBe('Wide sidebar');
       // The saved copy is the live layout, including a moved sidebar.
       expect(entries[0].layout.panels[1].edge).toBe('right');
+      // Widget configuration travels with the saved layout.
+      expect(entries[0].layout.panels[1].widgets.find((widget) => widget.id === 'bookmarks'))
+        .toMatchObject({ display: 'icons', width: 320 });
 
       const row = document.querySelector('[data-saved-layout-id]');
       expect(row).not.toBeNull();
@@ -1367,6 +1379,8 @@ describe('Saved panel layouts', () => {
       await new Promise((resolve) => setTimeout(resolve, 40));
       const applied = savedSettings.filter((entry) => entry.key === 'panelLayout').pop();
       expect(JSON.parse(applied.value).panels[1].edge).toBe('right');
+      expect(JSON.parse(applied.value).panels[1].widgets.find((widget) => widget.id === 'bookmarks'))
+        .toMatchObject({ display: 'icons', width: 320 });
     } finally {
       dom.window.close();
     }

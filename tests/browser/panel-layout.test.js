@@ -1056,6 +1056,8 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks \.bookmark-item\s*\{[^}]*width:\s*32px/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks \.bookmark-item \.tab-title\s*\{[^}]*display:\s*none/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks \.bookmark-folder-group\s*\{[^}]*flex-direction:\s*row/s);
+    // Horizontal folders open in the popup menu, never the inline tree.
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks \.bookmark-children-wrapper\s*\{[^}]*display:\s*none/s);
     // Tabs keep their labels in every orientation.
     expect(CHROME_CSS).not.toMatch(/\.chrome-panel--vertical \.panel-widget--tabs \.tab\s*\{[^}]*width:\s*32px/s);
     expect(CHROME_CSS).not.toMatch(/\.chrome-panel--vertical \.panel-widget--tabs \.tab \.tab-title\s*\{[^}]*display:\s*none/s);
@@ -1284,6 +1286,98 @@ describe('KDE-style panel and widget chrome', () => {
     handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
     address = panelLayout.getLayout().panels[0].widgets.find((widget) => widget.id === 'address-container');
     expect(address.width).toBeUndefined();
+  });
+
+  it('keeps bookmark widget display and width when a saved layout is applied', () => {
+    if (document.body.classList.contains('toolbar-customizing')) {
+      sendTabContextMenuAction('customize-toolbar');
+    }
+    setRendererSetting('panelLayout', JSON.stringify({
+      version: 4,
+      panels: [
+        {
+          id: 'panel-top',
+          edge: 'top',
+          thickness: 44,
+          widgets: [
+            { id: 'brand-menu-btn', type: 'brand', enabled: true },
+            { id: 'address-container', type: 'urlbar', enabled: true }
+          ]
+        },
+        {
+          id: 'panel-bookmarks',
+          edge: 'bottom',
+          thickness: 42,
+          widgets: [
+            { id: 'bookmarks', type: 'bookmarks', enabled: true, display: 'icons', width: 340 }
+          ]
+        }
+      ]
+    }));
+
+    const bookmarks = panelLayout.getLayout().panels
+      .find((panel) => panel.id === 'panel-bookmarks').widgets
+      .find((widget) => widget.id === 'bookmarks');
+    expect(bookmarks.display).toBe('icons');
+    expect(bookmarks.width).toBe(340);
+
+    const wrapper = document.querySelector('#napture-panel-panel-bookmarks [data-widget-id="bookmarks"]');
+    expect(wrapper.dataset.display).toBe('icons');
+    expect(wrapper.style.width).toBe('340px');
+    expect(wrapper.style.flex).toBe('0 1 340px');
+
+    panelLayout.reset();
+  });
+
+  it('lets the bookmarks widget be resized from a drag handle and saves the width', () => {
+    if (document.body.classList.contains('toolbar-customizing')) {
+      sendTabContextMenuAction('customize-toolbar');
+    }
+    setRendererSetting('panelLayout', JSON.stringify({
+      version: 4,
+      panels: [
+        {
+          id: 'panel-top',
+          edge: 'top',
+          thickness: 44,
+          widgets: [
+            { id: 'brand-menu-btn', type: 'brand', enabled: true },
+            { id: 'address-container', type: 'urlbar', enabled: true }
+          ]
+        },
+        {
+          id: 'panel-bookmarks',
+          edge: 'bottom',
+          thickness: 42,
+          widgets: [
+            { id: 'bookmarks', type: 'bookmarks', enabled: true, width: 300 }
+          ]
+        }
+      ]
+    }));
+
+    panelLayout.enterEditMode();
+    const wrapper = document.querySelector('#napture-panel-panel-bookmarks [data-widget-id="bookmarks"]');
+    const handle = wrapper.querySelector('.panel-widget-width-resizer');
+    expect(handle).not.toBeNull();
+
+    handle.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 400 }));
+    window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 460 }));
+    window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 460 }));
+
+    expect(panelLayout.getLayout().panels
+      .find((panel) => panel.id === 'panel-bookmarks').widgets
+      .find((widget) => widget.id === 'bookmarks').width).toBe(360);
+    expect(wrapper.style.flex).toBe('0 1 360px');
+    expect(wrapper.style.width).toBe('360px');
+
+    handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    expect(panelLayout.getLayout().panels
+      .find((panel) => panel.id === 'panel-bookmarks').widgets
+      .find((widget) => widget.id === 'bookmarks').width).toBeUndefined();
+
+    panelLayout.exitEditMode();
+    panelLayout.reset();
   });
 
   it('marks widgets that are already placed while keeping them draggable', () => {
@@ -2392,7 +2486,14 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks\[data-display="icons"\] #bookmarks-container\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*1fr\)/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--bookmarks\[data-display="icons"\] \.bookmark-children-wrapper,[\s\S]*?\{[^}]*display:\s*contents/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\[data-display="icons"\] \.bookmark-item,[\s\S]*?\{[^}]*width:\s*30px/s);
-    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\[data-display="full"\] \.bookmark-item,[\s\S]*?\{[^}]*width:\s*190px/s);
+    // Full-width bookmarks in a horizontal bar hug their titles and only shrink
+    // when the strip is full, with a small margin between entries.
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\[data-display="full"\]\s*\{[^}]*flex:\s*0 1 auto/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\[data-display="full"\] \.bookmark-item,[\s\S]*?\{[^}]*flex:\s*0 1 auto/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\[data-display="full"\] \.bookmark-item,[\s\S]*?\{[^}]*max-width:\s*none/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\[data-display="full"\] #bookmarks-container\s*\{[^}]*gap:\s*4px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--pinned\[data-display="rows"\] \.shortcut-btn\s*\{[^}]*flex:\s*0 1 auto/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--pinned\[data-display="rows"\] \.shortcut-label\s*\{[^}]*max-width:\s*none/s);
     expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--bookmarks\[data-display="full"\] \.bookmark-item \.tab-title\s*\{[^}]*display:\s*block !important/s);
     expect(CHROME_CSS).toMatch(/\.panel-widget-tooltip\s*\{[^}]*position:\s*fixed/s);
     expect(CHROME_CSS).toMatch(/\.panel-widget-config\s*\{[^}]*position:\s*fixed/s);
