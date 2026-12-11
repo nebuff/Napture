@@ -242,7 +242,7 @@ describe('Panel double-click gestures', () => {
     }));
   }
 
-  it('opens a new tab on a non-titlebar panel', () => {
+  it('no longer opens or replaces a tab from empty panel space', () => {
     addTopPanel();
     window.tabs = [];
     window.activeTabId = null;
@@ -250,43 +250,12 @@ describe('Panel double-click gestures', () => {
     window.naptureAPI.createTab = createTabMock;
 
     dblclick(document.querySelector('#header-bar > .panel-widgets'));
-
-    expect(createTabMock).toHaveBeenCalledTimes(1);
-    expect(createTabMock.mock.calls[0][1]).toBe('napture://welcome');
-    expect(window.tabs.length).toBe(1);
-    expect(window.tabs[0].url).toBe('napture://welcome');
-  });
-
-  it('replaces the active tab on Shift + double click', () => {
-    addTopPanel();
-    window.tabs = [{ id: 'tab-replace', url: 'https://example.com', title: 'Example' }];
-    window.activeTabId = 'tab-replace';
-    const createTabMock = jest.fn();
-    const navigateMock = jest.fn();
-    window.naptureAPI.createTab = createTabMock;
-    window.naptureAPI.navigate = navigateMock;
-
     dblclick(document.querySelector('#header-bar > .panel-widgets'), { shiftKey: true });
-
-    expect(createTabMock).not.toHaveBeenCalled();
-    expect(navigateMock).toHaveBeenCalledWith('napture://welcome');
-    expect(window.tabs.length).toBe(1);
-    expect(window.tabs[0].url).toBe('napture://welcome');
-  });
-
-  it('leaves double clicks on the titlebar panel to window dragging', () => {
-    addTopPanel();
-    window.tabs = [];
-    window.activeTabId = null;
-    const createTabMock = jest.fn();
-    window.naptureAPI.createTab = createTabMock;
-
-    const titlebar = document.querySelector('#panel-dock-top > .chrome-panel.panel-window-drag');
-    dblclick(titlebar.querySelector(':scope > .panel-widgets'));
 
     expect(createTabMock).not.toHaveBeenCalled();
     expect(window.tabs.length).toBe(0);
   });
+
 });
 
 describe('New window IPC wiring', () => {

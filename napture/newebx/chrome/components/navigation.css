@@ -48,7 +48,8 @@ body.dragging-pinned-site #tabs-container {
   transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
-/* Empty placeholder shown when there are no regular tabs (pinned/bookmarks excluded) */
+/* Empty placeholder shown when there are no regular tabs (pinned/bookmarks
+   excluded). It is inert: the strip has no double-click shortcut to hint at. */
 .tabs-empty {
   height: 38px;
   display: flex;
@@ -64,15 +65,9 @@ body.dragging-pinned-site #tabs-container {
   margin: 4px 8px;
   text-align: center;
   user-select: none;
-  cursor: pointer;
+  cursor: default;
   background: rgba(255, 255, 255, 0.02);
   transition: all 0.2s ease;
-}
-
-.tabs-empty:hover {
-  background-color: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.18);
-  color: var(--text-primary, #ffffff);
 }
 
 .tab.shift-down,

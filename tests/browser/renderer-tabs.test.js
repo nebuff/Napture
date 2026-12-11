@@ -67,7 +67,7 @@ describe('Renderer tab management', () => {
         title: 'New Tab',
         isLoading: false
       });
-      expect(tabsContainer.querySelector('.tabs-empty')).not.toBeNull();
+      expect(tabsContainer.children).toHaveLength(0);
     });
 
     it('derives titles for internal pages', () => {
