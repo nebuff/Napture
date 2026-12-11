@@ -4084,6 +4084,18 @@ function restoreTabVideoDisplay(targetTabId) {
   const view = tabViews.get(targetTabId);
   if (!view || !view.webContents || view.webContents.isDestroyed()) return;
 
+  // This recovery drives the page's own player (YouTube's wakeUpControls and
+  // setInternalSize, the video transform and a synthetic window resize).
+  // switch-tab asks for it on every presentation, including the first one, so
+  // a page that is still loading used to be nudged while it was parsing: the
+  // player then initialised against a half-built layout and painted nothing but
+  // black until the page was reloaded by hand (issue #160). Only a document
+  // that is already up has a player worth returning to the page.
+  try {
+    if (typeof view.webContents.isLoading === 'function' && view.webContents.isLoading()) return;
+  } catch (e) {}
+  if (view._isWarmingUp) return;
+
   try {
     setViewBackgroundThrottled(view, false);
     if (typeof view.webContents.invalidate === 'function') {
@@ -4092,6 +4104,10 @@ function restoreTabVideoDisplay(targetTabId) {
     executeMediaScript(view.webContents, targetTabId, `
       (function() {
         try {
+          // The page may have started navigating again since the caller checked:
+          // a document that is still parsing builds its player from scratch and
+          // must not be nudged mid-load.
+          if (document.readyState !== 'complete') return true;
           if (window.__naptureCanvas) {
             try {
               window.__naptureCanvas.width = 1;
@@ -4123,7 +4139,9 @@ function restoreTabVideoDisplay(targetTabId) {
             if (typeof ytp.wakeUpControls === 'function') {
               try { ytp.wakeUpControls(); } catch(e) {}
             }
-            if (typeof ytp.setInternalSize === 'function') {
+            // A player without a layout box has no internal size to re-fit; an
+            // early call would lock it to 0 and leave a black player.
+            if (typeof ytp.setInternalSize === 'function' && ytp.clientWidth > 0 && ytp.clientHeight > 0) {
               try { ytp.setInternalSize(); } catch(e) {}
             }
           }
