@@ -13,7 +13,11 @@
 
 ---
 
-[Install Napture](https://napture.xyz/versions.html)
+<div align="center">
+
+  [Install Napture](https://napture.xyz/versions.html)
+
+</div>
 
 ---
 
