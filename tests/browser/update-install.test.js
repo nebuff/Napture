@@ -66,9 +66,10 @@ describe('Linux package installs', () => {
       '/usr/bin/zypper',
       '--non-interactive',
       'install',
-      '--allow-unsigned-rpm',
       '/tmp/napture.rpm'
     ]);
+    // An rpm must be signed; never ask zypper to accept an unsigned one.
+    expect(zypper.args).not.toContain('--allow-unsigned-rpm');
 
     const rpm = buildLinuxPackagePlan('rpm', '/tmp/napture.rpm', {
       resolve: resolver({ ...pkexec, rpm: '/usr/bin/rpm' })
@@ -237,7 +238,9 @@ describe('macOS dmg installs', () => {
     expect(script).toContain('osascript -e');
     expect(script).toContain('install-admin.sh');
     expect(script).toContain("open -n \"$TARGET\"");
-    expect(script).toContain("xattr -dr com.apple.quarantine");
+    // The quarantine flag is left in place; the update was already verified, so
+    // Gatekeeper must still get to judge the new bundle.
+    expect(script).not.toContain("com.apple.quarantine");
     expect(script).toContain("TARGET='/Applications/Napture.app'");
     expect(script).toContain('/tmp/napture-0.22.8-arm64-macos.dmg');
     expect(script).toContain('for candidate in');
