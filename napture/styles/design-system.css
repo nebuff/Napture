@@ -1776,6 +1776,19 @@ svg {
   pointer-events: none;
 }
 
+/* Chromium samples a transparent backdrop root after premultiplication, so a
+   plain blur leaves sharp content behind menus on material pages.
+   napture/alpha-safe-blur.js installs an SVG filter that un-premultiplies the
+   backdrop before blurring and adds `html.nb-alpha-blur` only when it loaded. */
+html.nb-alpha-blur .nb-menu,
+html.nb-alpha-blur .nb-popover,
+html.nb-alpha-blur .nb-tooltip,
+html.nb-alpha-blur[data-nb-surface="page"] .nb-menu,
+html.nb-alpha-blur[data-nb-surface="page"] .nb-popover {
+  backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+  -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+}
+
 /* --------------------------------------------------------------------------
    8.6 Modal / dialog
    -------------------------------------------------------------------------- */

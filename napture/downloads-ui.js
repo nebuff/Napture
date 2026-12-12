@@ -41,6 +41,15 @@ function getSystemPageThemeScript() {
   }
 }
 
+// Alpha-safe backdrop blur for menus on transparent material.
+function getAlphaSafeBlurScript() {
+  try {
+    return require('./src/components/shared-ui').getAlphaSafeBlurScript();
+  } catch (e) {
+    return '';
+  }
+}
+
 function buildDownloadsPage() {
   const lang = (typeof getSetting === 'function' ? getSetting('language', 'en-US') : 'en-US') || 'en-US';
   const t = (k) => (i18n ? i18n.t(k, lang) : k);
@@ -381,6 +390,11 @@ function buildDownloadsPage() {
       min-width: 190px;
       flex-direction: column;
       gap: var(--nb-space-1);
+    }
+
+    html.nb-alpha-blur .popover-menu {
+      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
     }
 
     .popover-menu.active {
@@ -1293,6 +1307,7 @@ function buildDownloadsPage() {
     loadDownloads();
   </script>
 ${getScrollMaskScript()}
+${getAlphaSafeBlurScript()}
 ${getSystemPageThemeScript()}
 </body>
 </html>`;

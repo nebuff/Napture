@@ -27,6 +27,27 @@ function getSharedThemeCss() {
 /** Back-compat alias — older call sites used this name. */
 const getSharedDesignSystemCss = getSharedThemeCss;
 
+const ALPHA_SAFE_BLUR_PATH = path.join(__dirname, '..', '..', 'alpha-safe-blur.js');
+
+let _cachedAlphaSafeBlurScript = null;
+
+/**
+ * The alpha-safe menu blur runtime (napture/alpha-safe-blur.js), inlined for
+ * generated pages. CSS upgrades menus to the SVG filter once this adds
+ * `html.nb-alpha-blur`; documents without it keep the plain blur.
+ */
+function getAlphaSafeBlurScript() {
+  if (_cachedAlphaSafeBlurScript) return _cachedAlphaSafeBlurScript;
+  try {
+    const source = fs.readFileSync(ALPHA_SAFE_BLUR_PATH, 'utf8');
+    _cachedAlphaSafeBlurScript = `<script>\n${source}\n</script>`;
+    return _cachedAlphaSafeBlurScript;
+  } catch (e) {
+    console.error('[AlphaSafeBlur] Failed to load alpha-safe-blur.js:', e);
+  }
+  return '';
+}
+
 const SCROLL_MASK_PATH = path.join(__dirname, '..', '..', 'scroll-mask.js');
 
 let _cachedScrollMaskScript = null;
@@ -133,6 +154,7 @@ module.exports = {
   getSharedThemeCss,
   getSharedDesignSystemCss,
   getSharedScrollMaskScript,
+  getAlphaSafeBlurScript,
   getSystemPageThemeScript,
   generateCommonHead
 };

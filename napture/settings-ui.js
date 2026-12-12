@@ -47,6 +47,15 @@ function getSystemPageThemeScript() {
   }
 }
 
+// Alpha-safe backdrop blur for menus on transparent material.
+function getAlphaSafeBlurScript() {
+  try {
+    return require('./src/components/shared-ui').getAlphaSafeBlurScript();
+  } catch (e) {
+    return '';
+  }
+}
+
 // The release-notes renderer is injected into the settings page script so it
 // can format GitHub markdown without adding a runtime dependency.
 let _releaseNotesSource = null;
@@ -1577,6 +1586,11 @@ function buildSettingsPage(options = {}) {
       flex-direction: column;
       gap: var(--nb-space-1);
       animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
+    }
+
+    html.nb-alpha-blur .customizer-context-menu {
+      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
     }
 
     .customizer-context-menu.hidden {
@@ -6235,6 +6249,7 @@ ${getReleaseNotesSource()}
     }
   </script>
 ${getScrollMaskScript()}
+${getAlphaSafeBlurScript()}
 ${getSystemPageThemeScript()}
 </body>
 </html>`;

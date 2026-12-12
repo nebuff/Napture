@@ -6737,6 +6737,23 @@ body.has-light-theme .panel-palette-brand-logo {
   font-weight: 400;
 }
 
+/* The chrome root is translucent while the window material is on. Chromium
+   samples that backdrop after premultiplication, so upgrade every floating
+   menu to the alpha-safe SVG blur once napture/alpha-safe-blur.js loaded. */
+html.nb-alpha-blur .napture-dropdown-menu,
+html.nb-alpha-blur .menu-submenu,
+html.nb-alpha-blur .quick-menu-panel,
+html.nb-alpha-blur .media-volume-popup,
+html.nb-alpha-blur .active-widgets-cards.is-active-widget-floating,
+html.nb-alpha-blur .toolbar-folder-dropdown,
+html.nb-alpha-blur .omnibar-popup,
+html.nb-alpha-blur .panel-add-menu,
+html.nb-alpha-blur .panel-widget-tooltip,
+html.nb-alpha-blur .panel-widget-config {
+  backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+  -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+}
+
 .container-swatch {
   display: inline-block;
   width: 10px;

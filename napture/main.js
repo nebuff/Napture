@@ -89,7 +89,7 @@ const { getWidevineStatus, registerWidevineCdm, startWidevineComponents } = requ
 // The global design system, inlined into standalone overlay documents that are
 // loaded from a data URL or a temp path where relative stylesheets cannot
 // resolve. shared-ui owns the file lookup and cache.
-const { getSharedThemeCss } = require('./src/components/shared-ui');
+const { getSharedThemeCss, getAlphaSafeBlurScript } = require('./src/components/shared-ui');
 
 function getDesignSystemCss() {
   return getSharedThemeCss();
@@ -1905,6 +1905,7 @@ function initSuggestionsView(win, state) {
 </head>
 <body>
   <div id="card" class="nb-menu nb-menu--list" role="listbox"></div>
+  ${getAlphaSafeBlurScript()}
   <script>
     const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
 

@@ -45,6 +45,28 @@ describe('Popup menu redesign', () => {
     });
   });
 
+  it('upgrades menu blur on transparent material with the alpha-safe filter', () => {
+    const alphaSafe = read('napture/alpha-safe-blur.js');
+    expect(alphaSafe).toContain('nb-alpha-safe-blur');
+    expect(alphaSafe).toContain('feComponentTransfer');
+    expect(alphaSafe).toContain("root.classList.add('nb-alpha-blur')");
+
+    expect(designSystem).toContain('html.nb-alpha-blur .nb-menu');
+    expect(designSystem).toMatch(/html\.nb-alpha-blur \.nb-menu,[\s\S]*?backdrop-filter: url\(#nb-alpha-safe-blur\)/);
+    expect(chrome).toMatch(/html\.nb-alpha-blur \.napture-dropdown-menu,[\s\S]*?backdrop-filter: url\(#nb-alpha-safe-blur\)/);
+    expect(chrome).toMatch(/html\.nb-alpha-blur \.menu-submenu,[\s\S]*?backdrop-filter: url\(#nb-alpha-safe-blur\)/);
+
+    expect(read('napture/renderer/index.html')).toContain('../alpha-safe-blur.js');
+    expect(read('napture/renderer/omnibar-popup.html')).toContain('../alpha-safe-blur.js');
+    expect(settings).toContain('html.nb-alpha-blur .customizer-context-menu');
+    expect(settings).toContain('${getAlphaSafeBlurScript()}');
+    [downloads, history].forEach((source) => {
+      expect(source).toContain('html.nb-alpha-blur .popover-menu');
+      expect(source).toContain('${getAlphaSafeBlurScript()}');
+    });
+    expect(main).toContain('getAlphaSafeBlurScript');
+  });
+
   it('uses flat rows and drawn chevrons for nested panels', () => {
     expect(chrome).toContain('.menu-item.has-submenu::after');
     expect(chrome).toContain('.menu-submenu');

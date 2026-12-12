@@ -92,7 +92,16 @@ With the verified window material active, `html.has-window-material` drops that
 opaque canvas so the blurred chrome behind the view shows through. Cards, lists
 and inputs in the page switch to the glass tokens and get their own
 `backdrop-filter`; the frame tint is slightly darker (`0.76` alpha) so the
-surface stays readable. Without the material, these system pages (Settings,
+surface stays readable.
+
+Chromium samples a transparent backdrop root after alpha premultiplication, so
+a plain `blur()` leaves the content behind a menu sharp on these pages.
+`napture/alpha-safe-blur.js` installs an SVG filter that un-premultiplies the
+backdrop before blurring, then marks `<html class="nb-alpha-blur">`. Menus
+upgrade to `backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%)` only when
+that class is present, so any document without the script keeps the plain blur
+as a fallback. The script is included in the chrome shell, generated system
+pages and the menu overlay documents. Without the material, these system pages (Settings,
 History, Downloads, Grimoire and About) fall back to the last website tone their
 window showed (via `system-page-theme`): the page sets `--nb-bg-app` inline and
 the chrome keeps the same tone, so the original tint stays continuous while a
