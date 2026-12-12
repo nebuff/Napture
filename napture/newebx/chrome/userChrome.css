@@ -148,13 +148,15 @@ body.light-theme.is-material-background {
   display: flex;
   flex-direction: column;
   gap: var(--nb-space-1);
-  background: var(--nb-popup-bg, #12131a);
+  background: var(--nb-popup-glass, var(--nb-popup-bg, #12131a));
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
   border-radius: var(--nb-radius-lg);
   box-shadow: none;
   color: var(--nb-popup-text, #ffffff);
   z-index: 99999;
   overflow: visible;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   -webkit-app-region: no-drag !important;
   animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
   transition: background-color var(--nb-duration-base) ease,
@@ -269,11 +271,13 @@ body.light-theme.is-material-background {
   display: none;
   flex-direction: column;
   gap: var(--nb-space-1);
-  background: var(--nb-popup-bg, #12131a);
+  background: var(--nb-popup-glass, var(--nb-popup-bg, #12131a));
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
   border-radius: var(--nb-radius-lg);
   box-shadow: none;
   color: var(--nb-popup-text, #ffffff);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
 }
 
 .menu-submenu-wrapper {
@@ -1280,9 +1284,9 @@ body.dragging-bookmark .shortcuts-grid {
   left: 8px;
   width: 224px;
   max-height: 400px;
-  background-color: var(--popup-bg);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background-color: var(--nb-popup-glass, var(--popup-bg));
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   border: 1px solid var(--popup-border);
   border-radius: 16px;
   box-shadow: var(--popup-shadow);
@@ -2313,10 +2317,12 @@ body.panel-edit-mode .panel-widget--active.is-empty {
   box-sizing: border-box;
   padding: 8px;
   overflow: auto;
-  background: var(--popup-bg);
+  background: var(--nb-popup-glass, var(--popup-bg));
   border: 1px solid var(--popup-border);
   border-radius: 14px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   -webkit-app-region: no-drag;
 }
 
@@ -2863,9 +2869,9 @@ body.sidebar-collapsed #sidebar .active-widgets-placeholder-text,
   pointer-events: none;
   width: 26px;
   height: 80px;
-  background: var(--popup-bg, #181922);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: var(--nb-popup-glass, var(--popup-bg, #181922));
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   border: 1px solid var(--popup-border, rgba(255, 255, 255, 0.16));
   border-radius: 14px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.35);
@@ -3088,7 +3094,7 @@ body.sidebar-collapsed #sidebar .active-widgets-placeholder-text,
   top: calc(100% + 6px);
   left: 0;
   min-width: 170px;
-  background: var(--nb-popup-bg, #12131a);
+  background: var(--nb-popup-glass, var(--nb-popup-bg, #12131a));
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
   border-radius: var(--nb-radius-lg);
   padding: var(--nb-space-3);
@@ -3096,6 +3102,8 @@ body.sidebar-collapsed #sidebar .active-widgets-placeholder-text,
   flex-direction: column;
   gap: var(--nb-space-1);
   box-shadow: none;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   z-index: 100001;
 }
 
@@ -3941,11 +3949,13 @@ body.panel-edit-mode .panel-widget,
   z-index: 2000;
   width: 360px;
   max-width: calc(100vw - 24px);
-  background: var(--nb-popup-bg, #12131a);
+  background: var(--nb-popup-glass, var(--nb-popup-bg, #12131a));
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
   border-radius: var(--nb-radius-lg);
   box-shadow: none;
   color: var(--nb-popup-text, #ffffff);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -6296,8 +6306,10 @@ body.is-resizing-panel .chrome-panel {
   padding: 4px;
   border-radius: var(--nb-radius-lg);
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
-  background: var(--nb-popup-bg, #12131a);
+  background: var(--nb-popup-glass, var(--nb-popup-bg, #12131a));
   box-shadow: none;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   z-index: 2;
   animation: panelAddMenuIn var(--nb-duration-fast) var(--nb-ease-out);
 }
@@ -6997,8 +7009,10 @@ body.has-light-theme .panel-palette-brand-logo {
   padding: 4px 5px 4px 9px;
   border: 1px solid var(--nb-popup-border);
   border-radius: var(--nb-radius-chrome);
-  background: var(--nb-popup-bg);
+  background: var(--nb-popup-glass, var(--nb-popup-bg));
   box-shadow: none;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   color: var(--nb-popup-text);
   pointer-events: auto;
 }
@@ -7058,8 +7072,10 @@ body.has-light-theme .panel-palette-brand-logo {
   padding: 4px;
   border-radius: var(--nb-radius-lg);
   border: 1px solid var(--nb-popup-border);
-  background: var(--nb-popup-bg);
+  background: var(--nb-popup-glass, var(--nb-popup-bg));
   box-shadow: none;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   color: var(--nb-popup-text);
   animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
 }

@@ -7,6 +7,7 @@ const { menuOuterWidth } = require('../../napture/styles/design-tokens');
 
 describe('Popup menu redesign', () => {
   const chrome = read('napture/newebx/chrome/userChrome.css');
+  const designSystem = read('napture/styles/design-system.css');
   const main = require('./helpers/main-source').readMainSource();
   const renderer = read('napture/renderer/renderer.js');
   const bookmarks = read('napture/renderer/bookmarks.js');
@@ -24,6 +25,24 @@ describe('Popup menu redesign', () => {
     expect(renderer).toContain('NaptureSitePalette');
     expect(renderer).toContain('buildSitePalette(colorStr)');
     expect(shell).toContain('../site-palette.js');
+  });
+
+  it('renders menus and popups as translucent glass surfaces', () => {
+    expect(designSystem).toMatch(/\.nb-menu \{[^}]*background:\s*var\(--nb-popup-glass/);
+    expect(designSystem).toMatch(/\.nb-menu \{[^}]*backdrop-filter:\s*blur\(20px\) saturate\(150%\)/);
+    expect(designSystem).toMatch(/\.nb-popover \{[^}]*backdrop-filter:\s*blur\(20px\) saturate\(150%\)/);
+
+    expect(chrome).toMatch(/\.napture-dropdown-menu \{[^}]*background:\s*var\(--nb-popup-glass/);
+    expect(chrome).toMatch(/\.napture-dropdown-menu \{[^}]*backdrop-filter:\s*blur\(20px\) saturate\(150%\)/);
+    expect(chrome).toMatch(/\.menu-submenu \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+    expect(chrome).toMatch(/\.omnibar-popup \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+    expect(chrome).toMatch(/\.toolbar-folder-dropdown \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+
+    expect(settings).toMatch(/\.customizer-context-menu \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+    [downloads, history].forEach((source) => {
+      expect(source).toMatch(/\.popover-menu \{[^}]*background:\s*var\(--nb-popup-glass/);
+      expect(source).toMatch(/\.popover-menu \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+    });
   });
 
   it('uses flat rows and drawn chevrons for nested panels', () => {
@@ -111,14 +130,14 @@ describe('Popup menu redesign', () => {
   it('paints internal page action menus from the same popup tokens', () => {
     [downloads, history].forEach((source) => {
       expect(source).toContain('.popover-menu {');
-      expect(source).toContain('background: var(--nb-popup-bg)');
+      expect(source).toContain('background: var(--nb-popup-glass, var(--nb-popup-bg))');
       expect(source).toContain('box-shadow: var(--nb-popup-shadow)');
       expect(source).toContain('height: var(--nb-control-sm)');
       expect(source).not.toContain('background-color: #1f202c');
     });
 
     expect(settings).toContain('.customizer-context-menu {');
-    expect(settings).toContain('background: var(--nb-popup-bg)');
+    expect(settings).toContain('background: var(--nb-popup-glass, var(--nb-popup-bg))');
     expect(settings).toContain('box-shadow: var(--nb-popup-shadow)');
     expect(settings).toContain('.customizer-context-item.danger');
     expect(settings).not.toContain("removeBtn.style.color = '#f87171'");

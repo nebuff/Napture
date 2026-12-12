@@ -103,13 +103,14 @@ is currently on screen (`napture/site-palette.js`):
 
 | Token | Use for |
 | --- | --- |
-| `--nb-popup-bg` | Menu, popover and tooltip fill |
+| `--nb-popup-bg` | Opaque popup fill (labels, chips, editor bar) |
+| `--nb-popup-glass` | Translucent menu, popover and tooltip fill |
 | `--nb-popup-border` | Popup outline |
 | `--nb-popup-hover` / `--nb-popup-active` | Row hover / expanded row |
 | `--nb-popup-divider` | Separator line |
 | `--nb-popup-text` / `--nb-popup-text-muted` | Label / metadata |
 | `--nb-popup-icon` / `--nb-popup-accent` | Leading icon / hover accent |
-| `--nb-popup-shadow` | Disabled: the flat menu skin has no drop shadow |
+| `--nb-popup-shadow` | Disabled: the glass menu skin has no drop shadow |
 
 The renderer writes the palette onto `<html>` and `<body>` so it also wins over
 the light-theme token block; a page with no tone leaves the neutral fallbacks
@@ -385,11 +386,14 @@ Parts: `__icon` (16px, muted → accent on hover), `__label` (truncating, flex),
 affordance), `__divider`, `__group` (uppercase section label), `__footer`.
 States: `:hover`, `.is-selected`, `[aria-expanded="true"]`, `.is-disabled`.
 
-Rules: menus are flat, solid `--nb-popup-bg` surfaces: 10px radius, 6px
-padding, 2px gap, 28px rows, 1px border, no gradient, no backdrop blur and no
-drop shadow. Their tone comes from the page, so a menu always belongs to the
-site it opened over. A menu never scrolls internally on chrome; use a panel for
-long content. `.nb-menu--list`
+Rules: menus are translucent glass surfaces (`--nb-popup-glass`): 10px radius,
+6px padding, 2px gap, 28px rows, 1px border, no gradient,
+`backdrop-filter: blur(20px) saturate(150%)` and no drop shadow. Their tone
+still comes from the page, so a menu always belongs to the site it opened over.
+The same glass treatment applies to the chrome dropdowns, the tab context menu,
+the omnibar popups and the panel menus; `--nb-popup-bg` stays opaque for chips
+and the layout editor bar, which must stay readable without a blur. A menu never
+scrolls internally on chrome; use a panel for long content. `.nb-menu--list`
 hosts `.nb-list-item` rows (address autocomplete, command lists) on the same
 surface; the rows pick up `--nb-popup-*` instead of the page-panel colours.
 

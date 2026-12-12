@@ -369,11 +369,13 @@ function buildDownloadsPage() {
       position: absolute;
       right: 0;
       top: calc(100% + 4px);
-      background: var(--nb-popup-bg);
+      background: var(--nb-popup-glass, var(--nb-popup-bg));
       border: 1px solid var(--nb-popup-border);
       border-radius: var(--nb-radius-lg);
       padding: var(--nb-space-3);
       box-shadow: var(--nb-popup-shadow);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       z-index: 1000;
       display: none;
       min-width: 190px;

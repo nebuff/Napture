@@ -1564,10 +1564,12 @@ function buildSettingsPage(options = {}) {
     /* Context menu in settings */
     .customizer-context-menu {
       position: fixed;
-      background: var(--nb-popup-bg);
+      background: var(--nb-popup-glass, var(--nb-popup-bg));
       border: 1px solid var(--nb-popup-border);
       border-radius: var(--nb-radius-lg);
       box-shadow: var(--nb-popup-shadow);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       padding: var(--nb-space-3);
       z-index: 3000;
       min-width: 190px;

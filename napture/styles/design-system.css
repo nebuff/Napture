@@ -122,6 +122,7 @@
      napture/site-palette.js; the defaults below are the neutral fallback
      for pages that report no tone. */
   --nb-popup-bg: #12131a;
+  --nb-popup-glass: rgba(18, 19, 26, 0.82);
   --nb-popup-border: var(--nb-border);
   --nb-popup-hover: var(--nb-alpha-06);
   --nb-popup-active: var(--nb-alpha-10);
@@ -334,6 +335,7 @@ html.has-window-material[data-nb-surface="page"] {
   --nb-bg-elevated: rgba(18, 19, 26, 0.64);
   --nb-bg-glass: rgba(18, 19, 26, 0.50);
   --nb-popup-bg: rgba(18, 19, 26, 0.68);
+  --nb-popup-glass: rgba(18, 19, 26, 0.72);
 }
 
 html.has-window-material[data-nb-surface="page"] .nb-card,
@@ -395,6 +397,7 @@ body.light-theme {
   --nb-bg-scrim: rgba(255, 255, 255, 0.70);
 
   --nb-popup-bg: #ffffff;
+  --nb-popup-glass: rgba(255, 255, 255, 0.88);
   --nb-popup-border: var(--nb-border);
   --nb-popup-hover: var(--nb-alpha-06);
   --nb-popup-active: var(--nb-alpha-10);
@@ -1553,13 +1556,15 @@ svg {
   gap: var(--nb-space-1);
   min-width: 200px;
   padding: var(--nb-space-3);
-  background: var(--nb-popup-bg);
+  background: var(--nb-popup-glass, var(--nb-popup-bg));
   border: 1px solid var(--nb-popup-border);
   border-radius: var(--nb-radius-lg);
   box-shadow: var(--nb-popup-shadow);
   color: var(--nb-popup-text);
   font-family: var(--nb-font-sans);
   overflow: visible;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   -webkit-app-region: no-drag;
 }
 
@@ -1742,11 +1747,13 @@ svg {
   position: absolute;
   z-index: var(--nb-z-popover);
   padding: var(--nb-space-3);
-  background: var(--nb-popup-bg);
+  background: var(--nb-popup-glass, var(--nb-popup-bg));
   border: 1px solid var(--nb-popup-border);
   border-radius: var(--nb-radius-lg);
   box-shadow: var(--nb-popup-shadow);
   color: var(--nb-popup-text);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   animation: nb-pop-in var(--nb-duration-base) var(--nb-ease-out);
 }
 
@@ -1757,13 +1764,15 @@ svg {
   max-width: 240px;
   padding: var(--nb-space-2) var(--nb-space-4);
   border-radius: var(--nb-radius-sm);
-  background: var(--nb-popup-bg);
+  background: var(--nb-popup-glass, var(--nb-popup-bg));
   border: 1px solid var(--nb-popup-border);
   color: var(--nb-popup-text);
   font-size: var(--nb-text-xs);
   font-weight: var(--nb-weight-medium);
   line-height: var(--nb-leading-normal);
   box-shadow: var(--nb-popup-shadow);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   pointer-events: none;
 }
 
