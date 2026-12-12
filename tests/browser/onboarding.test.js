@@ -229,7 +229,7 @@ describe('onboarding page', () => {
   });
 
   it('contains syntactically valid inline scripts', () => {
-    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)];
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi)];
     // The wizard script plus the shared scroll-edge fade runtime.
     expect(scripts.length).toBe(2);
     scripts.forEach((script, index) => {
