@@ -1612,26 +1612,25 @@ if (!components || typeof components.whenReady !== 'function') {
 // Register protocol privileges before app is ready
 registerCustomProtocols();
 
-const allowedCertificateOrigins = new Set();
+const { createCertificateExceptions } = require('./main/certificate-exceptions');
+const certificateExceptions = createCertificateExceptions();
 
+// A certificate error is denied unless the user pressed "Continue anyway" for
+// this tab. That grant covers exactly one navigation and is used up here.
 app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
-  try {
-    const origin = new URL(url).origin;
-    const host = new URL(url).hostname;
-    if (allowedCertificateOrigins.has(origin) || allowedCertificateOrigins.has(host) || allowedCertificateOrigins.has(url)) {
-      event.preventDefault();
-      callback(true);
-      return;
-    }
-  } catch (e) {}
   event.preventDefault();
+  const webContentsId = webContents && typeof webContents.id === 'number' ? webContents.id : null;
+  if (webContentsId !== null && certificateExceptions.allowOnce(webContentsId, url)) {
+    callback(true);
+    return;
+  }
   callback(false);
 });
 
 // Certificate overrides and browsing-data clearing IPC.
 require('./main/ipc/privacy')({
   ipcMain,
-  allowedCertificateOrigins,
+  certificateExceptions,
   clearAllHistory,
   containerStore,
   saveDownloadHistory,
@@ -2846,6 +2845,15 @@ function setupTabView(view, tabId, win) {
       if (event && typeof event.preventDefault === 'function') event.preventDefault();
       openExternalProtocol(getTargetWin() || getMainWindow(), externalProtocol.url);
       return;
+    }
+
+    // Only a main-frame certificate failure can be continued. Recording it
+    // here, not in the certificate-error listener, keeps subresource failures
+    // from ever becoming an exception.
+    const description = String(errorDescription || '');
+    const certificateFailure = (errorCode <= -200 && errorCode > -300) || description.includes('CERT_') || description.includes('SSL_');
+    if (certificateFailure) {
+      certificateExceptions.recordFailure(webContents.id, validatedURL);
     }
 
     const errorUrl = `napture://error/network?url=${encodeURIComponent(validatedURL)}&code=${errorCode}&desc=${encodeURIComponent(errorDescription || '')}`;
