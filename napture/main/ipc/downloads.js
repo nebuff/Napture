@@ -1,6 +1,8 @@
 // Download IPC: list history, pause/resume/cancel, clear entries, reveal files
 // and open the downloads folder. Download state stays owned by the main process
 // and is reached through the getter/setter pair.
+const { openDownloadedFileSafely } = require('../../download-safety');
+
 module.exports = function registerDownloadIpc(deps) {
   const {
     ipcMain,
@@ -8,6 +10,8 @@ module.exports = function registerDownloadIpc(deps) {
     fs,
     path,
     shell,
+    dialog,
+    BrowserWindow,
     t,
     getSetting,
     saveDownloadHistory,
@@ -139,10 +143,20 @@ module.exports = function registerDownloadIpc(deps) {
     return { targetPath, fallbackDir };
   }
 
-  function handleOpenFile(itemData) {
+  async function handleOpenFile(itemData, event) {
     const { targetPath, fallbackDir } = resolveDownloadItemPath(itemData);
     if (targetPath && fs.existsSync(targetPath)) {
-      shell.openPath(targetPath);
+      const parent = event && event.sender && BrowserWindow
+        ? BrowserWindow.fromWebContents(event.sender)
+        : null;
+      await openDownloadedFileSafely({
+        filePath: targetPath,
+        fileName: (itemData && typeof itemData === 'object' && itemData.name) || path.basename(targetPath),
+        mimeType: itemData && typeof itemData === 'object' ? itemData.mimeType : null,
+        shell,
+        dialog,
+        parent
+      });
     } else {
       shell.openPath(fallbackDir);
     }
@@ -158,12 +172,11 @@ module.exports = function registerDownloadIpc(deps) {
   }
 
   ipcMain.on('open-downloaded-file', (event, itemData) => {
-    handleOpenFile(itemData);
+    handleOpenFile(itemData, event);
   });
 
   ipcMain.handle('open-downloaded-file', (event, itemData) => {
-    handleOpenFile(itemData);
-    return true;
+    return handleOpenFile(itemData, event).then(() => true);
   });
 
   ipcMain.on('show-downloaded-file-in-folder', (event, itemData) => {

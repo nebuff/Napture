@@ -1,10 +1,11 @@
-// Certificate trust overrides and browsing-data clearing IPC. The origins set
-// is shared with the app-level `certificate-error` listener in main.js, and the
-// download history is replaced through a setter because main.js reassigns it.
+// Certificate trust overrides and browsing-data clearing IPC. Exceptions are
+// owned by napture/main/certificate-exceptions.js and shared with the app-level
+// `certificate-error` listener in main.js. The download history is replaced
+// through a setter because main.js reassigns it.
 module.exports = function registerPrivacyIpc(deps) {
   const {
     ipcMain,
-    allowedCertificateOrigins,
+    certificateExceptions,
     clearAllHistory,
     containerStore,
     saveDownloadHistory,
@@ -12,18 +13,13 @@ module.exports = function registerPrivacyIpc(deps) {
     syncEngine
   } = deps;
 
+  // "Continue anyway" only grants one navigation, and only for the hostname of
+  // the request that actually failed in this tab. Anything that is not a plain
+  // http or https URL is refused.
   ipcMain.handle('allow-certificate-error', (event, targetUrl) => {
-    if (!targetUrl) return false;
-    try {
-      const parsed = new URL(targetUrl);
-      allowedCertificateOrigins.add(parsed.origin);
-      allowedCertificateOrigins.add(parsed.hostname);
-      allowedCertificateOrigins.add(targetUrl);
-      return true;
-    } catch (e) {
-      allowedCertificateOrigins.add(targetUrl);
-      return true;
-    }
+    const senderId = event && event.sender && typeof event.sender.id === 'number' ? event.sender.id : null;
+    if (senderId === null) return false;
+    return certificateExceptions.grantForSender(senderId, targetUrl);
   });
 
   ipcMain.handle('clear-browsing-data', async (event, options = {}) => {
