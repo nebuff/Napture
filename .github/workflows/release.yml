@@ -5,14 +5,25 @@ name: Release Draft
 # by scripts/publish/state.json, which is the same draft the local
 # scripts/publish/*-build.sh scripts use.
 #
-#   1. ./scripts/publish/version.sh 0.23.0-beta.1     (bumps, commits, pushes)
-#      (a beta must carry the -beta suffix so package managers see a version
-#      distinct from the stable 0.23.0)
-#   2. Actions -> Release Draft -> Run workflow
+#   1. Actions -> Release Draft -> Run workflow
+#      - version: the plain number, for example 0.26.7 (a leading "v" and a
+#        typed -beta suffix are tolerated)
+#      - beta: tick to publish 0.26.7-beta as a prerelease, leave clear to
+#        publish 0.26.7 as a normal release
+#   2. the workflow writes the version into package.json, versions.json and
+#      scripts/publish/state.json, then builds, signs and uploads into a draft
 #   3. review and publish the draft on the releases page
 on:
   workflow_dispatch:
     inputs:
+      version:
+        description: Version number, for example 0.26.7
+        type: string
+        required: true
+      beta:
+        description: Publish as a beta release
+        type: boolean
+        default: false
       platforms:
         description: Which platforms to build
         type: choice
@@ -23,7 +34,7 @@ on:
           - linux
           - macos
       force:
-        description: Upload into the release even if it is already published
+        description: Upload into the release even if the tag already exists
         type: boolean
         default: false
 
@@ -70,6 +81,24 @@ jobs:
             echo "::error::UPDATE_SIGNING_KEY is missing. Add the Ed25519 update signing private key as a repository secret; unsigned releases are refused."
             exit 1
           fi
+      # Reads the two inputs once, then writes package.json, versions.json and
+      # scripts/publish/state.json. Every later script takes the version, the
+      # tag and the prerelease flag from those files.
+      - name: Resolve the release version
+        id: release_version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_BETA: ${{ inputs.beta }}
+        run: node scripts/publish/prepare-release.js
+      - name: Check the tag is free
+        if: ${{ !inputs.force }}
+        env:
+          RELEASE_TAG: ${{ steps.release_version.outputs.tag }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $RELEASE_TAG already exists. Tick force to upload into it, or run the workflow again with a new version."
+            exit 1
+          fi
       - run: bash scripts/publish/ci-publish.sh --ensure-only
 
   build-windows:
@@ -82,6 +111,11 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      - name: Write the release version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_BETA: ${{ inputs.beta }}
+        run: node scripts/publish/prepare-release.js
       - run: npm run dist:win
       # Signs every installable and writes NAME.sig next to it. The key comes
       # from a repository secret and is never printed.
@@ -102,6 +136,11 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      - name: Write the release version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_BETA: ${{ inputs.beta }}
+        run: node scripts/publish/prepare-release.js
       # rpmbuild is what electron-builder's fpm uses for the .rpm target.
       - run: sudo apt-get update && sudo apt-get install -y rpm
       - run: npm run dist:linux
@@ -122,6 +161,11 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      - name: Write the release version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_BETA: ${{ inputs.beta }}
+        run: node scripts/publish/prepare-release.js
       - run: npm run dist:mac
       - name: Sign release assets
         shell: bash

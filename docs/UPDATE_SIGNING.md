@@ -8,6 +8,34 @@ The app holds one public key, in `napture/update-signature.js`
 (`PINNED_UPDATE_PUBLIC_KEY_PEM`). Until that value is filled in, every update is
 refused: the app fails closed.
 
+## 0. Make a release
+
+The release workflow reads the version from two inputs, so no version or `--beta`
+flag has to be passed by hand:
+
+1. Push the code you want to release to `main`.
+2. Open Actions -> Release Draft -> Run workflow.
+3. Type the plain version in **version**, for example `0.26.7`.
+4. Tick **beta** for a prerelease, or leave it clear for a normal release.
+5. Keep **platforms** on `all`. Tick **force** only to upload into a tag that
+   already exists; without it the workflow stops when the tag is taken.
+6. When the workflow finishes, review the draft on the releases page and publish
+   it.
+
+The workflow builds the full version and the tag itself: beta clear gives
+`0.26.7` and the tag `v0.26.7`, beta ticked gives `0.26.7-beta` and the tag
+`v0.26.7-beta` as a prerelease. It writes the version into `package.json`,
+`versions.json` and `scripts/publish/state.json` before the build, so the
+installers, the tag, the release name and the prerelease flag all agree. A typed
+`v0.26.7` or `0.26.7-beta` is accepted and normalised; the beta toggle decides
+the channel.
+
+Example: version `0.27.0` with **beta** ticked publishes a draft named
+`v0.27.0-beta`, marked as a prerelease, with the app version `0.27.0-beta`.
+
+`scripts/publish/version.sh` still works for local releases; it is not needed
+for the workflow.
+
 ## 1. Make the key pair (once)
 
 Run this on a trusted machine, outside this repository:
