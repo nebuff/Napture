@@ -1,5 +1,7 @@
 // Omnibar popup IPC (downloads/history palette) and the page-click dismissal
 // hook. The popup view lives on the window state owned by the main process.
+const { openDownloadedFileSafely } = require('../../download-safety');
+
 module.exports = function registerOmnibarPopupIpc(deps) {
   const {
     ipcMain,
@@ -7,6 +9,7 @@ module.exports = function registerOmnibarPopupIpc(deps) {
     fs,
     path,
     shell,
+    dialog,
     nativeTheme,
     BrowserWindow,
     browserWindows,
@@ -112,7 +115,7 @@ module.exports = function registerOmnibarPopupIpc(deps) {
     });
   });
 
-  ipcMain.on('omnibar-popup-action', (event, { action, data }) => {
+  ipcMain.on('omnibar-popup-action', async (event, { action, data }) => {
     const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
     if (win && !win.isDestroyed()) {
       hideOmnibarPopup(win);
@@ -122,7 +125,14 @@ module.exports = function registerOmnibarPopupIpc(deps) {
           targetPath = path.join(app.getPath('downloads'), data.name);
         }
         if (targetPath && fs.existsSync(targetPath)) {
-          shell.openPath(targetPath);
+          await openDownloadedFileSafely({
+            filePath: targetPath,
+            fileName: (data && data.name) || path.basename(targetPath),
+            mimeType: data && data.mimeType,
+            shell,
+            dialog,
+            parent: win
+          });
         } else {
           shell.openPath(app.getPath('downloads'));
         }
