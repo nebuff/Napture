@@ -45,6 +45,8 @@ describe('Site popup palette', () => {
     expect(palette.isLight).toBe(false);
     expect(palette.tokens['--nb-popup-bg']).toMatch(/^hsl\(21\d?,/);
     expect(palette.tokens['--nb-popup-bg']).toContain('13%');
+    expect(palette.tokens['--nb-popup-glass']).toMatch(/^hsla\(21\d?,/);
+    expect(palette.tokens['--nb-popup-glass']).toContain('0.82');
     expect(palette.tokens['--nb-popup-text']).toContain('96%');
     expect(palette.tokens['--nb-popup-border']).toContain('hsla(');
     Object.keys(palette.tokens).forEach((name) => {
@@ -57,6 +59,8 @@ describe('Site popup palette', () => {
 
     expect(palette.isLight).toBe(true);
     expect(palette.tokens['--nb-popup-bg']).toContain('96%');
+    expect(palette.tokens['--nb-popup-glass']).toContain('96%');
+    expect(palette.tokens['--nb-popup-glass']).toContain('0.88');
     expect(palette.tokens['--nb-popup-text']).toContain('12%');
     expect(palette.tokens['--nb-popup-hover']).toContain('89%');
   });
@@ -84,9 +88,10 @@ describe('Site popup palette', () => {
     POPUP_TOKENS.forEach((name) => {
       expect(designSystem).toContain(`${name}:`);
     });
-    expect(designSystem).toMatch(/\.nb-menu \{[^}]*background:\s*var\(--nb-popup-bg\)/);
+    expect(designSystem).toMatch(/\.nb-menu \{[^}]*background:\s*var\(--nb-popup-glass,\s*var\(--nb-popup-bg\)\)/);
     expect(designSystem).toMatch(/\.nb-menu \{[^}]*border:\s*1px solid var\(--nb-popup-border\)/);
-    expect(designSystem).toContain('--nb-popup-bg: #161720;');
+    expect(designSystem).toContain('--nb-popup-bg: #12131a;');
+    expect(designSystem).toContain('--nb-popup-glass: rgba(18, 19, 26, 0.82);');
     expect(designSystem).toContain('--nb-popup-shadow: none;');
   });
 

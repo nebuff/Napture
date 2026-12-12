@@ -8,6 +8,7 @@ const { buildHistoryPage } = require('./history-ui');
 const { buildDownloadsPage } = require('./downloads-ui');
 const { buildGrimoirePage } = require('./grimoire-ui');
 const { getSetting, searchHistory, getBookmarks } = require('./db/history');
+const { getSharedThemeCss, getSystemPageThemeScript } = require('./src/components/shared-ui');
 const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const i18n = require('./i18n');
 
@@ -615,7 +616,7 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background-color: #0a0b10;
+      background-color: #12131a;
       color: #ffffff;
       font-family: 'Inter', sans-serif;
       min-height: 100vh;
@@ -625,7 +626,9 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
       padding: 24px;
     }
     .error-card {
-      background: rgba(18, 19, 26, 0.75);
+      background: rgba(18, 19, 26, 0.58);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 16px;
       padding: 36px 32px;
@@ -761,7 +764,7 @@ function buildNeErrorPage(domain, reason) {
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background-color: #0a0b10;
+      background-color: #12131a;
       color: #ffffff;
       font-family: 'Inter', sans-serif;
       min-height: 100vh;
@@ -771,7 +774,9 @@ function buildNeErrorPage(domain, reason) {
       padding: 24px;
     }
     .error-card {
-      background: rgba(18, 19, 26, 0.75);
+      background: rgba(18, 19, 26, 0.58);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 16px;
       padding: 36px 32px;
@@ -947,7 +952,9 @@ function buildWelcomePage() {
     '  width: 100%;',
     '  display: flex;',
     '  align-items: center;',
-    '  background: rgba(18, 19, 26, 0.6);',
+    '  background: rgba(18, 19, 26, 0.52);',
+    '  backdrop-filter: blur(20px) saturate(150%);',
+    '  -webkit-backdrop-filter: blur(20px) saturate(150%);',
     '  border: 1px solid rgba(255, 255, 255, 0.08);',
     '  border-radius: 12px;',
     '  padding: 0 18px;',
@@ -1257,7 +1264,9 @@ function buildAboutPage() {
     '  padding: 1.5rem;',
     '}',
     '.about-card {',
-    '  background: rgba(18, 19, 26, 0.6);',
+    '  background: rgba(18, 19, 26, 0.52);',
+    '  backdrop-filter: blur(20px) saturate(150%);',
+    '  -webkit-backdrop-filter: blur(20px) saturate(150%);',
     '  border: 1px solid rgba(255, 255, 255, 0.08);',
     '  border-radius: 20px;',
     '  padding: 2.5rem;',
@@ -1357,8 +1366,37 @@ function buildAboutPage() {
     '  font-size: 0.8rem;',
     '}',
     '</style>',
+    '<style>',
+    getSharedThemeCss(),
+    '/* About sits on the same system-page canvas as Settings, History,\n       Downloads and Grimoire, so the chrome tint and light tokens apply. */',
+    'body {',
+    '  font-family: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;',
+    '  background: var(--bg-app);',
+    '  color: var(--text-primary);',
+    '  min-height: 100vh;',
+    '  display: flex;',
+    '  align-items: center;',
+    '  justify-content: center;',
+    '  user-select: none;',
+    '  padding: 1.5rem;',
+    '}',
+    '.about-card {',
+    '  background: var(--nb-bg-card);',
+    '  border-color: var(--border-color);',
+    '  box-shadow: none;',
+    '}',
+    '.app-name { color: var(--text-primary); }',
+    '.app-subtitle, .footer-text { color: var(--text-muted); }',
+    '.version-item { border-color: var(--border-color); }',
+    '.version-item:hover { background: var(--nb-bg-input-soft); border-color: var(--accent); }',
+    '.version-label { color: var(--text-secondary); }',
+    '.version-value { color: var(--accent); background: var(--nb-bg-selected); }',
+    '.btn-tech-details { background: var(--bg-input); color: var(--text-primary); border-color: var(--border-color); }',
+    '.btn-tech-details:hover { background: var(--bg-hover); border-color: var(--accent); color: var(--accent); box-shadow: none; }',
+    '</style>',
     '</head>',
     '<body>',
+    '<script>document.documentElement.setAttribute(\'data-nb-surface\', \'page\');</script>',
     '<div class="about-card">',
     '  <img src="' + logoImgSrc + '" alt="' + t('napture_logo') + '" class="app-logo">',
     '  <h1 class="app-name">Napture</h1>',
@@ -1376,6 +1414,7 @@ function buildAboutPage() {
     '  <button class="btn-tech-details" onclick="window.location.href=\'napture://settings#about\'">' + t('about_technical_details') + '</button>',
     '  <p class="footer-text">&copy; Nebuff, Asumi Hoshino</p>',
     '</div>',
+    getSystemPageThemeScript(),
     '</body>',
     '</html>'
   ].join('\n');
@@ -1410,7 +1449,9 @@ function buildKeyboardPage() {
     '  to { opacity: 1; transform: translateY(0) scale(1); }',
     '}',
     '.shortcuts-card {',
-    '  background: rgba(18, 19, 26, 0.6);',
+    '  background: rgba(18, 19, 26, 0.52);',
+    '  backdrop-filter: blur(20px) saturate(150%);',
+    '  -webkit-backdrop-filter: blur(20px) saturate(150%);',
     '  border: 1px solid rgba(255, 255, 255, 0.08);',
     '  border-radius: 20px;',
     '  padding: 2.5rem;',
@@ -1529,7 +1570,7 @@ function buildForceUpdatePage() {
     '<style>',
     'body {',
     '  font-family: sans-serif;',
-    '  background: #0f0f14;',
+    '  background: #12131a;',
     '  color: #ffffff;',
     '  padding: 2rem;',
     '  margin: 0;',

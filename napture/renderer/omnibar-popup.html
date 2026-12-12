@@ -45,7 +45,7 @@
       padding: 8px;
       box-sizing: border-box;
       overflow: auto;
-      background: var(--popup-bg);
+      background: var(--nb-popup-glass, var(--popup-bg));
       border: 1px solid var(--popup-border);
       border-radius: 14px;
       -webkit-app-region: no-drag;
@@ -60,6 +60,7 @@
 </head>
 <body class="dark-theme">
   <div id="popup-container" class="nb-menu animate" role="menu"></div>
+  <script src="../alpha-safe-blur.js"></script>
   <script src="../i18n.js"></script>
   <script src="../site-palette.js"></script>
   <script src="dom-utils.js"></script>

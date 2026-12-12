@@ -142,6 +142,19 @@ if (window.naptureAPI && typeof window.naptureAPI.onLanguageChanged === 'functio
 // Browser State
 let tabs = [];
 let activeTabId = null;
+// The last website tone the chrome showed. It is the fallback for system pages
+// only when the window material is unavailable.
+let lastPageThemeColor = null;
+// Internal pages use the material canvas; website tabs keep the page's own
+// opaque dynamic tone.
+let chromeUsesMaterial = true;
+// True only when the main process verified that the OS/compositor can paint a
+// blurred material behind this window. Without it, tints stay fully opaque.
+let windowMaterialEnabled = !!(window.naptureAPI && (
+  typeof window.naptureAPI.isWindowMaterialEnabled === 'function'
+    ? window.naptureAPI.isWindowMaterialEnabled()
+    : window.naptureAPI.windowMaterialEnabled === true
+));
 
 Object.defineProperty(window, 'tabs', {
   get() { return tabs; },
@@ -461,9 +474,11 @@ function applySettingsToUI() {
         updateAddressBarDisplay(activeTab.url, activeTab.title);
       }
       if (typeof applyThemeColor === 'function') {
-        applyThemeColor(activeTab.themeColor);
+        applyTintForTab(activeTab);
       }
     } else if (typeof applyThemeColor === 'function') {
+      lastPageThemeColor = null;
+      chromeUsesMaterial = true;
       applyThemeColor(null);
     }
   }
@@ -1998,9 +2013,14 @@ function applyThemeColor(colorStr) {
   // the tone on screen, re-declaring every theme token and disabling all
   // transitions (`switching-tabs`) re-ran a document-wide style pass, which
   // made the chrome flash on every switch (issue #129).
-  const themeKey = `${colorStr || ''}|${currentSettings.dynamicBackground ? 'dynamic' : 'static'}`;
+  const useMaterial = windowMaterialEnabled && chromeUsesMaterial;
+  const themeKey = `${colorStr || ''}|${currentSettings.dynamicBackground ? 'dynamic' : 'static'}|${useMaterial ? 'material' : 'solid'}`;
   if (lastAppliedThemeKey === themeKey) return;
   lastAppliedThemeKey = themeKey;
+
+  // The material gets the subtle glass sheen; a website keeps the exact page
+  // tone with no gradient overlay of its own.
+  document.body.classList.toggle('is-material-background', useMaterial);
 
   // Temporarily disable transition during switch for instant background matching
   document.body.classList.add('switching-tabs');
@@ -2018,12 +2038,13 @@ function applyThemeColor(colorStr) {
       window.NaptureSitePalette.clearSitePalette(root);
       window.NaptureSitePalette.clearSitePalette(document.body);
     }
-    // Reset to beautiful default transparent/Mica/Acrylic blur theme
-    root.style.setProperty('--bg-darkest', 'rgba(18, 19, 26, 0.7)');
-    root.style.setProperty('--sidebar-panel-bg', 'rgba(23, 23, 32, 0.75)');
-    root.style.setProperty('--bg-dark', 'rgba(18, 19, 26, 0.65)');
-    root.style.setProperty('--bg-active', 'rgba(32, 33, 42, 0.65)');
-    root.style.setProperty('--bg-hover', 'rgba(42, 43, 54, 0.65)');
+    // The material keeps the neutral glass tint; without it the original
+    // opaque canvas is restored.
+    root.style.setProperty('--bg-darkest', useMaterial ? 'rgba(18, 19, 26, 0.76)' : '#171720');
+    root.style.setProperty('--sidebar-panel-bg', useMaterial ? 'rgba(23, 23, 32, 0.80)' : '#171720');
+    root.style.setProperty('--bg-dark', useMaterial ? 'rgba(18, 19, 26, 0.70)' : '#171720');
+    root.style.setProperty('--bg-active', useMaterial ? 'rgba(32, 33, 42, 0.65)' : '#20212a');
+    root.style.setProperty('--bg-hover', useMaterial ? 'rgba(42, 43, 54, 0.65)' : '#2a2b36');
     root.style.setProperty('--accent', '#7f8cff');
     root.style.setProperty('--text-primary', '#ffffff');
     root.style.setProperty('--text-secondary', '#a9b1d6');
@@ -2044,6 +2065,12 @@ function applyThemeColor(colorStr) {
   const luminance = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b);
   const isLight = l >= 55 || luminance > 140;
 
+  // Website tabs keep the exact page tone. Only internal pages may use the
+  // translucent glass tint over the verified window material.
+  const chromeTint = useMaterial
+    ? `hsla(${h}, ${isLight ? Math.max(0, s - 4) : s}%, ${isLight ? Math.min(96, l) : l}%, ${isLight ? 0.84 : 0.66})`
+    : colorStr;
+
   // Menus, flyouts and tooltips use the old popup aliases, so tinting the
   // popup tokens here keeps every popup in step with the page tone.
   if (window.NaptureSitePalette) {
@@ -2062,8 +2089,8 @@ function applyThemeColor(colorStr) {
   if (isLight) {
     // Light Theme adaptation
     document.body.classList.add('has-light-theme');
-    root.style.setProperty('--bg-darkest', colorStr);
-    root.style.setProperty('--sidebar-panel-bg', colorStr);
+    root.style.setProperty('--bg-darkest', chromeTint);
+    root.style.setProperty('--sidebar-panel-bg', chromeTint);
     root.style.setProperty('--bg-dark', `hsl(${h}, ${Math.max(0, s - 8)}%, ${Math.max(0, l - 5)}%)`);
     root.style.setProperty('--bg-active', `hsl(${h}, ${Math.max(0, s - 4)}%, ${Math.max(0, l - 12)}%)`);
     root.style.setProperty('--bg-hover', `hsl(${h}, ${Math.max(0, s - 6)}%, ${Math.max(0, l - 8)}%)`);
@@ -2075,8 +2102,8 @@ function applyThemeColor(colorStr) {
   } else {
     // Dark Theme adaptation
     document.body.classList.remove('has-light-theme');
-    root.style.setProperty('--bg-darkest', colorStr);
-    root.style.setProperty('--sidebar-panel-bg', colorStr);
+    root.style.setProperty('--bg-darkest', chromeTint);
+    root.style.setProperty('--sidebar-panel-bg', chromeTint);
     root.style.setProperty('--bg-dark', `hsl(${h}, ${Math.max(0, s - 5)}%, ${Math.max(0, l - 4)}%)`);
     root.style.setProperty('--bg-active', `hsl(${h}, ${s}%, ${Math.min(100, l + 8)}%)`);
     root.style.setProperty('--bg-hover', `hsl(${h}, ${s}%, ${Math.min(100, l + 12)}%)`);
@@ -2359,6 +2386,9 @@ function updateHeaderVisibility(url) {
   } else {
     document.body.classList.remove('is-welcome-tab');
   }
+  // System pages share the chrome canvas; the web-view card frame would draw a
+  // hairline and drop shadow around them (userChrome.css keys off this class).
+  document.body.classList.toggle('is-system-page-tab', !isWelcome && isSystemPageUrl(url));
   updatePageActionsButton(url);
   refreshSitePermissions();
 }
@@ -2804,10 +2834,8 @@ function switchTab(tabId) {
     updateHeaderVisibility(activeTab.url);
     if (isWelcomeUrl(activeTab.url)) {
       activeTab.themeColor = null;
-      applyThemeColor(null);
-    } else {
-      applyThemeColor(activeTab.themeColor);
     }
+    applyTintForTab(activeTab);
     
     updatePageLoadingState(Boolean(activeTab.isLoading));
   } else {
@@ -3517,6 +3545,44 @@ function getDefaultFaviconIcon(url) {
     <line x1="2" y1="12" x2="22" y2="12"></line>
     <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
   </svg>`;
+}
+
+// Full-page system surfaces use the material canvas. This helper only drives
+// the chrome's floating-card treatment for them.
+function isSystemPageUrl(url) {
+  if (!url) return false;
+  try {
+    const host = (new URL(url).hostname || '').toLowerCase();
+    return ['settings', 'history', 'downloads', 'grimoire', 'about'].includes(host);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Paint the chrome for whatever the active tab is. A website keeps the exact
+// tone of its own page; internal pages use the material canvas. If the material
+// is unavailable, system pages fall back to the last website tone.
+function applyTintForTab(tab) {
+  if (!tab) {
+    lastPageThemeColor = null;
+    chromeUsesMaterial = true;
+    applyThemeColor(null);
+    return;
+  }
+  if (isWelcomeUrl(tab.url)) {
+    lastPageThemeColor = null;
+    chromeUsesMaterial = true;
+    applyThemeColor(null);
+    return;
+  }
+  if (isInternalUrl(tab.url)) {
+    chromeUsesMaterial = true;
+    applyThemeColor(windowMaterialEnabled ? null : lastPageThemeColor);
+    return;
+  }
+  chromeUsesMaterial = false;
+  lastPageThemeColor = tab.themeColor || null;
+  applyThemeColor(tab.themeColor);
 }
 
 function isInternalUrl(url) {
@@ -4476,9 +4542,7 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
       updateNavButtons(tab.canGoBack, tab.canGoForward);
       if (typeof zoomPercent === 'number') updateZoomIndicator(zoomPercent);
       updateHeaderVisibility(tab.url);
-      if (isWelcomeUrl(tab.url)) {
-        applyThemeColor(null);
-      }
+      applyTintForTab(tab);
     }
 
     // A pinned tab that navigated away gains the return control; one back on
@@ -4687,18 +4751,31 @@ if (window.naptureAPI && typeof window.naptureAPI.onPageColorPicked === 'functio
 window.naptureAPI.onThemeColorUpdated(({ tabId, color }) => {
   const tab = tabs.find(t => t.id === tabId);
   if (!tab) return;
-  // Internal pages always paint their own neutral surface. A late tone from a
-  // page that was open in the same container must not tint the new-tab screen.
+  // Internal pages paint the material canvas. A late tone from a page that was
+  // open in the same container must not tint the new-tab or system screen.
   if (isWelcomeUrl(tab.url) || isInternalUrl(tab.url)) {
     tab.themeColor = null;
-    if (tabId === activeTabId) applyThemeColor(null);
+    if (tabId === activeTabId) applyTintForTab(tab);
     return;
   }
   tab.themeColor = color;
   if (tabId === activeTabId) {
-    applyThemeColor(color);
+    applyTintForTab(tab);
   }
 });
+
+// A compositor failure detected by the main process turns the material off at
+// runtime; re-render the current tone as a solid colour so the window never
+// stays transparent without a blur behind it.
+if (window.naptureAPI && typeof window.naptureAPI.onWindowMaterialChanged === 'function') {
+  window.naptureAPI.onWindowMaterialChanged((data) => {
+    const enabled = !!(data && data.enabled);
+    if (enabled === windowMaterialEnabled) return;
+    windowMaterialEnabled = enabled;
+    lastAppliedThemeKey = null;
+    applyTintForTab(tabs.find((tab) => tab.id === activeTabId));
+  });
+}
 
 if (window.naptureAPI && window.naptureAPI.onSuggestionSelected) {
   window.naptureAPI.onSuggestionSelected((sug) => {
@@ -6349,7 +6426,7 @@ if (sidebarEl) {
         updateHeaderVisibility(welcomeUrl);
         updateSecurityIcon(welcomeUrl);
         updateAddressBarDisplay(welcomeUrl, activeTab.title);
-        applyThemeColor(null);
+        applyTintForTab(activeTab);
         renderTabs();
         return;
       }

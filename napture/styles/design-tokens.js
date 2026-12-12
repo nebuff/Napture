@@ -21,7 +21,7 @@ const colors = {
 
   // Chrome surfaces (dark)
   bgApp: '#0b0c11',
-  bgFrame: 'rgba(18, 19, 26, 0.70)',
+  bgFrame: 'rgba(18, 19, 26, 0.76)',
   bgSidebar: 'rgba(18, 19, 26, 0.65)',
   bgSurface: 'rgba(18, 19, 26, 0.94)',
   bgGlass: 'rgba(26, 27, 38, 0.88)',
@@ -36,7 +36,7 @@ const colors = {
   bgScrim: 'rgba(10, 11, 14, 0.85)',
 
   // Popup surfaces (neutral fallback; the renderer tints these from the page)
-  popupBg: '#161720',
+  popupBg: '#12131a',
   popupBorder: 'rgba(255, 255, 255, 0.12)',
   popupHover: 'rgba(255, 255, 255, 0.06)',
   popupActive: 'rgba(255, 255, 255, 0.10)',

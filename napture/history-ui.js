@@ -1,5 +1,7 @@
 // Napture History Suite - Full Screen History UI matching Napture Design System
 // Full page history manager, timeline rendering, search filtering, and history cleanup
+const elements = require('./src/components/elements');
+
 let fs, path, searchHistory, deleteHistoryItem, deleteHistoryItems, clearAllHistory, getSetting, i18n;
 if (typeof require !== 'undefined') {
   const hist = require('./db/history');
@@ -30,9 +32,39 @@ function getScrollMaskScript() {
   }
 }
 
+// Applies the window's dynamic-background tone to this system page.
+function getSystemPageThemeScript() {
+  try {
+    return require('./src/components/shared-ui').getSystemPageThemeScript();
+  } catch (e) {
+    return '';
+  }
+}
+
+// Alpha-safe backdrop blur for menus on transparent material.
+function getAlphaSafeBlurScript() {
+  try {
+    return require('./src/components/shared-ui').getAlphaSafeBlurScript();
+  } catch (e) {
+    return '';
+  }
+}
+
 function buildHistoryPage() {
   const lang = (typeof getSetting === 'function' ? getSetting('language', 'en-US') : 'en-US') || 'en-US';
   const t = (k) => (i18n ? i18n.t(k, lang) : k);
+
+  const historySidebar = elements.sidebar({
+    title: t('history_title'),
+    icon: 'history',
+    ariaLabel: t('history_title'),
+    items: [
+      { label: t('history_title'), icon: 'history', active: true, id: 'nav-history' },
+      { label: t('clear_browsing_data'), icon: 'clear', id: 'btn-open-clear' }
+    ],
+    footer: t('history_local_note')
+  });
+
   return `<!DOCTYPE html>
 <html lang="${lang}" data-nb-surface="page">
 <head>
@@ -68,91 +100,8 @@ function buildHistoryPage() {
       -webkit-font-smoothing: antialiased;
     }
 
-    /* Sidebar Navigation */
-    .sidebar {
-      width: 240px;
-      background-color: var(--bg-sidebar);
-      border-right: 1px solid var(--border-color);
-      display: flex;
-      flex-direction: column;
-      flex-shrink: 0;
-      z-index: 10;
-    }
-
-    .sidebar-header {
-      padding: 20px 24px;
-      border-bottom: 1px solid var(--border-color);
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
-    .sidebar-title {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text-primary);
-      letter-spacing: -0.2px;
-    }
-
-    .nav-list {
-      list-style: none;
-      padding: 12px 8px;
-      overflow-y: auto;
-      flex-grow: 1;
-    }
-
-    .nav-item {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 10px 14px;
-      margin-bottom: 4px;
-      color: var(--text-secondary);
-      cursor: pointer;
-      font-weight: 500;
-      border-radius: 8px;
-      border: 1px solid transparent;
-      transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
-    }
-
-    .nav-item:hover {
-      background-color: var(--bg-hover);
-      color: var(--text-primary);
-      transform: translateX(2px);
-    }
-
-    .nav-item:active {
-      transform: translateX(1px) scale(0.99);
-    }
-
-    .nav-item.active {
-      background-color: var(--bg-active);
-      color: #ffffff;
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      font-weight: 600;
-      transform: none;
-    }
-
-    .nav-item.disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-      transform: none !important;
-    }
-
-    .nav-item.disabled:hover {
-      background-color: transparent;
-      color: var(--text-secondary);
-      transform: none !important;
-    }
-
-    .sidebar-footer {
-      padding: 16px;
-      border-top: 1px solid var(--border-color);
-      font-size: 11px;
-      color: var(--text-muted);
-      line-height: 1.4;
-    }
+    /* The sidebar shell, rows and badges come from the design system:
+       napture/src/components/elements.js renders them. */
 
     /* Main Content Area */
     .main-area {
@@ -222,48 +171,10 @@ function buildHistoryPage() {
       padding-bottom: 60px;
     }
 
-    /* Tabs Header Bar */
+    /* View mode tabs use the design system's .nb-tabs / .nb-tab. Only the
+       spacing above the list belongs to this page. */
     .view-tabs-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
       margin-bottom: 20px;
-      border-bottom: 1px solid var(--border-color);
-      padding-bottom: 8px;
-    }
-
-    .tabs-group {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-
-    .tab-btn {
-      background: transparent;
-      border: none;
-      color: var(--text-secondary);
-      font-family: inherit;
-      font-size: 13px;
-      font-weight: 500;
-      padding: 6px 10px;
-      cursor: pointer;
-      border-bottom: 2px solid transparent;
-      transition: color 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
-    }
-
-    .tab-btn:hover {
-      color: var(--text-primary);
-      transform: translateY(-1px);
-    }
-
-    .tab-btn:active {
-      transform: translateY(0);
-    }
-
-    .tab-btn.active {
-      color: var(--accent);
-      border-bottom-color: var(--accent);
-      font-weight: 600;
     }
 
     /* Batch Selection Bar */
@@ -494,16 +405,23 @@ function buildHistoryPage() {
       position: absolute;
       right: 0;
       top: calc(100% + 4px);
-      background: var(--nb-popup-bg);
+      background: var(--nb-popup-glass, var(--nb-popup-bg));
       border: 1px solid var(--nb-popup-border);
       border-radius: var(--nb-radius-lg);
       padding: var(--nb-space-3);
       box-shadow: var(--nb-popup-shadow);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       z-index: 1000;
       display: none;
       min-width: 190px;
       flex-direction: column;
       gap: var(--nb-space-1);
+    }
+
+    html.nb-alpha-blur .popover-menu {
+      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
     }
 
     .popover-menu.active {
@@ -553,60 +471,7 @@ function buildHistoryPage() {
       color: var(--nb-danger);
     }
 
-    /* Buttons */
-    .btn {
-      background-color: #242633;
-      color: var(--text-primary);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      padding: 7px 16px;
-      font-family: inherit;
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
-    }
-
-    .btn:hover {
-      background-color: #2c2f3e;
-      border-color: #3f4258;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
-    }
-
-    .btn:active {
-      transform: scale(0.97);
-    }
-
-    .btn-primary {
-      background-color: var(--accent);
-      border-color: var(--accent);
-      color: #ffffff;
-    }
-
-    .btn-primary:hover {
-      background-color: var(--accent-hover);
-      border-color: var(--accent-hover);
-      box-shadow: 0 2px 8px rgba(127, 140, 255, 0.22);
-    }
-
-    .btn-primary:active {
-      transform: scale(0.97);
-    }
-
-    .btn-danger {
-      background-color: var(--danger);
-      border-color: var(--danger);
-      color: #ffffff;
-    }
-
-    .btn-danger:hover {
-      background-color: var(--danger-hover);
-      border-color: var(--danger-hover);
-    }
-
-    .btn-danger:active {
-      transform: scale(0.97);
-    }
+    /* Actions use the design system's .nb-btn component. */
 
     /* Empty State */
     .empty-state {
@@ -745,34 +610,7 @@ function buildHistoryPage() {
 <body>
 
   <!-- Left Sidebar -->
-  <aside class="sidebar">
-    <div class="sidebar-header">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="10"></circle>
-        <polyline points="12 6 12 12 16 14"></polyline>
-      </svg>
-      <span class="sidebar-title">${t('history_title')}</span>
-    </div>
-    <ul class="nav-list nb-scroll">
-      <li class="nav-item active" id="nav-history">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="10"></circle>
-          <polyline points="12 6 12 12 16 14"></polyline>
-        </svg>
-        <span>${t('history_title')}</span>
-      </li>
-      <li class="nav-item" id="btn-open-clear">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="3 6 5 6 21 6"></polyline>
-          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-        </svg>
-        <span>${t('clear_browsing_data')}</span>
-      </li>
-    </ul>
-    <div class="sidebar-footer">
-      ${t('history_local_note')}
-    </div>
-  </aside>
+  ${historySidebar}
 
   <!-- Main Area -->
   <main class="main-area">
@@ -789,11 +627,11 @@ function buildHistoryPage() {
     <div class="content-viewport nb-scroll" id="viewport">
       <div class="history-container">
 
-        <!-- Tabs Header -->
+        <!-- View Mode Tabs -->
         <div class="view-tabs-header">
-          <div class="tabs-group">
-            <button class="tab-btn active" id="tab-by-date">${t('view_by_date')}</button>
-            <button class="tab-btn" id="tab-by-group">${t('view_by_group')}</button>
+          <div class="nb-tabs" role="tablist" aria-label="${t('history_title')}">
+            <button class="nb-tab is-active" id="tab-by-date" role="tab" aria-selected="true">${t('view_by_date')}</button>
+            <button class="nb-tab" id="tab-by-group" role="tab" aria-selected="false">${t('view_by_group')}</button>
           </div>
         </div>
 
@@ -803,8 +641,8 @@ function buildHistoryPage() {
             <span id="selected-count">${t('items_selected', { count: 0 })}</span>
           </div>
           <div class="batch-actions">
-            <button class="btn" id="btn-deselect">${t('cancel')}</button>
-            <button class="btn btn-danger" id="btn-delete-selected">${t('delete_selected')}</button>
+            <button class="btn nb-btn" id="btn-deselect">${t('cancel')}</button>
+            <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-delete-selected">${t('delete_selected')}</button>
           </div>
         </div>
 
@@ -854,8 +692,8 @@ function buildHistoryPage() {
       </label>
 
       <div class="modal-actions">
-        <button class="btn" id="btn-close-modal">${t('cancel')}</button>
-        <button class="btn btn-danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
+        <button class="btn nb-btn" id="btn-close-modal">${t('cancel')}</button>
+        <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
       </div>
     </div>
   </div>
@@ -1047,7 +885,7 @@ function buildHistoryPage() {
           <span class="row-domain">\${domain}</span>
         </div>
         <div class="actions-cell">
-          <button class="icon-btn action-menu-btn" title="\${T('more_options')}">
+          <button class="nb-btn icon-btn action-menu-btn" title="\${T('more_options')}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="5" r="1.5"></circle>
               <circle cx="12" cy="12" r="1.5"></circle>
@@ -1055,15 +893,15 @@ function buildHistoryPage() {
             </svg>
           </button>
           <div class="popover-menu">
-            <button class="popover-item btn-open-url">
+            <button class="nb-btn popover-item btn-open-url">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
               <span>\${T('open_in_browser')}</span>
             </button>
-            <button class="popover-item btn-copy-url">
+            <button class="nb-btn popover-item btn-copy-url">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
               <span>\${T('copy_url')}</span>
             </button>
-            <button class="popover-item danger btn-delete-item">
+            <button class="nb-btn popover-item danger btn-delete-item">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
               <span>\${T('remove_from_history')}</span>
             </button>
@@ -1176,23 +1014,22 @@ function buildHistoryPage() {
       document.querySelectorAll('.history-row.popover-open').forEach(r => r.classList.remove('popover-open'));
     });
 
-    // Filter Tabs
+    // View mode tabs
     const tabByDate = document.getElementById('tab-by-date');
     const tabByGroup = document.getElementById('tab-by-group');
 
-    tabByDate.addEventListener('click', () => {
-      tabByDate.classList.add('active');
-      tabByGroup.classList.remove('active');
-      currentViewMode = 'date';
+    function setViewMode(mode) {
+      const isDate = mode === 'date';
+      currentViewMode = isDate ? 'date' : 'group';
+      tabByDate.classList.toggle('is-active', isDate);
+      tabByGroup.classList.toggle('is-active', !isDate);
+      tabByDate.setAttribute('aria-selected', String(isDate));
+      tabByGroup.setAttribute('aria-selected', String(!isDate));
       renderHistory();
-    });
+    }
 
-    tabByGroup.addEventListener('click', () => {
-      tabByGroup.classList.add('active');
-      tabByDate.classList.remove('active');
-      currentViewMode = 'group';
-      renderHistory();
-    });
+    tabByDate.addEventListener('click', () => setViewMode('date'));
+    tabByGroup.addEventListener('click', () => setViewMode('group'));
 
     // Real-time Search Input
     //  Bolt: Added a 150ms debounce to prevent executing O(N) SQLite queries and full DOM
@@ -1251,6 +1088,8 @@ function buildHistoryPage() {
     loadHistory();
   </script>
 ${getScrollMaskScript()}
+${getAlphaSafeBlurScript()}
+${getSystemPageThemeScript()}
 </body>
 </html>`;
 }

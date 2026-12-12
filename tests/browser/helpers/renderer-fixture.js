@@ -30,6 +30,7 @@ const pasteAndGoHandlers = [];
 const readerModeHandlers = [];
 const toolbarFolderItemHandlers = [];
 const closeAllPopupsHandlers = [];
+const windowMaterialHandlers = [];
 
 function installBrowserStubs() {
   // jsdom has no layout/observer/timer machinery; the renderer expects them.
@@ -93,7 +94,11 @@ function installApiMock(options = {}) {
   readerModeHandlers.length = 0;
   toolbarFolderItemHandlers.length = 0;
   closeAllPopupsHandlers.length = 0;
+  windowMaterialHandlers.length = 0;
   const overrides = {
+    windowMaterialEnabled: options.windowMaterialEnabled === true,
+    isWindowMaterialEnabled: () => options.windowMaterialEnabled === true,
+    onWindowMaterialChanged: (cb) => { windowMaterialHandlers.push(cb); return () => {}; },
     getSettings: () => Promise.resolve({}),
     onSettingChanged: (cb) => { settingHandlers.push(cb); return () => {}; },
     onShortcutAction: (cb) => { shortcutHandlers.push(cb); return () => {}; },
@@ -228,6 +233,11 @@ function sendCloseAllPopups() {
   for (const handler of closeAllPopupsHandlers) handler();
 }
 
+// Pushes the main process's material fallback notice after a compositor error.
+function sendWindowMaterialChanged(data) {
+  for (const handler of windowMaterialHandlers) handler(data);
+}
+
 module.exports = {
   loadRendererFixture,
   setRendererSetting,
@@ -243,5 +253,6 @@ module.exports = {
   sendPasteAndGo,
   sendReaderModeState,
   sendToolbarFolderItemClicked,
-  sendCloseAllPopups
+  sendCloseAllPopups,
+  sendWindowMaterialChanged
 };

@@ -14,6 +14,7 @@
 
 const { PANEL_LAYOUT_THEMES, getPanelLayoutTheme } = require('./panel-layout-themes');
 const { getSharedThemeCss, getSharedScrollMaskScript } = require('./src/components/shared-ui');
+const elements = require('./src/components/elements');
 const { getLogoDataUrl } = require('./shared-utils');
 
 // Settings that only appear once a profile has actually been used. A profile
@@ -350,11 +351,18 @@ function buildOnboardingPage() {
                 <span class="nb-list-item__title">${escapeHtml(choice.name)}</span>
                 <span class="nb-list-item__desc">${escapeHtml(choice.description)}</span>
               </span>
-              <span class="nb-switch"><input type="checkbox" data-widget="${escapeHtml(choice.key)}" checked><span class="nb-switch__track"></span></span>
+              ${elements.switchControl({ wrapper: 'span', checked: true, attrs: { 'data-widget': choice.key } })}
             </label>`).join('');
 
-  const experienceButtons = EXPERIENCE_PRESETS.map((preset) => `
-            <button type="button" class="nb-segmented__item${preset.id === DEFAULT_EXPERIENCE_PRESET ? ' is-active' : ''}" data-experience="${escapeHtml(preset.id)}" aria-pressed="${preset.id === DEFAULT_EXPERIENCE_PRESET ? 'true' : 'false'}">${escapeHtml(preset.name)}</button>`).join('');
+  const experienceSegment = elements.segmented({
+    id: 'experience-grid',
+    ariaLabel: 'Privacy preset',
+    items: EXPERIENCE_PRESETS.map((preset) => ({
+      label: preset.name,
+      active: preset.id === DEFAULT_EXPERIENCE_PRESET,
+      attrs: { 'data-experience': preset.id }
+    }))
+  });
 
   const browserButtons = IMPORT_BROWSERS.map((browser) => `
             <button type="button" class="nb-list-item" data-browser="${escapeHtml(browser.id)}">
@@ -381,11 +389,13 @@ function buildOnboardingPage() {
     '<path d="M20 6L9 17l-5-5"></path>'
   ];
   const stepNames = ['Welcome', 'Panels & widgets', 'Experience', 'Import', 'Finish'];
-  const stepItems = stepNames.map((name, index) => `
-              <button type="button" class="nb-nav__item${index === 0 ? ' is-active' : ''}" data-step-label="${index}"${index === 0 ? ' aria-current="step"' : ''}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${stepIcons[index]}</svg>
-                <span>${escapeHtml(name)}</span>
-              </button>`).join('');
+  const stepItems = stepNames.map((name, index) => elements.navItem({
+    tag: 'button',
+    label: name,
+    icon: stepIcons[index],
+    active: index === 0,
+    attrs: { 'data-step-label': index }
+  })).join('');
 
   const payload = JSON.stringify(data).replace(/</g, '\\u003c');
 
@@ -546,12 +556,6 @@ function buildOnboardingPage() {
       font: inherit;
       color: inherit;
     }
-    .ob-option.is-selected {
-      border-color: var(--nb-accent);
-      background: var(--nb-bg-selected);
-      box-shadow: var(--nb-shadow-focus);
-    }
-
     .ob-setting { cursor: pointer; }
     .ob-preset-desc { margin: var(--nb-space-4) 0 0; max-width: 62ch; }
     .ob-field-row { cursor: default; }
@@ -621,12 +625,7 @@ function buildOnboardingPage() {
         <span class="ob-titlebar-name">Napture</span>
       </div>
       <div class="ob-titlebar-spacer"></div>
-      <button type="button" class="nb-icon-btn" id="close" title="Close setup" aria-label="Close setup">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true">
-          <line x1="18" y1="6" x2="6" y2="18"></line>
-          <line x1="6" y1="6" x2="18" y2="18"></line>
-        </svg>
-      </button>
+      ${elements.iconButton({ icon: 'x', label: 'Close setup', title: 'Close setup', id: 'close' })}
     </header>
 
     <div class="ob-main">
@@ -685,8 +684,7 @@ function buildOnboardingPage() {
               <section class="ob-screen" data-screen="2" hidden>
                 <h1 class="ob-title">How should Napture behave?</h1>
                 <p class="ob-lede">Start from a preset, then fine-tune. These become your defaults for every normal tab.</p>
-                <div class="nb-segmented" id="experience-grid" role="group" aria-label="Privacy preset">${experienceButtons}
-                </div>
+                ${experienceSegment}
                 <p class="nb-list-item__desc ob-preset-desc" id="experience-desc"></p>
 
                 <section class="nb-section ob-section">
@@ -700,21 +698,21 @@ function buildOnboardingPage() {
                         <span class="nb-list-item__title">Ad &amp; tracker blocker</span>
                         <span class="nb-list-item__desc">Blocks ads and common trackers with filter lists, including YouTube video ads.</span>
                       </span>
-                      <span class="nb-switch"><input type="checkbox" data-setting="adBlock" checked><span class="nb-switch__track"></span></span>
+                      ${elements.switchControl({ wrapper: 'span', checked: true, attrs: { 'data-setting': 'adBlock' } })}
                     </label>
                     <label class="nb-list-item ob-setting">
                       <span class="nb-list-item__body">
                         <span class="nb-list-item__title">HTTPS-only mode</span>
                         <span class="nb-list-item__desc">Upgrades insecure http:// addresses to https:// whenever a site supports it.</span>
                       </span>
-                      <span class="nb-switch"><input type="checkbox" data-setting="httpsOnly" checked><span class="nb-switch__track"></span></span>
+                      ${elements.switchControl({ wrapper: 'span', checked: true, attrs: { 'data-setting': 'httpsOnly' } })}
                     </label>
                     <label class="nb-list-item ob-setting">
                       <span class="nb-list-item__body">
                         <span class="nb-list-item__title">Send Do Not Track</span>
                         <span class="nb-list-item__desc">Asks sites not to track you. Honoured by some sites, ignored by others.</span>
                       </span>
-                      <span class="nb-switch"><input type="checkbox" data-setting="doNotTrack" checked><span class="nb-switch__track"></span></span>
+                      ${elements.switchControl({ wrapper: 'span', checked: true, attrs: { 'data-setting': 'doNotTrack' } })}
                     </label>
                     <div class="nb-list-item ob-field-row">
                       <span class="nb-list-item__body">
@@ -748,7 +746,7 @@ function buildOnboardingPage() {
                         <span class="nb-list-item__title">Interface animations</span>
                         <span class="nb-list-item__desc">Smooth transitions for tabs, panels and menus.</span>
                       </span>
-                      <span class="nb-switch"><input type="checkbox" data-setting="enableAnimations" checked><span class="nb-switch__track"></span></span>
+                      ${elements.switchControl({ wrapper: 'span', checked: true, attrs: { 'data-setting': 'enableAnimations' } })}
                     </label>
                   </div>
                 </section>
@@ -798,12 +796,12 @@ function buildOnboardingPage() {
 
         <footer class="ob-footer">
           <div class="ob-footer-actions">
-            <button type="button" class="nb-btn nb-btn--ghost nb-btn--sm" id="skip">Skip setup</button>
+            ${elements.button({ label: 'Skip setup', variant: 'ghost', size: 'sm', id: 'skip' })}
             <span class="nb-u-muted nb-u-text-xs ob-status" id="status" role="status"></span>
           </div>
           <div class="ob-footer-actions">
-            <button type="button" class="nb-btn nb-btn--ghost" id="back" hidden>Back</button>
-            <button type="button" class="nb-btn nb-btn--primary" id="next">Let's set it up</button>
+            ${elements.button({ label: 'Back', variant: 'ghost', id: 'back', attrs: { hidden: true } })}
+            ${elements.button({ label: "Let's set it up", variant: 'primary', id: 'next' })}
           </div>
         </footer>
       </section>
@@ -818,7 +816,7 @@ function buildOnboardingPage() {
         <p class="nb-modal__desc" id="overlay-desc">Saving your choices&hellip;</p>
       </div>
       <footer class="nb-modal__footer">
-        <button type="button" class="nb-btn nb-btn--primary" id="overlay-ok" hidden>Done</button>
+        ${elements.button({ label: 'Done', variant: 'primary', id: 'overlay-ok', attrs: { hidden: true } })}
       </footer>
     </div>
   </div>

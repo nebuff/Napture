@@ -21,7 +21,11 @@ img, a {
 
 body {
   font-family: 'Inter', 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  /* Website tabs paint their own page tone as one flat surface. The material
+     canvas adds a single glass sheen only on internal pages. */
   background-color: var(--bg-darkest);
+  background-image: none;
+  background-attachment: fixed;
   color: var(--text-primary);
   overflow: hidden;
   height: 100vh;
@@ -29,12 +33,21 @@ body {
   transition: background-color 0.15s ease, color 0.3s ease;
 }
 
+body.is-material-background {
+  background-image: linear-gradient(180deg, color-mix(in srgb, #ffffff 4%, transparent) 0%, transparent 38%);
+}
+
+body.has-light-theme.is-material-background,
+body.light-theme.is-material-background {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.30) 0%, transparent 42%);
+}
+
 #app {
   display: flex;
   flex-direction: column;
   height: 100vh;
   width: 100vw;
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   transition: background-color 0.15s ease;
 }
 
@@ -60,7 +73,7 @@ body {
   width: 100vw;
   max-width: 100vw;
   box-sizing: border-box;
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -135,13 +148,15 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--nb-space-1);
-  background: var(--nb-popup-bg, #161720);
+  background: var(--nb-popup-glass, var(--nb-popup-bg, #12131a));
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
   border-radius: var(--nb-radius-lg);
   box-shadow: none;
   color: var(--nb-popup-text, #ffffff);
   z-index: 99999;
   overflow: visible;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   -webkit-app-region: no-drag !important;
   animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
   transition: background-color var(--nb-duration-base) ease,
@@ -256,11 +271,13 @@ body {
   display: none;
   flex-direction: column;
   gap: var(--nb-space-1);
-  background: var(--nb-popup-bg, #161720);
+  background: var(--nb-popup-glass, var(--nb-popup-bg, #12131a));
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
   border-radius: var(--nb-radius-lg);
   box-shadow: none;
   color: var(--nb-popup-text, #ffffff);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
 }
 
 .menu-submenu-wrapper {
@@ -1267,9 +1284,9 @@ body.dragging-bookmark .shortcuts-grid {
   left: 8px;
   width: 224px;
   max-height: 400px;
-  background-color: var(--popup-bg);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background-color: var(--nb-popup-glass, var(--popup-bg));
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   border: 1px solid var(--popup-border);
   border-radius: 16px;
   box-shadow: var(--popup-shadow);
@@ -1546,7 +1563,7 @@ body.dragging-tab .shortcuts-grid {
   flex: 1;
   height: 100%;
   padding: 4px 12px 12px 12px; /* 12px gutter on the page sides and bottom */
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   display: flex;
   border-radius: 12px;
   overflow: hidden;
@@ -1555,7 +1572,7 @@ body.dragging-tab .shortcuts-grid {
 
 #viewport-placeholder {
   flex: 1;
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   border-radius: 12px;
   border: 1px solid var(--border-overlay);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
@@ -1601,8 +1618,15 @@ body.is-welcome-tab #viewport-container,
   box-shadow: none !important;
 }
 
+/* System pages share the chrome canvas, so the floating web-view card frame
+   (hairline + drop shadow) is removed. */
+body.is-system-page-tab #viewport-placeholder {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
 body.has-custom-theme:not(.is-welcome-tab) #viewport-container {
-  background-color: var(--bg-darkest) !important;
+  background-color: transparent !important;
 }
 
 .viewport-backdrop {
@@ -2293,10 +2317,12 @@ body.panel-edit-mode .panel-widget--active.is-empty {
   box-sizing: border-box;
   padding: 8px;
   overflow: auto;
-  background: var(--popup-bg);
+  background: var(--nb-popup-glass, var(--popup-bg));
   border: 1px solid var(--popup-border);
   border-radius: 14px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   -webkit-app-region: no-drag;
 }
 
@@ -2843,9 +2869,9 @@ body.sidebar-collapsed #sidebar .active-widgets-placeholder-text,
   pointer-events: none;
   width: 26px;
   height: 80px;
-  background: var(--popup-bg, #181922);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: var(--nb-popup-glass, var(--popup-bg, #181922));
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   border: 1px solid var(--popup-border, rgba(255, 255, 255, 0.16));
   border-radius: 14px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.35);
@@ -3068,7 +3094,7 @@ body.sidebar-collapsed #sidebar .active-widgets-placeholder-text,
   top: calc(100% + 6px);
   left: 0;
   min-width: 170px;
-  background: var(--nb-popup-bg, #161720);
+  background: var(--nb-popup-glass, var(--nb-popup-bg, #12131a));
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
   border-radius: var(--nb-radius-lg);
   padding: var(--nb-space-3);
@@ -3076,6 +3102,8 @@ body.sidebar-collapsed #sidebar .active-widgets-placeholder-text,
   flex-direction: column;
   gap: var(--nb-space-1);
   box-shadow: none;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   z-index: 100001;
 }
 
@@ -3921,11 +3949,13 @@ body.panel-edit-mode .panel-widget,
   z-index: 2000;
   width: 360px;
   max-width: calc(100vw - 24px);
-  background: var(--nb-popup-bg, #161720);
+  background: var(--nb-popup-glass, var(--nb-popup-bg, #12131a));
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
   border-radius: var(--nb-radius-lg);
   box-shadow: none;
   color: var(--nb-popup-text, #ffffff);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -5569,7 +5599,7 @@ body.panel-edit-mode .chrome-panel::before {
   transform: translate(-50%, -1px);
   padding: 2px 7px 3px;
   border-radius: 4px;
-  background: var(--nb-popup-bg, #161720);
+  background: var(--nb-popup-bg, #12131a);
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
   color: var(--nb-popup-text, #fff);
   font-family: var(--nb-font-sans);
@@ -6048,7 +6078,7 @@ body.is-resizing-panel .chrome-panel {
   padding: 4px;
   border-radius: var(--nb-radius-lg);
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
-  background: var(--nb-popup-bg, #161720);
+  background: var(--nb-popup-bg, #12131a);
   color: var(--nb-popup-text, #fff);
   box-shadow: none;
   backdrop-filter: none;
@@ -6276,8 +6306,10 @@ body.is-resizing-panel .chrome-panel {
   padding: 4px;
   border-radius: var(--nb-radius-lg);
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
-  background: var(--nb-popup-bg, #161720);
+  background: var(--nb-popup-glass, var(--nb-popup-bg, #12131a));
   box-shadow: none;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   z-index: 2;
   animation: panelAddMenuIn var(--nb-duration-fast) var(--nb-ease-out);
 }
@@ -6352,7 +6384,7 @@ body.is-resizing-panel .chrome-panel {
   padding: 4px;
   border-radius: var(--nb-radius-lg);
   border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
-  background: var(--nb-popup-bg, #161720);
+  background: var(--nb-popup-bg, #12131a);
   box-shadow: none;
   overflow: hidden;
   z-index: 3;
@@ -6705,6 +6737,23 @@ body.has-light-theme .panel-palette-brand-logo {
   font-weight: 400;
 }
 
+/* The chrome root is translucent while the window material is on. Chromium
+   samples that backdrop after premultiplication, so upgrade every floating
+   menu to the alpha-safe SVG blur once napture/alpha-safe-blur.js loaded. */
+html.nb-alpha-blur .napture-dropdown-menu,
+html.nb-alpha-blur .menu-submenu,
+html.nb-alpha-blur .quick-menu-panel,
+html.nb-alpha-blur .media-volume-popup,
+html.nb-alpha-blur .active-widgets-cards.is-active-widget-floating,
+html.nb-alpha-blur .toolbar-folder-dropdown,
+html.nb-alpha-blur .omnibar-popup,
+html.nb-alpha-blur .panel-add-menu,
+html.nb-alpha-blur .panel-widget-tooltip,
+html.nb-alpha-blur .panel-widget-config {
+  backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+  -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+}
+
 .container-swatch {
   display: inline-block;
   width: 10px;
@@ -6977,8 +7026,10 @@ body.has-light-theme .panel-palette-brand-logo {
   padding: 4px 5px 4px 9px;
   border: 1px solid var(--nb-popup-border);
   border-radius: var(--nb-radius-chrome);
-  background: var(--nb-popup-bg);
+  background: var(--nb-popup-glass, var(--nb-popup-bg));
   box-shadow: none;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   color: var(--nb-popup-text);
   pointer-events: auto;
 }
@@ -7038,8 +7089,10 @@ body.has-light-theme .panel-palette-brand-logo {
   padding: 4px;
   border-radius: var(--nb-radius-lg);
   border: 1px solid var(--nb-popup-border);
-  background: var(--nb-popup-bg);
+  background: var(--nb-popup-glass, var(--nb-popup-bg));
   box-shadow: none;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   color: var(--nb-popup-text);
   animation: menuSlideDown var(--nb-duration-fast) var(--nb-ease-out);
 }

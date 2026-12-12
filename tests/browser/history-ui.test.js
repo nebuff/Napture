@@ -21,6 +21,7 @@ describe('Full Screen History UI (buildHistoryPage)', () => {
     expect(html).toContain('id="modal-clear"');
     expect(html).toContain('id="empty-state"');
     expect(html).toContain('id="toast-bar"');
+    expect(html).toContain('getSystemPageTheme');
   });
 
   it('includes clear browsing data modal elements', () => {
@@ -46,6 +47,17 @@ describe('Full Screen History UI (buildHistoryPage)', () => {
     const html = buildHistoryPage();
 
     expect(html).toContain('getHistory(currentFilter, 0)');
+  });
+
+  it('uses the design-system tab control for the date/group views', () => {
+    const html = buildHistoryPage();
+
+    expect(html).toContain('class="nb-tabs" role="tablist"');
+    expect(html).toContain('class="nb-tab is-active" id="tab-by-date" role="tab" aria-selected="true"');
+    expect(html).toContain('class="nb-tab" id="tab-by-group" role="tab" aria-selected="false"');
+    expect(html).not.toContain('tab-btn');
+    expect(html).toContain("tabByDate.setAttribute('aria-selected', String(isDate))");
+    expect(html).toContain("tabByGroup.setAttribute('aria-selected', String(!isDate))");
   });
 
   it('contains helper functions formatTime, formatDateGroup, and getDomain in client script', () => {

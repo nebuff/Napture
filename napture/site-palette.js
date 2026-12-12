@@ -11,6 +11,7 @@
 
 const POPUP_TOKENS = [
   '--nb-popup-bg',
+  '--nb-popup-glass',
   '--nb-popup-border',
   '--nb-popup-hover',
   '--nb-popup-active',
@@ -110,6 +111,7 @@ function buildSitePalette(color) {
   const tokens = isLight
     ? {
       '--nb-popup-bg': `hsl(${hue}, ${surfaceS}%, 96%)`,
+      '--nb-popup-glass': `hsla(${hue}, ${surfaceS}%, 96%, 0.88)`,
       '--nb-popup-border': `hsla(${hue}, ${borderS}%, 28%, 0.18)`,
       '--nb-popup-hover': `hsl(${hue}, ${hoverS}%, 89%)`,
       '--nb-popup-active': `hsl(${hue}, ${hoverS}%, 84%)`,
@@ -121,6 +123,7 @@ function buildSitePalette(color) {
     }
     : {
       '--nb-popup-bg': `hsl(${hue}, ${surfaceS}%, 13%)`,
+      '--nb-popup-glass': `hsla(${hue}, ${surfaceS}%, 13%, 0.82)`,
       '--nb-popup-border': `hsla(${hue}, ${borderS}%, 70%, 0.18)`,
       '--nb-popup-hover': `hsl(${hue}, ${hoverS}%, 21%)`,
       '--nb-popup-active': `hsl(${hue}, ${hoverS}%, 26%)`,

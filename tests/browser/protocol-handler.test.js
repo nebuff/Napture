@@ -126,6 +126,19 @@ describe('Protocol Handler Security and Asset Routing', () => {
     }
   });
 
+  it('serves About on the system-page canvas with the live tint script', async () => {
+    const response = await handleCustomProtocolRequest({
+      url: 'napture://about',
+      method: 'GET',
+      headers: new Headers()
+    });
+    const html = await response.text();
+
+    expect(html).toContain("setAttribute('data-nb-surface', 'page')");
+    expect(html).toContain('--nb-bg-app');
+    expect(html).toContain('onSystemPageThemeChanged');
+  });
+
   describe('in-tab settings page Developer category', () => {
     afterEach(() => {
       mockIsPackaged = false;

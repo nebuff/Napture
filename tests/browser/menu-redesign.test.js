@@ -7,6 +7,7 @@ const { menuOuterWidth } = require('../../napture/styles/design-tokens');
 
 describe('Popup menu redesign', () => {
   const chrome = read('napture/newebx/chrome/userChrome.css');
+  const designSystem = read('napture/styles/design-system.css');
   const main = require('./helpers/main-source').readMainSource();
   const renderer = read('napture/renderer/renderer.js');
   const bookmarks = read('napture/renderer/bookmarks.js');
@@ -24,6 +25,46 @@ describe('Popup menu redesign', () => {
     expect(renderer).toContain('NaptureSitePalette');
     expect(renderer).toContain('buildSitePalette(colorStr)');
     expect(shell).toContain('../site-palette.js');
+  });
+
+  it('renders menus and popups as translucent glass surfaces', () => {
+    expect(designSystem).toMatch(/\.nb-menu \{[^}]*background:\s*var\(--nb-popup-glass/);
+    expect(designSystem).toMatch(/\.nb-menu \{[^}]*backdrop-filter:\s*blur\(20px\) saturate\(150%\)/);
+    expect(designSystem).toMatch(/\.nb-popover \{[^}]*backdrop-filter:\s*blur\(20px\) saturate\(150%\)/);
+
+    expect(chrome).toMatch(/\.napture-dropdown-menu \{[^}]*background:\s*var\(--nb-popup-glass/);
+    expect(chrome).toMatch(/\.napture-dropdown-menu \{[^}]*backdrop-filter:\s*blur\(20px\) saturate\(150%\)/);
+    expect(chrome).toMatch(/\.menu-submenu \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+    expect(chrome).toMatch(/\.omnibar-popup \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+    expect(chrome).toMatch(/\.toolbar-folder-dropdown \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+
+    expect(settings).toMatch(/\.customizer-context-menu \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+    [downloads, history].forEach((source) => {
+      expect(source).toMatch(/\.popover-menu \{[^}]*background:\s*var\(--nb-popup-glass/);
+      expect(source).toMatch(/\.popover-menu \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+    });
+  });
+
+  it('upgrades menu blur on transparent material with the alpha-safe filter', () => {
+    const alphaSafe = read('napture/alpha-safe-blur.js');
+    expect(alphaSafe).toContain('nb-alpha-safe-blur');
+    expect(alphaSafe).toContain('feComponentTransfer');
+    expect(alphaSafe).toContain("root.classList.add('nb-alpha-blur')");
+
+    expect(designSystem).toContain('html.nb-alpha-blur .nb-menu');
+    expect(designSystem).toMatch(/html\.nb-alpha-blur \.nb-menu,[\s\S]*?backdrop-filter: url\(#nb-alpha-safe-blur\)/);
+    expect(chrome).toMatch(/html\.nb-alpha-blur \.napture-dropdown-menu,[\s\S]*?backdrop-filter: url\(#nb-alpha-safe-blur\)/);
+    expect(chrome).toMatch(/html\.nb-alpha-blur \.menu-submenu,[\s\S]*?backdrop-filter: url\(#nb-alpha-safe-blur\)/);
+
+    expect(read('napture/renderer/index.html')).toContain('../alpha-safe-blur.js');
+    expect(read('napture/renderer/omnibar-popup.html')).toContain('../alpha-safe-blur.js');
+    expect(settings).toContain('html.nb-alpha-blur .customizer-context-menu');
+    expect(settings).toContain('${getAlphaSafeBlurScript()}');
+    [downloads, history].forEach((source) => {
+      expect(source).toContain('html.nb-alpha-blur .popover-menu');
+      expect(source).toContain('${getAlphaSafeBlurScript()}');
+    });
+    expect(main).toContain('getAlphaSafeBlurScript');
   });
 
   it('uses flat rows and drawn chevrons for nested panels', () => {
@@ -111,14 +152,14 @@ describe('Popup menu redesign', () => {
   it('paints internal page action menus from the same popup tokens', () => {
     [downloads, history].forEach((source) => {
       expect(source).toContain('.popover-menu {');
-      expect(source).toContain('background: var(--nb-popup-bg)');
+      expect(source).toContain('background: var(--nb-popup-glass, var(--nb-popup-bg))');
       expect(source).toContain('box-shadow: var(--nb-popup-shadow)');
       expect(source).toContain('height: var(--nb-control-sm)');
       expect(source).not.toContain('background-color: #1f202c');
     });
 
     expect(settings).toContain('.customizer-context-menu {');
-    expect(settings).toContain('background: var(--nb-popup-bg)');
+    expect(settings).toContain('background: var(--nb-popup-glass, var(--nb-popup-bg))');
     expect(settings).toContain('box-shadow: var(--nb-popup-shadow)');
     expect(settings).toContain('.customizer-context-item.danger');
     expect(settings).not.toContain("removeBtn.style.color = '#f87171'");

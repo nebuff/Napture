@@ -12,8 +12,9 @@ describe('Grimoire shelf page', () => {
     const html = buildGrimoirePage();
     const scripts = getInlineScripts(html);
 
-    expect(scripts).toHaveLength(1);
-    expect(() => new vm.Script(scripts[0])).not.toThrow();
+    // The shelf script plus the system-page dynamic-background script.
+    expect(scripts).toHaveLength(2);
+    scripts.forEach((source) => expect(() => new vm.Script(source)).not.toThrow());
   });
 
   test('uses the bridge for every Kindle request', () => {

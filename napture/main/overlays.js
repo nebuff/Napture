@@ -2,6 +2,8 @@
 // omnibar popup, page colour picker and permission prompts) plus the IPC
 // channels they own. The main process supplies window/tab state through the
 // factory contract so this module never reaches back into main.js.
+const { getAlphaSafeBlurScript } = require('../src/components/shared-ui');
+
 module.exports = function createOverlays(deps) {
   const {
     WebContentsView,
@@ -665,6 +667,7 @@ function ensureContextMenuOverlay(win, state) {
     <div class="nb-menu" id="menuContainer" role="menu"></div>
     <div class="nb-menu nb-menu--submenu is-hidden" id="submenuContainer" role="menu"></div>
   </div>
+  ${getAlphaSafeBlurScript()}
   <script>
     const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
     const MENU_STEP = ${MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width};

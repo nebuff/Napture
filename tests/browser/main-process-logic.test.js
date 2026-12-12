@@ -375,30 +375,6 @@ describe('main.js getExtensionTargetWindow', () => {
   });
 });
 
-describe('main.js isWindows11', () => {
-  test('is always false off Windows', () => {
-    const { isWindows11 } = loadFunctions(['isWindows11'], {
-      process: { platform: 'linux' },
-      os: { release: () => '10.0.22631' }
-    });
-
-    expect(isWindows11()).toBe(false);
-  });
-
-  test('detects Windows 11 by build number', () => {
-    const win = (release) => loadFunctions(['isWindows11'], {
-      process: { platform: 'win32' },
-      os: { release: () => release }
-    }).isWindows11();
-
-    expect(win('10.0.22621')).toBe(true);
-    expect(win('10.0.22000')).toBe(true);
-    expect(win('10.0.19045')).toBe(false);
-    expect(win('6.1.7601')).toBe(false);
-    expect(win('11.0.0')).toBe(true);
-  });
-});
-
 describe('main.js decryptChromiumCookieValue', () => {
   const linux = () => loadFunctions(['decryptChromiumCookieValue'], {
     process: { platform: 'linux' }

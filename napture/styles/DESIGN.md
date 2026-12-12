@@ -66,7 +66,7 @@ Never use these directly — they exist only to build semantic tokens.
 | Token | Chrome (dark) | Use for |
 | --- | --- | --- |
 | `--nb-bg-app` | `#0b0c11` | App canvas |
-| `--nb-bg-frame` | `rgba(18,19,26,.70)` | Window frame / mica layer |
+| `--nb-bg-frame` | `rgba(18,19,26,.76)` | Window frame / mica layer |
 | `--nb-bg-sidebar` | `rgba(18,19,26,.65)` | Sidebar panel |
 | `--nb-bg-surface` | `rgba(18,19,26,.94)` | Solid surface |
 | `--nb-bg-glass` | `rgba(26,27,38,.88)` | Frosted menus/popovers |
@@ -82,18 +82,44 @@ Never use these directly — they exist only to build semantic tokens.
 | `--nb-bg-selected` | `rgba(127,140,255,.18)` | Accent selection |
 | `--nb-bg-scrim` | `rgba(10,11,14,.85)` | Modal overlay |
 
+Page-scope documents (`data-nb-surface="page"`) resolve `--nb-bg-app` to
+`--nb-slate-850` (`#12131a`): the same opaque neutral canvas the new tab shows
+over the chrome. Settings, History, Downloads, Grimoire and the neutral menu
+surfaces therefore share one background. Popup windows that are their own
+shell (onboarding, updater, importer, What's New) keep their gradient surface.
+
+With the verified window material active, `html.has-window-material` drops that
+opaque canvas so the blurred chrome behind the view shows through. Cards, lists
+and inputs in the page switch to the glass tokens and get their own
+`backdrop-filter`; the frame tint is slightly darker (`0.76` alpha) so the
+surface stays readable.
+
+Chromium samples a transparent backdrop root after alpha premultiplication, so
+a plain `blur()` leaves the content behind a menu sharp on these pages.
+`napture/alpha-safe-blur.js` installs an SVG filter that un-premultiplies the
+backdrop before blurring, then marks `<html class="nb-alpha-blur">`. Menus
+upgrade to `backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%)` only when
+that class is present, so any document without the script keeps the plain blur
+as a fallback. The script is included in the chrome shell, generated system
+pages and the menu overlay documents. Without the material, these system pages (Settings,
+History, Downloads, Grimoire and About) fall back to the last website tone their
+window showed (via `system-page-theme`): the page sets `--nb-bg-app` inline and
+the chrome keeps the same tone, so the original tint stays continuous while a
+utility page is in front. A new tab resets both to the neutral canvas.
+
 Popup surfaces get their own group because they are tinted from the page that
 is currently on screen (`napture/site-palette.js`):
 
 | Token | Use for |
 | --- | --- |
-| `--nb-popup-bg` | Menu, popover and tooltip fill |
+| `--nb-popup-bg` | Opaque popup fill (labels, chips, editor bar) |
+| `--nb-popup-glass` | Translucent menu, popover and tooltip fill |
 | `--nb-popup-border` | Popup outline |
 | `--nb-popup-hover` / `--nb-popup-active` | Row hover / expanded row |
 | `--nb-popup-divider` | Separator line |
 | `--nb-popup-text` / `--nb-popup-text-muted` | Label / metadata |
 | `--nb-popup-icon` / `--nb-popup-accent` | Leading icon / hover accent |
-| `--nb-popup-shadow` | Disabled: the flat menu skin has no drop shadow |
+| `--nb-popup-shadow` | Disabled: the glass menu skin has no drop shadow |
 
 The renderer writes the palette onto `<html>` and `<body>` so it also wins over
 the light-theme token block; a page with no tone leaves the neutral fallbacks
@@ -185,6 +211,16 @@ Also `--nb-shadow-inset-top` (glass highlight) and `--nb-shadow-focus`.
 
 All animation is disabled under `prefers-reduced-motion`.
 
+**Interaction motion.** Controls behave like physical objects: buttons change
+fill and outline on hover, then squash to 96% and spring back on press; icon
+buttons pop to 106% and compress to 90%; switches stretch their thumb while
+pressed; checkboxes and radios pop when checked; interactive cards lift 2px and
+their `.is-selected` state springs in; nav rows and list rows slide 2px toward the
+pointer. The squash uses `--nb-duration-instant` so pressed feedback is
+immediate, while release uses `--nb-ease-spring`. Highlighted button variants do
+not glow or rise on hover. These rules live in the component definitions, never
+in a page stylesheet.
+
 ### 2.10 Layering
 
 `--nb-z-content` 1 · `--nb-z-sticky` 10 · `--nb-z-sidebar` 100 ·
@@ -242,8 +278,8 @@ Never invent a z-index; pick the layer.
 
 Variants: `--primary`, `--secondary` (default look), `--ghost`, `--danger`,
 `--success`. Sizes: `--sm`, `--lg`. Shapes: `--icon`, `--block`, `--rounded`.
-States: `:hover`, `:active` (scale .98), `:focus-visible` (accent ring),
-`[disabled]`, `.is-loading`, `.is-active`.
+States: `:hover` (fill + outline change, no lift), `:active` (squash to .96),
+`:focus-visible` (accent ring), `[disabled]`, `.is-loading`, `.is-active`.
 
 Height is driven by `--nb-btn-height`; do not set `height` directly.
 
@@ -285,8 +321,9 @@ solid fill), `[disabled]`, `.is-invalid` (danger border/ring).
 <input class="nb-range" type="range" min="0" max="100">
 ```
 
-Switch: 40×22 track, 16px thumb, 18px spring travel, accent when on.
-Always pair a switch with a `.nb-label` describing the setting.
+Switch: 40×22 track, 16px thumb, 18px spring travel, accent when on. The thumb
+stretches to 20px while pressed and glows softly when on. Always pair a switch
+with a `.nb-label` describing the setting.
 
 ### 4.5 Card — `.nb-card`
 
@@ -303,8 +340,10 @@ Always pair a switch with a `.nb-label` describing the setting.
 </section>
 ```
 
-Modifiers: `--glass` (frosted, popup shadow), `--interactive` (pointer + lift),
-`--list` (glass card that hosts list rows directly: `padding` 6px, `gap` 2px).
+Modifiers: `--glass` (frosted, popup shadow), `--interactive` (pointer + 2px
+hover lift + pressed squash), `--list` (glass card that hosts list rows
+directly: `padding` 6px, `gap` 2px). Add `.is-selected` to an interactive card
+for the accent border, tinted fill, focus ring and selection pop.
 
 ### 4.6 List rows — `.nb-list` `.nb-list-item`
 
@@ -326,10 +365,10 @@ The base for tabs, bookmarks, history entries, downloads and settings rows.
 </div>
 ```
 
-States: `:hover`, `.is-active` / `[aria-selected="true"]`,
-`.is-disabled` / `[aria-disabled="true"]`, and `.is-highlighted` for the
-keyboard-selected row in autocomplete / type-ahead lists (accent tint plus a
-3px accent bar, mirrored by `aria-selected`).
+States: `:hover` (slides 2px toward the pointer), `.is-active` /
+`[aria-selected="true"]`, `.is-disabled` / `[aria-disabled="true"]`, and
+`.is-highlighted` for the keyboard-selected row in autocomplete / type-ahead
+lists (accent tint plus a 3px accent bar, mirrored by `aria-selected`).
 `__actions` is hidden until hover/active — never require it to be visible to
 perform the row's primary action. `__desc` is the wrapping explanation under a
 row title (settings rows); `__meta` is single-line metadata that truncates.
@@ -356,11 +395,14 @@ Parts: `__icon` (16px, muted → accent on hover), `__label` (truncating, flex),
 affordance), `__divider`, `__group` (uppercase section label), `__footer`.
 States: `:hover`, `.is-selected`, `[aria-expanded="true"]`, `.is-disabled`.
 
-Rules: menus are flat, solid `--nb-popup-bg` surfaces: 10px radius, 6px
-padding, 2px gap, 28px rows, 1px border, no gradient, no backdrop blur and no
-drop shadow. Their tone comes from the page, so a menu always belongs to the
-site it opened over. A menu never scrolls internally on chrome; use a panel for
-long content. `.nb-menu--list`
+Rules: menus are translucent glass surfaces (`--nb-popup-glass`): 10px radius,
+6px padding, 2px gap, 28px rows, 1px border, no gradient,
+`backdrop-filter: blur(20px) saturate(150%)` and no drop shadow. Their tone
+still comes from the page, so a menu always belongs to the site it opened over.
+The same glass treatment applies to the chrome dropdowns, the tab context menu,
+the omnibar popups and the panel menus; `--nb-popup-bg` stays opaque for chips
+and the layout editor bar, which must stay readable without a blur. A menu never
+scrolls internally on chrome; use a panel for long content. `.nb-menu--list`
 hosts `.nb-list-item` rows (address autocomplete, command lists) on the same
 surface; the rows pick up `--nb-popup-*` instead of the page-panel colours.
 
@@ -513,7 +555,15 @@ region. The chrome renderer loads the runtime with a `<script>` tag; generated
 pages inline it via `getSharedScrollMaskScript()` from
 `napture/src/components/shared-ui.js`.
 
-### 4.19 Panel layout preview — `.nb-layout-preview`
+### 4.19 Sidebar shell — `.nb-sidebar__*`
+
+Full-page system surfaces share one sidebar: a 240px `.nb-sidebar` column with
+a `.nb-sidebar__header` (18px icon + 15px title), a scrollable
+`.nb-sidebar__nav` hosting `.nb-nav`, and an optional `.nb-sidebar__footer`
+note. Build it with `sidebar()` from the elements library rather than repeating
+the Chrome UI's sidebar markup.
+
+### 4.20 Panel layout preview — `.nb-layout-preview`
 
 A miniature of a stored panel layout, for choosing between presets. One
 `__strip` per top panel, `__col` for the left panel and `__page` for the
@@ -540,6 +590,33 @@ preset writes.
 It is decorative: mark it `aria-hidden` and keep the layout's name as the
 accessible label. `napture/onboarding.js` builds it with
 `buildLayoutPreview(layout)`.
+
+---
+
+## 4A. Elements library — `napture/src/components/elements.js`
+
+The markup counterpart to this stylesheet. Every generated system page builds
+shared controls through these pure builders instead of re-writing HTML, so a
+component change reaches Settings, History, Downloads, the setup wizard and new
+surfaces together.
+
+| Builder | Output |
+| --- | --- |
+| `icon(name, { size })` | Registry SVG (`settings`, `history`, `downloads`, `search`, `globe`, …) or raw inner markup. |
+| `button({ label, variant, size, icon, iconOnly, block, attrs })` | `.nb-btn` with variant/size classes and an accessible name for icon-only actions. |
+| `iconButton({ icon, label })` | `.nb-icon-btn`; `label` becomes `aria-label`. |
+| `switchControl({ id, checked, attrs, wrapper })` | `.nb-switch` + `.nb-switch__track`; `wrapper: 'span'` for use inside another label. `attrs` land on the input. |
+| `navItem({ label, icon, active, badge, attrs, tag })` | One `.nb-nav__item`; `tag: 'button'` for step rails. Active rows get `.is-active` and `aria-current`. |
+| `nav({ items, ariaLabel })` | Labelled `<nav>` around `.nb-nav.nb-scroll`. |
+| `sidebar({ title, icon, items, footer })` | The complete `.nb-sidebar` shell used by system pages. |
+| `segmented({ id, items, ariaLabel })` | `.nb-segmented` with `aria-pressed`. |
+| `emptyState({ icon, title, description })` | `.nb-empty` with icon, title and description. |
+
+Pages pass **data**, not markup: nav sections are arrays of
+`{ target, label, icon }`, settings rows call `switchControl(...)`, and actions
+call `button(...)`. Legacy `.btn` / `.nav-item` class names may remain on an
+element as behaviour hooks for page scripts, but they carry no styles of their
+own — the `nb-*` component does the painting and the motion.
 
 ---
 
@@ -581,7 +658,9 @@ Utilities never carry colour/identity — they adjust layout or emphasis only.
      `src/components/shared-ui.js`, or `<link rel="stylesheet" href="styles/design-system.css">`
      for static files.
 3. Build with `.nb-*` components and layout primitives. No new colour or
-   spacing literals.
+   spacing literals. Render shared elements through
+   `napture/src/components/elements.js`; add a builder there when two pages
+   would otherwise duplicate the same markup.
 4. Extend with page-scoped CSS only for composition (grid tracks, widths). If
    you need a new visual primitive, add it to `design-system.css` and document
    it here.
@@ -596,10 +675,10 @@ Utilities never carry colour/identity — they adjust layout or emphasis only.
 | --- | --- |
 | `userChrome.css` (header, sidebar, tabs, menus, viewport) | Imports the system; local token block removed; 202 lines of duplicate rules removed. |
 | `themes.css` legacy components | Compatibility layer over the system; no tokens of its own. |
-| Settings page | System inlined; `data-nb-surface="page"`. |
-| Downloads page | System inlined; `data-nb-surface="page"`. |
-| History page | System inlined; `data-nb-surface="page"`. |
-| First-run setup window | System inlined in its own window; `data-nb-surface="chrome"`, shell and titlebar like What's New, flush step rail; layout cards use `.nb-layout-preview` built from each preset's own panels. |
+| Settings page | Library sidebar/nav/toggles/buttons; system inlined; `data-nb-surface="page"`. |
+| Downloads page | Library sidebar/nav/buttons; system inlined; `data-nb-surface="page"`. |
+| History page | Library sidebar/nav/buttons; system inlined; `data-nb-surface="page"`. |
+| First-run setup window | Library step rail/toggles/segments/actions; system inlined in its own window; `data-nb-surface="chrome"`, shell and titlebar like What's New, flush step rail; layout cards use `.nb-layout-preview` built from each preset's own panels. |
 | Updater window | Linked; tokens only. |
 | Context menu + omnibar overlays (`main.js`, `omnibar-popup.*`) | Built from `.nb-menu` / `.nb-menu__item`; the design system is inlined into the data-URL context menu. |
 | Address-bar suggestions overlay | `.nb-menu.nb-menu--list` + `.nb-list-item` (`.is-highlighted` for keyboard selection); site palette passed into the data-URL document. |

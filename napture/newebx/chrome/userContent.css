@@ -15,7 +15,11 @@ img, a {
 
 body {
   font-family: 'Inter', 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  /* Website tabs paint their own page tone as one flat surface. The material
+     canvas adds a single glass sheen only on internal pages. */
   background-color: var(--bg-darkest);
+  background-image: none;
+  background-attachment: fixed;
   color: var(--text-primary);
   overflow: hidden;
   height: 100vh;
@@ -23,12 +27,21 @@ body {
   transition: background-color 0.15s ease, color 0.3s ease;
 }
 
+body.is-material-background {
+  background-image: linear-gradient(180deg, color-mix(in srgb, #ffffff 4%, transparent) 0%, transparent 38%);
+}
+
+body.has-light-theme.is-material-background,
+body.light-theme.is-material-background {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.30) 0%, transparent 42%);
+}
+
 #app {
   display: flex;
   flex-direction: column;
   height: 100vh;
   width: 100vw;
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   transition: background-color 0.15s ease;
 }
 
@@ -54,7 +67,7 @@ body {
   width: 100vw;
   max-width: 100vw;
   box-sizing: border-box;
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1749,7 +1762,7 @@ body.dragging-tab .shortcuts-grid {
   flex: 1;
   height: 100%;
   padding: 4px 12px 12px 0; /* Perfect symmetrical 12px spacing all around card */
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   display: flex;
   border-radius: 12px;
   overflow: hidden;
@@ -1758,7 +1771,7 @@ body.dragging-tab .shortcuts-grid {
 
 #viewport-placeholder {
   flex: 1;
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   border-radius: 12px;
   border: 1px solid var(--border-overlay);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
@@ -1804,8 +1817,15 @@ body.is-welcome-tab #viewport-container,
   box-shadow: none !important;
 }
 
+/* System pages share the chrome canvas, so the floating web-view card frame
+   (hairline + drop shadow) is removed. */
+body.is-system-page-tab #viewport-placeholder {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
 body.has-custom-theme:not(.is-welcome-tab) #viewport-container {
-  background-color: var(--bg-darkest) !important;
+  background-color: transparent !important;
 }
 
 .viewport-backdrop {

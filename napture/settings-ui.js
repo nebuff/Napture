@@ -17,6 +17,7 @@ if (typeof require !== 'undefined') {
 }
 
 const { PANEL_LAYOUT_THEMES } = require('./panel-layout-themes');
+const elements = require('./src/components/elements');
 
 // The single global design system (napture/styles/design-system.css). The
 // shared-ui module owns the cache; keep the local name for the template sites.
@@ -32,6 +33,24 @@ function getDesignSystemCss() {
 function getScrollMaskScript() {
   try {
     return require('./src/components/shared-ui').getSharedScrollMaskScript();
+  } catch (e) {
+    return '';
+  }
+}
+
+// Applies the window's dynamic-background tone to this system page.
+function getSystemPageThemeScript() {
+  try {
+    return require('./src/components/shared-ui').getSystemPageThemeScript();
+  } catch (e) {
+    return '';
+  }
+}
+
+// Alpha-safe backdrop blur for menus on transparent material.
+function getAlphaSafeBlurScript() {
+  try {
+    return require('./src/components/shared-ui').getAlphaSafeBlurScript();
   } catch (e) {
     return '';
   }
@@ -295,6 +314,48 @@ function buildSettingsPage(options = {}) {
     v8: process.versions.v8 || '13.x'
   };
 
+  // The sidebar is data, not markup: the elements library owns the row
+  // structure, icons and active state. Only the section targets live here.
+  const navEntries = [
+    { target: 'appearance', label: t('nav_appearance'), icon: 'appearance', active: true },
+    { target: 'toolbar', label: t('nav_toolbar'), icon: 'toolbar' },
+    { target: 'extensions', label: t('nav_extensions'), icon: 'extensions' },
+    { target: 'snippets', label: t('nav_snippets'), icon: 'snippets' },
+    { target: 'import', label: t('import'), icon: 'import' },
+    { target: 'search', label: t('nav_search'), icon: 'search' },
+    { target: 'privacy', label: t('nav_privacy'), icon: 'privacy' },
+    { target: 'containers', label: t('nav_containers'), icon: 'containers' },
+    { target: 'grimoire', label: t('nav_grimoire'), icon: 'grimoire' },
+    { target: 'sites', label: 'Site settings', icon: 'globe' },
+    { target: 'downloads', label: t('nav_downloads'), icon: 'folder' },
+    { target: 'languages', label: t('nav_languages'), icon: 'globe' },
+    { target: 'system', label: t('nav_system'), icon: 'system' }
+  ];
+  if (neSupported) {
+    navEntries.push({ target: 'protocols', label: t('nav_protocols'), icon: 'protocols' });
+  }
+  navEntries.push({ target: 'default-browser', label: t('nav_default_browser'), icon: 'browser' });
+  if (devMode) {
+    navEntries.push({ target: 'dev', label: 'Developer', icon: 'dev', className: 'nb-nav__item--dev' });
+  }
+  navEntries.push(
+    { target: 'reset', label: t('nav_reset'), icon: 'reset' },
+    { target: 'about', label: t('nav_about'), icon: 'about' }
+  );
+
+  const settingsSidebar = elements.sidebar({
+    title: t('settings_title'),
+    icon: 'settings',
+    ariaLabel: t('settings_title'),
+    items: navEntries.map((entry) => ({
+      label: entry.label,
+      icon: entry.icon,
+      active: entry.active === true,
+      className: entry.className || '',
+      attrs: { 'data-target': entry.target }
+    }))
+  });
+
   return `<!DOCTYPE html>
 <html lang="en" data-nb-surface="page">
 <head>
@@ -317,7 +378,7 @@ function buildSettingsPage(options = {}) {
     ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 
     body {
-      background-color: #0F0F14;
+      background-color: var(--bg-app);
       color: var(--text-primary);
       font-family: var(--font-main);
       font-size: 13px;
@@ -329,72 +390,12 @@ function buildSettingsPage(options = {}) {
       -webkit-font-smoothing: antialiased;
     }
 
-    /* Sidebar Navigation */
-    .sidebar {
-      width: 240px;
-      background-color: var(--bg-sidebar);
-      border-right: 1px solid var(--border-color);
-      display: flex;
-      flex-direction: column;
-      flex-shrink: 0;
-      z-index: 10;
-    }
-
-    .sidebar-header {
-      padding: 20px 24px;
-      border-bottom: 1px solid var(--border-color);
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
-    .sidebar-title {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text-primary);
-      letter-spacing: -0.2px;
-    }
-
-    .nav-list {
-      list-style: none;
-      padding: 12px 8px;
-      overflow-y: auto;
-      flex-grow: 1;
-    }
-
-    .nav-item {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 10px 14px;
-      margin-bottom: 4px;
-      color: var(--text-secondary);
-      cursor: pointer;
-      font-weight: 500;
-      border-radius: 8px;
-      border: 1px solid transparent;
-      transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
-    }
-
-    .nav-item:hover {
-      background-color: var(--bg-hover);
-      color: var(--text-primary);
-    }
-
-    .nav-item.active {
-      background-color: var(--bg-active);
-      color: #ffffff;
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      font-weight: 600;
-      transform: none;
-    }
-
-    /* Developer category: green so it is instantly recognizable as not a
-       normal preference. Rendered only by unpackaged builds. */
-    .nav-item-dev { color: #4ade80; }
-    .nav-item-dev:hover { background-color: rgba(74, 222, 128, 0.1); color: #86efac; }
-    .nav-item-dev.active {
+    /* The sidebar shell, rows and badges come from the design system:
+       napture/src/components/elements.js renders them. Only the developer
+       category keeps a page colour. */
+    .nb-nav__item--dev { color: #4ade80; }
+    .nb-nav__item--dev:hover { background-color: rgba(74, 222, 128, 0.1); color: #86efac; }
+    .nb-nav__item--dev.is-active {
       background-color: rgba(74, 222, 128, 0.14);
       border-color: rgba(74, 222, 128, 0.45);
       color: #4ade80;
@@ -437,10 +438,6 @@ function buildSettingsPage(options = {}) {
     .dev-metric span { font-size: 11px; color: var(--text-secondary); }
     .dev-metric strong { font-size: 12px; font-weight: 600; color: var(--text-primary); word-break: break-all; }
     .dev-metric-wide { grid-column: 1 / -1; }
-
-    .nav-item * {
-      pointer-events: none;
-    }
 
     /* Main Content Area */
     .main-area {
@@ -971,102 +968,8 @@ function buildSettingsPage(options = {}) {
       box-shadow: 0 0 0 2px rgba(127, 140, 255, 0.15);
     }
 
-    .btn {
-      background-color: #242633;
-      color: var(--text-primary);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      padding: 7px 16px;
-      font-family: inherit;
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
-    }
-
-    .btn:hover {
-      background-color: #2c2f3e;
-      border-color: #3f4258;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
-    }
-
-    .btn:active {
-      transform: scale(0.97);
-    }
-
-    .btn-primary {
-      background-color: var(--accent);
-      border-color: var(--accent);
-      color: #ffffff;
-    }
-
-    .btn-primary:hover {
-      background-color: var(--accent-hover);
-      border-color: var(--accent-hover);
-      box-shadow: 0 2px 8px rgba(127, 140, 255, 0.22);
-    }
-
-    .btn-primary:active {
-      transform: scale(0.97);
-    }
-
-    .btn-danger {
-      background-color: var(--danger);
-      border-color: var(--danger);
-      color: #ffffff;
-    }
-
-    .btn-danger:hover {
-      background-color: var(--danger-hover);
-      border-color: var(--danger-hover);
-    }
-
-    .btn-danger:active {
-      transform: scale(0.97);
-    }
-
-    /* Flat Toggle Switch */
-    .switch {
-      position: relative;
-      display: inline-block;
-      width: 36px;
-      height: 20px;
-      flex-shrink: 0;
-    }
-
-    .switch input { opacity: 0; width: 0; height: 0; }
-
-    .slider {
-      position: absolute;
-      cursor: pointer;
-      top: 0; left: 0; right: 0; bottom: 0;
-      background-color: #282a36;
-      border: 1px solid var(--border-color);
-      border-radius: 20px;
-      transition: background-color 0.22s ease, border-color 0.22s ease;
-    }
-
-    .slider:before {
-      position: absolute;
-      content: "";
-      height: 14px;
-      width: 14px;
-      left: 2px;
-      bottom: 2px;
-      background-color: #767a8c;
-      border-radius: 50%;
-      transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease;
-    }
-
-    input:checked + .slider {
-      background-color: var(--accent);
-      border-color: var(--accent);
-    }
-
-    input:checked + .slider:before {
-      transform: translateX(16px);
-      background-color: #ffffff;
-    }
+    /* Buttons and switches are design-system components; page CSS only keeps
+       layout for the rows that host them. */
 
     /* Flat Radio Option Grid */
     .radio-grid {
@@ -1670,10 +1573,12 @@ function buildSettingsPage(options = {}) {
     /* Context menu in settings */
     .customizer-context-menu {
       position: fixed;
-      background: var(--nb-popup-bg);
+      background: var(--nb-popup-glass, var(--nb-popup-bg));
       border: 1px solid var(--nb-popup-border);
       border-radius: var(--nb-radius-lg);
       box-shadow: var(--nb-popup-shadow);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       padding: var(--nb-space-3);
       z-index: 3000;
       min-width: 190px;
@@ -1681,6 +1586,11 @@ function buildSettingsPage(options = {}) {
       flex-direction: column;
       gap: var(--nb-space-1);
       animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
+    }
+
+    html.nb-alpha-blur .customizer-context-menu {
+      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
     }
 
     .customizer-context-menu.hidden {
@@ -1741,18 +1651,7 @@ function buildSettingsPage(options = {}) {
       letter-spacing: 0.5px;
     }
 
-    .btn-success {
-      background-color: #10b981;
-      border-color: #10b981;
-      color: #ffffff;
-    }
-
-    .btn-success:hover {
-      background-color: #059669;
-      border-color: #059669;
-    }
-
-    .btn-update-icon {
+    .update-icon {
       width: 14px;
       height: 14px;
       display: inline-block;
@@ -1760,7 +1659,7 @@ function buildSettingsPage(options = {}) {
       transition: transform 0.3s ease;
     }
 
-    .btn.checking .btn-update-icon {
+    .btn.checking .update-icon {
       animation: spin 1s linear infinite;
     }
 
@@ -2055,166 +1954,7 @@ function buildSettingsPage(options = {}) {
 <body>
 
   <!-- Left Sidebar -->
-  <aside class="sidebar">
-    <div class="sidebar-header">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="3"></circle>
-        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-      </svg>
-      <span class="sidebar-title">${t('settings_title')}</span>
-    </div>
-    <ul class="nav-list nb-scroll">
-      <li class="nav-item active" data-target="appearance">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
-          <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
-          <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
-          <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
-          <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.92 0 1.7-.72 1.7-1.61 0-.43-.17-.83-.44-1.13-.27-.3-.44-.7-.44-1.13 0-.89.72-1.61 1.61-1.61h1.9c3.09 0 5.67-2.58 5.67-5.67 0-4.97-4.43-8.85-10-8.85z"></path>
-        </svg>
-        <span>${t('nav_appearance')}</span>
-      </li>
-      <li class="nav-item" data-target="toolbar">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-          <line x1="3" y1="9" x2="21" y2="9"></line>
-          <line x1="9" y1="21" x2="9" y2="9"></line>
-        </svg>
-        <span>${t('nav_toolbar')}</span>
-      </li>
-      <li class="nav-item" data-target="extensions">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M20.5 11H19V7a2 2 0 0 0-2-2h-4V3.5a2.5 2.5 0 0 0-5 0V5H4a2 2 0 0 0-2 2v4h1.5a2.5 2.5 0 0 1 0 5H2v4a2 2 0 0 0 2 2h4v-1.5a2.5 2.5 0 0 1 5 0V22h4a2 2 0 0 0 2-2v-4h1.5a2.5 2.5 0 0 0 0-5z"></path>
-        </svg>
-        <span>${t('nav_extensions')}</span>
-      </li>
-      <li class="nav-item" data-target="snippets">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M16 18l6-6-6-6"></path>
-          <path d="M8 6l-6 6 6 6"></path>
-        </svg>
-        <span>${t('nav_snippets')}</span>
-      </li>
-      <li class="nav-item" data-target="import">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-          <polyline points="7 10 12 15 17 10"></polyline>
-          <line x1="12" y1="15" x2="12" y2="3"></line>
-        </svg>
-        <span>${t('import')}</span>
-      </li>
-      <li class="nav-item" data-target="search">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
-        <span>${t('nav_search')}</span>
-      </li>
-      <li class="nav-item" data-target="privacy">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-        </svg>
-        <span>${t('nav_privacy')}</span>
-      </li>
-      <li class="nav-item" data-target="containers">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="7" height="7" rx="1"></rect>
-          <rect x="14" y="3" width="7" height="7" rx="1"></rect>
-          <rect x="3" y="14" width="7" height="7" rx="1"></rect>
-          <rect x="14" y="14" width="7" height="7" rx="1"></rect>
-        </svg>
-        <span>${t('nav_containers')}</span>
-      </li>
-      <li class="nav-item" data-target="grimoire">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
-          <path d="M10 7h6M10 11h6"></path>
-        </svg>
-        <span>${t('nav_grimoire')}</span>
-      </li>
-
-      <li class="nav-item" data-target="sites">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"></circle>
-          <line x1="2" y1="12" x2="22" y2="12"></line>
-          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-        </svg>
-        <span>Site settings</span>
-      </li>
-
-      <li class="nav-item" data-target="downloads">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-        </svg>
-        <span>${t('nav_downloads')}</span>
-      </li>
-      <li class="nav-item" data-target="languages">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"></circle>
-          <line x1="2" y1="12" x2="22" y2="12"></line>
-          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-        </svg>
-        <span>${t('nav_languages')}</span>
-      </li>
-      <li class="nav-item" data-target="system">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect>
-          <rect x="9" y="9" width="6" height="6"></rect>
-          <line x1="9" y1="1" x2="9" y2="4"></line>
-          <line x1="15" y1="1" x2="15" y2="4"></line>
-          <line x1="9" y1="20" x2="9" y2="23"></line>
-          <line x1="15" y1="20" x2="15" y2="23"></line>
-          <line x1="20" y1="9" x2="23" y2="9"></line>
-          <line x1="20" y1="15" x2="23" y2="15"></line>
-          <line x1="1" y1="9" x2="4" y2="9"></line>
-          <line x1="1" y1="15" x2="4" y2="15"></line>
-        </svg>
-        <span>${t('nav_system')}</span>
-      </li>
-      ${neSupported ? `
-      <li class="nav-item" data-target="protocols">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
-          <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
-          <line x1="6" y1="6" x2="6.01" y2="6"></line>
-          <line x1="6" y1="18" x2="6.01" y2="18"></line>
-        </svg>
-        <span>${t('nav_protocols')}</span>
-      </li>` : ''}
-      <li class="nav-item" data-target="default-browser">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="4" width="18" height="16" rx="2" ry="2"></rect>
-          <line x1="3" y1="10" x2="21" y2="10"></line>
-          <line x1="9" y1="20" x2="15" y2="20"></line>
-        </svg>
-        <span>${t('nav_default_browser')}</span>
-      </li>
-      ${devMode ? `
-      <li class="nav-item nav-item-dev" data-target="dev">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="4 17 10 11 4 5"></polyline>
-          <line x1="12" y1="19" x2="20" y2="19"></line>
-        </svg>
-        <span>Developer</span>
-      </li>` : ''}
-      <li class="nav-item" data-target="reset">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="1 4 1 10 7 10"></polyline>
-          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
-        </svg>
-        <span>${t('nav_reset')}</span>
-      </li>
-      <li class="nav-item" data-target="about">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"></circle>
-          <line x1="12" y1="16" x2="12" y2="12"></line>
-          <line x1="12" y1="8" x2="12.01" y2="8"></line>
-        </svg>
-        <span>${t('nav_about')}</span>
-      </li>
-    </ul>
-  </aside>
+  ${settingsSidebar}
 
   <!-- Main Area -->
   <main class="main-area">
@@ -2240,7 +1980,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('dynamic_bg_label')}</div>
                 <div class="row-desc">${t('dynamic_bg_desc')}</div>
               </div>
-              <label class="switch"><input type="checkbox" id="setting-dynamicBackground" ${settings.dynamicBackground ? 'checked' : ''}><span class="slider"></span></label>
+              ${elements.switchControl({ id: 'setting-dynamicBackground', checked: settings.dynamicBackground })}
             </div>
             <div class="card-row">
               <div class="row-info">
@@ -2260,7 +2000,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('switch_to_existing_tab_label')}</div>
                 <div class="row-desc">${t('switch_to_existing_tab_desc')}</div>
               </div>
-              <label class="switch"><input type="checkbox" id="setting-switchToExistingTab" ${settings.switchToExistingTab !== false ? 'checked' : ''}><span class="slider"></span></label>
+              ${elements.switchControl({ id: 'setting-switchToExistingTab', checked: settings.switchToExistingTab !== false })}
             </div>
           </div>
         </div>
@@ -2269,7 +2009,7 @@ function buildSettingsPage(options = {}) {
         <div class="section" id="sec-snippets">
           <div class="section-header" style="display: flex; align-items: center; justify-content: space-between;">
             <h2 class="section-title">${t('sec_snippets')}</h2>
-            <button class="btn btn-primary" id="btn-add-snippet">${t('add_snippet_btn')}</button>
+            <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-add-snippet">${t('add_snippet_btn')}</button>
           </div>
           <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 16px;">
             ${t('snippets_desc')}
@@ -2302,7 +2042,7 @@ function buildSettingsPage(options = {}) {
               </div>
               <div class="control-group custom-layout-save-controls">
                 <input type="text" id="custom-layout-name" placeholder="Layout name" maxlength="60" autocomplete="off">
-                <button class="btn btn-primary" id="btn-save-custom-layout">Save layout</button>
+                <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-save-custom-layout">Save layout</button>
               </div>
             </div>
             <div id="custom-layouts-list"></div>
@@ -2320,21 +2060,21 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('suggestions_label')}</div>
                 <div class="row-desc">${t('suggestions_desc')}</div>
               </div>
-              <label class="switch"><input type="checkbox" id="setting-addressSuggestions" ${settings.addressSuggestions ? 'checked' : ''}><span class="slider"></span></label>
+              ${elements.switchControl({ id: 'setting-addressSuggestions', checked: settings.addressSuggestions })}
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('inline_autocomplete_label')}</div>
                 <div class="row-desc">${t('inline_autocomplete_desc')}</div>
               </div>
-              <label class="switch"><input type="checkbox" id="setting-inlineAutocomplete" ${settings.inlineAutocomplete ? 'checked' : ''}><span class="slider"></span></label>
+              ${elements.switchControl({ id: 'setting-inlineAutocomplete', checked: settings.inlineAutocomplete })}
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('customize_toolbar_label') || 'Customize Toolbar'}</div>
                 <div class="row-desc">${t('customize_toolbar_desc') || 'Customize toolbar button visibility, order, custom link items, spacers, and configuration code'}</div>
               </div>
-              <button class="btn btn-primary" id="btn-customize-toolbar">${t('customize_toolbar_btn') || 'Customize Toolbar'}</button>
+              <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-customize-toolbar">${t('customize_toolbar_btn') || 'Customize Toolbar'}</button>
             </div>
           </div>
         </div>
@@ -2353,7 +2093,7 @@ function buildSettingsPage(options = {}) {
               </div>
               <div style="display: flex; gap: 8px; align-items: center;">
                 <input type="text" id="extension-store-input" placeholder="https://chromewebstore.google.com/detail/..." style="width: 320px;">
-                <button class="btn btn-primary" id="btn-install-extension">${t('extension_install_btn')}</button>
+                <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-install-extension">${t('extension_install_btn')}</button>
               </div>
             </div>
             <div class="card-row">
@@ -2387,35 +2127,35 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('import_bookmarks_btn')}</div>
                 <div class="row-desc">${t('import_file_desc')}</div>
               </div>
-              <button class="btn btn-primary" id="btn-import-file">${t('choose_file')}</button>
+              <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-import-file">${t('choose_file')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('auto_import_label')}</div>
                 <div class="row-desc">${t('auto_import_desc')}</div>
               </div>
-              <button class="btn btn-primary btn-import-target" data-browser="all">${t('auto_import_all')}</button>
+              <button class="btn nb-btn btn-primary btn-import-target nb-btn--primary" data-browser="all">${t('auto_import_all')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('browser_chrome')}</div>
                 <div class="row-desc">${t('browser_chrome_desc')}</div>
               </div>
-              <button class="btn btn-primary btn-import-target" data-browser="chrome">${t('import_from_chrome')}</button>
+              <button class="btn nb-btn btn-primary btn-import-target nb-btn--primary" data-browser="chrome">${t('import_from_chrome')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('browser_edge')}</div>
                 <div class="row-desc">${t('browser_edge_desc')}</div>
               </div>
-              <button class="btn btn-primary btn-import-target" data-browser="edge">${t('import_from_edge')}</button>
+              <button class="btn nb-btn btn-primary btn-import-target nb-btn--primary" data-browser="edge">${t('import_from_edge')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('browser_firefox')}</div>
                 <div class="row-desc">${t('browser_firefox_desc')}</div>
               </div>
-              <button class="btn btn-primary btn-import-target" data-browser="firefox">${t('import_from_firefox')}</button>
+              <button class="btn nb-btn btn-primary btn-import-target nb-btn--primary" data-browser="firefox">${t('import_from_firefox')}</button>
             </div>
           </div>
         </div>
@@ -2449,7 +2189,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('clear_browsing_data')}</div>
                 <div class="row-desc">${t('clear_browsing_desc')}</div>
               </div>
-              <button class="btn btn-danger" id="btn-open-clear">${t('clear_data_btn')}</button>
+              <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-open-clear">${t('clear_data_btn')}</button>
             </div>
           </div>
           <div class="card-group">
@@ -2485,7 +2225,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('adblock_label')}</div>
                 <div class="row-desc">${t('adblock_desc')}</div>
               </div>
-              <label class="switch"><input type="checkbox" id="setting-adBlock" ${settings.adBlock ? 'checked' : ''}><span class="slider"></span></label>
+              ${elements.switchControl({ id: 'setting-adBlock', checked: settings.adBlock })}
             </div>
             <details class="adblock-filters-details">
               <summary class="card-row adblock-filters-summary">
@@ -2499,7 +2239,7 @@ function buildSettingsPage(options = {}) {
                 <textarea id="setting-customFilters" spellcheck="false" placeholder="${t('adblock_custom_placeholder')}" class="adblock-filters-textarea">${escapeHtmlText(settings.customFilters || '')}</textarea>
                 <div class="adblock-filters-actions">
                   <span id="custom-filters-status" class="adblock-filters-status"></span>
-                  <button class="btn btn-primary" id="btn-save-custom-filters">${t('adblock_custom_save')}</button>
+                  <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-save-custom-filters">${t('adblock_custom_save')}</button>
                 </div>
               </div>
             </details>
@@ -2508,14 +2248,14 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('dnt_label')}</div>
                 <div class="row-desc">${t('dnt_desc')}</div>
               </div>
-              <label class="switch"><input type="checkbox" id="setting-doNotTrack" ${settings.doNotTrack ? 'checked' : ''}><span class="slider"></span></label>
+              ${elements.switchControl({ id: 'setting-doNotTrack', checked: settings.doNotTrack })}
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('https_only_label')}</div>
                 <div class="row-desc">${t('https_only_desc')}</div>
               </div>
-              <label class="switch"><input type="checkbox" id="setting-httpsOnly" ${settings.httpsOnly ? 'checked' : ''}><span class="slider"></span></label>
+              ${elements.switchControl({ id: 'setting-httpsOnly', checked: settings.httpsOnly })}
             </div>
             <div class="card-row">
               <div class="row-info">
@@ -2539,7 +2279,7 @@ function buildSettingsPage(options = {}) {
               <div class="row-info">
                 <div class="row-label">${t('containers_manage_label')}</div>
               </div>
-              <button class="btn btn-primary" id="btn-new-container">${t('containers_new_btn')}</button>
+              <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-new-container">${t('containers_new_btn')}</button>
             </div>
             <div id="containers-settings-list"></div>
             <div id="container-settings-form"></div>
@@ -2560,7 +2300,7 @@ function buildSettingsPage(options = {}) {
               <div class="control-group container-site-add-controls">
                 <input type="text" id="container-settings-site-input" placeholder="${t('containers_site_placeholder')}" autocomplete="off">
                 <select id="container-settings-site-container" aria-label="${t('container_for_site')}"></select>
-                <button class="btn" id="btn-assign-container-site">${t('containers_site_assign_btn')}</button>
+                <button class="btn nb-btn" id="btn-assign-container-site">${t('containers_site_assign_btn')}</button>
               </div>
             </div>
           </div>
@@ -2575,14 +2315,14 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('grimoire_label')}</div>
                 <div class="row-desc" id="grimoire-settings-status">${t('grimoire_status_none')}</div>
               </div>
-              <button class="btn btn-primary" id="grimoire-open-shelf">${t('grimoire_open_shelf')}</button>
+              <button class="btn nb-btn btn-primary nb-btn--primary" id="grimoire-open-shelf">${t('grimoire_open_shelf')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('grimoire_unlink')}</div>
                 <div class="row-desc">${t('grimoire_unlink_desc')}</div>
               </div>
-              <button class="btn" id="grimoire-unlink" hidden>${t('grimoire_unlink')}</button>
+              <button class="btn nb-btn" id="grimoire-unlink" hidden>${t('grimoire_unlink')}</button>
             </div>
           </div>
         </div>
@@ -2614,7 +2354,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">Clear all site data</div>
                 <div class="row-desc">Remove cookies, storage, cached files, visit history and saved permissions for every site in the selected container.</div>
               </div>
-              <button class="btn btn-danger" id="btn-clear-all-site-data">Clear all site data</button>
+              <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-clear-all-site-data">Clear all site data</button>
             </div>
           </div>
           <div class="card-group" id="site-settings-list"></div>
@@ -2638,14 +2378,14 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('download_location_label')}</div>
                 <div class="row-desc" id="display-download-path">${settings.downloadPath || t('default_download_dir')}</div>
               </div>
-              <button class="btn" id="btn-change-download">${t('change_folder')}</button>
+              <button class="btn nb-btn" id="btn-change-download">${t('change_folder')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label">${t('ask_download_label')}</div>
                 <div class="row-desc">${t('ask_download_desc')}</div>
               </div>
-              <label class="switch"><input type="checkbox" id="setting-askSaveLocation" ${settings.askSaveLocation ? 'checked' : ''}><span class="slider"></span></label>
+              ${elements.switchControl({ id: 'setting-askSaveLocation', checked: settings.askSaveLocation })}
             </div>
           </div>
         </div>
@@ -2700,7 +2440,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('hw_accel_label')}</div>
                 <div class="row-desc">${t('hw_accel_desc')}</div>
               </div>
-              <label class="switch"><input type="checkbox" id="setting-hardwareAcceleration" ${settings.hardwareAcceleration ? 'checked' : ''}><span class="slider"></span></label>
+              ${elements.switchControl({ id: 'setting-hardwareAcceleration', checked: settings.hardwareAcceleration })}
             </div>
           </div>
         </div>
@@ -2716,7 +2456,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('ne_protocol_label')}</div>
                 <div class="row-desc">${t('ne_protocol_desc')}</div>
               </div>
-              <label class="switch"><input type="checkbox" id="setting-neProtocolEnabled" ${settings.neProtocolEnabled !== false ? 'checked' : ''}><span class="slider"></span></label>
+              ${elements.switchControl({ id: 'setting-neProtocolEnabled', checked: settings.neProtocolEnabled !== false })}
             </div>
             <div class="card-row">
               <div class="row-info">
@@ -2724,8 +2464,8 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc">${t('dns_nodes_desc')}</div>
               </div>
               <div style="display: flex; gap: 8px;">
-                <button class="btn" id="btn-flush-ne-dns">${t('flush_dns_cache')}</button>
-                <button class="btn" id="btn-test-resolvers">${t('test_all')}</button>
+                <button class="btn nb-btn" id="btn-flush-ne-dns">${t('flush_dns_cache')}</button>
+                <button class="btn nb-btn" id="btn-test-resolvers">${t('test_all')}</button>
               </div>
             </div>
           </div>
@@ -2736,7 +2476,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('neweb_dns_resolvers')}</div>
                 <div class="row-desc">${t('neweb_dns_resolvers_desc')}</div>
               </div>
-              <button class="btn" id="btn-reset-resolvers">${t('reset_factory_nodes')}</button>
+              <button class="btn nb-btn" id="btn-reset-resolvers">${t('reset_factory_nodes')}</button>
             </div>
 
             <div id="resolvers-list-container" style="display: flex; flex-direction: column;">
@@ -2752,7 +2492,7 @@ function buildSettingsPage(options = {}) {
                 <input type="text" id="new-resolver-name" placeholder="${t('resolver_name_placeholder')}" style="flex: 1; min-width: 100px; padding: 6px 10px; font-size: 12px;">
                 <input type="text" id="new-resolver-host" placeholder="${t('resolver_host_placeholder')}" style="flex: 1.2; min-width: 110px; padding: 6px 10px; font-size: 12px;">
                 <input type="number" id="new-resolver-port" placeholder="${t('resolver_port_placeholder')}" value="53" style="width: 64px; padding: 6px 8px; font-size: 12px;">
-                <button class="btn btn-primary" id="btn-add-resolver" style="padding: 6px 14px;">${t('add_node')}</button>
+                <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-add-resolver" style="padding: 6px 14px;">${t('add_node')}</button>
               </div>
               <div id="add-resolver-error" style="width: 100%; color: var(--danger); font-size: 11.5px; margin-top: 2px; display: none;"></div>
             </div>
@@ -2768,7 +2508,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('default_browser_label')}</div>
                 <div class="row-desc" id="default-browser-status">${t('default_browser_desc')}</div>
               </div>
-              <button class="btn btn-primary" id="btn-make-default" style="display: none;">${t('make_default_btn')}</button>
+              <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-make-default" style="display: none;">${t('make_default_btn')}</button>
               <div id="badge-default-browser" class="update-status-badge success" style="display: none; padding: 6px 12px; border-radius: 4px; background: rgba(52, 211, 153, 0.1); font-weight: 600; font-size: 13px;">${t('default_browser_badge')}</div>
             </div>
           </div>
@@ -2791,14 +2531,14 @@ function buildSettingsPage(options = {}) {
             </div>
             <div class="card-row dev-actions-row">
               <div class="dev-actions">
-                <button class="btn dev-btn dev-btn-primary" data-dev-seed="all">Seed everything</button>
-                <button class="btn dev-btn" data-dev-seed="tabs">Tabs</button>
-                <button class="btn dev-btn" data-dev-seed="pins">Pinned sites</button>
-                <button class="btn dev-btn" data-dev-seed="bookmarks">Bookmarks &amp; folders</button>
-                <button class="btn dev-btn" data-dev-seed="containers">Containers</button>
-                <button class="btn dev-btn" data-dev-seed="history">History</button>
-                <button class="btn dev-btn" data-dev-seed="settings">Test settings</button>
-                <button class="btn dev-btn dev-btn-danger" id="btn-dev-clear-seed">Clear seeded data</button>
+                <button class="btn nb-btn dev-btn dev-btn-primary" data-dev-seed="all">Seed everything</button>
+                <button class="btn nb-btn dev-btn" data-dev-seed="tabs">Tabs</button>
+                <button class="btn nb-btn dev-btn" data-dev-seed="pins">Pinned sites</button>
+                <button class="btn nb-btn dev-btn" data-dev-seed="bookmarks">Bookmarks &amp; folders</button>
+                <button class="btn nb-btn dev-btn" data-dev-seed="containers">Containers</button>
+                <button class="btn nb-btn dev-btn" data-dev-seed="history">History</button>
+                <button class="btn nb-btn dev-btn" data-dev-seed="settings">Test settings</button>
+                <button class="btn nb-btn dev-btn dev-btn-danger" id="btn-dev-clear-seed">Clear seeded data</button>
               </div>
             </div>
           </div>
@@ -2809,7 +2549,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">Runtime</div>
                 <div class="row-desc">Live numbers from the main process. Refreshed after every action.</div>
               </div>
-              <button class="btn dev-btn" id="btn-dev-refresh">Refresh</button>
+              <button class="btn nb-btn dev-btn" id="btn-dev-refresh">Refresh</button>
             </div>
             <div class="dev-metrics">
               <div class="dev-metric"><span>Version</span><strong id="dev-metric-version">—</strong></div>
@@ -2833,12 +2573,12 @@ function buildSettingsPage(options = {}) {
             </div>
             <div class="card-row dev-actions-row">
               <div class="dev-actions">
-                <button class="btn dev-btn" id="btn-dev-memory-pass">Force memory saver pass</button>
-                <button class="btn dev-btn" id="btn-dev-devtools">Toggle page DevTools</button>
-                <button class="btn dev-btn" id="btn-dev-reload-chrome">Reload browser chrome</button>
-                <button class="btn dev-btn" id="btn-dev-clear-archive">Clear swap archives</button>
-                <button class="btn dev-btn" id="btn-dev-open-profile">Open profile folder</button>
-                <button class="btn dev-btn" id="btn-dev-open-archive">Open swap archive folder</button>
+                <button class="btn nb-btn dev-btn" id="btn-dev-memory-pass">Force memory saver pass</button>
+                <button class="btn nb-btn dev-btn" id="btn-dev-devtools">Toggle page DevTools</button>
+                <button class="btn nb-btn dev-btn" id="btn-dev-reload-chrome">Reload browser chrome</button>
+                <button class="btn nb-btn dev-btn" id="btn-dev-clear-archive">Clear swap archives</button>
+                <button class="btn nb-btn dev-btn" id="btn-dev-open-profile">Open profile folder</button>
+                <button class="btn nb-btn dev-btn" id="btn-dev-open-archive">Open swap archive folder</button>
               </div>
             </div>
           </div>
@@ -2853,14 +2593,14 @@ function buildSettingsPage(options = {}) {
                 <div class="row-label">${t('restore_defaults_label')}</div>
                 <div class="row-desc">${t('restore_defaults_desc')}</div>
               </div>
-              <button class="btn btn-danger" id="btn-reset-defaults">${t('restore_defaults_btn')}</button>
+              <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-reset-defaults">${t('restore_defaults_btn')}</button>
             </div>
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label" style="color: var(--danger, #ff4d4f); font-weight: 600;">${t('reset_all_label')}</div>
                 <div class="row-desc">${t('reset_all_desc')}</div>
               </div>
-              <button class="btn btn-danger" id="btn-reset-all" style="background: #e53935; border-color: #d32f2f;">${t('reset_all_btn')}</button>
+              <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-reset-all" style="background: #e53935; border-color: #d32f2f;">${t('reset_all_btn')}</button>
             </div>
           </div>
         </div>
@@ -2879,8 +2619,8 @@ function buildSettingsPage(options = {}) {
                 </div>
                 <div class="row-desc" id="update-card-status">${t('about_desc')}</div>
               </div>
-              <button class="btn btn-primary" id="btn-check-update">
-                <svg class="btn-update-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle; margin-right: 6px;">
+              <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-check-update">
+                <svg class="update-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle; margin-right: 6px;">
                   <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
                 </svg>
                 <span id="btn-check-update-text">${t('check_updates_btn')}</span>
@@ -2954,8 +2694,8 @@ function buildSettingsPage(options = {}) {
       <label class="checkbox-row"><input type="checkbox" id="chk-cache" checked><span>${t('settings_clear_cache_option')}</span></label>
       <label class="checkbox-row"><input type="checkbox" id="chk-downloads"><span>${t('settings_clear_downloads_option')}</span></label>
       <div class="modal-actions">
-        <button class="btn" id="btn-close-modal">${t('cancel')}</button>
-        <button class="btn btn-danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
+        <button class="btn nb-btn" id="btn-close-modal">${t('cancel')}</button>
+        <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
       </div>
     </div>
   </div>
@@ -2966,8 +2706,8 @@ function buildSettingsPage(options = {}) {
       <h3 class="modal-title" id="site-confirm-title">Clear site data</h3>
       <p class="modal-desc" id="site-confirm-desc"></p>
       <div class="modal-actions">
-        <button class="btn" id="btn-cancel-site-confirm">Cancel</button>
-        <button class="btn btn-danger" id="btn-confirm-site-action">Confirm</button>
+        <button class="btn nb-btn" id="btn-cancel-site-confirm">Cancel</button>
+        <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-site-action">Confirm</button>
       </div>
     </div>
   </div>
@@ -2981,8 +2721,8 @@ function buildSettingsPage(options = {}) {
       </div>
 
       <div style="display: flex; gap: 8px; margin: 12px 0 14px 0; border-bottom: 1px solid var(--border-color); padding-bottom: 8px;">
-        <button class="btn btn-secondary toolbar-tab-btn" id="tab-toolbar-visual" style="font-size: 12px; padding: 6px 14px; background: var(--bg-hover);">Visual Layout</button>
-        <button class="btn btn-secondary toolbar-tab-btn" id="tab-toolbar-code" style="font-size: 12px; padding: 6px 14px;">Code / JSON Editor</button>
+        <button class="btn nb-btn btn-secondary toolbar-tab-btn nb-btn--secondary" id="tab-toolbar-visual" style="font-size: 12px; padding: 6px 14px; background: var(--bg-hover);">Visual Layout</button>
+        <button class="btn nb-btn btn-secondary toolbar-tab-btn nb-btn--secondary" id="tab-toolbar-code" style="font-size: 12px; padding: 6px 14px;">Code / JSON Editor</button>
       </div>
 
       <!-- Visual View -->
@@ -3041,10 +2781,10 @@ function buildSettingsPage(options = {}) {
       <div id="customizer-context-menu" class="customizer-context-menu hidden"></div>
 
       <div class="modal-actions" style="margin-top: 16px; justify-content: space-between; border-top: 1px solid var(--border-color); padding-top: 14px;">
-        <button class="btn btn-secondary" id="btn-reset-toolbar-defaults">Reset Defaults</button>
+        <button class="btn nb-btn btn-secondary nb-btn--secondary" id="btn-reset-toolbar-defaults">Reset Defaults</button>
         <div style="display: flex; gap: 10px;">
-          <button class="btn" id="btn-close-toolbar-modal">Cancel</button>
-          <button class="btn btn-primary" id="btn-save-toolbar-modal">Save & Apply</button>
+          <button class="btn nb-btn" id="btn-close-toolbar-modal">Cancel</button>
+          <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-save-toolbar-modal">Save & Apply</button>
         </div>
       </div>
     </div>
@@ -3062,9 +2802,24 @@ ${getReleaseNotesSource()}
     })))};
     const SAVED_PANEL_LAYOUTS = ${JSON.stringify(savedPanelLayouts).replace(/</g, '\\u003c')};
     const CURRENT_PANEL_LAYOUT = ${JSON.stringify(livePanelLayout).replace(/</g, '\\u003c')};
-    const navItems = document.querySelectorAll('.nav-item');
+    const navItems = document.querySelectorAll('.nb-nav__item');
     const sections = document.querySelectorAll('.section');
     const searchInput = document.getElementById('search-filter');
+
+    // The design system paints both the is-active class and the aria-current
+    // page marker as the selected row, so switching sections has to move both
+    // or the initial page (Appearance) keeps looking selected.
+    function activateSection(target) {
+      navItems.forEach((el) => {
+        const isTarget = !!target && el.getAttribute('data-target') === target;
+        el.classList.toggle('is-active', isTarget);
+        if (isTarget) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
+      });
+      sections.forEach((sec) => sec.classList.remove('active'));
+      const secEl = target ? document.getElementById('sec-' + target) : null;
+      if (secEl) secEl.classList.add('active');
+    }
 
     function escapeHtml(str) {
       if (!str) return '';
@@ -3332,13 +3087,9 @@ ${getReleaseNotesSource()}
     function checkHashTarget() {
       const hashTarget = (window.location.hash || '').replace('#', '');
       if (hashTarget) {
-        const itemToActivate = document.querySelector('.nav-item[data-target="' + hashTarget + '"]');
+        const itemToActivate = document.querySelector('.nb-nav__item[data-target="' + hashTarget + '"]');
         if (itemToActivate) {
-          navItems.forEach(el => el.classList.remove('active'));
-          sections.forEach(sec => sec.classList.remove('active'));
-          itemToActivate.classList.add('active');
-          const secEl = document.getElementById('sec-' + hashTarget);
-          if (secEl) secEl.classList.add('active');
+          activateSection(hashTarget);
           if (hashTarget === 'about') refreshWidevineStatus();
         }
       }
@@ -3353,39 +3104,31 @@ ${getReleaseNotesSource()}
           searchInput.value = '';
           filterSettings('');
         }
-        navItems.forEach(el => el.classList.remove('active'));
-        sections.forEach(sec => sec.classList.remove('active'));
-        item.classList.add('active');
         const target = item.getAttribute('data-target');
+        activateSection(target);
         if (target) {
           try { window.location.hash = target; } catch (e) {}
         }
-        const secEl = document.getElementById('sec-' + target);
-        if (secEl) secEl.classList.add('active');
         if (target === 'about') refreshWidevineStatus();
         document.getElementById('viewport').scrollTop = 0;
       });
     });
 
     // Event delegation backup — catches clicks on any child element inside a nav-item
-    const navListEl = document.querySelector('.nav-list');
+    const navListEl = document.querySelector('.nb-nav');
     if (navListEl) {
       navListEl.addEventListener('click', (e) => {
-        const item = e.target.closest('.nav-item');
+        const item = e.target.closest('.nb-nav__item');
         if (!item) return;
         if (searchInput && searchInput.value.trim() !== '') {
           searchInput.value = '';
           filterSettings('');
         }
-        navItems.forEach(el => el.classList.remove('active'));
-        sections.forEach(sec => sec.classList.remove('active'));
-        item.classList.add('active');
         const target = item.getAttribute('data-target');
+        activateSection(target);
         if (target) {
           try { window.location.hash = target; } catch (e) {}
         }
-        const secEl = document.getElementById('sec-' + target);
-        if (secEl) secEl.classList.add('active');
         if (target === 'about') refreshWidevineStatus();
         document.getElementById('viewport').scrollTop = 0;
       });
@@ -3409,7 +3152,7 @@ ${getReleaseNotesSource()}
         sections.forEach(sec => {
           sec.classList.remove('search-active');
           const id = sec.getAttribute('id');
-          const activeItem = document.querySelector('.nav-item.active');
+          const activeItem = document.querySelector('.nb-nav__item.is-active');
           const actTarget = activeItem ? activeItem.getAttribute('data-target') : '';
           sec.classList.toggle('active', id === ('sec-' + actTarget));
         });
@@ -3496,8 +3239,8 @@ ${getReleaseNotesSource()}
           const statusEl = document.getElementById('update-card-status');
           if (checkBtn) {
             delete checkBtn.dataset.action;
-            checkBtn.classList.remove('btn-success');
-            checkBtn.classList.add('btn-primary');
+            checkBtn.classList.remove('btn-success', 'nb-btn--success');
+            checkBtn.classList.add('btn-primary', 'nb-btn--primary');
           }
           if (checkBtnText) checkBtnText.textContent = 'Check for Updates';
           if (statusEl) statusEl.textContent = 'Update channel set to ' + (value === 'beta' ? 'Beta' : 'Stable') + '.';
@@ -3638,7 +3381,7 @@ ${getReleaseNotesSource()}
             '<input type="text" class="snippet-url-input" data-index="' + idx + '" value="' + url + '" placeholder="https://gmail.com" style="width: 100%;">' +
           '</div>' +
           '<div style="display: flex; align-items: flex-end; margin-top: 14px;">' +
-            '<button class="btn btn-danger btn-remove-snippet" data-index="' + idx + '" title="Delete Snippet" style="padding: 6px 12px; font-size: 14px;">&times;</button>' +
+            '<button class="btn nb-btn btn-danger btn-remove-snippet nb-btn--danger" data-index="' + idx + '" title="Delete Snippet" style="padding: 6px 12px; font-size: 14px;">&times;</button>' +
           '</div>' +
         '</div>';
       });
@@ -4197,8 +3940,8 @@ ${getReleaseNotesSource()}
                 delete btnCheckUpdate.dataset.downloadName;
                 delete btnCheckUpdate.dataset.downloadPackage;
               }
-              btnCheckUpdate.classList.remove('btn-success');
-              btnCheckUpdate.classList.add('btn-primary');
+              btnCheckUpdate.classList.remove('btn-success', 'nb-btn--success');
+              btnCheckUpdate.classList.add('btn-primary', 'nb-btn--primary');
               if (btnCheckUpdateText) {
                 btnCheckUpdateText.textContent = res.installer_url ? 'Download' : 'Open Releases';
               }
@@ -4211,8 +3954,8 @@ ${getReleaseNotesSource()}
             } else if (res.updateAvailable) {
               btnCheckUpdate.dataset.action = 'install';
               if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Install and Update';
-              btnCheckUpdate.classList.remove('btn-primary');
-              btnCheckUpdate.classList.add('btn-success');
+              btnCheckUpdate.classList.remove('btn-primary', 'nb-btn--primary');
+              btnCheckUpdate.classList.add('btn-success', 'nb-btn--success');
               if (updateCardStatus) {
                 const meta = formatUpdateDownloadMeta(res.download_size || res.installer_size, res.last_download_speed_bps);
                 updateCardStatus.innerHTML = '<span class="update-status-badge success">Version ' + res.version + ' is ready' + (meta ? ' (' + meta + ')' : '') + '. Napture will restart and reopen your tabs.</span>';
@@ -4226,8 +3969,8 @@ ${getReleaseNotesSource()}
               if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge error">Unable to check: ' + res.error + '</span>';
             } else {
               delete btnCheckUpdate.dataset.action;
-              btnCheckUpdate.classList.remove('btn-success');
-              btnCheckUpdate.classList.add('btn-primary');
+              btnCheckUpdate.classList.remove('btn-success', 'nb-btn--success');
+              btnCheckUpdate.classList.add('btn-primary', 'nb-btn--primary');
               if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Check for Updates';
               if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge success">Napture is up to date</span>';
             }
@@ -4314,8 +4057,8 @@ ${getReleaseNotesSource()}
         '<div class="card-row" data-saved-layout-id="' + escapeHtml(entry.id) + '">' +
           '<div class="row-info"><div class="row-label custom-layout-name">' + escapeHtml(entry.name) + '</div></div>' +
           '<div class="custom-layout-actions">' +
-            '<button type="button" class="btn" data-apply-saved-layout="' + escapeHtml(entry.id) + '">Apply</button>' +
-            '<button type="button" class="btn btn-danger" data-delete-saved-layout="' + escapeHtml(entry.id) + '">Delete</button>' +
+            '<button type="button" class="btn nb-btn" data-apply-saved-layout="' + escapeHtml(entry.id) + '">Apply</button>' +
+            '<button type="button" class="btn nb-btn btn-danger nb-btn--danger" data-delete-saved-layout="' + escapeHtml(entry.id) + '">Delete</button>' +
           '</div>' +
         '</div>'
       )).join('');
@@ -5360,7 +5103,7 @@ ${getReleaseNotesSource()}
         const prio = idx + 1;
         const name = escapeHtml(r.name || 'Resolver Node');
         const endpoint = escapeHtml(r.host) + ':' + r.port;
-        const delBtn = currentResolvers.length > 1 ? '<button class="btn btn-delete-resolver" data-index="' + idx + '" style="font-size: 11.5px; padding: 4px 8px; color: var(--text-muted);">Delete</button>' : '';
+        const delBtn = currentResolvers.length > 1 ? '<button class="btn nb-btn btn-delete-resolver" data-index="' + idx + '" style="font-size: 11.5px; padding: 4px 8px; color: var(--text-muted);">Delete</button>' : '';
 
         html += '<div class="resolver-item" data-index="' + idx + '">' +
           '<div class="resolver-meta">' +
@@ -5372,7 +5115,7 @@ ${getReleaseNotesSource()}
           '</div>' +
           '<div class="resolver-actions">' +
             '<span class="resolver-badge" id="resolver-status-' + idx + '" style="display: none;"></span>' +
-            '<button class="btn btn-test-single-resolver" data-index="' + idx + '" style="font-size: 11.5px; padding: 4px 8px;">Test</button>' +
+            '<button class="btn nb-btn btn-test-single-resolver" data-index="' + idx + '" style="font-size: 11.5px; padding: 4px 8px;">Test</button>' +
             delBtn +
           '</div>' +
         '</div>';
@@ -5522,7 +5265,7 @@ ${getReleaseNotesSource()}
     ${neSupported ? `
     loadProtocolsUI();
 
-    document.querySelector('.nav-item[data-target="protocols"]')?.addEventListener('click', () => {
+    document.querySelector('.nb-nav__item[data-target="protocols"]')?.addEventListener('click', () => {
       loadProtocolsUI();
     });
 
@@ -5684,9 +5427,9 @@ ${getReleaseNotesSource()}
           '<div class="row-label"><span class="container-settings-dot" style="background:' + escapeHtml(container.color) + '"></span>' + escapeHtml(container.name) + '</div>' +
           '</div>' +
           '<div class="control-group">' +
-          '<button type="button" class="btn" data-action="edit">' + escapeHtml(CONTAINER_LABELS.edit) + '</button>' +
-          '<button type="button" class="btn" data-action="clear">' + escapeHtml(CONTAINER_LABELS.clear) + '</button>' +
-          '<button type="button" class="btn btn-danger" data-action="delete">' + escapeHtml(CONTAINER_LABELS.delete) + '</button>' +
+          '<button type="button" class="btn nb-btn" data-action="edit">' + escapeHtml(CONTAINER_LABELS.edit) + '</button>' +
+          '<button type="button" class="btn nb-btn" data-action="clear">' + escapeHtml(CONTAINER_LABELS.clear) + '</button>' +
+          '<button type="button" class="btn nb-btn btn-danger nb-btn--danger" data-action="delete">' + escapeHtml(CONTAINER_LABELS.delete) + '</button>' +
           '</div>';
         list.appendChild(row);
       });
@@ -5717,7 +5460,7 @@ ${getReleaseNotesSource()}
           '<div class="row-label"><span class="container-settings-dot" style="background:' + escapeHtml(container.color) + '"></span>' + escapeHtml(site) + '</div>' +
           '<div class="row-desc">Opens in ' + escapeHtml(container.name) + '</div>' +
           '</div>' +
-          '<button type="button" class="btn" data-remove-site>Remove</button>';
+          '<button type="button" class="btn nb-btn" data-remove-site>Remove</button>';
         list.appendChild(row);
       });
     }
@@ -5765,9 +5508,9 @@ ${getReleaseNotesSource()}
         '<div class="container-settings-field"><span>Color</span><div class="container-settings-swatches" id="container-settings-swatches">' + swatches + '</div></div>' +
         (state.error ? '<div class="container-settings-error">' + escapeHtml(state.error) + '</div>' : '') +
         '<div class="container-settings-form-actions">' +
-        (!isNew ? '<button type="button" class="btn btn-secondary" data-form-action="clear">' + escapeHtml(CONTAINER_LABELS.clear) + '</button>' : '') +
-        '<button type="button" class="btn" data-form-action="cancel">' + escapeHtml(CONTAINER_LABELS.cancel) + '</button>' +
-        '<button type="button" class="btn btn-primary" data-form-action="save">' + escapeHtml(CONTAINER_LABELS.save) + '</button>' +
+        (!isNew ? '<button type="button" class="btn nb-btn btn-secondary nb-btn--secondary" data-form-action="clear">' + escapeHtml(CONTAINER_LABELS.clear) + '</button>' : '') +
+        '<button type="button" class="btn nb-btn" data-form-action="cancel">' + escapeHtml(CONTAINER_LABELS.cancel) + '</button>' +
+        '<button type="button" class="btn nb-btn btn-primary nb-btn--primary" data-form-action="save">' + escapeHtml(CONTAINER_LABELS.save) + '</button>' +
         '</div></div>';
 
       const nameInput = document.getElementById('container-settings-name');
@@ -6036,7 +5779,7 @@ ${getReleaseNotesSource()}
               '<div class="row-label">' + escapeHtml(permission.label) + '</div>' +
               '<div class="row-desc">' + escapeHtml(desc) + '</div>' +
             '</div>' +
-            '<button class="btn" data-site-action="permission" data-site-host="' + escapeHtml(site.host) + '" data-permission-name="' + escapeHtml(permission.name) + '" data-permission-label="' + escapeHtml(permission.label) + '">' +
+            '<button class="btn nb-btn" data-site-action="permission" data-site-host="' + escapeHtml(site.host) + '" data-permission-name="' + escapeHtml(permission.name) + '" data-permission-label="' + escapeHtml(permission.label) + '">' +
               (isBlocked ? 'Remove block' : 'Revoke') +
             '</button>' +
           '</div>';
@@ -6047,7 +5790,7 @@ ${getReleaseNotesSource()}
               '<div class="row-label">Reset all permissions</div>' +
               '<div class="row-desc">Forget every permission decision recorded for this site.</div>' +
             '</div>' +
-            '<button class="btn" data-site-action="permissions" data-site-host="' + escapeHtml(site.host) + '">Reset all</button>' +
+            '<button class="btn nb-btn" data-site-action="permissions" data-site-host="' + escapeHtml(site.host) + '">Reset all</button>' +
           '</div>' +
         '</div>';
       }
@@ -6084,21 +5827,21 @@ ${getReleaseNotesSource()}
             '<div class="row-label">Cookies & site data</div>' +
             '<div class="row-desc">' + escapeHtml(String(site.cookieCount)) + " cookies plus local storage, IndexedDB, service workers and other site storage. Clearing this may sign you out or reset the site's preferences." + '</div>' +
           '</div>' +
-          '<button class="btn btn-danger" data-site-action="cookies" data-site-host="' + escapeHtml(site.host) + '">Clear cookies & data</button>' +
+          '<button class="btn nb-btn btn-danger nb-btn--danger" data-site-action="cookies" data-site-host="' + escapeHtml(site.host) + '">Clear cookies & data</button>' +
         '</div>' +
         (supportsCache ? '<div class="card-row">' +
           '<div class="row-info">' +
             '<div class="row-label">Cached files</div>' +
             '<div class="row-desc">Cached images, scripts and other files from this site. The next visit downloads them again. Other sites keep their cache.</div>' +
           '</div>' +
-          '<button class="btn" data-site-action="cache" data-site-host="' + escapeHtml(site.host) + '">Clear cache</button>' +
+          '<button class="btn nb-btn" data-site-action="cache" data-site-host="' + escapeHtml(site.host) + '">Clear cache</button>' +
         '</div>' : '') +
         (supportsHistory ? '<div class="card-row">' +
           '<div class="row-info">' +
             '<div class="row-label">Visit history</div>' +
             '<div class="row-desc">' + escapeHtml(historyText) + '</div>' +
           '</div>' +
-          '<button class="btn" data-site-action="history" data-site-host="' + escapeHtml(site.host) + '"' + (site.historyCount > 0 ? '' : ' disabled') + '>Clear history</button>' +
+          '<button class="btn nb-btn" data-site-action="history" data-site-host="' + escapeHtml(site.host) + '"' + (site.historyCount > 0 ? '' : ' disabled') + '>Clear history</button>' +
         '</div>' : '') +
         sitePermissionsHtml(site) +
       '</div>';
@@ -6358,7 +6101,7 @@ ${getReleaseNotesSource()}
       // section already active; every other section waits for its nav click.
       refreshSiteSettingsIfVisible();
 
-      const navTarget = document.querySelector('.nav-item[data-target="sites"]');
+      const navTarget = document.querySelector('.nb-nav__item[data-target="sites"]');
       if (navTarget) {
         navTarget.addEventListener('click', function () {
           loadSiteContainers();
@@ -6374,7 +6117,7 @@ ${getReleaseNotesSource()}
     loadExtensions();
 
     if (window.location.hash && window.location.hash.includes('customize=true')) {
-      const tbItem = document.querySelector('.nav-item[data-target="toolbar"]');
+      const tbItem = document.querySelector('.nb-nav__item[data-target="toolbar"]');
       if (tbItem) tbItem.click();
       openCustomizerModal();
     }
@@ -6486,7 +6229,7 @@ ${getReleaseNotesSource()}
       const devOpenArchiveBtn = document.getElementById('btn-dev-open-archive');
       if (devOpenArchiveBtn) devOpenArchiveBtn.addEventListener('click', () => runDevAction(devOpenArchiveBtn, () => window.naptureAPI.devOpenPath('archive'), ''));
 
-      const devNavItem = document.querySelector('.nav-item-dev');
+      const devNavItem = document.querySelector('.nb-nav__item--dev');
       if (devNavItem) devNavItem.addEventListener('click', refreshDevState);
       refreshDevState();
     }
@@ -6496,7 +6239,7 @@ ${getReleaseNotesSource()}
       window.naptureAPI.onSettingsNavigate((options) => {
         if (!options) return;
         if (options.section) {
-          const navTarget = document.querySelector('.nav-item[data-target="' + options.section + '"]');
+          const navTarget = document.querySelector('.nb-nav__item[data-target="' + options.section + '"]');
           if (navTarget) navTarget.click();
         }
         if (options.openCustomize && options.section === 'toolbar') {
@@ -6506,6 +6249,8 @@ ${getReleaseNotesSource()}
     }
   </script>
 ${getScrollMaskScript()}
+${getAlphaSafeBlurScript()}
+${getSystemPageThemeScript()}
 </body>
 </html>`;
 }

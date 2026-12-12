@@ -26,6 +26,7 @@ describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
     expect(html).toContain('id="toast-bar"');
     expect(html).toContain('id="btn-open-folder"');
     expect(html).toContain('id="btn-clear-completed"');
+    expect(html).toContain('getSystemPageTheme');
   });
 
   it('includes sidebar navigation filters with badge counters', () => {
@@ -47,6 +48,17 @@ describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
     expect(() => {
       new vm.Script(scriptCode);
     }).not.toThrow();
+  });
+
+  it('uses the design-system tab control for the date/group views', () => {
+    const html = buildDownloadsPage();
+
+    expect(html).toContain('class="nb-tabs" role="tablist"');
+    expect(html).toContain('class="nb-tab is-active" id="tab-by-date" role="tab" aria-selected="true"');
+    expect(html).toContain('class="nb-tab" id="tab-by-group" role="tab" aria-selected="false"');
+    expect(html).not.toContain('tab-btn');
+    expect(html).toContain("tabByDate.setAttribute('aria-selected', String(isDate))");
+    expect(html).toContain("tabByGroup.setAttribute('aria-selected', String(!isDate))");
   });
 
   it('contains helper functions formatDateGroup, getFileTypeClass, and renderDownloads in client script', () => {

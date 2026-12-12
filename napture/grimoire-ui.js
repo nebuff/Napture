@@ -30,6 +30,15 @@ function sharedCss() {
   }
 }
 
+// Applies the window's dynamic-background tone to this system page.
+function systemPageThemeScript() {
+  try {
+    return require('./src/components/shared-ui').getSystemPageThemeScript();
+  } catch (e) {
+    return '';
+  }
+}
+
 function buildGrimoirePage() {
   const lang = getSetting('language', 'en-US') || 'en-US';
   const t = (key, params) => i18n.t(key, lang, params);
@@ -131,7 +140,7 @@ ${sharedCss()}
 body {
   margin: 0;
   min-height: 100vh;
-  background: var(--bg-app, #0f0f14);
+  background: var(--bg-app, #12131a);
   color: var(--text-primary, #f4f4f8);
   font-family: var(--font-main, system-ui, sans-serif);
   font-size: 13px;
@@ -172,7 +181,7 @@ body {
 .g-list { display: grid; gap: 8px; margin-top: 16px; }
 .g-device {
   display: flex; align-items: center; gap: 12px; padding: 12px 14px;
-  border: 1px solid var(--border-color, #2a2a36); border-radius: 11px; background: var(--bg-app, #0f0f14);
+  border: 1px solid var(--border-color, #2a2a36); border-radius: 11px; background: var(--bg-app, #12131a);
 }
 .g-device-info { display: flex; flex-direction: column; gap: 2px; margin-right: auto; }
 .g-device-info strong { font-size: 13px; font-weight: 600; }
@@ -207,7 +216,7 @@ body {
 .g-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .g-search {
   flex: 1 1 220px; min-width: 160px; font: inherit; font-size: 12px; padding: 8px 11px;
-  color: var(--text-primary, #f4f4f8); background: var(--bg-app, #0f0f14);
+  color: var(--text-primary, #f4f4f8); background: var(--bg-app, #12131a);
   border: 1px solid var(--border-color, #2a2a36); border-radius: 9px; outline: none;
 }
 .g-search:focus { border-color: var(--accent, #7f8cff); }
@@ -221,7 +230,7 @@ body {
 }
 .g-book {
   text-align: left; padding: 0; overflow: hidden; cursor: pointer; font: inherit;
-  background: var(--bg-app, #0f0f14); border: 1px solid var(--border-color, #2a2a36);
+  background: var(--bg-app, #12131a); border: 1px solid var(--border-color, #2a2a36);
   border-radius: 13px; transition: transform .15s ease, border-color .15s ease;
 }
 .g-book:hover { transform: translateY(-2px); border-color: #3f3f52; }
@@ -292,7 +301,7 @@ body {
 .g-number {
   margin: 18px 0 6px; padding: 12px 14px; font-size: 34px; font-weight: 650; letter-spacing: 4px;
   text-align: center; font-variant-numeric: tabular-nums; color: var(--text-primary, #f4f4f8);
-  background: var(--bg-app, #0f0f14); border: 1px solid var(--border-color, #2a2a36); border-radius: 10px;
+  background: var(--bg-app, #12131a); border: 1px solid var(--border-color, #2a2a36); border-radius: 10px;
 }
 .g-pair-step { min-height: 38px; margin: 10px 0 8px; }
 .g-device-old { font-size: 11px; color: #fcd34d; max-width: 46ch; text-align: right; line-height: 1.5; }
@@ -1539,6 +1548,7 @@ body {
   refresh(false);
 })();
 </script>
+${systemPageThemeScript()}
 </body>
 </html>`;
 }

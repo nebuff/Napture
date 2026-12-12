@@ -1,5 +1,7 @@
 // Napture Downloads Suite - Full Screen Downloads UI matching Napture Design System
 // Manages download item cards, active progress indicators, and system shell actions
+const elements = require('./src/components/elements');
+
 let getSetting, i18n;
 if (typeof require !== 'undefined') {
   try {
@@ -30,9 +32,42 @@ function getScrollMaskScript() {
   }
 }
 
+// Applies the window's dynamic-background tone to this system page.
+function getSystemPageThemeScript() {
+  try {
+    return require('./src/components/shared-ui').getSystemPageThemeScript();
+  } catch (e) {
+    return '';
+  }
+}
+
+// Alpha-safe backdrop blur for menus on transparent material.
+function getAlphaSafeBlurScript() {
+  try {
+    return require('./src/components/shared-ui').getAlphaSafeBlurScript();
+  } catch (e) {
+    return '';
+  }
+}
+
 function buildDownloadsPage() {
   const lang = (typeof getSetting === 'function' ? getSetting('language', 'en-US') : 'en-US') || 'en-US';
   const t = (k) => (i18n ? i18n.t(k, lang) : k);
+
+  const downloadsSidebar = elements.sidebar({
+    title: t('sec_downloads'),
+    icon: 'downloads',
+    ariaLabel: t('sec_downloads'),
+    items: [
+      { label: t('downloads_all'), icon: 'downloads', active: true, id: 'nav-all', attrs: { 'data-filter': 'all' }, badge: { text: '0', id: 'badge-all' } },
+      { label: t('downloads_in_progress'), icon: 'history', id: 'nav-active', attrs: { 'data-filter': 'active' }, badge: { text: '0', id: 'badge-active' } },
+      { label: t('downloads_completed'), icon: 'check', id: 'nav-completed', attrs: { 'data-filter': 'completed' }, badge: { text: '0', id: 'badge-completed' } },
+      { label: t('downloads_cancelled'), icon: 'x', id: 'nav-cancelled', attrs: { 'data-filter': 'cancelled' } },
+      { label: t('open_downloads_folder'), icon: 'folder', id: 'btn-open-folder' },
+      { label: t('clear_browsing_data'), icon: 'clear', id: 'btn-clear-completed' }
+    ],
+    footer: t('downloads_local_note')
+  });
 
   return `<!DOCTYPE html>
 <html lang="${lang}" data-nb-surface="page">
@@ -69,94 +104,8 @@ function buildDownloadsPage() {
       -webkit-font-smoothing: antialiased;
     }
 
-    /* Sidebar Navigation */
-    .sidebar {
-      width: 240px;
-      background-color: var(--bg-sidebar);
-      border-right: 1px solid var(--border-color);
-      display: flex;
-      flex-direction: column;
-      flex-shrink: 0;
-      z-index: 10;
-    }
-
-    .sidebar-header {
-      padding: 20px 24px;
-      border-bottom: 1px solid var(--border-color);
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
-    .sidebar-title {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text-primary);
-      letter-spacing: -0.2px;
-    }
-
-    .nav-list {
-      list-style: none;
-      padding: 12px 8px;
-      overflow-y: auto;
-      flex-grow: 1;
-    }
-
-    .nav-item {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 10px 14px;
-      margin-bottom: 4px;
-      color: var(--text-secondary);
-      cursor: pointer;
-      font-weight: 500;
-      border-radius: 8px;
-      border: 1px solid transparent;
-      transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
-    }
-
-    .nav-item:hover {
-      background-color: var(--bg-hover);
-      color: var(--text-primary);
-    }
-
-    .nav-item.active {
-      background-color: var(--bg-active);
-      color: #ffffff;
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      font-weight: 600;
-    }
-
-    .nav-badge {
-      margin-left: auto;
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--text-muted);
-      padding: 0 6px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.06);
-      line-height: 18px;
-    }
-
-    .nav-item:hover .nav-badge {
-      color: var(--text-secondary);
-      background: rgba(255, 255, 255, 0.1);
-    }
-
-    .nav-item.active .nav-badge {
-      color: #ffffff;
-      background: rgba(127, 140, 255, 0.25);
-    }
-
-    .sidebar-footer {
-      padding: 16px;
-      border-top: 1px solid var(--border-color);
-      font-size: 11px;
-      color: var(--text-muted);
-      line-height: 1.4;
-    }
+    /* The sidebar shell, rows and badges come from the design system:
+       napture/src/components/elements.js renders them. */
 
     /* Main Content Area */
     .main-area {
@@ -226,43 +175,10 @@ function buildDownloadsPage() {
       padding-bottom: 60px;
     }
 
-    /* Tabs Header Bar */
+    /* View mode tabs use the design system's .nb-tabs / .nb-tab. Only the
+       spacing above the list belongs to this page. */
     .view-tabs-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
       margin-bottom: 20px;
-      border-bottom: 1px solid var(--border-color);
-      padding-bottom: 8px;
-    }
-
-    .tabs-group {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-
-    .tab-btn {
-      background: transparent;
-      border: none;
-      color: var(--text-secondary);
-      font-family: inherit;
-      font-size: 13px;
-      font-weight: 500;
-      padding: 6px 10px;
-      cursor: pointer;
-      border-bottom: 2px solid transparent;
-      transition: color 0.18s ease, border-color 0.18s ease;
-    }
-
-    .tab-btn:hover {
-      color: var(--text-primary);
-    }
-
-    .tab-btn.active {
-      color: var(--accent);
-      border-bottom-color: var(--accent);
-      font-weight: 600;
     }
 
     /* Batch Selection Bar */
@@ -462,16 +378,23 @@ function buildDownloadsPage() {
       position: absolute;
       right: 0;
       top: calc(100% + 4px);
-      background: var(--nb-popup-bg);
+      background: var(--nb-popup-glass, var(--nb-popup-bg));
       border: 1px solid var(--nb-popup-border);
       border-radius: var(--nb-radius-lg);
       padding: var(--nb-space-3);
       box-shadow: var(--nb-popup-shadow);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       z-index: 1000;
       display: none;
       min-width: 190px;
       flex-direction: column;
       gap: var(--nb-space-1);
+    }
+
+    html.nb-alpha-blur .popover-menu {
+      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
     }
 
     .popover-menu.active {
@@ -521,48 +444,7 @@ function buildDownloadsPage() {
       color: var(--nb-danger);
     }
 
-    /* Standard Flat Buttons */
-    .btn {
-      background-color: #242633;
-      color: var(--text-primary);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      padding: 7px 16px;
-      font-family: inherit;
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
-    }
-
-    .btn:hover {
-      background-color: #2c2f3e;
-      border-color: #3f4258;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
-    }
-
-    .btn-primary {
-      background-color: var(--accent);
-      border-color: var(--accent);
-      color: #ffffff;
-    }
-
-    .btn-primary:hover {
-      background-color: var(--accent-hover);
-      border-color: var(--accent-hover);
-      box-shadow: 0 2px 8px rgba(127, 140, 255, 0.22);
-    }
-
-    .btn-danger {
-      background-color: var(--danger);
-      border-color: var(--danger);
-      color: #ffffff;
-    }
-
-    .btn-danger:hover {
-      background-color: var(--danger-hover);
-      border-color: var(--danger-hover);
-    }
+    /* Actions use the design system's .nb-btn component. */
 
     /* Empty State */
     .empty-state {
@@ -675,73 +557,7 @@ function buildDownloadsPage() {
 <body>
 
   <!-- Left Sidebar -->
-  <aside class="sidebar">
-    <div class="sidebar-header">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-        <polyline points="7 10 12 15 17 10"></polyline>
-        <line x1="12" y1="15" x2="12" y2="3"></line>
-      </svg>
-      <span class="sidebar-title">${t('sec_downloads')}</span>
-    </div>
-
-    <ul class="nav-list nb-scroll">
-      <li class="nav-item active" data-filter="all" id="nav-all">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-          <polyline points="7 10 12 15 17 10"></polyline>
-          <line x1="12" y1="15" x2="12" y2="3"></line>
-        </svg>
-        <span>${t('downloads_all')}</span>
-        <span class="nav-badge" id="badge-all">0</span>
-      </li>
-
-      <li class="nav-item" data-filter="active" id="nav-active">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="10"></circle>
-          <polyline points="12 6 12 12 16 14"></polyline>
-        </svg>
-        <span>${t('downloads_in_progress')}</span>
-        <span class="nav-badge" id="badge-active">0</span>
-      </li>
-
-      <li class="nav-item" data-filter="completed" id="nav-completed">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="20 6 9 17 4 12"></polyline>
-        </svg>
-        <span>${t('downloads_completed')}</span>
-        <span class="nav-badge" id="badge-completed">0</span>
-      </li>
-
-      <li class="nav-item" data-filter="cancelled" id="nav-cancelled">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="10"></circle>
-          <line x1="15" y1="9" x2="9" y2="15"></line>
-          <line x1="9" y1="9" x2="15" y2="15"></line>
-        </svg>
-        <span>${t('downloads_cancelled')}</span>
-      </li>
-
-      <li class="nav-item" id="btn-open-folder">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-        </svg>
-        <span>${t('open_downloads_folder')}</span>
-      </li>
-
-      <li class="nav-item" id="btn-clear-completed">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="3 6 5 6 21 6"></polyline>
-          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-        </svg>
-        <span>${t('clear_browsing_data')}</span>
-      </li>
-    </ul>
-
-    <div class="sidebar-footer">
-      ${t('downloads_local_note')}
-    </div>
-  </aside>
+  ${downloadsSidebar}
 
   <!-- Main Area -->
   <main class="main-area">
@@ -758,11 +574,11 @@ function buildDownloadsPage() {
     <div class="content-viewport nb-scroll" id="viewport">
       <div class="downloads-container">
 
-        <!-- Tabs Header -->
+        <!-- View Mode Tabs -->
         <div class="view-tabs-header">
-          <div class="tabs-group">
-            <button class="tab-btn active" id="tab-by-date">${t('view_by_date')}</button>
-            <button class="tab-btn" id="tab-by-group">${t('view_by_type')}</button>
+          <div class="nb-tabs" role="tablist" aria-label="${t('sec_downloads')}">
+            <button class="nb-tab is-active" id="tab-by-date" role="tab" aria-selected="true">${t('view_by_date')}</button>
+            <button class="nb-tab" id="tab-by-group" role="tab" aria-selected="false">${t('view_by_type')}</button>
           </div>
         </div>
 
@@ -772,8 +588,8 @@ function buildDownloadsPage() {
             <span id="selected-count">${t('items_selected', { count: 0 })}</span>
           </div>
           <div class="batch-actions">
-            <button class="btn" id="btn-deselect">${t('cancel')}</button>
-            <button class="btn btn-danger" id="btn-delete-selected">${t('delete_selected')}</button>
+            <button class="btn nb-btn" id="btn-deselect">${t('cancel')}</button>
+            <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-delete-selected">${t('delete_selected')}</button>
           </div>
         </div>
 
@@ -824,8 +640,8 @@ function buildDownloadsPage() {
       </label>
 
       <div class="modal-actions">
-        <button class="btn" id="btn-close-modal">${t('cancel')}</button>
-        <button class="btn btn-danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
+        <button class="btn nb-btn" id="btn-close-modal">${t('cancel')}</button>
+        <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
       </div>
     </div>
   </div>
@@ -1100,8 +916,8 @@ function buildDownloadsPage() {
 
       const isChecked = selectedIds.has(item.id) ? 'checked' : '';
       const actionItemHtml = isDownloading
-        ? '<button class="popover-item danger btn-cancel-dl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>' + escapeHtml(T('cancel_download')) + '</span></button>'
-        : '<button class="popover-item danger btn-delete-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>' + escapeHtml(T('remove_from_list')) + '</span></button>';
+        ? '<button class="nb-btn popover-item danger btn-cancel-dl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>' + escapeHtml(T('cancel_download')) + '</span></button>'
+        : '<button class="nb-btn popover-item danger btn-delete-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>' + escapeHtml(T('remove_from_list')) + '</span></button>';
 
       row.innerHTML = \`
         <div class="checkbox-cell">
@@ -1116,12 +932,12 @@ function buildDownloadsPage() {
           <span class="row-domain">\${subtext}</span>
         </div>
         <div class="actions-cell">
-          <button class="icon-btn btn-show-folder" title="\${T('show_in_folder')}" data-action="open-folder">
+          <button class="nb-btn icon-btn btn-show-folder" title="\${T('show_in_folder')}" data-action="open-folder">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
             </svg>
           </button>
-          <button class="icon-btn action-menu-btn" title="\${T('more_options')}">
+          <button class="nb-btn icon-btn action-menu-btn" title="\${T('more_options')}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="5" r="1.5"></circle>
               <circle cx="12" cy="12" r="1.5"></circle>
@@ -1129,15 +945,15 @@ function buildDownloadsPage() {
             </svg>
           </button>
           <div class="popover-menu">
-            <button class="popover-item btn-open-file">
+            <button class="nb-btn popover-item btn-open-file">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
               <span>\${T('open_file')}</span>
             </button>
-            <button class="popover-item btn-pop-folder">
+            <button class="nb-btn popover-item btn-pop-folder">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
               <span>\${T('show_in_folder')}</span>
             </button>
-            <button class="popover-item btn-copy-url">
+            <button class="nb-btn popover-item btn-copy-url">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
               <span>\${T('copy_download_link')}</span>
             </button>
@@ -1353,26 +1169,25 @@ function buildDownloadsPage() {
     const tabByGroup = document.getElementById('tab-by-group');
 
     if (tabByDate && tabByGroup) {
-      tabByDate.addEventListener('click', () => {
-        tabByDate.classList.add('active');
-        tabByGroup.classList.remove('active');
-        currentViewMode = 'date';
+      const setViewMode = (mode) => {
+        const isDate = mode === 'date';
+        currentViewMode = isDate ? 'date' : 'group';
+        tabByDate.classList.toggle('is-active', isDate);
+        tabByGroup.classList.toggle('is-active', !isDate);
+        tabByDate.setAttribute('aria-selected', String(isDate));
+        tabByGroup.setAttribute('aria-selected', String(!isDate));
         renderDownloads();
-      });
+      };
 
-      tabByGroup.addEventListener('click', () => {
-        tabByGroup.classList.add('active');
-        tabByDate.classList.remove('active');
-        currentViewMode = 'group';
-        renderDownloads();
-      });
+      tabByDate.addEventListener('click', () => setViewMode('date'));
+      tabByGroup.addEventListener('click', () => setViewMode('group'));
     }
 
     // Nav Filter Items
-    document.querySelectorAll('.nav-item[data-filter]').forEach(item => {
+    document.querySelectorAll('.nb-nav__item[data-filter]').forEach(item => {
       item.addEventListener('click', () => {
-        document.querySelectorAll('.nav-item[data-filter]').forEach(el => el.classList.remove('active'));
-        item.classList.add('active');
+        document.querySelectorAll('.nb-nav__item[data-filter]').forEach(el => el.classList.remove('is-active'));
+        item.classList.add('is-active');
         currentFilter = item.getAttribute('data-filter');
         renderDownloads();
       });
@@ -1492,6 +1307,8 @@ function buildDownloadsPage() {
     loadDownloads();
   </script>
 ${getScrollMaskScript()}
+${getAlphaSafeBlurScript()}
+${getSystemPageThemeScript()}
 </body>
 </html>`;
 }

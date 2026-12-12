@@ -117,6 +117,14 @@ describe('Design system - tokens', () => {
     expect(css).toContain('body.has-light-theme');
   });
 
+  it('paints page surfaces on the same opaque canvas as the new tab', () => {
+    const pageRule = css.match(/\[data-nb-surface="page"\]\s*\{[^}]*\}/);
+    expect(pageRule).toBeTruthy();
+    expect(pageRule[0]).toContain('--nb-bg-app: var(--nb-slate-850)');
+    // The neutral menu surface uses that same canvas instead of a lighter grey.
+    expect(css).toContain('--nb-popup-bg: #12131a;');
+  });
+
   it('aliases every legacy variable used by existing stylesheets', () => {
     const legacy = [
       '--bg-app', '--bg-sidebar', '--bg-darkest', '--bg-dark', '--bg-surface',
@@ -208,7 +216,9 @@ describe('Design system - component catalogue', () => {
       '.nb-empty', '.nb-progress', '.nb-progress__bar', '.nb-spinner',
       '.nb-skeleton', '.nb-section', '.nb-divider', '.nb-toolbar',
       '.nb-segmented', '.nb-scroll', '.nb-truncate',
-      '.nb-app', '.nb-shell', '.nb-sidebar', '.nb-main', '.nb-content',
+      '.nb-app', '.nb-shell', '.nb-sidebar', '.nb-sidebar__header',
+      '.nb-sidebar__title', '.nb-sidebar__nav', '.nb-sidebar__footer',
+      '.nb-main', '.nb-content',
       '.nb-u-hidden', '.nb-u-grow', '.nb-u-sr-only'
     ];
     selectors.forEach((selector) => {
@@ -216,8 +226,15 @@ describe('Design system - component catalogue', () => {
     });
   });
 
+  it('gives the sidebar nav a bounded scroll area in short windows', () => {
+    expect(css).toMatch(/\.nb-sidebar__nav\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/);
+    expect(css).toMatch(/\.nb-sidebar__nav > nav\s*\{[^}]*display:\s*flex;[^}]*min-height:\s*0;/);
+    expect(css).toMatch(/\.nb-sidebar__nav \.nb-nav\s*\{[^}]*min-height:\s*0;[^}]*overflow-x:\s*hidden;/);
+  });
+
   it('keeps animation definitions in the system layer', () => {
-    ['nb-spin', 'nb-fade-in', 'nb-pop-in', 'nb-modal-in', 'nb-indeterminate']
+    ['nb-spin', 'nb-fade-in', 'nb-pop-in', 'nb-modal-in', 'nb-indeterminate',
+      'nb-check-pop', 'nb-select-pop']
       .forEach((name) => expect(css).toContain(`@keyframes ${name}`));
     expect(css).toContain('prefers-reduced-motion');
   });
@@ -250,6 +267,17 @@ describe('Design system - adoption', () => {
     expect(duplicates).toEqual([]);
   });
 
+  it('drops the floating web-view frame on system pages', () => {
+    const chromeCss = fs.readFileSync(
+      path.join(root, 'napture/newebx/chrome/userChrome.css'),
+      'utf8'
+    );
+    const rule = chromeCss.match(/body\.is-system-page-tab #viewport-placeholder\s*\{([^}]*)\}/);
+    expect(rule).not.toBeNull();
+    expect(rule[1]).toContain('border-color: transparent !important');
+    expect(rule[1]).toContain('box-shadow: none !important');
+  });
+
   it('keeps themes.css token-free and pointed at the system', () => {
     const themesCss = fs.readFileSync(path.join(root, 'napture/styles/themes.css'), 'utf8');
     expect(themesCss).toContain('@import "design-system.css";');
@@ -267,6 +295,13 @@ describe('Design system - adoption', () => {
       expect(html).toContain('data-nb-surface="page"');
       expect(html).toContain('--nb-accent');
       expect(html).toContain('.nb-btn');
+
+      // The shell and its controls come from the elements library, not from
+      // page-local copies of the component markup.
+      expect(html).toContain('class="nb-sidebar"');
+      expect(html).toContain('class="nb-nav nb-scroll"');
+      expect(html).not.toContain('<label class="switch"');
+      expect(html).not.toMatch(/class="btn(?! nb-btn)/);
     });
 
     // The setup wizard is its own window like What's New, so it uses the

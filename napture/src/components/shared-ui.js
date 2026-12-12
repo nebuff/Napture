@@ -27,6 +27,27 @@ function getSharedThemeCss() {
 /** Back-compat alias — older call sites used this name. */
 const getSharedDesignSystemCss = getSharedThemeCss;
 
+const ALPHA_SAFE_BLUR_PATH = path.join(__dirname, '..', '..', 'alpha-safe-blur.js');
+
+let _cachedAlphaSafeBlurScript = null;
+
+/**
+ * The alpha-safe menu blur runtime (napture/alpha-safe-blur.js), inlined for
+ * generated pages. CSS upgrades menus to the SVG filter once this adds
+ * `html.nb-alpha-blur`; documents without it keep the plain blur.
+ */
+function getAlphaSafeBlurScript() {
+  if (_cachedAlphaSafeBlurScript) return _cachedAlphaSafeBlurScript;
+  try {
+    const source = fs.readFileSync(ALPHA_SAFE_BLUR_PATH, 'utf8');
+    _cachedAlphaSafeBlurScript = `<script>\n${source}\n</script>`;
+    return _cachedAlphaSafeBlurScript;
+  } catch (e) {
+    console.error('[AlphaSafeBlur] Failed to load alpha-safe-blur.js:', e);
+  }
+  return '';
+}
+
 const SCROLL_MASK_PATH = path.join(__dirname, '..', '..', 'scroll-mask.js');
 
 let _cachedScrollMaskScript = null;
@@ -46,6 +67,64 @@ function getSharedScrollMaskScript() {
     console.error('[ScrollMask] Failed to load scroll-mask.js:', e);
   }
   return '';
+}
+
+/**
+ * Applies the window's background to a system page. With a verified window
+ * material the page canvas turns transparent so the blurred chrome behind the
+ * view shows through. Without it, the page falls back to the most recent
+ * website tone (the original dynamic-background behaviour). It refreshes when
+ * the page becomes visible again (tab switch) and when Dynamic Background or
+ * the custom rules change.
+ */
+function getSystemPageThemeScript() {
+  return `<script>
+(function () {
+  var api = window.naptureAPI;
+  if (!api || typeof api.getSystemPageTheme !== 'function') return;
+  var root = document.documentElement;
+  var body = document.body;
+  if (!body) return;
+
+  function reset() {
+    root.style.removeProperty('--nb-bg-app');
+    body.style.removeProperty('--nb-bg-app');
+    body.classList.remove('has-light-theme');
+  }
+
+  function apply(theme) {
+    var material = !!(theme && theme.material);
+    root.classList.toggle('has-window-material', material);
+    if (material || !theme || theme.enabled === false || !theme.color) {
+      reset();
+      return;
+    }
+    // The alias bridge resolves --bg-app from --nb-bg-app on the root; the
+    // light-theme block redeclares it on <body>, so both carry the tone.
+    root.style.setProperty('--nb-bg-app', theme.color);
+    body.style.setProperty('--nb-bg-app', theme.color);
+    body.classList.toggle('has-light-theme', theme.isLight === true);
+  }
+
+  function refresh() {
+    var pending = api.getSystemPageTheme();
+    if (pending && typeof pending.then === 'function') pending.then(apply, function () {});
+  }
+
+  refresh();
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) refresh();
+  });
+  if (typeof api.onSystemPageThemeChanged === 'function') {
+    api.onSystemPageThemeChanged(apply);
+  }
+  if (typeof api.onSettingChanged === 'function') {
+    api.onSettingChanged(function (data) {
+      if (data && (data.key === 'dynamicBackground' || data.key === 'customBackgroundRules')) refresh();
+    });
+  }
+})();
+</script>`;
 }
 
 /**
@@ -75,5 +154,7 @@ module.exports = {
   getSharedThemeCss,
   getSharedDesignSystemCss,
   getSharedScrollMaskScript,
+  getAlphaSafeBlurScript,
+  getSystemPageThemeScript,
   generateCommonHead
 };
