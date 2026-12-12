@@ -8,6 +8,7 @@ const path = require('path');
 const fs = require('fs');
 const AdmZip = require('adm-zip');
 const { SHIM_SOURCE } = require('./extension-api-shim');
+const { verifyCrx3Signature, EXTENSION_UNVERIFIED_MESSAGE } = require('./crx-verify');
 
 let i18n = null;
 try {
@@ -118,94 +119,6 @@ function fetchBuffer(url, redirectsLeft = 5) {
   });
 }
 
-function idFromBytes(bytes) {
-  let id = '';
-  for (let i = 0; i < 16 && i < bytes.length; i++) {
-    id += String.fromCharCode(97 + (bytes[i] >> 4)) + String.fromCharCode(97 + (bytes[i] & 0x0f));
-  }
-  return id;
-}
-
-function readVarint(buffer, offset) {
-  let result = 0;
-  let shift = 0;
-  let byte;
-  while (offset < buffer.length && shift < 64) {
-    byte = buffer[offset++];
-    result += (byte & 0x7f) * Math.pow(2, shift);
-    if (!(byte & 0x80)) return { value: result, offset };
-    shift += 7;
-  }
-  return null;
-}
-
-// Minimal protobuf reader: returns { fieldNumber: [values] } for a message body.
-function parseProtoFields(buffer) {
-  const fields = {};
-  let offset = 0;
-  while (offset < buffer.length) {
-    const tag = readVarint(buffer, offset);
-    if (!tag) break;
-    offset = tag.offset;
-    const wireType = tag.value & 0x07;
-    const fieldNumber = tag.value >>> 3;
-    if (wireType === 2) {
-      const length = readVarint(buffer, offset);
-      if (!length) break;
-      offset = length.offset;
-      const value = buffer.slice(offset, offset + length.value);
-      offset += length.value;
-      (fields[fieldNumber] = fields[fieldNumber] || []).push(value);
-    } else if (wireType === 0) {
-      const value = readVarint(buffer, offset);
-      if (!value) break;
-      offset = value.offset;
-      (fields[fieldNumber] = fields[fieldNumber] || []).push(value.value);
-    } else {
-      break;
-    }
-  }
-  return fields;
-}
-
-// CRX3 headers carry the signing public key (the same key Chrome hashes into the
-// extension ID). Store CRXs often ship a manifest without "key", and Chromium
-// then derives the ID from the install path instead of the store ID.
-function readCrxSigningKey(crxBuffer, expectedId) {
-  const headerVersion = crxBuffer.readUInt32LE(4);
-  if (headerVersion === 3) {
-    const headerLength = crxBuffer.readUInt32LE(8);
-    const header = crxBuffer.slice(12, 12 + headerLength);
-    const top = parseProtoFields(header);
-    const crypto = require('crypto');
-    const keys = [];
-    for (const proof of top[2] || []) {
-      const fields = parseProtoFields(proof);
-      if (fields[1] && fields[1][0]) {
-        const publicKey = fields[1][0];
-        const digest = crypto.createHash('sha256').update(publicKey).digest();
-        keys.push({ publicKey, id: idFromBytes(digest) });
-      }
-    }
-    let crxId = null;
-    const signedHeader = top[10000] && top[10000][0];
-    if (signedHeader) {
-      const fields = parseProtoFields(signedHeader);
-      if (fields[1] && fields[1][0]) crxId = idFromBytes(fields[1][0]);
-    }
-    // CRXs can carry several proofs (e.g. an old publisher key); pick the one
-    // whose key hashes to the requested store ID.
-    const match = keys.find((entry) => entry.id === expectedId) || keys.find((entry) => entry.id === crxId) || keys[0];
-    return { publicKey: match ? match.publicKey : null, crxId };
-  }
-  if (headerVersion === 2) {
-    const publicKeyLength = crxBuffer.readUInt32LE(8);
-    const publicKey = crxBuffer.slice(16, 16 + publicKeyLength);
-    const digest = require('crypto').createHash('sha256').update(publicKey).digest();
-    return { publicKey, crxId: idFromBytes(digest) };
-  }
-  return { publicKey: null, crxId: null };
-}
 
 function unzipCrx(crxBuffer) {
   if (crxBuffer.slice(0, 4).toString('ascii') !== 'Cr24') {
@@ -501,8 +414,14 @@ async function installFromStore(input) {
 
   const url = 'https://clients2.google.com/service/update2/crx?response=redirect&prodversion=140.0&acceptformat=crx2,crx3&x=id%3D' + id + '%26uc';
   const crx = await fetchBuffer(url);
+  // The header alone proves nothing: it can name any key. Check the signature
+  // over the signed header and the zip before a single file is extracted.
+  const verification = verifyCrx3Signature(crx, id);
+  if (!verification.ok) {
+    throw new Error(EXTENSION_UNVERIFIED_MESSAGE);
+  }
   const zipBuffer = unzipCrx(crx);
-  const signingKey = readCrxSigningKey(crx, id);
+  const signingKey = { publicKey: verification.publicKey, crxId: verification.crxId };
   if (signingKey.crxId && signingKey.crxId !== id) {
     throw new Error(t('ext_id_mismatch', { id: signingKey.crxId }));
   }
