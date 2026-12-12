@@ -393,10 +393,10 @@ function fetchUpdateSignatureText(url, redirectsLeft = 5) {
 // Reads the bytes on disk and checks them against the pinned key. The signature
 // is a detached release asset, never a value taken from the update server, so a
 // package that does not match the published signature cannot pass.
-async function verifyDownloadedUpdate(filePath, downloadUrl) {
+async function verifyDownloadedUpdate(filePath, downloadUrl, assetName) {
   let signatureText = '';
   try {
-    signatureText = await fetchUpdateSignatureText(signatureUrlFor(downloadUrl));
+    signatureText = await fetchUpdateSignatureText(signatureUrlFor(downloadUrl, assetName));
   } catch (e) {
     signatureText = '';
   }
@@ -421,7 +421,7 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
     ...options,
     userAgent: `Napture/${app.getVersion()}`,
     onProgress: sendUpdaterProgress,
-    verify: (filePath) => verifyDownloadedUpdate(filePath, url)
+    verify: (filePath) => verifyDownloadedUpdate(filePath, url, options.assetName)
   });
 }
 
@@ -848,7 +848,7 @@ ipcMain.handle('install-update', async () => {
         }
         cleanupAndCloseUpdater(err.message || 'Network download error');
         reject(err);
-      }, { resume: true, signal: controller.signal });
+      }, { resume: true, signal: controller.signal, assetName: latestUpdateInfo.download_name });
     });
   }
 
@@ -1079,7 +1079,7 @@ rm -rf "${extractDir}" "${zipPath}" "\$0"
       }
       cleanupAndCloseUpdater(err.message || 'Network download error');
       reject(err);
-    }, { resume: true, signal: controller.signal });
+    }, { resume: true, signal: controller.signal, assetName: latestUpdateInfo.download_name });
   });
 });
 
@@ -1123,7 +1123,7 @@ ipcMain.handle('download-update-package', async () => {
   const partPath = `${destPath}.part`;
 
   await new Promise((resolve, reject) => {
-    downloadUpdateToFile(url, partPath, resolve, reject, { resume: true });
+    downloadUpdateToFile(url, partPath, resolve, reject, { resume: true, assetName: latestUpdateInfo.installer_name });
   });
   fs.renameSync(partPath, destPath);
   flushDownloadSpeed();

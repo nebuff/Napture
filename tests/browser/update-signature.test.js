@@ -107,6 +107,20 @@ describe('update signature verification', () => {
     expect(signatureUrlFor('')).toBe('');
   });
 
+  test('drops a query string from the download URL', () => {
+    expect(signatureUrlFor('https://github.com/nebuff/Napture/releases/download/v1.0.0/napture-1.0.0-x64-linux.AppImage?download=1'))
+      .toBe('https://github.com/nebuff/Napture/releases/download/v1.0.0/napture-1.0.0-x64-linux.AppImage.sig');
+    expect(signatureUrlFor('https://example.test/pkg?token=abc#frag'))
+      .toBe('https://example.test/pkg.sig');
+  });
+
+  test('uses the release asset name when it differs from the URL path', () => {
+    expect(signatureUrlFor('https://github.com/o/r/releases/download/v1/old-name.zip', 'napture 1.0.zip'))
+      .toBe('https://github.com/o/r/releases/download/v1/napture%201.0.zip.sig');
+    expect(signatureUrlFor('https://github.com/o/r/releases/download/v1/old-name.zip', '../escape.zip'))
+      .toBe('https://github.com/o/r/releases/download/v1/escape.zip.sig');
+  });
+
   test('decodes only a real 64-byte Ed25519 signature', () => {
     expect(decodeSignature(signatureFor())).toHaveLength(64);
     expect(decodeSignature('')).toBeNull();

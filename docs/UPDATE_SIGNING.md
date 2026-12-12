@@ -40,17 +40,27 @@ installed by an existing copy of Napture.
 
 The public key is safe to publish. That is the point of a key pair.
 
-## 3. Sign a release file
+## 3. Sign the release files
 
-For each file Napture can install (`*-update.zip`, `.exe`, `.dmg`, `.deb`,
-`.rpm`, `.AppImage`, `.tar.gz`):
+The release workflow does this for you. Each platform job runs
+`scripts/publish/sign-assets.sh` after the build, signs every installable asset,
+and `ci-publish.sh` uploads the `.sig` files into the same draft release. The job
+fails, before anything is published, when the secret is missing or any asset has
+no `.sig`.
+
+Add the private key as a repository secret named `UPDATE_SIGNING_KEY` (the whole
+PEM text). Keep an offline copy of the key as well.
+
+To sign a file by hand on a trusted machine:
 
 ```sh
-node scripts/sign-update.js --key /secure/napture-update-key.pem --write dist/napture-0.27.0-x64-update.zip
+node scripts/sign-update.js --key /secure/napture-update-key.pem --write dist/napture-0.27.0-x64-linux.AppImage
 ```
 
-The script checks its own signature, writes `dist/napture-0.27.0-x64-update.zip.sig`,
-and prints the signature and the public key.
+The script checks its own signature, writes
+`dist/napture-0.27.0-x64-linux.AppImage.sig`, and prints the signature and the
+public key. The CI signing script is `scripts/sign-release-assets.js`; it reads
+the key from `UPDATE_SIGNING_KEY` and never prints it.
 
 ## 4. Attach the signatures to the release
 

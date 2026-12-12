@@ -82,7 +82,9 @@ describe('manual update download wiring', () => {
   test('downloads to .part and resumes it after an interruption', () => {
     const handler = handlerSource();
     expect(handler).toContain('const partPath = `${destPath}.part`');
-    expect(handler).toContain('{ resume: true }');
+    expect(handler).toContain('resume: true');
+    // The signature asset is named after the release asset, not the URL path.
+    expect(handler).toContain('assetName: latestUpdateInfo.installer_name');
     expect(handler).toContain('fs.renameSync(partPath, destPath)');
     // A failed attempt must keep the partial file, not delete it.
     expect(handler).not.toContain('fs.unlinkSync(destPath)');
