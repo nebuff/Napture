@@ -86,9 +86,12 @@ describe('update signature verification', () => {
     expect(result.ok).toBe(false);
     expect(result.reason).toBe('no-pinned-key');
     expect(result.message).toBe(UPDATE_UNVERIFIED_MESSAGE);
-    // The shipped default must not be a usable key.
-    expect(PINNED_UPDATE_PUBLIC_KEY_PEM.trim()).toBe('');
-    expect(isUpdateSigningConfigured()).toBe(false);
+  });
+
+  test('ships the pinned maintainer key', () => {
+    expect(PINNED_UPDATE_PUBLIC_KEY_PEM).toContain('-----BEGIN PUBLIC KEY-----');
+    expect(PINNED_UPDATE_PUBLIC_KEY_PEM).toContain('-----END PUBLIC KEY-----');
+    expect(isUpdateSigningConfigured()).toBe(true);
   });
 
   test('rejects a public key that is not Ed25519', () => {
