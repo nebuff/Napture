@@ -75,6 +75,10 @@ function createDevConsoleHandlers(deps) {
     getWhatsNewPreviewInfo,
     openWhatsNewWindow,
     closeWhatsNewWindow,
+    openOnboardingWindow,
+    closeOnboardingWindow,
+    getSetting,
+    setSetting,
     write = (text) => process.stdout.write(text)
   } = deps;
 
@@ -315,6 +319,38 @@ function createDevConsoleHandlers(deps) {
       ];
     },
 
+    'onboarding:set': ({ action }) => {
+      if (action === 'open' || action === 'reset') {
+        if (typeof openOnboardingWindow !== 'function') return ['The setup window is unavailable.'];
+        if (action === 'reset' && typeof setSetting === 'function') setSetting('onboardingComplete', false);
+        const opened = openOnboardingWindow();
+        if (!opened) return ['Could not open the setup window.'];
+        if (action === 'reset') {
+          return [
+            'Opening setup in its own window and marked this profile as not onboarded.',
+            'The browser window closes while setup runs and reopens when it finishes.',
+            'Use onboarding:complete to mark it done again.'
+          ];
+        }
+        return [
+          'Opening setup in its own window. The saved completion flag was not changed.',
+          'Use onboarding:reset to simulate a brand-new profile.'
+        ];
+      }
+      if (action === 'close') {
+        if (typeof closeOnboardingWindow !== 'function') return ['The setup window is unavailable.'];
+        const closed = closeOnboardingWindow();
+        return [closed ? 'Setup window closed.' : 'No setup window was open.'];
+      }
+      if (action === 'complete') {
+        if (typeof setSetting !== 'function') return ['Could not change the onboarding flag.'];
+        setSetting('onboardingComplete', true);
+        if (typeof closeOnboardingWindow === 'function') closeOnboardingWindow();
+        return ['Onboarding marked complete. The wizard will not open on the next launch.'];
+      }
+      return ['Usage: onboarding:open | onboarding:reset | onboarding:close | onboarding:complete'];
+    },
+
     'widget:defaultBrowser': ({ action, value }) => {
       if (action !== 'show') return ['Usage: widget:defaultBrowser:show:true|false'];
       const visible = value !== 'false';
@@ -329,6 +365,7 @@ function createDevConsoleHandlers(deps) {
       '  fake update:    ' + (devState.fakeUpdateVersion || 'none'),
       '  layout bounds:  ' + (devState.layoutBounds ? 'on' : 'off'),
       '  what\'s new:     ' + (devState.whatsNew ? 'previewing' : 'off'),
+      '  onboarding:     ' + (typeof getSetting === 'function' && getSetting('onboardingComplete', true) === false ? 'pending (opens on next launch)' : 'complete'),
       '  forced widgets: ' + (devState.widgets.size ? Array.from(devState.widgets).join(', ') : 'none'),
       '  windows:        ' + browserWindows.size
     ],

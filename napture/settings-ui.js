@@ -2697,23 +2697,6 @@ function buildSettingsPage(options = {}) {
           <div class="card-group">
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">${t('memory_saver_label')} <span class="alpha-badge">${t('alpha_badge')}</span></div>
-                <div class="row-desc">${t('memory_saver_desc')}</div>
-              </div>
-              <label class="switch"><input type="checkbox" id="setting-memorySaver" ${settings.memorySaver ? 'checked' : ''}><span class="slider"></span></label>
-            </div>
-            <div class="card-row">
-              <div class="row-info">
-                <div class="row-label">${t('target_memory_label')}</div>
-                <div class="row-desc">${t('target_memory_desc')}</div>
-              </div>
-              <div style="display: flex; align-items: center; gap: 12px; flex: 1;">
-                <input type="range" id="setting-memoryTarget" min="500" max="5000" step="100" value="${settings.memoryTarget || 1500}" ${!settings.memorySaver ? 'disabled' : ''} style="flex: 1;">
-                <span id="memoryTargetDisplay" style="min-width: 60px; text-align: right; font-size: 0.9rem; color: var(--text-secondary);">${settings.memoryTarget || 1500} MB</span>
-              </div>
-            </div>
-            <div class="card-row">
-              <div class="row-info">
                 <div class="row-label">${t('hw_accel_label')}</div>
                 <div class="row-desc">${t('hw_accel_desc')}</div>
               </div>
@@ -3496,8 +3479,6 @@ ${getReleaseNotesSource()}
       'setting-secureDns': 'secureDns',
       'setting-askSaveLocation': 'askSaveLocation',
       'setting-language': 'language',
-      'setting-memorySaver': 'memorySaver',
-      'setting-memoryTarget': 'memoryTarget',
       'setting-hardwareAcceleration': 'hardwareAcceleration',
       'setting-updateChannel': 'updateChannel'
     };
@@ -3508,14 +3489,6 @@ ${getReleaseNotesSource()}
       const key = settingMap[id];
       const handleUpdate = () => {
         const value = el.type === 'checkbox' ? el.checked : el.value;
-        if (key === 'memorySaver') {
-          const memTarget = document.getElementById('setting-memoryTarget');
-          if (memTarget) memTarget.disabled = !value;
-        }
-        if (key === 'memoryTarget') {
-          const display = document.getElementById('memoryTargetDisplay');
-          if (display) display.textContent = value + ' MB';
-        }
         if (key === 'updateChannel') {
           // Channel changes invalidate any update already found, so reset the card.
           const checkBtn = document.getElementById('btn-check-update');

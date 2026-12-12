@@ -5933,7 +5933,7 @@ if (window.naptureAPI && typeof window.naptureAPI.getSharedPinnedTabs === 'funct
   const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
   const regularTabsCount = tabs.filter(t => !pinnedTabIds.has(t.id) && !bookmarkTabIds.has(t.id)).length;
   if (restoredTabs === 0 && regularTabsCount === 0) {
-    createTab('napture://welcome'); // Start on a fresh welcome tab
+    createTab('napture://welcome');
   }
 })();
 

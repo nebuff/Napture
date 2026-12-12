@@ -331,7 +331,8 @@ States: `:hover`, `.is-active` / `[aria-selected="true"]`,
 keyboard-selected row in autocomplete / type-ahead lists (accent tint plus a
 3px accent bar, mirrored by `aria-selected`).
 `__actions` is hidden until hover/active — never require it to be visible to
-perform the row's primary action.
+perform the row's primary action. `__desc` is the wrapping explanation under a
+row title (settings rows); `__meta` is single-line metadata that truncates.
 
 ### 4.7 Menu — `.nb-menu` `.nb-menu__item`
 
@@ -512,6 +513,34 @@ region. The chrome renderer loads the runtime with a `<script>` tag; generated
 pages inline it via `getSharedScrollMaskScript()` from
 `napture/src/components/shared-ui.js`.
 
+### 4.19 Panel layout preview — `.nb-layout-preview`
+
+A miniature of a stored panel layout, for choosing between presets. One
+`__strip` per top panel, `__col` for the left panel and `__page` for the
+content area; each widget becomes a `__chip` named after its type (`--brand`,
+`--address`, `--tab`, `--pin`, `--bookmark`, `--item`, `--button`, `--window`,
+`--spacer`, `--divider`). Build it from the layout document itself, never from
+a hand-drawn sketch, so the thumbnail cannot disagree with what applying the
+preset writes.
+
+```html
+<span class="nb-layout-preview" aria-hidden="true">
+  <span class="nb-layout-preview__strip">
+    <span class="nb-layout-preview__chip nb-layout-preview__chip--brand"></span>
+    <span class="nb-layout-preview__chip nb-layout-preview__chip--address"></span>
+  </span>
+  <span class="nb-layout-preview__main">
+    <span class="nb-layout-preview__page">
+      <span class="nb-layout-preview__line"></span>
+    </span>
+  </span>
+</span>
+```
+
+It is decorative: mark it `aria-hidden` and keep the layout's name as the
+accessible label. `napture/onboarding.js` builds it with
+`buildLayoutPreview(layout)`.
+
 ---
 
 ## 5. Utilities
@@ -570,6 +599,7 @@ Utilities never carry colour/identity — they adjust layout or emphasis only.
 | Settings page | System inlined; `data-nb-surface="page"`. |
 | Downloads page | System inlined; `data-nb-surface="page"`. |
 | History page | System inlined; `data-nb-surface="page"`. |
+| First-run setup window | System inlined in its own window; `data-nb-surface="chrome"`, shell and titlebar like What's New, flush step rail; layout cards use `.nb-layout-preview` built from each preset's own panels. |
 | Updater window | Linked; tokens only. |
 | Context menu + omnibar overlays (`main.js`, `omnibar-popup.*`) | Built from `.nb-menu` / `.nb-menu__item`; the design system is inlined into the data-URL context menu. |
 | Address-bar suggestions overlay | `.nb-menu.nb-menu--list` + `.nb-list-item` (`.is-highlighted` for keyboard selection); site palette passed into the data-URL document. |

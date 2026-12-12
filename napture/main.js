@@ -21,6 +21,7 @@ const {
 } = require('./shared-utils');
 const whatsNew = require('./whats-new');
 const { getWhatsNewHtml } = require('./whats-new-ui');
+const onboarding = require('./onboarding');
 const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -1369,6 +1370,12 @@ if (!gotTheLock) {
     updater.setIsUpdating(false);
     let win = getMainWindow();
     if (!win || win.isDestroyed()) {
+      // Setup owns the screen at first run; a second launch just brings it back.
+      if (isOnboardingOpen()) {
+        onboardingWindow.show();
+        onboardingWindow.focus();
+        return;
+      }
       win = createBrowserWindow();
       win.once('ready-to-show', () => {
         if (win && !win.isDestroyed()) {
@@ -1430,6 +1437,10 @@ app.commandLine.appendSwitch('enable-blink-features', 'WebNFC');
 
 // Apply configured language before app is ready
 initDB();
+// A profile with no saved preferences is a fresh install, so the first window
+// opens the setup wizard; existing profiles are marked onboarded and start
+// normally. Runs before any window is created.
+try { onboarding.ensureOnboardingState({ getSetting, setSetting }); } catch (e) {}
 const appLang = getSetting('language', 'en-US');
 i18n.setActiveLanguage(appLang);
 app.commandLine.appendSwitch('lang', appLang);
@@ -2118,7 +2129,7 @@ function claimWarmWindow(x, y, width, height) {
         try { flushSessionData(tabSession); } catch (e) {}
       }
     }
-    if (browserWindows.size === 0 && !updater.isUpdating() && !isImporting) {
+    if (browserWindows.size === 0 && !updater.isUpdating() && !isImporting && !isOnboardingOpen()) {
       tabViews.clear();
       tabContainers.clear();
       destroyViewPool();
@@ -2313,7 +2324,7 @@ function createBrowserWindow(options = {}) {
           try { flushSessionData(closedTabSession); } catch (e) {}
         }
       }
-      if (browserWindows.size === 0 && !updater.isUpdating() && !isImporting) {
+      if (browserWindows.size === 0 && !updater.isUpdating() && !isImporting && !isOnboardingOpen()) {
         tabViews.clear();
         destroyViewPool();
         if (warmWindow && !warmWindow.isDestroyed()) {
@@ -5462,6 +5473,114 @@ function scheduleWhatsNewPrompt(win) {
   }, 900);
 }
 
+// ---- First-run setup window ----
+// Setup runs in its own window, painted from the design system like the What's
+// New and updater windows. While it is up the browser window is closed: a new
+// profile has nothing to browse yet, and setup should be the only thing on
+// screen. Finishing, skipping or closing it opens a fresh browser window.
+let onboardingWindow = null;
+
+function isOnboardingOpen() {
+  return !!(onboardingWindow && !onboardingWindow.isDestroyed());
+}
+
+function closeOnboardingWindow() {
+  if (!isOnboardingOpen()) return false;
+  try {
+    onboardingWindow.close();
+  } catch (e) {
+    return false;
+  }
+  return true;
+}
+
+// Called once the wizard has saved its choices: swap the window for the browser.
+function finishOnboarding() {
+  // Open the browser first. Closing the last browser window quits the app, so
+  // there must never be a moment with no window at all.
+  createBrowserWindow();
+  closeOnboardingWindow();
+}
+
+function openOnboardingWindow() {
+  if (isOnboardingOpen()) {
+    try {
+      onboardingWindow.show();
+      onboardingWindow.focus();
+    } catch (e) {}
+    return true;
+  }
+
+  const htmlPath = path.join(app.getPath('userData'), 'onboarding.html');
+  try {
+    fs.writeFileSync(htmlPath, onboarding.buildOnboardingPage(), 'utf8');
+  } catch (e) {
+    console.error('Failed to write the setup page:', e);
+    return false;
+  }
+
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const width = Math.min(1040, Math.max(760, workArea.width - 120));
+  const height = Math.min(780, Math.max(560, workArea.height - 100));
+
+  onboardingWindow = new BrowserWindow({
+    width,
+    height,
+    minWidth: 760,
+    minHeight: 560,
+    show: false,
+    frame: false,
+    resizable: true,
+    minimizable: true,
+    maximizable: true,
+    autoHideMenuBar: true,
+    title: 'Set up Napture',
+    icon: path.join(__dirname, 'logo.png'),
+    backgroundColor: '#0b0c10',
+    webPreferences: {
+      preload: path.join(__dirname, 'onboarding-preload.js'),
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+
+  onboardingWindow.setMenuBarVisibility(false);
+  onboardingWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  onboardingWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  onboardingWindow.once('ready-to-show', () => {
+    if (isOnboardingOpen()) {
+      onboardingWindow.show();
+      onboardingWindow.focus();
+    }
+  });
+  onboardingWindow.on('closed', () => {
+    onboardingWindow = null;
+    if (appIsQuitting) return;
+    if (browserWindows.size > 0) return;
+    if (isImporting || updater.isUpdating()) return;
+    // Closed with the window button instead of the wizard's own controls: treat
+    // it as skipping setup so the next launch does not ask again.
+    try {
+      if (getSetting('onboardingComplete', true) === false) setSetting('onboardingComplete', true);
+    } catch (e) {}
+    createBrowserWindow();
+  });
+
+  // Setup replaces the browser: the Napture window closes while the wizard is
+  // open and a new one opens when setup leaves.
+  for (const win of Array.from(browserWindows)) {
+    if (win && !win.isDestroyed()) {
+      try { win.close(); } catch (e) {}
+    }
+  }
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    try { settingsWindow.close(); } catch (e) {}
+  }
+
+  onboardingWindow.loadFile(htmlPath);
+  return true;
+}
 
 // Chrome windows re-render their strings in place, so a language change does
 // not need a reload of every open window.
@@ -6615,6 +6734,17 @@ require('./main/ipc/preferences')({
   registerWindowsBrowser,
   getSettingsWindow: () => settingsWindow,
   getAdblockCustomFilterReloader: () => adblockCustomFilterReloader
+});
+
+// First-run setup window: every choice is sent in one call so the profile is
+// either fully configured or left untouched, and the window then hands the
+// screen back to the browser.
+onboarding.registerOnboardingIpc({
+  ipcMain,
+  setSetting,
+  broadcastSettingChanged,
+  finishOnboarding,
+  closeOnboardingWindow
 });
 
 let importerWindow = null;
@@ -8376,7 +8506,11 @@ app.whenReady().then(async () => {
   // first launch still opens the browser.
   await widevineComponentsReady;
 
-  createBrowserWindow();
+  // A fresh profile walks through setup in its own window; a profile that has
+  // already been configured opens the browser directly.
+  let setupPending = false;
+  try { setupPending = getSetting('onboardingComplete', true) === false; } catch (e) {}
+  if (!setupPending || !openOnboardingWindow()) createBrowserWindow();
 
   // Start background sync listener
   syncEngine.startBackgroundSync();
@@ -8438,7 +8572,11 @@ if (!app.isPackaged) {
       clearDevUpdate: () => updater.clearDevUpdate(),
       getWhatsNewPreviewInfo,
       openWhatsNewWindow,
-      closeWhatsNewWindow
+      closeWhatsNewWindow,
+      openOnboardingWindow,
+      closeOnboardingWindow,
+      getSetting,
+      setSetting
     });
   } catch (err) {
     console.warn('[DevConsole] Failed to start:', err);

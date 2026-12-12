@@ -206,10 +206,6 @@ added.
 | `containers_site_open_desc` | This site will open in that container every time. | `napture/settings-ui.js:2307` |
 | `container_for_site` | Container for this site | `napture/settings-ui.js:2311` |
 | `default_download_dir` | Default OS Downloads directory | `napture/settings-ui.js:2368` |
-| `memory_saver_label` | Memory Saver | `napture/settings-ui.js:2429` |
-| `memory_saver_desc` | Sleep unused background tabs and free their memory. Tabs stay awake while you are using them, when pinned, or while playing audio, and restore with their back/forward history and scroll position. | `napture/settings-ui.js:2430` |
-| `target_memory_label` | Target Memory Usage (MB) | `napture/settings-ui.js:2436` |
-| `target_memory_desc` | Sleep tabs sooner when Napture is using more than this much memory | `napture/settings-ui.js:2437` |
 | `test_all` | Test All | `napture/settings-ui.js:2474` |
 | `neweb_dns_resolvers` | Neweb DNS Resolvers | `napture/settings-ui.js:2482` |
 | `neweb_dns_resolvers_desc` | Prioritized resolution cluster. Queries the top node and fails over sequentially if unreachable. | `napture/settings-ui.js:2483` |
@@ -729,10 +725,6 @@ added.
 | `containers_site_open_desc` | This site will open in that container every time. | `napture/settings-ui.js:2307` |
 | `container_for_site` | Container for this site | `napture/settings-ui.js:2311` |
 | `default_download_dir` | Default OS Downloads directory | `napture/settings-ui.js:2368` |
-| `memory_saver_label` | Memory Saver | `napture/settings-ui.js:2429` |
-| `memory_saver_desc` | Sleep unused background tabs and free their memory. Tabs stay awake while you are using them, when pinned, or while playing audio, and restore with their back/forward history and scroll position. | `napture/settings-ui.js:2430` |
-| `target_memory_label` | Target Memory Usage (MB) | `napture/settings-ui.js:2436` |
-| `target_memory_desc` | Sleep tabs sooner when Napture is using more than this much memory | `napture/settings-ui.js:2437` |
 | `test_all` | Test All | `napture/settings-ui.js:2474` |
 | `neweb_dns_resolvers` | Neweb DNS Resolvers | `napture/settings-ui.js:2482` |
 | `neweb_dns_resolvers_desc` | Prioritized resolution cluster. Queries the top node and fails over sequentially if unreachable. | `napture/settings-ui.js:2483` |

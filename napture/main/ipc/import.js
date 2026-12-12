@@ -20,8 +20,11 @@ module.exports = function registerImportIpc(deps) {
     setIsImporting
   } = deps;
 
-ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
+ipcMain.handle('import-bookmarks-file', async (event, customFilePath, options) => {
   const { parseBookmarkFile } = require('../../bookmark-parser');
+  // Setup uses the same importer window as Settings; it only holds back the
+  // fresh browser window, because setup has a window of its own to return to.
+  const setup = !!(options && options.setup);
   let filePath = customFilePath;
 
   if (!filePath) {
@@ -63,7 +66,7 @@ ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
     if (!nodes || nodes.length === 0) {
       if (impWin && !impWin.isDestroyed()) impWin.close();
       setIsImporting(false);
-      createBrowserWindow();
+      if (!setup) createBrowserWindow();
       return { success: false, error: t('no_valid_bookmarks'), importedBookmarksCount: 0 };
     }
 
@@ -82,19 +85,21 @@ ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
 
     await new Promise(r => setTimeout(r, 1400));
     if (impWin && !impWin.isDestroyed()) impWin.close();
-
-    // Re-open fresh main window
     setIsImporting(false);
-    const newMainWin = createBrowserWindow();
-    if (newMainWin && newMainWin.webContents) {
-      newMainWin.webContents.once('did-finish-load', () => {
-        newMainWin.webContents.send('browser-data-imported', {
-          browser: 'File',
-          importedBookmarks: nodes,
-          importedBookmarksCount: importedCount,
-          importedHistoryCount: 0
+
+    // Re-open fresh main window, unless setup is going to keep its own window.
+    if (!setup) {
+      const newMainWin = createBrowserWindow();
+      if (newMainWin && newMainWin.webContents) {
+        newMainWin.webContents.once('did-finish-load', () => {
+          newMainWin.webContents.send('browser-data-imported', {
+            browser: 'File',
+            importedBookmarks: nodes,
+            importedBookmarksCount: importedCount,
+            importedHistoryCount: 0
+          });
         });
-      });
+      }
     }
 
     return {
@@ -109,12 +114,15 @@ ipcMain.handle('import-bookmarks-file', async (event, customFilePath) => {
     console.error('Error importing bookmarks file:', e);
     if (impWin && !impWin.isDestroyed()) impWin.close();
     setIsImporting(false);
-    createBrowserWindow();
+    if (!setup) createBrowserWindow();
     return { success: false, error: e.message, importedBookmarksCount: 0 };
   }
 });
 
 ipcMain.handle('import-browser-data', async (event, browserName, options) => {
+  // Setup uses the same importer window as Settings; it only holds back the
+  // fresh browser window, because setup has a window of its own to return to.
+  const setup = !!(options && options.setup);
   const os = require('os');
   const Database = require('better-sqlite3');
   const { copySqliteWithWal, removeSqliteCopy } = require('../../sqlite-copy');
@@ -190,8 +198,10 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
       resolveChromiumPaths(path.join(homeDir, 'Library', 'Application Support', 'Arc', 'User Data'));
     } else {
       resolveChromiumPaths(path.join(homeDir, '.config', 'google-chrome'));
+      resolveChromiumPaths(path.join(homeDir, '.config', 'chromium'));
       resolveChromiumPaths(path.join(homeDir, '.config', 'microsoft-edge'));
       resolveChromiumPaths(path.join(homeDir, '.config', 'BraveSoftware', 'Brave-Browser'));
+      resolveChromiumPaths(path.join(homeDir, '.config', 'opera'));
       resolveChromiumPaths(path.join(homeDir, '.config', 'vivaldi'));
     }
   };
@@ -306,7 +316,11 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
         if (importedHistoryCount > 0) break;
       }
     }
-  } else {
+  }
+
+  // "Everything detected" means Firefox too: the path discovery above only
+  // covers Chromium profiles, so an all-import has to read Firefox as well.
+  if (isFirefox || browserLower === 'all') {
     // Firefox
     const ffSearchRoots = [];
     if (platform === 'win32') {
@@ -584,20 +598,23 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
     impWin.close();
   }
 
-  // 4. Open fresh main window
   setIsImporting(false);
-  const newMainWin = createBrowserWindow();
-  if (newMainWin && newMainWin.webContents) {
-    newMainWin.webContents.once('did-finish-load', () => {
-      newMainWin.webContents.send('browser-data-imported', {
-        browser: browserName,
-        importedBookmarks: importedBookmarkNodes,
-        importedBookmarksCount,
-        importedHistoryCount,
-        importedCookiesCount,
-        skippedCookiesCount
+
+  // 4. Open a fresh main window, unless setup is going to keep its own window.
+  if (!setup) {
+    const newMainWin = createBrowserWindow();
+    if (newMainWin && newMainWin.webContents) {
+      newMainWin.webContents.once('did-finish-load', () => {
+        newMainWin.webContents.send('browser-data-imported', {
+          browser: browserName,
+          importedBookmarks: importedBookmarkNodes,
+          importedBookmarksCount,
+          importedHistoryCount,
+          importedCookiesCount,
+          skippedCookiesCount
+        });
       });
-    });
+    }
   }
 
   return {

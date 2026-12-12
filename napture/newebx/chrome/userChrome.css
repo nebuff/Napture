@@ -5095,8 +5095,8 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
   display: none !important;
 }
 
-/* The layout editor has to show every widget, including an empty bookmarks
-   slot, or it cannot be selected, moved or removed there. */
+/* The layout editor has to show every widget, including an empty pinned or
+   bookmarks slot, or it cannot be selected, moved or removed there. */
 body.panel-edit-mode .panel-widget--bookmarks .bookmarks-section.is-empty {
   display: flex !important;
   min-width: 32px;
@@ -5104,14 +5104,34 @@ body.panel-edit-mode .panel-widget--bookmarks .bookmarks-section.is-empty {
   width: 100%;
 }
 
-/* A divider that only separates two empty widgets adds noise. Hide the
-   separator when both neighbours have nothing to show, in either order. */
+/* Pinned sites get the same bare slot as bookmarks: with nothing pinned the
+   widget still reads as a place in the panel instead of collapsing away. */
+body.panel-edit-mode .panel-widget--pinned .pinned-shortcuts.is-empty {
+  display: flex !important;
+  width: 100%;
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  opacity: 1 !important;
+  overflow: hidden !important;
+  pointer-events: auto !important;
+  border: none !important;
+}
+
+/* A divider between two widgets that both gave their slot back (empty pinned
+   sites, bookmarks or active widgets) would be left floating on its own, so
+   it collapses with them. One visible neighbour keeps the line.
+   The next widget is matched by descendant instead of a nested `:has()`:
+   Chromium rejects one `:has()` inside another and silently drops the rule. */
 body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
-  .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging))
-  + .panel-widget--separator:has(+ .panel-widget--bookmarks:has(.bookmarks-section.is-empty)),
-body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
-  .panel-widget--bookmarks:has(.bookmarks-section.is-empty)
-  + .panel-widget--separator:has(+ .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging))) {
+  .panel-widget:is(.panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging)),
+    .panel-widget--bookmarks:has(.bookmarks-section.is-empty),
+    .panel-widget--active.is-empty)
+  + .panel-widget--separator:has(+ .panel-widget--pinned .pinned-shortcuts.is-empty:not(.is-dragging),
+    + .panel-widget--bookmarks .bookmarks-section.is-empty,
+    + .panel-widget--active.is-empty) {
   display: none !important;
 }
 
