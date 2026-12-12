@@ -52,6 +52,13 @@ if [ "$TARGET" != "--ensure-only" ]; then
       fi
       ;;
   esac
+
+  # Every installable must carry a detached signature before and after the
+  # upload. A missing key or a skipped signing step fails the job here instead
+  # of publishing an unsigned release.
+  require_signatures_for_dist
+  upload_signatures
+  verify_release_signatures "$TARGET"
 fi
 
 print_release_link

@@ -61,6 +61,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Fail before the long builds when the release signing key is missing.
+      - name: Check the update signing secret
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "${UPDATE_SIGNING_KEY:-}" ]; then
+            echo "::error::UPDATE_SIGNING_KEY is missing. Add the Ed25519 update signing private key as a repository secret; unsigned releases are refused."
+            exit 1
+          fi
       - run: bash scripts/publish/ci-publish.sh --ensure-only
 
   build-windows:
@@ -74,6 +83,13 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
       - run: npm run dist:win
+      # Signs every installable and writes NAME.sig next to it. The key comes
+      # from a repository secret and is never printed.
+      - name: Sign release assets
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: bash scripts/publish/sign-assets.sh windows
       - run: bash scripts/publish/ci-publish.sh windows
 
   build-linux:
@@ -89,6 +105,11 @@ jobs:
       # rpmbuild is what electron-builder's fpm uses for the .rpm target.
       - run: sudo apt-get update && sudo apt-get install -y rpm
       - run: npm run dist:linux
+      - name: Sign release assets
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: bash scripts/publish/sign-assets.sh linux
       - run: bash scripts/publish/ci-publish.sh linux
 
   build-macos:
@@ -102,4 +123,9 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
       - run: npm run dist:mac
+      - name: Sign release assets
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: bash scripts/publish/sign-assets.sh macos
       - run: bash scripts/publish/ci-publish.sh macos

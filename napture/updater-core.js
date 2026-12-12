@@ -291,6 +291,11 @@ function buildUpdateCheckResult(options = {}) {
     download_url: asset
       ? asset.browser_download_url
       : (autoInstall && installer ? installer.browser_download_url : null),
+    // The asset name GitHub stored, used to name the detached .sig asset even
+    // when the URL path differs from it.
+    download_name: asset
+      ? asset.name
+      : (autoInstall && installer ? installer.name : null),
     download_size: asset && asset.size
       ? asset.size
       : (autoInstall && installer && installer.size ? installer.size : null),

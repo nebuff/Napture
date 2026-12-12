@@ -25,9 +25,35 @@ const SIGNATURE_SUFFIX = '.sig';
 // real Ed25519 signature is always 64 bytes.
 const ED25519_SIGNATURE_BYTES = 64;
 
-function signatureUrlFor(downloadUrl) {
+function decodeUriPart(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch (e) {
+    return value;
+  }
+}
+
+// The signature asset sits next to the package in the same release. A
+// browser_download_url can carry a query string, and its last path segment can
+// differ from the asset name GitHub stored, so the name comes from the release
+// asset when the caller knows it. Only the last segment is replaced; the query
+// and fragment are dropped.
+function signatureUrlFor(downloadUrl, assetName) {
   if (!downloadUrl || typeof downloadUrl !== 'string') return '';
-  return downloadUrl + SIGNATURE_SUFFIX;
+  let parsed;
+  try {
+    parsed = new URL(downloadUrl);
+  } catch (e) {
+    return downloadUrl + SIGNATURE_SUFFIX;
+  }
+  const segments = parsed.pathname.split('/');
+  const urlName = segments.pop() || '';
+  const knownName = typeof assetName === 'string' ? assetName.trim() : '';
+  const baseName = (knownName || urlName).split(/[\\/]/).pop();
+  if (!baseName) return '';
+  const signatureName = decodeUriPart(baseName) + SIGNATURE_SUFFIX;
+  const directory = segments.join('/');
+  return `${parsed.origin}${directory}/${encodeURIComponent(signatureName)}`;
 }
 
 function toBuffer(data) {

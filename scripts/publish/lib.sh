@@ -106,6 +106,84 @@ upload_assets() {
   printf '  %s\n' "${files[@]#"$REPO_ROOT"/}"
 }
 
+# platform_asset_paths <windows|linux|macos> — prints the dist/ installable
+# files this platform publishes. The signing step and the upload step share
+# these patterns, so a file cannot be uploaded without being signed.
+platform_asset_paths() {
+  local target="${1:-}"
+  local -a patterns=()
+  case "$target" in
+    windows) patterns=("napture-$VERSION-*-windows*.exe") ;;
+    linux) patterns=("napture-$VERSION-*-linux.AppImage" "napture-$VERSION-*-linux.tar.gz" \
+                     "napture-$VERSION-*-linux.deb" "napture-$VERSION-*-linux.rpm") ;;
+    macos) patterns=("napture-$VERSION-*-macos.dmg" "napture-$VERSION-*-macos.zip") ;;
+    *) die "unknown platform for assets: $target" ;;
+  esac
+  shopt -s nullglob
+  local pattern file
+  for pattern in "${patterns[@]}"; do
+    for file in "$REPO_ROOT"/dist/$pattern; do
+      # electron-builder leaves per-arch uninstaller stubs next to the NSIS
+      # installers; they are not something a user should download.
+      case "$file" in *.__uninstaller.exe) continue ;; esac
+      printf '%s\n' "$file"
+    done
+  done
+  shopt -u nullglob
+}
+
+# Fails when an installable file in dist/ has no matching .sig, so an unsigned
+# release cannot be uploaded by accident.
+require_signatures_for_dist() {
+  local -a missing=()
+  local file
+  shopt -s nullglob
+  for file in "$REPO_ROOT"/dist/*.exe "$REPO_ROOT"/dist/*.AppImage "$REPO_ROOT"/dist/*.tar.gz \
+              "$REPO_ROOT"/dist/*.deb "$REPO_ROOT"/dist/*.rpm "$REPO_ROOT"/dist/*.dmg \
+              "$REPO_ROOT"/dist/*.zip; do
+    case "$file" in *.__uninstaller.exe) continue ;; esac
+    [ -f "$file.sig" ] || missing+=("$(basename "$file")")
+  done
+  shopt -u nullglob
+  if ((${#missing[@]} > 0)); then
+    die "unsigned release assets in dist/: ${missing[*]}. The signing step must run before the upload."
+  fi
+}
+
+# upload_signatures — uploads every dist/*.sig into the release.
+upload_signatures() {
+  local -a files=()
+  local file
+  shopt -s nullglob
+  for file in "$REPO_ROOT"/dist/*.sig; do files+=("$file"); done
+  shopt -u nullglob
+  ((${#files[@]} > 0)) || die "no .sig files in dist/ for $VERSION. Sign the assets first."
+  step "Uploading ${#files[@]} signature asset(s) to $TAG"
+  gh release upload "$TAG" "${files[@]}" --repo "$SLUG" --clobber
+  printf '  %s\n' "${files[@]#"$REPO_ROOT"/}"
+}
+
+# verify_release_signatures <windows|linux|macos> — checks on GitHub that every
+# asset this platform uploaded, and its .sig, is really on the release.
+verify_release_signatures() {
+  local target="${1:-}"
+  local listing
+  listing="$(gh release view "$TAG" --repo "$SLUG" --json assets --jq '.assets[].name')" \
+    || die "could not read the assets of $TAG"
+  local -a missing=()
+  local file name
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    name="$(basename "$file")"
+    printf '%s\n' "$listing" | grep -Fxq -- "$name" || missing+=("$name")
+    printf '%s\n' "$listing" | grep -Fxq -- "$name.sig" || missing+=("$name.sig")
+  done < <(platform_asset_paths "$target")
+  if ((${#missing[@]} > 0)); then
+    die "release $TAG is missing ${missing[*]}. An unsigned release was refused."
+  fi
+  info "every uploaded $target asset has a .sig on the release"
+}
+
 print_release_link() {
   printf '\n%s\n' "Draft: https://github.com/$SLUG/releases/edit/$TAG"
 }
