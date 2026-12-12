@@ -10,7 +10,9 @@
 // The public key is pinned here and nowhere else. Replace the value below with
 // the maintainer public key before the first signed release. See
 // docs/UPDATE_SIGNING.md. The private key never goes in this repository.
-const PINNED_UPDATE_PUBLIC_KEY_PEM = '';
+const PINNED_UPDATE_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAz4Em4YcHcxFXcNWNild4oZ3sK8TTyvx4sfM+HrSynYc=
+-----END PUBLIC KEY-----`;
 
 // Shown to the user for every failure. A bad file is deleted before this text
 // reaches the updater card, so one sentence covers all cases.
