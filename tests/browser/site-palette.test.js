@@ -86,7 +86,7 @@ describe('Site popup palette', () => {
     });
     expect(designSystem).toMatch(/\.nb-menu \{[^}]*background:\s*var\(--nb-popup-bg\)/);
     expect(designSystem).toMatch(/\.nb-menu \{[^}]*border:\s*1px solid var\(--nb-popup-border\)/);
-    expect(designSystem).toContain('--nb-popup-bg: #161720;');
+    expect(designSystem).toContain('--nb-popup-bg: #12131a;');
     expect(designSystem).toContain('--nb-popup-shadow: none;');
   });
 

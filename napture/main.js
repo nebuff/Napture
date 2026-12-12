@@ -302,6 +302,8 @@ const {
   getActiveView
 } = require('./main/window-registry');
 
+const systemPageTheme = require('./system-page-theme');
+
 // Live view's page: the Kindle's own /live page in a native view over the grimoire page's pane.
 const { createGrimoireLive } = require('./main/grimoire-live');
 const grimoireLive = createGrimoireLive({
@@ -2745,6 +2747,17 @@ function setupTabView(view, tabId, win) {
       view.setBackgroundColor(targetColor);
     }
 
+    // Remember the tone this window is showing so its system pages can paint
+    // it, and update any that are already open.
+    if (!isInternalPage) {
+      const ownerWin = getWindowByTabId(tabId);
+      const ownerState = ownerWin ? getWindowState(ownerWin) : null;
+      if (ownerWin && ownerState && ownerState.activeTabId === tabId) {
+        ownerWin._naptureLastPageTint = colorHex && colorHex !== 'transparent' ? colorHex : null;
+        notifySystemPageTint(ownerWin);
+      }
+    }
+
     webContents.executeJavaScript(`
       (function() {
         if (document.documentElement) {
@@ -2828,7 +2841,20 @@ function setupTabView(view, tabId, win) {
       if (isInternal) {
         setWebContentsMaskColor('transparent');
         tabThemeColors.set(tabId, null);
-        if (activeWin && !activeWin.isDestroyed()) {
+        // A themed system page inherits the last website tone; a new tab or a
+        // utility page resets it so a later system page starts neutral.
+        const ownerWin = getWindowByTabId(tabId);
+        const ownerState = ownerWin ? getWindowState(ownerWin) : null;
+        if (ownerWin && ownerState && ownerState.activeTabId === tabId
+          && !systemPageTheme.isSystemPageUrl(url)) {
+          ownerWin._naptureLastPageTint = null;
+          notifySystemPageTint(ownerWin);
+        }
+        // A themed system page keeps the tone; clearing it here would strip the
+        // chrome before the new URL reaches the renderer. New tabs and utility
+        // pages still reset immediately.
+        if (activeWin && !activeWin.isDestroyed()
+          && !systemPageTheme.isSystemPageUrl(url)) {
           activeWin.webContents.send('theme-color-updated', { tabId, color: null });
         }
       } else {
@@ -4502,6 +4528,70 @@ function resolveCachedThemeColor(url) {
   return cached === 'transparent' ? null : cached;
 }
 
+// The tone a system page in this window should paint: the tone the window last
+// showed for a website. System pages have no page tone of their own, so without
+// this they would drop the dynamic background the moment one opened. The MRU
+// scan is only a startup fallback for windows that have not reported a tone yet.
+function resolveSystemPageTint(win) {
+  if (!win || win.isDestroyed()) return null;
+  if (win._naptureLastPageTint !== undefined) return win._naptureLastPageTint;
+  const state = getWindowState(win);
+  if (!state) return null;
+  const order = [];
+  const seen = new Set();
+  const add = (tabId) => {
+    if (tabId && state.tabs.has(tabId) && !seen.has(tabId)) {
+      seen.add(tabId);
+      order.push(tabId);
+    }
+  };
+  add(state.activeTabId);
+  (state.mruTabs || []).forEach(add);
+  state.tabs.forEach(add);
+
+  const entries = order.map((tabId) => {
+    const view = tabViews.get(tabId);
+    let url = '';
+    try {
+      url = view && view.webContents && !view.webContents.isDestroyed()
+        ? (view.webContents.getURL() || '')
+        : '';
+    } catch (e) {}
+    return { url, internal: isInternalBrowserUrl(url), tone: resolveStoredThemeColor(tabId) };
+  });
+  return systemPageTheme.pickWindowTint(entries);
+}
+
+// Push the window's current system-page tint to every system page it owns (the
+// Settings window included) so a page that is already open follows the chrome
+// live instead of keeping a tone it read at load time.
+function notifySystemPageTint(win) {
+  if (!win || win.isDestroyed()) return;
+  let dynamicEnabled = true;
+  try { dynamicEnabled = getSetting('dynamicBackground', true) !== false; } catch (e) {}
+  const payload = systemPageTheme.buildTintPayload(resolveSystemPageTint(win), dynamicEnabled);
+  // Wrapped because the declaration below this helper is still in its temporal
+  // dead zone if a tab is created very early during startup.
+  try {
+    if (settingsWindow && !settingsWindow.isDestroyed()
+      && settingsWindow._naptureTintSourceWindow === win
+      && settingsWindow.webContents && !settingsWindow.webContents.isDestroyed()) {
+      settingsWindow.webContents.send('system-page-theme-changed', payload);
+    }
+  } catch (e) {}
+  const state = getWindowState(win);
+  if (!state) return;
+  for (const tabId of state.tabs) {
+    const view = tabViews.get(tabId);
+    if (!view || !view.webContents || view.webContents.isDestroyed()) continue;
+    let url = '';
+    try { url = view.webContents.getURL() || ''; } catch (e) {}
+    if (systemPageTheme.isSystemPageUrl(url)) {
+      try { view.webContents.send('system-page-theme-changed', payload); } catch (e) {}
+    }
+  }
+}
+
 function resolveStoredThemeColor(tabId) {
   const view = tabViews.get(tabId);
   // While reader mode is open the window should show the reading surface tone
@@ -4550,24 +4640,59 @@ function refreshAllTabBackgrounds() {
 function applyStoredThemeColorToWindow(win, tabId) {
   if (!win || win.isDestroyed() || !tabId) return;
   const color = resolveStoredThemeColor(tabId);
+  const view = tabViews.get(tabId);
+  let activeUrl = '';
+  try {
+    activeUrl = view && view.webContents && !view.webContents.isDestroyed()
+      ? (view.webContents.getURL() || '') : '';
+  } catch (e) {}
+  // Activating a new tab or a utility page drops the window tint; the themed
+  // system pages (Settings, History, Downloads, Grimoire) keep it. A website
+  // whose tone has not been extracted yet also starts neutral.
+  if (activeUrl && !systemPageTheme.isSystemPageUrl(activeUrl)
+    && (isInternalBrowserUrl(activeUrl) || color === undefined)) {
+    win._naptureLastPageTint = null;
+    notifySystemPageTint(win);
+  }
   if (color === undefined) {
     // Never extracted while hidden — do it now that this window shows the tab.
-    const pendingView = tabViews.get(tabId);
+    const pendingView = view;
     if (pendingView && typeof pendingView._naptureExtractThemeColor === 'function'
       && pendingView.webContents && !pendingView.webContents.isDestroyed()
       && !pendingView.webContents.isLoading()) {
       try { pendingView._naptureExtractThemeColor(); } catch (e) {}
     }
+    notifySystemPageTint(win);
     return;
   }
-  const view = tabViews.get(tabId);
   if (view && typeof view._naptureSetMaskColor === 'function') {
     try { view._naptureSetMaskColor(color || 'transparent'); } catch (e) {}
   }
   try {
     win.webContents.send('theme-color-updated', { tabId, color: color || null });
   } catch (e) {}
+  notifySystemPageTint(win);
 }
+
+// System pages have no page tone of their own. They inherit the most recent
+// website tone in their window (or in the window that opened Settings), so the
+// dynamic background survives while a utility page is in front.
+ipcMain.handle('system-page-theme', (event) => {
+  let dynamicEnabled = true;
+  try { dynamicEnabled = getSetting('dynamicBackground', true) !== false; } catch (e) {}
+  const contents = event && event.sender;
+  let url = '';
+  try { url = contents && contents.getURL ? (contents.getURL() || '') : ''; } catch (e) {}
+  // Only the app's own pages ask; a website tab gets the neutral answer.
+  if (!url.startsWith('napture://') && !url.startsWith('file://')) {
+    return systemPageTheme.buildTintPayload(null, dynamicEnabled);
+  }
+  const tabId = findTabIdForWebContents(contents);
+  let win = tabId ? getWindowByTabId(tabId) : BrowserWindow.fromWebContents(contents);
+  const source = win && win._naptureTintSourceWindow;
+  if (source && !source.isDestroyed()) win = source;
+  return systemPageTheme.buildTintPayload(resolveSystemPageTint(win), dynamicEnabled);
+});
 
 // Hand a detached tab to its new window: register ownership, move the native
 // view across *before* the renderer switches, then send the adopt payload.
@@ -4802,7 +4927,7 @@ function getShortcutsHtml() {
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: #2E2F3E; border-radius: 4px; }
     body {
-      background-color: #0F0F14;
+      background-color: #12131a;
       color: #8F90A6;
       font-family: 'Inter', 'Outfit', -apple-system, sans-serif;
       padding: 24px;
@@ -5016,7 +5141,7 @@ function openShortcutsWindow() {
     icon: path.join(__dirname, 'logo.png'),
     resizable: true,
     autoHideMenuBar: true,
-    backgroundColor: '#16161e',
+    backgroundColor: '#12131a',
     webPreferences: {
       sandbox: true,
       nodeIntegration: false,
@@ -5051,7 +5176,7 @@ function getAboutHtml() {
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: #2E2F3E; border-radius: 4px; }
     body {
-      background-color: #0F0F14;
+      background-color: #12131a;
       color: #8F90A6;
       font-family: 'Inter', 'Outfit', -apple-system, sans-serif;
       padding: 32px 24px;
@@ -5093,7 +5218,7 @@ function getAboutHtml() {
       margin-bottom: 24px;
     }
     .desc-card {
-      background: #171720;
+      background: rgba(18, 19, 26, 0.6);
       border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 16px;
       padding: 12px 16px;
@@ -5110,7 +5235,7 @@ function getAboutHtml() {
       width: 100%;
     }
     .tech-item {
-      background: #171720;
+      background: rgba(18, 19, 26, 0.6);
       border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 8px;
       padding: 10px;
@@ -5215,6 +5340,9 @@ function openSettingsWindow(options) {
     focusedWindow.webContents.send('close-popups-keep-secondary');
   }
   if (settingsWindow && !settingsWindow.isDestroyed()) {
+    if (focusedWindow && !focusedWindow.isDestroyed() && getWindowState(focusedWindow)) {
+      settingsWindow._naptureTintSourceWindow = focusedWindow;
+    }
     settingsWindow.focus();
     if (options) {
       settingsWindow.webContents.send('settings-navigate', options);
@@ -5229,7 +5357,7 @@ function openSettingsWindow(options) {
     icon: path.join(__dirname, 'logo.png'),
     resizable: true,
     autoHideMenuBar: true,
-    backgroundColor: '#0b0c10',
+    backgroundColor: '#12131a',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       sandbox: true,
@@ -5237,6 +5365,10 @@ function openSettingsWindow(options) {
       contextIsolation: true
     }
   });
+
+  if (focusedWindow && !focusedWindow.isDestroyed() && getWindowState(focusedWindow)) {
+    settingsWindow._naptureTintSourceWindow = focusedWindow;
+  }
 
   const settingsHtmlPath = path.join(app.getPath('userData'), 'settings.html');
   fs.writeFileSync(settingsHtmlPath, getSettingsHtml(), 'utf8');

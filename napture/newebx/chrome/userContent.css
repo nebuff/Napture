@@ -1804,6 +1804,13 @@ body.is-welcome-tab #viewport-container,
   box-shadow: none !important;
 }
 
+/* System pages share the chrome canvas, so the floating web-view card frame
+   (hairline + drop shadow) is removed. */
+body.is-system-page-tab #viewport-placeholder {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
 body.has-custom-theme:not(.is-welcome-tab) #viewport-container {
   background-color: var(--bg-darkest) !important;
 }

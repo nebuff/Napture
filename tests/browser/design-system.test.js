@@ -117,6 +117,14 @@ describe('Design system - tokens', () => {
     expect(css).toContain('body.has-light-theme');
   });
 
+  it('paints page surfaces on the same opaque canvas as the new tab', () => {
+    const pageRule = css.match(/\[data-nb-surface="page"\]\s*\{[^}]*\}/);
+    expect(pageRule).toBeTruthy();
+    expect(pageRule[0]).toContain('--nb-bg-app: var(--nb-slate-850)');
+    // The neutral menu surface uses that same canvas instead of a lighter grey.
+    expect(css).toContain('--nb-popup-bg: #12131a;');
+  });
+
   it('aliases every legacy variable used by existing stylesheets', () => {
     const legacy = [
       '--bg-app', '--bg-sidebar', '--bg-darkest', '--bg-dark', '--bg-surface',
@@ -251,6 +259,17 @@ describe('Design system - adoption', () => {
       seen.add(key);
     });
     expect(duplicates).toEqual([]);
+  });
+
+  it('drops the floating web-view frame on system pages', () => {
+    const chromeCss = fs.readFileSync(
+      path.join(root, 'napture/newebx/chrome/userChrome.css'),
+      'utf8'
+    );
+    const rule = chromeCss.match(/body\.is-system-page-tab #viewport-placeholder\s*\{([^}]*)\}/);
+    expect(rule).not.toBeNull();
+    expect(rule[1]).toContain('border-color: transparent !important');
+    expect(rule[1]).toContain('box-shadow: none !important');
   });
 
   it('keeps themes.css token-free and pointed at the system', () => {

@@ -32,6 +32,15 @@ function getScrollMaskScript() {
   }
 }
 
+// Applies the window's dynamic-background tone to this system page.
+function getSystemPageThemeScript() {
+  try {
+    return require('./src/components/shared-ui').getSystemPageThemeScript();
+  } catch (e) {
+    return '';
+  }
+}
+
 function buildHistoryPage() {
   const lang = (typeof getSetting === 'function' ? getSetting('language', 'en-US') : 'en-US') || 'en-US';
   const t = (k) => (i18n ? i18n.t(k, lang) : k);
@@ -153,48 +162,10 @@ function buildHistoryPage() {
       padding-bottom: 60px;
     }
 
-    /* Tabs Header Bar */
+    /* View mode tabs use the design system's .nb-tabs / .nb-tab. Only the
+       spacing above the list belongs to this page. */
     .view-tabs-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
       margin-bottom: 20px;
-      border-bottom: 1px solid var(--border-color);
-      padding-bottom: 8px;
-    }
-
-    .tabs-group {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-
-    .tab-btn {
-      background: transparent;
-      border: none;
-      color: var(--text-secondary);
-      font-family: inherit;
-      font-size: 13px;
-      font-weight: 500;
-      padding: 6px 10px;
-      cursor: pointer;
-      border-bottom: 2px solid transparent;
-      transition: color 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
-    }
-
-    .tab-btn:hover {
-      color: var(--text-primary);
-      transform: translateY(-1px);
-    }
-
-    .tab-btn:active {
-      transform: translateY(0);
-    }
-
-    .tab-btn.active {
-      color: var(--accent);
-      border-bottom-color: var(--accent);
-      font-weight: 600;
     }
 
     /* Batch Selection Bar */
@@ -640,11 +611,11 @@ function buildHistoryPage() {
     <div class="content-viewport nb-scroll" id="viewport">
       <div class="history-container">
 
-        <!-- Tabs Header -->
+        <!-- View Mode Tabs -->
         <div class="view-tabs-header">
-          <div class="tabs-group">
-            <button class="nb-btn tab-btn active" id="tab-by-date">${t('view_by_date')}</button>
-            <button class="nb-btn tab-btn" id="tab-by-group">${t('view_by_group')}</button>
+          <div class="nb-tabs" role="tablist" aria-label="${t('history_title')}">
+            <button class="nb-tab is-active" id="tab-by-date" role="tab" aria-selected="true">${t('view_by_date')}</button>
+            <button class="nb-tab" id="tab-by-group" role="tab" aria-selected="false">${t('view_by_group')}</button>
           </div>
         </div>
 
@@ -1027,23 +998,22 @@ function buildHistoryPage() {
       document.querySelectorAll('.history-row.popover-open').forEach(r => r.classList.remove('popover-open'));
     });
 
-    // Filter Tabs
+    // View mode tabs
     const tabByDate = document.getElementById('tab-by-date');
     const tabByGroup = document.getElementById('tab-by-group');
 
-    tabByDate.addEventListener('click', () => {
-      tabByDate.classList.add('active');
-      tabByGroup.classList.remove('active');
-      currentViewMode = 'date';
+    function setViewMode(mode) {
+      const isDate = mode === 'date';
+      currentViewMode = isDate ? 'date' : 'group';
+      tabByDate.classList.toggle('is-active', isDate);
+      tabByGroup.classList.toggle('is-active', !isDate);
+      tabByDate.setAttribute('aria-selected', String(isDate));
+      tabByGroup.setAttribute('aria-selected', String(!isDate));
       renderHistory();
-    });
+    }
 
-    tabByGroup.addEventListener('click', () => {
-      tabByGroup.classList.add('active');
-      tabByDate.classList.remove('active');
-      currentViewMode = 'group';
-      renderHistory();
-    });
+    tabByDate.addEventListener('click', () => setViewMode('date'));
+    tabByGroup.addEventListener('click', () => setViewMode('group'));
 
     // Real-time Search Input
     //  Bolt: Added a 150ms debounce to prevent executing O(N) SQLite queries and full DOM
@@ -1102,6 +1072,7 @@ function buildHistoryPage() {
     loadHistory();
   </script>
 ${getScrollMaskScript()}
+${getSystemPageThemeScript()}
 </body>
 </html>`;
 }

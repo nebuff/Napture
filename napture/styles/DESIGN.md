@@ -82,6 +82,18 @@ Never use these directly — they exist only to build semantic tokens.
 | `--nb-bg-selected` | `rgba(127,140,255,.18)` | Accent selection |
 | `--nb-bg-scrim` | `rgba(10,11,14,.85)` | Modal overlay |
 
+Page-scope documents (`data-nb-surface="page"`) resolve `--nb-bg-app` to
+`--nb-slate-850` (`#12131a`): the same opaque neutral canvas the new tab shows
+over the chrome. Settings, History, Downloads, Grimoire and the neutral menu
+surfaces therefore share one background. Popup windows that are their own
+shell (onboarding, updater, importer, What's New) keep their gradient surface.
+
+With Dynamic Background on, these system pages (Settings, History, Downloads,
+Grimoire and About) inherit the last website tone their window showed (via
+`system-page-theme`): the page sets `--nb-bg-app` inline and the chrome keeps
+the same tone, so the tint stays continuous while a utility page is in front. A
+new tab resets both to the neutral canvas.
+
 Popup surfaces get their own group because they are tinted from the page that
 is currently on screen (`napture/site-palette.js`):
 

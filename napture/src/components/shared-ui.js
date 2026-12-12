@@ -49,6 +49,61 @@ function getSharedScrollMaskScript() {
 }
 
 /**
+ * Applies the window's dynamic-background tone to a system page. The page has
+ * no webpage of its own, so main reports the most recent website tone; the
+ * script paints the page canvas with it and turns on the light tokens for a
+ * light tone. It refreshes when the page becomes visible again (tab switch)
+ * and when Dynamic Background or the custom rules change.
+ */
+function getSystemPageThemeScript() {
+  return `<script>
+(function () {
+  var api = window.naptureAPI;
+  if (!api || typeof api.getSystemPageTheme !== 'function') return;
+  var root = document.documentElement;
+  var body = document.body;
+  if (!body) return;
+
+  function reset() {
+    root.style.removeProperty('--nb-bg-app');
+    body.style.removeProperty('--nb-bg-app');
+    body.classList.remove('has-light-theme');
+  }
+
+  function apply(theme) {
+    if (!theme || theme.enabled === false || !theme.color) {
+      reset();
+      return;
+    }
+    // The alias bridge resolves --bg-app from --nb-bg-app on the root; the
+    // light-theme block redeclares it on <body>, so both carry the tone.
+    root.style.setProperty('--nb-bg-app', theme.color);
+    body.style.setProperty('--nb-bg-app', theme.color);
+    body.classList.toggle('has-light-theme', theme.isLight === true);
+  }
+
+  function refresh() {
+    var pending = api.getSystemPageTheme();
+    if (pending && typeof pending.then === 'function') pending.then(apply, function () {});
+  }
+
+  refresh();
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) refresh();
+  });
+  if (typeof api.onSystemPageThemeChanged === 'function') {
+    api.onSystemPageThemeChanged(apply);
+  }
+  if (typeof api.onSettingChanged === 'function') {
+    api.onSettingChanged(function (data) {
+      if (data && (data.key === 'dynamicBackground' || data.key === 'customBackgroundRules')) refresh();
+    });
+  }
+})();
+</script>`;
+}
+
+/**
  * Common <head> contents for a generated Napture page.
  * `surface` selects the token scope: 'chrome' (translucent) or 'page' (opaque).
  */
@@ -75,5 +130,6 @@ module.exports = {
   getSharedThemeCss,
   getSharedDesignSystemCss,
   getSharedScrollMaskScript,
+  getSystemPageThemeScript,
   generateCommonHead
 };

@@ -1240,6 +1240,11 @@ if (isInternalPage()) {
         ipcRenderer.on('theme-color-updated', subscription);
         return () => ipcRenderer.removeListener('theme-color-updated', subscription);
       },
+      onSystemPageThemeChanged: (callback) => {
+        const subscription = (event, theme) => callback(theme);
+        ipcRenderer.on('system-page-theme-changed', subscription);
+        return () => ipcRenderer.removeListener('system-page-theme-changed', subscription);
+      },
       onShortcutAction: (callback) => {
         const subscription = (event, action, data) => callback(action, data);
         ipcRenderer.on('shortcut-action', subscription);
@@ -1411,6 +1416,7 @@ if (isInternalPage()) {
         return () => ipcRenderer.removeListener('reset-all-completed', subscription);
       },
       optimizeDatabase: () => ipcRenderer.invoke('optimize-database'),
+      getSystemPageTheme: () => ipcRenderer.invoke('system-page-theme'),
       isDefaultBrowser: () => ipcRenderer.invoke('is-default-browser'),
       makeDefaultBrowser: () => ipcRenderer.invoke('make-default-browser'),
       onSettingChanged: (callback) => {

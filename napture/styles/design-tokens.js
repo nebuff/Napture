@@ -36,7 +36,7 @@ const colors = {
   bgScrim: 'rgba(10, 11, 14, 0.85)',
 
   // Popup surfaces (neutral fallback; the renderer tints these from the page)
-  popupBg: '#161720',
+  popupBg: '#12131a',
   popupBorder: 'rgba(255, 255, 255, 0.12)',
   popupHover: 'rgba(255, 255, 255, 0.06)',
   popupActive: 'rgba(255, 255, 255, 0.10)',

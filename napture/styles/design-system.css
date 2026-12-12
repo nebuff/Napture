@@ -121,7 +121,7 @@
      The renderer overrides these inline with the values produced by
      napture/site-palette.js; the defaults below are the neutral fallback
      for pages that report no tone. */
-  --nb-popup-bg: #161720;
+  --nb-popup-bg: #12131a;
   --nb-popup-border: var(--nb-border);
   --nb-popup-hover: var(--nb-alpha-06);
   --nb-popup-active: var(--nb-alpha-10);
@@ -296,7 +296,9 @@
    ========================================================================== */
 
 [data-nb-surface="page"] {
-  --nb-bg-app: transparent;
+  /* Full-page UIs sit on the same opaque canvas the new tab shows over the
+     chrome, so every system page and its menus share one background. */
+  --nb-bg-app: var(--nb-slate-850);
   --nb-bg-frame: transparent;
   --nb-bg-sidebar: transparent;
   --nb-bg-surface: var(--nb-slate-850);

@@ -142,6 +142,10 @@ if (window.naptureAPI && typeof window.naptureAPI.onLanguageChanged === 'functio
 // Browser State
 let tabs = [];
 let activeTabId = null;
+// The last website tone the chrome showed. Settings, History, Downloads and
+// Grimoire keep painting it while they are in front, so the dynamic background
+// does not drop out when a system page opens.
+let lastPageThemeColor = null;
 
 Object.defineProperty(window, 'tabs', {
   get() { return tabs; },
@@ -461,9 +465,10 @@ function applySettingsToUI() {
         updateAddressBarDisplay(activeTab.url, activeTab.title);
       }
       if (typeof applyThemeColor === 'function') {
-        applyThemeColor(activeTab.themeColor);
+        applyTintForTab(activeTab);
       }
     } else if (typeof applyThemeColor === 'function') {
+      lastPageThemeColor = null;
       applyThemeColor(null);
     }
   }
@@ -2359,6 +2364,9 @@ function updateHeaderVisibility(url) {
   } else {
     document.body.classList.remove('is-welcome-tab');
   }
+  // System pages share the chrome canvas; the web-view card frame would draw a
+  // hairline and drop shadow around them (userChrome.css keys off this class).
+  document.body.classList.toggle('is-system-page-tab', !isWelcome && isSystemPageUrl(url));
   updatePageActionsButton(url);
   refreshSitePermissions();
 }
@@ -2804,10 +2812,8 @@ function switchTab(tabId) {
     updateHeaderVisibility(activeTab.url);
     if (isWelcomeUrl(activeTab.url)) {
       activeTab.themeColor = null;
-      applyThemeColor(null);
-    } else {
-      applyThemeColor(activeTab.themeColor);
     }
+    applyTintForTab(activeTab);
     
     updatePageLoadingState(Boolean(activeTab.isLoading));
   } else {
@@ -3517,6 +3523,39 @@ function getDefaultFaviconIcon(url) {
     <line x1="2" y1="12" x2="22" y2="12"></line>
     <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
   </svg>`;
+}
+
+// System pages have no tone of their own, so they keep the last website tone
+// while they are in front. Every other internal page paints neutral.
+function isSystemPageUrl(url) {
+  if (!url) return false;
+  try {
+    const host = (new URL(url).hostname || '').toLowerCase();
+    return ['settings', 'history', 'downloads', 'grimoire', 'about'].includes(host);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Paint the chrome for whatever the active tab is: the site's tone, the last
+// website tone for a system page, or neutral for a new tab / utility page.
+function applyTintForTab(tab) {
+  if (!tab) {
+    lastPageThemeColor = null;
+    applyThemeColor(null);
+    return;
+  }
+  if (isWelcomeUrl(tab.url) || isInternalUrl(tab.url)) {
+    if (isSystemPageUrl(tab.url)) {
+      applyThemeColor(lastPageThemeColor);
+    } else {
+      lastPageThemeColor = null;
+      applyThemeColor(null);
+    }
+    return;
+  }
+  lastPageThemeColor = tab.themeColor || null;
+  applyThemeColor(tab.themeColor);
 }
 
 function isInternalUrl(url) {
@@ -4476,9 +4515,7 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
       updateNavButtons(tab.canGoBack, tab.canGoForward);
       if (typeof zoomPercent === 'number') updateZoomIndicator(zoomPercent);
       updateHeaderVisibility(tab.url);
-      if (isWelcomeUrl(tab.url)) {
-        applyThemeColor(null);
-      }
+      applyTintForTab(tab);
     }
 
     // A pinned tab that navigated away gains the return control; one back on
@@ -4687,16 +4724,17 @@ if (window.naptureAPI && typeof window.naptureAPI.onPageColorPicked === 'functio
 window.naptureAPI.onThemeColorUpdated(({ tabId, color }) => {
   const tab = tabs.find(t => t.id === tabId);
   if (!tab) return;
-  // Internal pages always paint their own neutral surface. A late tone from a
-  // page that was open in the same container must not tint the new-tab screen.
+  // Internal pages paint their own surface. A late tone from a page that was
+  // open in the same container must not tint the new-tab screen; the system
+  // pages (Settings, History, Downloads, Grimoire) keep the last website tone.
   if (isWelcomeUrl(tab.url) || isInternalUrl(tab.url)) {
     tab.themeColor = null;
-    if (tabId === activeTabId) applyThemeColor(null);
+    if (tabId === activeTabId) applyTintForTab(tab);
     return;
   }
   tab.themeColor = color;
   if (tabId === activeTabId) {
-    applyThemeColor(color);
+    applyTintForTab(tab);
   }
 });
 
@@ -6349,7 +6387,7 @@ if (sidebarEl) {
         updateHeaderVisibility(welcomeUrl);
         updateSecurityIcon(welcomeUrl);
         updateAddressBarDisplay(welcomeUrl, activeTab.title);
-        applyThemeColor(null);
+        applyTintForTab(activeTab);
         renderTabs();
         return;
       }

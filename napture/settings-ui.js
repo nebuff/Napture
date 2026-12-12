@@ -38,6 +38,15 @@ function getScrollMaskScript() {
   }
 }
 
+// Applies the window's dynamic-background tone to this system page.
+function getSystemPageThemeScript() {
+  try {
+    return require('./src/components/shared-ui').getSystemPageThemeScript();
+  } catch (e) {
+    return '';
+  }
+}
+
 // The release-notes renderer is injected into the settings page script so it
 // can format GitHub markdown without adding a runtime dependency.
 let _releaseNotesSource = null;
@@ -360,7 +369,7 @@ function buildSettingsPage(options = {}) {
     ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 
     body {
-      background-color: #0F0F14;
+      background-color: var(--bg-app);
       color: var(--text-primary);
       font-family: var(--font-main);
       font-size: 13px;
@@ -2595,7 +2604,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc" id="update-card-status">${t('about_desc')}</div>
               </div>
               <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-check-update">
-                <svg class="nb-btn btn-update-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle; margin-right: 6px;">
+                <svg class="btn-update-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle; margin-right: 6px;">
                   <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
                 </svg>
                 <span id="btn-check-update-text">${t('check_updates_btn')}</span>
@@ -2780,6 +2789,21 @@ ${getReleaseNotesSource()}
     const navItems = document.querySelectorAll('.nb-nav__item');
     const sections = document.querySelectorAll('.section');
     const searchInput = document.getElementById('search-filter');
+
+    // The design system paints both the is-active class and the aria-current
+    // page marker as the selected row, so switching sections has to move both
+    // or the initial page (Appearance) keeps looking selected.
+    function activateSection(target) {
+      navItems.forEach((el) => {
+        const isTarget = !!target && el.getAttribute('data-target') === target;
+        el.classList.toggle('is-active', isTarget);
+        if (isTarget) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
+      });
+      sections.forEach((sec) => sec.classList.remove('active'));
+      const secEl = target ? document.getElementById('sec-' + target) : null;
+      if (secEl) secEl.classList.add('active');
+    }
 
     function escapeHtml(str) {
       if (!str) return '';
@@ -3049,11 +3073,7 @@ ${getReleaseNotesSource()}
       if (hashTarget) {
         const itemToActivate = document.querySelector('.nb-nav__item[data-target="' + hashTarget + '"]');
         if (itemToActivate) {
-          navItems.forEach(el => el.classList.remove('is-active'));
-          sections.forEach(sec => sec.classList.remove('active'));
-          itemToActivate.classList.add('is-active');
-          const secEl = document.getElementById('sec-' + hashTarget);
-          if (secEl) secEl.classList.add('active');
+          activateSection(hashTarget);
           if (hashTarget === 'about') refreshWidevineStatus();
         }
       }
@@ -3068,15 +3088,11 @@ ${getReleaseNotesSource()}
           searchInput.value = '';
           filterSettings('');
         }
-        navItems.forEach(el => el.classList.remove('is-active'));
-        sections.forEach(sec => sec.classList.remove('active'));
-        item.classList.add('is-active');
         const target = item.getAttribute('data-target');
+        activateSection(target);
         if (target) {
           try { window.location.hash = target; } catch (e) {}
         }
-        const secEl = document.getElementById('sec-' + target);
-        if (secEl) secEl.classList.add('active');
         if (target === 'about') refreshWidevineStatus();
         document.getElementById('viewport').scrollTop = 0;
       });
@@ -3092,15 +3108,11 @@ ${getReleaseNotesSource()}
           searchInput.value = '';
           filterSettings('');
         }
-        navItems.forEach(el => el.classList.remove('is-active'));
-        sections.forEach(sec => sec.classList.remove('active'));
-        item.classList.add('is-active');
         const target = item.getAttribute('data-target');
+        activateSection(target);
         if (target) {
           try { window.location.hash = target; } catch (e) {}
         }
-        const secEl = document.getElementById('sec-' + target);
-        if (secEl) secEl.classList.add('active');
         if (target === 'about') refreshWidevineStatus();
         document.getElementById('viewport').scrollTop = 0;
       });
@@ -6221,6 +6233,7 @@ ${getReleaseNotesSource()}
     }
   </script>
 ${getScrollMaskScript()}
+${getSystemPageThemeScript()}
 </body>
 </html>`;
 }

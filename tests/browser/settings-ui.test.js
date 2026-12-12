@@ -74,6 +74,79 @@ describe('Settings UI Protocol Tab Visibility', () => {
   });
 });
 
+describe('Settings page dynamic background', () => {
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  it('paints the window tone, switches to the light theme, and clears with the toggle', async () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    let theme = { enabled: true, color: '#1a2b3c', isLight: false };
+    const settingListeners = [];
+    const api = {
+      getSystemPageTheme: () => Promise.resolve(theme),
+      onSettingChanged: (callback) => { settingListeners.push(callback); return () => {}; },
+      getSettings: () => Promise.resolve({}),
+      extensionsList: () => Promise.resolve([]),
+      onExtensionsChanged: () => () => {},
+      onBrowserDataImported: () => () => {},
+      isDefaultBrowser: () => Promise.resolve(false),
+      checkForUpdates: () => Promise.resolve({ updateAvailable: false })
+    };
+
+    const dom = new JSDOM(buildSettingsPage(), {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureAPI = new Proxy(api, {
+          get(target, prop) {
+            if (prop in target) return target[prop];
+            return () => Promise.resolve(null);
+          }
+        });
+        window.scrollTo = () => {};
+      }
+    });
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const document = dom.window.document;
+      const emitSetting = (key, value) => settingListeners.forEach((callback) => callback({ key, value }));
+
+      expect(document.documentElement.style.getPropertyValue('--nb-bg-app')).toBe('#1a2b3c');
+      expect(document.body.style.getPropertyValue('--nb-bg-app')).toBe('#1a2b3c');
+      expect(document.body.classList.contains('has-light-theme')).toBe(false);
+
+      theme = { enabled: true, color: '#f0f0f0', isLight: true };
+      emitSetting('customBackgroundRules', '[]');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(document.body.classList.contains('has-light-theme')).toBe(true);
+
+      theme = { enabled: false, color: null, isLight: false };
+      emitSetting('dynamicBackground', false);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(document.documentElement.style.getPropertyValue('--nb-bg-app')).toBe('');
+      expect(document.body.classList.contains('has-light-theme')).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+
+describe('Settings page canvas', () => {
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  it('uses the shared page background instead of a hardcoded colour', () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const html = buildSettingsPage();
+
+    expect(html).toContain('background-color: var(--bg-app);');
+    expect(html).not.toContain('#0F0F14');
+  });
+});
+
 describe('Search engine suggestions setting', () => {
   beforeEach(() => {
     jest.resetModules();
@@ -872,6 +945,12 @@ describe('Settings Software Updater UI & Invariants', () => {
     expect(html).toContain('id="update-progress-percent"');
     expect(html).toContain('id="update-progress-bar-inner"');
     expect(html).toContain('class="update-version-badge"');
+
+    // The refresh glyph is an icon inside the primary button. Giving the SVG
+    // the .nb-btn class painted it as a second, dark button around the icon.
+    const updateIcon = html.match(/<svg[^>]*class="btn-update-icon"[^>]*>/);
+    expect(updateIcon).not.toBeNull();
+    expect(updateIcon[0]).not.toContain('nb-btn');
   });
 
   it('handles update checking when an update is available', async () => {
@@ -1426,6 +1505,63 @@ describe('Saved panel layouts', () => {
       entries = JSON.parse(savedSettings.filter((entry) => entry.key === 'customPanelLayouts').pop().value);
       expect(entries).toEqual([]);
       expect(document.getElementById('custom-layouts-list').textContent).toContain('No saved layouts yet');
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+
+describe('Settings sidebar selection', () => {
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  it('moves aria-current with the selected section', async () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const api = {
+      getSettings: () => Promise.resolve({}),
+      extensionsList: () => Promise.resolve([]),
+      onExtensionsChanged: () => () => {},
+      onSettingChanged: () => () => {},
+      onSettingsNavigate: () => () => {},
+      onBrowserDataImported: () => () => {},
+      isDefaultBrowser: () => Promise.resolve(false),
+      checkForUpdates: () => Promise.resolve({ updateAvailable: false })
+    };
+
+    const dom = new JSDOM(buildSettingsPage(), {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureAPI = new Proxy(api, {
+          get(target, prop) {
+            if (prop in target) return target[prop];
+            return () => Promise.resolve(null);
+          }
+        });
+        window.scrollTo = () => {};
+      }
+    });
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const document = dom.window.document;
+      const appearance = document.querySelector('.nb-nav__item[data-target="appearance"]');
+      const toolbar = document.querySelector('.nb-nav__item[data-target="toolbar"]');
+
+      expect(appearance.getAttribute('aria-current')).toBe('page');
+
+      toolbar.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      // [aria-current="page"] is painted like .is-active, so a stale marker
+      // keeps Appearance looking selected next to the real section.
+      expect(appearance.classList.contains('is-active')).toBe(false);
+      expect(appearance.hasAttribute('aria-current')).toBe(false);
+      expect(toolbar.getAttribute('aria-current')).toBe('page');
+      expect(toolbar.classList.contains('is-active')).toBe(true);
+      expect(document.getElementById('sec-appearance').classList.contains('active')).toBe(false);
+      expect(document.getElementById('sec-toolbar').classList.contains('active')).toBe(true);
     } finally {
       dom.window.close();
     }
