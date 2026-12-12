@@ -66,7 +66,7 @@ Never use these directly — they exist only to build semantic tokens.
 | Token | Chrome (dark) | Use for |
 | --- | --- | --- |
 | `--nb-bg-app` | `#0b0c11` | App canvas |
-| `--nb-bg-frame` | `rgba(18,19,26,.70)` | Window frame / mica layer |
+| `--nb-bg-frame` | `rgba(18,19,26,.76)` | Window frame / mica layer |
 | `--nb-bg-sidebar` | `rgba(18,19,26,.65)` | Sidebar panel |
 | `--nb-bg-surface` | `rgba(18,19,26,.94)` | Solid surface |
 | `--nb-bg-glass` | `rgba(26,27,38,.88)` | Frosted menus/popovers |
@@ -88,11 +88,15 @@ over the chrome. Settings, History, Downloads, Grimoire and the neutral menu
 surfaces therefore share one background. Popup windows that are their own
 shell (onboarding, updater, importer, What's New) keep their gradient surface.
 
-With Dynamic Background on, these system pages (Settings, History, Downloads,
-Grimoire and About) inherit the last website tone their window showed (via
-`system-page-theme`): the page sets `--nb-bg-app` inline and the chrome keeps
-the same tone, so the tint stays continuous while a utility page is in front. A
-new tab resets both to the neutral canvas.
+With the verified window material active, `html.has-window-material` drops that
+opaque canvas so the blurred chrome behind the view shows through. Cards, lists
+and inputs in the page switch to the glass tokens and get their own
+`backdrop-filter`; the frame tint is slightly darker (`0.76` alpha) so the
+surface stays readable. Without the material, these system pages (Settings,
+History, Downloads, Grimoire and About) fall back to the last website tone their
+window showed (via `system-page-theme`): the page sets `--nb-bg-app` inline and
+the chrome keeps the same tone, so the original tint stays continuous while a
+utility page is in front. A new tab resets both to the neutral canvas.
 
 Popup surfaces get their own group because they are tinted from the page that
 is currently on screen (`napture/site-palette.js`):

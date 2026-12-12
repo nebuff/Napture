@@ -1635,7 +1635,7 @@ function buildSettingsPage(options = {}) {
       letter-spacing: 0.5px;
     }
 
-    .btn-update-icon {
+    .update-icon {
       width: 14px;
       height: 14px;
       display: inline-block;
@@ -1643,7 +1643,7 @@ function buildSettingsPage(options = {}) {
       transition: transform 0.3s ease;
     }
 
-    .btn.checking .btn-update-icon {
+    .btn.checking .update-icon {
       animation: spin 1s linear infinite;
     }
 
@@ -2604,7 +2604,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc" id="update-card-status">${t('about_desc')}</div>
               </div>
               <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-check-update">
-                <svg class="btn-update-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle; margin-right: 6px;">
+                <svg class="update-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle; margin-right: 6px;">
                   <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
                 </svg>
                 <span id="btn-check-update-text">${t('check_updates_btn')}</span>

@@ -95,7 +95,7 @@
 [data-nb-surface="chrome"] {
   /* --- Backgrounds ------------------------------------------------------ */
   --nb-bg-app: var(--nb-slate-950);
-  --nb-bg-frame: rgba(18, 19, 26, 0.70);        /* window frame / mica */
+  --nb-bg-frame: rgba(18, 19, 26, 0.76);        /* window frame / mica */
   --nb-bg-sidebar: rgba(18, 19, 26, 0.65);
   --nb-bg-surface: rgba(18, 19, 26, 0.94);
   --nb-bg-glass: rgba(26, 27, 38, 0.88);
@@ -319,6 +319,54 @@
   --nb-border-input: rgba(255, 255, 255, 0.10);
 
   --nb-shadow-xl: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+/* The verified window material is visible through full-page documents: drop
+   their opaque canvas and let the blurred chrome behind the view show. Cards,
+   inputs and menus keep their own translucent surfaces for readability. */
+html.has-window-material[data-nb-surface="page"] {
+  --nb-bg-app: transparent;
+  --nb-bg-frame: transparent;
+  /* The page canvas is transparent; these glass surfaces carry the blur. */
+  --nb-bg-card: rgba(18, 19, 26, 0.52);
+  --nb-bg-input: rgba(18, 19, 26, 0.42);
+  --nb-bg-panel: rgba(18, 19, 26, 0.60);
+  --nb-bg-elevated: rgba(18, 19, 26, 0.64);
+  --nb-bg-glass: rgba(18, 19, 26, 0.50);
+  --nb-popup-bg: rgba(18, 19, 26, 0.68);
+}
+
+html.has-window-material[data-nb-surface="page"] .nb-card,
+html.has-window-material[data-nb-surface="page"] .card-group,
+html.has-window-material[data-nb-surface="page"] .radio-card,
+html.has-window-material[data-nb-surface="page"] .about-card,
+html.has-window-material[data-nb-surface="page"] .nb-menu,
+html.has-window-material[data-nb-surface="page"] .nb-popover {
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+
+html.has-window-material[data-nb-surface="page"] .nb-input,
+html.has-window-material[data-nb-surface="page"] .nb-select,
+html.has-window-material[data-nb-surface="page"] .nb-textarea,
+html.has-window-material[data-nb-surface="page"] .search-input {
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+html.has-window-material[data-nb-surface="page"] .card-row:hover,
+html.has-window-material[data-nb-surface="page"] .history-row:hover,
+html.has-window-material[data-nb-surface="page"] .download-row:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+html.has-window-material[data-nb-surface="page"] .radio-card.active {
+  background-color: rgba(127, 140, 255, 0.14);
+}
+
+html.has-window-material[data-nb-surface="page"] .history-row.selected,
+html.has-window-material[data-nb-surface="page"] .download-row.selected {
+  background-color: rgba(127, 140, 255, 0.16);
 }
 
 /* ==========================================================================
@@ -679,10 +727,22 @@ svg {
   display: flex;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+}
+
+/* The <nav> wrapper is the flex item, not the .nb-nav list inside it. Stretch
+   both so the list gets a bounded height and its own overflow-y can scroll in
+   short windows; without this the list keeps its content height and spills. */
+.nb-sidebar__nav > nav {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
 }
 
 .nb-sidebar__nav .nb-nav {
   flex: 1;
+  min-height: 0;
   /* Hover rows slide 2px; keep that motion from creating a horizontal
      scrollbar inside the sidebar. */
   overflow-x: hidden;

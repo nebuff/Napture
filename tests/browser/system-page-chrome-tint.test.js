@@ -7,9 +7,12 @@ function getChromeTone() {
   return document.documentElement.style.getPropertyValue('--bg-darkest');
 }
 
-const NEUTRAL_TONE = 'rgba(18, 19, 26, 0.7)';
+// These fixtures run without a verified window material, so system pages use
+// the original fallback: the last website tone. The material path is covered in
+// window-material.test.js.
+const SOLID_NEUTRAL_TONE = '#171720';
 
-describe('System page chrome tint', () => {
+describe('System page chrome tint fallback', () => {
   let renderer;
 
   beforeEach(() => {
@@ -34,7 +37,7 @@ describe('System page chrome tint', () => {
     expect(getChromeTone()).toBe('#1a73e8');
   });
 
-  it('drops the tone on a new tab and on neutral utility pages', () => {
+  it('drops the tone on a new tab and uses the solid neutral canvas', () => {
     const siteId = renderer.createTab('https://example.com/', true);
     renderer.switchTab(siteId);
     sendThemeColor({ tabId: siteId, color: '#1a73e8' });
@@ -43,11 +46,12 @@ describe('System page chrome tint', () => {
     renderer.switchTab(welcomeId);
     expect(document.body.classList.contains('has-custom-theme')).toBe(false);
     expect(document.body.classList.contains('is-system-page-tab')).toBe(false);
-    expect(getChromeTone()).toBe(NEUTRAL_TONE);
+    expect(getChromeTone()).toBe(SOLID_NEUTRAL_TONE);
 
     const settingsId = renderer.createTab('napture://settings', true);
     renderer.switchTab(settingsId);
-    expect(getChromeTone()).toBe(NEUTRAL_TONE);
+    // The new tab reset the fallback tone, so the system page stays neutral.
+    expect(getChromeTone()).toBe(SOLID_NEUTRAL_TONE);
   });
 
   it('treats About as a system page', () => {

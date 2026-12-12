@@ -3,6 +3,45 @@
 
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
 
+// KWin 6.7 can only blur an XWayland window through the blur-behind property,
+// and Chromium does not request the newer Wayland background-effect protocol.
+// Electron chooses its ozone platform before this file runs, so relaunch under
+// XWayland on KDE Wayland when the blurred material is enabled. The child gets
+// NAPTURE_X11_REEXEC=1 and skips this block.
+(function relaunchForKdeBlur() {
+  if (process.platform !== 'linux') return;
+  if (process.env.JEST_WORKER_ID || process.env.NODE_ENV === 'test') return;
+  if (process.env.NAPTURE_X11_REEXEC === '1' || process.env.NAPTURE_DISABLE_X11_REEXEC === '1') return;
+  if (process.env.ELECTRON_RUN_AS_NODE === '1') return;
+  if (process.env.ELECTRON_OZONE_PLATFORM_HINT === 'wayland') return;
+  if (!process.env.WAYLAND_DISPLAY && String(process.env.XDG_SESSION_TYPE || '').toLowerCase() !== 'wayland') return;
+  if (!process.env.DISPLAY) return;
+  if (process.argv.some((arg) => arg.startsWith('--ozone-platform='))) return;
+
+  const desktop = [process.env.XDG_CURRENT_DESKTOP, process.env.DESKTOP_SESSION, process.env.GDMSESSION]
+    .filter(Boolean)
+    .join(' ');
+  if (!/(^|[^a-z])(kde|plasma)([^a-z]|$)/i.test(desktop)) return;
+
+  try {
+    const { isBlurBackgroundEnabled } = require('./shared-utils');
+    const { detectWindowMaterial } = require('./window-material');
+    if (!isBlurBackgroundEnabled()) return;
+    if (detectWindowMaterial().mode !== 'kwin') return;
+
+    const { spawn } = require('child_process');
+    const child = spawn(process.execPath, ['--ozone-platform=x11', ...process.argv.slice(1)], {
+      detached: true,
+      stdio: 'inherit',
+      env: { ...process.env, NAPTURE_X11_REEXEC: '1' }
+    });
+    child.unref();
+    process.exit(0);
+  } catch (e) {
+    // Fall through to the normal launch; the material falls back to solid.
+  }
+})();
+
 // `components` only exists in castlabs' Electron for Content Security builds;
 // it installs and updates the Widevine CDM that packaged releases use.
 const { app, BrowserWindow, WebContentsView, View, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, desktopCapturer, nativeTheme, powerMonitor, components } = require('electron');
@@ -19,6 +58,11 @@ const {
   authPopupLayout,
   getAppVersions
 } = require('./shared-utils');
+const {
+  detectWindowMaterial,
+  getWindowMaterialOptions,
+  shouldAttemptX11Blur
+} = require('./window-material');
 const whatsNew = require('./whats-new');
 const { getWhatsNewHtml } = require('./whats-new-ui');
 const onboarding = require('./onboarding');
@@ -68,13 +112,39 @@ try {
   console.warn('[Telemetry] Failed to initialize telemetry:', e);
 }
 
-function isWindows11() {
-  if (process.platform !== 'win32') return false;
-  const release = os.release();
-  const parts = release.split('.').map(n => parseInt(n, 10));
-  const major = parts[0] || 0;
-  const buildNumber = parts[2] || 0;
-  return major > 10 || (major === 10 && buildNumber >= 22000);
+// The blurred material is opt-in through versions.json, but only used when the
+// current platform can actually paint it. Anything unrecognised keeps the
+// original opaque canvas instead of showing an unblurred transparent window.
+const windowMaterialSupport = detectWindowMaterial();
+const windowMaterialEnabled = isBlurBackgroundEnabled() && windowMaterialSupport.enabled === true;
+
+function getBrowserWindowMaterialOptions() {
+  if (!windowMaterialEnabled) return { backgroundColor: '#171720' };
+  try {
+    return getWindowMaterialOptions(windowMaterialSupport);
+  } catch (e) {
+    return { backgroundColor: '#171720' };
+  }
+}
+
+// A compositor problem (for example xprop missing on KDE/X11) makes the window
+// visibly transparent without blur. Revert to the original surface and tell the
+// renderer to switch the dynamic tint back to a solid colour.
+function revertWindowMaterial(win) {
+  if (!win || win.isDestroyed() || win._naptureMaterialReverted) return;
+  win._naptureMaterialReverted = true;
+  try { win.setBackgroundColor('#171720'); } catch (e) {}
+  try { win.webContents.send('window-material-changed', { enabled: false }); } catch (e) {}
+}
+
+// A later xprop success can follow an early failure (the native handle is not
+// always ready on the first show event), so restore the glass surface and tell
+// the renderer to use the translucent tint again.
+function enableWindowMaterial(win) {
+  if (!win || win.isDestroyed()) return;
+  win._naptureMaterialReverted = false;
+  try { win.setBackgroundColor('#00000000'); } catch (e) {}
+  try { win.webContents.send('window-material-changed', { enabled: true }); } catch (e) {}
 }
 
 let db = null;
@@ -1458,14 +1528,26 @@ if (process.platform !== 'linux') {
 app.commandLine.appendSwitch('no-pings');
 app.commandLine.appendSwitch('disable-features', 'ProactiveTabDiscarding,Vulkan');
 if (process.platform === 'linux') {
-  // Detect whether we're on Wayland or X11 and set the correct platform.
-  // Forcing x11 on a Wayland session causes blank/unpainted windows.
+  // KWin 6.7 can only blur an XWayland window through the blur-behind
+  // property; Chromium does not request the newer Wayland background-effect
+  // protocol. Use XWayland for KDE only when the material is enabled, and keep
+  // native Wayland everywhere else.
   const isWayland = !!process.env.WAYLAND_DISPLAY;
-  if (isWayland) {
+  const explicitOzone = process.argv.find((arg) => arg.startsWith('--ozone-platform='));
+  const explicitOzonePlatform = explicitOzone ? explicitOzone.split('=')[1] : null;
+  const forceWayland = explicitOzonePlatform === 'wayland'
+    || process.env.ELECTRON_OZONE_PLATFORM_HINT === 'wayland';
+  const useX11ForKdeBlur = isWayland
+    && windowMaterialEnabled
+    && windowMaterialSupport.mode === 'kwin'
+    && !forceWayland;
+  if (isWayland && !useX11ForKdeBlur) {
     app.commandLine.appendSwitch('ozone-platform', 'wayland');
     app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations');
+    process.env.NAPTURE_OZONE_PLATFORM = 'wayland';
   } else {
     app.commandLine.appendSwitch('ozone-platform', 'x11');
+    process.env.NAPTURE_OZONE_PLATFORM = 'x11';
   }
   app.commandLine.appendSwitch('disable-dev-shm-usage');
   // Only force software rendering if explicitly requested (e.g. headless CI)
@@ -1882,58 +1964,43 @@ function initSuggestionsView(win, state) {
 let warmWindow = null;
 let warmWindowReady = false;
 
-function setupKdePlasmaBlur() {
-  if (process.platform !== 'linux') return;
-  const isKde = (process.env.XDG_CURRENT_DESKTOP || '').toUpperCase().includes('KDE');
-  if (!isKde) return;
-
-  try {
-    const homeDir = os.homedir();
-    const kwinRulesPath = path.join(homeDir, '.config', 'kwinrulesrc');
-    let content = '';
-    if (fs.existsSync(kwinRulesPath)) {
-      content = fs.readFileSync(kwinRulesPath, 'utf8');
-    }
-
-    if (!content.includes('Description=Napture Blur')) {
-      const { exec } = require('child_process');
-      const kwrite = fs.existsSync('/usr/bin/kwriteconfig6') ? 'kwriteconfig6' : (fs.existsSync('/usr/bin/kwriteconfig5') ? 'kwriteconfig5' : null);
-      if (kwrite) {
-        const match = content.match(/rules=([^\r\n]*)/);
-        const existingRules = match && match[1] ? match[1].split(',').filter(Boolean) : [];
-        let nextId = 1;
-        while (existingRules.includes(String(nextId))) {
-          nextId++;
-        }
-        existingRules.push(String(nextId));
-
-        exec(`${kwrite} --file kwinrulesrc --group General --key rules "${existingRules.join(',')}" && ` +
-             `${kwrite} --file kwinrulesrc --group General --key count "${existingRules.length}" && ` +
-             `${kwrite} --file kwinrulesrc --group "${nextId}" --key Description "Napture Blur" && ` +
-             `${kwrite} --file kwinrulesrc --group "${nextId}" --key wmclass "napture" && ` +
-             `${kwrite} --file kwinrulesrc --group "${nextId}" --key wmclassmatch "2" && ` +
-             `${kwrite} --file kwinrulesrc --group "${nextId}" --key wmclasscomplete "false" && ` +
-             `${kwrite} --file kwinrulesrc --group "${nextId}" --key blur "true" && ` +
-             `${kwrite} --file kwinrulesrc --group "${nextId}" --key blurrule "2" && ` +
-             `${kwrite} --file kwinrulesrc --group "${nextId}" --key types "1" && ` +
-             `(qdbus-qt6 org.kde.KWin /KWin reconfigure || qdbus org.kde.KWin /KWin reconfigure || true)`, () => {});
-      }
-    }
-  } catch (e) {}
-}
-
 function applyLinuxWindowBlur(win) {
-  if (process.platform !== 'linux' || !win || win.isDestroyed()) return;
-  setupKdePlasmaBlur();
+  if (!windowMaterialEnabled || process.platform !== 'linux' || !win || win.isDestroyed()) return;
+  // Blur My Shell owns the blur for GNOME; there is no window property to set.
+  if (windowMaterialSupport.mode === 'gnome-blur-shell') return;
+
+  // KWin 6.7 has no blur window rule and Chromium does not request the new
+  // Wayland background-effect protocol. KDE therefore runs under XWayland and
+  // asks KWin for blur through the X11 property. If that cannot be set, revert
+  // to the original opaque surface instead of leaving a transparent window.
+  if (!shouldAttemptX11Blur(windowMaterialSupport)) {
+    revertWindowMaterial(win);
+    return;
+  }
+
   try {
     const handle = win.getNativeWindowHandle();
-    if (!handle || handle.length < 4) return;
-    const xid = handle.readUInt32LE(0);
-    if (xid) {
-      const { exec } = require('child_process');
-      exec(`xprop -id ${xid} -f _KDE_NET_WM_BLUR_BEHIND_REGION 32c -set _KDE_NET_WM_BLUR_BEHIND_REGION 0`, () => {});
+    if (!handle || handle.length < 4) {
+      revertWindowMaterial(win);
+      return;
     }
-  } catch (e) {}
+    const xid = handle.readUInt32LE(0);
+    if (!xid) {
+      revertWindowMaterial(win);
+      return;
+    }
+    const { execFile } = require('child_process');
+    execFile('xprop', [
+      '-id', `0x${xid.toString(16)}`,
+      '-f', '_KDE_NET_WM_BLUR_BEHIND_REGION', '32c',
+      '-set', '_KDE_NET_WM_BLUR_BEHIND_REGION', '0'
+    ], { timeout: 2000 }, (error) => {
+      if (error) revertWindowMaterial(win);
+      else enableWindowMaterial(win);
+    });
+  } catch (e) {
+    revertWindowMaterial(win);
+  }
 }
 
 // True while a Napture window owns OS focus. When the whole app is in the
@@ -1975,7 +2042,7 @@ function createWarmWindow() {
   if (warmWindow && !warmWindow.isDestroyed()) return; // already have one
   warmWindowReady = false;
 
-  const isBlurEnabled = isBlurBackgroundEnabled();
+  const materialOptions = getBrowserWindowMaterialOptions();
 
   const win = new BrowserWindow({
     width: 1200,
@@ -1989,14 +2056,12 @@ function createWarmWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true
+      sandbox: true,
+      additionalArguments: [windowMaterialEnabled ? '--napture-window-material=1' : '--napture-window-material=0']
     },
     frame: false,
     autoHideMenuBar: true,
-    backgroundColor: isBlurEnabled ? '#00000000' : '#171720',
-    transparent: isBlurEnabled && process.platform !== 'win32',
-    ...(isBlurEnabled && process.platform === 'win32' ? { backgroundMaterial: isWindows11() ? 'mica' : 'acrylic' } : {}),
-    ...(isBlurEnabled && process.platform === 'darwin' ? { vibrancy: 'under-window', visualEffectState: 'active' } : {})
+    ...materialOptions
   });
 
   const state = {
@@ -2031,7 +2096,7 @@ function createWarmWindow() {
 
   win.once('ready-to-show', () => {
     warmWindowReady = true;
-    if (isBlurEnabled) applyLinuxWindowBlur(win);
+    if (windowMaterialEnabled) applyLinuxWindowBlur(win);
   });
 
   // If it gets closed before we use it, clear references
@@ -2055,8 +2120,6 @@ function claimWarmWindow(x, y, width, height) {
     return null;
   }
 
-  const isBlurEnabled = isBlurBackgroundEnabled();
-
   // Promote to a real browser window
   browserWindows.add(win);
   win.setBounds({
@@ -2065,10 +2128,10 @@ function claimWarmWindow(x, y, width, height) {
     width: width ? Math.max(640, width) : 1200,
     height: height ? Math.max(450, height) : 800
   });
-  win.setBackgroundColor(isBlurEnabled ? '#00000000' : '#171720');
+  win.setBackgroundColor(windowMaterialEnabled ? '#00000000' : '#171720');
   win.setOpacity(1);
   win.show();
-  if (isBlurEnabled) applyLinuxWindowBlur(win);
+  if (windowMaterialEnabled) applyLinuxWindowBlur(win);
 
   // Wire up standard window events
   win.on('resize', () => scheduleViewResize(win));
@@ -2147,7 +2210,7 @@ function claimWarmWindow(x, y, width, height) {
 function createBrowserWindow(options = {}) {
   const minWidth = options.minWidth || 640;
   const minHeight = options.minHeight || 450;
-  const isBlurEnabled = isBlurBackgroundEnabled();
+  const materialOptions = getBrowserWindowMaterialOptions();
 
   const win = new BrowserWindow({
     width: options.width ? Math.max(minWidth, options.width) : 1200,
@@ -2162,15 +2225,13 @@ function createBrowserWindow(options = {}) {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true
+      sandbox: true,
+      additionalArguments: [windowMaterialEnabled ? '--napture-window-material=1' : '--napture-window-material=0']
     },
     frame: false,
     autoHideMenuBar: true,
     show: false,
-    backgroundColor: isBlurEnabled ? '#00000000' : '#171720',
-    transparent: isBlurEnabled && process.platform !== 'win32',
-    ...(isBlurEnabled && process.platform === 'win32' ? { backgroundMaterial: isWindows11() ? 'mica' : 'acrylic' } : {}),
-    ...(isBlurEnabled && process.platform === 'darwin' ? { vibrancy: 'under-window', visualEffectState: 'active' } : {})
+    ...materialOptions
   });
 
   const state = {
@@ -2225,13 +2286,13 @@ function createBrowserWindow(options = {}) {
   win.webContents.on('unresponsive', () => console.error('[Renderer Unresponsive]'));
 
   win.on('show', () => {
-    if (isBlurEnabled) applyLinuxWindowBlur(win);
+    if (windowMaterialEnabled) applyLinuxWindowBlur(win);
   });
 
   win.once('ready-to-show', () => {
-    win.setBackgroundColor(isBlurEnabled ? '#00000000' : '#171720');
+    win.setBackgroundColor(windowMaterialEnabled ? '#00000000' : '#171720');
     win.show();
-    if (isBlurEnabled) applyLinuxWindowBlur(win);
+    if (windowMaterialEnabled) applyLinuxWindowBlur(win);
 
     // Only the first normal window checks for an unseen What's New page for the
     // running version; detached windows must not open it a second time.
@@ -4569,7 +4630,10 @@ function notifySystemPageTint(win) {
   if (!win || win.isDestroyed()) return;
   let dynamicEnabled = true;
   try { dynamicEnabled = getSetting('dynamicBackground', true) !== false; } catch (e) {}
-  const payload = systemPageTheme.buildTintPayload(resolveSystemPageTint(win), dynamicEnabled);
+  const payload = {
+    ...systemPageTheme.buildTintPayload(resolveSystemPageTint(win), dynamicEnabled),
+    material: windowMaterialEnabled
+  };
   // Wrapped because the declaration below this helper is still in its temporal
   // dead zone if a tab is created very early during startup.
   try {
@@ -4685,13 +4749,16 @@ ipcMain.handle('system-page-theme', (event) => {
   try { url = contents && contents.getURL ? (contents.getURL() || '') : ''; } catch (e) {}
   // Only the app's own pages ask; a website tab gets the neutral answer.
   if (!url.startsWith('napture://') && !url.startsWith('file://')) {
-    return systemPageTheme.buildTintPayload(null, dynamicEnabled);
+    return { ...systemPageTheme.buildTintPayload(null, dynamicEnabled), material: windowMaterialEnabled };
   }
   const tabId = findTabIdForWebContents(contents);
   let win = tabId ? getWindowByTabId(tabId) : BrowserWindow.fromWebContents(contents);
   const source = win && win._naptureTintSourceWindow;
   if (source && !source.isDestroyed()) win = source;
-  return systemPageTheme.buildTintPayload(resolveSystemPageTint(win), dynamicEnabled);
+  return {
+    ...systemPageTheme.buildTintPayload(resolveSystemPageTint(win), dynamicEnabled),
+    material: windowMaterialEnabled
+  };
 });
 
 // Hand a detached tab to its new window: register ownership, move the native

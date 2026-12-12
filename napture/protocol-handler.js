@@ -626,7 +626,9 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
       padding: 24px;
     }
     .error-card {
-      background: rgba(18, 19, 26, 0.75);
+      background: rgba(18, 19, 26, 0.58);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 16px;
       padding: 36px 32px;
@@ -772,7 +774,9 @@ function buildNeErrorPage(domain, reason) {
       padding: 24px;
     }
     .error-card {
-      background: rgba(18, 19, 26, 0.75);
+      background: rgba(18, 19, 26, 0.58);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 16px;
       padding: 36px 32px;
@@ -948,7 +952,9 @@ function buildWelcomePage() {
     '  width: 100%;',
     '  display: flex;',
     '  align-items: center;',
-    '  background: rgba(18, 19, 26, 0.6);',
+    '  background: rgba(18, 19, 26, 0.52);',
+    '  backdrop-filter: blur(20px) saturate(150%);',
+    '  -webkit-backdrop-filter: blur(20px) saturate(150%);',
     '  border: 1px solid rgba(255, 255, 255, 0.08);',
     '  border-radius: 12px;',
     '  padding: 0 18px;',
@@ -1258,7 +1264,9 @@ function buildAboutPage() {
     '  padding: 1.5rem;',
     '}',
     '.about-card {',
-    '  background: rgba(18, 19, 26, 0.6);',
+    '  background: rgba(18, 19, 26, 0.52);',
+    '  backdrop-filter: blur(20px) saturate(150%);',
+    '  -webkit-backdrop-filter: blur(20px) saturate(150%);',
     '  border: 1px solid rgba(255, 255, 255, 0.08);',
     '  border-radius: 20px;',
     '  padding: 2.5rem;',
@@ -1441,7 +1449,9 @@ function buildKeyboardPage() {
     '  to { opacity: 1; transform: translateY(0) scale(1); }',
     '}',
     '.shortcuts-card {',
-    '  background: rgba(18, 19, 26, 0.6);',
+    '  background: rgba(18, 19, 26, 0.52);',
+    '  backdrop-filter: blur(20px) saturate(150%);',
+    '  -webkit-backdrop-filter: blur(20px) saturate(150%);',
     '  border: 1px solid rgba(255, 255, 255, 0.08);',
     '  border-radius: 20px;',
     '  padding: 2.5rem;',

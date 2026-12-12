@@ -131,6 +131,52 @@ describe('Settings page dynamic background', () => {
       dom.window.close();
     }
   });
+
+  it('drops the opaque canvas while the window material is active', async () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    let theme = { enabled: true, color: '#1a2b3c', isLight: false, material: true };
+    const settingListeners = [];
+    const api = {
+      getSystemPageTheme: () => Promise.resolve(theme),
+      onSettingChanged: (callback) => { settingListeners.push(callback); return () => {}; },
+      getSettings: () => Promise.resolve({}),
+      extensionsList: () => Promise.resolve([]),
+      onExtensionsChanged: () => () => {},
+      onBrowserDataImported: () => () => {},
+      isDefaultBrowser: () => Promise.resolve(false),
+      checkForUpdates: () => Promise.resolve({ updateAvailable: false })
+    };
+
+    const dom = new JSDOM(buildSettingsPage(), {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureAPI = new Proxy(api, {
+          get(target, prop) {
+            if (prop in target) return target[prop];
+            return () => Promise.resolve(null);
+          }
+        });
+        window.scrollTo = () => {};
+      }
+    });
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const document = dom.window.document;
+      expect(document.documentElement.classList.contains('has-window-material')).toBe(true);
+      expect(document.documentElement.style.getPropertyValue('--nb-bg-app')).toBe('');
+      expect(document.body.classList.contains('has-light-theme')).toBe(false);
+
+      theme = { enabled: true, color: '#1a2b3c', isLight: false, material: false };
+      settingListeners.forEach((callback) => callback({ key: 'dynamicBackground', value: true }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(document.documentElement.classList.contains('has-window-material')).toBe(false);
+      expect(document.documentElement.style.getPropertyValue('--nb-bg-app')).toBe('#1a2b3c');
+    } finally {
+      dom.window.close();
+    }
+  });
 });
 
 describe('Settings page canvas', () => {
@@ -948,7 +994,7 @@ describe('Settings Software Updater UI & Invariants', () => {
 
     // The refresh glyph is an icon inside the primary button. Giving the SVG
     // the .nb-btn class painted it as a second, dark button around the icon.
-    const updateIcon = html.match(/<svg[^>]*class="btn-update-icon"[^>]*>/);
+    const updateIcon = html.match(/<svg[^>]*class="update-icon"[^>]*>/);
     expect(updateIcon).not.toBeNull();
     expect(updateIcon[0]).not.toContain('nb-btn');
   });

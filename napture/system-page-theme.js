@@ -1,10 +1,11 @@
-// Dynamic-background tint for the browser's own system pages.
+// Fallback dynamic-background tint for the browser's own system pages.
 //
-// The chrome tints itself from the active webpage's tone. A system page
-// (Settings, History, Downloads, Grimoire, About) is its own document with no
-// page tone, so it asks the main process which tone its window is showing. The
-// most recent website tab wins, which keeps the window's dynamic background
-// continuous while a utility page is in front.
+// The chrome and system pages prefer the verified window material. When the
+// material is unavailable, a system page (Settings, History, Downloads,
+// Grimoire, About) has no page tone of its own, so it asks the main process
+// which tone its window last showed. The most recent website tab wins, which
+// keeps the original dynamic background continuous while a utility page is in
+// front.
 //
 // The helpers are pure so the IPC layer and the tests agree on the result.
 
@@ -25,10 +26,10 @@ function isSystemPageUrl(url) {
 }
 
 /**
- * Resolve the tint from a window's tabs ordered most-recently-used first.
- * Entries are `{ url, internal, tone }`. A missing URL means the tab's view is
- * gone (asleep) or still starting; report "unknown" instead of falling back to
- * an older, stale website.
+ * Resolve the fallback tint from a window's tabs ordered most-recently-used
+ * first. Entries are `{ url, internal, tone }`. A missing URL means the tab's
+ * view is gone (asleep) or still starting; report "unknown" instead of falling
+ * back to an older, stale website.
  *
  * @param {Array<{ url?: string, internal?: boolean, tone?: string|null }>} entries
  * @returns {string|null}

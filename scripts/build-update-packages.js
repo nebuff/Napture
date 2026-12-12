@@ -101,7 +101,7 @@ let version = '0.18.1';
 let naptureVersion = '0.18.1';
 let newebxVersion = 'v0.9b4400';
 let enableNeProtocol = true;
-let enableBlurBackground = false;
+let enableBlurBackground = true;
 
 if (fs.existsSync(versionsPath)) {
     try {

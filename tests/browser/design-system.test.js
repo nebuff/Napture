@@ -226,6 +226,12 @@ describe('Design system - component catalogue', () => {
     });
   });
 
+  it('gives the sidebar nav a bounded scroll area in short windows', () => {
+    expect(css).toMatch(/\.nb-sidebar__nav\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/);
+    expect(css).toMatch(/\.nb-sidebar__nav > nav\s*\{[^}]*display:\s*flex;[^}]*min-height:\s*0;/);
+    expect(css).toMatch(/\.nb-sidebar__nav \.nb-nav\s*\{[^}]*min-height:\s*0;[^}]*overflow-x:\s*hidden;/);
+  });
+
   it('keeps animation definitions in the system layer', () => {
     ['nb-spin', 'nb-fade-in', 'nb-pop-in', 'nb-modal-in', 'nb-indeterminate',
       'nb-check-pop', 'nb-select-pop']

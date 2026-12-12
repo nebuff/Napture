@@ -19,7 +19,30 @@ try {
   currentLanguage = 'en-US';
 }
 
+// Main appends this flag to process.argv before the window is created, so the
+// renderer knows synchronously whether translucent dynamic tints are safe.
+let windowMaterialEnabled = (() => {
+  try {
+    return Array.isArray(process.argv) && process.argv.includes('--napture-window-material=1');
+  } catch (e) {
+    return false;
+  }
+})();
+
+// Keep the value current for a renderer that starts after a compositor
+// fallback was already reported (the renderer listener may not exist yet).
+ipcRenderer.on('window-material-changed', (event, data) => {
+  windowMaterialEnabled = !!(data && data.enabled);
+});
+
 contextBridge.exposeInMainWorld('naptureAPI', {
+  windowMaterialEnabled,
+  isWindowMaterialEnabled: () => windowMaterialEnabled,
+  onWindowMaterialChanged: (callback) => {
+    const subscription = (event, data) => callback(data || { enabled: false });
+    ipcRenderer.on('window-material-changed', subscription);
+    return () => ipcRenderer.removeListener('window-material-changed', subscription);
+  },
   getLanguage: () => currentLanguage,
   translate: (key, params, lang) => (i18n
     ? i18n.t(key, lang || currentLanguage, params)

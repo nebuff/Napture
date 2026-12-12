@@ -21,7 +21,7 @@ const colors = {
 
   // Chrome surfaces (dark)
   bgApp: '#0b0c11',
-  bgFrame: 'rgba(18, 19, 26, 0.70)',
+  bgFrame: 'rgba(18, 19, 26, 0.76)',
   bgSidebar: 'rgba(18, 19, 26, 0.65)',
   bgSurface: 'rgba(18, 19, 26, 0.94)',
   bgGlass: 'rgba(26, 27, 38, 0.88)',

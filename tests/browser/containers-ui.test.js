@@ -78,7 +78,7 @@ describe('container tabs in the renderer', () => {
     expect(window.tabs.find((tab) => tab.id === tabId).themeColor).toBeNull();
     expect(document.body.classList.contains('has-custom-theme')).toBe(false);
     expect(document.documentElement.style.getPropertyValue('--bg-darkest'))
-      .toBe('rgba(18, 19, 26, 0.7)');
+      .toBe('#171720');
   });
 
   it('opens the tab in the container chosen from the picker', () => {

@@ -49,11 +49,12 @@ function getSharedScrollMaskScript() {
 }
 
 /**
- * Applies the window's dynamic-background tone to a system page. The page has
- * no webpage of its own, so main reports the most recent website tone; the
- * script paints the page canvas with it and turns on the light tokens for a
- * light tone. It refreshes when the page becomes visible again (tab switch)
- * and when Dynamic Background or the custom rules change.
+ * Applies the window's background to a system page. With a verified window
+ * material the page canvas turns transparent so the blurred chrome behind the
+ * view shows through. Without it, the page falls back to the most recent
+ * website tone (the original dynamic-background behaviour). It refreshes when
+ * the page becomes visible again (tab switch) and when Dynamic Background or
+ * the custom rules change.
  */
 function getSystemPageThemeScript() {
   return `<script>
@@ -71,7 +72,9 @@ function getSystemPageThemeScript() {
   }
 
   function apply(theme) {
-    if (!theme || theme.enabled === false || !theme.color) {
+    var material = !!(theme && theme.material);
+    root.classList.toggle('has-window-material', material);
+    if (material || !theme || theme.enabled === false || !theme.color) {
       reset();
       return;
     }
