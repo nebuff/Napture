@@ -36,6 +36,7 @@ describe('dev console parsing and help', () => {
     expect(help).toContain('popup:open:microphoneAsk');
     expect(help).toContain('widget:multiMedia:playing:true');
     expect(help).toContain('whatsNew:true');
+    expect(help).toContain('onboarding:reset');
   });
 
   test('? <group> and <group>:? both show group help', () => {
@@ -44,6 +45,30 @@ describe('dev console parsing and help', () => {
     expect(parseDevConsoleLine('layoutBounds:?')).toEqual({ kind: 'group-help', group: 'layoutBounds' });
     expect(parseDevConsoleLine('popup:?')).toEqual({ kind: 'group-help', group: 'popup' });
     expect(parseDevConsoleLine('whatsNew:?')).toEqual({ kind: 'group-help', group: 'whatsNew' });
+    expect(parseDevConsoleLine('onboarding:?')).toEqual({ kind: 'group-help', group: 'onboarding' });
+  });
+
+  test('onboarding accepts open, reset, close and complete', () => {
+    expect(parseDevConsoleLine('onboarding:open')).toEqual({
+      kind: 'command',
+      key: 'onboarding:set',
+      args: { action: 'open', value: 'open' }
+    });
+    expect(parseDevConsoleLine('onboarding:close')).toEqual({
+      kind: 'command',
+      key: 'onboarding:set',
+      args: { action: 'close', value: 'close' }
+    });
+    expect(parseDevConsoleLine('onboarding:reset')).toEqual({
+      kind: 'command',
+      key: 'onboarding:set',
+      args: { action: 'reset', value: 'reset' }
+    });
+    expect(parseDevConsoleLine('onboarding:complete')).toEqual({
+      kind: 'command',
+      key: 'onboarding:set',
+      args: { action: 'complete', value: 'complete' }
+    });
   });
 
   test('whatsNew accepts true, false and toggle', () => {
@@ -193,8 +218,13 @@ function makeHandlerDeps() {
   const requestSitePermissionDecision = jest.fn(async () => true);
   const cancelActivePermissionPrompt = jest.fn();
   const devState = { fakeUpdateVersion: null, layoutBounds: false, whatsNew: false, widgets: new Set() };
+  const settings = { onboardingComplete: true };
+  const setSetting = jest.fn((key, value) => { settings[key] = value; });
+  const getSetting = (key, fallback) => (key in settings ? settings[key] : fallback);
   const openWhatsNewWindow = jest.fn(() => true);
   const closeWhatsNewWindow = jest.fn(() => true);
+  const openOnboardingWindow = jest.fn(() => true);
+  const closeOnboardingWindow = jest.fn(() => true);
   const getWhatsNewPreviewInfo = jest.fn(() => ({
     version: '0.24.9-beta',
     available: true,
@@ -219,6 +249,10 @@ function makeHandlerDeps() {
     getWhatsNewPreviewInfo,
     openWhatsNewWindow,
     closeWhatsNewWindow,
+    openOnboardingWindow,
+    closeOnboardingWindow,
+    getSetting,
+    setSetting,
     write: (text) => writes.push(text)
   }).handlers;
 
@@ -236,7 +270,12 @@ function makeHandlerDeps() {
     cancelActivePermissionPrompt,
     openWhatsNewWindow,
     closeWhatsNewWindow,
+    openOnboardingWindow,
+    closeOnboardingWindow,
     getWhatsNewPreviewInfo,
+    settings,
+    setSetting,
+    getSetting,
     insertCSS,
     removeInsertedCSS
   };
@@ -429,6 +468,77 @@ describe('dev console main-process commands', () => {
     expect(closed.join(' ')).toContain('Closed the permission prompt');
   });
 
+  test('onboarding:open opens the setup window without touching the completion flag', async () => {
+    const deps = makeHandlerDeps();
+    const lines = await deps.handlers['onboarding:set']({ action: 'open' });
+
+    expect(deps.openOnboardingWindow).toHaveBeenCalledTimes(1);
+    expect(deps.setSetting).not.toHaveBeenCalled();
+    expect(deps.settings.onboardingComplete).toBe(true);
+    expect(lines.join(' ')).toContain('Opening setup in its own window');
+  });
+
+  test('onboarding:reset marks the profile new and opens the setup window', async () => {
+    const deps = makeHandlerDeps();
+    const lines = await deps.handlers['onboarding:set']({ action: 'reset' });
+
+    expect(deps.setSetting).toHaveBeenCalledWith('onboardingComplete', false);
+    expect(deps.settings.onboardingComplete).toBe(false);
+    expect(deps.openOnboardingWindow).toHaveBeenCalledTimes(1);
+    expect(lines.join(' ')).toContain('not onboarded');
+  });
+
+  test('onboarding:open reports a setup window that could not open', async () => {
+    const deps = makeHandlerDeps();
+    deps.openOnboardingWindow.mockReturnValueOnce(false);
+
+    const lines = await deps.handlers['onboarding:set']({ action: 'open' });
+    expect(lines.join(' ')).toContain('Could not open the setup window');
+  });
+
+  test('onboarding:close closes the setup window', async () => {
+    const deps = makeHandlerDeps();
+    const lines = await deps.handlers['onboarding:set']({ action: 'close' });
+
+    expect(deps.closeOnboardingWindow).toHaveBeenCalledTimes(1);
+    expect(lines.join(' ')).toContain('Setup window closed');
+  });
+
+  test('onboarding:complete marks setup finished and closes the window', async () => {
+    const deps = makeHandlerDeps();
+    deps.settings.onboardingComplete = false;
+
+    const lines = await deps.handlers['onboarding:set']({ action: 'complete' });
+    expect(deps.setSetting).toHaveBeenCalledWith('onboardingComplete', true);
+    expect(deps.settings.onboardingComplete).toBe(true);
+    expect(deps.closeOnboardingWindow).toHaveBeenCalled();
+    expect(lines.join(' ')).toContain('marked complete');
+  });
+
+  test('onboarding:open does not need a browser window', async () => {
+    const deps = makeHandlerDeps();
+    const handlers = createDevConsoleHandlers({
+      app: { getVersion: () => '0.24.9-beta' },
+      browserWindows: new Set(),
+      getMainWindow: () => null,
+      getFocusedWindow: () => null,
+      getWindowState: () => null,
+      broadcastMediaState: deps.broadcastMediaState,
+      tabViews: new Map(),
+      devState: deps.devState,
+      getSetting: deps.getSetting,
+      setSetting: deps.setSetting,
+      openOnboardingWindow: deps.openOnboardingWindow,
+      closeOnboardingWindow: deps.closeOnboardingWindow,
+      write: () => {}
+    }).handlers;
+
+    const lines = await handlers['onboarding:set']({ action: 'open' });
+    expect(deps.openOnboardingWindow).toHaveBeenCalledTimes(1);
+    expect(deps.setSetting).not.toHaveBeenCalled();
+    expect(lines.join(' ')).toContain('Opening setup in its own window');
+  });
+
   test('status reports the armed overrides and clear resets them', async () => {
     const deps = makeHandlerDeps();
     await deps.handlers['update:start']({ value: '0.24.6' });
@@ -438,6 +548,7 @@ describe('dev console main-process commands', () => {
     expect(status).toContain('0.24.9-beta');
     expect(status).toContain('fake update:    0.24.6');
     expect(status).toContain("what's new:     off");
+    expect(status).toContain('onboarding:     complete');
     expect(status).toContain('multiMedia');
 
     const cleared = await deps.handlers.clear();

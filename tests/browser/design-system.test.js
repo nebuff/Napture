@@ -193,7 +193,9 @@ describe('Design system - component catalogue', () => {
       '.nb-checkbox', '.nb-radio', '.nb-range',
       '.nb-card', '.nb-card__header', '.nb-card__body', '.nb-card__footer',
       '.nb-list', '.nb-list-item', '.nb-list-item__icon',
-      '.nb-list-item__title', '.nb-list-item__meta', '.nb-list-item__actions',
+      '.nb-list-item__title', '.nb-list-item__meta', '.nb-list-item__desc',
+      '.nb-list-item__actions',
+      '.nb-layout-preview', '.nb-layout-preview__chip--address',
       '.nb-list-item.is-highlighted', '.nb-card--list',
       '.nb-menu', '.nb-menu--list', '.nb-menu__item', '.nb-menu__icon',
       '.nb-menu__label', '.nb-menu__meta', '.nb-menu__divider',
@@ -258,6 +260,7 @@ describe('Design system - adoption', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const { buildDownloadsPage } = require('../../napture/downloads-ui');
     const { buildHistoryPage } = require('../../napture/history-ui');
+    const { buildOnboardingPage } = require('../../napture/onboarding');
 
     const pages = [buildSettingsPage(), buildDownloadsPage(), buildHistoryPage()];
     pages.forEach((html) => {
@@ -266,8 +269,15 @@ describe('Design system - adoption', () => {
       expect(html).toContain('.nb-btn');
     });
 
+    // The setup wizard is its own window like What's New, so it uses the
+    // opaque chrome surface rather than the transparent tab-page one.
+    const onboarding = buildOnboardingPage();
+    expect(onboarding).toContain('data-nb-surface="chrome"');
+    expect(onboarding).toContain('--nb-accent');
+    expect(onboarding).toContain('.nb-btn');
+
     // The design system should be inlined exactly once per page.
-    pages.forEach((html) => {
+    pages.concat(onboarding).forEach((html) => {
       expect(html.split(':root,\n[data-nb-surface="chrome"]').length).toBe(2);
     });
   });

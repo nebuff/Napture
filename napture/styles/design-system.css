@@ -1329,6 +1329,14 @@ svg {
   text-overflow: ellipsis;
 }
 
+/* A second line that wraps: the explanation under a row title. */
+.nb-list-item__desc {
+  font-size: var(--nb-text-xs);
+  font-weight: var(--nb-weight-regular);
+  color: var(--nb-text-muted);
+  line-height: var(--nb-leading-normal);
+}
+
 .nb-list-item__actions {
   display: flex;
   align-items: center;
@@ -2201,6 +2209,183 @@ svg {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* --------------------------------------------------------------------------
+   8.15 Panel layout preview — .nb-layout-preview
+   A miniature of a panel layout: one strip per top panel, the left panel as a
+   column, and a page area. Each widget becomes a chip sized by its type, so a
+   preset is shown as the layout it actually writes. It is decorative: mark it
+   aria-hidden and keep the layout name as the real label.
+   -------------------------------------------------------------------------- */
+
+.nb-layout-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nb-space-1);
+  height: 78px;
+  padding: var(--nb-space-2);
+  border: 1px solid var(--nb-border-subtle);
+  border-radius: var(--nb-radius-md);
+  background: var(--nb-bg-app);
+  overflow: hidden;
+}
+
+.nb-layout-preview__strip {
+  display: flex;
+  align-items: center;
+  gap: var(--nb-space-1);
+  height: 10px;
+  flex: none;
+  padding: 0 var(--nb-space-1);
+  border-radius: var(--nb-radius-xs);
+  background: var(--nb-bg-panel-solid);
+}
+
+.nb-layout-preview__main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--nb-space-1);
+}
+
+.nb-layout-preview__col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--nb-space-1);
+  width: 32%;
+  flex-shrink: 0;
+  padding: var(--nb-space-2);
+  border-radius: var(--nb-radius-xs);
+  background: var(--nb-bg-panel-solid);
+  overflow: hidden;
+}
+
+.nb-layout-preview__page {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nb-space-2);
+  padding: var(--nb-space-3);
+  border-radius: var(--nb-radius-xs);
+  background: var(--nb-bg-input-soft);
+}
+
+.nb-layout-preview__line {
+  height: 3px;
+  width: 70%;
+  border-radius: var(--nb-radius-xs);
+  background: var(--nb-bg-hover);
+}
+
+.nb-layout-preview__line:nth-child(2) { width: 48%; }
+.nb-layout-preview__line:nth-child(3) { width: 60%; }
+
+.nb-layout-preview__group {
+  display: flex;
+  align-items: center;
+  gap: var(--nb-space-1);
+  flex: none;
+}
+
+.nb-layout-preview__chip {
+  flex: none;
+  width: 10px;
+  height: 4px;
+  border-radius: var(--nb-radius-xs);
+  background: var(--nb-bg-hover);
+}
+
+.nb-layout-preview__chip--brand {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--nb-radius-full);
+  background: var(--nb-accent);
+}
+
+.nb-layout-preview__chip--address {
+  flex: 1 1 auto;
+  min-width: 14px;
+  height: 6px;
+  border-radius: var(--nb-radius-full);
+  background: var(--nb-bg-input);
+  border: 1px solid var(--nb-border-subtle);
+}
+
+.nb-layout-preview__chip--tab {
+  width: 16px;
+  background: var(--nb-accent-soft);
+}
+
+.nb-layout-preview__chip--pin {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--nb-radius-full);
+  background: var(--nb-text-muted);
+  opacity: 0.5;
+}
+
+.nb-layout-preview__chip--bookmark {
+  flex: 1 1 auto;
+  min-width: 8px;
+}
+
+.nb-layout-preview__chip--item,
+.nb-layout-preview__chip--button {
+  width: 5px;
+  height: 5px;
+}
+
+.nb-layout-preview__chip--window {
+  width: 3px;
+  height: 3px;
+}
+
+.nb-layout-preview__chip--spacer {
+  flex: 1 1 auto;
+  width: auto;
+  background: transparent;
+}
+
+.nb-layout-preview__chip--divider {
+  width: 100%;
+  height: 1px;
+  background: var(--nb-border-subtle);
+}
+
+/* In the left panel the same chips stack, so bars take the column width. */
+.nb-layout-preview__col .nb-layout-preview__chip {
+  width: 100%;
+  height: 4px;
+}
+
+.nb-layout-preview__col .nb-layout-preview__chip--spacer {
+  flex: 1 1 0;
+  height: auto;
+}
+
+.nb-layout-preview__col .nb-layout-preview__chip--divider {
+  height: 1px;
+}
+
+.nb-layout-preview__col .nb-layout-preview__chip--brand,
+.nb-layout-preview__col .nb-layout-preview__chip--pin,
+.nb-layout-preview__col .nb-layout-preview__chip--item,
+.nb-layout-preview__col .nb-layout-preview__chip--button {
+  width: 5px;
+  height: 5px;
+}
+
+.nb-layout-preview__col .nb-layout-preview__chip--brand {
+  width: 6px;
+  height: 6px;
+}
+
+.nb-layout-preview__col .nb-layout-preview__chip--window {
+  width: 3px;
+  height: 3px;
 }
 
 /* ==========================================================================

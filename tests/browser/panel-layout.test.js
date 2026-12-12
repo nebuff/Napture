@@ -1001,6 +1001,8 @@ describe('KDE-style panel and widget chrome', () => {
     expect(hideRule[0]).toContain(':not(.dragging-pinned-site)');
     // The layout editor still has to expose the empty widget as a slot.
     expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.panel-widget--bookmarks \.bookmarks-section\.is-empty\s*\{[^}]*display:\s*flex/s);
+    // Empty pinned sites get that same bare slot instead of collapsing.
+    expect(CHROME_CSS).toMatch(/body\.panel-edit-mode \.panel-widget--pinned \.pinned-shortcuts\.is-empty\s*\{[^}]*min-height:\s*32px/s);
   });
 
   it('uses tabs as the sidebar spacer and drops the separate bookmarks button', () => {
@@ -1038,8 +1040,13 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/\.panel-widget--bookmarks:has\(\.bookmarks-section\.is-empty\)\s*\{[^}]*display:\s*none/s);
     expect(CHROME_CSS).not.toMatch(/\.bookmarks-empty-hint/);
     expect(CHROME_CSS).toMatch(/body\.dragging-tab \.bookmarks-section\.is-empty/);
-    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget--bookmarks:has\(\.bookmarks-section\.is-empty\)\)/);
-    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget--pinned:has\(\.pinned-shortcuts\.is-empty/);
+    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\([\s\S]{0,200}\+ \.panel-widget--bookmarks \.bookmarks-section\.is-empty/);
+    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\([\s\S]{0,200}\+ \.panel-widget--pinned \.pinned-shortcuts\.is-empty/);
+    // The same divider rule collapses between any two hidden widgets.
+    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\([\s\S]{0,200}\+ \.panel-widget--active\.is-empty/);
+    // Chromium rejects a `:has()` inside another `:has()` and drops the rule,
+    // which left the divider floating between two hidden widgets.
+    expect(CHROME_CSS).not.toMatch(/\.panel-widget--separator:has\([^)]*:has\(/);
   });
 
   it('stretches sidebar widget content to the panel width', () => {

@@ -48,6 +48,14 @@ describe('Browser import data-type selection', () => {
     expect(main).toContain('importedCookiesCount');
   });
 
+  it('reads Firefox and Linux Chromium when importing everything detected', () => {
+    const src = fs.readFileSync(path.join(rootDir, 'napture/main/ipc/import.js'), 'utf8');
+    // "Everything" used to only resolve Chromium paths, so a Firefox profile
+    // was silently skipped.
+    expect(src).toContain("if (isFirefox || browserLower === 'all')");
+    expect(src).toContain("path.join(homeDir, '.config', 'chromium')");
+  });
+
   it('wires the icon assets used by the installers', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
     expect(pkg.build.icon).toBe('napture/build/icons/512x512.png');

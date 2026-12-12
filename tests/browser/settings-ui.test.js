@@ -245,13 +245,14 @@ describe('Settings UI Languages and Options', () => {
     expect(html).not.toContain('btn-open-container-manager');
   });
 
-  it('renders Alpha badge next to Battery Saver and Memory Saver in settings UI', () => {
+  it('renders the Alpha badge next to Battery Saver and no Memory Saver rows', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const html = buildSettingsPage();
 
-    expect(html).toContain('class="alpha-badge"');
     expect(html).toContain('Battery Saver <span class="alpha-badge">Alpha</span>');
-    expect(html).toContain('Memory Saver <span class="alpha-badge">Alpha</span>');
+    expect(html).not.toContain('Memory Saver');
+    expect(html).not.toContain('id="setting-memorySaver"');
+    expect(html).not.toContain('id="setting-memoryTarget"');
   });
 
   it('removes the Show Home Button toggle switch while retaining custom home URL field', () => {

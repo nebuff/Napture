@@ -64,6 +64,17 @@ const GROUPS = [
     ]
   },
   {
+    name: 'onboarding',
+    summary: 'Show the first-run setup window for this profile.',
+    commands: [
+      ['onboarding:open', 'Open setup in its own window. The saved completion flag is left alone.'],
+      ['onboarding:reset', 'Pretend this profile is brand new (flag = false), then open the setup window.'],
+      ['onboarding:close', 'Close the setup window if it is open.'],
+      ['onboarding:complete', 'Mark setup as finished, as if the wizard had been completed.'],
+      ['onboarding:?', 'List these commands.']
+    ]
+  },
+  {
     name: 'status',
     summary: 'Inspect or reset the active dev overrides.',
     commands: [
@@ -137,6 +148,7 @@ function formatHelp() {
     '  layoutBounds:true',
     '  widget:multiMedia:playing:true',
     '  whatsNew:true',
+    '  onboarding:reset',
     '',
     'Groups:'
   ];
@@ -201,6 +213,11 @@ function parseDevConsoleLine(raw) {
   if (group.toLowerCase() === 'whatsnew') {
     const flag = action.toLowerCase();
     return { kind: 'command', key: 'whatsNew:set', args: { action: flag, value: flag } };
+  }
+  if (group.toLowerCase() === 'onboarding') {
+    // onboarding:close is accepted alongside open/reset/complete.
+    const flag = action.toLowerCase();
+    return { kind: 'command', key: 'onboarding:set', args: { action: flag, value: flag } };
   }
   return { kind: 'error', message: 'Unknown command "' + line + '". Try ? for help.' };
 }
