@@ -5,12 +5,19 @@ const fs = require('fs');
 const http = require('http');
 const https = require('https');
 
+const { UPDATE_UNVERIFIED_MESSAGE } = require('./update-signature');
+
 const MAX_REDIRECTS = 5;
 
 // Streams url into destPath. With { resume: true } an existing destPath is
 // treated as a partial download and continued with a Range request. A failed
 // or interrupted attempt leaves the received bytes on disk so the next call
 // can pick up where it stopped.
+//
+// With { verify: (filePath) => {ok, reason} } the completed file is checked
+// before done() runs. The verifier reads the bytes on disk, so the exact file
+// that would be installed is the file that was checked. When the check fails,
+// the file is deleted and fail() gets an error with code UPDATE_UNVERIFIED.
 function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
   const redirectCount = options.redirectCount || 0;
   if (redirectCount > MAX_REDIRECTS) {
@@ -103,12 +110,35 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
     let settled = false;
     let failure = null;
 
+    // The file is complete here. A bad package must never reach the point
+    // where the platform can run it, so the check runs before done().
+    const settleDownloadedFile = () => {
+      if (typeof options.verify !== 'function') {
+        done();
+        return;
+      }
+      const rejectUnverified = (reason) => {
+        const error = new Error(UPDATE_UNVERIFIED_MESSAGE);
+        error.code = 'UPDATE_UNVERIFIED';
+        error.reason = reason || 'signature-mismatch';
+        try { fs.unlinkSync(destPath); } catch (e) {}
+        fail(error);
+      };
+      Promise.resolve()
+        .then(() => options.verify(destPath))
+        .then((result) => {
+          if (result && result.ok) done();
+          else rejectUnverified(result && result.reason);
+        })
+        .catch((verifyError) => rejectUnverified(verifyError && verifyError.reason));
+    };
+
     const finish = (err) => {
       if (settled) return;
       settled = true;
       cleanupAbortListener();
       if (err) fail(err);
-      else done();
+      else settleDownloadedFile();
     };
 
     // Flush whatever arrived before reporting the failure, so a retry can

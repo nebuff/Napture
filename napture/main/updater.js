@@ -60,6 +60,11 @@ const {
   cleanupStaleUpdatePartials
 } = require('../update-session');
 const { flushBrowserData } = require('../update-flush');
+const {
+  verifyUpdateSignature,
+  signatureUrlFor,
+  PINNED_UPDATE_PUBLIC_KEY_PEM
+} = require('../update-signature');
 
 let getUpdaterHtml;
 try {
@@ -328,14 +333,95 @@ function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
 }
 
+// The detached signature that must sit next to every release asset. A missing
+// or unreachable signature is not an error here: the verifier reports it as
+// "missing-signature" and the update is refused.
+const MAX_SIGNATURE_BYTES = 16 * 1024;
+
+function fetchUpdateSignatureText(url, redirectsLeft = 5) {
+  return new Promise((resolve) => {
+    if (!url || !/^https?:\/\//i.test(url)) {
+      resolve('');
+      return;
+    }
+    const client = url.startsWith('https:') ? https : http;
+    let request;
+    try {
+      request = client.get(url, {
+        headers: { 'User-Agent': `Napture/${app.getVersion()}`, Connection: 'close' }
+      }, (res) => {
+        const status = res.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(status) && res.headers.location && redirectsLeft > 0) {
+          res.resume();
+          let nextUrl = '';
+          try { nextUrl = new URL(res.headers.location, url).toString(); } catch (e) { nextUrl = ''; }
+          resolve(nextUrl ? fetchUpdateSignatureText(nextUrl, redirectsLeft - 1) : '');
+          return;
+        }
+        if (status !== 200) {
+          res.resume();
+          resolve('');
+          return;
+        }
+        let text = '';
+        let tooBig = false;
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          if (tooBig) return;
+          text += chunk;
+          if (text.length > MAX_SIGNATURE_BYTES) {
+            tooBig = true;
+            text = '';
+            try { res.destroy(); } catch (e) {}
+          }
+        });
+        res.on('end', () => resolve(tooBig ? '' : text));
+        res.on('error', () => resolve(''));
+      });
+    } catch (e) {
+      resolve('');
+      return;
+    }
+    request.on('error', () => resolve(''));
+    request.setTimeout(15000, () => {
+      try { request.destroy(); } catch (e) {}
+      resolve('');
+    });
+  });
+}
+
+// Reads the bytes on disk and checks them against the pinned key. The signature
+// is a detached release asset, never a value taken from the update server, so a
+// package that does not match the published signature cannot pass.
+async function verifyDownloadedUpdate(filePath, downloadUrl) {
+  let signatureText = '';
+  try {
+    signatureText = await fetchUpdateSignatureText(signatureUrlFor(downloadUrl));
+  } catch (e) {
+    signatureText = '';
+  }
+  let data;
+  try {
+    data = fs.readFileSync(filePath);
+  } catch (e) {
+    return { ok: false, reason: 'unreadable-file' };
+  }
+  return verifyUpdateSignature(data, signatureText, PINNED_UPDATE_PUBLIC_KEY_PEM);
+}
+
 // Streams an update package into destPath, emitting the same progress events the
 // updater window renders for the zip flow. The retry/resume logic lives in
 // update-download.js so it can be tested without Electron.
+//
+// Every caller (automatic install, zip extract, manual package download) goes
+// through here, and the verifier below is always attached, so no download can
+// reach an installer or an extract step without a valid signature.
 function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
   downloadFile(url, destPath, done, fail, {
     ...options,
     userAgent: `Napture/${app.getVersion()}`,
-    onProgress: sendUpdaterProgress
+    onProgress: sendUpdaterProgress,
+    verify: (filePath) => verifyDownloadedUpdate(filePath, url)
   });
 }
 

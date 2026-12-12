@@ -68,7 +68,9 @@ function buildLinuxPackageCommand(installKind, filePath, options = {}) {
     if (zypper) {
       return {
         command: zypper,
-        args: ['--non-interactive', 'install', '--allow-unsigned-rpm', filePath],
+        // No --allow-unsigned-rpm: the rpm must carry a real signature as well
+        // as passing Napture's own update signature check.
+        args: ['--non-interactive', 'install', filePath],
         manager: 'zypper'
       };
     }
@@ -295,7 +297,6 @@ if [ "$INSTALLED" != "1" ]; then
   fi
 fi
 
-xattr -dr com.apple.quarantine "$TARGET" >/dev/null 2>&1 || true
 open -n "$TARGET"
 rm -f "$DMG" "$0"
 `;
