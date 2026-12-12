@@ -156,9 +156,9 @@ describe('GitHub Actions release draft workflow', () => {
 
     expect(script).toContain('source "$(dirname -- "$0")/lib.sh"');
     expect(script).toContain('ensure_draft_release');
-    expect(script).toContain('upload_assets "Windows" "napture-$VERSION-*-windows*.exe"');
-    expect(script).toContain('upload_assets "Linux" "napture-$VERSION-*-linux.AppImage"');
-    expect(script).toContain('upload_assets "macOS" "napture-$VERSION-*-macos.dmg"');
+    expect(script).toContain('upload_assets "Windows" "napture-$VERSION-*windows*.exe"');
+    expect(script).toContain('upload_assets "Linux" "napture-$VERSION-*linux*.AppImage"');
+    expect(script).toContain('upload_assets "macOS" "napture-$VERSION-*macos*.dmg"');
   });
 
   test('points at the release scripts when the checkout does not match state.json', () => {
