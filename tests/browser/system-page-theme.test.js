@@ -4,7 +4,6 @@ describe('System page dynamic-background tint', () => {
   it('recognises only the full-page system surfaces', () => {
     expect(isSystemPageUrl('napture://settings')).toBe(true);
     expect(isSystemPageUrl('napture://history/')).toBe(true);
-    expect(isSystemPageUrl('ne://downloads')).toBe(true);
     expect(isSystemPageUrl('napture://grimoire')).toBe(true);
     expect(isSystemPageUrl('napture://welcome')).toBe(false);
     expect(isSystemPageUrl('napture://about')).toBe(true);

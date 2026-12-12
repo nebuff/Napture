@@ -52,7 +52,6 @@ beforeEach(() => {
   window.naptureAPI.hideOmnibarPopup = jest.fn();
   addressInput.value = '';
   setRendererSetting('searchEngine', 'duckduckgo');
-  setRendererSetting('neProtocolEnabled', true);
   setRendererSetting('switchToExistingTab', true);
 });
 
@@ -60,6 +59,7 @@ describe('Address bar submit decisions', () => {
   describe('inputs that navigate as URLs', () => {
     it.each([
       ['example.com', 'https://example.com'],
+      ['neflare.ne', 'https://neflare.ne'],
       ['github.com/nebuff/Napture', 'https://github.com/nebuff/Napture'],
       ['example.com:8080', 'https://example.com:8080'],
       ['example.com:8080/docs?lang=en', 'https://example.com:8080/docs?lang=en'],
@@ -79,24 +79,6 @@ describe('Address bar submit decisions', () => {
 
       expect(navigate).toHaveBeenCalledTimes(1);
       expect(navigate).toHaveBeenCalledWith(expected);
-    });
-
-    it('adds the ne:// scheme to Neweb domains', () => {
-      submit('neflare.ne');
-      expect(navigate).toHaveBeenCalledWith('ne://neflare.ne');
-    });
-
-    it('keeps explicit ne:// URLs as typed', () => {
-      submit('ne://example.ne/blog/post');
-      expect(navigate).toHaveBeenCalledWith('ne://example.ne/blog/post');
-    });
-
-    it('falls back to https for ne domains when the protocol is disabled', () => {
-      setRendererSetting('neProtocolEnabled', false);
-
-      submit('neflare.ne/path');
-
-      expect(navigate).toHaveBeenCalledWith('https://neflare.ne/path');
     });
 
     it('updates the active tab URL and title for the loaded page', () => {

@@ -203,7 +203,7 @@ let recentVisits = new Map();
 
 function addHistory(url, title, faviconUrl, forcedTimestamp = null) {
   if (!db) initDB();
-  if (url === 'about:blank' || url.startsWith('napture://') || url.startsWith('ne://')) return;
+  if (url === 'about:blank' || url.startsWith('napture://')) return;
 
   const now = forcedTimestamp || Date.now();
 

@@ -101,12 +101,6 @@ describe('History DB', () => {
       expect(results[0].favicon_url).toBe('');
     });
 
-    it('should ignore ne:// protocol URLs', () => {
-      history.addHistory('ne://welcome', 'Welcome', '');
-      const results = history.searchHistory('', 10);
-      expect(results.length).toBe(0);
-    });
-
     it('should increment visit_count on subsequent visits (when unthrottled)', () => {
       const t0 = 1000000;
       history.addHistory('https://example.com', 'Example', '', t0);

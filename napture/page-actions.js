@@ -114,7 +114,6 @@
     const value = typeof url === 'string' ? url : '';
     if (value.startsWith('https://')) return translate('security_secure_https');
     if (value.startsWith('napture://')) return translate('security_system_page');
-    if (value.startsWith('ne://')) return translate('security_ne_protocol');
     if (value.startsWith('file://')) return translate('security_local_file');
     return translate('security_not_secure_http');
   }

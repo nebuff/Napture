@@ -115,7 +115,7 @@ describe('Favicon byte relay helpers', () => {
     expect(isAnalyzableFaviconUrl('data:image/png;base64,AAAA')).toBe(true);
     expect(isAnalyzableFaviconUrl('data:text/html,<b>hi</b>')).toBe(false);
     expect(isAnalyzableFaviconUrl('file:///etc/passwd')).toBe(false);
-    expect(isAnalyzableFaviconUrl('ne://welcome')).toBe(false);
+    expect(isAnalyzableFaviconUrl('ftp://welcome')).toBe(false);
     expect(isAnalyzableFaviconUrl('javascript:alert(1)')).toBe(false);
     expect(isAnalyzableFaviconUrl('')).toBe(false);
     expect(isAnalyzableFaviconUrl(null)).toBe(false);

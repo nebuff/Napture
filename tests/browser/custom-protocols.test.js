@@ -22,17 +22,14 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
     it('resolves welcome route for napture://welcome and napture://newtab', () => {
       expect(getRouteFromUrl('napture://welcome')).toBe('welcome');
       expect(getRouteFromUrl('napture://newtab')).toBe('welcome');
-      expect(getRouteFromUrl('ne://start')).toBe('welcome');
     });
 
     it('resolves settings route for napture://settings', () => {
       expect(getRouteFromUrl('napture://settings')).toBe('settings');
-      expect(getRouteFromUrl('ne://settings')).toBe('settings');
     });
 
     it('resolves history route for napture://history', () => {
       expect(getRouteFromUrl('napture://history')).toBe('history');
-      expect(getRouteFromUrl('ne://history')).toBe('history');
     });
 
     it('resolves keyboard shortcuts route for napture://keyboard', () => {
@@ -40,11 +37,9 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
       expect(getRouteFromUrl('napture://shortcuts')).toBe('keyboard');
     });
 
-    it('resolves force update route for napture://update-force, ne://update-force, and napture://force-update', () => {
+    it('resolves force update route for napture://update-force and napture://force-update', () => {
       expect(getRouteFromUrl('napture://update-force')).toBe('update-force');
-      expect(getRouteFromUrl('ne://update-force')).toBe('update-force');
       expect(getRouteFromUrl('napture://force-update')).toBe('update-force');
-      expect(getRouteFromUrl('ne://force-update')).toBe('update-force');
     });
 
     it('resolves error route for napture://error', () => {

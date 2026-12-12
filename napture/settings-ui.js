@@ -1,12 +1,11 @@
 // Napture Complete Settings Suite - Flat Design System with Live Runtime Binding
 // Napture Browser Settings Panel - Preference tabs, theme switching, and config sync
-let fs, path, getSetting, setSetting, getAllSettings, saveAllSettings, getAppVersions, isNeProtocolSupported, i18n, containerStore;
+let fs, path, getSetting, setSetting, getAllSettings, saveAllSettings, getAppVersions, i18n, containerStore;
 if (typeof require !== 'undefined') {
   fs = require('fs');
   path = require('path');
   const utils = require('./shared-utils');
   getAppVersions = utils.getAppVersions;
-  isNeProtocolSupported = utils.isNeProtocolSupported;
   const hist = require('./db/history');
   getSetting = hist.getSetting;
   setSetting = hist.setSetting;
@@ -228,7 +227,6 @@ function currentPanelLayout(settings) {
 }
 
 function getDefaultSettings() {
-  const isNeEnabled = typeof isNeProtocolSupported === 'function' ? isNeProtocolSupported() : true;
   return {
     // 1. Appearance & Features
     dynamicBackground: true,
@@ -280,17 +278,10 @@ function getDefaultSettings() {
     performanceMode: 'balanced',
     hardwareAcceleration: true,
 
-    // 9. Protocols & Decentralized Web
-    neProtocolEnabled: isNeEnabled,
-    neResolvers: JSON.stringify([
-      { host: '147.185.221.231', port: 65246, name: 'Lucnas' },
-      { host: '147.185.221.231', port: 21811, name: 'Sanas' }
-    ]),
-
-    // 10. Quick Site Snippets
+    // 9. Quick Site Snippets
     snippets: JSON.stringify([]),
 
-    // 11. Software Updates
+    // 10. Software Updates
     updateChannel: 'stable'
   };
 }
@@ -305,7 +296,6 @@ function buildSettingsPage(options = {}) {
   const savedPanelLayouts = sanitizeCustomPanelLayouts(settings.customPanelLayouts);
   const livePanelLayout = currentPanelLayout(settings);
   const { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion } = getAppVersions();
-  const neSupported = typeof isNeProtocolSupported === 'function' ? isNeProtocolSupported() : true;
 
   const versions = {
     electron: electronVersion,
@@ -331,9 +321,6 @@ function buildSettingsPage(options = {}) {
     { target: 'languages', label: t('nav_languages'), icon: 'globe' },
     { target: 'system', label: t('nav_system'), icon: 'system' }
   ];
-  if (neSupported) {
-    navEntries.push({ target: 'protocols', label: t('nav_protocols'), icon: 'protocols' });
-  }
   navEntries.push({ target: 'default-browser', label: t('nav_default_browser'), icon: 'browser' });
   if (devMode) {
     navEntries.push({ target: 'dev', label: 'Developer', icon: 'dev', className: 'nb-nav__item--dev' });
@@ -361,7 +348,7 @@ function buildSettingsPage(options = {}) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ne: file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: napture: ne: file:; connect-src 'self' napture: http: https: ws: wss:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: napture: file:; connect-src 'self' napture: http: https: ws: wss:;">
   <title>Settings</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1855,74 +1842,6 @@ function buildSettingsPage(options = {}) {
       flex: 1;
     }
 
-    /* Protocols & Resolver Cluster Styles */
-    .resolver-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 18px;
-      border-bottom: 1px solid var(--border-color);
-      transition: background-color 0.15s ease;
-    }
-    .resolver-item:last-child {
-      border-bottom: none;
-    }
-    .resolver-item:hover {
-      background-color: var(--bg-hover);
-    }
-    .resolver-meta {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-    }
-    .resolver-priority {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-muted);
-      width: 16px;
-      text-align: center;
-      flex-shrink: 0;
-    }
-    .resolver-info {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .resolver-name {
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--text-primary);
-    }
-    .resolver-endpoint {
-      font-size: 12px;
-      color: var(--text-muted);
-      font-family: var(--font-mono, monospace);
-    }
-    .resolver-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .resolver-badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 500;
-    }
-    .resolver-badge.online {
-      background: rgba(52, 211, 153, 0.12);
-      color: #34d399;
-    }
-    .resolver-badge.offline {
-      background: rgba(248, 113, 113, 0.12);
-      color: #f87171;
-    }
-    .resolver-badge.testing {
-      background: rgba(127, 140, 255, 0.12);
-      color: var(--accent);
-    }
     .extension-row-icon {
       width: 28px;
       height: 28px;
@@ -2444,60 +2363,6 @@ function buildSettingsPage(options = {}) {
             </div>
           </div>
         </div>
-
-        ${neSupported ? `
-        <!-- SECTION: Protocols & Neweb (ne://) -->
-        <div class="section" id="sec-protocols">
-          <div class="section-header"><h2 class="section-title">${t('sec_protocols')}</h2></div>
-
-          <div class="card-group">
-            <div class="card-row">
-              <div class="row-info">
-                <div class="row-label">${t('ne_protocol_label')}</div>
-                <div class="row-desc">${t('ne_protocol_desc')}</div>
-              </div>
-              ${elements.switchControl({ id: 'setting-neProtocolEnabled', checked: settings.neProtocolEnabled !== false })}
-            </div>
-            <div class="card-row">
-              <div class="row-info">
-                <div class="row-label">${t('dns_nodes_label')}</div>
-                <div class="row-desc">${t('dns_nodes_desc')}</div>
-              </div>
-              <div style="display: flex; gap: 8px;">
-                <button class="btn nb-btn" id="btn-flush-ne-dns">${t('flush_dns_cache')}</button>
-                <button class="btn nb-btn" id="btn-test-resolvers">${t('test_all')}</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="card-group">
-            <div class="card-row" style="border-bottom: 1px solid var(--border-color);">
-              <div class="row-info">
-                <div class="row-label">${t('neweb_dns_resolvers')}</div>
-                <div class="row-desc">${t('neweb_dns_resolvers_desc')}</div>
-              </div>
-              <button class="btn nb-btn" id="btn-reset-resolvers">${t('reset_factory_nodes')}</button>
-            </div>
-
-            <div id="resolvers-list-container" style="display: flex; flex-direction: column;">
-              <!-- Dynamically populated rows -->
-            </div>
-
-            <div class="card-row" style="border-top: 1px solid var(--border-color); background: rgba(255, 255, 255, 0.015); gap: 10px; flex-wrap: wrap;">
-              <div class="row-info" style="min-width: 140px; flex: 1;">
-                <div class="row-label" style="font-size: 12px; margin-bottom: 2px;">${t('add_node')}</div>
-                <div class="row-desc" style="font-size: 11px;">${t('dns_add_nodes_desc')}</div>
-              </div>
-              <div style="display: flex; gap: 8px; flex: 2; min-width: 280px; align-items: center; justify-content: flex-end; flex-wrap: wrap;">
-                <input type="text" id="new-resolver-name" placeholder="${t('resolver_name_placeholder')}" style="flex: 1; min-width: 100px; padding: 6px 10px; font-size: 12px;">
-                <input type="text" id="new-resolver-host" placeholder="${t('resolver_host_placeholder')}" style="flex: 1.2; min-width: 110px; padding: 6px 10px; font-size: 12px;">
-                <input type="number" id="new-resolver-port" placeholder="${t('resolver_port_placeholder')}" value="53" style="width: 64px; padding: 6px 8px; font-size: 12px;">
-                <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-add-resolver" style="padding: 6px 14px;">${t('add_node')}</button>
-              </div>
-              <div id="add-resolver-error" style="width: 100%; color: var(--danger); font-size: 11.5px; margin-top: 2px; display: none;"></div>
-            </div>
-          </div>
-        </div>` : ''}
 
         <!-- SECTION 10b: Default Browser -->
         <div class="section" id="sec-default-browser">
@@ -5057,222 +4922,9 @@ ${getReleaseNotesSource()}
       }
     }
 
-    ${neSupported ? `
-    // Protocols & Resolver Cluster UI Management
-    const DEFAULT_NE_RESOLVERS = [
-      { host: '147.185.221.231', port: 65246, name: 'Lucnas' },
-      { host: '147.185.221.231', port: 21811, name: 'Sanas' }
-    ];
 
-    let currentResolvers = [];
 
-    async function loadProtocolsUI() {
-      const container = document.getElementById('resolvers-list-container');
-      if (!container) return;
 
-      try {
-        if (window.naptureAPI && window.naptureAPI.getSettings) {
-          const allSettings = await window.naptureAPI.getSettings();
-          if (allSettings && allSettings.neResolvers) {
-            currentResolvers = JSON.parse(allSettings.neResolvers);
-          } else {
-            currentResolvers = DEFAULT_NE_RESOLVERS;
-          }
-        } else {
-          currentResolvers = DEFAULT_NE_RESOLVERS;
-        }
-      } catch (e) {
-        currentResolvers = DEFAULT_NE_RESOLVERS;
-      }
-
-      renderResolversList();
-    }
-
-    function renderResolversList() {
-      const container = document.getElementById('resolvers-list-container');
-      if (!container) return;
-
-      if (!currentResolvers || currentResolvers.length === 0) {
-        container.innerHTML = '<div style="color: var(--text-muted); font-size: 0.82rem; padding: 14px 18px;">No DNS resolvers configured. Add one below or click Restore Defaults.</div>';
-        return;
-      }
-
-      let html = '';
-      for (let idx = 0; idx < currentResolvers.length; idx++) {
-        const r = currentResolvers[idx];
-        const prio = idx + 1;
-        const name = escapeHtml(r.name || 'Resolver Node');
-        const endpoint = escapeHtml(r.host) + ':' + r.port;
-        const delBtn = currentResolvers.length > 1 ? '<button class="btn nb-btn btn-delete-resolver" data-index="' + idx + '" style="font-size: 11.5px; padding: 4px 8px; color: var(--text-muted);">Delete</button>' : '';
-
-        html += '<div class="resolver-item" data-index="' + idx + '">' +
-          '<div class="resolver-meta">' +
-            '<div class="resolver-priority">' + prio + '</div>' +
-            '<div class="resolver-info">' +
-              '<div class="resolver-name">' + name + '</div>' +
-              '<div class="resolver-endpoint">' + endpoint + '</div>' +
-            '</div>' +
-          '</div>' +
-          '<div class="resolver-actions">' +
-            '<span class="resolver-badge" id="resolver-status-' + idx + '" style="display: none;"></span>' +
-            '<button class="btn nb-btn btn-test-single-resolver" data-index="' + idx + '" style="font-size: 11.5px; padding: 4px 8px;">Test</button>' +
-            delBtn +
-          '</div>' +
-        '</div>';
-      }
-
-      container.innerHTML = html;
-
-      container.querySelectorAll('.btn-delete-resolver').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const idx = parseInt(btn.dataset.index, 10);
-          if (!isNaN(idx) && idx >= 0 && idx < currentResolvers.length) {
-            currentResolvers.splice(idx, 1);
-            if (window.naptureAPI && window.naptureAPI.saveSetting) {
-              await window.naptureAPI.saveSetting('neResolvers', JSON.stringify(currentResolvers));
-            }
-            renderResolversList();
-          }
-        });
-      });
-
-      container.querySelectorAll('.btn-test-single-resolver').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const idx = parseInt(btn.dataset.index, 10);
-          const node = currentResolvers[idx];
-          if (!node) return;
-          const badge = document.getElementById('resolver-status-' + idx);
-          if (badge) {
-            badge.style.display = 'inline-flex';
-            badge.className = 'resolver-badge testing';
-            badge.textContent = 'Pinging...';
-          }
-          btn.disabled = true;
-          if (window.naptureAPI && window.naptureAPI.testNeResolver) {
-            const res = await window.naptureAPI.testNeResolver(node.host, node.port);
-            if (badge) {
-              if (res.ok) {
-                badge.className = 'resolver-badge online';
-                badge.textContent = res.latencyMs + 'ms';
-              } else {
-                badge.className = 'resolver-badge offline';
-                badge.textContent = 'Offline';
-              }
-            }
-          }
-          btn.disabled = false;
-        });
-      });
-    }
-
-    document.getElementById('btn-add-resolver')?.addEventListener('click', async () => {
-      const nameInput = document.getElementById('new-resolver-name');
-      const hostInput = document.getElementById('new-resolver-host');
-      const portInput = document.getElementById('new-resolver-port');
-      const errBox = document.getElementById('add-resolver-error');
-
-      const name = nameInput ? nameInput.value.trim() : '';
-      const host = hostInput ? hostInput.value.trim() : '';
-      const port = parseInt(portInput ? portInput.value : '53', 10);
-
-      if (!host) {
-        if (errBox) { errBox.textContent = 'Please specify an IP address or hostname.'; errBox.style.display = 'block'; }
-        return;
-      }
-      if (isNaN(port) || port < 1 || port > 65535) {
-        if (errBox) { errBox.textContent = 'Port must be between 1 and 65535.'; errBox.style.display = 'block'; }
-        return;
-      }
-      if (errBox) errBox.style.display = 'none';
-
-      currentResolvers.push({
-        host,
-        port,
-        name: name || ('Node (' + host + ')')
-      });
-
-      if (window.naptureAPI && window.naptureAPI.saveSetting) {
-        await window.naptureAPI.saveSetting('neResolvers', JSON.stringify(currentResolvers));
-      }
-
-      if (nameInput) nameInput.value = '';
-      if (hostInput) hostInput.value = '';
-      if (portInput) portInput.value = '53';
-
-      renderResolversList();
-    });
-
-    document.getElementById('btn-reset-resolvers')?.addEventListener('click', async () => {
-      currentResolvers = [...DEFAULT_NE_RESOLVERS];
-      if (window.naptureAPI && window.naptureAPI.saveSetting) {
-        await window.naptureAPI.saveSetting('neResolvers', JSON.stringify(currentResolvers));
-      }
-      renderResolversList();
-    });
-
-    document.getElementById('btn-flush-ne-dns')?.addEventListener('click', async () => {
-      const btn = document.getElementById('btn-flush-ne-dns');
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Flushing...';
-      }
-      if (window.naptureAPI && window.naptureAPI.flushNeDnsCache) {
-        await window.naptureAPI.flushNeDnsCache();
-      }
-      if (btn) {
-        btn.textContent = 'Cache Cleared!';
-        setTimeout(() => {
-          btn.textContent = 'Flush DNS Cache';
-          btn.disabled = false;
-        }, 1500);
-      }
-    });
-
-    document.getElementById('btn-test-resolvers')?.addEventListener('click', async () => {
-      const btn = document.getElementById('btn-test-resolvers');
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Testing...';
-      }
-      await Promise.all(currentResolvers.map(async (node, i) => {
-        const badge = document.getElementById('resolver-status-' + i);
-        if (badge) {
-          badge.style.display = 'inline-flex';
-          badge.className = 'resolver-badge testing';
-          badge.textContent = 'Pinging...';
-        }
-        if (window.naptureAPI && window.naptureAPI.testNeResolver) {
-          const res = await window.naptureAPI.testNeResolver(node.host, node.port);
-          if (badge) {
-            if (res.ok) {
-              badge.className = 'resolver-badge online';
-              badge.textContent = res.latencyMs + 'ms';
-            } else {
-              badge.className = 'resolver-badge offline';
-              badge.textContent = 'Offline';
-            }
-          }
-        }
-      }));
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Test All Resolvers';
-      }
-    });
-    ` : ''}
-
-    // Automatically load Protocols UI immediately on settings page initialization
-    ${neSupported ? `
-    loadProtocolsUI();
-
-    document.querySelector('.nb-nav__item[data-target="protocols"]')?.addEventListener('click', () => {
-      loadProtocolsUI();
-    });
-
-    if (window.location.hash === '#protocols') {
-      loadProtocolsUI();
-    }
-    ` : ''}
 
     // --- Chrome Extension install / management ---
     const extensionsListContainer = document.getElementById('extensions-list-container');

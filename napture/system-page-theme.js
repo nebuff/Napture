@@ -18,7 +18,7 @@ function isSystemPageUrl(url) {
   if (!url) return false;
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== 'napture:' && parsed.protocol !== 'ne:') return false;
+    if (parsed.protocol !== 'napture:') return false;
     return SYSTEM_PAGE_HOSTS.has((parsed.hostname || '').toLowerCase());
   } catch (e) {
     return false;

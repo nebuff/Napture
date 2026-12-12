@@ -328,7 +328,6 @@ describe('Grimoire IPC senders', () => {
     ['a frame inside the grimoire page', from('napture://grimoire', { url: 'napture://grimoire' })],
     ['a frame that is gone', from(null)],
     ['a local file', from('file:///tmp/notes.html')],
-    ['an ne:// site', from('ne://example')],
     ['a frame whose address cannot be read', { senderFrame: { get url() { throw new Error('disposed'); }, parent: null }, sender }]
   ])('refuses every channel from %s', async (name, event) => {
     const win = { id: 1, isDestroyed: () => false, webContents: { send: jest.fn() }, focus: jest.fn() };
@@ -346,7 +345,6 @@ describe('Grimoire IPC senders', () => {
   test.each([
     ['the grimoire page', from('napture://grimoire')],
     ['the settings page in a tab', from('napture://settings')],
-    ['the settings page on ne://', from('ne://settings')],
     ["the settings window's file", from(pathToFileURL(SETTINGS_FILE).href + '#grimoire')]
   ])('answers %s', async (name, event) => {
     const { handlers, link } = harness();

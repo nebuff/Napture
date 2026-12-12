@@ -15,65 +15,6 @@ jest.mock('../../napture/db/history', () => ({
   saveAllSettings: jest.fn()
 }));
 
-describe('Settings UI Protocol Tab Visibility', () => {
-  const versionsPath = path.resolve(__dirname, '../../napture/versions.json');
-  const originalEnv = { ...process.env };
-
-  beforeEach(() => {
-    jest.resetModules();
-    delete require.cache[versionsPath];
-  });
-
-  afterEach(() => {
-    if (originalEnv.DISABLE_NE_PROTOCOL !== undefined) {
-      process.env.DISABLE_NE_PROTOCOL = originalEnv.DISABLE_NE_PROTOCOL;
-    } else {
-      delete process.env.DISABLE_NE_PROTOCOL;
-    }
-    if (originalEnv.ENABLE_NE_PROTOCOL !== undefined) {
-      process.env.ENABLE_NE_PROTOCOL = originalEnv.ENABLE_NE_PROTOCOL;
-    } else {
-      delete process.env.ENABLE_NE_PROTOCOL;
-    }
-  });
-
-  it('includes the Protocols tab and section when ne:// protocol is enabled', () => {
-    delete process.env.DISABLE_NE_PROTOCOL;
-    process.env.ENABLE_NE_PROTOCOL = 'true';
-
-    const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
-
-    expect(html).toContain('data-target="protocols"');
-    expect(html).toContain('id="sec-protocols"');
-    expect(html).toContain('Enable Neweb (ne://) Protocol');
-  });
-
-  it('omits the Protocols tab and section when ne:// protocol is disabled via env var', () => {
-    process.env.DISABLE_NE_PROTOCOL = 'true';
-
-    const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
-
-    expect(html).not.toContain('data-target="protocols"');
-    expect(html).not.toContain('id="sec-protocols"');
-    expect(html).not.toContain('Enable Neweb (ne://) Protocol');
-  });
-
-  it('omits the Protocols tab and section when enableNeProtocol is false in versions.json', () => {
-    jest.doMock(versionsPath, () => ({
-      enableNeProtocol: false
-    }), { virtual: true });
-
-    const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
-
-    expect(html).not.toContain('data-target="protocols"');
-    expect(html).not.toContain('id="sec-protocols"');
-    expect(html).not.toContain('Enable Neweb (ne://) Protocol');
-  });
-});
-
 describe('Settings page dynamic background', () => {
   beforeEach(() => {
     jest.resetModules();
@@ -222,25 +163,8 @@ describe('Inline autocomplete setting', () => {
 });
 
 describe('Settings UI Languages and Options', () => {
-  const versionsPath = path.resolve(__dirname, '../../napture/versions.json');
-  const originalEnv = { ...process.env };
-
   beforeEach(() => {
     jest.resetModules();
-    delete require.cache[versionsPath];
-  });
-
-  afterEach(() => {
-    if (originalEnv.DISABLE_NE_PROTOCOL !== undefined) {
-      process.env.DISABLE_NE_PROTOCOL = originalEnv.DISABLE_NE_PROTOCOL;
-    } else {
-      delete process.env.DISABLE_NE_PROTOCOL;
-    }
-    if (originalEnv.ENABLE_NE_PROTOCOL !== undefined) {
-      process.env.ENABLE_NE_PROTOCOL = originalEnv.ENABLE_NE_PROTOCOL;
-    } else {
-      delete process.env.ENABLE_NE_PROTOCOL;
-    }
   });
 
   it('removes the Optimize Database option', () => {

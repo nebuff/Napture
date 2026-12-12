@@ -31,14 +31,11 @@ describe('Protocol Handler Security and Asset Routing', () => {
     expect(getRouteFromUrl('napture://history')).toBe('history');
     expect(getRouteFromUrl('napture://keyboard')).toBe('keyboard');
     expect(getRouteFromUrl('napture://update-force')).toBe('update-force');
-    expect(getRouteFromUrl('ne://update-force')).toBe('update-force');
     expect(getRouteFromUrl('napture://force-update')).toBe('update-force');
     expect(getRouteFromUrl('napture://logo')).toBe('logo');
     expect(getRouteFromUrl('napture://assets/index.html')).toBe('assets');
     expect(getRouteFromUrl('napture://error')).toBe('error');
     expect(getRouteFromUrl('napture://error/network')).toBe('error');
-    expect(getRouteFromUrl('ne://error')).toBe('error');
-    expect(getRouteFromUrl('ne://error/network?url=https%3A%2F%2Fexample.com&code=-105&desc=ERR_NAME_NOT_RESOLVED')).toBe('error');
   });
 
   it('should render force update page for update-force route', async () => {

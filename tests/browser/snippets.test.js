@@ -69,7 +69,7 @@ describe('Quick Site Snippets Suite', () => {
       expect(snippets.normalizeKey('  .My  Site ')).toBe('MySite');
       expect(snippets.normalizeUrl(' youtube.com ')).toBe('https://youtube.com');
       expect(snippets.normalizeUrl('https://')).toBe('');
-      expect(snippets.normalizeUrl('ne://example.ne')).toBe('ne://example.ne');
+      expect(snippets.normalizeUrl('napture://welcome')).toBe('napture://welcome');
     });
   });
 

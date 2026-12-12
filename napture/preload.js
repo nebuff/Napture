@@ -379,9 +379,6 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return () => ipcRenderer.removeListener('extensions-changed', subscription);
   },
   saveAllSettings: (settings) => ipcRenderer.invoke('save-all-settings', settings),
-  isNeProtocolSupported: () => ipcRenderer.invoke('is-ne-protocol-supported'),
-  flushNeDnsCache: () => ipcRenderer.invoke('flush-ne-dns-cache'),
-  testNeResolver: (host, port) => ipcRenderer.invoke('test-ne-resolver', { host, port }),
   closeSecondaryWindows: () => ipcRenderer.send('close-secondary-windows'),
   onAddressBarFocused: () => ipcRenderer.send('address-bar-focused'),
   getDownloadsHistory: () => ipcRenderer.invoke('get-downloads-history'),

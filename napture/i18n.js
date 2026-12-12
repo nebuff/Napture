@@ -26,7 +26,6 @@ const TRANSLATIONS = {
     nav_downloads: 'Downloads',
     nav_languages: 'Languages',
     nav_system: 'System & Performance',
-    nav_protocols: 'Protocols',
     nav_default_browser: 'Default Browser',
     nav_bookmarks: 'Bookmarks Manager',
     nav_reset: 'Reset & Maintenance',
@@ -246,16 +245,6 @@ const TRANSLATIONS = {
     hw_accel_label: 'Use Hardware Acceleration When Available',
     hw_accel_desc: 'Leverage GPU graphics hardware to render complex animations and WebGL contexts faster',
 
-    // Protocols Section
-    sec_protocols: 'Decentralized Protocols (ne://)',
-    ne_protocol_label: 'Enable Neweb (ne://) Protocol',
-    ne_protocol_desc: 'Enable resolution of decentralized .ne domains via Anycast DNS nodes',
-    dns_nodes_label: 'Authoritative DNS Nodes',
-    dns_nodes_desc: 'Configure the redundant Playit.gg Anycast DNS tunnels used for resolving .ne domains',
-    add_node: 'Add Node',
-    flush_dns_cache: 'Flush DNS Cache',
-    reset_factory_nodes: 'Restore Factory Nodes',
-
     // Default Browser Section
     sec_default_browser: 'Default Browser',
     default_browser_label: 'Make Napture Default',
@@ -411,7 +400,6 @@ const TRANSLATIONS = {
     remote_tab_focusing: 'Focusing...',
     security_secure_https: 'Connection is secure (HTTPS)',
     security_system_page: 'Napture System Page',
-    security_ne_protocol: 'Authoritative Neweb Protocol (ne://)',
     security_local_file: 'Local System File',
     security_not_secure_http: 'Connection is not secure (HTTP)',
     site_information: 'Site information',
@@ -532,13 +520,6 @@ const TRANSLATIONS = {
     containers_site_open_desc: 'This site will open in that container every time.',
     container_for_site: 'Container for this site',
     default_download_dir: 'Default OS Downloads directory',
-    test_all: 'Test All',
-    neweb_dns_resolvers: 'Neweb DNS Resolvers',
-    neweb_dns_resolvers_desc: 'Prioritized resolution cluster. Queries the top node and fails over sequentially if unreachable.',
-    dns_add_nodes_desc: 'Configure additional DNS responder nodes',
-    resolver_name_placeholder: 'Name (optional)',
-    resolver_host_placeholder: 'IP / Host',
-    resolver_port_placeholder: 'Port',
     default_browser_badge: 'Default Browser',
     napture_browser_product: 'Napture Browser',
     update_preparing: 'Preparing download...',
@@ -890,7 +871,6 @@ const TRANSLATIONS = {
     error_continue_anyway: 'Continue anyway',
     error_go_home: 'Go to Home',
     error_site_unreachable: 'Site Unreachable',
-    error_ne_unreachable_desc: 'Napture was unable to resolve this domain across the authoritative Neweb (ne://) DNS cluster.',
     welcome_search_placeholder: 'Search or type a URL...'
   },
 
@@ -907,7 +887,6 @@ const TRANSLATIONS = {
     nav_downloads: 'Downloads (sorry!)',
     nav_languages: 'Languages',
     nav_system: 'System & Performance',
-    nav_protocols: 'Protocols',
     nav_default_browser: 'Default Browser, eh?',
     nav_bookmarks: 'Bookmarks & Favourites',
     nav_reset: 'Reset & Maintenance',
@@ -1041,16 +1020,6 @@ const TRANSLATIONS = {
     hw_accel_label: 'Use Hardware Acceleration When Available',
     hw_accel_desc: 'Leverage GPU graphics hardware to render complex animations and WebGL contexts faster',
 
-    // Protocols Section
-    sec_protocols: 'Decentralised Protocols (ne://)',
-    ne_protocol_label: 'Enable Neweb (ne://) Protocol',
-    ne_protocol_desc: 'Enable resolution of decentralised .ne domains via Anycast DNS nodes',
-    dns_nodes_label: 'Authoritative DNS Nodes',
-    dns_nodes_desc: 'Configure the redundant Playit.gg Anycast DNS tunnels used for resolving .ne domains',
-    add_node: 'Add Node',
-    flush_dns_cache: 'Flush DNS Cache',
-    reset_factory_nodes: 'Restore Factory Nodes',
-
     // Default Browser Section
     sec_default_browser: 'Default Browser',
     default_browser_label: 'Make Napture Default, eh?',
@@ -1141,7 +1110,6 @@ const TRANSLATIONS = {
     nav_downloads: 'D-Downwoads',
     nav_languages: 'Wanguage',
     nav_system: 'System & Pewfowmance',
-    nav_protocols: 'Pwotocows',
     nav_default_browser: 'Defauwt Bwowsew',
     nav_bookmarks: 'Bookmawks Managew',
     nav_reset: 'Weset & Maintenance',
@@ -1274,16 +1242,6 @@ const TRANSLATIONS = {
     perf_perf_sub: 'Unthwottwed fwame wates, high-pwiowity backgwound tab pwocessing, and zoomies! ⚡',
     hw_accel_label: 'Use Hawdwawe Accewewation When Avaiwabwe',
     hw_accel_desc: 'Wevewage GPU gwaphics hawdwawe to wendew compwex animations fasteew! (◕‿◕✿)',
-
-    // Protocols Section
-    sec_protocols: 'Decentwawized Pwotocows (ne://)',
-    ne_protocol_label: 'Enabwe Nyeweb (ne://) Pwotocow',
-    ne_protocol_desc: 'Enabwe wesowution of decentwawized .ne domains via Anycast DNS nyodes',
-    dns_nodes_label: 'Authowitative DNS Nyodes',
-    dns_nodes_desc: 'Configwwe the wedundant Pwayit.gg Anycast DNS tunnyews used fow wesowving .ne domains',
-    add_node: 'Add Nyode',
-    flush_dns_cache: 'Fwwsh DNS Cache',
-    reset_factory_nodes: 'Westowe Factowy Nyodes',
 
     // Default Browser Section
     sec_default_browser: 'Defauwt Bwowsew',

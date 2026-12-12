@@ -80,22 +80,6 @@ function getAppVersions() {
   return { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion };
 }
 
-function isNeProtocolSupported() {
-  try {
-    if (process.env.DISABLE_NE_PROTOCOL === 'true' || process.env.ENABLE_NE_PROTOCOL === 'false') {
-      return false;
-    }
-    if (process.env.ENABLE_NE_PROTOCOL === 'true') {
-      return true;
-    }
-    const data = readVersionsConfig();
-    if (data && (data.enableNeProtocol === false || data.neProtocol === false || data.disableNeProtocol === true)) {
-      return false;
-    }
-  } catch (e) {}
-  return true;
-}
-
 function unwrapRedirectUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
   try {
@@ -347,7 +331,6 @@ module.exports = {
   authPopupLayout,
   getLogoDataUrl,
   getAppVersions,
-  isNeProtocolSupported,
   isBlurBackgroundEnabled,
   unwrapRedirectUrl,
   isAuthOrSensitiveUrl,

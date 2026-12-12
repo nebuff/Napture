@@ -218,11 +218,6 @@ describe('main.js isWelcomeUrl', () => {
       'napture://welcome',
       'napture://start',
       'napture://newtab',
-      'ne:',
-      'ne://',
-      'ne://welcome',
-      'ne://start',
-      'ne://newtab',
       'about:welcome',
       'about:start',
       'about:newtab'
@@ -237,7 +232,6 @@ describe('main.js isWelcomeUrl', () => {
     expect(isWelcomeUrl('https://example.com')).toBe(false);
     expect(isWelcomeUrl('napture://settings')).toBe(false);
     expect(isWelcomeUrl('napture://history')).toBe(false);
-    expect(isWelcomeUrl('ne://about')).toBe(false);
   });
 });
 
