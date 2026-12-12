@@ -643,8 +643,56 @@ svg {
   flex-direction: column;
   width: var(--nb-sidebar-width);
   flex-shrink: 0;
+  min-height: 0;
+  z-index: var(--nb-z-sidebar);
   border-right: 1px solid var(--nb-border-subtle);
   background: var(--nb-bg-sidebar);
+}
+
+/* The header/footer of a full-page sidebar (Settings, History, Downloads). */
+.nb-sidebar__header {
+  display: flex;
+  align-items: center;
+  gap: var(--nb-space-6);
+  flex-shrink: 0;
+  padding: var(--nb-space-8) var(--nb-space-9);
+  border-bottom: 1px solid var(--nb-border-subtle);
+}
+
+.nb-sidebar__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--nb-text-primary);
+}
+
+.nb-sidebar__title {
+  font-size: var(--nb-text-md);
+  font-weight: var(--nb-weight-semibold);
+  color: var(--nb-text-primary);
+  letter-spacing: var(--nb-tracking-tight);
+}
+
+.nb-sidebar__nav {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.nb-sidebar__nav .nb-nav {
+  flex: 1;
+  /* Hover rows slide 2px; keep that motion from creating a horizontal
+     scrollbar inside the sidebar. */
+  overflow-x: hidden;
+}
+
+.nb-sidebar__footer {
+  flex-shrink: 0;
+  padding: var(--nb-space-7);
+  border-top: 1px solid var(--nb-border-subtle);
+  color: var(--nb-text-muted);
+  font-size: var(--nb-text-xs);
+  line-height: var(--nb-leading-normal);
 }
 
 .nb-main {
@@ -712,17 +760,22 @@ svg {
   cursor: pointer;
   user-select: none;
   -webkit-app-region: no-drag;
-  transition: var(--nb-transition-colors), var(--nb-transition-transform),
-    box-shadow var(--nb-duration-fast) ease;
+  transition: var(--nb-transition-colors),
+    transform var(--nb-duration-base) var(--nb-ease-spring),
+    box-shadow var(--nb-duration-base) var(--nb-ease-out);
 }
 
+/* Life-like press: the control squashes into the surface and springs back
+   when released. Hover only changes the fill and outline. */
 .nb-btn:hover {
   background-color: var(--nb-bg-hover);
   border-color: var(--nb-border-strong);
 }
 
 .nb-btn:active {
-  transform: scale(0.98);
+  transform: translateY(0) scale(0.96);
+  box-shadow: var(--nb-shadow-xs);
+  transition-duration: var(--nb-duration-instant);
 }
 
 .nb-btn:focus-visible {
@@ -736,6 +789,8 @@ svg {
   opacity: 0.45;
   cursor: not-allowed;
   pointer-events: none;
+  transform: none;
+  box-shadow: none;
 }
 
 .nb-btn.is-loading {
@@ -760,6 +815,7 @@ svg {
   background-color: var(--nb-accent);
   border-color: var(--nb-accent);
   color: var(--nb-text-on-accent);
+  box-shadow: var(--nb-shadow-xs);
 }
 
 .nb-btn--primary:hover {
@@ -851,16 +907,19 @@ svg {
   color: var(--nb-text-secondary);
   cursor: pointer;
   -webkit-app-region: no-drag;
-  transition: var(--nb-transition-colors), var(--nb-transition-transform);
+  transition: var(--nb-transition-colors),
+    transform var(--nb-duration-base) var(--nb-ease-spring);
 }
 
 .nb-icon-btn:hover:not(:disabled) {
   background: var(--nb-bg-hover);
   color: var(--nb-text-primary);
+  transform: scale(1.06);
 }
 
 .nb-icon-btn:active:not(:disabled) {
-  transform: scale(0.92);
+  transform: scale(0.9);
+  transition-duration: var(--nb-duration-instant);
 }
 
 .nb-icon-btn:disabled {
@@ -1032,8 +1091,13 @@ svg {
   background-color: var(--nb-bg-input);
   border: 1px solid var(--nb-border);
   transition: background-color var(--nb-duration-base) var(--nb-ease-standard),
-    border-color var(--nb-duration-base) ease;
+    border-color var(--nb-duration-base) ease,
+    box-shadow var(--nb-duration-base) var(--nb-ease-out);
   pointer-events: none;
+}
+
+.nb-switch:hover .nb-switch__track {
+  border-color: var(--nb-border-strong);
 }
 
 .nb-switch__track::after {
@@ -1046,7 +1110,9 @@ svg {
   border-radius: var(--nb-radius-full);
   background: var(--nb-white);
   box-shadow: var(--nb-shadow-xs);
-  transition: transform var(--nb-duration-base) var(--nb-ease-spring);
+  transition: transform var(--nb-duration-base) var(--nb-ease-spring),
+    width var(--nb-duration-base) var(--nb-ease-spring),
+    box-shadow var(--nb-duration-base) var(--nb-ease-out);
 }
 
 .nb-switch input:checked + .nb-switch__track {
@@ -1056,6 +1122,18 @@ svg {
 
 .nb-switch input:checked + .nb-switch__track::after {
   transform: translateX(18px);
+  box-shadow: var(--nb-shadow-xs), 0 0 8px var(--nb-accent-glow);
+}
+
+/* Pressing stretches the thumb toward the direction it is travelling, the way
+   a physical toggle deforms under a finger. */
+.nb-switch:active .nb-switch__track::after {
+  width: 20px;
+  transition-duration: var(--nb-duration-fast);
+}
+
+.nb-switch input:checked:active + .nb-switch__track::after {
+  transform: translateX(14px);
 }
 
 .nb-switch input:focus-visible + .nb-switch__track {
@@ -1088,7 +1166,18 @@ svg {
   background: var(--nb-bg-input-soft);
   cursor: pointer;
   flex-shrink: 0;
-  transition: var(--nb-transition-colors);
+  transition: var(--nb-transition-colors),
+    transform var(--nb-duration-base) var(--nb-ease-spring);
+}
+
+.nb-checkbox:hover input:not(:disabled),
+.nb-radio:hover input:not(:disabled) {
+  border-color: var(--nb-accent);
+}
+
+.nb-checkbox input:checked,
+.nb-radio input:checked {
+  animation: nb-check-pop var(--nb-duration-base) var(--nb-ease-spring);
 }
 
 .nb-radio input {
@@ -1132,6 +1221,18 @@ svg {
   background: var(--nb-accent);
   box-shadow: var(--nb-shadow-xs);
   cursor: grab;
+  transition: transform var(--nb-duration-fast) var(--nb-ease-spring),
+    background-color var(--nb-duration-fast) ease;
+}
+
+.nb-range:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+  background: var(--nb-accent-hover);
+}
+
+.nb-range:active::-webkit-slider-thumb {
+  cursor: grabbing;
+  transform: scale(1.05);
 }
 
 /* --------------------------------------------------------------------------
@@ -1159,12 +1260,31 @@ svg {
 
 .nb-card--interactive {
   cursor: pointer;
+  transition: var(--nb-transition-colors),
+    transform var(--nb-duration-base) var(--nb-ease-spring),
+    box-shadow var(--nb-duration-base) var(--nb-ease-out);
 }
 
 .nb-card--interactive:hover {
   border-color: var(--nb-border-strong);
   box-shadow: var(--nb-shadow-md);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+}
+
+.nb-card--interactive:active {
+  transform: translateY(0) scale(0.995);
+  transition-duration: var(--nb-duration-fast);
+}
+
+.nb-card--interactive.is-selected {
+  border-color: var(--nb-accent);
+  background: var(--nb-bg-selected);
+  box-shadow: var(--nb-shadow-focus);
+  animation: nb-select-pop var(--nb-duration-moderate) var(--nb-ease-spring);
+}
+
+.nb-card--interactive.is-selected:hover {
+  border-color: var(--nb-accent-hover);
 }
 
 /* A glass surface that hosts list rows directly (autocomplete, palettes). */
@@ -1237,16 +1357,19 @@ svg {
   font-size: var(--nb-text-base);
   text-align: left;
   cursor: pointer;
-  transition: var(--nb-transition-colors);
+  transition: var(--nb-transition-colors),
+    transform var(--nb-duration-base) var(--nb-ease-spring);
 }
 
 .nb-list-item:hover {
   background: var(--nb-bg-hover);
   color: var(--nb-text-primary);
+  transform: translateX(2px);
 }
 
 .nb-list-item:active {
-  transform: scale(0.995);
+  transform: translateX(0) scale(0.995);
+  transition-duration: var(--nb-duration-instant);
 }
 
 .nb-list-item.is-active,
@@ -1499,6 +1622,7 @@ svg {
   background: var(--nb-popup-accent);
 }
 
+.nb-menu--list .nb-list-item:hover,
 .nb-menu--list .nb-list-item:active {
   transform: none;
 }
@@ -1617,7 +1741,7 @@ svg {
   box-shadow: var(--nb-shadow-popup);
   color: var(--nb-text-primary);
   font-family: var(--nb-font-sans);
-  animation: nb-modal-in var(--nb-duration-moderate) var(--nb-ease-out) forwards;
+  animation: nb-modal-in var(--nb-duration-moderate) var(--nb-ease-spring) forwards;
 }
 
 .nb-modal__dialog--sm { max-width: 360px; }
@@ -1820,8 +1944,7 @@ svg {
   font-weight: var(--nb-weight-semibold);
 }
 
-.nb-tab.is-active::after,
-.nb-tab[aria-selected="true"]::after {
+.nb-tab::after {
   content: '';
   position: absolute;
   left: var(--nb-space-4);
@@ -1830,6 +1953,14 @@ svg {
   height: 2px;
   border-radius: 2px 2px 0 0;
   background: var(--nb-accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform var(--nb-duration-moderate) var(--nb-ease-out);
+}
+
+.nb-tab.is-active::after,
+.nb-tab[aria-selected="true"]::after {
+  transform: scaleX(1);
 }
 
 /* --------------------------------------------------------------------------
@@ -1857,12 +1988,23 @@ svg {
   font-size: var(--nb-text-base);
   font-weight: var(--nb-weight-medium);
   cursor: pointer;
-  transition: var(--nb-transition-colors);
+  transition: var(--nb-transition-colors),
+    transform var(--nb-duration-base) var(--nb-ease-spring);
 }
 
 .nb-nav__item:hover {
   background: var(--nb-bg-hover);
   color: var(--nb-text-primary);
+  transform: translateX(2px);
+}
+
+.nb-nav__item:active {
+  transform: translateX(0) scale(0.99);
+  transition-duration: var(--nb-duration-instant);
+}
+
+.nb-nav__item.is-active:hover {
+  transform: none;
 }
 
 .nb-nav__item.is-active,
@@ -1875,12 +2017,17 @@ svg {
 
 .nb-nav__item svg {
   color: var(--nb-text-muted);
-  transition: color var(--nb-duration-fast) ease;
+  transition: color var(--nb-duration-fast) ease,
+    transform var(--nb-duration-base) var(--nb-ease-spring);
 }
 
 .nb-nav__item:hover svg,
 .nb-nav__item.is-active svg {
   color: var(--nb-accent);
+}
+
+.nb-nav__item:hover svg {
+  transform: scale(1.08);
 }
 
 .nb-nav__badge {
@@ -2074,7 +2221,13 @@ svg {
   font-size: var(--nb-text-xs);
   font-weight: var(--nb-weight-medium);
   cursor: pointer;
-  transition: var(--nb-transition-colors);
+  transition: var(--nb-transition-colors),
+    transform var(--nb-duration-base) var(--nb-ease-spring);
+}
+
+.nb-segmented__item:active {
+  transform: scale(0.95);
+  transition-duration: var(--nb-duration-instant);
 }
 
 .nb-segmented__item:hover {
@@ -2085,6 +2238,7 @@ svg {
   background: var(--nb-bg-elevated);
   color: var(--nb-text-primary);
   box-shadow: var(--nb-shadow-xs);
+  animation: nb-select-pop var(--nb-duration-moderate) var(--nb-ease-spring);
 }
 
 /* --------------------------------------------------------------------------
@@ -2485,6 +2639,18 @@ svg {
 @keyframes nb-shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
+}
+
+@keyframes nb-check-pop {
+  0% { transform: scale(0.82); }
+  60% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+
+@keyframes nb-select-pop {
+  0% { transform: scale(0.96); }
+  60% { transform: scale(1.015); }
+  100% { transform: scale(1); }
 }
 
 /* ==========================================================================

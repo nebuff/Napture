@@ -228,7 +228,7 @@ describe('settings Developer category gating', () => {
     expect(html).not.toContain('UNPACKAGED BUILD ONLY');
     expect(html).not.toContain('dev-banner');
     expect(html).not.toContain('Development tools are active');
-    expect(html).toContain('.nav-item-dev { color: #4ade80; }');
+    expect(html).toContain('.nb-nav__item--dev { color: #4ade80; }');
     expect(html).toContain('data-dev-seed="all"');
     expect(html).toContain('data-dev-seed="tabs"');
     expect(html).toContain('data-dev-seed="pins"');

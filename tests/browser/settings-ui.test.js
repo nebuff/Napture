@@ -464,7 +464,7 @@ describe('Site settings section', () => {
       expect(requestedContainers).toEqual([]);
       expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(0);
 
-      document.querySelector('.nav-item[data-target="sites"]').click();
+      document.querySelector('.nb-nav__item[data-target="sites"]').click();
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(requestedContainers[0]).toBe('none');
       expect(document.querySelectorAll('#site-settings-list .card-row')).toHaveLength(2);

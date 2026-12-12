@@ -208,7 +208,9 @@ describe('Design system - component catalogue', () => {
       '.nb-empty', '.nb-progress', '.nb-progress__bar', '.nb-spinner',
       '.nb-skeleton', '.nb-section', '.nb-divider', '.nb-toolbar',
       '.nb-segmented', '.nb-scroll', '.nb-truncate',
-      '.nb-app', '.nb-shell', '.nb-sidebar', '.nb-main', '.nb-content',
+      '.nb-app', '.nb-shell', '.nb-sidebar', '.nb-sidebar__header',
+      '.nb-sidebar__title', '.nb-sidebar__nav', '.nb-sidebar__footer',
+      '.nb-main', '.nb-content',
       '.nb-u-hidden', '.nb-u-grow', '.nb-u-sr-only'
     ];
     selectors.forEach((selector) => {
@@ -217,7 +219,8 @@ describe('Design system - component catalogue', () => {
   });
 
   it('keeps animation definitions in the system layer', () => {
-    ['nb-spin', 'nb-fade-in', 'nb-pop-in', 'nb-modal-in', 'nb-indeterminate']
+    ['nb-spin', 'nb-fade-in', 'nb-pop-in', 'nb-modal-in', 'nb-indeterminate',
+      'nb-check-pop', 'nb-select-pop']
       .forEach((name) => expect(css).toContain(`@keyframes ${name}`));
     expect(css).toContain('prefers-reduced-motion');
   });
@@ -267,6 +270,13 @@ describe('Design system - adoption', () => {
       expect(html).toContain('data-nb-surface="page"');
       expect(html).toContain('--nb-accent');
       expect(html).toContain('.nb-btn');
+
+      // The shell and its controls come from the elements library, not from
+      // page-local copies of the component markup.
+      expect(html).toContain('class="nb-sidebar"');
+      expect(html).toContain('class="nb-nav nb-scroll"');
+      expect(html).not.toContain('<label class="switch"');
+      expect(html).not.toMatch(/class="btn(?! nb-btn)/);
     });
 
     // The setup wizard is its own window like What's New, so it uses the
