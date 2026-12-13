@@ -123,6 +123,34 @@ describe('main.js escapeHtml', () => {
   });
 });
 
+describe('main.js safeDownloadFileName', () => {
+  const { safeDownloadFileName } = loadFunctions(['safeDownloadFileName']);
+
+  test('keeps a plain name and its extension', () => {
+    expect(safeDownloadFileName('report.pdf')).toBe('report.pdf');
+    expect(safeDownloadFileName('archive.tar.gz')).toBe('archive.tar.gz');
+  });
+
+  test('reduces a name with a parent folder part', () => {
+    expect(safeDownloadFileName('../report.pdf')).toBe('report.pdf');
+    expect(safeDownloadFileName('../../etc/passwd')).toBe('passwd');
+    expect(safeDownloadFileName('..\\..\\report.pdf')).toBe('report.pdf');
+  });
+
+  test('reduces a name with a separator', () => {
+    expect(safeDownloadFileName('folder/report.pdf')).toBe('report.pdf');
+    expect(safeDownloadFileName('/tmp/report.pdf')).toBe('report.pdf');
+    expect(safeDownloadFileName('.hidden.txt')).toBe('hidden.txt');
+  });
+
+  test('falls back to the default name when only dots are left', () => {
+    expect(safeDownloadFileName('..')).toBe('download');
+    expect(safeDownloadFileName('../')).toBe('download');
+    expect(safeDownloadFileName('...')).toBe('download');
+    expect(safeDownloadFileName('')).toBe('download');
+  });
+});
+
 describe('main.js executeContextMenuRole', () => {
   function loadRole() {
     const pending = [];

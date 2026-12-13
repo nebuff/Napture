@@ -7272,6 +7272,18 @@ function decryptChromiumCookieValue(encryptedValue, hostKey) {
 }
 
 // Depth-bounded search for directories that hold a given browser database file.
+// A download name becomes one plain file name: no folder part, no leading dot
+// or separator, and no separator left anywhere. The extension stays.
+function safeDownloadFileName(rawName) {
+  const segments = String(rawName || '').split(/[\\/]+/);
+  let name = segments[segments.length - 1] || '';
+  name = name.replace(/^[.\s]+/, '');
+  name = name.replace(/[\\/]+/g, '_');
+  name = name.trim();
+  return name || 'download';
+}
+
+// Depth-bounded search for directories that hold a given browser database file.
 function findDirsWithFile(rootDir, fileName, maxDepth = 4) {
   const dirs = [];
   const walk = (dir, depth) => {
@@ -8542,7 +8554,7 @@ app.whenReady().then(async () => {
   function handleWillDownload(event, item) {
     const configuredDir = getSetting('downloadPath', app.getPath('downloads'));
     const downloadsDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
-    const name = item.getFilename();
+    const name = safeDownloadFileName(item.getFilename());
     let savePath = path.join(downloadsDir, name);
 
     // Auto-deduplicate filename if file already exists in Downloads
