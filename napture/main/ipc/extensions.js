@@ -1,6 +1,14 @@
 // Extension IPC: toolbar popup lifecycle, the chrome.tabs / chrome.windows
 // bridge and the extension store commands. Extension state and the popup
 // machinery stay in the main process; this module only maps channels onto it.
+const {
+  createTabAccess,
+  tabsForAccess,
+  tabForAccess,
+  windowsForAccess,
+  checkTabNavigation
+} = require('../../extension-tab-access');
+
 module.exports = function registerExtensionIpc(deps) {
   const {
     ipcMain,
@@ -35,6 +43,18 @@ module.exports = function registerExtensionIpc(deps) {
     getExtensionPopupZoomFactor
   } = deps;
 
+  // The extension that sent the message, taken from the page the message came
+  // from. A caller cannot name another extension, and an id that does not match
+  // an installed extension gets no tab data at all.
+  function tabAccessFor(event) {
+    const id = extensionIdFromWebContents(event && event.sender, event && event.senderFrame);
+    if (!id) return null;
+    let declared = null;
+    try { declared = extensionHost.getPermissions(id); } catch (e) { declared = null; }
+    if (!declared) return null;
+    return createTabAccess(declared);
+  }
+
   ipcMain.on('extensions:popup-resize', (event, measurement) => {
     const extensionPopupView = getExtensionPopupView();
     if (extensionPopupView && extensionPopupView.webContents === event.sender) {
@@ -63,7 +83,11 @@ module.exports = function registerExtensionIpc(deps) {
     if (win && !win.isDestroyed()) hideExtensionPopup(win);
   });
 
-  ipcMain.handle('extensions:tabs-create', (event, props) => openExtensionTab(props, event.sender));
+  ipcMain.handle('extensions:tabs-create', (event, props) => {
+    const access = tabAccessFor(event);
+    if (!access) return null;
+    return tabForAccess(access, openExtensionTab(props, event.sender));
+  });
 
   // chrome.windows.create is how extensions open a persistent popout: Bitwarden
   // routes its import page through one, so a missing method left the menu item
@@ -71,6 +95,8 @@ module.exports = function registerExtensionIpc(deps) {
   // extension sign-in and settings links; the page outlives the toolbar popup
   // closing itself and the extension gets back the window descriptor it asked for.
   ipcMain.handle('extensions:windows-create', (event, options) => {
+    const access = tabAccessFor(event);
+    if (!access) return null;
     const request = options && typeof options === 'object' ? options : {};
     const win = getExtensionTargetWindow(event.sender) || BrowserWindow.fromWebContents(event.sender);
     if (!win || win.isDestroyed()) return null;
@@ -80,7 +106,7 @@ module.exports = function registerExtensionIpc(deps) {
     );
     const windowInfo = collectExtensionWindows(false).find((entry) => entry.id === win.id) || null;
     if (!windowInfo) return null;
-    windowInfo.tabs = getWindowTabsSnapshot(win).concat(tab ? [tab] : []);
+    windowInfo.tabs = tabsForAccess(access, getWindowTabsSnapshot(win).concat(tab ? [tab] : []));
     return windowInfo;
   });
 
@@ -90,12 +116,16 @@ module.exports = function registerExtensionIpc(deps) {
     refreshExtensionContextMenus(extensionId).catch(() => {});
   });
 
-  ipcMain.handle('extensions:tabs-update', (event, { id, props }) => {
+  ipcMain.handle('extensions:tabs-update', async (event, { id, props }) => {
+    const access = tabAccessFor(event);
+    if (!access) return null;
     const request = props || {};
     const synthetic = extensionTabs.get(id);
     if (synthetic) {
       const nextUrl = typeof request.url === 'string' ? request.url : '';
       if (nextUrl && nextUrl !== synthetic.url) {
+        const check = checkTabNavigation(access, synthetic.url, nextUrl);
+        if (!check.ok) throw new Error(check.error);
         synthetic.url = nextUrl;
         const win = getExtensionTargetWindow(event.sender);
         if (win && !win.isDestroyed()) {
@@ -105,12 +135,16 @@ module.exports = function registerExtensionIpc(deps) {
           win.webContents.send('open-url-in-new-tab', { url: nextUrl });
         }
       }
-      return synthetic;
+      return tabForAccess(access, synthetic);
     }
 
     const location = findRealTabLocation(id);
     if (!location) return null;
     if (typeof request.url === 'string' && request.url && location.view) {
+      let currentUrl = '';
+      try { currentUrl = location.view.webContents.getURL() || ''; } catch (e) { currentUrl = ''; }
+      const check = checkTabNavigation(access, currentUrl, request.url);
+      if (!check.ok) throw new Error(check.error);
       try { location.view.webContents.loadURL(request.url); } catch (e) {}
     }
     if (request.active === true) {
@@ -121,16 +155,22 @@ module.exports = function registerExtensionIpc(deps) {
         location.win.webContents.send('activate-tab', { tabId: id });
       } catch (e) {}
     }
-    return collectExtensionTabs().find((tab) => tab.id === id) || null;
+    const updated = collectExtensionTabs().find((tab) => tab.id === id) || null;
+    return tabForAccess(access, updated);
   });
 
   ipcMain.handle('extensions:tabs-get', (event, id) => {
-    return collectExtensionTabs().find((tab) => tab.id === id) || null;
+    const access = tabAccessFor(event);
+    if (!access) return null;
+    const tab = collectExtensionTabs().find((entry) => entry.id === id) || null;
+    return tabForAccess(access, tab);
   });
 
   // Chrome returns undefined from tabs.getCurrent() outside a tab (popup) and the
   // calling tab itself when the extension page runs in a normal tab.
   ipcMain.handle('extensions:tabs-get-current', (event) => {
+    const access = tabAccessFor(event);
+    if (!access) return null;
     const win = getWindowFromWebContents(event.sender);
     if (!win || win.isDestroyed()) return null;
     const state = getWindowState(win);
@@ -138,7 +178,8 @@ module.exports = function registerExtensionIpc(deps) {
     for (const tabId of state.tabs) {
       const view = tabViews.get(tabId);
       if (view && view.webContents === event.sender) {
-        return getWindowTabsSnapshot(win).find((tab) => tab.id === tabId) || null;
+        const tab = getWindowTabsSnapshot(win).find((entry) => entry.id === tabId) || null;
+        return tabForAccess(access, tab);
       }
     }
     return null;
@@ -152,13 +193,16 @@ module.exports = function registerExtensionIpc(deps) {
   });
 
   ipcMain.handle('extensions:tabs-query', (event, query) => {
+    const access = tabAccessFor(event);
+    if (!access) return [];
     const senderWin = getWindowFromWebContents(event.sender);
     const focusedWin = BrowserWindow.getFocusedWindow();
     const context = {
       currentWindowId: senderWin && !senderWin.isDestroyed() ? senderWin.id : -1,
       lastFocusedWindowId: focusedWin && !focusedWin.isDestroyed() ? focusedWin.id : -1
     };
-    return collectExtensionTabs().filter((tab) => tabMatchesQuery(tab, query || {}, context));
+    const matches = collectExtensionTabs().filter((tab) => tabMatchesQuery(tab, query || {}, context));
+    return tabsForAccess(access, matches);
   });
 
   // Service workers cannot reach the tab bridge. Extension popups publish this
@@ -166,9 +210,14 @@ module.exports = function registerExtensionIpc(deps) {
   // worker's chrome.tabs shim answer background queries (Proton Pass asks its
   // worker about the active tab when the popup opens).
   ipcMain.on('extensions:tabs-snapshot', (event) => {
+    const access = tabAccessFor(event);
     const win = getWindowFromWebContents(event.sender);
+    if (!access) {
+      event.returnValue = { windowId: null, updatedAt: Date.now(), tabs: [] };
+      return;
+    }
     event.returnValue = win && !win.isDestroyed()
-      ? { windowId: win.id, updatedAt: Date.now(), tabs: getWindowTabsSnapshot(win) }
+      ? { windowId: win.id, updatedAt: Date.now(), tabs: tabsForAccess(access, getWindowTabsSnapshot(win)) }
       : { windowId: null, updatedAt: Date.now(), tabs: [] };
   });
 
@@ -180,20 +229,28 @@ module.exports = function registerExtensionIpc(deps) {
   });
 
   ipcMain.handle('extensions:windows-get-all', (event, options) => {
-    return collectExtensionWindows(!!(options && options.populate));
+    const access = tabAccessFor(event);
+    if (!access) return [];
+    return windowsForAccess(access, collectExtensionWindows(!!(options && options.populate)));
   });
 
   ipcMain.handle('extensions:windows-get', (event, request) => {
+    const access = tabAccessFor(event);
+    if (!access) return null;
     const id = request && typeof request === 'object' ? request.id : request;
     const options = request && typeof request === 'object' ? request.options : null;
     const windows = collectExtensionWindows(!!(options && options.populate));
-    if (id === -2) return windows.find((win) => win.focused) || windows[0] || null;
-    return windows.find((win) => win.id === id) || null;
+    const found = id === -2 ? (windows.find((win) => win.focused) || windows[0] || null)
+      : (windows.find((win) => win.id === id) || null);
+    return found ? windowsForAccess(access, [found])[0] || null : null;
   });
 
   ipcMain.handle('extensions:windows-get-last-focused', (event, options) => {
+    const access = tabAccessFor(event);
+    if (!access) return null;
     const windows = collectExtensionWindows(!!(options && options.populate));
-    return windows.find((win) => win.focused) || windows[0] || null;
+    const found = windows.find((win) => win.focused) || windows[0] || null;
+    return found ? windowsForAccess(access, [found])[0] || null : null;
   });
 
   ipcMain.handle('extensions:list', () => extensionHost.list());
