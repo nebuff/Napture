@@ -110,9 +110,10 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
     it('compiles every inline script on the new tab page', async () => {
       const res = handleCustomProtocolRequest({ url: 'napture://welcome' });
       const text = await res.text();
-      const scripts = getInlineScripts(text);
+      const pageScript = fs.readFileSync(path.resolve(__dirname, '../../napture/pages/welcome-page.js'), 'utf8');
+      const coreScript = fs.readFileSync(path.resolve(__dirname, '../../napture/renderer/snippets-core.js'), 'utf8');
+      const scripts = [coreScript, pageScript];
 
-      expect(scripts.length).toBeGreaterThan(0);
       scripts.forEach((source) => {
         expect(() => new Function(source)).not.toThrow();
       });
@@ -122,15 +123,17 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
       const res = handleCustomProtocolRequest({ url: 'napture://welcome' });
       const text = await res.text();
 
-      expect(text).toContain('NaptureSnippets = factory()');
-      expect(text).toContain('var snippetList');
-      expect(text).toContain('NaptureSnippets.resolve(q, snippetList)');
-      expect(text).toContain('NaptureSnippets.suggestions(val, snippetList)');
-      expect(text).toContain('acceptInlineCompletion()');
-      expect(text).toContain('e.key === "Tab" || e.key === "ArrowRight"');
+      const sources = text + fs.readFileSync(path.resolve(__dirname, '../../napture/pages/welcome-page.js'), 'utf8')
+        + fs.readFileSync(path.resolve(__dirname, '../../napture/renderer/snippets-core.js'), 'utf8');
+      expect(sources).toContain('NaptureSnippets = factory()');
+      expect(sources).toContain('var snippetList');
+      expect(sources).toContain('NaptureSnippets.resolve(q, snippetList)');
+      expect(sources).toContain('NaptureSnippets.suggestions(val, snippetList)');
+      expect(sources).toContain('acceptInlineCompletion()');
+      expect(sources).toContain('e.key === "Tab" || e.key === "ArrowRight"');
       // Snippets must win before the search/domain fallbacks.
-      const submitIndex = text.indexOf('NaptureSnippets.resolve(q, snippetList)');
-      const searchFallbackIndex = text.indexOf('targetUrl = searchBaseUrl');
+      const submitIndex = sources.indexOf('NaptureSnippets.resolve(q, snippetList)');
+      const searchFallbackIndex = sources.indexOf('targetUrl = searchBaseUrl');
       expect(submitIndex).toBeGreaterThan(-1);
       expect(searchFallbackIndex).toBeGreaterThan(submitIndex);
     });

@@ -40,6 +40,8 @@ class MinimalResponse {
 global.Response = MinimalResponse;
 global.Headers = MinimalHeaders;
 
+const fs = require('fs');
+const path = require('path');
 const { handleCustomProtocolRequest } = require('../../napture/protocol-handler');
 
 async function flushPromises() {
@@ -55,8 +57,13 @@ async function loadWelcomePage() {
   const html = await response.text();
   const body = html.match(/<body([^>]*)>([\s\S]*)<\/body>/i);
   document.body.innerHTML = body[2];
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
-  scripts.forEach((code) => window.eval(code));
+  // The page loads its code from files; jsdom does not fetch napture://, so the
+  // same files are evaluated here after the JSON block is in the document.
+  const pageFiles = [
+    path.resolve(__dirname, '../../napture/renderer/snippets-core.js'),
+    path.resolve(__dirname, '../../napture/pages/welcome-page.js')
+  ];
+  pageFiles.forEach((file) => window.eval(fs.readFileSync(file, 'utf8')));
 }
 
 async function typeInSearchBox(value) {
