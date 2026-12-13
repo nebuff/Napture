@@ -70,7 +70,6 @@ module.exports = function registerSettingsIpc(deps) {
       blockCookies: 'incognito',
       doNotTrack: false,
       httpsOnly: false,
-      telemetry: false,
       adBlock: true,
       customFilters: '',
       startupMode: 'restore_all',

@@ -466,9 +466,6 @@ const EXCLUDED_SETTINGS_KEYS = new Set([
   'installed_version',
   'update_status',
   'downloadPath',
-  // Telemetry is a choice for this computer, not a preference to copy to another
-  // one, so the setting stays local.
-  'telemetry',
   // This computer's own Grimoire identity and pairings: sealed with this computer's key store, so
   // no other computer can open them, and each computer is paired with the Kindle on its own. The
   // Grimoire 2.4 names stay listed, so a computer still on 2.4 never syncs its keys in here.

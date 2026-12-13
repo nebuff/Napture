@@ -267,7 +267,6 @@ function getDefaultSettings() {
     blockPopups: true,
     blockLocationAccess: true,
     blockMicCamera: true,
-    telemetry: false,
 
     // 7. Languages
     language: 'en-US',
@@ -2225,13 +2224,6 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc">${t('https_only_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-httpsOnly', checked: settings.httpsOnly })}
-            </div>
-            <div class="card-row">
-              <div class="row-info">
-                <div class="row-label">${t('telemetry_label')}</div>
-                <div class="row-desc">${t('telemetry_desc')}</div>
-              </div>
-              ${elements.switchControl({ id: 'setting-telemetry', checked: settings.telemetry === true })}
             </div>
             <div class="card-row">
               <div class="row-info">

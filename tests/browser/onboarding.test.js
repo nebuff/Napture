@@ -276,12 +276,6 @@ describe('onboarding page', () => {
     expect(sharedScriptSource).toContain('NaptureScrollMask');
   });
 
-  it('does not ask about telemetry', () => {
-    expect(html).not.toContain('Help improve Napture');
-    expect(html).not.toContain('data-telemetry');
-    expect(pageScriptSource).not.toContain('telemetry');
-  });
-
   it('lists every setup choice on the final step', () => {
     const markup = html.replace(
       '<script src="onboarding-page.js"></script>',
