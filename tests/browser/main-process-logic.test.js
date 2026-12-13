@@ -419,49 +419,58 @@ describe('main.js decryptChromiumCookieValue', () => {
   });
 });
 
-describe('main.js resolveDownloadItemPath', () => {
+describe('download IPC path checks', () => {
   const DOWNLOADS = '/home/user/Downloads';
 
-  function loadResolve({ configuredDir, existingDirs = [], settings = {} }) {
-    const { resolveDownloadItemPath } = loadFunctions(['resolveDownloadItemPath'], {
-      app: { getPath: (name) => (name === 'downloads' ? DOWNLOADS : `/home/user/${name}`) },
-      fs: { existsSync: (target) => existingDirs.includes(target) },
-      path,
-      getSetting: settingsStub({ downloadPath: configuredDir, ...settings })
-    });
-
-    return resolveDownloadItemPath;
+  function loadResolve({ configuredDir = DOWNLOADS, files = [], history = [], items = new Map() } = {}) {
+    const fns = loadFunctions(
+      ['getDownloadRoots', 'isInsideDownloadFolder', 'isFileOnDisk', 'findRecordedDownload', 'resolveDownloadTarget'],
+      {
+        app: { getPath: (name) => (name === 'downloads' ? DOWNLOADS : `/home/user/${name}`) },
+        fs: {
+          statSync: (target) => {
+            if (!files.includes(target)) throw new Error('missing');
+            return { isFile: () => true };
+          }
+        },
+        path,
+        getSetting: settingsStub({ downloadPath: configuredDir }),
+        getDownloadHistory: () => history,
+        activeDownloadItems: items
+      }
+    );
+    return fns.resolveDownloadTarget;
   }
 
-  test('uses the configured download folder when it exists', () => {
-    const resolve = loadResolve({ configuredDir: '/data/dl', existingDirs: ['/data/dl'] });
+  test('allows a file inside the download folder', () => {
+    const resolve = loadResolve({ configuredDir: '/data/dl', files: ['/data/dl/file.zip'] });
 
-    expect(resolve(null)).toEqual({ targetPath: null, fallbackDir: '/data/dl' });
+    expect(resolve('/data/dl/file.zip')).toMatchObject({ ok: true, filePath: '/data/dl/file.zip' });
   });
 
-  test('falls back to the OS downloads folder when the configured one is missing', () => {
-    const resolve = loadResolve({ configuredDir: '/data/missing', existingDirs: [] });
+  test('refuses a sibling folder with the same prefix', () => {
+    const resolve = loadResolve({ configuredDir: '/data/dl', files: ['/data/dl-other/file.zip'] });
 
-    expect(resolve(undefined)).toEqual({ targetPath: null, fallbackDir: DOWNLOADS });
+    expect(resolve('/data/dl-other/file.zip').ok).toBe(false);
   });
 
-  test('accepts a plain path string', () => {
-    const resolve = loadResolve({ configuredDir: '/data/dl', existingDirs: ['/data/dl'] });
+  test('refuses a relative path and a missing file', () => {
+    const resolve = loadResolve({ configuredDir: '/data/dl', files: [] });
 
-    expect(resolve('/data/dl/file.zip').targetPath).toBe('/data/dl/file.zip');
+    expect(resolve('file.zip').ok).toBe(false);
+    expect(resolve({ path: '/data/dl/gone.zip' }).ok).toBe(false);
   });
 
-  test('prefers itemData.path over the stored name', () => {
-    const resolve = loadResolve({ configuredDir: '/data/dl', existingDirs: ['/data/dl'] });
+  test('uses the recorded name when the download is looked up by id', () => {
+    const resolve = loadResolve({
+      configuredDir: '/data/dl',
+      files: ['/data/dl/recorded.pdf'],
+      history: [{ id: 'dl-1', name: 'recorded.pdf', path: '/data/dl/recorded.pdf' }]
+    });
 
-    expect(resolve({ name: 'file.zip', path: '/other/file.zip' }).targetPath).toBe('/other/file.zip');
-  });
+    const target = resolve({ id: 'dl-1', path: '/elsewhere/claimed.pdf' });
 
-  test('rebuilds a missing path from the file name inside the fallback folder', () => {
-    const resolve = loadResolve({ configuredDir: '/data/dl', existingDirs: ['/data/dl'] });
-
-    expect(resolve({ name: 'report.pdf' }).targetPath).toBe(path.join('/data/dl', 'report.pdf'));
-    expect(resolve({}).targetPath).toBeUndefined();
+    expect(target).toMatchObject({ ok: true, filePath: '/data/dl/recorded.pdf', fileName: 'recorded.pdf' });
   });
 });
 
