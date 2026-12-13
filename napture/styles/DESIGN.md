@@ -678,7 +678,7 @@ Utilities never carry colour/identity — they adjust layout or emphasis only.
 | Settings page | Library sidebar/nav/toggles/buttons; system inlined; `data-nb-surface="page"`. |
 | Downloads page | Library sidebar/nav/buttons; system inlined; `data-nb-surface="page"`. |
 | History page | Library sidebar/nav/buttons; system inlined; `data-nb-surface="page"`. |
-| First-run setup window | Library step rail/toggles/segments/actions; system inlined in its own window; `data-nb-surface="chrome"`, shell and titlebar like What's New, flush step rail; layout cards use `.nb-layout-preview` built from each preset's own panels. |
+| First-run setup window | Centered single-column wizard: a "Meet Napture" hero with the logo and one setup button, then centered icon/title/subtitle screens with described choice cards, progress dots and Back/Next actions. Library toggles/segments/actions; system inlined in its own window; `data-nb-surface="chrome"`, shell and titlebar like What's New; layout cards use `.nb-layout-preview` built from each preset's own panels; the search engine chooser uses described engine cards. |
 | Updater window | Linked; tokens only. |
 | Context menu + omnibar overlays (`main.js`, `omnibar-popup.*`) | Built from `.nb-menu` / `.nb-menu__item`; the design system is inlined into the data-URL context menu. |
 | Address-bar suggestions overlay | `.nb-menu.nb-menu--list` + `.nb-list-item` (`.is-highlighted` for keyboard selection); site palette passed into the data-URL document. |

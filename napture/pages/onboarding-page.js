@@ -3,7 +3,8 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
 
 (function () {
   var DATA = PAGE_DATA.payload;
-  var STEP_COUNT = 5;
+  var STEP_COUNT = 6;
+  var FINAL_STEP = STEP_COUNT - 1;
   var state = {
     step: 0,
     layout: PAGE_DATA.defaultLayoutId,
@@ -15,9 +16,11 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
   };
 
   var screens = Array.prototype.slice.call(document.querySelectorAll('[data-screen]'));
-  var stepItems = Array.prototype.slice.call(document.querySelectorAll('[data-step-label]'));
+  var dots = Array.prototype.slice.call(document.querySelectorAll('.ob-dot'));
   var stepCount = document.getElementById('step-count');
-  var skipButton = document.getElementById('skip');
+  var startButton = document.getElementById('start');
+  var footer = document.getElementById('footer');
+  var dotsRow = document.getElementById('dots');
   var backButton = document.getElementById('back');
   var nextButton = document.getElementById('next');
   var status = document.getElementById('status');
@@ -27,7 +30,8 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
   var overlayDesc = document.getElementById('overlay-desc');
   var overlaySpinner = document.getElementById('overlay-spinner');
   var overlayOk = document.getElementById('overlay-ok');
-  var labels = ["Let's set it up", 'Continue', 'Continue', 'Continue to finish', 'Start browsing'];
+  // The welcome screen owns its own button; every later step uses the footer.
+  var labels = ['', 'Next', 'Next', 'Next', 'Next', 'Start browsing'];
   // The standalone window bridge; the wizard never loads as a tab.
   var api = window.naptureOnboarding || null;
 
@@ -117,11 +121,11 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
     var rows = [
       ['Panel layout', preset.name],
       ['Widgets', enabledWidgetNames()],
+      ['Search engine', engine ? engine.name : state.experience.searchEngine],
       ['Ad & tracker blocker', onOff(state.experience.adBlock)],
       ['HTTPS-only mode', onOff(state.experience.httpsOnly)],
       ['Do Not Track', onOff(state.experience.doNotTrack)],
       ['Third-party cookies', cookieLabel()],
-      ['Search engine', engine ? engine.name : state.experience.searchEngine],
       ['Interface animations', onOff(state.experience.enableAnimations)],
       ['Import', importLabel]
     ];
@@ -136,28 +140,59 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
   }
 
   function render() {
+    var welcome = state.step === 0;
     screens.forEach(function (screen, index) {
       if (index === state.step) screen.removeAttribute('hidden');
       else screen.setAttribute('hidden', '');
     });
-    stepItems.forEach(function (item, index) {
-      item.classList.toggle('is-active', index === state.step);
-      item.classList.toggle('is-done', index < state.step);
-      if (index === state.step) item.setAttribute('aria-current', 'step');
-      else item.removeAttribute('aria-current');
+    // The welcome screen has no progress row or footer: its single button is
+    // the way in, and setup always continues into the configuration screens.
+    footer.hidden = welcome;
+    dotsRow.hidden = welcome;
+    stepCount.textContent = welcome ? '' : 'Step ' + state.step + ' of ' + FINAL_STEP;
+    dots.forEach(function (dot, index) {
+      dot.classList.toggle('is-active', index === state.step - 1);
     });
-    stepCount.textContent = 'Step ' + (state.step + 1) + ' of ' + STEP_COUNT;
-    backButton.hidden = state.step === 0;
+    backButton.hidden = state.step <= 1;
     nextButton.textContent = labels[state.step];
     nextButton.disabled = state.busy;
-    skipButton.hidden = state.step === 4;
-    if (state.step === 4) renderSummary();
+    if (state.step === FINAL_STEP) renderSummary();
   }
 
+  function advance() {
+    if (state.busy) return;
+    if (state.step < FINAL_STEP) {
+      state.step += 1;
+      setStatus('');
+      render();
+      return;
+    }
+    finish();
+  }
+
+  function goBack() {
+    if (state.step > 1 && !state.busy) {
+      state.step -= 1;
+      setStatus('');
+      render();
+    }
+  }
+
+  // Layout and engine rows are single-choice cards: the click sets the value
+  // and moves the filled check, exactly like the aria-pressed state says.
   function selectLayout(id) {
     state.layout = id;
     Array.prototype.forEach.call(document.querySelectorAll('[data-layout]'), function (card) {
       var active = card.getAttribute('data-layout') === id;
+      card.classList.toggle('is-selected', active);
+      card.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  function selectEngine(id) {
+    state.experience.searchEngine = id;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-engine]'), function (card) {
+      var active = card.getAttribute('data-engine') === id;
       card.classList.toggle('is-selected', active);
       card.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
@@ -183,11 +218,10 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
       input.checked = state.experience[key] !== false;
     });
     document.getElementById('block-cookies').value = state.experience.blockCookies;
-    document.getElementById('search-engine').value = state.experience.searchEngine;
   }
 
-  function choicesPayload(skip) {
-    return skip ? { skip: true } : {
+  function choicesPayload() {
+    return {
       layout: state.layout,
       widgets: state.widgets,
       experience: state.experience
@@ -195,12 +229,12 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
   }
 
   // Saves the choices, then lets the main process close this window and open the
-  // browser. Finishing and skipping are the only ways out of setup.
-  function leave(skip) {
+  // browser. Finishing setup is the only way out.
+  function leave() {
     if (!api || typeof api.finish !== 'function') {
       return Promise.reject(new Error('Napture setup bridge is unavailable'));
     }
-    return api.finish(choicesPayload(skip));
+    return api.finish(choicesPayload());
   }
 
   function finish() {
@@ -208,26 +242,13 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
     state.busy = true;
     setStatus('');
     showOverlay('Finishing up', 'Saving your layout and preferences\u2026', true);
-    leave(false).then(function () {
+    leave().then(function () {
       hideOverlay();
     }).catch(function (error) {
       state.busy = false;
       hideOverlay();
       setStatus((error && error.message) || 'Could not save your choices.', true);
       render();
-    });
-  }
-
-  function skip() {
-    if (state.busy) return;
-    state.busy = true;
-    setStatus('');
-    showOverlay('Skipping setup', 'Opening Napture\u2026', true);
-    leave(true).then(function () {
-      hideOverlay();
-    }).catch(function (error) {
-      state.busy = false;
-      setStatus((error && error.message) || 'Could not skip setup.', true);
     });
   }
 
@@ -259,6 +280,11 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
     if (card) selectLayout(card.getAttribute('data-layout'));
   });
 
+  document.getElementById('engine-grid').addEventListener('click', function (event) {
+    var card = event.target.closest('[data-engine]');
+    if (card) selectEngine(card.getAttribute('data-engine'));
+  });
+
   document.getElementById('widget-list').addEventListener('change', function (event) {
     var input = event.target.closest('[data-widget]');
     if (input) state.widgets[input.getAttribute('data-widget')] = input.checked;
@@ -283,10 +309,6 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
     state.experience.blockCookies = event.target.value;
   });
 
-  document.getElementById('search-engine').addEventListener('change', function (event) {
-    state.experience.searchEngine = event.target.value;
-  });
-
   Array.prototype.forEach.call(document.querySelectorAll('[data-import]'), function (input) {
     input.addEventListener('change', function () {
       state.importTypes[input.getAttribute('data-import')] = input.checked;
@@ -302,39 +324,23 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
     startImport('file');
   });
 
-  backButton.addEventListener('click', function () {
-    if (state.step > 0 && !state.busy) {
-      state.step -= 1;
-      setStatus('');
-      render();
-    }
-  });
-
-  nextButton.addEventListener('click', function () {
-    if (state.busy) return;
-    if (state.step < 4) {
-      state.step += 1;
-      setStatus('');
-      render();
-      return;
-    }
-    finish();
-  });
-
-  skipButton.addEventListener('click', skip);
+  startButton.addEventListener('click', advance);
+  backButton.addEventListener('click', goBack);
+  nextButton.addEventListener('click', advance);
 
   overlayOk.addEventListener('click', hideOverlay);
 
+  // Closing the window asks the main process to close it; there is no skip
+  // action in the wizard itself.
   var closeButton = document.getElementById('close');
-  if (closeButton) closeButton.addEventListener('click', skip);
+  if (closeButton && api && typeof api.closeWindow === 'function') {
+    closeButton.addEventListener('click', function () { api.closeWindow(); });
+  }
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
-    if (overlayVisible()) {
-      // A finished import waits for dismissal; a running one does not.
-      if (!overlayOk.hidden) hideOverlay();
-      return;
-    }
-    skip();
+    // A finished import waits for dismissal; a running one does not. Setup
+    // itself has no keyboard shortcut out.
+    if (overlayVisible() && !overlayOk.hidden) hideOverlay();
   });
 
   renderExperienceDesc();
