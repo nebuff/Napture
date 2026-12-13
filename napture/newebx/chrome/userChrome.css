@@ -1562,7 +1562,11 @@ body.dragging-tab .shortcuts-grid {
 #viewport-container {
   flex: 1;
   height: 100%;
-  padding: 4px 12px 12px 12px; /* 12px gutter on the page sides and bottom */
+  /* A vertical panel ends where the page begins: the page keeps only the same
+     4px gutter used under a horizontal bar, so the panel's divider and its
+     resize line still fit in the gap. Window edges and the bottom keep their
+     12px inset as the floating-card gutter. */
+  padding: 4px 12px 12px 4px;
   background-color: transparent;
   display: flex;
   border-radius: 12px;
