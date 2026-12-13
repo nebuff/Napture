@@ -131,7 +131,7 @@ describe('Protocol Handler Security and Asset Routing', () => {
     });
     const html = await response.text();
 
-    expect(html).toContain("setAttribute('data-nb-surface', 'page')");
+    expect(html).toContain('napture://pages/about-page.js');
     expect(html).toContain('--nb-bg-app');
     expect(html).toContain('onSystemPageThemeChanged');
   });
