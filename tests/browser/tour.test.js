@@ -111,16 +111,84 @@ describe('tour page', () => {
       'address',
       'tabs',
       'new-tab',
-      'panels',
-      'extensions',
-      'settings',
-      'connections',
-      'silly'
+      'downloads',
+      'history',
+      'site'
     ]);
     expect(data.steps).toHaveLength(TOUR_STEPS.length);
     expect(html).toContain(`1 of ${TOUR_STEPS.length}`);
     expect(data.labels.next).toBe(LABELS.next);
     expect(data.labels.skip).toBe(LABELS.skip);
+  });
+
+  it('opens the real downloads and history popups', () => {
+    const downloads = TOUR_STEPS.find((step) => step.id === 'downloads');
+    expect(downloads.prepare).toBe('downloads');
+    expect(downloads.selectors).toContain('[data-widget-id="downloads-btn"]');
+    expect(downloads.selectors).toContain('#downloads-btn');
+    // The popup opens beside the widget on the left, so the card goes right.
+    expect(downloads.placement).toBe('bottom-right');
+
+    const history = TOUR_STEPS.find((step) => step.id === 'history');
+    expect(history.prepare).toBe('history');
+    expect(history.selectors).toContain('[data-widget-id="history-btn"]');
+    expect(history.selectors).toContain('#history-btn');
+    expect(history.placement).toBe('bottom-right');
+
+    const overlay = fs.readFileSync(path.join(__dirname, '..', '..', 'napture', 'main', 'tour-overlay.js'), 'utf8');
+    expect(overlay).toContain("step.prepare === 'downloads' || step.prepare === 'history'");
+    expect(overlay).toContain('hideOmnibarPopup');
+    expect(overlay).toContain("toolbar-' + type + '-btn");
+  });
+
+  it('blurs the tour card with the alpha-safe runtime', () => {
+    expect(html).toContain('<script src="alpha-safe-blur.js"></script>');
+    expect(html).toContain('backdrop-filter: url(#nb-alpha-safe-blur)');
+    const overlay = fs.readFileSync(path.join(__dirname, '..', '..', 'napture', 'main', 'tour-overlay.js'), 'utf8');
+    expect(overlay).toContain("'alpha-safe-blur.js'");
+  });
+
+  it('ends on the napture.xyz page menu and a thank-you window', () => {
+    const site = TOUR_STEPS.find((step) => step.id === 'site');
+    expect(site.prepare).toBe('site');
+    expect(site.scope).toBe('chrome');
+    expect(site.selectors).toEqual(['#page-actions-btn']);
+    expect(site.placement).toBe('bottom-left');
+
+    const data = pageData(html);
+    expect(data.steps.find((step) => step.id === 'site').placement).toBe('bottom-left');
+
+    const overlay = fs.readFileSync(path.join(__dirname, '..', '..', 'napture', 'main', 'tour-overlay.js'), 'utf8');
+    expect(overlay).toContain("const SITE_URL = 'https://napture.xyz'");
+    expect(overlay).toContain("getElementById('page-actions-btn')");
+    expect(overlay).toContain('hideContextMenu');
+
+    const pageScript = fs.readFileSync(path.join(__dirname, '..', '..', 'napture', 'pages', 'tour-page.js'), 'utf8');
+    expect(pageScript).toContain('api.finish');
+    const preload = fs.readFileSync(path.join(__dirname, '..', '..', 'napture', 'tour-preload.js'), 'utf8');
+    expect(preload).toContain("finish: () => ipcRenderer.send('tour:finish')");
+    expect(overlay).toContain("ipcMain.on('tour:finish'");
+    expect(overlay).toContain('typeof finishTour');
+
+    const thanks = require('../../napture/tour-thanks');
+    const thanksHtml = thanks.buildTourThanksPage('');
+    expect(thanksHtml).toContain('Thanks for installing Napture');
+    expect(thanksHtml).toContain('id="thanks-done"');
+    expect(thanksHtml).toContain('id="confetti"');
+    expect(thanksHtml).toContain(filePageCsp());
+
+    const thanksPage = fs.readFileSync(path.join(__dirname, '..', '..', 'napture', 'pages', 'tour-thanks-page.js'), 'utf8');
+    expect(thanksPage).toContain('window.naptureAPI.windowClose');
+    expect(thanksPage).toContain('requestAnimationFrame');
+
+    const main = fs.readFileSync(path.join(__dirname, '..', '..', 'napture', 'main.js'), 'utf8');
+    expect(main).toContain('width: 460');
+    expect(main).toContain('height: 296');
+    expect(main).toContain("send('tour-close-site')");
+
+    const renderer = fs.readFileSync(path.join(__dirname, '..', '..', 'napture', 'renderer', 'renderer.js'), 'utf8');
+    expect(renderer).toContain('onTourCloseSite');
+    expect(renderer).toContain("parsed.hostname === 'napture.xyz'");
   });
 
   it('takes its policy from the shared internal page policy', () => {
@@ -153,6 +221,7 @@ describe('tour page', () => {
       beforeParse(window) {
         window.naptureTour = {
           step: (index) => sent.push(index),
+          finish: () => sent.push('finish'),
           skip: () => sent.push('skip'),
           onStep: (callback) => { pushStep = callback; }
         };
@@ -174,11 +243,20 @@ describe('tour page', () => {
     doc.getElementById('tour-back').click();
     expect(sent).toEqual([1, 0]);
 
-    pushStep({ index: TOUR_STEPS.length - 1, rect: null });
+    // The downloads popup covers the left side, so its card pins bottom-right.
+    pushStep({ index: 3, rect: { left: 16, top: 600, width: 40, height: 40 } });
+    expect(doc.getElementById('card').style.left).toBe('1008px');
+    expect(doc.getElementById('card').style.top).toBe('752px');
+
+    pushStep({ index: TOUR_STEPS.length - 1, rect: { left: 900, top: 10, width: 30, height: 30 } });
     expect(doc.getElementById('tour-next').textContent).toBe(LABELS.done);
     expect(doc.getElementById('tour-skip').hidden).toBe(true);
+    // The page-menu step pins its card bottom-left so the menu and chrome stay clear.
+    expect(doc.getElementById('card').style.left).toBe('16px');
+    expect(doc.getElementById('card').style.top).toBe('752px');
+    expect(doc.getElementById('ring').hidden).toBe(false);
     doc.getElementById('tour-next').click();
-    expect(sent[sent.length - 1]).toBe('skip');
+    expect(sent[sent.length - 1]).toBe('finish');
 
     doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(sent[sent.length - 1]).toBe('skip');

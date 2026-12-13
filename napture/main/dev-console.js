@@ -77,6 +77,7 @@ function createDevConsoleHandlers(deps) {
     closeWhatsNewWindow,
     openOnboardingWindow,
     closeOnboardingWindow,
+    openTutorial,
     getSetting,
     setSetting,
     write = (text) => process.stdout.write(text)
@@ -349,6 +350,14 @@ function createDevConsoleHandlers(deps) {
         return ['Onboarding marked complete. The wizard will not open on the next launch.'];
       }
       return ['Usage: onboarding:open | onboarding:reset | onboarding:close | onboarding:complete'];
+    },
+
+    'tutorial:open': () => {
+      if (typeof openTutorial !== 'function') return ['The tutorial is not available.'];
+      const opened = openTutorial();
+      return opened
+        ? ['Tutorial opened. Step through it or close it when you are done.']
+        : ['No browser window is open. Open one and retry.'];
     },
 
     'widget:defaultBrowser': ({ action, value }) => {

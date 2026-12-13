@@ -20,7 +20,7 @@ const TOUR_COMPLETE_KEY = 'tourComplete';
 const TOUR_PENDING_KEY = 'tourPending';
 
 // The order is the order the user sees: the bar, tabs, the new tab page, the
-// tools, then the places that make Napture different, and one fun step.
+// downloads and history popups, then a real page and its three-dot menu.
 const TOUR_STEPS = [
   {
     id: 'address',
@@ -47,44 +47,35 @@ const TOUR_STEPS = [
     prepare: 'welcome'
   },
   {
-    id: 'panels',
-    title: 'Downloads, history and bookmarks',
-    body: 'Each one opens in its own panel. Downloads is open here; History and Bookmarks sit next to it, so your tools are always one click away.',
+    id: 'downloads',
+    title: 'Downloads',
+    body: 'The download button opens your recent downloads from any page. Progress for active downloads shows here while files arrive.',
     scope: 'chrome',
-    selectors: ['#downloads-panel'],
-    prepare: 'downloads'
+    selectors: ['[data-widget-id="downloads-btn"]', '#downloads-btn', '#toolbar-downloads-btn'],
+    prepare: 'downloads',
+    // The downloads popup opens beside the widget on the left of the window,
+    // so the card sits at the far right instead of under it.
+    placement: 'bottom-right'
   },
   {
-    id: 'extensions',
-    title: 'Extensions',
-    body: 'Napture runs Chrome extensions. Paste a store link to install one, then use its switch to turn it on or off without removing it.',
-    scope: 'tab',
-    selectors: ['#sec-extensions'],
-    prepare: 'settings:extensions'
+    id: 'history',
+    title: 'History',
+    body: 'History opens right beside it. Recent visits appear here, with shortcuts to the full history page and clearing recent entries.',
+    scope: 'chrome',
+    selectors: ['[data-widget-id="history-btn"]', '#history-btn', '#toolbar-history-btn'],
+    prepare: 'history',
+    // The history popup opens in the same spot as downloads; keep the card clear.
+    placement: 'bottom-right'
   },
   {
-    id: 'settings',
-    title: 'Settings, your way',
-    body: 'The theme, the dynamic background and every privacy choice live here. Telemetry is off unless you turn it on.',
-    scope: 'tab',
-    selectors: ['#sec-appearance'],
-    prepare: 'settings:appearance'
-  },
-  {
-    id: 'connections',
-    title: 'Connect what you use',
-    body: 'Pick Google as your search engine, or link a Kindle Scribe with Grimoire and read your notebooks in a tab.',
-    scope: 'tab',
-    selectors: ['#sec-grimoire'],
-    prepare: 'settings:grimoire'
-  },
-  {
-    id: 'silly',
-    title: 'Be silly on the internet, Fast',
-    body: 'That is what Napture is for. Change the language to Cute Engwish and the whole browser starts talking like this. Try it.',
-    scope: 'tab',
-    selectors: ['#setting-language', '#sec-languages'],
-    prepare: 'settings:languages'
+    id: 'site',
+    title: 'The page menu',
+    body: 'This is napture.xyz. On a real page, the three-dot button at the end of the address bar opens page actions: Dynamic Background, Move to Container, Mute Tab, Copy Page Address, Zoom, View Source and Save Page As.',
+    scope: 'chrome',
+    selectors: ['#page-actions-btn'],
+    prepare: 'site',
+    // Keep the card out of the top-right menu's way and off the address bar.
+    placement: 'bottom-left'
   }
 ];
 
@@ -124,7 +115,12 @@ function serializePageData(data) {
 
 function buildTourPage() {
   const data = {
-    steps: TOUR_STEPS.map((step) => ({ id: step.id, title: step.title, body: step.body })),
+    steps: TOUR_STEPS.map((step) => ({
+      id: step.id,
+      title: step.title,
+      body: step.body,
+      placement: step.placement || null
+    })),
     labels: LABELS
   };
   const payload = serializePageData(data);
@@ -193,8 +189,19 @@ function buildTourPage() {
       display: flex;
       flex-direction: column;
       gap: var(--nb-space-3);
+      background: var(--nb-popup-glass);
+      border: 1px solid var(--nb-popup-border);
       box-shadow: var(--nb-shadow-lg);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
       animation: tour-card-in var(--nb-duration-moderate) var(--nb-ease-out);
+    }
+    /* The overlay document is transparent, so the plain blur has almost no
+       colour to sample. alpha-safe-blur.js installs the filter and class that
+       make the card blur the browser behind it, like the app's menus. */
+    html.nb-alpha-blur .tour-card {
+      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
     }
     @keyframes tour-card-in {
       from { opacity: 0; transform: translateY(6px); }
@@ -262,6 +269,7 @@ function buildTourPage() {
   </section>
 
 <script type="application/json" id="page-data">${payload}</script>
+<script src="alpha-safe-blur.js"></script>
 <script src="tour-page.js"></script>
 </body>
 </html>`;

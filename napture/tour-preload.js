@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('naptureTour', {
   step: (index) => ipcRenderer.send('tour:step-request', index),
+  finish: () => ipcRenderer.send('tour:finish'),
   skip: () => ipcRenderer.send('tour:skip'),
   onStep: (callback) => {
     const subscription = (event, payload) => callback(payload);

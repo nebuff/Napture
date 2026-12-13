@@ -86,6 +86,7 @@ const {
 const whatsNew = require('./whats-new');
 const { getWhatsNewHtml } = require('./whats-new-ui');
 const onboarding = require('./onboarding');
+const { buildTourThanksPage } = require('./tour-thanks');
 const createTourOverlay = require('./main/tour-overlay');
 const externalProtocols = require('./external-protocols');
 const {
@@ -7002,6 +7003,77 @@ require('./main/ipc/preferences')({
 
 // The first-run tour draws over the window it explains. It is created once for
 // the whole app and attaches itself to the window that starts it.
+let tourThanksWindow = null;
+
+function closeTourSiteTab(win) {
+  try {
+    if (win && !win.isDestroyed()) win.webContents.send('tour-close-site');
+  } catch (e) {}
+}
+
+// The tour's final Done closes the napture.xyz demo tab, then shows the same
+// small rounded window the updater and importer use. The page owns the
+// confetti and the Done button; this function only creates and centers it.
+function openTourThanksWindow() {
+  if (tourThanksWindow && !tourThanksWindow.isDestroyed()) {
+    try {
+      tourThanksWindow.show();
+      tourThanksWindow.focus();
+    } catch (e) {}
+    return tourThanksWindow;
+  }
+
+  let logoBase64 = '';
+  try {
+    const logoPath = path.join(__dirname, 'logo.png');
+    if (fs.existsSync(logoPath)) logoBase64 = fs.readFileSync(logoPath).toString('base64');
+  } catch (e) {}
+
+  const win = new BrowserWindow({
+    width: 460,
+    height: 296,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    center: true,
+    alwaysOnTop: true,
+    backgroundColor: '#00000000',
+    title: 'Thanks for installing Napture',
+    icon: path.join(__dirname, 'logo.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  tourThanksWindow = win;
+  win.on('closed', () => {
+    if (tourThanksWindow === win) tourThanksWindow = null;
+  });
+
+  try {
+    const htmlPath = path.join(app.getPath('userData'), 'tour-thanks.html');
+    fs.writeFileSync(htmlPath, buildTourThanksPage(logoBase64), 'utf8');
+    fs.writeFileSync(
+      path.join(app.getPath('userData'), 'tour-thanks-page.js'),
+      fs.readFileSync(path.join(__dirname, 'pages', 'tour-thanks-page.js'), 'utf8'),
+      'utf8'
+    );
+    win.loadFile(htmlPath);
+  } catch (e) {
+    console.error('Failed to write/load the tour thank-you page:', e);
+  }
+
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return;
+    win.show();
+    win.focus();
+  });
+  return win;
+}
+
 const tourOverlay = createTourOverlay({
   app,
   WebContentsView,
@@ -7009,7 +7081,17 @@ const tourOverlay = createTourOverlay({
   getSetting,
   setSetting,
   getActiveView,
-  getMainWindow
+  getMainWindow,
+  hideContextMenu,
+  hideOmnibarPopup,
+  finishTour: (win) => {
+    closeTourSiteTab(win);
+    // Let the site tab leave before the thank-you card appears over it.
+    setTimeout(() => {
+      if (!win || win.isDestroyed()) return;
+      openTourThanksWindow();
+    }, 220);
+  }
 });
 
 // First-run setup window: every choice is sent in one call so the profile is
@@ -7020,8 +7102,7 @@ onboarding.registerOnboardingIpc({
   setSetting,
   broadcastSettingChanged,
   finishOnboarding,
-  closeOnboardingWindow,
-  startTelemetry: () => initTelemetry()
+  closeOnboardingWindow
 });
 
 let importerWindow = null;
@@ -8849,6 +8930,7 @@ if (!app.isPackaged) {
       closeWhatsNewWindow,
       openOnboardingWindow,
       closeOnboardingWindow,
+      openTutorial: () => tourOverlay.start(getMainWindow()),
       getSetting,
       setSetting
     });

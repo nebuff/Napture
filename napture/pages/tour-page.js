@@ -69,10 +69,13 @@
     ring.style.height = rect.height + 'px';
   }
 
-  // Below the target when there is room, then above it, then beside it. With no
-  // target the card sits in the middle, which is also the fallback after a
-  // resize or when a step's part is not on screen.
-  function placeCard(rect) {
+  // Below the target when there is room, then above it, then beside it. A step
+  // can pin the card to a corner when the target opens a large menu: the
+  // page-menu menu opens top-right, while downloads and history open on the
+  // left, so those steps pin the card away from the menu. With no target the
+  // card sits in the middle, which is also the fallback after a resize or when
+  // a step's part is not on screen.
+  function placeCard(rect, placement) {
     var width = card.offsetWidth;
     var height = card.offsetHeight;
     var vw = window.innerWidth;
@@ -80,7 +83,16 @@
     var left;
     var top;
 
-    if (!rect) {
+    if (placement === 'bottom-left' && rect) {
+      left = MARGIN;
+      top = vh - height - MARGIN;
+    } else if (placement === 'bottom-right' && rect) {
+      left = vw - width - MARGIN;
+      top = vh - height - MARGIN;
+    } else if (placement === 'left' && rect) {
+      left = MARGIN;
+      top = rect.top + rect.height / 2 - height / 2;
+    } else if (!rect) {
       left = (vw - width) / 2;
       top = (vh - height) / 2;
     } else {
@@ -128,7 +140,7 @@
 
     setShades(state.rect);
     setRing(state.rect);
-    placeCard(state.rect);
+    placeCard(state.rect, step.placement || null);
   }
 
   function step(delta) {
@@ -139,7 +151,10 @@
 
   next.addEventListener('click', function () {
     if (state.index >= steps.length - 1) {
-      if (api && typeof api.skip === 'function') api.skip();
+      // Finishing is different from skipping: main closes the demo site and
+      // shows the installation thank-you window only for Done.
+      if (api && typeof api.finish === 'function') api.finish();
+      else if (api && typeof api.skip === 'function') api.skip();
       return;
     }
     step(1);
@@ -159,9 +174,10 @@
   });
 
   window.addEventListener('resize', function () {
+    var current = steps[state.index] || {};
     setShades(state.rect);
     setRing(state.rect);
-    placeCard(state.rect);
+    placeCard(state.rect, current.placement || null);
   });
 
   if (api && typeof api.onStep === 'function') {

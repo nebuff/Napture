@@ -15,6 +15,7 @@ const tour = require('../tour');
 
 const STEP_TIMEOUT = 6000;
 const RESIZE_DELAY = 120;
+const SITE_URL = 'https://napture.xyz';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,7 +82,10 @@ function createTourOverlay(deps) {
     getSetting,
     setSetting,
     getActiveView,
-    getMainWindow
+    getMainWindow,
+    hideContextMenu,
+    hideOmnibarPopup,
+    finishTour
   } = deps;
 
   // BrowserWindow -> session, and tour webContents id -> its window, so an IPC
@@ -107,19 +111,6 @@ function createTourOverlay(deps) {
     }
   }
 
-  // The page names the active section; the comparison happens here, so the
-  // section name never becomes part of a script string.
-  async function tabHasActiveSection(view, section) {
-    try {
-      const activeId = await view.webContents.executeJavaScript(
-        '(function () { var el = document.querySelector(".section.active"); return el ? el.id : ""; })()'
-      );
-      return activeId === 'sec-' + section;
-    } catch (e) {
-      return false;
-    }
-  }
-
   async function ensureWelcomeTab(win) {
     const current = activeUrl(win).replace(/\/$/, '');
     if (current !== 'napture://welcome') {
@@ -132,23 +123,54 @@ function createTourOverlay(deps) {
     }, STEP_TIMEOUT);
   }
 
-  async function ensureSettingsSection(win, section) {
-    const current = activeUrl(win);
-    if (current.indexOf('napture://settings') === 0) {
-      // The page activates a section from its hash, so a same-page load moves it
-      // without building a script string here.
-      const view = getActiveView(win);
-      if (view) {
-        try { await view.webContents.loadURL('napture://settings#' + section); } catch (e) {}
-      }
-    } else {
-      win.webContents.send('open-url-in-new-tab', { url: 'napture://settings#' + section });
+  // Load napture.xyz, then open the three-dot page menu. The menu is a view of
+  // its own, so it paints above the tour shade and its options stay readable.
+  async function ensureSitePage(win) {
+    const normalize = (value) => String(value || '').replace(/\/+$/, '');
+    if (normalize(activeUrl(win)) !== SITE_URL) {
+      win.webContents.send('open-url-in-new-tab', { url: SITE_URL });
     }
-    await waitFor(async () => {
+    const ready = await waitFor(async () => {
       const view = getActiveView(win);
-      if (!view) return false;
-      return tabHasActiveSection(view, section);
+      if (!view || !view.webContents || view.webContents.isDestroyed()) return false;
+      try { return normalize(view.webContents.getURL()) === SITE_URL; } catch (e) { return false; }
     }, STEP_TIMEOUT);
+    if (!ready) return;
+
+    // The button is hidden on the new tab page and appears once the chrome has
+    // a real page to act on.
+    const actionsVisible = await waitFor(async () => {
+      try {
+        return await win.webContents.executeJavaScript(
+          "(function () { var b = document.getElementById('page-actions-btn'); return !!(b && !b.classList.contains('hidden') && b.getBoundingClientRect().width > 0); })()"
+        );
+      } catch (e) { return false; }
+    }, STEP_TIMEOUT);
+    if (!actionsVisible) return;
+
+    await sleep(150);
+    try {
+      await win.webContents.executeJavaScript(
+        "(function () { var b = document.getElementById('page-actions-btn'); if (!b) return false; b.click(); return true; })()"
+      );
+    } catch (e) {}
+    await sleep(300);
+  }
+
+  // Click the widget's own button so the real downloads or history popup opens
+  // above the tour overlay. The toolbar variants cover layouts where the widget
+  // was moved out of the sidebar.
+  async function openActionPopup(win, type) {
+    try {
+      await win.webContents.executeJavaScript(`(function () {
+        var b = document.getElementById(${JSON.stringify(type + '-btn')})
+          || document.getElementById(${JSON.stringify('toolbar-' + type + '-btn')});
+        if (!b) return false;
+        b.click();
+        return true;
+      })()`);
+    } catch (e) {}
+    await sleep(300);
   }
 
   async function prepareStep(win, step) {
@@ -157,22 +179,12 @@ function createTourOverlay(deps) {
       await ensureWelcomeTab(win);
       return;
     }
-    if (step.prepare === 'downloads') {
-      // The sidebar panel exists in the chrome page; open it instead of leaving
-      // the step to point at a button that only describes the panel.
-      try {
-        await win.webContents.executeJavaScript(`(function () {
-          var panel = document.getElementById('downloads-panel');
-          if (!panel) return false;
-          if (panel.classList.contains('hidden') && typeof showPanel === 'function') showPanel(panel);
-          return true;
-        })()`);
-      } catch (e) {}
-      await sleep(220);
+    if (step.prepare === 'downloads' || step.prepare === 'history') {
+      await openActionPopup(win, step.prepare);
       return;
     }
-    if (step.prepare.indexOf('settings:') === 0) {
-      await ensureSettingsSection(win, step.prepare.slice('settings:'.length));
+    if (step.prepare === 'site') {
+      await ensureSitePage(win);
     }
   }
 
@@ -233,6 +245,15 @@ function createTourOverlay(deps) {
       return;
     }
 
+    // A previous step may have left the page-actions menu or an omnibar popup
+    // open; each step opens the surface it talks about.
+    if (typeof hideContextMenu === 'function') {
+      try { hideContextMenu(win); } catch (e) {}
+    }
+    if (typeof hideOmnibarPopup === 'function') {
+      try { hideOmnibarPopup(win); } catch (e) {}
+    }
+
     session.index = index;
     session.busy = true;
     const step = tour.TOUR_STEPS[index];
@@ -278,6 +299,12 @@ function createTourOverlay(deps) {
     try {
       if (session.view.webContents && !session.view.webContents.isDestroyed()) session.view.webContents.destroy();
     } catch (e) {}
+    if (typeof hideContextMenu === 'function') {
+      try { hideContextMenu(win); } catch (e) {}
+    }
+    if (typeof hideOmnibarPopup === 'function') {
+      try { hideOmnibarPopup(win); } catch (e) {}
+    }
     if (seen) tour.markTourSeen(setSetting);
   }
 
@@ -310,6 +337,13 @@ function createTourOverlay(deps) {
       fs.writeFileSync(
         path.join(app.getPath('userData'), 'tour-page.js'),
         fs.readFileSync(path.join(__dirname, '..', 'pages', 'tour-page.js'), 'utf8'),
+        'utf8'
+      );
+      // The card opts into the alpha-safe blur filter, which has to load as a
+      // sibling file because the page policy allows no inline scripts.
+      fs.writeFileSync(
+        path.join(app.getPath('userData'), 'alpha-safe-blur.js'),
+        fs.readFileSync(path.join(__dirname, '..', 'alpha-safe-blur.js'), 'utf8'),
         'utf8'
       );
     } catch (e) {
@@ -376,6 +410,18 @@ function createTourOverlay(deps) {
     const owner = owners.get(event.sender.id);
     if (!owner) return;
     destroy(owner.win, true);
+  });
+
+  ipcMain.on('tour:finish', (event) => {
+    const owner = owners.get(event.sender.id);
+    if (!owner) return;
+    const win = owner.win;
+    destroy(win, true);
+    // `finishTour` closes the napture.xyz demo tab and opens the thank-you
+    // window; skipping simply leaves the browser as it was.
+    if (win && !win.isDestroyed() && typeof finishTour === 'function') {
+      try { finishTour(win); } catch (e) {}
+    }
   });
 
   tour.registerTourIpc({

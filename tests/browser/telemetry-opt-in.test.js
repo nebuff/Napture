@@ -1,7 +1,7 @@
 // Telemetry is opt-in: the setting decides whether anything runs. These cases
-// pin down the gate itself, the default the settings page starts from, and the
-// first-run answer that writes the setting, without touching the network, the
-// key store or the disk.
+// pin down the gate itself, the default the settings page starts from, and that
+// setup no longer answers the question, without touching the network, the key
+// store or the disk.
 //
 // The crypto layer and the HTTP transports are replaced with fakes, so a test
 // that says "nothing was sent" means no request left the client.
@@ -44,7 +44,7 @@ jest.mock('../../napture/db/history', () => ({
 const https = require('https');
 const telemetry = require('../../napture/src/telemetry/telemetryClient');
 const { getDefaultSettings } = require('../../napture/settings-ui');
-const { buildOnboardingSettings, registerOnboardingIpc } = require('../../napture/onboarding');
+const { buildOnboardingSettings } = require('../../napture/onboarding');
 
 function flush() {
   return new Promise((resolve) => setImmediate(resolve));
@@ -115,39 +115,10 @@ describe('telemetry setting default', () => {
   });
 });
 
-describe('first-run answer', () => {
-  it('keeps telemetry off unless the user turns it on', () => {
-    expect(buildOnboardingSettings({}).telemetry).toBe(false);
-    expect(buildOnboardingSettings({ telemetry: false }).telemetry).toBe(false);
-    expect(buildOnboardingSettings({ telemetry: true }).telemetry).toBe(true);
+describe('setup and telemetry', () => {
+  it('leaves telemetry out of the first-run answers', () => {
+    expect(buildOnboardingSettings({})).not.toHaveProperty('telemetry');
+    expect(buildOnboardingSettings({ telemetry: true })).not.toHaveProperty('telemetry');
     expect(buildOnboardingSettings({ skip: true })).toEqual({ onboardingComplete: true });
-  });
-
-  it('starts telemetry after an accepted answer, and not after a skip', async () => {
-    const handlers = new Map();
-    const ipcMain = {
-      handle: (channel, fn) => handlers.set(channel, fn),
-      on: () => {}
-    };
-    const saved = {};
-    const startTelemetry = jest.fn();
-
-    registerOnboardingIpc({
-      ipcMain,
-      setSetting: (key, value) => { saved[key] = value; },
-      broadcastSettingChanged: () => {},
-      finishOnboarding: () => {},
-      closeOnboardingWindow: () => {},
-      startTelemetry
-    });
-
-    handlers.get('complete-onboarding')({}, { telemetry: true });
-    expect(saved.telemetry).toBe(true);
-    expect(startTelemetry).toHaveBeenCalledTimes(1);
-
-    startTelemetry.mockClear();
-    handlers.get('complete-onboarding')({}, { skip: true });
-    expect(saved.telemetry).toBe(true);
-    expect(startTelemetry).not.toHaveBeenCalled();
   });
 });
