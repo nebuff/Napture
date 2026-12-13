@@ -36,6 +36,10 @@ describe('Protocol Handler Security and Asset Routing', () => {
     expect(getRouteFromUrl('napture://assets/index.html')).toBe('assets');
     expect(getRouteFromUrl('napture://error')).toBe('error');
     expect(getRouteFromUrl('napture://error/network')).toBe('error');
+    // Static files put their route in the host, not the path.
+    expect(getRouteFromUrl('napture://pages/shared-ui.js')).toBe('pages');
+    expect(getRouteFromUrl('napture://fonts/Outfit.woff2')).toBe('fonts');
+    expect(getRouteFromUrl('napture://locale?lang=en-US')).toBe('locale');
   });
 
   it('should render force update page for update-force route', async () => {
@@ -123,7 +127,7 @@ describe('Protocol Handler Security and Asset Routing', () => {
     }
   });
 
-  it('serves About on the system-page canvas with the live tint script', async () => {
+  it('serves About on the system-page canvas with the shared page script', async () => {
     const response = await handleCustomProtocolRequest({
       url: 'napture://about',
       method: 'GET',
@@ -131,9 +135,26 @@ describe('Protocol Handler Security and Asset Routing', () => {
     });
     const html = await response.text();
 
+    expect(html).toContain('data-nb-surface="page"');
     expect(html).toContain('napture://pages/about-page.js');
-    expect(html).toContain('--nb-bg-app');
-    expect(html).toContain('onSystemPageThemeChanged');
+    // The page script carries the tint and material setup; an inline script or
+    // handler would be blocked by the page's own CSP.
+    expect(html).toContain('napture://pages/shared-ui.js');
+    expect(html).not.toContain('onclick=');
+  });
+
+  it('serves internal page scripts as JavaScript instead of the welcome page', async () => {
+    const response = await handleCustomProtocolRequest({
+      url: 'napture://pages/shared-ui.js',
+      method: 'GET',
+      headers: new Headers()
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('application/javascript');
+    const body = await response.text();
+    expect(body).toContain('nb-alpha-safe-blur');
+    expect(body).not.toContain('<!DOCTYPE html>');
   });
 
   describe('in-tab settings page Developer category', () => {

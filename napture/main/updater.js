@@ -23,10 +23,6 @@ module.exports = function registerUpdaterIpc(deps) {
     getDevUpdateOverride
   } = deps;
 
-// Old builds kept one updater log at a fixed path in the temp folder. Clear it
-// on startup so the leftover file does not stay on the machine.
-removeLegacyUpdaterLog(['/tmp/napture-updater.log', path.join(app.getPath('temp'), 'napture-updater.log')]);
-
 const http = require('http');
 const https = require('https');
 const AdmZip = require('adm-zip');
@@ -38,6 +34,16 @@ const {
   addRunFolderCleanup,
   removeLegacyUpdaterLog
 } = require('../updater-workdir');
+
+// Old builds kept one updater log at a fixed path in the temp folder. Clear it
+// on startup so the leftover file does not stay on the machine. This has to run
+// after the require above: before it, the binding is still uninitialised and
+// reading it throws, which stops the whole main process from loading.
+try {
+  removeLegacyUpdaterLog(['/tmp/napture-updater.log', path.join(app.getPath('temp'), 'napture-updater.log')]);
+} catch (e) {
+  // A leftover log is never worth failing startup over.
+}
 
 let latestUpdateInfo = null;
 let updaterWindow = null;
