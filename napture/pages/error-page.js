@@ -3,9 +3,19 @@
 var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
 var target = PAGE_DATA.targetUrl;
 
+function navigateTo(value) {
+  if (!value) return;
+  try {
+    var parsed = new URL(value, 'https://napture.invalid/');
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'napture:') {
+      window.location.href = parsed.href;
+    }
+  } catch (e) {}
+}
+
 function retry() {
   if (target) {
-    window.location.href = target;
+    navigateTo(target);
   } else {
     window.location.reload();
   }
@@ -18,7 +28,7 @@ async function continueAnyway() {
       await window.naptureAPI.allowCertificateError(target);
     } catch (e) {}
   }
-  window.location.href = target;
+  navigateTo(target);
 }
 
 document.getElementById('error-domain').textContent = PAGE_DATA.domain;

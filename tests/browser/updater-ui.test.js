@@ -203,7 +203,7 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
     const html = buildForceUpdatePage();
 
     expect(html).toContain('<script src="napture://pages/force-update-page.js"></script>');
-    expect(html).not.toMatch(/<script>/);
+    expect(html.toLowerCase()).not.toContain('<script>');
     expect(html).toContain('id="page-data"');
     expect(html).toContain('Content-Security-Policy');
 

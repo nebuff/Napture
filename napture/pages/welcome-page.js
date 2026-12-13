@@ -9,6 +9,15 @@ var sc = document.getElementById("sc");
 var selectedIndex = -1;
 var currentSuggestions = [];
 var isSubmitting = false;
+function navigateTo(value) {
+  if (!value) return;
+  try {
+    var parsed = new URL(value, "https://napture.invalid/");
+    if (parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "napture:") {
+      window.location.href = parsed.href;
+    }
+  } catch (e) {}
+}
 function submitQuery(q) {
   if (!q || isSubmitting) return;
   var snippetTarget = window.NaptureSnippets ? window.NaptureSnippets.resolve(q, snippetList) : null;
@@ -17,7 +26,7 @@ function submitQuery(q) {
     if (sugBox) sugBox.classList.add("hidden");
     if (sc) sc.classList.add("fly-up");
     if (page) page.classList.add("exiting");
-    setTimeout(function() { window.location.href = snippetTarget; }, 200);
+    setTimeout(function() { navigateTo(snippetTarget); }, 200);
     return;
   }
   isSubmitting = true;
@@ -36,7 +45,7 @@ function submitQuery(q) {
   if (sc) sc.classList.add("fly-up");
   if (page) page.classList.add("exiting");
   setTimeout(function() {
-    window.location.href = targetUrl;
+    navigateTo(targetUrl);
   }, 200);
 }
 form.addEventListener("submit", function(e) {

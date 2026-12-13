@@ -47,7 +47,7 @@ describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
     const html = buildDownloadsPage();
 
     expect(html).toContain('<script src="napture://pages/downloads-page.js"></script>');
-    const tags = html.match(/<script[^>]*>/g) || [];
+    const tags = html.match(/<script[^>]*>/gi) || [];
     expect(tags.length).toBeGreaterThan(0);
     for (const tag of tags) expect(tag).toContain('src=');
     expect(() => {

@@ -559,39 +559,73 @@ PAGE_DATA.releaseNotesSource
       const container = document.getElementById('snippets-list-container');
       if (!container) return;
 
+      container.textContent = '';
+
       if (!currentSnippets || currentSnippets.length === 0) {
-        container.innerHTML = '<div style="color: var(--text-muted); font-size: 12px; padding: 20px; text-align: center;">No snippets set! Add one above, then type its .key in the address bar.</div>';
+        const empty = document.createElement('div');
+        empty.style.cssText = 'color: var(--text-muted); font-size: 12px; padding: 20px; text-align: center;';
+        empty.textContent = 'No snippets set! Add one above, then type its .key in the address bar.';
+        container.appendChild(empty);
         return;
       }
 
-      let html = '';
       currentSnippets.forEach((item, idx) => {
-        const snip = escapeHtml(snippetFieldValue(stripSnippetDots(item.snippet)));
-        const desc = escapeHtml(item.description || '');
-        const url = escapeHtml(item.url || 'https://');
+        const row = document.createElement('div');
+        row.className = 'card-row snippet-item-row';
+        row.dataset.index = String(idx);
+        row.style.cssText = 'display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 14px 20px;';
 
-        html += '<div class="card-row snippet-item-row" data-index="' + idx + '" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 14px 20px;">' +
-          '<div style="flex: 1; min-width: 130px;">' +
-            '<div style="font-size: 10px; color: var(--text-muted); margin-bottom: 2px;">' + PAGE_DATA.snippet_label + '</div>' +
-            '<div class="snippet-prefix-wrapper">' +
-              '<input type="text" class="snippet-key-input" data-index="' + idx + '" value="' + snip + '" placeholder=".mail">' +
-            '</div>' +
-          '</div>' +
-          '<div style="flex: 1.5; min-width: 160px;">' +
-            '<div style="font-size: 10px; color: var(--text-muted); margin-bottom: 2px;">' + PAGE_DATA.description_label + '</div>' +
-            '<input type="text" class="snippet-desc-input" data-index="' + idx + '" value="' + desc + '" placeholder="Takes you to gmail" style="width: 100%;">' +
-          '</div>' +
-          '<div style="flex: 2; min-width: 200px;">' +
-            '<div style="font-size: 10px; color: var(--text-muted); margin-bottom: 2px;">' + PAGE_DATA.url_label + '</div>' +
-            '<input type="text" class="snippet-url-input" data-index="' + idx + '" value="' + url + '" placeholder="https://gmail.com" style="width: 100%;">' +
-          '</div>' +
-          '<div style="display: flex; align-items: flex-end; margin-top: 14px;">' +
-            '<button class="btn nb-btn btn-danger btn-remove-snippet nb-btn--danger" data-index="' + idx + '" title="Delete Snippet" style="padding: 6px 12px; font-size: 14px;">&times;</button>' +
-          '</div>' +
-        '</div>';
+        const makeInput = (className, value, placeholder) => {
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.className = className;
+          input.dataset.index = String(idx);
+          input.value = value;
+          input.placeholder = placeholder;
+          return input;
+        };
+        const makeCell = (flex, minWidth, label) => {
+          const cell = document.createElement('div');
+          cell.style.cssText = 'flex: ' + flex + '; min-width: ' + minWidth + ';';
+          const title = document.createElement('div');
+          title.style.cssText = 'font-size: 10px; color: var(--text-muted); margin-bottom: 2px;';
+          title.textContent = label;
+          cell.appendChild(title);
+          return cell;
+        };
+
+        const keyCell = makeCell('1', '130px', PAGE_DATA.snippet_label);
+        const keyWrap = document.createElement('div');
+        keyWrap.className = 'snippet-prefix-wrapper';
+        keyWrap.appendChild(makeInput('snippet-key-input', snippetFieldValue(stripSnippetDots(item.snippet)), '.mail'));
+        keyCell.appendChild(keyWrap);
+        row.appendChild(keyCell);
+
+        const descCell = makeCell('1.5', '160px', PAGE_DATA.description_label);
+        const descInput = makeInput('snippet-desc-input', item.description || '', 'Takes you to gmail');
+        descInput.style.width = '100%';
+        descCell.appendChild(descInput);
+        row.appendChild(descCell);
+
+        const urlCell = makeCell('2', '200px', PAGE_DATA.url_label);
+        const urlInput = makeInput('snippet-url-input', item.url || 'https://', 'https://gmail.com');
+        urlInput.style.width = '100%';
+        urlCell.appendChild(urlInput);
+        row.appendChild(urlCell);
+
+        const removeCell = document.createElement('div');
+        removeCell.style.cssText = 'display: flex; align-items: flex-end; margin-top: 14px;';
+        const removeBtn = document.createElement('button');
+        removeBtn.className = 'btn nb-btn btn-danger btn-remove-snippet nb-btn--danger';
+        removeBtn.dataset.index = String(idx);
+        removeBtn.title = 'Delete Snippet';
+        removeBtn.style.cssText = 'padding: 6px 12px; font-size: 14px;';
+        removeBtn.textContent = '\u00d7';
+        removeCell.appendChild(removeBtn);
+        row.appendChild(removeCell);
+
+        container.appendChild(row);
       });
-
-      container.innerHTML = html;
 
       // Event listeners for inputs
       container.querySelectorAll('.snippet-key-input').forEach(inp => {

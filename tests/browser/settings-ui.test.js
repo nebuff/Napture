@@ -738,7 +738,8 @@ describe('Settings UI Client Script Validation', () => {
     expect(scriptCode).toContain('snippetFieldValue(key)');
     expect(scriptCode).toContain('function stripSnippetDots');
     expect(scriptCode).not.toContain('snippet-dot-prefix');
-    expect(scriptCode).toContain('placeholder=".mail"');
+    expect(scriptCode).toContain('snippet-key-input');
+    expect(scriptCode).toContain("'.mail'");
   });
 
   it('renders No snippets set! when snippets list is empty', () => {
@@ -990,9 +991,17 @@ describe('Settings Software Updater UI & Invariants', () => {
           style: {},
           classList: mockClasses(),
           addEventListener: jest.fn(),
+          appendChild: jest.fn(),
           querySelectorAll: () => [],
           querySelector: () => null
         },
+        createElement: () => ({
+          style: {},
+          dataset: {},
+          classList: mockClasses(),
+          appendChild: jest.fn(),
+          textContent: ''
+        }),
         querySelectorAll: () => [],
         querySelector: () => null,
         addEventListener: jest.fn(),
@@ -1108,9 +1117,17 @@ describe('Settings Software Updater UI & Invariants', () => {
           style: {},
           classList: mockClasses(),
           addEventListener: jest.fn(),
+          appendChild: jest.fn(),
           querySelectorAll: () => [],
           querySelector: () => null
         },
+        createElement: () => ({
+          style: {},
+          dataset: {},
+          classList: mockClasses(),
+          appendChild: jest.fn(),
+          textContent: ''
+        }),
         querySelectorAll: () => [],
         querySelector: () => null,
         addEventListener: jest.fn(),
@@ -1581,7 +1598,7 @@ describe('Settings page policy and data block', () => {
 
   it('loads its scripts by src and sends no unsafe-inline for scripts', () => {
     const html = buildSettings({ devMode: false });
-    const tags = html.match(/<script[^>]*>/g) || [];
+    const tags = html.match(/<script[^>]*>/gi) || [];
 
     expect(tags.length).toBeGreaterThan(0);
     for (const tag of tags) {

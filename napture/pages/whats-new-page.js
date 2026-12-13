@@ -1,6 +1,15 @@
 
     (function () {
       var api = window.naptureWhatsNew;
+      function safeTarget(value) {
+        try {
+          var parsed = new URL(value, 'https://napture.invalid/');
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'napture:') {
+            return parsed.href;
+          }
+        } catch (e) {}
+        return null;
+      }
       function close(acknowledged) {
         if (api && typeof api.close === 'function') {
           api.close({ acknowledged: !!acknowledged });
@@ -27,7 +36,8 @@
         if (api && typeof api.openExternal === 'function') {
           api.openExternal(url);
         } else {
-          window.location.href = url;
+          var safe = safeTarget(url);
+          if (safe) window.location.href = safe;
         }
       });
     })();

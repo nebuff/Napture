@@ -235,7 +235,7 @@ describe('onboarding page', () => {
   });
 
   it('loads its code from files and keeps it out of the page', () => {
-    const tags = html.match(/<script[^>]*>/g) || [];
+    const tags = html.match(/<script[^>]*>/gi) || [];
     expect(tags.length).toBe(3);
     for (const tag of tags) {
       expect(tag.includes('application/json') || tag.includes('src=')).toBe(true);

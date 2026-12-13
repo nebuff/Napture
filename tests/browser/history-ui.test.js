@@ -43,7 +43,7 @@ describe('Full Screen History UI (buildHistoryPage)', () => {
     const html = buildHistoryPage();
 
     expect(html).toContain('<script src="napture://pages/history-page.js"></script>');
-    const tags = html.match(/<script[^>]*>/g) || [];
+    const tags = html.match(/<script[^>]*>/gi) || [];
     expect(tags.length).toBeGreaterThan(0);
     for (const tag of tags) expect(tag).toContain('src=');
     expect(() => {
