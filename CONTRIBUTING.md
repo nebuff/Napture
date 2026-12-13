@@ -109,7 +109,7 @@ napture/
   renderer/               Browser chrome UI (index.html, renderer.js, bookmarks.js, omnibar)
   renderer/style.css      Chrome styles
   styles/                 Design system: design-system.css, design-tokens.js, themes.css, DESIGN.md
-  src/                    Shared UI builders, theme constants and telemetry
+  src/                    Shared UI builders and theme constants
   db/                     History and sync storage (better-sqlite3)
   newebx/                 NeWebX engine assets and chrome CSS
   i18n.js                 User-facing strings
@@ -217,7 +217,7 @@ Napture is a browser, so security-sensitive changes get extra review. Please do 
 
 - expose Node APIs or raw IPC handles to page content, the renderer or preload beyond what already exists;
 - disable `contextIsolation`, `sandbox`, web security or CSP headers to make a feature work;
-- add telemetry that is on by default or that sends more than the existing privacy-respecting client does;
+- add code that sends browsing data, crash reports or usage data to a remote server;
 - follow navigation or redirect targets without the existing URL guards in `shared-utils.js`.
 
 If you believe you have found a security vulnerability, **do not open a public issue**. Report it privately to the maintainers through GitHub's security advisory feature on the repository so it can be fixed before disclosure.

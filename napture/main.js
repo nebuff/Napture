@@ -117,7 +117,6 @@ const { getSharedThemeCss, getAlphaSafeBlurScript } = require('./src/components/
 function getDesignSystemCss() {
   return getSharedThemeCss();
 }
-const { initTelemetry } = require('./src/telemetry/telemetryClient');
 
 // Isolate user data and single-instance locks in development to prevent clobbering or killing regular running Napture instances
 if (app && !app.isPackaged) {
@@ -1525,13 +1524,6 @@ app.commandLine.appendSwitch('enable-blink-features', 'WebNFC');
 
 // Apply configured language before app is ready
 initDB();
-// Telemetry is opt-in. The settings store is open now, so it starts only when
-// this profile turned it on, in setup or in Settings.
-try {
-  initTelemetry();
-} catch (e) {
-  console.warn('[Telemetry] Failed to initialize telemetry:', e);
-}
 // A profile with no saved preferences is a fresh install, so the first window
 // opens the setup wizard; existing profiles are marked onboarded and start
 // normally. Runs before any window is created.
@@ -1588,7 +1580,6 @@ app.commandLine.appendSwitch('log-level', '3');
 // Optimize base performance
 app.commandLine.appendSwitch('disable-metrics');
 app.commandLine.appendSwitch('disable-metrics-repo');
-app.commandLine.appendSwitch('disable-telemetry');
 app.commandLine.appendSwitch('disable-breakpad');
 app.commandLine.appendSwitch('disable-crash-reporter');
 

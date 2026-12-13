@@ -53,8 +53,7 @@ site data removes the matching files in the profile folders.
 
 ## What is not here
 
-- Your browsing data is not uploaded anywhere. There is no telemetry and no
-  account.
+- Your browsing data is not uploaded anywhere. There is no account.
 - Optional sync sends encrypted data to the sync server. The encryption happens
   on your device before upload. The sync key is a setting in `history.db`, so it
   is in this folder too, and Napture does not encrypt it.

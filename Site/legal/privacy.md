@@ -2,7 +2,7 @@
 
 **Last Updated:** December 10, 2026
 
-One of the goals of Napture is to remove the data collection and telemetry that come with Chromium, and thus we don't collect any data from the user in the Napture browser or on the Napture website.
+One of the goals of Napture is to remove the data collection that comes with Chromium, and thus we don't collect any data from the user in the Napture browser or on the Napture website.
 
 We can't always assure that no data is sent from the browser to Google or other third parties, but we try our best to achieve that. For that case, also check out the [Chromium privacy documentation](https://www.chromium.org/Home/chromium-privacy/).
 
@@ -10,10 +10,10 @@ We can't always assure that no data is sent from the browser to Google or other 
 
 ## What we don't collect
 
-- **No telemetry.** No usage pings, install counters, session timers or feature reports.
+- **No usage data.** No usage pings, install counters, session timers or feature reports.
 - **No crash reporting.** If something breaks, the details stay in your local logs. Nothing is uploaded to us.
 - **No account, no email, no profiling.** Napture never asks who you are, and we never build a picture of what you browse.
-- **Nothing to sell.** There is no analytics vendor or data broker attached to the browser, and we never sell data ourselves. The website does show ads through Google AdSense (see [This website](#this-website)).
+- **Nothing to sell.** There is no measurement vendor or data broker attached to the browser, and we never sell data ourselves. The website does show ads through Google AdSense (see [This website](#this-website)).
 
 ## What stays on your device
 
@@ -43,7 +43,7 @@ Depending on your platform and build, Chromium's component updater may also fetc
 
 ## This website
 
-napture.xyz is a static site served by GitHub Pages. We run no analytics and provide no account, comment box or tracking pixel of our own. Versions, downloads and release notes are read straight from the public GitHub API, so GitHub sees those requests. GitHub may keep standard access logs for security; see the [GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement).
+napture.xyz is a static site served by GitHub Pages. We run no visitor measurement and provide no account, comment box or advertising pixel of our own. Versions, downloads and release notes are read straight from the public GitHub API, so GitHub sees those requests. GitHub may keep standard access logs for security; see the [GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement).
 
 We show ads on this site through Google AdSense. Google and its partners may use cookies or similar identifiers to serve and measure those ads, including personalized ads based on your visits to this and other sites. We do not receive or store any of that data ourselves. You can review the data Google uses and manage ad personalization in [Google's Ads Settings](https://adssettings.google.com/) and read [How Google uses information from sites that use its services](https://policies.google.com/technologies/partner-sites). Advertising cookies can also be blocked in your browser or with an ad blocker.
 

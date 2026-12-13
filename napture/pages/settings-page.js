@@ -435,7 +435,6 @@ PAGE_DATA.releaseNotesSource
       'setting-blockCookies': 'blockCookies',
       'setting-doNotTrack': 'doNotTrack',
       'setting-httpsOnly': 'httpsOnly',
-      'setting-telemetry': 'telemetry',
       'setting-adBlock': 'adBlock',
       'setting-secureDns': 'secureDns',
       'setting-askSaveLocation': 'askSaveLocation',
