@@ -23,10 +23,21 @@ module.exports = function registerUpdaterIpc(deps) {
     getDevUpdateOverride
   } = deps;
 
+// Old builds kept one updater log at a fixed path in the temp folder. Clear it
+// on startup so the leftover file does not stay on the machine.
+removeLegacyUpdaterLog(['/tmp/napture-updater.log', path.join(app.getPath('temp'), 'napture-updater.log')]);
+
 const http = require('http');
 const https = require('https');
 const AdmZip = require('adm-zip');
 const { spawn } = require('child_process');
+const {
+  createUpdaterWorkFolder,
+  writeUpdaterScript,
+  removeUpdaterWorkFolder,
+  addRunFolderCleanup,
+  removeLegacyUpdaterLog
+} = require('../updater-workdir');
 
 let latestUpdateInfo = null;
 let updaterWindow = null;
@@ -475,8 +486,10 @@ function replaceAppImage(newFilePath) {
   // app.exit() below skips before-quit, so snapshot the tabs here; the profile
   // is flushed in the exit timer, right before the process is replaced.
   prepareUpdateRestart();
-  const scriptPath = path.join(app.getPath('temp'), 'napture-appimage-update.sh');
+  const workDir = createUpdaterWorkFolder(app.getPath('temp'));
   const script = `#!/bin/bash
+# The helper lives in this run's private folder; remove the folder when done.
+trap 'rm -rf "$(dirname "$0")"' EXIT
 TARGET=${shellQuote(target)}
 NEW=${shellQuote(newFilePath)}
 PID=${process.pid}
@@ -484,11 +497,16 @@ while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
 cp -f "$NEW" "$TARGET" && chmod +x "$TARGET"
 rm -f "$NEW"
 nohup "$TARGET" >/dev/null 2>&1 &
-rm -f "$0"
+rm -rf "$(dirname "$0")"
 `;
-  fs.writeFileSync(scriptPath, script, { mode: 0o755 });
-  const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
-  child.unref();
+  try {
+    const scriptPath = writeUpdaterScript(workDir, 'napture-appimage-update.sh', script);
+    const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch (e) {
+    removeUpdaterWorkFolder(workDir);
+    throw e;
+  }
   prepareUpdaterInstallScreen(installingUpdateStatus());
   setTimeout(async () => {
     // app.exit() skips the graceful shutdown that writes Chromium's cookies
@@ -503,7 +521,7 @@ rm -f "$0"
 function replacePortableExecutable(newFilePath) {
   const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
   prepareUpdateRestart();
-  const scriptPath = path.join(app.getPath('temp'), 'napture-portable-update.cmd');
+  const workDir = createUpdaterWorkFolder(app.getPath('temp'));
   const script = `@echo off
 setlocal
 set "NEW=${newFilePath}"
@@ -512,10 +530,16 @@ powershell -NoProfile -WindowStyle Hidden -Command "Wait-Process -Id ${process.p
 move /y "%NEW%" "%TARGET%" >nul 2>&1
 start "" "%TARGET%"
 del /f /q "%~f0"
+rmdir /s /q "%~dp0"
 `;
-  fs.writeFileSync(scriptPath, script, 'utf8');
-  const child = spawn('cmd.exe', ['/c', scriptPath], { detached: true, stdio: 'ignore', windowsHide: true });
-  child.unref();
+  try {
+    const scriptPath = writeUpdaterScript(workDir, 'napture-portable-update.cmd', script);
+    const child = spawn('cmd.exe', ['/c', scriptPath], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+  } catch (e) {
+    removeUpdaterWorkFolder(workDir);
+    throw e;
+  }
   prepareUpdaterInstallScreen(installingUpdateStatus());
   setTimeout(async () => {
     // app.exit() skips the graceful shutdown that writes Chromium's cookies
@@ -640,12 +664,20 @@ function installMacDmg(filePath) {
   if (!bundlePath) {
     throw new Error('This copy of Napture is not running from an app bundle, so it cannot replace itself.');
   }
-  const script = buildMacInstallScript({ dmgPath: filePath, bundlePath, pid: process.pid });
+  // The install script has its own EXIT trap for the mounted dmg; run that one
+  // and then remove this run's folder, so the helper leaves nothing behind.
+  const script = buildMacInstallScript({ dmgPath: filePath, bundlePath, pid: process.pid })
+    .replace('trap cleanup EXIT', 'cleanup_run() { cleanup; rm -rf "$(dirname "$0")"; }\ntrap cleanup_run EXIT');
   prepareUpdateRestart();
-  const scriptPath = path.join(app.getPath('temp'), 'napture-mac-update.sh');
-  fs.writeFileSync(scriptPath, script, { mode: 0o755 });
-  const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
-  child.unref();
+  const workDir = createUpdaterWorkFolder(app.getPath('temp'));
+  try {
+    const scriptPath = writeUpdaterScript(workDir, 'napture-mac-update.sh', script);
+    const child = spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch (e) {
+    removeUpdaterWorkFolder(workDir);
+    throw e;
+  }
   prepareUpdaterInstallScreen(installingUpdateStatus());
   setTimeout(async () => {
     // app.exit() skips the graceful shutdown that writes Chromium's cookies
@@ -663,21 +695,29 @@ function installMacDmg(filePath) {
 function installWindowsNsis(filePath) {
   prepareUpdateRestart();
   const installDir = detectInstallKind() === 'nsis' ? path.dirname(process.execPath) : '';
-  const scriptPath = path.join(app.getPath('temp'), 'napture-nsis-update.cmd');
-  fs.writeFileSync(scriptPath, buildWindowsInstallerScript(), 'utf8');
-  const child = spawn('cmd.exe', ['/c', scriptPath], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    env: {
-      ...process.env,
-      NAPTURE_UPDATE_PID: String(process.pid),
-      NAPTURE_UPDATE_INSTALLER: filePath,
-      NAPTURE_UPDATE_TARGET: process.execPath,
-      NAPTURE_UPDATE_INSTALL_DIR: installDir
-    }
-  });
-  child.unref();
+  const workDir = createUpdaterWorkFolder(app.getPath('temp'));
+  // The batch file already deletes itself; the helper adds the folder so the
+  // run leaves no trace. `(goto)` releases the file handle first.
+  const script = addRunFolderCleanup(buildWindowsInstallerScript());
+  try {
+    const scriptPath = writeUpdaterScript(workDir, 'napture-nsis-update.cmd', script);
+    const child = spawn('cmd.exe', ['/c', scriptPath], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: {
+        ...process.env,
+        NAPTURE_UPDATE_PID: String(process.pid),
+        NAPTURE_UPDATE_INSTALLER: filePath,
+        NAPTURE_UPDATE_TARGET: process.execPath,
+        NAPTURE_UPDATE_INSTALL_DIR: installDir
+      }
+    });
+    child.unref();
+  } catch (e) {
+    removeUpdaterWorkFolder(workDir);
+    throw e;
+  }
   prepareUpdaterInstallScreen(installingUpdateStatus());
   setTimeout(async () => {
     // app.exit() skips the graceful shutdown that writes Chromium's cookies
@@ -875,6 +915,8 @@ ipcMain.handle('install-update', async () => {
     downloadUpdateToFile(url, zipPath, async () => {
       cancelActiveUpdateDownload = null;
       updateApplyStarted = true;
+      // One private folder for this run's helper script and log.
+      let workDir = null;
           try {
             if (updaterWindow && !updaterWindow.isDestroyed()) {
               updaterWindow.webContents.send('update-download-progress', {
@@ -914,8 +956,9 @@ ipcMain.handle('install-update', async () => {
             const currentPid = process.pid;
             const isPackagedStr = app.isPackaged ? 'true' : 'false';
             
+            workDir = createUpdaterWorkFolder(tempDir);
             if (process.platform === 'win32') {
-              const cmdPath = path.join(tempDir, 'updater.cmd');
+              const cmdPath = path.join(workDir, 'updater.cmd');
               const winExtractDir = extractDir.replace(/\//g, '\\');
               const winAppPath = appPath.replace(/\//g, '\\');
               const winExecPath = execPath.replace(/\//g, '\\');
@@ -960,7 +1003,7 @@ if "%isPackaged%"=="true" (
 
 (goto) 2>nul & del /f /q "%~f0"
 `;
-              fs.writeFileSync(cmdPath, cmdScript, 'utf8');
+              writeUpdaterScript(workDir, 'updater.cmd', addRunFolderCleanup(cmdScript));
               const child = spawn('cmd.exe', ['/c', cmdPath], {
                 detached: true,
                 stdio: 'ignore',
@@ -968,12 +1011,14 @@ if "%isPackaged%"=="true" (
               });
               child.unref();
             } else {
-              const shPath = path.join(tempDir, 'updater.sh');
+              const shPath = path.join(workDir, 'updater.sh');
               const appImageEnv = process.env.APPIMAGE || '';
               
               const shScript = `#!/bin/bash
 # Napture Updater Script for Linux & macOS
-LOG_FILE="/tmp/napture-updater.log"
+# The log and the script sit in this run's private folder; remove both at exit.
+trap 'rm -rf "$(dirname "$0")"' EXIT
+LOG_FILE="${path.join(workDir, 'napture-updater.log')}"
 echo "[\$(date)] Starting Napture update process..." > "\$LOG_FILE"
 
 # Wait for main process to exit
@@ -1054,9 +1099,9 @@ else
 fi
 
 echo "[\$(date)] Relaunch complete. Cleaning up..." >> "\$LOG_FILE"
-rm -rf "${extractDir}" "${zipPath}" "\$0"
+rm -rf "${extractDir}" "${zipPath}" "\$(dirname "\$0")"
 `;
-              fs.writeFileSync(shPath, shScript, { mode: 0o777 });
+              writeUpdaterScript(workDir, 'updater.sh', shScript, { executable: true });
               const child = spawn(shPath, [], { detached: true, stdio: 'ignore' });
               child.unref();
             }
@@ -1066,6 +1111,7 @@ rm -rf "${extractDir}" "${zipPath}" "\$0"
               resolve();
             }, 600);
           } catch (e) {
+            removeUpdaterWorkFolder(workDir);
             cleanupAndCloseUpdater("Extraction or script creation failed: " + e.message);
             reject(new Error("Extraction or script creation failed: " + e.message));
           }
