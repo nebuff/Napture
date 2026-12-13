@@ -80,6 +80,7 @@ const { createTabPopupRegistry } = require('./main/tab-popups');
 const tabPopups = createTabPopupRegistry();
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
+const { filePageCsp, cspMeta } = require('./internal-page-csp');
 const customBackgroundRules = require('./custom-background-rules');
 const siteData = require('./site-data');
 const permissionPrompts = require('./permission-prompts');
@@ -6994,6 +6995,7 @@ function getImporterHtml(logoBase64, browserName) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  ${cspMeta(filePageCsp())}
   <title>Importing from ${titleName}</title>
   <style>
     /* Tokens and components: napture/styles/design-system.css */
@@ -7141,7 +7143,7 @@ function getImporterHtml(logoBase64, browserName) {
 <body>
   <div class="importer-shell">
     <header class="importer-header">
-      ${logoBase64 ? `<img src="data:image/png;base64,${logoBase64}" class="brand-logo" alt="Napture Logo" onerror="this.style.display='none'">` : ''}
+      ${logoBase64 ? `<img src="data:image/png;base64,${logoBase64}" class="brand-logo" alt="Napture Logo">` : ''}
       <span class="brand-title">Napture</span>
     </header>
 
@@ -7160,27 +7162,7 @@ function getImporterHtml(logoBase64, browserName) {
     </main>
   </div>
 
-  <script>
-    const progressBar = document.getElementById('progress-bar');
-    const statusTitle = document.getElementById('status-title');
-    const statusSubtitle = document.getElementById('status-subtitle');
-    const speedVal = document.getElementById('speed-val');
-    const timeVal = document.getElementById('time-val');
-
-    if (window.naptureAPI && window.naptureAPI.onImportProgress) {
-      window.naptureAPI.onImportProgress((data) => {
-        const { title, subtitle, count, isComplete } = data;
-        if (title) statusTitle.textContent = title;
-        if (subtitle) statusSubtitle.textContent = subtitle;
-        if (count !== undefined) speedVal.textContent = count + ' Bookmarks';
-        if (isComplete) {
-          progressBar.classList.remove('indeterminate');
-          progressBar.style.width = '100%';
-          timeVal.textContent = 'Complete';
-        }
-      });
-    }
-  </script>
+  <script src="./importer-page.js"></script>
 </body>
 </html>`;
 }
@@ -7223,6 +7205,12 @@ function createImporterWindow(browserName) {
 
   const importerHtmlPath = path.join(app.getPath('userData'), 'importer.html');
   fs.writeFileSync(importerHtmlPath, getImporterHtml(logoBase64, browserName), 'utf8');
+  // The page loads its code from a sibling file, so the policy can stay strict.
+  fs.writeFileSync(
+    path.join(app.getPath('userData'), 'importer-page.js'),
+    fs.readFileSync(path.join(__dirname, 'pages', 'importer-page.js'), 'utf8'),
+    'utf8'
+  );
   importerWindow.loadFile(importerHtmlPath);
 
   return new Promise((resolve) => {
