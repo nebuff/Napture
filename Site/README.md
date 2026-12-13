@@ -16,6 +16,7 @@ no server, database, or build step. This folder is the site root.
 | `site.js` | Shared GitHub helpers: release fetching/caching, asset parsing, platform detection, and the new-release banner shown on every page for a day after a release. |
 | `app.js` | Landing page behaviour (platform detection, hero animation). |
 | `vendor/marked.min.js` | Vendored Markdown renderer for release notes. |
+| `sanitize.js` | Allow-list sanitizer that every marked result passes through before it reaches the page. |
 
 ## Deploying to GitHub Pages
 

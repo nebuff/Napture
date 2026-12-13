@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://*.googlesyndication.com https://googleads.g.doubleclick.net https://*.doubleclick.net https://www.googletagservices.com https://adservice.google.com https://www.google.com https://*.google.com https://*.adtrafficquality.google https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https://api.producthunt.com https://github.com https://*.githubusercontent.com https://pagead2.googlesyndication.com https://*.googlesyndication.com https://tpc.googlesyndication.com https://*.doubleclick.net https://*.gstatic.com https://*.google.com https://*.adtrafficquality.google; connect-src 'self' https://api.github.com https://pagead2.googlesyndication.com https://*.googlesyndication.com https://*.doubleclick.net https://*.google.com https://*.gstatic.com https://*.adtrafficquality.google https://cloudflareinsights.com https://*.cloudflareinsights.com; frame-src https://googleads.g.doubleclick.net https://*.doubleclick.net https://tpc.googlesyndication.com https://*.googlesyndication.com https://www.google.com https://*.google.com https://*.adtrafficquality.google; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Privacy Policy — Napture Browser</title>
 
@@ -133,15 +134,17 @@
   </footer>
 
   <script src="vendor/marked.min.js"></script>
+  <script src="sanitize.js"></script>
   <script src="site.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', async () => {
       const bodyEl = document.getElementById('legal-body');
+      const Site = window.NaptureSite;
 
       try {
         const response = await fetch('legal/privacy.md');
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        bodyEl.innerHTML = marked.parse(await response.text());
+        bodyEl.innerHTML = Site.renderMarkdown(await response.text());
       } catch (error) {
         bodyEl.innerHTML = '<p class="release-loading">Could not load this document here. Read it on GitHub instead: <a href="https://github.com/nebuff/Napture/blob/main/Site/legal/privacy.md">legal/privacy.md</a>.</p>';
       }

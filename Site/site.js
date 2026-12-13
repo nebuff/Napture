@@ -239,12 +239,20 @@
       .replace(/"/g, '&quot;');
   }
 
+  // The notes are Markdown from GitHub, so marked's HTML goes through the
+  // allow-list in sanitize.js before it is put on the page. Without either
+  // script the Markdown is shown as plain text, which keeps the page safe.
   function renderMarkdown(markdown) {
     if (!markdown) return '';
-    if (window.marked && typeof window.marked.parse === 'function') {
-      return window.marked.parse(markdown, { gfm: true, breaks: false });
+    if (!window.marked || typeof window.marked.parse !== 'function') {
+      return `<pre>${escapeHtml(markdown)}</pre>`;
     }
-    return `<pre>${escapeHtml(markdown)}</pre>`;
+    const html = window.marked.parse(markdown, { gfm: true, breaks: false });
+    const sanitizer = window.NaptureSanitize;
+    if (!sanitizer || typeof sanitizer.html !== 'function') {
+      return `<pre>${escapeHtml(markdown)}</pre>`;
+    }
+    return sanitizer.html(html);
   }
 
   function copyText(text) {
