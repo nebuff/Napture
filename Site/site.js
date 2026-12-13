@@ -58,6 +58,7 @@
       name: asset.name,
       url: asset.browser_download_url,
       size: asset.size,
+      downloadCount: Number(asset.download_count) || 0,
       digest: String(asset.digest || '').replace(/^sha256:/i, ''),
       platform,
       arch,
@@ -118,10 +119,14 @@
     return (releases || []).find(release => !release.prerelease) || (releases || [])[0] || null;
   }
 
-  // GitHub's per-asset download_count, added up for a single release.
+  // Package downloads for one release. Only files the page offers as downloads
+  // count, and GitHub adds one download to every file as the release publishes,
+  // so each file counts from its second download on.
   function releaseDownloads(release) {
-    const assets = release && Array.isArray(release.assets) ? release.assets : [];
-    return assets.reduce((sum, asset) => sum + (Number(asset && asset.download_count) || 0), 0);
+    return releaseAssets(release).reduce(
+      (sum, asset) => sum + Math.max(asset.downloadCount - 1, 0),
+      0
+    );
   }
 
   function detectOS() {
