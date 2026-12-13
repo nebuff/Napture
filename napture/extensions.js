@@ -398,6 +398,28 @@ function getDescriptor(id) {
   return installed.get(id) || null;
 }
 
+// The manifest lists the user approved for this extension. The tab bridge asks
+// for them before it answers, so it needs the declaration, not a guess from the
+// features the extension uses. Returns null for an id that is not installed.
+function getPermissions(id) {
+  const key = typeof id === 'string' ? id : '';
+  if (!key || !installed.has(key)) return null;
+  const dir = extensionDirs.get(key);
+  if (!dir) return null;
+  const manifest = readManifest(dir);
+  if (!manifest) return null;
+  const declared = Array.isArray(manifest.permissions) ? manifest.permissions : [];
+  // Manifest V3 keeps host patterns in their own list; V2 keeps them in
+  // `permissions`. Optional ones are not granted until the user accepts them,
+  // so they are left out here.
+  const hosts = Array.isArray(manifest.host_permissions) ? manifest.host_permissions : [];
+  return {
+    id: key,
+    permissions: declared.filter((name) => typeof name === 'string'),
+    hostPermissions: hosts.filter((pattern) => typeof pattern === 'string')
+  };
+}
+
 async function installFromStore(input) {
   const id = normalizeStoreId(input);
   if (!id) {
@@ -483,6 +505,7 @@ module.exports = {
   getDescriptor,
   getPopupUrl,
   normalizeStoreId,
+  getPermissions,
   getExtensionsRoot,
   addSession,
   shimBackgroundScript,

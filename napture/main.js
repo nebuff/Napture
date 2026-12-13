@@ -6558,18 +6558,20 @@ function refreshExtensionContextMenus(extensionId) {
 
 // An extension page that changes its menus asks for an immediate re-read. The
 // page URL carries the extension id, which is all the registry needs.
-function extensionIdFromWebContents(senderWebContents) {
-  let url = '';
+function extensionIdFromWebContents(senderWebContents, senderFrame) {
+  const urls = [];
+  try { if (senderFrame && senderFrame.url) urls.push(senderFrame.url); } catch (e) {}
   try {
-    if (senderWebContents && !senderWebContents.isDestroyed()) url = senderWebContents.getURL() || '';
+    if (senderWebContents && !senderWebContents.isDestroyed()) urls.push(senderWebContents.getURL() || '');
   } catch (e) {}
-  const match = /^chrome-extension:\/\/([^/?#]+)/.exec(url);
-  if (match) return match[1];
   try {
     const frameUrl = senderWebContents && senderWebContents.mainFrame && senderWebContents.mainFrame.url;
-    const frameMatch = /^chrome-extension:\/\/([^/?#]+)/.exec(frameUrl || '');
-    if (frameMatch) return frameMatch[1];
+    if (frameUrl) urls.push(frameUrl);
   } catch (e) {}
+  for (const url of urls) {
+    const match = /^chrome-extension:\/\/([^/?#]+)/.exec(url);
+    if (match) return match[1];
+  }
   return '';
 }
 
