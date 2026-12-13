@@ -100,7 +100,6 @@ const packageJsonPath = path.resolve(__dirname, '../package.json');
 let version = '0.18.1';
 let naptureVersion = '0.18.1';
 let newebxVersion = 'v0.9b4400';
-let enableNeProtocol = true;
 let enableBlurBackground = true;
 
 if (fs.existsSync(versionsPath)) {
@@ -114,9 +113,6 @@ if (fs.existsSync(versionsPath)) {
             newebxVersion = String(loaded.newebxEngine).trim();
         } else if (loaded.newebChromium) {
             newebxVersion = String(loaded.newebChromium).trim();
-        }
-        if (loaded.enableNeProtocol !== undefined) {
-            enableNeProtocol = loaded.enableNeProtocol !== false;
         }
         if (loaded.enableBlurBackground !== undefined) {
             enableBlurBackground = loaded.enableBlurBackground !== false;

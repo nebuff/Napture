@@ -2163,7 +2163,7 @@ function displayTabTitle(title) {
 function getInitialTabTitle(url) {
   if (!url || isWelcomeUrl(url)) return 'New Tab';
   try {
-    if (url.startsWith('napture://') || url.startsWith('ne://')) {
+    if (url.startsWith('napture://')) {
       const u = new URL(url);
       const host = (u.hostname || '').toLowerCase();
       if (host === 'settings') return 'Settings';
@@ -2350,11 +2350,6 @@ function isExplicitWelcomeUrl(url) {
     clean === 'napture://welcome' ||
     clean === 'napture://start' ||
     clean === 'napture://newtab' ||
-    clean === 'ne:' ||
-    clean === 'ne://' ||
-    clean === 'ne://welcome' ||
-    clean === 'ne://start' ||
-    clean === 'ne://newtab' ||
     clean === 'about:welcome' ||
     clean === 'about:start' ||
     clean === 'about:newtab'
@@ -3537,7 +3532,7 @@ function renderTabs() {
 }
 
 function getDefaultFaviconIcon(url) {
-  if (!url || url.startsWith('napture://') || url.startsWith('ne://') || isWelcomeUrl(url)) {
+  if (!url || url.startsWith('napture://') || isWelcomeUrl(url)) {
     return `<img src="logo.png" style="width: 14px; height: 14px; object-fit: contain; flex-shrink: 0;" alt="${t('napture_logo')}">`;
   }
   return `<svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
@@ -3588,15 +3583,6 @@ function applyTintForTab(tab) {
 function isInternalUrl(url) {
   if (!url) return false;
   if (url.startsWith('napture://')) return true;
-  if (url.startsWith('ne://')) {
-    try {
-      const u = new URL(url);
-      const host = (u.hostname || '').toLowerCase();
-      return !host || ['welcome', 'start', 'newtab', 'settings', 'about', 'history', 'keyboard', 'shortcuts', 'logo', 'error'].includes(host);
-    } catch (e) {
-      return false;
-    }
-  }
   return false;
 }
 
@@ -3608,9 +3594,6 @@ function updateSecurityIcon(url) {
   } else if (url.startsWith('napture://')) {
     securityBadge.style.color = '#7f8cff';
     label = t('security_system_page');
-  } else if (url.startsWith('ne://')) {
-    securityBadge.style.color = '#73daca';
-    label = t('security_ne_protocol');
   } else if (url.startsWith('file://')) {
     securityBadge.style.color = '#3b82f6';
     label = t('security_local_file');
@@ -3666,7 +3649,6 @@ function handleAddressSubmit() {
 
   const protocolPattern = /^[a-zA-Z0-9+-.]+:\/\//;
   const naptureShortPattern = /^(about|settings|keyboard|shortcuts|welcome|start|newtab|history)$/i;
-  const nePattern = /^([a-zA-Z0-9-]+\.)+ne(\/.*)?$/i;
   const domainPattern = /^([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(?::\d+)?(?:[/?#].*)?$/i;
   const localhostPattern = /^localhost(?::\d+)?(?:[/?#].*)?$/i;
   const ipPattern = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d+)?(?:[/?#].*)?$/;
@@ -3675,8 +3657,6 @@ function handleAddressSubmit() {
     // Valid standard protocol
   } else if (naptureShortPattern.test(url)) {
     url = 'napture://' + url;
-  } else if (nePattern.test(url) && (!currentSettings || currentSettings.neProtocolEnabled !== false)) {
-    url = 'ne://' + url;
   } else if (domainPattern.test(url) || localhostPattern.test(url) || ipPattern.test(url)) {
     url = 'https://' + url;
   } else {
@@ -3798,19 +3778,6 @@ function formatUrlDisplay(url, title) {
       const page = url.replace('napture://', '');
       return { domain: 'napture://', name: page || 'welcome' };
     }
-    if (url.startsWith('ne://')) {
-      try {
-        const u = new URL(url);
-        const host = (u.hostname || '').toLowerCase();
-        if (!host || ['welcome', 'start', 'newtab', 'settings', 'about', 'history', 'keyboard', 'shortcuts', 'error'].includes(host)) {
-          return { domain: 'ne://', name: host || 'welcome' };
-        }
-        const pageName = u.pathname === '/' || !u.pathname ? host : (u.pathname.split('/').filter(Boolean).pop() || host);
-        return { domain: `${host}/`, name: pageName };
-      } catch (e) {
-        return { domain: 'ne://', name: url.replace('ne://', '') };
-      }
-    }
     if (url.startsWith('file://')) {
       const parts = url.split('/');
       const filename = parts.pop() || 'file';
@@ -3827,7 +3794,7 @@ function formatUrlDisplay(url, title) {
       pageName = decodeURIComponent(pathSegments[pathSegments.length - 1]);
     } else if (urlObj.searchParams.get('q')) {
       pageName = urlObj.searchParams.get('q');
-    } else if (title && title !== 'New Tab' && title !== urlObj.hostname && title !== 'napture://welcome' && title !== 'ne://welcome') {
+    } else if (title && title !== 'New Tab' && title !== urlObj.hostname && title !== 'napture://welcome') {
       pageName = title;
     } else {
       pageName = urlObj.hostname;
@@ -9220,7 +9187,7 @@ if (typeof module !== 'undefined' && module.exports) {
       // 2) same URL active elsewhere (shared pinned URL with different ids)
       if (tab && tab.url && window.naptureAPI.getTabOwnerByUrl) {
         const clean = String(tab.url).trim().toLowerCase();
-        const isWelcome = !clean || clean === 'about:blank' || clean.includes('napture://welcome') || clean.includes('ne://welcome');
+        const isWelcome = !clean || clean === 'about:blank' || clean.includes('napture://welcome');
         if (!isWelcome) {
           const byUrl = await window.naptureAPI.getTabOwnerByUrl(tab.url);
           if (byUrl && byUrl.found && !byUrl.ownedByRequester && byUrl.tabId !== tabId) {

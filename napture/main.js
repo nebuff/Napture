@@ -393,7 +393,7 @@ function escapeHtml(str) {
 // stays transparent so the chrome behind it shows; a web view is white until
 // its first paint so switching tabs never flashes black.
 function isInternalBrowserUrl(url) {
-  return !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
+  return !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('about:');
 }
 
 function applyTabBackgroundForUrl(view, url) {
@@ -1461,7 +1461,7 @@ if (!gotTheLock) {
       win.focus();
     }
     if (win && !win.isDestroyed()) {
-      const targetUrl = commandLine.find(arg => arg !== '.' && !arg.startsWith('-') && (arg.startsWith('http://') || arg.startsWith('https://') || arg.startsWith('napture://') || arg.startsWith('ne://') || arg.endsWith('.html') || arg.endsWith('.htm')));
+      const targetUrl = commandLine.find(arg => arg !== '.' && !arg.startsWith('-') && (arg.startsWith('http://') || arg.startsWith('https://') || arg.startsWith('napture://') || arg.endsWith('.html') || arg.endsWith('.htm')));
       if (targetUrl) {
         let url = targetUrl;
         if ((url.endsWith('.html') || url.endsWith('.htm')) && !url.startsWith('http://') && !url.startsWith('https://') && !url.startsWith('file://')) {
@@ -2303,7 +2303,7 @@ function createBrowserWindow(options = {}) {
       win.webContents.send('open-url-in-new-tab', { url: pendingOpenUrl });
       pendingOpenUrl = null;
     } else {
-      const targetUrl = process.argv.find(arg => arg !== '.' && !arg.startsWith('-') && (arg.startsWith('http://') || arg.startsWith('https://') || arg.startsWith('napture://') || arg.startsWith('ne://') || arg.endsWith('.html') || arg.endsWith('.htm')));
+      const targetUrl = process.argv.find(arg => arg !== '.' && !arg.startsWith('-') && (arg.startsWith('http://') || arg.startsWith('https://') || arg.startsWith('napture://') || arg.endsWith('.html') || arg.endsWith('.htm')));
       if (targetUrl) {
         let url = targetUrl;
         if ((url.endsWith('.html') || url.endsWith('.htm')) && !url.startsWith('http://') && !url.startsWith('https://') && !url.startsWith('file://')) {
@@ -2792,7 +2792,7 @@ function setupTabView(view, tabId, win) {
   const setWebContentsMaskColor = (colorHex) => {
     if (!webContents || webContents.isDestroyed()) return;
     const url = (webContents.getURL() || '').toLowerCase();
-    const isInternalPage = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:');
+    const isInternalPage = !url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('about:');
     // Internal pages (especially a new tab opened inside a container) paint their
     // own transparent surface. A late tone from the previous page must never
     // become the WebContentsView background, or the whole new tab turns that
@@ -2836,7 +2836,7 @@ function setupTabView(view, tabId, win) {
     if (errorCode === -3) return; // Ignore ERR_ABORTED (user cancellation / redirects)
     if (view._isWarmingUp) return;
     if (isMainFrame === false) return;
-    if (!validatedURL || validatedURL.startsWith('napture://error') || validatedURL.startsWith('ne://error') || validatedURL.startsWith('about:blank')) return;
+    if (!validatedURL || validatedURL.startsWith('napture://error') || validatedURL.startsWith('about:blank')) return;
 
     // Some platforms report a URL that belongs to another application as a
     // failed load; hand it to the OS instead of showing an error page.
@@ -2906,7 +2906,7 @@ function setupTabView(view, tabId, win) {
       injectedCssUrl = null;
       const activeWin = getTargetWin();
       const lowerUrl = (url || '').toLowerCase();
-      const isInternal = lowerUrl.startsWith('napture://') || lowerUrl.startsWith('ne://') || lowerUrl.startsWith('about:');
+      const isInternal = lowerUrl.startsWith('napture://') || lowerUrl.startsWith('about:');
 
       if (isInternal) {
         setWebContentsMaskColor('transparent');
@@ -3207,7 +3207,7 @@ function setupTabView(view, tabId, win) {
 
         if (!primaryBgStr) {
           const loc = window.location.href.toLowerCase();
-          if (loc.startsWith('napture://') || loc.startsWith('ne://') || loc.startsWith('about:')) {
+          if (loc.startsWith('napture://') || loc.startsWith('about:')) {
             return { status: 'blended', color: null };
           }
           return { status: 'blended', color: '#ffffff' };
@@ -3216,7 +3216,7 @@ function setupTabView(view, tabId, win) {
         const primaryRGB = parseColor(primaryBgStr);
         if (!primaryRGB) {
           const loc = window.location.href.toLowerCase();
-          if (loc.startsWith('napture://') || loc.startsWith('ne://') || loc.startsWith('about:')) {
+          if (loc.startsWith('napture://') || loc.startsWith('about:')) {
             return { status: 'blended', color: null };
           }
           return { status: 'blended', color: '#ffffff' };
@@ -3251,7 +3251,7 @@ function setupTabView(view, tabId, win) {
     }).catch(() => {
       const activeWin = getTargetWin();
       const url = webContents.getURL().toLowerCase();
-      if (url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:')) {
+      if (url.startsWith('napture://') || url.startsWith('about:')) {
         setWebContentsMaskColor('transparent');
         if (activeWin && !activeWin.isDestroyed()) {
           activeWin.webContents.send('theme-color-updated', { tabId, color: null });
@@ -7313,11 +7313,6 @@ function isWelcomeUrl(url) {
     clean === 'napture://welcome' ||
     clean === 'napture://start' ||
     clean === 'napture://newtab' ||
-    clean === 'ne:' ||
-    clean === 'ne://' ||
-    clean === 'ne://welcome' ||
-    clean === 'ne://start' ||
-    clean === 'ne://newtab' ||
     clean === 'about:welcome' ||
     clean === 'about:start' ||
     clean === 'about:newtab'

@@ -1599,7 +1599,7 @@ function getPageActionTarget(event) {
   if (!state || !view || !view.webContents || view.webContents.isDestroyed()) return null;
   let url = '';
   try { url = view.webContents.getURL(); } catch (e) {}
-  if (!url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('ne://') || url.startsWith('about:')) return null;
+  if (!url || isWelcomeUrl(url) || url.startsWith('napture://') || url.startsWith('about:')) return null;
   return { win, state, view, url };
 }
 

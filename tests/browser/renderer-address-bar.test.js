@@ -65,17 +65,6 @@ describe('Renderer address display', () => {
       });
     });
 
-    it('formats ne:// websites differently from ne:// system pages', () => {
-      expect(renderer.formatUrlDisplay('ne://example.ne/blog/post', 'Post')).toEqual({
-        domain: 'example.ne/',
-        name: 'post'
-      });
-      expect(renderer.formatUrlDisplay('ne://settings', 'Settings')).toEqual({
-        domain: 'ne://',
-        name: 'settings'
-      });
-    });
-
     it('decodes file names and percent-encoded path segments', () => {
       expect(renderer.formatUrlDisplay('file:///tmp/My%20Notes.txt', '')).toEqual({
         domain: 'file://',
@@ -145,7 +134,6 @@ describe('Renderer address display', () => {
 
     it.each([
       ['napture://settings', 'Napture System Page', 'rgb(127, 140, 255)'],
-      ['ne://example.ne/', 'Authoritative Neweb Protocol (ne://)', 'rgb(115, 218, 202)'],
       ['file:///tmp/notes.txt', 'Local System File', 'rgb(59, 130, 246)'],
       ['http://example.com/', 'Connection is not secure (HTTP)', 'rgb(245, 158, 11)'],
       ['ftp://example.com/', 'Connection is not secure (HTTP)', 'rgb(245, 158, 11)']
@@ -158,11 +146,8 @@ describe('Renderer address display', () => {
   });
 
   describe('isInternalUrl', () => {
-    it('classifies system pages and ne:// hosts correctly', () => {
+    it('classifies system pages and unknown schemes correctly', () => {
       expect(renderer.isInternalUrl('napture://settings')).toBe(true);
-      expect(renderer.isInternalUrl('ne://welcome')).toBe(true);
-      expect(renderer.isInternalUrl('ne://history')).toBe(true);
-      expect(renderer.isInternalUrl('ne://example.ne/blog')).toBe(false);
       expect(renderer.isInternalUrl('https://example.com')).toBe(false);
       expect(renderer.isInternalUrl('')).toBe(false);
       expect(renderer.isInternalUrl(null)).toBe(false);

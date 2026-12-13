@@ -92,7 +92,6 @@ added.
 | `remote_tab_focusing` | Focusing... | `napture/renderer/renderer.js:8981` |
 | `security_secure_https` | Connection is secure (HTTPS) | `napture/renderer/renderer.js:3111` |
 | `security_system_page` | Napture System Page | `napture/renderer/renderer.js:3114` |
-| `security_ne_protocol` | Authoritative Neweb Protocol (ne://) | `napture/renderer/renderer.js:3117` |
 | `security_local_file` | Local System File | `napture/renderer/renderer.js:3120` |
 | `security_not_secure_http` | Connection is not secure (HTTP) | `napture/renderer/renderer.js:3123` |
 | `customizer_workspace_title` | Drag items into the toolbar, or click to add. | — |
@@ -206,13 +205,6 @@ added.
 | `containers_site_open_desc` | This site will open in that container every time. | `napture/settings-ui.js:2307` |
 | `container_for_site` | Container for this site | `napture/settings-ui.js:2311` |
 | `default_download_dir` | Default OS Downloads directory | `napture/settings-ui.js:2368` |
-| `test_all` | Test All | `napture/settings-ui.js:2474` |
-| `neweb_dns_resolvers` | Neweb DNS Resolvers | `napture/settings-ui.js:2482` |
-| `neweb_dns_resolvers_desc` | Prioritized resolution cluster. Queries the top node and fails over sequentially if unreachable. | `napture/settings-ui.js:2483` |
-| `dns_add_nodes_desc` | Configure additional DNS responder nodes | `napture/settings-ui.js:2495` |
-| `resolver_name_placeholder` | Name (optional) | `napture/settings-ui.js:2498` |
-| `resolver_host_placeholder` | IP / Host | `napture/settings-ui.js:2499` |
-| `resolver_port_placeholder` | Port | `napture/settings-ui.js:2500` |
 | `default_browser_badge` | Default Browser | `napture/settings-ui.js:2518` |
 | `napture_browser_product` | Napture Browser | `napture/settings-ui.js:2553` |
 | `update_preparing` | Preparing download... | `napture/settings-ui.js:2568` |
@@ -528,7 +520,6 @@ added.
 | `error_continue_anyway` | Continue anyway | `napture/protocol-handler.js:619` |
 | `error_go_home` | Go to Home | `napture/protocol-handler.js:620`<br>`napture/protocol-handler.js:748` |
 | `error_site_unreachable` | Site Unreachable | `napture/protocol-handler.js:654`<br>`napture/protocol-handler.js:743` |
-| `error_ne_unreachable_desc` | Napture was unable to resolve this domain across the authoritative Neweb (ne://) DNS cluster. | `napture/protocol-handler.js:744` |
 | `welcome_search_placeholder` | Search or type a URL... | `napture/protocol-handler.js:929` |
 
 ## Cute Engwish — `cute`
@@ -611,7 +602,6 @@ added.
 | `remote_tab_focusing` | Focusing... | `napture/renderer/renderer.js:8981` |
 | `security_secure_https` | Connection is secure (HTTPS) | `napture/renderer/renderer.js:3111` |
 | `security_system_page` | Napture System Page | `napture/renderer/renderer.js:3114` |
-| `security_ne_protocol` | Authoritative Neweb Protocol (ne://) | `napture/renderer/renderer.js:3117` |
 | `security_local_file` | Local System File | `napture/renderer/renderer.js:3120` |
 | `security_not_secure_http` | Connection is not secure (HTTP) | `napture/renderer/renderer.js:3123` |
 | `customizer_workspace_title` | Drag items into the toolbar, or click to add. | — |
@@ -725,13 +715,6 @@ added.
 | `containers_site_open_desc` | This site will open in that container every time. | `napture/settings-ui.js:2307` |
 | `container_for_site` | Container for this site | `napture/settings-ui.js:2311` |
 | `default_download_dir` | Default OS Downloads directory | `napture/settings-ui.js:2368` |
-| `test_all` | Test All | `napture/settings-ui.js:2474` |
-| `neweb_dns_resolvers` | Neweb DNS Resolvers | `napture/settings-ui.js:2482` |
-| `neweb_dns_resolvers_desc` | Prioritized resolution cluster. Queries the top node and fails over sequentially if unreachable. | `napture/settings-ui.js:2483` |
-| `dns_add_nodes_desc` | Configure additional DNS responder nodes | `napture/settings-ui.js:2495` |
-| `resolver_name_placeholder` | Name (optional) | `napture/settings-ui.js:2498` |
-| `resolver_host_placeholder` | IP / Host | `napture/settings-ui.js:2499` |
-| `resolver_port_placeholder` | Port | `napture/settings-ui.js:2500` |
 | `default_browser_badge` | Default Browser | `napture/settings-ui.js:2518` |
 | `napture_browser_product` | Napture Browser | `napture/settings-ui.js:2553` |
 | `update_preparing` | Preparing download... | `napture/settings-ui.js:2568` |
@@ -1047,5 +1030,4 @@ added.
 | `error_continue_anyway` | Continue anyway | `napture/protocol-handler.js:619` |
 | `error_go_home` | Go to Home | `napture/protocol-handler.js:620`<br>`napture/protocol-handler.js:748` |
 | `error_site_unreachable` | Site Unreachable | `napture/protocol-handler.js:654`<br>`napture/protocol-handler.js:743` |
-| `error_ne_unreachable_desc` | Napture was unable to resolve this domain across the authoritative Neweb (ne://) DNS cluster. | `napture/protocol-handler.js:744` |
 | `welcome_search_placeholder` | Search or type a URL... | `napture/protocol-handler.js:929` |

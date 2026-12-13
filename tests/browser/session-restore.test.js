@@ -10,11 +10,6 @@ describe('Session Restore and Persistence Logic', () => {
       clean === 'napture://welcome' ||
       clean === 'napture://start' ||
       clean === 'napture://newtab' ||
-      clean === 'ne:' ||
-      clean === 'ne://' ||
-      clean === 'ne://welcome' ||
-      clean === 'ne://start' ||
-      clean === 'ne://newtab' ||
       clean === 'about:welcome' ||
       clean === 'about:start' ||
       clean === 'about:newtab'

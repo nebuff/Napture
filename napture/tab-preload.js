@@ -1,10 +1,9 @@
 'use strict';
 
 // Tab preload: injected into browsing WebContentsViews.
-// Internal Napture pages (napture:// and the built-in ne:// routes) get the safe
-// IPC bridge their chrome UI needs. External pages -- including local file://
-// documents and third-party ne:// sites -- get no bridge, and their fingerprint
-// is sanitized to standard Google Chrome.
+// Internal Napture pages (napture://) get the safe IPC bridge their chrome UI
+// needs. External pages -- including local file:// documents -- get no bridge,
+// and their fingerprint is sanitized to standard Google Chrome.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 // Chrome returns a WindowProxy to every script-initiated window.open(), even
@@ -1052,14 +1051,10 @@ if (isExtensionPage()) {
 const isInternalPage = () => {
   try {
     const proto = window.location.protocol;
-    const host = (window.location.hostname || '').toLowerCase();
     // A local file is untrusted content (a downloaded page, an attachment); it
     // must not get the bridge that can drive the browser, the updater and the
     // shell. Only documents Napture itself serves are privileged.
     if (proto === 'napture:') return true;
-    if (proto === 'ne:') {
-      return !host || ['welcome', 'start', 'newtab', 'settings', 'history', 'about', 'keyboard', 'shortcuts', 'logo', 'error'].includes(host);
-    }
     return false;
   } catch (e) {
     return false;
@@ -1325,9 +1320,6 @@ if (isInternalPage()) {
         return () => ipcRenderer.removeListener('extensions-changed', subscription);
       },
       saveAllSettings: (settings) => ipcRenderer.invoke('save-all-settings', settings),
-      isNeProtocolSupported: () => ipcRenderer.invoke('is-ne-protocol-supported'),
-      flushNeDnsCache: () => ipcRenderer.invoke('flush-ne-dns-cache'),
-      testNeResolver: (host, port) => ipcRenderer.invoke('test-ne-resolver', { host, port }),
       closeSecondaryWindows: () => ipcRenderer.send('close-secondary-windows'),
       onAddressBarFocused: () => ipcRenderer.send('address-bar-focused'),
       getDownloadsHistory: () => ipcRenderer.invoke('get-downloads-history'),

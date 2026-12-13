@@ -213,56 +213,6 @@ describe('shared-utils', () => {
     });
   });
 
-  describe('isNeProtocolSupported', () => {
-    const versionsPath = path.resolve(__dirname, '../../napture/versions.json');
-    const originalEnv = { ...process.env };
-
-    beforeEach(() => {
-      delete require.cache[versionsPath];
-    });
-
-    afterEach(() => {
-      if (originalEnv.DISABLE_NE_PROTOCOL !== undefined) {
-        process.env.DISABLE_NE_PROTOCOL = originalEnv.DISABLE_NE_PROTOCOL;
-      } else {
-        delete process.env.DISABLE_NE_PROTOCOL;
-      }
-      if (originalEnv.ENABLE_NE_PROTOCOL !== undefined) {
-        process.env.ENABLE_NE_PROTOCOL = originalEnv.ENABLE_NE_PROTOCOL;
-      } else {
-        delete process.env.ENABLE_NE_PROTOCOL;
-      }
-    });
-
-    it('returns true by default when versions.json does not disable it', () => {
-      const mockFs = require('fs');
-      mockFs.existsSync.mockReturnValue(false);
-
-      expect(sharedUtils.isNeProtocolSupported()).toBe(true);
-    });
-
-    it('returns false when enableNeProtocol is false in versions.json', () => {
-      const mockFs = require('fs');
-      mockFs.existsSync.mockImplementation((p) => p.endsWith('versions.json'));
-      jest.doMock(versionsPath, () => ({
-        enableNeProtocol: false
-      }), { virtual: true });
-
-      sharedUtils = require('../../napture/shared-utils');
-      expect(sharedUtils.isNeProtocolSupported()).toBe(false);
-    });
-
-    it('returns false when DISABLE_NE_PROTOCOL env var is true', () => {
-      process.env.DISABLE_NE_PROTOCOL = 'true';
-      expect(sharedUtils.isNeProtocolSupported()).toBe(false);
-    });
-
-    it('returns false when ENABLE_NE_PROTOCOL env var is false', () => {
-      process.env.ENABLE_NE_PROTOCOL = 'false';
-      expect(sharedUtils.isNeProtocolSupported()).toBe(false);
-    });
-  });
-
   describe('stripTrackingParams', () => {
     it.each([
       [
@@ -284,7 +234,7 @@ describe('shared-utils', () => {
       ],
       ['https://example.com/path?utm_source=1&utm_term=2', 'https://example.com/path'],
       ['https://example.com/path?a=1&b=2', 'https://example.com/path?a=1&b=2'],
-      ['ne://example.ne/blog?utm_source=1', 'ne://example.ne/blog?utm_source=1'],
+      ['napture://welcome?utm_source=1', 'napture://welcome?utm_source=1'],
       ['file:///tmp/page.html?utm_source=1', 'file:///tmp/page.html?utm_source=1'],
       ['/relative/path?utm_source=1', '/relative/path?utm_source=1'],
       ['not a url', 'not a url']

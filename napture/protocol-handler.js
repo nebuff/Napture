@@ -1,4 +1,4 @@
-// Custom URI protocol handler for napture:// and ne:// scheme routing
+// Custom URI protocol handler for napture:// scheme routing
 
 const { protocol, app } = require('electron');
 const fs = require('fs');
@@ -22,10 +22,7 @@ function t(key, params) {
   return i18n.t(key, lang, params);
 }
 
-const { getLogoDataUrl, getAppVersions, isNeProtocolSupported } = require('./shared-utils');
-const { resolveNeDomain } = require('./ne-resolver');
-const http = require('http');
-const https = require('https');
+const { getLogoDataUrl, getAppVersions } = require('./shared-utils');
 
 // Internal pages request the same logo, script, stylesheet and font files on
 // every navigation, and each request used to stat and read the file from disk
@@ -90,12 +87,11 @@ function internalPageHeaders() {
   };
 }
 
-// Both schemes deliberately keep CSP enforcement switched on. `bypassCSP`
-// would let a document served from napture:// or ne:// ignore its own
+// The scheme deliberately keeps CSP enforcement switched on. `bypassCSP`
+// would let a document served from napture:// ignore its own
 // Content-Security-Policy, which turns any injection on an internal page into
 // script execution in a privileged origin (those pages hold the browser-chrome
-// IPC bridge), and would stop third-party ne:// sites from being able to
-// protect themselves with a policy.
+// IPC bridge).
 function registerCustomProtocols() {
   try {
     const privilegedSchemes = [
@@ -110,19 +106,6 @@ function registerCustomProtocols() {
         }
       }
     ];
-
-    if (isNeProtocolSupported()) {
-      privilegedSchemes.push({
-        scheme: 'ne',
-        privileges: {
-          standard: true,
-          secure: true,
-          supportFetchAPI: true,
-          corsEnabled: true,
-          stream: true
-        }
-      });
-    }
 
     protocol.registerSchemesAsPrivileged(privilegedSchemes);
   } catch (e) {
@@ -139,7 +122,7 @@ function getRouteFromUrl(requestUrl) {
     if (pathParts[0] === 'fonts') return 'fonts';
 
     const candidates = [];
-    if (host && host !== 'napture' && host !== 'ne') candidates.push(host);
+    if (host && host !== 'napture') candidates.push(host);
     candidates.push(...pathParts);
 
     for (const c of candidates) {
@@ -166,19 +149,9 @@ function getRouteFromUrl(requestUrl) {
 // is napture://welcome and therefore a different origin from napture://suggest,
 // which is why a reflected Access-Control-Allow-Origin is still needed; a web
 // page on https://... gets no CORS header and cannot see the response.
-const INTERNAL_PAGE_HOSTS = new Set([
-  'welcome', 'newtab', 'start', 'settings', 'history', 'about', 'keyboard',
-  'shortcuts', 'downloads', 'grimoire', 'logo', 'error', 'suggest'
-]);
-
 function isInternalPageOrigin(origin) {
   try {
-    const parsed = new URL(origin);
-    if (parsed.protocol === 'napture:') return true;
-    if (parsed.protocol === 'ne:') {
-      return INTERNAL_PAGE_HOSTS.has((parsed.hostname || '').toLowerCase());
-    }
-    return false;
+    return new URL(origin).protocol === 'napture:';
   } catch (e) {
     return false;
   }
@@ -433,126 +406,6 @@ function handleCustomProtocolRequest(request) {
   }
 }
 
-function proxyHttpRequest(targetUrl, request, customHost) {
-  return new Promise((resolve, reject) => {
-    try {
-      const parsed = new URL(targetUrl);
-      const isHttps = parsed.protocol === 'https:';
-      const client = isHttps ? https : http;
-
-      const headers = {};
-      if (request.headers) {
-        if (typeof request.headers.entries === 'function') {
-          for (const [key, value] of request.headers.entries()) {
-            const lower = key.toLowerCase();
-            if (!['host', 'connection', 'content-length'].includes(lower)) {
-              headers[key] = value;
-            }
-          }
-        } else if (typeof request.headers === 'object') {
-          for (const [key, value] of Object.entries(request.headers)) {
-            const lower = key.toLowerCase();
-            if (!['host', 'connection', 'content-length'].includes(lower)) {
-              headers[key] = value;
-            }
-          }
-        }
-      }
-      headers['host'] = customHost;
-      headers['x-forwarded-proto'] = 'ne';
-
-      const options = {
-        hostname: parsed.hostname,
-        port: parsed.port || (isHttps ? 443 : 80),
-        path: parsed.pathname + parsed.search,
-        method: request.method || 'GET',
-        headers: headers,
-        timeout: 10000
-      };
-
-      const req = client.request(options, (res) => {
-        const chunks = [];
-        res.on('data', (chunk) => chunks.push(chunk));
-        res.on('end', () => {
-          const buffer = Buffer.concat(chunks);
-          const responseHeaders = new Headers();
-          for (const [k, v] of Object.entries(res.headers)) {
-            if (Array.isArray(v)) {
-              v.forEach(val => responseHeaders.append(k, val));
-            } else if (v) {
-              responseHeaders.set(k, v);
-            }
-          }
-          // A policy the origin did not send is not invented here. Injecting a
-          // fallback CSP into third-party ne:// responses used to break sites
-          // that rely on resources the fallback does not name (WebSockets in
-          // particular) without adding any real restriction.
-          resolve(new Response(buffer, {
-            status: res.statusCode || 200,
-            statusText: res.statusMessage || 'OK',
-            headers: responseHeaders
-          }));
-        });
-      });
-
-      req.on('error', (err) => reject(err));
-      req.on('timeout', () => {
-        req.destroy();
-        reject(new Error('Connection timed out to ' + targetUrl));
-      });
-
-      if (request.body && !['GET', 'HEAD'].includes(request.method)) {
-        if (typeof request.arrayBuffer === 'function') {
-          request.arrayBuffer().then(buf => {
-            req.write(Buffer.from(buf));
-            req.end();
-          }).catch(() => req.end());
-        } else {
-          req.end();
-        }
-      } else {
-        req.end();
-      }
-    } catch (e) {
-      reject(e);
-    }
-  });
-}
-
-async function handleNeProtocolRequest(request) {
-  if (!isNeProtocolSupported()) {
-    return new Response('ne:// protocol is disabled in this build.', { status: 404, headers: { 'Content-Type': 'text/plain' } });
-  }
-
-  try {
-    const url = new URL(request.url);
-    const host = (url.hostname || url.host || '').toLowerCase();
-
-    // Check if internal route
-    if (!host || host === 'ne' || ['welcome', 'newtab', 'start', 'settings', 'about', 'history', 'keyboard', 'logo', 'suggest'].includes(host)) {
-      return handleCustomProtocolRequest(request);
-    }
-
-    // Resolve authoritative Neweb domain
-    try {
-      const resolved = await resolveNeDomain(host);
-      const targetUrl = `http://${resolved.target}:${resolved.port}${url.pathname}${url.search}`;
-      const response = await proxyHttpRequest(targetUrl, request, host);
-      return response;
-    } catch (resolveErr) {
-      console.warn(`[ne://] Resolution error for ${request.url}:`, resolveErr.message);
-      const errorHtml = buildNeErrorPage(host, resolveErr.message);
-      return new Response(errorHtml, {
-        status: 502,
-        headers: { 'Content-Type': 'text/html; charset=utf-8' }
-      });
-    }
-  } catch (err) {
-    console.error('ne protocol handler error:', err);
-    return new Response('ne:// protocol error: ' + err.message, { status: 500, headers: { 'Content-Type': 'text/plain' } });
-  }
-}
-
 function buildWebErrorPage({ url: targetUrl, code, desc }) {
   let domain = t('error_unknown_target');
   try {
@@ -608,7 +461,7 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ne: file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: napture: ne: file:; connect-src 'self' napture: http: https: ws: wss:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: napture: file:; connect-src 'self' napture: http: https: ws: wss:;">
   <title>${safeDomain} — ${safeTitle}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -748,134 +601,15 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
 </html>`;
 }
 
-function buildNeErrorPage(domain, reason) {
-  const safeDomain = escapeHtmlText(domain);
-  const safeReason = escapeHtmlText(reason);
-  const safeTitle = escapeHtmlText(t('error_site_unreachable'));
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ne: file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: napture: ne: file:; connect-src 'self' napture: http: https: ws: wss:;">
-  <title>ne://${safeDomain} — ${safeTitle}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background-color: #12131a;
-      color: #ffffff;
-      font-family: 'Inter', sans-serif;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-    }
-    .error-card {
-      background: rgba(18, 19, 26, 0.58);
-      backdrop-filter: blur(20px) saturate(150%);
-      -webkit-backdrop-filter: blur(20px) saturate(150%);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 16px;
-      padding: 36px 32px;
-      max-width: 520px;
-      width: 100%;
-      text-align: center;
-      box-shadow: 0 16px 40px rgba(0,0,0,0.5);
-    }
-    .icon-wrap {
-      width: 56px;
-      height: 56px;
-      margin: 0 auto 20px;
-      border-radius: 12px;
-      background: rgba(247, 118, 142, 0.1);
-      border: 1px solid rgba(247, 118, 142, 0.25);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #f7768e;
-    }
-    h1 { font-family: 'Outfit', sans-serif; font-size: 1.5rem; margin-bottom: 8px; }
-    p { color: #a9b1d6; font-size: 0.95rem; margin-bottom: 20px; }
-    .domain-badge {
-      display: inline-block;
-      background: rgba(127, 140, 255, 0.1);
-      color: #7f8cff;
-      font-family: 'JetBrains Mono', monospace;
-      padding: 4px 10px;
-      border-radius: 6px;
-      margin-bottom: 16px;
-      border: 1px solid rgba(127, 140, 255, 0.2);
-    }
-    .reason-box {
-      background: #101118;
-      border: 1px solid rgba(255,255,255,0.06);
-      border-radius: 8px;
-      padding: 12px;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 0.8rem;
-      color: #565f89;
-      margin-bottom: 24px;
-      text-align: left;
-      word-break: break-all;
-    }
-    .btn-group { display: flex; gap: 12px; justify-content: center; }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-family: inherit;
-      font-size: 0.88rem;
-      font-weight: 600;
-      padding: 9px 16px;
-      border-radius: 8px;
-      border: 1px solid transparent;
-      cursor: pointer;
-      text-decoration: none;
-      transition: all 0.15s ease;
-    }
-    .btn-primary { background: #7f8cff; color: #fff; }
-    .btn-primary:hover { background: #6c7af7; }
-    .btn-secondary { background: #1c1d28; color: #a9b1d6; border-color: rgba(255,255,255,0.08); }
-    .btn-secondary:hover { color: #fff; background: #252636; }
-  </style>
-</head>
-<body>
-  <div class="error-card">
-    <div class="icon-wrap">
-      <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-    </div>
-    <div class="domain-badge">ne://${safeDomain}</div>
-    <h1>${safeTitle}</h1>
-    <p>${escapeHtmlText(t('error_ne_unreachable_desc'))}</p>
-    <div class="reason-box">${safeReason}</div>
-    <div class="btn-group">
-      <button class="btn btn-primary" onclick="window.location.reload()">${t('error_retry_connection')}</button>
-      <a href="napture://welcome" class="btn btn-secondary">${t('error_go_home')}</a>
-    </div>
-  </div>
-</body>
-</html>`;
-}
-
 function setupProtocolHandlers(targetSession) {
   // Electron's module-level protocol object only serves the default session.
   // Container tabs run in their own persistent partition, so each partition
-  // must register the same handlers or napture:// / ne:// fail with ERR_FAILED.
+  // must register the same handlers or napture:// fails with ERR_FAILED.
   const protocolApi = targetSession && targetSession.protocol ? targetSession.protocol : protocol;
   try {
     protocolApi.handle('napture', handleCustomProtocolRequest);
   } catch (e) {
     console.error('Error setting napture protocol handler:', e);
-  }
-  if (isNeProtocolSupported()) {
-    try {
-      protocolApi.handle('ne', handleNeProtocolRequest);
-    } catch (e) {
-      console.error('Error setting ne protocol handler:', e);
-    }
   }
 }
 
@@ -914,7 +648,7 @@ function buildWelcomePage() {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' ne: file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: blob: http: https: napture: ne: file:; connect-src \'self\' napture: http: https: ws: wss:;">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: blob: http: https: napture: file:; connect-src \'self\' napture: http: https: ws: wss:;">',
     '<title>' + t('new_tab') + '</title>',
     '<style>',
     '@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }',
@@ -1245,7 +979,7 @@ function buildAboutPage() {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' ne: file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com; font-src \'self\' https://fonts.gstatic.com data:; img-src \'self\' data: blob: http: https: napture: ne: file:; connect-src \'self\' napture: http: https: ws: wss:;">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com; font-src \'self\' https://fonts.gstatic.com data:; img-src \'self\' data: blob: http: https: napture: file:; connect-src \'self\' napture: http: https: ws: wss:;">',
     '<title>' + t('about_napture') + '</title>',
     '<link rel="preconnect" href="https://fonts.googleapis.com">',
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',

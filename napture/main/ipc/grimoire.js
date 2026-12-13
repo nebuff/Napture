@@ -76,9 +76,6 @@ function paneRect(rect) {
   return out;
 }
 
-// The ne:// hosts Napture serves itself, as tab-preload.js lists them before it gives a page the bridge.
-const NE_INTERNAL_HOSTS = ['', 'welcome', 'start', 'newtab', 'settings', 'history', 'about', 'keyboard', 'shortcuts', 'logo', 'error'];
-
 // Whether a message comes from one of the link's own pages: a page Napture serves itself, by the
 // rule tab-preload.js uses before it gives a page the bridge, or the settings window's own file.
 // It is read from the frame that sent the message, as the main process knows it, so a web page,
@@ -93,7 +90,6 @@ function isLinkPage(frame, settingsFile) {
     return false;
   }
   if (url.protocol === 'napture:') return true;
-  if (url.protocol === 'ne:') return NE_INTERNAL_HOSTS.includes(url.hostname.toLowerCase());
   if (url.protocol !== 'file:' || !settingsFile) return false;
   try {
     const file = path.resolve(fileURLToPath(url));
