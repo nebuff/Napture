@@ -65,6 +65,7 @@ In development Napture isolates itself: it renames the app to `napture-dev` and 
 | Command | Purpose |
 | --- | --- |
 | `npm start` | Launch the browser from source. |
+| `npm run site` | Serve the static `Site/` folder at http://127.0.0.1:8000/ for local preview. |
 | `npm test` | Run the full Jest suite. |
 | `npm run verify:engine` | Check Electron/Chromium pins against the lockfile and both `versions.json` files. |
 | `./build.sh --dir` (`build.bat --dir` on Windows) | Fast unpacked build into `dist/`, no compression. |
