@@ -267,6 +267,7 @@ function getDefaultSettings() {
     blockPopups: true,
     blockLocationAccess: true,
     blockMicCamera: true,
+    telemetry: false,
 
     // 7. Languages
     language: 'en-US',
@@ -2178,6 +2179,13 @@ function buildSettingsPage(options = {}) {
             </div>
             <div class="card-row">
               <div class="row-info">
+                <div class="row-label">${t('telemetry_label')}</div>
+                <div class="row-desc">${t('telemetry_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-telemetry', checked: settings.telemetry === true })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
                 <div class="row-label">${t('secure_dns_label')}</div>
                 <div class="row-desc">${t('secure_dns_desc')}</div>
               </div>
@@ -3083,6 +3091,7 @@ ${getReleaseNotesSource()}
       'setting-blockCookies': 'blockCookies',
       'setting-doNotTrack': 'doNotTrack',
       'setting-httpsOnly': 'httpsOnly',
+      'setting-telemetry': 'telemetry',
       'setting-adBlock': 'adBlock',
       'setting-secureDns': 'secureDns',
       'setting-askSaveLocation': 'askSaveLocation',

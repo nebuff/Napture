@@ -309,12 +309,63 @@ async function sendCrashReport(details = {}, options = {}) {
 }
 
 let initialized = false;
+let interceptors = [];
+
+// Telemetry is opt-in. The profile setting decides whether anything runs; a
+// missing or unreadable setting means off, so an older profile that never made
+// the choice sends nothing.
+function readTelemetrySetting() {
+  try {
+    const { getSetting } = require('../../db/history');
+    return getSetting('telemetry', false) === true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// `options.enabled` suits tests and callers that already know the answer;
+// `options.getSetting` reads the setting through the store it is given.
+function isTelemetryEnabled(options = {}) {
+  if (options && typeof options.enabled === 'boolean') return options.enabled;
+  if (options && typeof options.getSetting === 'function') {
+    try { return options.getSetting('telemetry', false) === true; } catch (e) { return false; }
+  }
+  return readTelemetrySetting();
+}
+
+// Keeps every listener we add so stopTelemetry() can take it back off, instead
+// of leaving crash handlers behind after the user turns telemetry off.
+function listen(target, eventName, handler) {
+  if (!target || typeof target.on !== 'function') return;
+  try {
+    target.on(eventName, handler);
+    interceptors.push({ target, eventName, handler });
+  } catch (e) {}
+}
 
 /**
- * Initialize automatic telemetry tracking, offline queue flush, and crash interceptors
+ * Stop the recurring pings and remove the crash interceptors. Runs when the
+ * setting is turned off again.
+ */
+function stopTelemetry() {
+  if (pingIntervalTimer) {
+    clearInterval(pingIntervalTimer);
+    pingIntervalTimer = null;
+  }
+  for (const entry of interceptors) {
+    try { entry.target.removeListener(entry.eventName, entry.handler); } catch (e) {}
+  }
+  interceptors = [];
+  initialized = false;
+}
+
+/**
+ * Initialize automatic telemetry tracking, offline queue flush, and crash interceptors.
+ * Returns false and does nothing unless the profile setting is on.
  */
 function initTelemetry(options = {}) {
-  if (initialized && !options.force) return;
+  if (!isTelemetryEnabled(options)) return false;
+  if (initialized && !options.force) return true;
   initialized = true;
 
   const intervalMs = typeof options.intervalMs === 'number' ? options.intervalMs : HOURLY_INTERVAL_MS;
@@ -334,7 +385,7 @@ function initTelemetry(options = {}) {
   }
 
   // 3. Global process uncaught exception interceptors
-  process.on('uncaughtException', (error) => {
+  listen(process, 'uncaughtException', (error) => {
     try {
       sendCrashReport({
         component: 'main-process',
@@ -344,7 +395,7 @@ function initTelemetry(options = {}) {
     } catch (e) {}
   });
 
-  process.on('unhandledRejection', (reason) => {
+  listen(process, 'unhandledRejection', (reason) => {
     try {
       sendCrashReport({
         component: 'unhandled-promise',
@@ -358,7 +409,7 @@ function initTelemetry(options = {}) {
   try {
     const { app } = require('electron');
     if (app && typeof app.on === 'function') {
-      app.on('render-process-gone', (event, webContents, details) => {
+      listen(app, 'render-process-gone', (event, webContents, details) => {
         try {
           sendCrashReport({
             component: 'renderer',
@@ -368,7 +419,7 @@ function initTelemetry(options = {}) {
         } catch (e) {}
       });
 
-      app.on('child-process-gone', (event, details) => {
+      listen(app, 'child-process-gone', (event, details) => {
         try {
           sendCrashReport({
             component: details.type || 'child-process',
@@ -379,6 +430,8 @@ function initTelemetry(options = {}) {
       });
     }
   } catch (e) {}
+
+  return true;
 }
 
 module.exports = {
@@ -397,5 +450,7 @@ module.exports = {
   sendHourlyPing,
   sendDailyPing,
   sendCrashReport,
+  isTelemetryEnabled,
   initTelemetry,
+  stopTelemetry,
 };

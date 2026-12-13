@@ -255,6 +255,17 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   }
   const res = setSetting(key, value);
   setSetting('settings_last_modified', Date.now());
+  // Telemetry is opt-in, so the switch is what starts or stops it. Nothing was
+  // running before the setting was on.
+  if (key === 'telemetry') {
+    try {
+      const telemetryClient = require('../../src/telemetry/telemetryClient');
+      if (value === true) telemetryClient.initTelemetry();
+      else telemetryClient.stopTelemetry();
+    } catch (e) {
+      console.warn('[Telemetry] Failed to change telemetry:', e);
+    }
+  }
   if (key === 'performanceMode') {
     setSetting('batterySaver', value === 'battery_saver');
     applyPerformanceMode(value);

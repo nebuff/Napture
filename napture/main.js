@@ -105,13 +105,6 @@ if (app && !app.isPackaged) {
   } catch (e) {}
 }
 
-// Initialize telemetry (DAU and unhandled error/crash interceptors)
-try {
-  initTelemetry();
-} catch (e) {
-  console.warn('[Telemetry] Failed to initialize telemetry:', e);
-}
-
 // The blurred material is opt-in through versions.json, but only used when the
 // current platform can actually paint it. Anything unrecognised keeps the
 // original opaque canvas instead of showing an unblurred transparent window.
@@ -1509,6 +1502,13 @@ app.commandLine.appendSwitch('enable-blink-features', 'WebNFC');
 
 // Apply configured language before app is ready
 initDB();
+// Telemetry is opt-in. The settings store is open now, so it starts only when
+// this profile turned it on, in setup or in Settings.
+try {
+  initTelemetry();
+} catch (e) {
+  console.warn('[Telemetry] Failed to initialize telemetry:', e);
+}
 // A profile with no saved preferences is a fresh install, so the first window
 // opens the setup wizard; existing profiles are marked onboarded and start
 // normally. Runs before any window is created.
@@ -6954,7 +6954,8 @@ onboarding.registerOnboardingIpc({
   setSetting,
   broadcastSettingChanged,
   finishOnboarding,
-  closeOnboardingWindow
+  closeOnboardingWindow,
+  startTelemetry: () => initTelemetry()
 });
 
 let importerWindow = null;
