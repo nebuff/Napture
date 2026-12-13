@@ -8,7 +8,7 @@ process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
 // Electron chooses its ozone platform before this file runs, so relaunch under
 // XWayland on KDE Wayland when the blurred material is enabled. The child gets
 // NAPTURE_X11_REEXEC=1 and skips this block.
-(function relaunchForKdeBlur() {
+const supervisingRelaunch = (function relaunchForKdeBlur() {
   if (process.platform !== 'linux') return;
   if (process.env.JEST_WORKER_ID || process.env.NODE_ENV === 'test') return;
   if (process.env.NAPTURE_X11_REEXEC === '1' || process.env.NAPTURE_DISABLE_X11_REEXEC === '1') return;
@@ -30,17 +30,37 @@ process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
     if (detectWindowMaterial().mode !== 'kwin') return;
 
     const { spawn } = require('child_process');
+    // `npm start` keeps this process attached so the dev console keeps the
+    // terminal. Exiting here would return the shell prompt while the detached
+    // browser still reads the same stdin, so the console's commands would land
+    // in the shell instead. A packaged launch (or a pipe) can hand the screen to
+    // the relaunched process and go.
+    const interactive = !!(process.defaultApp && process.stdin && process.stdin.isTTY);
     const child = spawn(process.execPath, ['--ozone-platform=x11', ...process.argv.slice(1)], {
-      detached: true,
+      detached: !interactive,
       stdio: 'inherit',
       env: { ...process.env, NAPTURE_X11_REEXEC: '1' }
     });
-    child.unref();
-    process.exit(0);
+    if (!interactive) {
+      child.unref();
+      process.exit(0);
+    }
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+      process.on(signal, () => {
+        try { child.kill(signal); } catch (e) {}
+      });
+    }
+    child.on('exit', (code) => process.exit(code == null ? 0 : code));
+    return true;
   } catch (e) {
     // Fall through to the normal launch; the material falls back to solid.
   }
+  return false;
 })();
+
+// The interactive relaunch above owns the terminal until the browser exits; this
+// process only supervises it and must not start a second app instance.
+if (supervisingRelaunch) return;
 
 // `components` only exists in castlabs' Electron for Content Security builds;
 // it installs and updates the Widevine CDM that packaged releases use.
