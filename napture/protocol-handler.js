@@ -8,7 +8,7 @@ const { buildHistoryPage } = require('./history-ui');
 const { buildDownloadsPage } = require('./downloads-ui');
 const { buildGrimoirePage } = require('./grimoire-ui');
 const { getSetting, searchHistory, getBookmarks } = require('./db/history');
-const { getSharedThemeCss, getSystemPageThemeScript } = require('./src/components/shared-ui');
+const { getSharedThemeCss } = require('./src/components/shared-ui');
 const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const i18n = require('./i18n');
 const { cspMeta, napturePageCsp } = require('./internal-page-csp');
@@ -120,11 +120,13 @@ function getRouteFromUrl(requestUrl) {
     const host = (url.hostname || url.host || '').toLowerCase();
     const pathParts = (url.pathname || '').split('/').filter(Boolean).map(p => p.toLowerCase());
 
-    if (pathParts[0] === 'fonts') return 'fonts';
-    // Page scripts live in napture/pages and load with a src, so no internal
-    // page needs an inline <script> block.
-    if (pathParts[0] === 'pages') return 'pages';
-    if (pathParts[0] === 'locale') return 'locale';
+    // Static files are addressed by host: napture://pages/shared-ui.js puts
+    // "pages" in the host, not the path. Checking only the path sent every
+    // page script, font and locale file to the welcome page instead. Accept
+    // either form so both spellings resolve.
+    const staticRoutes = ['fonts', 'pages', 'locale'];
+    if (staticRoutes.includes(host)) return host;
+    if (staticRoutes.includes(pathParts[0])) return pathParts[0];
 
     const candidates = [];
     if (host && host !== 'napture') candidates.push(host);
@@ -825,7 +827,7 @@ function buildAboutPage() {
 
   return [
     '<!DOCTYPE html>',
-    '<html lang="en">',
+    '<html lang="en" data-nb-surface="page">',
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
@@ -995,10 +997,12 @@ function buildAboutPage() {
     '      <span class="version-value">' + newebChromiumVersion + '</span>',
     '    </div>',
     '  </div>',
-    '  <button class="btn-tech-details" onclick="window.location.href=\'napture://settings#about\'">' + t('about_technical_details') + '</button>',
+    '  <button class="btn-tech-details" id="btn-tech-details">' + t('about_technical_details') + '</button>',
     '  <p class="footer-text">&copy; Nebuff, Asumi Hoshino</p>',
     '</div>',
-    getSystemPageThemeScript(),
+    // The page's CSP has no 'unsafe-inline', so the tint/material script is
+    // loaded from a file like every other system page.
+    '<script src="napture://pages/shared-ui.js"></script>',
     '</body>',
     '</html>'
   ].join('\n');
