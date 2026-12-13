@@ -72,8 +72,11 @@ describe('Web Error Page Builder', () => {
 
     expect(html).not.toContain('</script><img');
     expect(html).not.toContain('</script><script>');
-    expect(html).not.toContain('onerror=alert(1)>\"');
-    expect(html).toContain('\\u003c/script\\u003e');
-    expect(html).toContain('&lt;/script&gt;');
+    expect(html).not.toContain('<script>alert(1)');
+    expect(html).not.toContain('<img src=x');
+    // The values reach the page as data, with every "<" escaped in the block.
+    expect(html).toContain('\\u003c/script>');
+    expect(html).toContain('id="error-domain"');
+    expect(html).toContain('id="error-reason"');
   });
 });

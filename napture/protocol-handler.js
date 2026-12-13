@@ -505,12 +505,19 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
   const safeTitle = escapeHtmlText(title);
   const safeMessage = escapeHtmlText(message);
 
+  const ERROR_PAGE_DATA_JSON = JSON.stringify({
+    domain,
+    title,
+    message,
+    reason: rawCode,
+    targetUrl: targetUrl || ''
+  }).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: napture: file:; connect-src 'self' napture: http: https: ws: wss:;">
-  <title>${safeDomain} — ${safeTitle}</title>
+  ${cspMeta(napturePageCsp())}
+  <title>${escapeHtmlText(domain)} — ${escapeHtmlText(title)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -614,37 +621,18 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
     <div class="icon-wrap">
       <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
     </div>
-    <div class="domain-badge">${safeDomain}</div>
-    <h1>${safeTitle}</h1>
-    <p>${safeMessage}</p>
-    <div class="reason-box">${safeReason}</div>
+    <div class="domain-badge" id="error-domain"></div>
+    <h1 id="error-title"></h1>
+    <p id="error-message"></p>
+    <div class="reason-box" id="error-reason"></div>
     <div class="btn-group">
-      <button class="btn btn-primary" onclick="retry()">${t('error_retry_connection')}</button>
-      <button class="btn btn-warning" onclick="continueAnyway()">${t('error_continue_anyway')}</button>
+      <button class="btn btn-primary" id="btn-retry">${t('error_retry_connection')}</button>
+      <button class="btn btn-warning" id="btn-continue">${t('error_continue_anyway')}</button>
       <a href="napture://welcome" class="btn btn-secondary">${t('error_go_home')}</a>
     </div>
   </div>
-  <script>
-    function retry() {
-      const target = ${safeTargetUrl};
-      if (target) {
-        window.location.href = target;
-      } else {
-        window.location.reload();
-      }
-    }
-
-    async function continueAnyway() {
-      const target = ${safeTargetUrl};
-      if (!target) return;
-      if (window.naptureAPI && typeof window.naptureAPI.allowCertificateError === 'function') {
-        try {
-          await window.naptureAPI.allowCertificateError(target);
-        } catch (e) {}
-      }
-      window.location.href = target;
-    }
-  </script>
+  <script type="application/json" id="page-data">${ERROR_PAGE_DATA_JSON}</script>
+  <script src="napture://pages/error-page.js"></script>
 </body>
 </html>`;
 }
