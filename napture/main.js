@@ -5728,6 +5728,15 @@ function openOnboardingWindow() {
   const htmlPath = path.join(app.getPath('userData'), 'onboarding.html');
   try {
     fs.writeFileSync(htmlPath, onboarding.buildOnboardingPage(), 'utf8');
+    // The page is loaded from userData, so its scripts go next to the HTML.
+    for (const name of ['onboarding-page.js', 'onboarding-shared.js']) {
+      const source = name === 'onboarding-shared.js' ? 'shared-ui.js' : name;
+      fs.writeFileSync(
+        path.join(app.getPath('userData'), name),
+        fs.readFileSync(path.join(__dirname, 'pages', source), 'utf8'),
+        'utf8'
+      );
+    }
   } catch (e) {
     console.error('Failed to write the setup page:', e);
     return false;
