@@ -1,3 +1,4 @@
+const settingsPageScript = require('fs').readFileSync(require('path').resolve(__dirname, '../../napture/pages/settings-page.js'), 'utf8');
 jest.mock('better-sqlite3', () => function() {
   // A fresh database returns an empty result set, not undefined; iterating
   // undefined made getAllSettings() throw and log during page builds.
@@ -164,7 +165,7 @@ describe('Quick Site Snippets Suite', () => {
   describe('Settings page wiring', () => {
     it('keeps the snippet key sanitation regex escaped in the generated script', () => {
       const { buildSettingsPage } = require('../../napture/settings-ui');
-      const html = buildSettingsPage();
+      const html = buildSettingsPage() + settingsPageScript;
       // A single escaped dot would turn into /^./ after template interpolation and
       // silently delete the first character of every snippet key.
       expect(html).toContain(".replace(/^\\.+/, '')");

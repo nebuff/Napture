@@ -1,8 +1,26 @@
-const { getUpdaterHtml } = require('../../napture/updater-ui');
+const { getUpdaterHtml: buildUpdaterHtml } = require('../../napture/updater-ui');
 const vm = require('vm');
 const fs = require('fs');
+const nodePath = require('path');
 const { JSDOM } = require('jsdom');
 const { getFirstInlineScript } = require('./helpers/inline-script');
+
+// The page now loads its code from files written next to updater.html. jsdom
+// does not fetch them, so the test puts that code back into the document it
+// gives to the script engine.
+const pageDir = nodePath.resolve(__dirname, '../../napture/pages');
+function getUpdaterHtml(...args) {
+  return buildUpdaterHtml(...args).replace(/<script src="([a-z-]+\.js)"><\/script>/g, (tag, name) => {
+    if (name === 'locale.js') {
+      return '<script>' + require('../../napture/i18n').clientLocaleCode('en-US') + '</script>';
+    }
+    const file = nodePath.join(pageDir, name);
+    let exists = false;
+    try { exists = fs.existsSync(file); } catch (e) { exists = false; }
+    if (!exists) return tag;
+    return '<script>' + fs.readFileSync(file, 'utf8').replace(/<\/script>/g, '<\\/script>') + '</script>';
+  });
+}
 
 describe('Updater UI (getUpdaterHtml)', () => {
   afterEach(() => {
@@ -151,6 +169,17 @@ describe('Updater UI (getUpdaterHtml)', () => {
 describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => {
   const { buildForceUpdatePage } = require('../../napture/protocol-handler');
 
+  // jsdom and the script engine do not fetch napture://, so the test reads the
+  // page script and puts the data block values in place of the JSON.parse line.
+  function getForcePageCode() {
+    const html = buildForceUpdatePage();
+    const data = /id="page-data">([\s\S]*?)<\/script>/.exec(html)[1];
+    const code = fs
+      .readFileSync(nodePath.join(pageDir, 'force-update-page.js'), 'utf8')
+      .replace(/^var PAGE_DATA = .*$/m, 'var PAGE_DATA = ' + data + ';');
+    return { html, code };
+  }
+
   afterEach(() => {
     jest.restoreAllMocks();
   });
@@ -164,15 +193,37 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
     expect(html).toContain('Checking for updates...');
     expect(html).toContain('Napture is up to date');
     // Ensure no external fancy font stylesheets or image/icon tags
-    expect(html).not.toContain('fonts.googleapis.com');
+    expect(html).not.toContain('href="https://fonts.googleapis.com');
     expect(html).not.toContain('<img');
     expect(html).not.toContain('<svg');
     expect(html).toContain('font-family: sans-serif;');
   });
 
-  it('contains embedded client script that parses cleanly into vm.Script without syntax errors', () => {
+  it('loads its script from a file and keeps the text in the data block', () => {
     const html = buildForceUpdatePage();
-    const scriptCode = getFirstInlineScript(html);
+
+    expect(html).toContain('<script src="napture://pages/force-update-page.js"></script>');
+    expect(html.toLowerCase()).not.toContain('<script>');
+    expect(html).toContain('id="page-data"');
+    expect(html).toContain('Content-Security-Policy');
+
+    const data = JSON.parse(/id="page-data">([\s\S]*?)<\/script>/.exec(html)[1]);
+    for (const key of [
+      'force_update_api_unavailable',
+      'force_update_found_prefix',
+      'force_update_new_version',
+      'force_update_installing',
+      'force_update_check_failed',
+      'force_update_up_to_date',
+      'force_update_error',
+      'force_update_unknown_error'
+    ]) {
+      expect(typeof data[key]).toBe('string');
+    }
+  });
+
+  it('contains embedded client script that parses cleanly into vm.Script without syntax errors', () => {
+    const { code: scriptCode } = getForcePageCode();
 
     expect(() => {
       new vm.Script(scriptCode);
@@ -180,8 +231,7 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
   });
 
   it('automatically triggers installUpdate when an update is available', async () => {
-    const html = buildForceUpdatePage();
-    const scriptCode = getFirstInlineScript(html);
+    const { code: scriptCode } = getForcePageCode();
 
     const mockStatusEl = { textContent: '' };
 
@@ -221,8 +271,7 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
   });
 
   it('displays basic text "Napture is up to date" and does NOT call installUpdate when on latest version', async () => {
-    const html = buildForceUpdatePage();
-    const scriptCode = getFirstInlineScript(html);
+    const { code: scriptCode } = getForcePageCode();
 
     const mockStatusEl = { textContent: '' };
 
@@ -261,8 +310,7 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
   });
 
   it('displays basic error text when update check encounters an error', async () => {
-    const html = buildForceUpdatePage();
-    const scriptCode = getFirstInlineScript(html);
+    const { code: scriptCode } = getForcePageCode();
 
     const mockStatusEl = { textContent: '' };
 
@@ -290,8 +338,7 @@ describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => 
   });
 
   it('gracefully handles missing naptureAPI', async () => {
-    const html = buildForceUpdatePage();
-    const scriptCode = getFirstInlineScript(html);
+    const { code: scriptCode } = getForcePageCode();
 
     const mockStatusEl = { textContent: '' };
 

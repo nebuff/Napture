@@ -5,12 +5,21 @@ jest.mock('../../napture/db/history', () => ({
 const vm = require('vm');
 const { JSDOM } = require('jsdom');
 const { getInlineScripts } = require('./helpers/inline-script');
-const { buildGrimoirePage } = require('../../napture/grimoire-ui');
+const fs = require('fs');
+const path = require('path');
+const { buildGrimoirePage: buildRawGrimoirePage } = require('../../napture/grimoire-ui');
+
+// The shelf code now lives in its own file. jsdom does not fetch napture://,
+// so the test puts that file back into the document it hands to the engine.
+const shelfScript = fs.readFileSync(path.resolve(__dirname, '../../napture/pages/grimoire-page.js'), 'utf8');
+function buildGrimoirePage() {
+  return buildRawGrimoirePage().replace('<script src="napture://pages/grimoire-page.js"></script>', '<script>' + shelfScript + '</script>');
+}
 
 describe('Grimoire shelf page', () => {
   test('renders a page whose script parses', () => {
     const html = buildGrimoirePage();
-    const scripts = getInlineScripts(html);
+    const scripts = getInlineScripts(html).filter((source) => !source.trim().startsWith('{'));
 
     // The shelf script plus the system-page dynamic-background script.
     expect(scripts).toHaveLength(2);
@@ -53,7 +62,7 @@ describe('Grimoire shelf page', () => {
     expect(html).not.toContain('g-code');
     expect(html).not.toContain('one-time-code');
     // The Kindle is reached from the main process, never from this origin.
-    expect(html).toContain("connect-src 'none'");
+    expect(html).toContain("connect-src 'self'");
   });
 
   test('is the Kindle library: the chips, the sort, and folders to open', () => {

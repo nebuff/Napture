@@ -267,7 +267,7 @@ describe('media downloader wiring', () => {
   const main = read('napture/main.js') + read('napture/main/ipc/media.js');
   const preload = read('napture/preload.js');
   const css = read('napture/newebx/chrome/userChrome.css');
-  const downloadsUi = read('napture/downloads-ui.js');
+  const downloadsUi = read('napture/pages/downloads-page.js');
   const omnibar = read('napture/renderer/omnibar-popup.js');
 
   it('loads the options module before the menu model and hosts a toast', () => {

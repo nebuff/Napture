@@ -1,3 +1,4 @@
+const settingsPageScript = require('fs').readFileSync(require('path').resolve(__dirname, '../../napture/pages/settings-page.js'), 'utf8');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -137,7 +138,7 @@ describe('Custom page colors storage', () => {
 
   it('no longer renders the removed Page Colors settings section', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = buildSettingsPage() + settingsPageScript;
 
     expect(html).not.toContain('data-target="page-colors"');
     expect(html).not.toContain('id="sec-page-colors"');

@@ -1,3 +1,4 @@
+const settingsPageScript = require('fs').readFileSync(require('path').resolve(__dirname, '../../napture/pages/settings-page.js'), 'utf8');
 const path = require('path');
 const i18n = require('../../napture/i18n');
 const { buildSettingsPage, getDefaultSettings } = require('../../napture/settings-ui');
@@ -10,7 +11,7 @@ describe('Switch to Existing Tab or Bookmark - Settings & i18n', () => {
   });
 
   it('renders the toggle switch in Appearance & Features settings section', () => {
-    const html = buildSettingsPage();
+    const html = buildSettingsPage() + settingsPageScript;
     expect(html).toContain('id="setting-switchToExistingTab"');
     expect(html).toContain('Switch to existing tab or bookmark');
     expect(html).toContain('Automatically switch to an open tab or bookmark');

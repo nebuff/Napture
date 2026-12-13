@@ -5,6 +5,8 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const pageScriptSource = require('fs').readFileSync(require('path').resolve(__dirname, '../../napture/pages/onboarding-page.js'), 'utf8');
+const sharedScriptSource = require('fs').readFileSync(require('path').resolve(__dirname, '../../napture/pages/shared-ui.js'), 'utf8');
 const {
   applyWidgetChoices,
   buildLayoutPreview,
@@ -190,10 +192,14 @@ describe('onboarding page', () => {
   });
 
   it('carries a CSP for an inlined document that only reaches the shared fonts', () => {
-    expect(html).toContain("default-src 'none'");
-    expect(html).toContain("script-src 'unsafe-inline'");
-    expect(html).toContain("style-src 'unsafe-inline' https://fonts.googleapis.com");
-    expect(html).toContain('font-src https://fonts.gstatic.com data:');
+    expect(html).toContain("default-src 'self'");
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)[1];
+    const scriptSrc = csp.split(';').find((part) => part.trim().startsWith('script-src')) || '';
+    expect(scriptSrc).not.toContain('unsafe-inline');
+    expect(csp).not.toContain('connect-src *');
+    expect(html).not.toContain("script-src 'unsafe-inline'");
+    expect(html).toContain("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com");
+    expect(html).toContain("font-src 'self' https://fonts.gstatic.com data:");
     expect(html).not.toContain('napture://logo');
   });
 
@@ -228,18 +234,19 @@ describe('onboarding page', () => {
     expect(html).toContain('nb-segmented__item');
   });
 
-  it('contains syntactically valid inline scripts', () => {
-    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi)];
-    // The wizard script plus the shared scroll-edge fade runtime.
-    expect(scripts.length).toBe(2);
-    scripts.forEach((script, index) => {
-      expect(() => new vm.Script(script[1], { filename: `onboarding-page-${index}.js` })).not.toThrow();
-    });
+  it('loads its code from files and keeps it out of the page', () => {
+    const tags = html.match(/<script[^>]*>/gi) || [];
+    expect(tags.length).toBe(3);
+    for (const tag of tags) {
+      expect(tag.includes('application/json') || tag.includes('src=')).toBe(true);
+    }
+    expect(() => new vm.Script(pageScriptSource)).not.toThrow();
+    expect(() => new vm.Script(sharedScriptSource)).not.toThrow();
   });
 
   it('hands the chosen layout to the standalone setup window', () => {
-    expect(html).toContain('window.naptureOnboarding');
-    expect(html).toContain('.finish(choicesPayload');
+    expect(pageScriptSource).toContain('window.naptureOnboarding');
+    expect(pageScriptSource).toContain('.finish(choicesPayload');
     expect(html).not.toContain('napture://welcome');
   });
 
@@ -265,7 +272,7 @@ describe('onboarding page', () => {
 
   it('fades the scrolling body at both edges', () => {
     expect(html).toContain('class="ob-body nb-scroll"');
-    expect(html).toContain('NaptureScrollMask');
+    expect(sharedScriptSource).toContain('NaptureScrollMask');
   });
 });
 

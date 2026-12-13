@@ -11,6 +11,7 @@ const { getSetting, searchHistory, getBookmarks } = require('./db/history');
 const { getSharedThemeCss, getSystemPageThemeScript } = require('./src/components/shared-ui');
 const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const i18n = require('./i18n');
+const { cspMeta, napturePageCsp } = require('./internal-page-csp');
 
 function t(key, params) {
   let lang = 'en-US';
@@ -120,6 +121,10 @@ function getRouteFromUrl(requestUrl) {
     const pathParts = (url.pathname || '').split('/').filter(Boolean).map(p => p.toLowerCase());
 
     if (pathParts[0] === 'fonts') return 'fonts';
+    // Page scripts live in napture/pages and load with a src, so no internal
+    // page needs an inline <script> block.
+    if (pathParts[0] === 'pages') return 'pages';
+    if (pathParts[0] === 'locale') return 'locale';
 
     const candidates = [];
     if (host && host !== 'napture') candidates.push(host);
@@ -271,6 +276,49 @@ function handleCustomProtocolRequest(request) {
         });
       }
       return new Response('Font Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+    }
+
+    if (route === 'locale') {
+      const lang = url.searchParams.get('lang') || 'en-US';
+      return new Response(i18n.clientLocaleCode(lang), {
+        headers: {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'X-Content-Type-Options': 'nosniff'
+        }
+      });
+    }
+
+    if (route === 'pages') {
+      const pageBase = path.resolve(__dirname, 'pages');
+      const pageName = path.basename(decodeURIComponent(url.pathname || ''));
+      // The release-notes module is a browser script too, so the page loads the
+      // one copy instead of a second file that could fall behind.
+      const shared = {
+        'release-notes.js': path.join(__dirname, 'release-notes.js'),
+        'snippets-core.js': path.join(__dirname, 'renderer', 'snippets-core.js')
+      };
+      const pagePath = shared[pageName] || path.join(pageBase, pageName);
+      if (shared[pageName]) {
+        const sharedFile = readStaticFile(pagePath);
+        return sharedFile
+          ? new Response(sharedFile.buffer, { headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'X-Content-Type-Options': 'nosniff' } })
+          : new Response('Page Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+      }
+      if (!/\.js$/i.test(pageName) || !pagePath.startsWith(pageBase + path.sep)) {
+        return new Response('Page Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+      }
+      const page = readStaticFile(pagePath);
+      if (!page) {
+        return new Response('Page Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+      }
+      return new Response(page.buffer, {
+        headers: {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'X-Content-Type-Options': 'nosniff'
+        }
+      });
     }
 
     if (route === 'assets' || request.url.includes('sw.js')) {
@@ -457,12 +505,19 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
   const safeTitle = escapeHtmlText(title);
   const safeMessage = escapeHtmlText(message);
 
+  const ERROR_PAGE_DATA_JSON = JSON.stringify({
+    domain,
+    title,
+    message,
+    reason: rawCode,
+    targetUrl: targetUrl || ''
+  }).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: http: https: napture: file:; connect-src 'self' napture: http: https: ws: wss:;">
-  <title>${safeDomain} — ${safeTitle}</title>
+  ${cspMeta(napturePageCsp())}
+  <title>${escapeHtmlText(domain)} — ${escapeHtmlText(title)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -566,37 +621,18 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
     <div class="icon-wrap">
       <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
     </div>
-    <div class="domain-badge">${safeDomain}</div>
-    <h1>${safeTitle}</h1>
-    <p>${safeMessage}</p>
-    <div class="reason-box">${safeReason}</div>
+    <div class="domain-badge" id="error-domain"></div>
+    <h1 id="error-title"></h1>
+    <p id="error-message"></p>
+    <div class="reason-box" id="error-reason"></div>
     <div class="btn-group">
-      <button class="btn btn-primary" onclick="retry()">${t('error_retry_connection')}</button>
-      <button class="btn btn-warning" onclick="continueAnyway()">${t('error_continue_anyway')}</button>
+      <button class="btn btn-primary" id="btn-retry">${t('error_retry_connection')}</button>
+      <button class="btn btn-warning" id="btn-continue">${t('error_continue_anyway')}</button>
       <a href="napture://welcome" class="btn btn-secondary">${t('error_go_home')}</a>
     </div>
   </div>
-  <script>
-    function retry() {
-      const target = ${safeTargetUrl};
-      if (target) {
-        window.location.href = target;
-      } else {
-        window.location.reload();
-      }
-    }
-
-    async function continueAnyway() {
-      const target = ${safeTargetUrl};
-      if (!target) return;
-      if (window.naptureAPI && typeof window.naptureAPI.allowCertificateError === 'function') {
-        try {
-          await window.naptureAPI.allowCertificateError(target);
-        } catch (e) {}
-      }
-      window.location.href = target;
-    }
-  </script>
+  <script type="application/json" id="page-data">${ERROR_PAGE_DATA_JSON}</script>
+  <script src="napture://pages/error-page.js"></script>
 </body>
 </html>`;
 }
@@ -642,330 +678,144 @@ function buildWelcomePage() {
   };
   const searchBase = engineUrls[searchEngine] || engineUrls.duckduckgo;
 
-  return [
-    '<!DOCTYPE html>',
-    '<html lang="en">',
-    '<head>',
-    '<meta charset="UTF-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\' data:; img-src \'self\' data: blob: http: https: napture: file:; connect-src \'self\' napture: http: https: ws: wss:;">',
-    '<title>' + t('new_tab') + '</title>',
-    '<style>',
-    '@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }',
-    '@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }',
-    '* { box-sizing: border-box; margin: 0; padding: 0; }',
-    'body {',
-    '  font-family: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;',
-    '  background: transparent;',
-    '  color: #ffffff;',
-    '  min-height: 100vh;',
-    '  display: flex;',
-    '  flex-direction: column;',
-    '  align-items: center;',
-    '  justify-content: center;',
-    '  user-select: none;',
-    '  overflow: hidden;',
-    '}',
-    '.page {',
-    '  width: 100%;',
-    '  max-width: 560px;',
-    '  padding: 0 1.5rem;',
-    '  display: flex;',
-    '  flex-direction: column;',
-    '  align-items: center;',
-    '  gap: 20px;',
-    '  transition: opacity 0.25s ease, transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);',
-    '}',
-    '.search-container {',
-    '  position: relative;',
-    '  width: 100%;',
-    '  will-change: transform, opacity;',
-    '  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease;',
-    '}',
-    '.search-box {',
-    '  width: 100%;',
-    '  display: flex;',
-    '  align-items: center;',
-    '  background: rgba(18, 19, 26, 0.52);',
-    '  backdrop-filter: blur(20px) saturate(150%);',
-    '  -webkit-backdrop-filter: blur(20px) saturate(150%);',
-    '  border: 1px solid rgba(255, 255, 255, 0.08);',
-    '  border-radius: 12px;',
-    '  padding: 0 18px;',
-    '  height: 52px;',
-    '  gap: 14px;',
-    '  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);',
-    '  transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);',
-    '}',
-    '.search-box:focus-within {',
-    '  border-color: #7f8cff;',
-    '  box-shadow: 0 0 12px rgba(127, 140, 255, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);',
-    '}',
-    '.search-box svg {',
-    '  width: 18px;',
-    '  height: 18px;',
-    '  stroke: #a9b1d6;',
-    '  flex-shrink: 0;',
-    '}',
-    '.search-box input {',
-    '  flex: 1;',
-    '  background: none;',
-    '  border: none;',
-    '  outline: none;',
-    '  color: #ffffff;',
-    '  font-size: 1rem;',
-    '  font-family: inherit;',
-    '}',
-    '.search-box input::placeholder { color: #565f89; }',
-    '.search-container.fly-up {',
-    '  transform: translateY(-220px) scale(0.92);',
-    '  opacity: 0.1;',
-    '}',
-    '.page.exiting {',
-    '  opacity: 0;',
-    '  transform: translateY(-30px) scale(0.98);',
-    '}',
-    '.suggestions-box {',
-    '  position: absolute;',
-    '  top: calc(100% + 8px);',
-    '  left: 0;',
-    '  right: 0;',
-    '  background: rgba(0, 0, 0, 0.7);',
-    '  backdrop-filter: blur(20px);',
-    '  -webkit-backdrop-filter: blur(20px);',
-    '  border: 1px solid rgba(255, 255, 255, 0.1);',
-    '  border-radius: 12px;',
-    '  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);',
-    '  overflow: hidden;',
-    '  z-index: 100;',
-    '}',
-    '.suggestions-box.hidden { display: none; }',
-    '.sug-item {',
-    '  display: flex;',
-    '  align-items: center;',
-    '  gap: 12px;',
-    '  padding: 11px 18px;',
-    '  font-size: 0.95rem;',
-    '  color: #a9b1d6;',
-    '  cursor: pointer;',
-    '  transition: background 0.15s ease, color 0.15s ease;',
-    '}',
-    '.sug-item:hover, .sug-item.selected {',
-    '  background: #20212a;',
-    '  color: #ffffff;',
-    '}',
-    '.sug-item svg {',
-    '  width: 14px;',
-    '  height: 14px;',
-    '  stroke: #565f89;',
-    '  flex-shrink: 0;',
-    '}',
-    '</style>',
-    '</head>',
-    '<body>',
-    '<main class="page" id="page">',
-    '  <div class="search-container" id="sc">',
-    `    <form action="${searchBase}" method="GET" class="search-box" id="sf">`,
-    '      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">',
-    '        <circle cx="11" cy="11" r="8"></circle>',
-    '        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>',
-    '      </svg>',
-    '      <input type="text" name="q" id="si" placeholder="' + t('welcome_search_placeholder') + '" autofocus autocomplete="off" spellcheck="false">',
-    '    </form>',
-    '    <div id="suggestions" class="suggestions-box hidden"></div>',
-    '  </div>',
-    '</main>',
-    '<script>',
-    snippetsCoreSource,
-    '</script>',
-    '<script>',
-    'var snippetList = window.NaptureSnippets ? window.NaptureSnippets.parseList(' + JSON.stringify(snippetsRaw) + ') : [];',
-    'var input = document.getElementById("si");',
-    'var form = document.getElementById("sf");',
-    'var sugBox = document.getElementById("suggestions");',
-    'var page = document.getElementById("page");',
-    'var sc = document.getElementById("sc");',
-    'var selectedIndex = -1;',
-    'var currentSuggestions = [];',
-    'var isSubmitting = false;',
-    'function submitQuery(q) {',
-    '  if (!q || isSubmitting) return;',
-    '  var snippetTarget = window.NaptureSnippets ? window.NaptureSnippets.resolve(q, snippetList) : null;',
-    '  if (snippetTarget) {',
-    '    isSubmitting = true;',
-    '    if (sugBox) sugBox.classList.add("hidden");',
-    '    if (sc) sc.classList.add("fly-up");',
-    '    if (page) page.classList.add("exiting");',
-    '    setTimeout(function() { window.location.href = snippetTarget; }, 200);',
-    '    return;',
-    '  }',
-    '  isSubmitting = true;',
-    '  var targetUrl = q;',
-    '  if (/^[a-zA-Z0-9+-.]+:\\/\\//.test(q)) {',
-    '    targetUrl = q;',
-    '  } else if (/^(about|settings|keyboard|shortcuts|welcome|start|newtab)$/i.test(q)) {',
-    '    targetUrl = "napture://" + q + "/";',
-    '  } else if (/^([\\w-]+\\.)+[\\w-]+([\\/].*)?$/i.test(q) && q.indexOf(" ") === -1) {',
-    '    targetUrl = "https://" + q;',
-    '  } else {',
-    `    var searchBaseUrl = "${searchBase === 'https://duckduckgo.com/' ? 'https://duckduckgo.com/?q=' : searchBase + '?q='}";`,
-    '    targetUrl = searchBaseUrl + encodeURIComponent(q);',
-    '  }',
-    '  if (sugBox) sugBox.classList.add("hidden");',
-    '  if (sc) sc.classList.add("fly-up");',
-    '  if (page) page.classList.add("exiting");',
-    '  setTimeout(function() {',
-    '    window.location.href = targetUrl;',
-    '  }, 200);',
-    '}',
-    'form.addEventListener("submit", function(e) {',
-    '  e.preventDefault();',
-    '  if (selectedIndex >= 0 && currentSuggestions[selectedIndex]) {',
-    '    submitQuery(currentSuggestions[selectedIndex]);',
-    '  } else {',
-    '    submitQuery(input.value.trim());',
-    '  }',
-    '});',
-    'var debounceTimer;',
-    'var inlinePrefix = "";',
-    'function clearInlineCompletion() {',
-    '  inlinePrefix = "";',
-    '  if (sugBox) sugBox.innerHTML = "";',
-    '  if (sugBox) sugBox.classList.add("hidden");',
-    '  currentSuggestions = [];',
-    '  selectedIndex = -1;',
-    '}',
-    'function applyInlineCompletion(typed, suggestion) {',
-    '  if (typeof suggestion !== "string") return;',
-    '  var domain = suggestion.trim();',
-    '  if (!domain || domain.length <= typed.length) return;',
-    '  if (domain.slice(0, typed.length).toLowerCase() !== typed.toLowerCase()) return;',
-    '  // Only a bare host can be appended inline; engine phrases stay in the list.',
-    '  if (domain.indexOf(".") === -1 || /[\\s/]/.test(domain) || domain.indexOf("://") !== -1) return;',
-    '  inlinePrefix = typed;',
-    '  input.value = typed + domain.slice(typed.length);',
-    '  try { input.setSelectionRange(typed.length, input.value.length); } catch (e) {}',
-    '}',
-    'function acceptInlineCompletion() {',
-    '  if (!inlinePrefix) return;',
-    '  inlinePrefix = "";',
-    '  try {',
-    '    var end = input.value.length;',
-    '    input.setSelectionRange(end, end);',
-    '  } catch (err) {}',
-    '}',
-    'input.addEventListener("input", function(e) {',
-    '  clearTimeout(debounceTimer);',
-    '  var typed = input.value;',
-    '  var val = typed.trim();',
-    '  // Spaces are allowed so multi-word queries can ask for engine suggestions.',
-    '  if (!val || val.indexOf("://") !== -1 || val.indexOf("/") !== -1 || /^(about|settings|keyboard|shortcuts|welcome|start|newtab|history)$/i.test(val)) {',
-    '    clearInlineCompletion();',
-    '    return;',
-    '  }',
-    '  var snippetMatches = (val.charAt(0) === "." && window.NaptureSnippets) ? window.NaptureSnippets.suggestions(val, snippetList) : [];',
-    '  if (snippetMatches.length > 0) {',
-    '    inlinePrefix = "";',
-    '    currentSuggestions = snippetMatches;',
-    '    renderSuggestions();',
-    '    return;',
-    '  }',
-    '  clearInlineCompletion();',
-    '  if (e && e.inputType && e.inputType.indexOf("delete") === 0) return;',
-    '  debounceTimer = setTimeout(function() {',
-    '    fetch("napture://suggest?q=" + encodeURIComponent(val))',
-    '      .then(function(res) { return res.json(); })',
-    '      .then(function(data) {',
-    '        if (input.value !== typed) return;',
-    '        var list = (data && Array.isArray(data[1])) ? data[1].filter(function(s) { return typeof s === "string" && s.trim(); }) : [];',
-    '        currentSuggestions = list;',
-    '        selectedIndex = -1;',
-    '        if (list.length > 0) renderSuggestions();',
-    '        // The first entry is a domain completion when history had a match.',
-    '        applyInlineCompletion(typed, list[0]);',
-    '      })',
-    '      .catch(function() {});',
-    '  }, 60);',
-    '});',
-    'function renderSuggestions() {',
-    '  if (currentSuggestions.length === 0) {',
-    '    sugBox.innerHTML = "";',
-    '    sugBox.classList.add("hidden");',
-    '    selectedIndex = -1;',
-    '    return;',
-    '  }',
-    '  sugBox.innerHTML = "";',
-    '  currentSuggestions.forEach(function(sug, idx) {',
-    '    var item = document.createElement("div");',
-    '    item.className = "sug-item" + (idx === selectedIndex ? " selected" : "");',
-    '    item.innerHTML = \'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg><span>\' + escapeHtml(sug) + \'</span>\';',
-    '    item.addEventListener("mousedown", function(e) {',
-    '      e.preventDefault();',
-    '      input.value = sug;',
-    '      submitQuery(sug);',
-    '    });',
-    '    sugBox.appendChild(item);',
-    '  });',
-    '  sugBox.classList.remove("hidden");',
-    '}',
-    'function escapeHtml(str) {',
-    '  return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\'/g, "&#039;");',
-    '}',
-    'input.addEventListener("keydown", function(e) {',
-    '  if (inlinePrefix && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "Tab" || e.key === "ArrowRight")) {',
-    '    e.preventDefault();',
-    '    acceptInlineCompletion();',
-    '    return;',
-    '  }',
-    '  if (e.key === "ArrowDown") {',
-    '    if (currentSuggestions.length > 0) {',
-    '      e.preventDefault();',
-    '      selectedIndex = (selectedIndex + 1) % currentSuggestions.length;',
-    '      input.value = currentSuggestions[selectedIndex];',
-    '      renderSuggestions();',
-    '    }',
-    '  } else if (e.key === "ArrowUp") {',
-    '    if (currentSuggestions.length > 0) {',
-    '      e.preventDefault();',
-    '      selectedIndex = (selectedIndex - 1 + currentSuggestions.length) % currentSuggestions.length;',
-    '      input.value = currentSuggestions[selectedIndex];',
-    '      renderSuggestions();',
-    '    }',
-    '  } else if (e.key === "Escape") {',
-    '    if (inlinePrefix) {',
-    '      var prefix = inlinePrefix;',
-    '      clearInlineCompletion();',
-    '      input.value = prefix;',
-    '      try { input.setSelectionRange(prefix.length, prefix.length); } catch (err) {}',
-    '    } else {',
-    '      sugBox.classList.add("hidden");',
-    '    }',
-    '  }',
-    '});',
-    'document.addEventListener("click", function(e) {',
-    '  if (!form.contains(e.target) && !sugBox.contains(e.target)) {',
-    '    sugBox.classList.add("hidden");',
-    '  }',
-    '});',
-    'window.addEventListener("pageshow", function(e) {',
-    '  isSubmitting = false;',
-    '  inlinePrefix = "";',
-    '  if (sc) sc.classList.remove("fly-up");',
-    '  if (page) page.classList.remove("exiting");',
-    '  if (input) {',
-    '    input.value = "";',
-    '    input.focus();',
-    '  }',
-    '});',
-    'window.__naptureResume = function() {',
-    '  if (input) {',
-    '    input.focus();',
-    '  }',
-    '};',
-    '</script>',
-    '</body>',
-    '</html>'
-  ].join('\n');
+  const WELCOME_PAGE_DATA_JSON = JSON.stringify({ snippets: snippetsRaw, searchBaseUrl: searchBase === 'https://duckduckgo.com/' ? 'https://duckduckgo.com/?q=' : searchBase + '?q=' }).replace(/</g, '\\u003c');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+${cspMeta(napturePageCsp())}
+${'<title>' + t('new_tab') + '</title>'}
+<style>
+@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: transparent;
+  color: #ffffff;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  overflow: hidden;
+}
+.page {
+  width: 100%;
+  max-width: 560px;
+  padding: 0 1.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  transition: opacity 0.25s ease, transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.search-container {
+  position: relative;
+  width: 100%;
+  will-change: transform, opacity;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease;
+}
+.search-box {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  background: rgba(18, 19, 26, 0.52);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 0 18px;
+  height: 52px;
+  gap: 14px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.search-box:focus-within {
+  border-color: #7f8cff;
+  box-shadow: 0 0 12px rgba(127, 140, 255, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.search-box svg {
+  width: 18px;
+  height: 18px;
+  stroke: #a9b1d6;
+  flex-shrink: 0;
+}
+.search-box input {
+  flex: 1;
+  background: none;
+  border: none;
+  outline: none;
+  color: #ffffff;
+  font-size: 1rem;
+  font-family: inherit;
+}
+.search-box input::placeholder { color: #565f89; }
+.search-container.fly-up {
+  transform: translateY(-220px) scale(0.92);
+  opacity: 0.1;
+}
+.page.exiting {
+  opacity: 0;
+  transform: translateY(-30px) scale(0.98);
+}
+.suggestions-box {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+  z-index: 100;
+}
+.suggestions-box.hidden { display: none; }
+.sug-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 18px;
+  font-size: 0.95rem;
+  color: #a9b1d6;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.sug-item:hover, .sug-item.selected {
+  background: #20212a;
+  color: #ffffff;
+}
+.sug-item svg {
+  width: 14px;
+  height: 14px;
+  stroke: #565f89;
+  flex-shrink: 0;
+}
+</style>
+</head>
+<body>
+<main class="page" id="page">
+  <div class="search-container" id="sc">
+${`    <form action="${searchBase}" method="GET" class="search-box" id="sf">`}
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="8"></circle>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+      </svg>
+${'      <input type="text" name="q" id="si" placeholder="' + t('welcome_search_placeholder') + '" autofocus autocomplete="off" spellcheck="false">'}
+    </form>
+    <div id="suggestions" class="suggestions-box hidden"></div>
+  </div>
+</main>
+<script src="napture://pages/snippets-core.js"></script>
+<script type="application/json" id="page-data">${WELCOME_PAGE_DATA_JSON}</script>
+<script src="napture://pages/welcome-page.js"></script>
+</body>
+</html>`;
 }
 
 function buildAboutPage() {
@@ -979,7 +829,7 @@ function buildAboutPage() {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' file:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com; font-src \'self\' https://fonts.gstatic.com data:; img-src \'self\' data: blob: http: https: napture: file:; connect-src \'self\' napture: http: https: ws: wss:;">',
+    cspMeta(napturePageCsp()),
     '<title>' + t('about_napture') + '</title>',
     '<link rel="preconnect" href="https://fonts.googleapis.com">',
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
@@ -1130,7 +980,7 @@ function buildAboutPage() {
     '</style>',
     '</head>',
     '<body>',
-    '<script>document.documentElement.setAttribute(\'data-nb-surface\', \'page\');</script>',
+    '<script src="napture://pages/about-page.js"></script>',
     '<div class="about-card">',
     '  <img src="' + logoImgSrc + '" alt="' + t('napture_logo') + '" class="app-logo">',
     '  <h1 class="app-name">Napture</h1>',
@@ -1294,66 +1144,43 @@ function buildKeyboardPage() {
 }
 
 function buildForceUpdatePage() {
-  return [
-    '<!DOCTYPE html>',
-    '<html lang="en">',
-    '<head>',
-    '<meta charset="UTF-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<title>' + t('force_update_title') + '</title>',
-    '<style>',
-    'body {',
-    '  font-family: sans-serif;',
-    '  background: #12131a;',
-    '  color: #ffffff;',
-    '  padding: 2rem;',
-    '  margin: 0;',
-    '}',
-    '#status {',
-    '  font-size: 16px;',
-    '  line-height: 1.5;',
-    '}',
-    '</style>',
-    '</head>',
-    '<body>',
-    '  <div id="status">' + t('force_update_checking') + '</div>',
-    '  <script>',
-    '    (function() {',
-    '      const statusEl = document.getElementById("status");',
-    '',
-    '      async function runForceUpdate() {',
-    '        if (!window.naptureAPI || !window.naptureAPI.checkForUpdates) {',
-    '          if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_api_unavailable')) + ';',
-    '          return;',
-    '        }',
-    '',
-    '        try {',
-    '          const res = await window.naptureAPI.checkForUpdates();',
-    '          if (res && res.updateAvailable) {',
-    '            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_found_prefix')) + ' + (res.version || ' + JSON.stringify(t('force_update_new_version')) + ') + ' + JSON.stringify(t('force_update_installing')) + ';',
-    '            if (window.naptureAPI.installUpdate) {',
-    '              await window.naptureAPI.installUpdate();',
-    '            }',
-    '          } else if (res && res.error) {',
-    '            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_check_failed')) + ' + res.error;',
-    '          } else {',
-    '            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_up_to_date')) + ';',
-    '          }',
-    '        } catch (err) {',
-    '          if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_error')) + ' + (err && err.message ? err.message : ' + JSON.stringify(t('force_update_unknown_error')) + ');',
-    '        }',
-    '      }',
-    '',
-    '      if (document.readyState === "loading") {',
-    '        document.addEventListener("DOMContentLoaded", runForceUpdate);',
-    '      } else {',
-    '        runForceUpdate();',
-    '      }',
-    '    })();',
-    '  </script>',
-    '</body>',
-    '</html>'
-  ].join('\n');
+  const FORCE_UPDATE_PAGE_DATA_JSON = JSON.stringify({
+    force_update_api_unavailable: t('force_update_api_unavailable'),
+    force_update_found_prefix: t('force_update_found_prefix'),
+    force_update_new_version: t('force_update_new_version'),
+    force_update_installing: t('force_update_installing'),
+    force_update_check_failed: t('force_update_check_failed'),
+    force_update_up_to_date: t('force_update_up_to_date'),
+    force_update_error: t('force_update_error'),
+    force_update_unknown_error: t('force_update_unknown_error')
+  }).replace(/</g, '\\u003c');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+${cspMeta(napturePageCsp())}
+${'<title>' + t('force_update_title') + '</title>'}
+<style>
+body {
+  font-family: sans-serif;
+  background: #12131a;
+  color: #ffffff;
+  padding: 2rem;
+  margin: 0;
+}
+#status {
+  font-size: 16px;
+  line-height: 1.5;
+}
+</style>
+</head>
+<body>
+${'  <div id="status">' + t('force_update_checking') + '</div>'}
+  <script type="application/json" id="page-data">${FORCE_UPDATE_PAGE_DATA_JSON}</script>
+  <script src="napture://pages/force-update-page.js"></script>
+</body>
+</html>`;
 }
 
 module.exports = {

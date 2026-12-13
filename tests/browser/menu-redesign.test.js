@@ -14,7 +14,7 @@ describe('Popup menu redesign', () => {
   const shell = read('napture/renderer/index.html');
   const downloads = read('napture/downloads-ui.js');
   const history = read('napture/history-ui.js');
-  const settings = read('napture/settings-ui.js');
+  const settings = read('napture/settings-ui.js') + read('napture/pages/settings-page.js');
 
   it('paints menus with the page palette instead of a fixed gradient', () => {
     expect(chrome).toContain('background: var(--nb-popup-bg');
@@ -59,10 +59,10 @@ describe('Popup menu redesign', () => {
     expect(read('napture/renderer/index.html')).toContain('../alpha-safe-blur.js');
     expect(read('napture/renderer/omnibar-popup.html')).toContain('../alpha-safe-blur.js');
     expect(settings).toContain('html.nb-alpha-blur .customizer-context-menu');
-    expect(settings).toContain('${getAlphaSafeBlurScript()}');
+    expect(settings).toContain('<script src="napture://pages/shared-ui.js"></script>');
     [downloads, history].forEach((source) => {
       expect(source).toContain('html.nb-alpha-blur .popover-menu');
-      expect(source).toContain('${getAlphaSafeBlurScript()}');
+      expect(source).toContain('<script src="napture://pages/shared-ui.js"></script>');
     });
     expect(main).toContain('getAlphaSafeBlurScript');
   });

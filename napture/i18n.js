@@ -2649,7 +2649,7 @@ function tr(key, params) {
 // their locale as an inline script instead of a module import. It defines
 // window.NaptureI18n = { lang, locale, english, t } with the same fallback as
 // the CommonJS t(); a missing key renders the English string, then the key.
-function clientLocaleScript(lang = 'en-US') {
+function clientLocaleCode(lang = 'en-US') {
   const code = normalizeLang(lang);
   const payload = {
     lang: code,
@@ -2657,7 +2657,24 @@ function clientLocaleScript(lang = 'en-US') {
     english: TRANSLATIONS['en-US'] || {}
   };
   const json = JSON.stringify(payload).replace(/</g, '\\u003c');
-  return `<script>window.NaptureI18n = (function (data) {\n  function interpolate(text, params) {\n    if (!params) return text;\n    return String(text).replace(/\\{(\\w+)\\}/g, function (match, name) {\n      return params[name] === undefined || params[name] === null ? match : String(params[name]);\n    });\n  }\n  function t(key, params) {\n    var text = data.locale[key];\n    if (text === undefined) text = data.english[key];\n    if (text === undefined) return key;\n    return interpolate(text, params);\n  }\n  return { lang: data.lang, locale: data.locale, english: data.english, t: t, interpolate: interpolate };\n})(${json});</script>`;
+  return `window.NaptureI18n = (function (data) {\n  function interpolate(text, params) {\n    if (!params) return text;\n    return String(text).replace(/\\{(\\w+)\\}/g, function (match, name) {\n      return params[name] === undefined || params[name] === null ? match : String(params[name]);\n    });\n  }\n  function t(key, params) {\n    var text = data.locale[key];\n    if (text === undefined) text = data.english[key];\n    if (text === undefined) return key;\n    return interpolate(text, params);\n  }\n  return { lang: data.lang, locale: data.locale, english: data.english, t: t, interpolate: interpolate };\n})(${json});`;
+}
+
+// napture:// pages get the locale from a script URL, so no page needs an inline
+// script and the page policy can refuse one.
+function clientLocaleScript(lang = 'en-US') {
+  return `<script src="napture://locale?lang=${encodeURIComponent(normalizeLang(lang))}"></script>`;
+}
+
+// Pages written to userData load a locale.js file written next to the HTML.
+function clientLocaleTag() {
+  return '<script src="locale.js"></script>';
+}
+
+// Kept for a page that still carries its main script inline; the script goes
+// into a file in a later step.
+function clientLocaleInlineScript(lang = 'en-US') {
+  return `<script>${clientLocaleCode(lang)}</script>`;
 }
 
 function getLocale(lang = 'en-US') {
@@ -2697,7 +2714,10 @@ const i18nApi = {
   getLocale,
   completenessFor,
   getLanguages,
-  clientLocaleScript
+  clientLocaleCode,
+  clientLocaleScript,
+  clientLocaleTag,
+  clientLocaleInlineScript
 };
 
 // This file is both a CommonJS module (main process, tests) and a plain browser

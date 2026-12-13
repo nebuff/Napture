@@ -1,8 +1,28 @@
+const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const vm = require('vm');
 const { JSDOM } = require('jsdom');
 const { getFirstInlineScript } = require('./helpers/inline-script');
+
+// The page script and the shared helpers now live in their own files. jsdom
+// does not fetch napture://, so the tests put them back into the document.
+const settingsScript = fs.readFileSync(path.resolve(__dirname, '../../napture/pages/settings-page.js'), 'utf8');
+const sharedUiScript = fs.readFileSync(path.resolve(__dirname, '../../napture/pages/shared-ui.js'), 'utf8');
+const releaseNotesScript = fs.readFileSync(path.resolve(__dirname, '../../napture/release-notes.js'), 'utf8');
+// The values the page script reads, taken from a freshly built page.
+function pageDataJson() {
+  const html = require('../../napture/settings-ui').buildSettingsPage();
+  const block = /<script type="application\/json" id="page-data">([\s\S]*?)<\/script>/.exec(html);
+  return block ? block[1] : '{}';
+}
+
+function inlinePageScripts(html) {
+  return html
+    .replace('<script src="napture://pages/release-notes.js"></script>', '<script>' + releaseNotesScript + '</script>')
+    .replace('<script src="napture://pages/settings-page.js"></script>', '<script>' + settingsScript + '</script>')
+    .replace('<script src="napture://pages/shared-ui.js"></script>', '<script>' + sharedUiScript + '</script>');
+}
 
 jest.mock('electron', () => ({
   app: { getPath: jest.fn(() => require('os').tmpdir()) }
@@ -35,7 +55,7 @@ describe('Settings page dynamic background', () => {
       checkForUpdates: () => Promise.resolve({ updateAvailable: false })
     };
 
-    const dom = new JSDOM(buildSettingsPage(), {
+    const dom = new JSDOM(inlinePageScripts(buildSettingsPage()), {
       runScripts: 'dangerously',
       pretendToBeVisual: true,
       beforeParse(window) {
@@ -88,7 +108,7 @@ describe('Settings page dynamic background', () => {
       checkForUpdates: () => Promise.resolve({ updateAvailable: false })
     };
 
-    const dom = new JSDOM(buildSettingsPage(), {
+    const dom = new JSDOM(inlinePageScripts(buildSettingsPage()), {
       runScripts: 'dangerously',
       pretendToBeVisual: true,
       beforeParse(window) {
@@ -127,7 +147,7 @@ describe('Settings page canvas', () => {
 
   it('uses the shared page background instead of a hardcoded colour', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('background-color: var(--bg-app);');
     expect(html).not.toContain('#0F0F14');
@@ -156,7 +176,7 @@ describe('Inline autocomplete setting', () => {
     const { buildSettingsPage, getDefaultSettings } = require('../../napture/settings-ui');
 
     expect(getDefaultSettings().inlineAutocomplete).toBe(true);
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
     expect(html).toContain('id="setting-inlineAutocomplete"');
     expect(html).toContain('Inline Domain Autocomplete');
   });
@@ -169,7 +189,7 @@ describe('Settings UI Languages and Options', () => {
 
   it('removes the Optimize Database option', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).not.toContain('id="btn-optimize-db"');
     expect(html).not.toContain('Optimize Database Storage');
@@ -177,7 +197,7 @@ describe('Settings UI Languages and Options', () => {
 
   it('removes Multilingual Spell Checking and Offer to Translate Foreign Pages', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).not.toContain('id="setting-spellCheck"');
     expect(html).not.toContain('Multilingual Spell Checking');
@@ -187,7 +207,7 @@ describe('Settings UI Languages and Options', () => {
 
   it('only includes en-US, en-CA, and cute in Interface Language dropdown', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('value="en-US"');
     expect(html).toContain('English (United States)');
@@ -206,7 +226,7 @@ describe('Settings UI Languages and Options', () => {
 
   it('does not include the feedback note in the languages section', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).not.toContain("Don't see your language");
     expect(html).not.toContain("Don't see ur wanguwage");
@@ -217,7 +237,7 @@ describe('Settings UI Languages and Options', () => {
     hist.getAllSettings.mockReturnValue({ language: 'en-CA' });
 
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('Appearance & Features');
     expect(html).toContain('Toolbar Preferences');
@@ -230,7 +250,7 @@ describe('Settings UI Languages and Options', () => {
     hist.getAllSettings.mockReturnValue({ language: 'cute' });
 
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('Appeawance & Featwwes');
     expect(html).toContain('Wanguage');
@@ -241,7 +261,7 @@ describe('Settings UI Languages and Options', () => {
 
   it('leaves bookmark folder options to the bookmarks widget card', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).not.toContain('id="setting-folderHoverOpen"');
     expect(html).not.toContain('id="setting-openFolderInMenu"');
@@ -249,7 +269,7 @@ describe('Settings UI Languages and Options', () => {
 
   it('renders Customize Toolbar button and visual builder modal in the Toolbar settings section', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('id="btn-customize-toolbar"');
     expect(html).toContain('Customize Toolbar');
@@ -266,7 +286,7 @@ describe('Settings UI Languages and Options', () => {
 
   it('renders container management directly in the Containers settings section', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('data-target="containers"');
     expect(html).toContain('id="sec-containers"');
@@ -290,7 +310,7 @@ describe('Settings UI Languages and Options', () => {
 
   it('renders the Alpha badge next to Battery Saver and no Memory Saver rows', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('Battery Saver <span class="alpha-badge">Alpha</span>');
     expect(html).not.toContain('Memory Saver');
@@ -300,7 +320,7 @@ describe('Settings UI Languages and Options', () => {
 
   it('removes the Show Home Button toggle switch while retaining custom home URL field', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).not.toContain('id="setting-showHomeBtn"');
     expect(html).toContain('id="setting-homeUrl"');
@@ -340,7 +360,7 @@ describe('Containers settings management', () => {
       checkForUpdates: () => Promise.resolve({ updateAvailable: false })
     };
 
-    const dom = new JSDOM(buildSettingsPage(), {
+    const dom = new JSDOM(inlinePageScripts(buildSettingsPage()), {
       runScripts: 'dangerously',
       pretendToBeVisual: true,
       beforeParse(window) {
@@ -395,7 +415,7 @@ describe('Containers settings management', () => {
 describe('Site settings section', () => {
   it('includes the Site settings tab, site list, and confirmation dialog', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('data-target="sites"');
     expect(html).toContain('id="sec-sites"');
@@ -484,7 +504,7 @@ describe('Site settings section', () => {
       }
     };
 
-    const dom = new JSDOM(buildSettingsPage(), {
+    const dom = new JSDOM(inlinePageScripts(buildSettingsPage()), {
       runScripts: 'dangerously',
       pretendToBeVisual: true,
       beforeParse(window) {
@@ -688,9 +708,9 @@ describe('Toolbar Layout Validation and Invariants', () => {
 describe('Settings UI Client Script Validation', () => {
   it('generates client-side script with zero syntax errors and valid AST', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
-    const scriptCode = getFirstInlineScript(html);
+    const scriptCode = releaseNotesScript + '\n' + settingsScript;
     expect(() => {
       new vm.Script(scriptCode);
     }).not.toThrow();
@@ -698,9 +718,9 @@ describe('Settings UI Client Script Validation', () => {
 
   it('does not contain un-interpolated t(...) token calls in generated client script', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
-    const scriptCode = getFirstInlineScript(html);
+    const scriptCode = releaseNotesScript + '\n' + settingsScript;
     expect(scriptCode).not.toContain("t('snippet_label')");
     expect(scriptCode).not.toContain("t('description_label')");
     expect(scriptCode).not.toContain("t('url_label')");
@@ -712,18 +732,19 @@ describe('Settings UI Client Script Validation', () => {
       snippets: JSON.stringify([{ snippet: 'yt', description: 'youtube', url: 'https://youtube.com' }])
     });
 
-    const scriptCode = getFirstInlineScript(html);
+    const scriptCode = releaseNotesScript + '\n' + settingsScript;
     expect(() => new vm.Script(scriptCode)).not.toThrow();
     // The dot is part of the field value, not a separate decorative span.
     expect(scriptCode).toContain('snippetFieldValue(key)');
     expect(scriptCode).toContain('function stripSnippetDots');
     expect(scriptCode).not.toContain('snippet-dot-prefix');
-    expect(scriptCode).toContain('placeholder=".mail"');
+    expect(scriptCode).toContain('snippet-key-input');
+    expect(scriptCode).toContain("'.mail'");
   });
 
   it('renders No snippets set! when snippets list is empty', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('No snippets set!');
   });
@@ -786,7 +807,7 @@ describe('Widevine DRM status row', () => {
       getContainers: () => Promise.resolve({ containers: [], sites: {} }),
       extensionsList: () => Promise.resolve([])
     };
-    const dom = new JSDOM(buildSettingsPage(), {
+    const dom = new JSDOM(inlinePageScripts(buildSettingsPage()), {
       runScripts: 'dangerously',
       pretendToBeVisual: true,
       beforeParse(window) {
@@ -805,7 +826,7 @@ describe('Widevine DRM status row', () => {
 
   it('renders a live status row in the About section', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('id="widevine-status-desc"');
     expect(html).toContain('id="badge-widevine-status"');
@@ -904,7 +925,7 @@ describe('Widevine DRM status row', () => {
 describe('Settings Software Updater UI & Invariants', () => {
   it('renders software update card, version badge, check update button, and progress elements', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('id="btn-check-update"');
     expect(html).toContain('id="btn-check-update-text"');
@@ -925,8 +946,8 @@ describe('Settings Software Updater UI & Invariants', () => {
 
   it('handles update checking when an update is available', async () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
-    const scriptCode = getFirstInlineScript(html);
+    const html = inlinePageScripts(buildSettingsPage());
+    const scriptCode = releaseNotesScript + '\n' + settingsScript;
 
     const mockClasses = (initial = []) => {
       const set = new Set(initial);
@@ -952,6 +973,8 @@ describe('Settings Software Updater UI & Invariants', () => {
     const updateCardProgress = { style: { display: 'none' } };
 
     const mockElements = {
+      // The page script reads its values from the JSON block in the page.
+      'page-data': { textContent: pageDataJson() },
       'btn-check-update': btnCheckUpdate,
       'btn-check-update-text': btnCheckUpdateText,
       'update-card-status': updateCardStatus,
@@ -968,9 +991,17 @@ describe('Settings Software Updater UI & Invariants', () => {
           style: {},
           classList: mockClasses(),
           addEventListener: jest.fn(),
+          appendChild: jest.fn(),
           querySelectorAll: () => [],
           querySelector: () => null
         },
+        createElement: () => ({
+          style: {},
+          dataset: {},
+          classList: mockClasses(),
+          appendChild: jest.fn(),
+          textContent: ''
+        }),
         querySelectorAll: () => [],
         querySelector: () => null,
         addEventListener: jest.fn(),
@@ -1044,8 +1075,8 @@ describe('Settings Software Updater UI & Invariants', () => {
 
   it('handles update checking when Napture is already up to date', async () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
-    const scriptCode = getFirstInlineScript(html);
+    const html = inlinePageScripts(buildSettingsPage());
+    const scriptCode = releaseNotesScript + '\n' + settingsScript;
 
     const mockClasses = (initial = []) => {
       const set = new Set(initial);
@@ -1071,6 +1102,8 @@ describe('Settings Software Updater UI & Invariants', () => {
     const updateCardProgress = { style: { display: 'none' } };
 
     const mockElements = {
+      // The page script reads its values from the JSON block in the page.
+      'page-data': { textContent: pageDataJson() },
       'btn-check-update': btnCheckUpdate,
       'btn-check-update-text': btnCheckUpdateText,
       'update-card-status': updateCardStatus,
@@ -1084,9 +1117,17 @@ describe('Settings Software Updater UI & Invariants', () => {
           style: {},
           classList: mockClasses(),
           addEventListener: jest.fn(),
+          appendChild: jest.fn(),
           querySelectorAll: () => [],
           querySelector: () => null
         },
+        createElement: () => ({
+          style: {},
+          dataset: {},
+          classList: mockClasses(),
+          appendChild: jest.fn(),
+          textContent: ''
+        }),
         querySelectorAll: () => [],
         querySelector: () => null,
         addEventListener: jest.fn(),
@@ -1131,7 +1172,7 @@ describe('Toolbar panel layouts', () => {
 
   it('removes the Show Full URL setting from Toolbar Settings', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).not.toContain('id="setting-showFullUrl"');
     expect(html).not.toContain('Show Full URL in Address Display');
@@ -1143,7 +1184,7 @@ describe('Toolbar panel layouts', () => {
 
   it('renders a simple layout preset selector with basic names', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(PANEL_LAYOUT_THEMES.map((preset) => preset.name)).toEqual([
       'Tab strip with toolbar and bookmarks',
@@ -1259,7 +1300,7 @@ describe('Toolbar panel layouts', () => {
       checkForUpdates: () => Promise.resolve({ updateAvailable: false })
     };
 
-    const dom = new JSDOM(buildPage(), {
+    const dom = new JSDOM(inlinePageScripts(buildPage()), {
       runScripts: 'dangerously',
       pretendToBeVisual: true,
       beforeParse(window) {
@@ -1316,7 +1357,7 @@ describe('Saved panel layouts', () => {
   }
 
   function bootPage(api) {
-    return new JSDOM(buildPage(), {
+    return new JSDOM(inlinePageScripts(buildPage()), {
       runScripts: 'dangerously',
       pretendToBeVisual: true,
       beforeParse(window) {
@@ -1360,7 +1401,7 @@ describe('Saved panel layouts', () => {
       customPanelLayouts: JSON.stringify([{ id: 'mine', name: 'My layout', layout: layout }])
     });
 
-    const html = buildSettingsPage();
+    const html = inlinePageScripts(buildSettingsPage());
 
     expect(html).toContain('id="custom-layout-name"');
     expect(html).toContain('id="btn-save-custom-layout"');
@@ -1499,7 +1540,7 @@ describe('Settings sidebar selection', () => {
       checkForUpdates: () => Promise.resolve({ updateAvailable: false })
     };
 
-    const dom = new JSDOM(buildSettingsPage(), {
+    const dom = new JSDOM(inlinePageScripts(buildSettingsPage()), {
       runScripts: 'dangerously',
       pretendToBeVisual: true,
       beforeParse(window) {
@@ -1535,5 +1576,40 @@ describe('Settings sidebar selection', () => {
     } finally {
       dom.window.close();
     }
+  });
+});
+
+describe('Settings page policy and data block', () => {
+  const { buildSettingsPage: buildSettings } = require('../../napture/settings-ui');
+
+  it('carries every value the page script reads in the page-data block', () => {
+    const html = buildSettings({ devMode: true });
+    const block = /<script type="application\/json" id="page-data">([\s\S]*?)<\/script>/.exec(html);
+    expect(block).not.toBeNull();
+    const data = JSON.parse(block[1]);
+    const keys = new Set([...settingsScript.matchAll(/PAGE_DATA\.(\w+)/g)].map((match) => match[1]));
+
+    expect(keys.size).toBeGreaterThan(0);
+    for (const key of keys) {
+      expect(Object.prototype.hasOwnProperty.call(data, key)).toBe(true);
+    }
+    expect(data.devMode).toBe(true);
+  });
+
+  it('loads its scripts by src and sends no unsafe-inline for scripts', () => {
+    const html = buildSettings({ devMode: false });
+    const tags = html.match(/<script[^>]*>/gi) || [];
+
+    expect(tags.length).toBeGreaterThan(0);
+    for (const tag of tags) {
+      if (tag.includes('application/json')) continue;
+      expect(tag).toContain('src=');
+    }
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)[1];
+    const scriptSrc = csp.split(';').find((part) => part.trim().startsWith('script-src')) || '';
+    expect(scriptSrc).not.toContain('unsafe-inline');
+    expect(csp).toContain("connect-src 'self'");
+    expect(csp).not.toContain('connect-src *');
+    expect(JSON.parse(/<script type="application\/json" id="page-data">([\s\S]*?)<\/script>/.exec(html)[1]).devMode).toBe(false);
   });
 });

@@ -97,7 +97,7 @@ describe('manual update download wiring', () => {
   });
 
   test('the settings Download button uses the in-app download before openExternal', () => {
-    const settings = read('napture/settings-ui.js');
+    const settings = read('napture/settings-ui.js') + read('napture/pages/settings-page.js');
     const start = settings.indexOf("btnCheckUpdate.dataset.action === 'download'");
     expect(start).toBeGreaterThan(-1);
     const end = settings.indexOf("dataset.action === 'install'", start);
@@ -149,10 +149,19 @@ describe('settings Download button', () => {
   let settingsPage;
   beforeAll(() => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
-    const parsed = new DOMParser().parseFromString(buildSettingsPage(), 'text/html');
+    const fs = require('fs');
+    const path = require('path');
+    const pageFile = (name) => fs.readFileSync(path.resolve(__dirname, '../../napture', name), 'utf8');
+    // jsdom does not fetch napture://, so the page's scripts are put inline.
+    const html = buildSettingsPage()
+      .replace('<script src="napture://pages/release-notes.js"></script>', '<script>' + pageFile('release-notes.js') + '</script>')
+      .replace('<script src="napture://pages/settings-page.js"></script>', '<script>' + pageFile('pages/settings-page.js') + '</script>')
+      .replace('<script src="napture://pages/shared-ui.js"></script>', '<script>' + pageFile('pages/shared-ui.js') + '</script>');
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
     settingsPage = {
       html: parsed.documentElement.innerHTML,
-      scripts: Array.from(parsed.querySelectorAll('script')).map((script) => script.textContent)
+      // Skip the JSON data block: it is data, not code.
+      scripts: Array.from(parsed.querySelectorAll('script')).filter((script) => script.type !== 'application/json').map((script) => script.textContent)
     };
   });
 

@@ -49,8 +49,8 @@ describe('Protocol Handler Security and Asset Routing', () => {
     const html = await response.text();
     expect(html).toContain('Napture Force Update');
     expect(html).toContain('Napture is up to date');
-    expect(html).toContain('checkForUpdates');
-    expect(html).toContain('installUpdate');
+    expect(html).toContain('<script src="napture://pages/force-update-page.js"></script>');
+    expect(html).toContain('id="page-data"');
   });
 
   it('should render web error page for error route', async () => {
@@ -131,7 +131,7 @@ describe('Protocol Handler Security and Asset Routing', () => {
     });
     const html = await response.text();
 
-    expect(html).toContain("setAttribute('data-nb-surface', 'page')");
+    expect(html).toContain('napture://pages/about-page.js');
     expect(html).toContain('--nb-bg-app');
     expect(html).toContain('onSystemPageThemeChanged');
   });
@@ -151,7 +151,7 @@ describe('Protocol Handler Security and Asset Routing', () => {
       const html = await response.text();
       expect(html).toContain('data-target="dev"');
       expect(html).toContain('id="sec-dev"');
-      expect(html).toContain('window.naptureAPI.devGetState');
+      expect(html).toContain('napture://pages/settings-page.js');
     });
 
     it('omits the Developer category from packaged builds', async () => {

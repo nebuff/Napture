@@ -1,3 +1,4 @@
+const settingsPageScript = require('fs').readFileSync(require('path').resolve(__dirname, '../../napture/pages/settings-page.js'), 'utf8');
 const fs = require('fs');
 const path = require('path');
 
@@ -15,7 +16,7 @@ const rootDir = path.resolve(__dirname, '../..');
 
 describe('Browser import data-type selection', () => {
   it('renders Bookmarks, History and Cookies selectors in the import section', () => {
-    const html = buildSettingsPage();
+    const html = buildSettingsPage() + settingsPageScript;
     expect(html).toContain('id="import-type-bookmarks"');
     expect(html).toContain('id="import-type-history"');
     expect(html).toContain('id="import-type-cookies"');
@@ -25,7 +26,7 @@ describe('Browser import data-type selection', () => {
   });
 
   it('passes the selection to the import IPC call', () => {
-    const html = buildSettingsPage();
+    const html = buildSettingsPage() + settingsPageScript;
     expect(html).toContain('importBrowserData(browser, types)');
     expect(html).toContain('Select at least one thing to import');
   });

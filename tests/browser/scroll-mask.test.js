@@ -130,7 +130,9 @@ describe('Scroll fade component in the design system', () => {
     ['settings-ui.js', 'downloads-ui.js', 'history-ui.js'].forEach((file) => {
       const source = fs.readFileSync(path.join(ROOT, 'napture', file), 'utf8');
       expect(source).toContain('content-viewport nb-scroll');
-      expect(source).toContain('getScrollMaskScript()');
+      // Settings still inlines the helper; history and downloads load it from
+      // the shared page script.
+      expect(source).toMatch(/getScrollMaskScript\(\)|<script src="napture:\/\/pages\/shared-ui\.js"><\/script>/);
     });
   });
 });

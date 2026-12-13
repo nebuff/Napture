@@ -257,11 +257,23 @@ function openUpdaterWindow() {
   try {
     const version = latestUpdateInfo && latestUpdateInfo.version;
     fs.writeFileSync(updaterHtmlPath, getUpdaterHtml(logoBase64, version, getAppLang()), 'utf8');
+    writeUpdaterPageFiles(app.getPath('userData'), getAppLang());
     win.loadFile(updaterHtmlPath);
   } catch (e) {
     console.error('Failed to write/load updater HTML:', e);
   }
   return win;
+}
+
+// The updater page is loaded from userData, so its script and its locale data
+// go next to the HTML file. The page asks for exactly these files and loads no
+// other script.
+function writeUpdaterPageFiles(dir, lang) {
+  const pageDir = path.join(__dirname, '..', 'pages');
+  for (const name of ['updater-page.js', 'updater-fallback-page.js']) {
+    fs.writeFileSync(path.join(dir, name), fs.readFileSync(path.join(pageDir, name), 'utf8'), 'utf8');
+  }
+  fs.writeFileSync(path.join(dir, 'locale.js'), require('../i18n').clientLocaleCode(lang), 'utf8');
 }
 
 // Remembers the average speed the downloader reports so the next update check

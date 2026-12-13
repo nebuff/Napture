@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
@@ -79,47 +79,6 @@
 </head>
 <body>
   <div class="napture-dropdown-menu" id="menuContainer"></div>
-  <script>
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
-          window.naptureAPI.contextMenuAction(-1);
-        }
-      }
-    });
-
-    window.menuAction = function(index) {
-      if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
-        window.naptureAPI.contextMenuAction(index);
-      }
-    };
-
-    window.updateContent = function(html, bg, border, shadow, itemColor, itemHoverBg, itemHoverColor, isLight) {
-       const container = document.getElementById('menuContainer');
-       if (!container) return;
-       container.innerHTML = html;
-       container.style.background = bg;
-       container.style.border = '1px solid ' + border;
-       container.style.boxShadow = shadow;
-       
-       let styleTag = document.getElementById('dynamic-styles');
-       if (!styleTag) {
-          styleTag = document.createElement('style');
-          styleTag.id = 'dynamic-styles';
-          document.head.appendChild(styleTag);
-       }
-       styleTag.innerHTML = `
-         .menu-item { color: ${itemColor}; }
-         .menu-item:hover:not(.disabled) { background: ${itemHoverBg}; color: ${itemHoverColor}; }
-         .menu-divider { background: ${border}; }
-       `;
-    };
-
-    if (window.naptureAPI && window.naptureAPI.onUpdateMenu) {
-      window.naptureAPI.onUpdateMenu((html, styles) => {
-        window.updateContent(html, styles.cardBg, styles.cardBorder, styles.cardShadow, styles.itemColor, styles.itemHoverBg, styles.itemHoverColor, styles.isLight);
-      });
-    }
-  </script>
+  <script src="context-menu.js"></script>
 </body>
 </html>
