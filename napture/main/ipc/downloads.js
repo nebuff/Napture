@@ -22,8 +22,120 @@ module.exports = function registerDownloadIpc(deps) {
     setDownloadHistory
   } = deps;
 
+  function getDownloadRoots() {
+    const roots = [];
+    const configuredDir = getSetting('downloadPath', '');
+    if (configuredDir && typeof configuredDir === 'string') roots.push(configuredDir);
+    try {
+      roots.push(app.getPath('downloads'));
+    } catch (e) {}
+    return Array.from(new Set(roots.map((dir) => path.resolve(dir))));
+  }
+
+  // A separator-safe check: /downloads-other must not pass for /downloads.
+  function isInsideDownloadFolder(candidate) {
+    return getDownloadRoots().some((root) => candidate === root || candidate.startsWith(root + path.sep));
+  }
+
+  function isFileOnDisk(filePath) {
+    try {
+      return fs.statSync(filePath).isFile();
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function findRecordedDownload(id) {
+    if (!id || typeof id !== 'string') return null;
+    const record = getDownloadHistory().find((entry) => entry && entry.id === id);
+    if (record && typeof record.path === 'string' && record.path) return record;
+    const item = activeDownloadItems.get(id);
+    if (item) {
+      let recordedPath = null;
+      try {
+        recordedPath = typeof item.getSavePath === 'function' ? item.getSavePath() : null;
+      } catch (e) {}
+      if (recordedPath) {
+        let recordedName = path.basename(recordedPath);
+        try {
+          if (typeof item.getFilename === 'function') recordedName = item.getFilename() || recordedName;
+        } catch (e) {}
+        return { id, path: recordedPath, name: recordedName };
+      }
+    }
+    return null;
+  }
+
+  // The page names a download by id, or by the file it shows. An id is looked up
+  // in the records the main process owns, and the recorded path wins. Any path
+  // the page sends must be absolute, inside a download folder, and a real file.
+  function resolveDownloadTarget(itemData) {
+    const sent = typeof itemData === 'string'
+      ? itemData
+      : itemData && typeof itemData === 'object'
+        ? itemData
+        : null;
+
+    const record = findRecordedDownload(sent && typeof sent === 'object' ? sent.id : sent);
+    if (record) {
+      const recorded = path.resolve(record.path);
+      if (!isFileOnDisk(recorded)) {
+        return { ok: false, error: 'The downloaded file is no longer on disk.' };
+      }
+      return {
+        ok: true,
+        filePath: recorded,
+        fileName: record.name || path.basename(recorded),
+        mimeType: (itemData && itemData.mimeType) || null
+      };
+    }
+
+    const claimed = typeof sent === 'string' ? sent : sent && sent.path;
+    if (!claimed || typeof claimed !== 'string') {
+      return { ok: false, error: 'No download was named.' };
+    }
+    if (!path.isAbsolute(claimed)) {
+      return { ok: false, error: 'The download path must be absolute.' };
+    }
+    const resolved = path.resolve(claimed);
+    if (!isInsideDownloadFolder(resolved)) {
+      return { ok: false, error: 'The download path is outside the download folder.' };
+    }
+    if (!isFileOnDisk(resolved)) {
+      return { ok: false, error: 'The downloaded file is not on disk.' };
+    }
+    return {
+      ok: true,
+      filePath: resolved,
+      fileName: (sent && sent.name) || path.basename(resolved),
+      mimeType: (sent && sent.mimeType) || null
+    };
+  }
+
+  function reportRefused(event, error) {
+    try {
+      console.error('Download action refused:', error);
+    } catch (e) {}
+    if (event && event.sender && typeof event.sender.send === 'function') {
+      try {
+        event.sender.send('download-action-error', { error });
+      } catch (e) {}
+    }
+    return { ok: false, error };
+  }
+
+  // A save dialog can put a file outside the download folders. That path is
+  // still ours because the main process recorded it.
+  function isRecordedPath(resolved) {
+    return getDownloadHistory().some((entry) => (
+      entry && typeof entry.path === 'string' && entry.path && path.resolve(entry.path) === resolved
+    ));
+  }
+
   ipcMain.handle('get-file-icon', async (event, filePath) => {
-    if (!filePath || typeof filePath !== 'string') return null;
+    if (!filePath || typeof filePath !== 'string' || !path.isAbsolute(filePath)) return null;
+    const resolvedIcon = path.resolve(filePath);
+    if (!isInsideDownloadFolder(resolvedIcon) && !isRecordedPath(resolvedIcon)) return null;
     try {
       if (app && typeof app.getFileIcon === 'function') {
         const nativeImg = await app.getFileIcon(filePath, { size: 'normal' });
@@ -132,59 +244,45 @@ module.exports = function registerDownloadIpc(deps) {
     return true;
   });
 
-  function resolveDownloadItemPath(itemData) {
-    const configuredDir = getSetting('downloadPath', app.getPath('downloads'));
-    const fallbackDir = fs.existsSync(configuredDir) ? configuredDir : app.getPath('downloads');
-    if (!itemData) return { targetPath: null, fallbackDir };
-    let targetPath = typeof itemData === 'string' ? itemData : itemData.path;
-    if (!targetPath && itemData && itemData.name) {
-      targetPath = path.join(fallbackDir, itemData.name);
-    }
-    return { targetPath, fallbackDir };
-  }
-
   async function handleOpenFile(itemData, event) {
-    const { targetPath, fallbackDir } = resolveDownloadItemPath(itemData);
-    if (targetPath && fs.existsSync(targetPath)) {
-      const parent = event && event.sender && BrowserWindow
-        ? BrowserWindow.fromWebContents(event.sender)
-        : null;
-      await openDownloadedFileSafely({
-        filePath: targetPath,
-        fileName: (itemData && typeof itemData === 'object' && itemData.name) || path.basename(targetPath),
-        mimeType: itemData && typeof itemData === 'object' ? itemData.mimeType : null,
-        shell,
-        dialog,
-        parent
-      });
-    } else {
-      shell.openPath(fallbackDir);
-    }
+    const target = resolveDownloadTarget(itemData);
+    if (!target.ok) return reportRefused(event, target.error);
+    const parent = event && event.sender && BrowserWindow
+      ? BrowserWindow.fromWebContents(event.sender)
+      : null;
+    await openDownloadedFileSafely({
+      filePath: target.filePath,
+      fileName: target.fileName,
+      mimeType: target.mimeType,
+      shell,
+      dialog,
+      parent
+    });
+    return { ok: true };
   }
 
-  function handleShowInFolder(itemData) {
-    const { targetPath, fallbackDir } = resolveDownloadItemPath(itemData);
-    if (targetPath && fs.existsSync(targetPath)) {
-      shell.showItemInFolder(targetPath);
-    } else {
-      shell.openPath(fallbackDir);
-    }
+  function handleShowInFolder(itemData, event) {
+    const target = resolveDownloadTarget(itemData);
+    if (!target.ok) return reportRefused(event, target.error);
+    shell.showItemInFolder(target.filePath);
+    return { ok: true };
   }
 
   ipcMain.on('open-downloaded-file', (event, itemData) => {
-    handleOpenFile(itemData, event);
+    handleOpenFile(itemData, event).catch((err) => {
+      reportRefused(event, err && err.message ? err.message : 'The download could not be opened.');
+    });
   });
 
   ipcMain.handle('open-downloaded-file', (event, itemData) => {
-    return handleOpenFile(itemData, event).then(() => true);
+    return handleOpenFile(itemData, event);
   });
 
   ipcMain.on('show-downloaded-file-in-folder', (event, itemData) => {
-    handleShowInFolder(itemData);
+    handleShowInFolder(itemData, event);
   });
 
   ipcMain.handle('show-downloaded-file-in-folder', (event, itemData) => {
-    handleShowInFolder(itemData);
-    return true;
+    return handleShowInFolder(itemData, event);
   });
 };
