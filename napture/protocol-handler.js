@@ -1144,11 +1144,22 @@ function buildKeyboardPage() {
 }
 
 function buildForceUpdatePage() {
+  const FORCE_UPDATE_PAGE_DATA_JSON = JSON.stringify({
+    force_update_api_unavailable: t('force_update_api_unavailable'),
+    force_update_found_prefix: t('force_update_found_prefix'),
+    force_update_new_version: t('force_update_new_version'),
+    force_update_installing: t('force_update_installing'),
+    force_update_check_failed: t('force_update_check_failed'),
+    force_update_up_to_date: t('force_update_up_to_date'),
+    force_update_error: t('force_update_error'),
+    force_update_unknown_error: t('force_update_unknown_error')
+  }).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+${cspMeta(napturePageCsp())}
 ${'<title>' + t('force_update_title') + '</title>'}
 <style>
 body {
@@ -1166,40 +1177,8 @@ body {
 </head>
 <body>
 ${'  <div id="status">' + t('force_update_checking') + '</div>'}
-  <script>
-    (function() {
-      const statusEl = document.getElementById("status");
-
-      async function runForceUpdate() {
-        if (!window.naptureAPI || !window.naptureAPI.checkForUpdates) {
-${'          if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_api_unavailable')) + ';'}
-          return;
-        }
-
-        try {
-          const res = await window.naptureAPI.checkForUpdates();
-          if (res && res.updateAvailable) {
-${'            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_found_prefix')) + ' + (res.version || ' + JSON.stringify(t('force_update_new_version')) + ') + ' + JSON.stringify(t('force_update_installing')) + ';'}
-            if (window.naptureAPI.installUpdate) {
-              await window.naptureAPI.installUpdate();
-            }
-          } else if (res && res.error) {
-${'            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_check_failed')) + ' + res.error;'}
-          } else {
-${'            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_up_to_date')) + ';'}
-          }
-        } catch (err) {
-${'          if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_error')) + ' + (err && err.message ? err.message : ' + JSON.stringify(t('force_update_unknown_error')) + ');'}
-        }
-      }
-
-      if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", runForceUpdate);
-      } else {
-        runForceUpdate();
-      }
-    })();
-  </script>
+  <script type="application/json" id="page-data">${FORCE_UPDATE_PAGE_DATA_JSON}</script>
+  <script src="napture://pages/force-update-page.js"></script>
 </body>
 </html>`;
 }

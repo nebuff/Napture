@@ -49,8 +49,8 @@ describe('Protocol Handler Security and Asset Routing', () => {
     const html = await response.text();
     expect(html).toContain('Napture Force Update');
     expect(html).toContain('Napture is up to date');
-    expect(html).toContain('checkForUpdates');
-    expect(html).toContain('installUpdate');
+    expect(html).toContain('<script src="napture://pages/force-update-page.js"></script>');
+    expect(html).toContain('id="page-data"');
   });
 
   it('should render web error page for error route', async () => {
