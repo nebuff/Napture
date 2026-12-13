@@ -175,14 +175,50 @@ describe('Active Widgets', () => {
     expect(content.querySelector('.active-widget-icons').style.opacity).toBe('');
     expect(content.querySelector('.active-widget-icons').getAttribute('aria-expanded')).toBe('false');
 
-    expect(CHROME_CSS).toContain('.active-widgets-content.is-compact .active-widgets-icons');
-    expect(CHROME_CSS).toContain('.active-widgets-content:not(.is-compact) .active-widgets-icons');
+    expect(CHROME_CSS).toContain('.active-widgets-content.is-compact .active-widget-icons');
+    expect(CHROME_CSS).toContain('.active-widgets-content:not(.is-compact) .active-widget-icons');
     expect(CHROME_CSS).toContain('.active-widgets-cards.is-active-widget-floating');
     expect(CHROME_CSS).toContain('position: fixed;');
     expect(CHROME_CSS).toContain('.active-widget-icon--update');
     expect(CHROME_CSS).toContain('color: #22c55e;');
     expect(CHROME_CSS).not.toContain('background: #22c55e;');
     expect(CHROME_CSS).toMatch(/\.active-widget-icon--media img\s*\{[^}]*border-radius:\s*50%/s);
+  });
+
+  it('keeps each active icon once in one ordered row inside the toolbar', async () => {
+    setRendererSetting('panelLayout', JSON.stringify(layoutWithActive('top')));
+    const content = document.querySelector('#header-bar .active-widgets-content');
+    const strip = content.querySelector('.active-widget-icons');
+    expect(strip).not.toBeNull();
+
+    ['media-card', 'whats-new-card', 'default-browser-card', 'sync-card'].forEach(activateCard);
+    await tick();
+
+    const kinds = Array.from(strip.querySelectorAll('.active-widget-icon')).map((icon) => icon.dataset.activeKind);
+    expect(kinds.slice().sort()).toEqual(['default-browser', 'media', 'sync', 'whats-new']);
+    expect(new Set(kinds).size).toBe(kinds.length);
+    // One strip per widget, and one button per visible card: nothing is added
+    // twice and nothing renders outside the row.
+    expect(strip.parentElement).toBe(content);
+    expect(content.querySelectorAll('.active-widgets-icons')).toHaveLength(0);
+    expect(content.querySelectorAll('.active-widget-icon')).toHaveLength(kinds.length);
+
+    const widgets = Array.from(document.querySelectorAll('#header-bar > .panel-widgets > .panel-widget'));
+    expect(widgets.map((widget) => widget.dataset.widgetId)).toEqual([
+      'brand-menu-btn', 'address-container', 'active-widgets'
+    ]);
+    expect(new Set(widgets.map((widget) => widget.dataset.widgetId)).size).toBe(widgets.length);
+    expect(widgets[widgets.length - 1].querySelector('.active-widget-icons')).toBe(strip);
+
+    // The stylesheet has to build that same class as one fixed-height row of
+    // fixed-size icons. The strip used to be styled as `.active-widgets-icons`,
+    // which matched nothing, so every icon fell back to a stacked block.
+    expect(CHROME_CSS).not.toContain('.active-widgets-icons');
+    expect(CHROME_CSS).toMatch(/\.active-widget-icons\s*\{[^}]*display:\s*none/s);
+    expect(CHROME_CSS).toMatch(/\.active-widgets-content\.is-compact \.active-widget-icons\s*\{[^}]*display:\s*flex/s);
+    expect(CHROME_CSS).toMatch(/\.active-widgets-content\.is-compact\.is-horizontal \.active-widget-icons\s*\{[^}]*flex-direction:\s*row/s);
+    expect(CHROME_CSS).toMatch(/\.active-widget-icon\s*\{[^}]*width:\s*26px[^}]*height:\s*26px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--horizontal \.panel-widget--active\s*\{[^}]*flex:\s*0 0 auto[^}]*max-width:\s*150px/s);
   });
 
   it('stacks icons vertically when the sidebar collapses and still opens the fallback menu', async () => {

@@ -2240,6 +2240,16 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   flex: 0 0 auto;
 }
 
+/* In a horizontal bar the strip is a single fixed-height row of 26px icons.
+   It never shrinks below its icons, and it stops at a 150px maximum (five
+   icons). The flexible address bar gives way first, down to its 100px floor,
+   so the strip can never be squeezed over the window controls. */
+.chrome-panel--horizontal .panel-widget--active {
+  flex: 0 0 auto;
+  max-width: 150px;
+  height: 100%;
+}
+
 /* The sidebar action row and extra-panel action rows size their widgets to
    their icons. The Active Widgets card stack needs the full row while the
    panel is open, and its icon strip only keeps its intrinsic width in a rail. */
@@ -2267,36 +2277,48 @@ body.sidebar-collapsed #sidebar .sidebar-bottom.panel-widgets-host > .panel-widg
   -webkit-app-region: no-drag;
 }
 
-.active-widgets-icons {
+.active-widget-icons {
   display: none;
   align-items: center;
   justify-content: flex-start;
   gap: 5px;
+  height: 26px;
   min-width: 0;
+  flex: 0 0 auto;
 }
 
+/* The compact strip is one fixed-height row. Its wrapper must never grow past
+   the 26px icons, or adding an activity would change the toolbar height. */
 .active-widgets-content.is-compact {
   width: auto;
+  height: 26px;
+  flex: 0 0 auto;
 }
 
-.active-widgets-content.is-compact .active-widgets-icons {
+.active-widgets-content.is-compact .active-widget-icons {
   display: flex;
 }
 
 /* Expanded panels always show the cards, never the compact trigger strip. */
-.active-widgets-content:not(.is-compact) .active-widgets-icons {
+.active-widgets-content:not(.is-compact) .active-widget-icons {
   display: none !important;
 }
 
-.active-widgets-content.is-compact.is-vertical .active-widgets-icons {
+.active-widgets-content.is-compact.is-vertical {
+  height: auto;
+}
+
+.active-widgets-content.is-compact.is-vertical .active-widget-icons {
   flex-direction: column;
+  height: auto;
 }
 
-.active-widgets-content.is-compact.is-horizontal .active-widgets-icons {
+.active-widgets-content.is-compact.is-horizontal .active-widget-icons {
   flex-direction: row;
+  flex-wrap: nowrap;
 }
 
-.active-widgets-content.is-empty .active-widgets-icons {
+.active-widgets-content.is-empty .active-widget-icons {
   display: none !important;
 }
 
@@ -2374,7 +2396,8 @@ body.sidebar-collapsed #sidebar .active-widgets-content.active-widget-menu-open 
   display: flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 auto;
+  box-sizing: border-box;
+  flex: 0 0 26px;
   border: 0;
   border-radius: 7px;
   overflow: hidden;
