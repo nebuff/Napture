@@ -19,7 +19,8 @@ const {
   CHOICE_WIDGETS,
   EXPERIENCE_DEFAULTS,
   EXPERIENCE_PRESETS,
-  IMPORT_BROWSERS
+  IMPORT_BROWSERS,
+  SEARCH_ENGINES
 } = require('../../napture/onboarding');
 const { PANEL_LAYOUT_THEMES, getPanelLayoutTheme } = require('../../napture/panel-layout-themes');
 
@@ -218,20 +219,54 @@ describe('onboarding page', () => {
     expect(html).not.toContain('class="nb-badge');
   });
 
-  it('docks the step rail in the window instead of floating a card', () => {
-    expect(html).toContain('class="ob-rail"');
-    expect(html).toContain('border-right: 1px solid var(--nb-border-subtle)');
-    expect(html).not.toContain('nb-card--glass ob-rail');
+  it('centers the wizard instead of docking a step rail', () => {
+    expect(html).toContain('class="ob-wizard"');
+    expect(html).toContain('class="ob-main nb-scroll"');
+    expect(html).not.toContain('ob-rail');
     expect(html).not.toContain('ob-layout');
+    // One described choice per row, not a grid of preset tiles.
+    expect(html).toContain('class="ob-choice-list"');
+    expect(html).not.toContain('ob-options');
+  });
+
+  it('opens with Meet Napture and a single setup call to action', () => {
+    expect(html).toContain('Meet Napture');
+    expect(html).toContain('class="ob-welcome-logo"');
+    // Button labels go through the shared builder, which HTML-escapes the apostrophe.
+    expect(html).toContain('Let&#039;s set it up');
+    expect(html).toContain('id="start"');
+    // No preset escape hatch: the welcome screen only leads into configuration.
+    expect(html).not.toContain('Skip setup');
+    expect(html).not.toContain('Use defaults');
+    expect(html).not.toContain('id="skip"');
+    expect(pageScriptSource).not.toContain('skipButton');
+  });
+
+  it('keeps Back and Next in a centered footer for every setup screen', () => {
+    expect(html).toContain('id="footer"');
+    expect(html).toContain('class="ob-footer-actions"');
+    expect(html).toContain('id="back"');
+    expect(html).toContain('id="next"');
+    expect(html).toContain('class="ob-dots"');
+  });
+
+  it('offers described search engines as single-choice cards with brand icons', () => {
+    for (const id of SEARCH_ENGINES) expect(html).toContain(`data-engine="${id}"`);
+    expect(html).toContain('data-engine="duckduckgo" aria-pressed="true"');
+    expect(html).toContain('Choose a search engine');
+    expect(html).not.toContain('id="search-engine"');
+    // Each row carries an inline brand mark, so the cards need no favicon fetch.
+    expect(html.split('class="ob-choice__logo"')).toHaveLength(SEARCH_ENGINES.length + 1);
+    expect(html).toContain('class="ob-choice__avatar"');
   });
 
   it('is built from the shared design system', () => {
     expect(html).toContain('data-nb-surface="page"');
     expect(html).toContain('--nb-accent');
     expect(html).toContain('class="nb-card');
-    expect(html).toContain('class="nb-btn nb-btn--primary"');
+    expect(html).toContain('class="nb-btn nb-btn--primary');
     expect(html).toContain('class="nb-switch"');
-    expect(html).toContain('nb-nav__item');
+    expect(html).toContain('nb-btn--rounded');
     expect(html).toContain('nb-segmented__item');
   });
 
@@ -271,9 +306,39 @@ describe('onboarding page', () => {
     expect(html).not.toContain('importSummary');
   });
 
-  it('fades the scrolling body at both edges', () => {
-    expect(html).toContain('class="ob-body nb-scroll"');
+  it('fades the scrolling wizard at both edges', () => {
+    expect(html).toContain('class="ob-main nb-scroll"');
     expect(sharedScriptSource).toContain('NaptureScrollMask');
+  });
+
+  it('keeps the welcome footer hidden until setup starts and saves the chosen engine', () => {
+    const markup = html.replace(
+      '<script src="onboarding-page.js"></script>',
+      `<script>${pageScriptSource}</script>`
+    );
+    const dom = new JSDOM(markup, {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureOnboarding = { finish: () => Promise.resolve({}) };
+      }
+    });
+    const doc = dom.window.document;
+    expect(doc.getElementById('footer').hidden).toBe(true);
+
+    doc.getElementById('start').click();
+    expect(doc.getElementById('footer').hidden).toBe(false);
+    expect(doc.getElementById('back').hidden).toBe(true);
+    expect(doc.getElementById('step-count').textContent).toBe('Step 1 of 5');
+
+    doc.getElementById('next').click();
+    expect(doc.getElementById('back').hidden).toBe(false);
+    doc.querySelector('[data-engine="brave"]').click();
+    expect(doc.querySelector('[data-engine="brave"]').getAttribute('aria-pressed')).toBe('true');
+    expect(doc.querySelector('[data-engine="duckduckgo"]').getAttribute('aria-pressed')).toBe('false');
+
+    for (let step = 0; step < 3; step += 1) doc.getElementById('next').click();
+    expect(doc.getElementById('summary').textContent).toContain('Brave Search');
   });
 
   it('lists every setup choice on the final step', () => {
@@ -289,17 +354,18 @@ describe('onboarding page', () => {
       }
     });
     const doc = dom.window.document;
+    doc.getElementById('start').click();
     for (let step = 0; step < 4; step += 1) doc.getElementById('next').click();
 
     const titles = Array.from(doc.querySelectorAll('#summary .nb-list-item__title')).map((el) => el.textContent);
     expect(titles).toEqual([
       'Panel layout',
       'Widgets',
+      'Search engine',
       'Ad & tracker blocker',
       'HTTPS-only mode',
       'Do Not Track',
       'Third-party cookies',
-      'Search engine',
       'Interface animations',
       'Import'
     ]);
