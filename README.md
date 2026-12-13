@@ -17,6 +17,10 @@
 
   [Install Napture](https://napture.xyz/versions.html)
 
+  ---
+
+  <a href="https://www.producthunt.com/products/napture?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-napture" target="_blank" rel="noopener noreferrer"><img alt="Napture - Lightweight Browser for Linux, Windows &amp; macOS | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1358347&amp;theme=dark&amp;t=1797122818028"></a>
+
 </div>
 
 ---
