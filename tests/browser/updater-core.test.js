@@ -288,7 +288,7 @@ describe('updater-core check result', () => {
   });
 
   test('settings UI offers a download action instead of claiming no package exists', () => {
-    const settingsSource = fs.readFileSync(path.resolve(__dirname, '../../napture/settings-ui.js'), 'utf8');
+    const settingsSource = fs.readFileSync(path.resolve(__dirname, '../../napture/settings-ui.js'), 'utf8') + fs.readFileSync(path.resolve(__dirname, '../../napture/pages/settings-page.js'), 'utf8');
     expect(settingsSource).not.toContain('No automatic package for this platform');
     expect(settingsSource).toContain("dataset.action === 'download'");
     expect(settingsSource).toContain('naptureAPI.openExternal');

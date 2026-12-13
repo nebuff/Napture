@@ -5572,6 +5572,12 @@ function openWhatsNewWindow(options = {}) {
   const htmlPath = path.join(app.getPath('userData'), 'whats-new.html');
   try {
     fs.writeFileSync(htmlPath, getWhatsNewHtml(content, { lang: getSetting('language', 'en-US') }), 'utf8');
+    // The page is loaded from userData, so its script goes next to the HTML.
+    fs.writeFileSync(
+      path.join(app.getPath('userData'), 'whats-new-page.js'),
+      fs.readFileSync(path.join(__dirname, 'pages', 'whats-new-page.js'), 'utf8'),
+      'utf8'
+    );
   } catch (e) {
     console.error('Failed to write What\'s New page:', e);
     whatsNewOwner = null;

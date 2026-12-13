@@ -1,8 +1,26 @@
-const { getUpdaterHtml } = require('../../napture/updater-ui');
+const { getUpdaterHtml: buildUpdaterHtml } = require('../../napture/updater-ui');
 const vm = require('vm');
 const fs = require('fs');
+const nodePath = require('path');
 const { JSDOM } = require('jsdom');
 const { getFirstInlineScript } = require('./helpers/inline-script');
+
+// The page now loads its code from files written next to updater.html. jsdom
+// does not fetch them, so the test puts that code back into the document it
+// gives to the script engine.
+const pageDir = nodePath.resolve(__dirname, '../../napture/pages');
+function getUpdaterHtml(...args) {
+  return buildUpdaterHtml(...args).replace(/<script src="([a-z-]+\.js)"><\/script>/g, (tag, name) => {
+    if (name === 'locale.js') {
+      return '<script>' + require('../../napture/i18n').clientLocaleCode('en-US') + '</script>';
+    }
+    const file = nodePath.join(pageDir, name);
+    let exists = false;
+    try { exists = fs.existsSync(file); } catch (e) { exists = false; }
+    if (!exists) return tag;
+    return '<script>' + fs.readFileSync(file, 'utf8').replace(/<\/script>/g, '<\\/script>') + '</script>';
+  });
+}
 
 describe('Updater UI (getUpdaterHtml)', () => {
   afterEach(() => {

@@ -54,7 +54,7 @@ describe('update cancellation', () => {
   });
 
   test('the popup has a cancel control and hides it once installation starts', () => {
-    const popup = read('napture/updater-ui.html');
+    const popup = read('napture/updater-ui.html') + read('napture/pages/updater-page.js');
 
     expect(popup).toContain('id="cancel-btn"');
     expect(popup).toContain('cancelUpdate()');
@@ -63,7 +63,7 @@ describe('update cancellation', () => {
   });
 
   test('both update cards reset when the install is cancelled', () => {
-    const settings = read('napture/settings-ui.js');
+    const settings = read('napture/settings-ui.js') + read('napture/pages/settings-page.js');
     const renderer = read('napture/renderer/renderer.js');
 
     expect(settings).toContain('result.cancelled');

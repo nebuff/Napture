@@ -120,6 +120,10 @@ function getRouteFromUrl(requestUrl) {
     const pathParts = (url.pathname || '').split('/').filter(Boolean).map(p => p.toLowerCase());
 
     if (pathParts[0] === 'fonts') return 'fonts';
+    // Page scripts live in napture/pages and load with a src, so no internal
+    // page needs an inline <script> block.
+    if (pathParts[0] === 'pages') return 'pages';
+    if (pathParts[0] === 'locale') return 'locale';
 
     const candidates = [];
     if (host && host !== 'napture') candidates.push(host);
@@ -271,6 +275,46 @@ function handleCustomProtocolRequest(request) {
         });
       }
       return new Response('Font Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+    }
+
+    if (route === 'locale') {
+      const lang = url.searchParams.get('lang') || 'en-US';
+      return new Response(i18n.clientLocaleCode(lang), {
+        headers: {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'X-Content-Type-Options': 'nosniff'
+        }
+      });
+    }
+
+    if (route === 'pages') {
+      const pageBase = path.resolve(__dirname, 'pages');
+      const pageName = path.basename(decodeURIComponent(url.pathname || ''));
+      // The release-notes module is a browser script too, so the page loads the
+      // one copy instead of a second file that could fall behind.
+      const shared = { 'release-notes.js': path.join(__dirname, 'release-notes.js') };
+      const pagePath = shared[pageName] || path.join(pageBase, pageName);
+      if (shared[pageName]) {
+        const sharedFile = readStaticFile(pagePath);
+        return sharedFile
+          ? new Response(sharedFile.buffer, { headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'X-Content-Type-Options': 'nosniff' } })
+          : new Response('Page Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+      }
+      if (!/\.js$/i.test(pageName) || !pagePath.startsWith(pageBase + path.sep)) {
+        return new Response('Page Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+      }
+      const page = readStaticFile(pagePath);
+      if (!page) {
+        return new Response('Page Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+      }
+      return new Response(page.buffer, {
+        headers: {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'X-Content-Type-Options': 'nosniff'
+        }
+      });
     }
 
     if (route === 'assets' || request.url.includes('sw.js')) {

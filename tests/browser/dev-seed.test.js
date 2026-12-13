@@ -234,7 +234,7 @@ describe('settings Developer category gating', () => {
     expect(html).toContain('data-dev-seed="pins"');
     expect(html).toContain('data-dev-seed="bookmarks"');
     expect(html).toContain('btn-dev-memory-pass');
-    expect(html).toContain('window.naptureAPI.devGetState');
+    expect(html).toContain('napture://pages/settings-page.js');
     expect(html).toContain('data-dev-seed="settings"');
   });
 });

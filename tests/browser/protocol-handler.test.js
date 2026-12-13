@@ -151,7 +151,7 @@ describe('Protocol Handler Security and Asset Routing', () => {
       const html = await response.text();
       expect(html).toContain('data-target="dev"');
       expect(html).toContain('id="sec-dev"');
-      expect(html).toContain('window.naptureAPI.devGetState');
+      expect(html).toContain('napture://pages/settings-page.js');
     });
 
     it('omits the Developer category from packaged builds', async () => {

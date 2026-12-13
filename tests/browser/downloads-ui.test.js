@@ -10,7 +10,9 @@ jest.mock('electron', () => ({
 }));
 
 const { buildDownloadsPage } = require('../../napture/downloads-ui');
-const { getFirstInlineScript } = require('./helpers/inline-script');
+
+// The page script moved out of the HTML into its own file.
+const pageScript = fs.readFileSync(path.resolve(__dirname, '../../napture/pages/downloads-page.js'), 'utf8');
 
 describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
   it('renders valid HTML document with CSP, fonts, and required UI components', () => {
@@ -26,7 +28,7 @@ describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
     expect(html).toContain('id="toast-bar"');
     expect(html).toContain('id="btn-open-folder"');
     expect(html).toContain('id="btn-clear-completed"');
-    expect(html).toContain('getSystemPageTheme');
+    expect(html).toContain('<script src="napture://pages/shared-ui.js"></script>');
   });
 
   it('includes sidebar navigation filters with badge counters', () => {
@@ -41,13 +43,30 @@ describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
     expect(html).toContain('id="badge-completed"');
   });
 
-  it('includes client-side script with zero syntax errors', () => {
+  it('loads its script from a file and keeps it out of the HTML', () => {
     const html = buildDownloadsPage();
-    const scriptCode = getFirstInlineScript(html);
 
+    expect(html).toContain('<script src="napture://pages/downloads-page.js"></script>');
+    const tags = html.match(/<script[^>]*>/g) || [];
+    expect(tags.length).toBeGreaterThan(0);
+    for (const tag of tags) expect(tag).toContain('src=');
     expect(() => {
-      new vm.Script(scriptCode);
+      new vm.Script(pageScript);
     }).not.toThrow();
+  });
+
+  it('sends a content policy with no inline scripts and a local connect list', () => {
+    const html = buildDownloadsPage();
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)[1];
+    const scriptSrc = csp.split(';').find((part) => part.trim().startsWith('script-src')) || '';
+
+    expect(scriptSrc).toContain("'self'");
+    expect(scriptSrc).not.toContain('unsafe-inline');
+    expect(csp).toContain("connect-src 'self'");
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("base-uri 'none'");
+    expect(csp).toContain("form-action 'none'");
   });
 
   it('uses the design-system tab control for the date/group views', () => {
@@ -57,18 +76,16 @@ describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
     expect(html).toContain('class="nb-tab is-active" id="tab-by-date" role="tab" aria-selected="true"');
     expect(html).toContain('class="nb-tab" id="tab-by-group" role="tab" aria-selected="false"');
     expect(html).not.toContain('tab-btn');
-    expect(html).toContain("tabByDate.setAttribute('aria-selected', String(isDate))");
-    expect(html).toContain("tabByGroup.setAttribute('aria-selected', String(!isDate))");
+    expect(pageScript).toContain("tabByDate.setAttribute('aria-selected', String(isDate))");
+    expect(pageScript).toContain("tabByGroup.setAttribute('aria-selected', String(!isDate))");
   });
 
-  it('contains helper functions formatDateGroup, getFileTypeClass, and renderDownloads in client script', () => {
-    const html = buildDownloadsPage();
-
-    expect(html).toContain('function formatDateGroup');
-    expect(html).toContain('function getFileTypeClass');
-    expect(html).toContain('function renderDownloads');
-    expect(html).toContain('function loadDownloads');
-    expect(html).toContain('function showToast');
+  it('contains helper functions formatDateGroup, getFileTypeClass, and renderDownloads in the page script', () => {
+    expect(pageScript).toContain('function formatDateGroup');
+    expect(pageScript).toContain('function getFileTypeClass');
+    expect(pageScript).toContain('function renderDownloads');
+    expect(pageScript).toContain('function loadDownloads');
+    expect(pageScript).toContain('function showToast');
   });
 });
 

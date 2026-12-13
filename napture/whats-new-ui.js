@@ -1,3 +1,4 @@
+const { cspMeta, filePageCsp } = require('./internal-page-csp');
 // Standalone "What's new" window document. It is written to userData before
 // load, so the design tokens and logo are inlined instead of linked.
 'use strict';
@@ -24,6 +25,7 @@ const PAGE_TEMPLATE = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  ${cspMeta(filePageCsp({ googleFonts: false }))}
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src https: data:; font-src data:;">
   <title>{{TITLE}}</title>
   <style>
@@ -351,40 +353,7 @@ const PAGE_TEMPLATE = `<!DOCTYPE html>
     </footer>
   </div>
 
-  <script>
-    (function () {
-      var api = window.naptureWhatsNew;
-      function close(acknowledged) {
-        if (api && typeof api.close === 'function') {
-          api.close({ acknowledged: !!acknowledged });
-        } else {
-          window.close();
-        }
-      }
-      function acknowledge() {
-        close(true);
-      }
-      var closeBtn = document.getElementById('wn-close');
-      var gotItBtn = document.getElementById('wn-got-it');
-      if (closeBtn) closeBtn.addEventListener('click', function () { close(false); });
-      if (gotItBtn) gotItBtn.addEventListener('click', acknowledge);
-      document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') close(false);
-      });
-      document.addEventListener('click', function (event) {
-        var link = event.target && event.target.closest ? event.target.closest('a[data-external-url]') : null;
-        if (!link) return;
-        event.preventDefault();
-        var url = link.getAttribute('data-external-url');
-        if (!url) return;
-        if (api && typeof api.openExternal === 'function') {
-          api.openExternal(url);
-        } else {
-          window.location.href = url;
-        }
-      });
-    })();
-  </script>
+  <script src="whats-new-page.js"></script>
 </body>
 </html>`;
 
