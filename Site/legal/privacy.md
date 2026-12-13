@@ -27,6 +27,8 @@ Everything that makes the browser yours lives in a local database on your comput
 
 Clearing that data in Settings clears it locally and for good. We hold no copy of it.
 
+Napture does not encrypt these files itself. History, sessions, settings and bookmarks live in `history.db`, the download list in `downloads.json`, and the downloaded files in your downloads folder. They are protected by your user account and its file permissions. Cookies are written by Chromium, which uses the system store (DPAPI, Keychain or libsecret) when one is available, and a built-in key when it is not. See [What Napture stores on disk](https://github.com/nebuff/Napture/blob/main/docs/DISK_DATA.md) for the full list.
+
 ## The few times Napture uses the network
 
 Napture only reaches out for things the browser genuinely needs:
