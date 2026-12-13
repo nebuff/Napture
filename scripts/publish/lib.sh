@@ -113,10 +113,10 @@ platform_asset_paths() {
   local target="${1:-}"
   local -a patterns=()
   case "$target" in
-    windows) patterns=("napture-$VERSION-*-windows*.exe") ;;
-    linux) patterns=("napture-$VERSION-*-linux.AppImage" "napture-$VERSION-*-linux.tar.gz" \
-                     "napture-$VERSION-*-linux.deb" "napture-$VERSION-*-linux.rpm") ;;
-    macos) patterns=("napture-$VERSION-*-macos.dmg" "napture-$VERSION-*-macos.zip") ;;
+    windows) patterns=("napture-$VERSION-*windows*.exe") ;;
+    linux) patterns=("napture-$VERSION-*linux*.AppImage" "napture-$VERSION-*linux*.tar.gz" \
+                     "napture-$VERSION-*linux*.deb" "napture-$VERSION-*linux*.rpm") ;;
+    macos) patterns=("napture-$VERSION-*macos*.dmg" "napture-$VERSION-*macos*.zip") ;;
     *) die "unknown platform for assets: $target" ;;
   esac
   shopt -s nullglob
@@ -132,21 +132,36 @@ platform_asset_paths() {
   shopt -u nullglob
 }
 
-# Fails when an installable file in dist/ has no matching .sig, so an unsigned
-# release cannot be uploaded by accident.
+# signable_asset_paths — prints every top-level file in dist/ that must carry a
+# detached .sig. This is the one list the signing step and the upload guard use,
+# so a file the guard demands is a file the step has already signed. Metadata,
+# blockmaps, signatures, unpacked folders and NSIS uninstaller stubs are not
+# installables and are skipped.
+signable_asset_paths() {
+  local file
+  shopt -s nullglob
+  for file in "$REPO_ROOT"/dist/*; do
+    [ -f "$file" ] || continue
+    case "$(basename "$file")" in
+      *.sig|*.blockmap|*.yml|*.yaml|*.json|*.txt) continue ;;
+      *.__uninstaller.exe) continue ;;
+    esac
+    printf '%s\n' "$file"
+  done
+  shopt -u nullglob
+}
+
+# Fails when a file from signable_asset_paths has no matching .sig, so an
+# unsigned release cannot be uploaded by accident.
 require_signatures_for_dist() {
   local -a missing=()
   local file
-  shopt -s nullglob
-  for file in "$REPO_ROOT"/dist/*.exe "$REPO_ROOT"/dist/*.AppImage "$REPO_ROOT"/dist/*.tar.gz \
-              "$REPO_ROOT"/dist/*.deb "$REPO_ROOT"/dist/*.rpm "$REPO_ROOT"/dist/*.dmg \
-              "$REPO_ROOT"/dist/*.zip; do
-    case "$file" in *.__uninstaller.exe) continue ;; esac
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
     [ -f "$file.sig" ] || missing+=("$(basename "$file")")
-  done
-  shopt -u nullglob
+  done < <(signable_asset_paths)
   if ((${#missing[@]} > 0)); then
-    die "unsigned release assets in dist/: ${missing[*]}. The signing step must run before the upload."
+    die "unsigned release assets in dist/: ${missing[*]}. Run 'bash scripts/publish/sign-assets.sh <windows|linux|macos>' before the upload; it signs every installable in dist/."
   fi
 }
 

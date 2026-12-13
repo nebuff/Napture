@@ -38,14 +38,14 @@ ensure_draft_release
 if [ "$TARGET" != "--ensure-only" ]; then
   case "$TARGET" in
     windows)
-      upload_assets "Windows" "napture-$VERSION-*-windows*.exe"
+      upload_assets "Windows" "napture-$VERSION-*windows*.exe"
       ;;
     linux)
-      upload_assets "Linux" "napture-$VERSION-*-linux.AppImage" "napture-$VERSION-*-linux.tar.gz" \
-        "napture-$VERSION-*-linux.deb" "napture-$VERSION-*-linux.rpm"
+      upload_assets "Linux" "napture-$VERSION-*linux*.AppImage" "napture-$VERSION-*linux*.tar.gz" \
+        "napture-$VERSION-*linux*.deb" "napture-$VERSION-*linux*.rpm"
       ;;
     macos)
-      upload_assets "macOS" "napture-$VERSION-*-macos.dmg" "napture-$VERSION-*-macos.zip"
+      upload_assets "macOS" "napture-$VERSION-*macos*.dmg" "napture-$VERSION-*macos*.zip"
       # electron-builder only writes this when it can generate update metadata.
       if [ -f "$REPO_ROOT/dist/latest-mac.yml" ]; then
         upload_assets "macOS update metadata" "latest-mac.yml"

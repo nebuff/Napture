@@ -1,4 +1,4 @@
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -64,6 +64,167 @@ describe('release workflow signs every installable asset', () => {
     expect(lib).toContain('unsigned release assets in dist/');
     expect(lib).toContain('gh release upload');
     expect(lib).toContain('.sig');
+  });
+});
+
+describe('the sign step and the upload guard share one asset list', () => {
+  const keyPair = crypto.generateKeyPairSync('ed25519');
+  const privateKeyPem = keyPair.privateKey.export({ type: 'pkcs8', format: 'pem' });
+
+  const WINDOWS_FILES = [
+    // From the failed 0.26.7-beta run: two per-arch installers and the combined
+    // x64+arm64 one, plus the same three as portable builds.
+    'napture-0.26.7-beta-x64-windows.exe',
+    'napture-0.26.7-beta-arm64-windows.exe',
+    'napture-0.26.7-beta-windows.exe',
+    'napture-0.26.7-beta-x64-windows-portable.exe',
+    'napture-0.26.7-beta-arm64-windows-portable.exe',
+    'napture-0.26.7-beta-windows-portable.exe'
+  ];
+
+  function makeReleaseRepo(version) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-release-'));
+    for (const dir of ['dist', 'scripts/publish', 'napture', path.join('dist', 'win-unpacked')]) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+    }
+    for (const name of ['lib.sh', 'sign-assets.sh']) {
+      fs.copyFileSync(
+        path.join(REPO_ROOT, 'scripts', 'publish', name),
+        path.join(root, 'scripts', 'publish', name)
+      );
+    }
+    fs.copyFileSync(
+      path.join(REPO_ROOT, 'scripts', 'sign-release-assets.js'),
+      path.join(root, 'scripts', 'sign-release-assets.js')
+    );
+    fs.copyFileSync(
+      path.join(REPO_ROOT, 'napture', 'update-signature.js'),
+      path.join(root, 'napture', 'update-signature.js')
+    );
+    fs.writeFileSync(
+      path.join(root, 'scripts', 'publish', 'state.json'),
+      JSON.stringify({ version, channel: 'beta', tag: `v${version}` }, null, 2) + '\n'
+    );
+    return root;
+  }
+
+  function touch(root, name, contents = name) {
+    fs.writeFileSync(path.join(root, 'dist', name), contents);
+  }
+
+  test('signs all six windows files and then passes the guard', () => {
+    const root = makeReleaseRepo('0.26.7-beta');
+    for (const name of WINDOWS_FILES) touch(root, name);
+    // None of these are installables: the guard and the signer must skip them.
+    touch(root, 'latest.yml', 'version: 0.26.7-beta\n');
+    touch(root, 'builder-effective-config.yaml', 'appId: napture\n');
+    touch(root, 'napture-0.26.7-beta-windows.exe.blockmap');
+    touch(root, 'napture-0.26.7-beta-windows.exe.__uninstaller.exe');
+    touch(root, path.join('win-unpacked', 'napture.exe'));
+
+    try {
+      execFileSync('bash', ['scripts/publish/sign-assets.sh', 'windows'], {
+        cwd: root,
+        env: { ...process.env, UPDATE_SIGNING_KEY: privateKeyPem },
+        encoding: 'utf8',
+        stdio: 'pipe'
+      });
+
+      for (const name of WINDOWS_FILES) {
+        expect(fs.existsSync(path.join(root, 'dist', name + '.sig'))).toBe(true);
+      }
+      for (const name of [
+        'latest.yml',
+        'builder-effective-config.yaml',
+        'napture-0.26.7-beta-windows.exe.blockmap',
+        'napture-0.26.7-beta-windows.exe.__uninstaller.exe',
+        path.join('win-unpacked', 'napture.exe')
+      ]) {
+        expect(fs.existsSync(path.join(root, 'dist', name + '.sig'))).toBe(false);
+      }
+
+      // The guard the upload runs now finds every one of them signed.
+      expect(() =>
+        execFileSync('bash', ['-c', 'source scripts/publish/lib.sh; require_signatures_for_dist'], {
+          cwd: root,
+          encoding: 'utf8',
+          stdio: 'pipe'
+        })
+      ).not.toThrow();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('still fails, and names the fix, when a signature is really missing', () => {
+    const root = makeReleaseRepo('0.26.7-beta');
+    for (const name of WINDOWS_FILES) touch(root, name);
+    touch(root, 'napture-0.26.7-beta-windows-portable.exe.sig');
+
+    try {
+      let failure;
+      try {
+        execFileSync('bash', ['-c', 'source scripts/publish/lib.sh; require_signatures_for_dist'], {
+          cwd: root,
+          encoding: 'utf8',
+          stdio: 'pipe'
+        });
+      } catch (e) {
+        failure = e;
+      }
+
+      expect(failure).toBeDefined();
+      expect(failure.status).not.toBe(0);
+      expect(failure.stderr).toContain('unsigned release assets in dist/');
+      expect(failure.stderr).toContain('napture-0.26.7-beta-windows.exe');
+      expect(failure.stderr).toContain('sign-assets.sh');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('asks for a signature on combined mac and linux names too', () => {
+    const root = makeReleaseRepo('1.0.0');
+    const combined = [
+      'napture-1.0.0-macos.dmg',
+      'napture-1.0.0-macos.zip',
+      'napture-1.0.0-linux.AppImage',
+      'napture-1.0.0-linux.deb',
+      'napture-1.0.0-linux.rpm',
+      'napture-1.0.0-linux.tar.gz'
+    ];
+    for (const name of combined) touch(root, name);
+
+    try {
+      let failure;
+      try {
+        execFileSync('bash', ['-c', 'source scripts/publish/lib.sh; require_signatures_for_dist'], {
+          cwd: root,
+          encoding: 'utf8',
+          stdio: 'pipe'
+        });
+      } catch (e) {
+        failure = e;
+      }
+
+      expect(failure).toBeDefined();
+      for (const name of combined) expect(failure.stderr).toContain(name);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('both scripts read the one signable_asset_paths list', () => {
+    const lib = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'publish', 'lib.sh'), 'utf8');
+    const sign = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'publish', 'sign-assets.sh'), 'utf8');
+    const guard = lib.slice(lib.indexOf('require_signatures_for_dist()'));
+
+    expect(lib).toContain('signable_asset_paths()');
+    expect(guard).toContain('signable_asset_paths');
+    expect(sign).toContain('signable_asset_paths');
+    // The signer must not go back to a per-platform fixed list.
+    expect(sign).not.toContain('platform_asset_paths');
+    expect(sign).not.toContain('*.exe');
   });
 });
 

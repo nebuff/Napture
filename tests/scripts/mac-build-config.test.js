@@ -44,8 +44,8 @@ describe('macOS Build Configuration & Entitlements', () => {
         expect(workflow).toContain('npm run dist:mac');
 
         const publishScript = fs.readFileSync(publishScriptPath, 'utf8');
-        expect(publishScript).toContain('napture-$VERSION-*-macos.dmg');
-        expect(publishScript).toContain('napture-$VERSION-*-macos.zip');
+        expect(publishScript).toContain('napture-$VERSION-*macos*.dmg');
+        expect(publishScript).toContain('napture-$VERSION-*macos*.zip');
         expect(publishScript).toContain('latest-mac.yml');
     });
 });
