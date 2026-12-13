@@ -1022,6 +1022,18 @@ a.platform-card:focus-visible {
   color: var(--text-muted);
 }
 
+/* Product Hunt badge, under the tagline and copyright. */
+.footer-product-hunt {
+  margin-top: 16px;
+  line-height: 0;
+}
+
+.footer-product-hunt img {
+  display: block;
+  width: 250px;
+  height: 54px;
+}
+
 .footer-col-links a {
   font-size: 0.85rem;
   color: var(--text-muted);

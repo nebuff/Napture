@@ -6,6 +6,7 @@
   "main": "napture/main.js",
   "scripts": {
     "start": "electron .",
+    "site": "node scripts/serve-site.js",
     "test": "jest",
     "version": "bash ./scripts/publish/version.sh",
     "verify:engine": "node scripts/verify-engine.js",

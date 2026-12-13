@@ -47,10 +47,21 @@ blocks in their `<head>`, plus `sitemap.xml`, `robots.txt` and `llms.txt`.
 
 ## Local preview
 
+From the repository root:
+
+```bash
+npm run site
+# then open http://localhost:8000/
+```
+
+Pass a port if 8000 is taken: `npm run site -- 9000`. The server is
+`scripts/serve-site.js`, a dependency-free static file server for this folder.
+
+Without Node you can use Python instead:
+
 ```bash
 cd Site
 python3 -m http.server 8000
-# then open http://localhost:8000/
 ```
 
 Opening `index.html` directly with `file://` also mostly works, but the GitHub API
