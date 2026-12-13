@@ -214,6 +214,9 @@ function persistOnboardingChoices(choices, setSetting, broadcastSettingChanged, 
     try { if (typeof broadcastSettingChanged === 'function') broadcastSettingChanged(key, value); } catch (e) {}
   }
   try { setSetting('settings_last_modified', Date.now()); } catch (e) {}
+  // Setup is the only place that queues the tour. Skipping still counts as a
+  // first run, and a profile that already existed never gets this flag.
+  try { setSetting('tourPending', true); } catch (e) {}
   if (settings.telemetry === true && typeof startTelemetry === 'function') {
     try { startTelemetry(); } catch (e) {}
   }
@@ -865,6 +868,7 @@ module.exports = {
   normalizeExperience,
   buildOnboardingSettings,
   ensureOnboardingState,
+  persistOnboardingChoices,
   registerOnboardingIpc,
   buildOnboardingPage
 };

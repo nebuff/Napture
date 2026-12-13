@@ -66,6 +66,7 @@ const {
 const whatsNew = require('./whats-new');
 const { getWhatsNewHtml } = require('./whats-new-ui');
 const onboarding = require('./onboarding');
+const createTourOverlay = require('./main/tour-overlay');
 const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -2300,9 +2301,11 @@ function createBrowserWindow(options = {}) {
     if (!options.isDetached) scheduleWhatsNewPrompt(win);
 
     // Handle cold start URLs from process.argv or macOS open-url
+    let openedWithUrl = false;
     if (pendingOpenUrl) {
       win.webContents.send('open-url-in-new-tab', { url: pendingOpenUrl });
       pendingOpenUrl = null;
+      openedWithUrl = true;
     } else {
       const targetUrl = process.argv.find(arg => arg !== '.' && !arg.startsWith('-') && (arg.startsWith('http://') || arg.startsWith('https://') || arg.startsWith('napture://') || arg.endsWith('.html') || arg.endsWith('.htm')));
       if (targetUrl) {
@@ -2311,7 +2314,22 @@ function createBrowserWindow(options = {}) {
           url = 'file://' + path.resolve(process.cwd(), url);
         }
         win.webContents.send('open-url-in-new-tab', { url: url });
+        openedWithUrl = true;
       }
+    }
+
+    // A profile that just left setup gets the tour over its first window. The
+    // short delay lets the welcome tab and the chrome layout paint first, so the
+    // first step can measure the real address bar.
+    if (!options.isDetached) {
+      setTimeout(() => {
+        if (win.isDestroyed()) return;
+        try {
+          tourOverlay.maybeStartTour(win, { openedWithUrl });
+        } catch (e) {
+          console.error('Failed to start the tour:', e);
+        }
+      }, 900);
     }
   });
 
@@ -6960,6 +6978,18 @@ require('./main/ipc/preferences')({
   registerWindowsBrowser,
   getSettingsWindow: () => settingsWindow,
   getAdblockCustomFilterReloader: () => adblockCustomFilterReloader
+});
+
+// The first-run tour draws over the window it explains. It is created once for
+// the whole app and attaches itself to the window that starts it.
+const tourOverlay = createTourOverlay({
+  app,
+  WebContentsView,
+  ipcMain,
+  getSetting,
+  setSetting,
+  getActiveView,
+  getMainWindow
 });
 
 // First-run setup window: every choice is sent in one call so the profile is

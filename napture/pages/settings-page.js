@@ -49,6 +49,19 @@ PAGE_DATA.releaseNotesSource
 
     const toast = document.getElementById('toast-bar');
 
+    // Replay the first-run tour from the window it explains. The button stays
+    // disabled only while the request is in flight.
+    (function initTourReplay() {
+      const button = document.getElementById('btn-replay-tour');
+      if (!button || !window.naptureAPI || typeof window.naptureAPI.replayTour !== 'function') return;
+      button.addEventListener('click', () => {
+        button.disabled = true;
+        Promise.resolve(window.naptureAPI.replayTour())
+          .catch(() => {})
+          .then(() => { button.disabled = false; });
+      });
+    })();
+
     // Grimoire link: Settings > Grimoire shows the paired Kindle and opens the
     // shelf, which owns discovery and pairing by comparing a number.
     (function initGrimoireSettings() {

@@ -314,6 +314,8 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return status;
   },
   saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
+  // Settings > Appearance > Replay the tour.
+  replayTour: () => ipcRenderer.invoke('tour:replay'),
   // Link-bar page actions (three-dot menu).
   startPageColorPick: () => ipcRenderer.invoke('start-page-color-pick'),
   finishPageColorPick: (payload) => ipcRenderer.send('finish-page-color-pick', payload),

@@ -1937,6 +1937,15 @@ function buildSettingsPage(options = {}) {
           <div class="card-group">
             <div class="card-row">
               <div class="row-info">
+                <div class="row-label">First-run tour</div>
+                <div class="row-desc">Walk through the address bar, tabs, panels, extensions, settings and connections again.</div>
+              </div>
+              <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-replay-tour">Replay the tour</button>
+            </div>
+          </div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
                 <div class="row-label">${t('dynamic_bg_label')}</div>
                 <div class="row-desc">${t('dynamic_bg_desc')}</div>
               </div>
