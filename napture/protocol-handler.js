@@ -1144,66 +1144,64 @@ function buildKeyboardPage() {
 }
 
 function buildForceUpdatePage() {
-  return [
-    '<!DOCTYPE html>',
-    '<html lang="en">',
-    '<head>',
-    '<meta charset="UTF-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-    '<title>' + t('force_update_title') + '</title>',
-    '<style>',
-    'body {',
-    '  font-family: sans-serif;',
-    '  background: #12131a;',
-    '  color: #ffffff;',
-    '  padding: 2rem;',
-    '  margin: 0;',
-    '}',
-    '#status {',
-    '  font-size: 16px;',
-    '  line-height: 1.5;',
-    '}',
-    '</style>',
-    '</head>',
-    '<body>',
-    '  <div id="status">' + t('force_update_checking') + '</div>',
-    '  <script>',
-    '    (function() {',
-    '      const statusEl = document.getElementById("status");',
-    '',
-    '      async function runForceUpdate() {',
-    '        if (!window.naptureAPI || !window.naptureAPI.checkForUpdates) {',
-    '          if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_api_unavailable')) + ';',
-    '          return;',
-    '        }',
-    '',
-    '        try {',
-    '          const res = await window.naptureAPI.checkForUpdates();',
-    '          if (res && res.updateAvailable) {',
-    '            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_found_prefix')) + ' + (res.version || ' + JSON.stringify(t('force_update_new_version')) + ') + ' + JSON.stringify(t('force_update_installing')) + ';',
-    '            if (window.naptureAPI.installUpdate) {',
-    '              await window.naptureAPI.installUpdate();',
-    '            }',
-    '          } else if (res && res.error) {',
-    '            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_check_failed')) + ' + res.error;',
-    '          } else {',
-    '            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_up_to_date')) + ';',
-    '          }',
-    '        } catch (err) {',
-    '          if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_error')) + ' + (err && err.message ? err.message : ' + JSON.stringify(t('force_update_unknown_error')) + ');',
-    '        }',
-    '      }',
-    '',
-    '      if (document.readyState === "loading") {',
-    '        document.addEventListener("DOMContentLoaded", runForceUpdate);',
-    '      } else {',
-    '        runForceUpdate();',
-    '      }',
-    '    })();',
-    '  </script>',
-    '</body>',
-    '</html>'
-  ].join('\n');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+${'<title>' + t('force_update_title') + '</title>'}
+<style>
+body {
+  font-family: sans-serif;
+  background: #12131a;
+  color: #ffffff;
+  padding: 2rem;
+  margin: 0;
+}
+#status {
+  font-size: 16px;
+  line-height: 1.5;
+}
+</style>
+</head>
+<body>
+${'  <div id="status">' + t('force_update_checking') + '</div>'}
+  <script>
+    (function() {
+      const statusEl = document.getElementById("status");
+
+      async function runForceUpdate() {
+        if (!window.naptureAPI || !window.naptureAPI.checkForUpdates) {
+${'          if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_api_unavailable')) + ';'}
+          return;
+        }
+
+        try {
+          const res = await window.naptureAPI.checkForUpdates();
+          if (res && res.updateAvailable) {
+${'            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_found_prefix')) + ' + (res.version || ' + JSON.stringify(t('force_update_new_version')) + ') + ' + JSON.stringify(t('force_update_installing')) + ';'}
+            if (window.naptureAPI.installUpdate) {
+              await window.naptureAPI.installUpdate();
+            }
+          } else if (res && res.error) {
+${'            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_check_failed')) + ' + res.error;'}
+          } else {
+${'            if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_up_to_date')) + ';'}
+          }
+        } catch (err) {
+${'          if (statusEl) statusEl.textContent = ' + JSON.stringify(t('force_update_error')) + ' + (err && err.message ? err.message : ' + JSON.stringify(t('force_update_unknown_error')) + ');'}
+        }
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", runForceUpdate);
+      } else {
+        runForceUpdate();
+      }
+    })();
+  </script>
+</body>
+</html>`;
 }
 
 module.exports = {
