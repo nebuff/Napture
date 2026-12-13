@@ -10,7 +10,6 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
     widgets: { pinned: true, bookmarks: true, activeWidgets: true, downloads: true, history: true },
     experience: Object.assign({ preset: PAGE_DATA.defaultExperiencePreset }, DATA.experienceDefaults),
     importTypes: { bookmarks: true, history: true, cookies: false },
-    telemetry: false,
     importTarget: null,
     busy: false
   };
@@ -64,22 +63,42 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
     return !overlay.classList.contains('is-hidden');
   }
 
-  function widgetEnabledCount() {
-    return Object.keys(state.widgets).filter(function (key) { return state.widgets[key]; }).length;
+  function onOff(value) {
+    return value ? 'On' : 'Off';
+  }
+
+  // Name the widgets that will actually appear, not just how many switches are
+  // left on, so the last step matches the choices just made.
+  function enabledWidgetNames() {
+    var names = DATA.widgetChoices.filter(function (choice) {
+      return state.widgets[choice.key];
+    }).map(function (choice) {
+      return choice.name;
+    });
+    return names.length ? names.join(', ') : 'None';
   }
 
   function currentExperiencePreset() {
     return DATA.experiencePresets.filter(function (entry) { return entry.id === state.experience.preset; })[0];
   }
 
-  function privacySummary() {
-    var parts = [];
-    parts.push(state.experience.adBlock ? 'Ads and trackers blocked' : 'Ad blocking off');
-    parts.push(state.experience.httpsOnly ? 'HTTPS-only' : 'HTTPS upgrades off');
-    parts.push(state.experience.doNotTrack ? 'Do Not Track on' : 'Do Not Track off');
-    var cookieLabels = { incognito: 'Third-party cookies in private only', all: 'All third-party cookies blocked', allow: 'All cookies allowed' };
-    parts.push(cookieLabels[state.experience.blockCookies] || cookieLabels.incognito);
-    return parts.join(' \u00b7 ');
+  function cookieLabel() {
+    var labels = {
+      incognito: 'Block in private windows only',
+      all: 'Block all third-party cookies',
+      allow: 'Allow all cookies'
+    };
+    return labels[state.experience.blockCookies] || labels.incognito;
+  }
+
+  function importDataTypeNames() {
+    if (!state.importTarget) return '';
+    if (state.importTarget === 'file') return 'bookmarks';
+    var names = [];
+    if (state.importTypes.bookmarks) names.push('bookmarks');
+    if (state.importTypes.history) names.push('history');
+    if (state.importTypes.cookies) names.push('cookies and sign-ins');
+    return names.join(', ');
   }
 
   function renderSummary() {
@@ -93,11 +112,17 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
         importLabel = browser ? browser.name : state.importTarget;
       }
     }
+    var importedTypes = importDataTypeNames();
+    if (importedTypes) importLabel += ' \u2014 ' + importedTypes;
     var rows = [
       ['Panel layout', preset.name],
-      ['Widgets', widgetEnabledCount() + ' of ' + DATA.widgetChoices.length + ' included'],
-      ['Privacy', privacySummary()],
+      ['Widgets', enabledWidgetNames()],
+      ['Ad & tracker blocker', onOff(state.experience.adBlock)],
+      ['HTTPS-only mode', onOff(state.experience.httpsOnly)],
+      ['Do Not Track', onOff(state.experience.doNotTrack)],
+      ['Third-party cookies', cookieLabel()],
       ['Search engine', engine ? engine.name : state.experience.searchEngine],
+      ['Interface animations', onOff(state.experience.enableAnimations)],
       ['Import', importLabel]
     ];
     document.getElementById('summary').innerHTML = rows.map(function (row) {
@@ -165,8 +190,7 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
     return skip ? { skip: true } : {
       layout: state.layout,
       widgets: state.widgets,
-      experience: state.experience,
-      telemetry: state.telemetry === true
+      experience: state.experience
     };
   }
 
@@ -298,13 +322,6 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
   });
 
   skipButton.addEventListener('click', skip);
-
-  var telemetrySwitch = document.querySelector('[data-telemetry]');
-  if (telemetrySwitch) {
-    telemetrySwitch.addEventListener('change', function () {
-      state.telemetry = telemetrySwitch.checked;
-    });
-  }
 
   overlayOk.addEventListener('click', hideOverlay);
 

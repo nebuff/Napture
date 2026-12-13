@@ -75,6 +75,14 @@ const GROUPS = [
     ]
   },
   {
+    name: 'tutorial',
+    summary: 'Show the first-run tour over the browser window.',
+    commands: [
+      ['tutorial:open', 'Start the tour from the first step without changing what was seen.'],
+      ['tutorial:?', 'List these commands.']
+    ]
+  },
+  {
     name: 'status',
     summary: 'Inspect or reset the active dev overrides.',
     commands: [
@@ -149,6 +157,7 @@ function formatHelp() {
     '  widget:multiMedia:playing:true',
     '  whatsNew:true',
     '  onboarding:reset',
+    '  tutorial:open',
     '',
     'Groups:'
   ];
@@ -218,6 +227,10 @@ function parseDevConsoleLine(raw) {
     // onboarding:close is accepted alongside open/reset/complete.
     const flag = action.toLowerCase();
     return { kind: 'command', key: 'onboarding:set', args: { action: flag, value: flag } };
+  }
+  if (group.toLowerCase() === 'tutorial') {
+    const flag = action.toLowerCase();
+    return { kind: 'command', key: 'tutorial:' + flag, args: { action: flag, value: flag } };
   }
   return { kind: 'error', message: 'Unknown command "' + line + '". Try ? for help.' };
 }

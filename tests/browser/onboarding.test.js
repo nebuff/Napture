@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { JSDOM } = require('jsdom');
 const pageScriptSource = require('fs').readFileSync(require('path').resolve(__dirname, '../../napture/pages/onboarding-page.js'), 'utf8');
 const sharedScriptSource = require('fs').readFileSync(require('path').resolve(__dirname, '../../napture/pages/shared-ui.js'), 'utf8');
 const {
@@ -273,6 +274,47 @@ describe('onboarding page', () => {
   it('fades the scrolling body at both edges', () => {
     expect(html).toContain('class="ob-body nb-scroll"');
     expect(sharedScriptSource).toContain('NaptureScrollMask');
+  });
+
+  it('does not ask about telemetry', () => {
+    expect(html).not.toContain('Help improve Napture');
+    expect(html).not.toContain('data-telemetry');
+    expect(pageScriptSource).not.toContain('telemetry');
+  });
+
+  it('lists every setup choice on the final step', () => {
+    const markup = html.replace(
+      '<script src="onboarding-page.js"></script>',
+      `<script>${pageScriptSource}</script>`
+    );
+    const dom = new JSDOM(markup, {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(window) {
+        window.naptureOnboarding = { finish: () => Promise.resolve({}) };
+      }
+    });
+    const doc = dom.window.document;
+    for (let step = 0; step < 4; step += 1) doc.getElementById('next').click();
+
+    const titles = Array.from(doc.querySelectorAll('#summary .nb-list-item__title')).map((el) => el.textContent);
+    expect(titles).toEqual([
+      'Panel layout',
+      'Widgets',
+      'Ad & tracker blocker',
+      'HTTPS-only mode',
+      'Do Not Track',
+      'Third-party cookies',
+      'Search engine',
+      'Interface animations',
+      'Import'
+    ]);
+    const summary = doc.getElementById('summary').textContent;
+    expect(summary).toContain('Pinned sites, Bookmarks, Active widgets, Downloads button, History button');
+    expect(summary).toContain('On');
+    expect(summary).toContain('Block in private windows only');
+    expect(summary).toContain('DuckDuckGo');
+    expect(summary).toContain('Start fresh');
   });
 });
 

@@ -183,9 +183,6 @@ function buildOnboardingSettings(choices) {
 
   return {
     onboardingComplete: true,
-    // Off unless the user turned it on: the answer is saved with the rest of
-    // setup choices, so a skipped or abandoned setup leaves it off.
-    telemetry: input.telemetry === true,
     panelLayout: JSON.stringify(layout),
     adBlock: experience.adBlock,
     httpsOnly: experience.httpsOnly,
@@ -207,29 +204,29 @@ function ensureOnboardingState({ getSetting, setSetting }) {
   return hasProfile;
 }
 
-function persistOnboardingChoices(choices, setSetting, broadcastSettingChanged, startTelemetry) {
+function persistOnboardingChoices(choices, setSetting, broadcastSettingChanged) {
   const settings = buildOnboardingSettings(choices);
   for (const [key, value] of Object.entries(settings)) {
     try { setSetting(key, value); } catch (e) {}
     try { if (typeof broadcastSettingChanged === 'function') broadcastSettingChanged(key, value); } catch (e) {}
   }
   try { setSetting('settings_last_modified', Date.now()); } catch (e) {}
-  if (settings.telemetry === true && typeof startTelemetry === 'function') {
-    try { startTelemetry(); } catch (e) {}
-  }
+  // Setup is the only place that queues the tour. Skipping still counts as a
+  // first run, and a profile that already existed never gets this flag.
+  try { setSetting('tourPending', true); } catch (e) {}
   return { success: true, settings };
 }
 
 // `complete-onboarding` only saves, so choices can be persisted without
 // leaving setup. `onboarding:finish` is the way out: the main process swaps
 // the window for the browser once the choices are written.
-function registerOnboardingIpc({ ipcMain, setSetting, broadcastSettingChanged, finishOnboarding, closeOnboardingWindow, startTelemetry }) {
+function registerOnboardingIpc({ ipcMain, setSetting, broadcastSettingChanged, finishOnboarding, closeOnboardingWindow }) {
   ipcMain.handle('complete-onboarding', (event, choices) => (
-    persistOnboardingChoices(choices, setSetting, broadcastSettingChanged, startTelemetry)
+    persistOnboardingChoices(choices, setSetting, broadcastSettingChanged)
   ));
 
   ipcMain.handle('onboarding:finish', (event, choices) => {
-    const result = persistOnboardingChoices(choices, setSetting, broadcastSettingChanged, startTelemetry);
+    const result = persistOnboardingChoices(choices, setSetting, broadcastSettingChanged);
     // Let the reply leave before this window is replaced by the browser.
     setImmediate(() => {
       try {
@@ -405,9 +402,14 @@ function buildOnboardingPage() {
     attrs: { 'data-step-label': index }
   })).join('');
 
-  const payload = JSON.stringify(data).replace(/</g, '\\u003c');
-
-  const ONBOARDING_PAGE_DATA_JSON = JSON.stringify({ payload, defaultLayoutId: DEFAULT_LAYOUT_ID, defaultExperiencePreset: DEFAULT_EXPERIENCE_PRESET }).replace(/</g, '\\u003c');
+  // Single encoding: the page script expects PAGE_DATA.payload to be an object.
+  // Stringifying the payload first made it a string, so the summary (and the
+  // experience description) read undefined fields and never rendered.
+  const ONBOARDING_PAGE_DATA_JSON = JSON.stringify({
+    payload: data,
+    defaultLayoutId: DEFAULT_LAYOUT_ID,
+    defaultExperiencePreset: DEFAULT_EXPERIENCE_PRESET
+  }).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="en" data-nb-surface="chrome">
 <head>
@@ -673,21 +675,6 @@ function buildOnboardingPage() {
                     </span>
                   </div>
                 </div>
-                <section class="nb-section ob-section">
-                  <header class="nb-section__header">
-                    <h2 class="nb-section__title">Help improve Napture</h2>
-                    <p class="nb-section__desc">Optional, and off unless you turn it on.</p>
-                  </header>
-                  <div class="nb-card nb-card--list">
-                    <label class="nb-list-item ob-setting">
-                      <span class="nb-list-item__body">
-                        <span class="nb-list-item__title">Send crash reports and basic usage data</span>
-                        <span class="nb-list-item__desc">Sends the Napture version, channel, commit, platform, architecture and crash stack traces. No page contents.</span>
-                      </span>
-                      ${elements.switchControl({ wrapper: 'span', checked: false, attrs: { 'data-telemetry': '' } })}
-                    </label>
-                  </div>
-                </section>
               </section>
 
               <section class="ob-screen" data-screen="1" hidden>
@@ -865,6 +852,7 @@ module.exports = {
   normalizeExperience,
   buildOnboardingSettings,
   ensureOnboardingState,
+  persistOnboardingChoices,
   registerOnboardingIpc,
   buildOnboardingPage
 };

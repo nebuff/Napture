@@ -4634,6 +4634,24 @@ window.naptureAPI.onOpenUrlInNewTab(({ url, containerId }) => {
   createTab(url, true, null, false, false, containerId);
 });
 
+// The tour demonstrates napture.xyz in a real tab. When the tour is finished,
+// close that demo tab and leave the user on their previous page (or welcome if
+// it was the only tab).
+if (window.naptureAPI && typeof window.naptureAPI.onTourCloseSite === 'function') {
+  window.naptureAPI.onTourCloseSite(() => {
+    const siteTabs = tabs.filter((tab) => {
+      try {
+        const parsed = new URL(tab.url);
+        return parsed.protocol === 'https:'
+          && (parsed.hostname === 'napture.xyz' || parsed.hostname === 'www.napture.xyz');
+      } catch (e) {
+        return false;
+      }
+    });
+    siteTabs.forEach((tab) => closeTab(tab.id));
+  });
+}
+
 // A container was deleted while its tabs were open. Remove those tabs from the
 // strip without echoing another close IPC back to the main process.
 if (window.naptureAPI && typeof window.naptureAPI.onRemoveTab === 'function') {

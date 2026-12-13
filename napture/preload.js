@@ -206,6 +206,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     ipcRenderer.on('open-url-in-new-tab', subscription);
     return () => ipcRenderer.removeListener('open-url-in-new-tab', subscription);
   },
+  onTourCloseSite: (callback) => {
+    const subscription = () => callback();
+    ipcRenderer.on('tour-close-site', subscription);
+    return () => ipcRenderer.removeListener('tour-close-site', subscription);
+  },
   onTriggerResize: (callback) => {
     const subscription = () => callback();
     ipcRenderer.on('trigger-resize', subscription);
@@ -314,6 +319,8 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return status;
   },
   saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
+  // Settings > Appearance > Replay the tour.
+  replayTour: () => ipcRenderer.invoke('tour:replay'),
   // Link-bar page actions (three-dot menu).
   startPageColorPick: () => ipcRenderer.invoke('start-page-color-pick'),
   finishPageColorPick: (payload) => ipcRenderer.send('finish-page-color-pick', payload),

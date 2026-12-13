@@ -37,6 +37,7 @@ describe('dev console parsing and help', () => {
     expect(help).toContain('widget:multiMedia:playing:true');
     expect(help).toContain('whatsNew:true');
     expect(help).toContain('onboarding:reset');
+    expect(help).toContain('tutorial:open');
   });
 
   test('? <group> and <group>:? both show group help', () => {
@@ -69,6 +70,15 @@ describe('dev console parsing and help', () => {
       key: 'onboarding:set',
       args: { action: 'complete', value: 'complete' }
     });
+  });
+
+  test('tutorial opens the tour from the dev console', () => {
+    expect(parseDevConsoleLine('tutorial:open')).toEqual({
+      kind: 'command',
+      key: 'tutorial:open',
+      args: { action: 'open', value: 'open' }
+    });
+    expect(parseDevConsoleLine('tutorial:?')).toEqual({ kind: 'group-help', group: 'tutorial' });
   });
 
   test('whatsNew accepts true, false and toggle', () => {
@@ -225,6 +235,7 @@ function makeHandlerDeps() {
   const closeWhatsNewWindow = jest.fn(() => true);
   const openOnboardingWindow = jest.fn(() => true);
   const closeOnboardingWindow = jest.fn(() => true);
+  const openTutorial = jest.fn(() => true);
   const getWhatsNewPreviewInfo = jest.fn(() => ({
     version: '0.24.9-beta',
     available: true,
@@ -251,6 +262,7 @@ function makeHandlerDeps() {
     closeWhatsNewWindow,
     openOnboardingWindow,
     closeOnboardingWindow,
+    openTutorial,
     getSetting,
     setSetting,
     write: (text) => writes.push(text)
@@ -272,6 +284,7 @@ function makeHandlerDeps() {
     closeWhatsNewWindow,
     openOnboardingWindow,
     closeOnboardingWindow,
+    openTutorial,
     getWhatsNewPreviewInfo,
     settings,
     setSetting,
@@ -537,6 +550,17 @@ describe('dev console main-process commands', () => {
     expect(deps.openOnboardingWindow).toHaveBeenCalledTimes(1);
     expect(deps.setSetting).not.toHaveBeenCalled();
     expect(lines.join(' ')).toContain('Opening setup in its own window');
+  });
+
+  test('tutorial:open starts the tour and reports when no window can show it', async () => {
+    const deps = makeHandlerDeps();
+    const lines = await deps.handlers['tutorial:open']();
+    expect(deps.openTutorial).toHaveBeenCalledTimes(1);
+    expect(lines.join(' ')).toContain('Tutorial opened');
+
+    deps.openTutorial.mockReturnValueOnce(false);
+    const missing = await deps.handlers['tutorial:open']();
+    expect(missing.join(' ')).toContain('No browser window is open');
   });
 
   test('status reports the armed overrides and clear resets them', async () => {

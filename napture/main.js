@@ -8,7 +8,7 @@ process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
 // Electron chooses its ozone platform before this file runs, so relaunch under
 // XWayland on KDE Wayland when the blurred material is enabled. The child gets
 // NAPTURE_X11_REEXEC=1 and skips this block.
-(function relaunchForKdeBlur() {
+const supervisingRelaunch = (function relaunchForKdeBlur() {
   if (process.platform !== 'linux') return;
   if (process.env.JEST_WORKER_ID || process.env.NODE_ENV === 'test') return;
   if (process.env.NAPTURE_X11_REEXEC === '1' || process.env.NAPTURE_DISABLE_X11_REEXEC === '1') return;
@@ -30,17 +30,37 @@ process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
     if (detectWindowMaterial().mode !== 'kwin') return;
 
     const { spawn } = require('child_process');
+    // `npm start` keeps this process attached so the dev console keeps the
+    // terminal. Exiting here would return the shell prompt while the detached
+    // browser still reads the same stdin, so the console's commands would land
+    // in the shell instead. A packaged launch (or a pipe) can hand the screen to
+    // the relaunched process and go.
+    const interactive = !!(process.defaultApp && process.stdin && process.stdin.isTTY);
     const child = spawn(process.execPath, ['--ozone-platform=x11', ...process.argv.slice(1)], {
-      detached: true,
+      detached: !interactive,
       stdio: 'inherit',
       env: { ...process.env, NAPTURE_X11_REEXEC: '1' }
     });
-    child.unref();
-    process.exit(0);
+    if (!interactive) {
+      child.unref();
+      process.exit(0);
+    }
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+      process.on(signal, () => {
+        try { child.kill(signal); } catch (e) {}
+      });
+    }
+    child.on('exit', (code) => process.exit(code == null ? 0 : code));
+    return true;
   } catch (e) {
     // Fall through to the normal launch; the material falls back to solid.
   }
+  return false;
 })();
+
+// The interactive relaunch above owns the terminal until the browser exits; this
+// process only supervises it and must not start a second app instance.
+if (supervisingRelaunch) return;
 
 // `components` only exists in castlabs' Electron for Content Security builds;
 // it installs and updates the Widevine CDM that packaged releases use.
@@ -66,6 +86,8 @@ const {
 const whatsNew = require('./whats-new');
 const { getWhatsNewHtml } = require('./whats-new-ui');
 const onboarding = require('./onboarding');
+const { buildTourThanksPage } = require('./tour-thanks');
+const createTourOverlay = require('./main/tour-overlay');
 const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -2300,9 +2322,11 @@ function createBrowserWindow(options = {}) {
     if (!options.isDetached) scheduleWhatsNewPrompt(win);
 
     // Handle cold start URLs from process.argv or macOS open-url
+    let openedWithUrl = false;
     if (pendingOpenUrl) {
       win.webContents.send('open-url-in-new-tab', { url: pendingOpenUrl });
       pendingOpenUrl = null;
+      openedWithUrl = true;
     } else {
       const targetUrl = process.argv.find(arg => arg !== '.' && !arg.startsWith('-') && (arg.startsWith('http://') || arg.startsWith('https://') || arg.startsWith('napture://') || arg.endsWith('.html') || arg.endsWith('.htm')));
       if (targetUrl) {
@@ -2311,7 +2335,22 @@ function createBrowserWindow(options = {}) {
           url = 'file://' + path.resolve(process.cwd(), url);
         }
         win.webContents.send('open-url-in-new-tab', { url: url });
+        openedWithUrl = true;
       }
+    }
+
+    // A profile that just left setup gets the tour over its first window. The
+    // short delay lets the welcome tab and the chrome layout paint first, so the
+    // first step can measure the real address bar.
+    if (!options.isDetached) {
+      setTimeout(() => {
+        if (win.isDestroyed()) return;
+        try {
+          tourOverlay.maybeStartTour(win, { openedWithUrl });
+        } catch (e) {
+          console.error('Failed to start the tour:', e);
+        }
+      }, 900);
     }
   });
 
@@ -6962,6 +7001,99 @@ require('./main/ipc/preferences')({
   getAdblockCustomFilterReloader: () => adblockCustomFilterReloader
 });
 
+// The first-run tour draws over the window it explains. It is created once for
+// the whole app and attaches itself to the window that starts it.
+let tourThanksWindow = null;
+
+function closeTourSiteTab(win) {
+  try {
+    if (win && !win.isDestroyed()) win.webContents.send('tour-close-site');
+  } catch (e) {}
+}
+
+// The tour's final Done closes the napture.xyz demo tab, then shows the same
+// small rounded window the updater and importer use. The page owns the
+// confetti and the Done button; this function only creates and centers it.
+function openTourThanksWindow() {
+  if (tourThanksWindow && !tourThanksWindow.isDestroyed()) {
+    try {
+      tourThanksWindow.show();
+      tourThanksWindow.focus();
+    } catch (e) {}
+    return tourThanksWindow;
+  }
+
+  let logoBase64 = '';
+  try {
+    const logoPath = path.join(__dirname, 'logo.png');
+    if (fs.existsSync(logoPath)) logoBase64 = fs.readFileSync(logoPath).toString('base64');
+  } catch (e) {}
+
+  const win = new BrowserWindow({
+    width: 460,
+    height: 296,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    center: true,
+    alwaysOnTop: true,
+    backgroundColor: '#00000000',
+    title: 'Thanks for installing Napture',
+    icon: path.join(__dirname, 'logo.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  tourThanksWindow = win;
+  win.on('closed', () => {
+    if (tourThanksWindow === win) tourThanksWindow = null;
+  });
+
+  try {
+    const htmlPath = path.join(app.getPath('userData'), 'tour-thanks.html');
+    fs.writeFileSync(htmlPath, buildTourThanksPage(logoBase64), 'utf8');
+    fs.writeFileSync(
+      path.join(app.getPath('userData'), 'tour-thanks-page.js'),
+      fs.readFileSync(path.join(__dirname, 'pages', 'tour-thanks-page.js'), 'utf8'),
+      'utf8'
+    );
+    win.loadFile(htmlPath);
+  } catch (e) {
+    console.error('Failed to write/load the tour thank-you page:', e);
+  }
+
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return;
+    win.show();
+    win.focus();
+  });
+  return win;
+}
+
+const tourOverlay = createTourOverlay({
+  app,
+  WebContentsView,
+  ipcMain,
+  getSetting,
+  setSetting,
+  getActiveView,
+  getMainWindow,
+  hideContextMenu,
+  hideOmnibarPopup,
+  finishTour: (win) => {
+    closeTourSiteTab(win);
+    // Let the site tab leave before the thank-you card appears over it.
+    setTimeout(() => {
+      if (!win || win.isDestroyed()) return;
+      openTourThanksWindow();
+    }, 220);
+  }
+});
+
 // First-run setup window: every choice is sent in one call so the profile is
 // either fully configured or left untouched, and the window then hands the
 // screen back to the browser.
@@ -6970,8 +7102,7 @@ onboarding.registerOnboardingIpc({
   setSetting,
   broadcastSettingChanged,
   finishOnboarding,
-  closeOnboardingWindow,
-  startTelemetry: () => initTelemetry()
+  closeOnboardingWindow
 });
 
 let importerWindow = null;
@@ -8799,6 +8930,7 @@ if (!app.isPackaged) {
       closeWhatsNewWindow,
       openOnboardingWindow,
       closeOnboardingWindow,
+      openTutorial: () => tourOverlay.start(getMainWindow()),
       getSetting,
       setSetting
     });
