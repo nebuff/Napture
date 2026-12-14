@@ -292,6 +292,212 @@ function activeWidgetPopupPosition(winContentBounds, rect, menuWidth, menuHeight
   return { x, y };
 }
 
+// One row's status line. Live downloads show progress, transferred bytes and
+// remaining time; finished ones show their size and when they landed.
+function downloadMenuMeta(item) {
+  if (item.failed) return t('status_failed');
+  if (item.cancelled) return t('status_cancelled');
+
+  const active = !item.completed;
+  const parts = [];
+  if (active) {
+    if (item.paused) parts.push(t('status_paused'));
+    const percent = Math.min(100, Math.max(0, Number(item.progress) || 0));
+    parts.push(`${percent}%`);
+    if (item.receivedStr && item.sizeStr) {
+      parts.push(t('download_progress_size', { received: item.receivedStr, total: item.sizeStr }));
+    } else if (item.sizeStr) {
+      parts.push(item.sizeStr);
+    }
+    // timeStr is "42% • 35s left" for page downloads and may already be only
+    // the remaining time for media downloads; never repeat the percentage.
+    const eta = typeof item.timeStr === 'string' ? item.timeStr.replace(/^\s*\d+%\s*•\s*/, '').trim() : '';
+    if (!item.paused && eta && !/%$/.test(eta)) parts.push(eta);
+  } else {
+    if (item.sizeStr) parts.push(item.sizeStr);
+    if (item.timeStr) parts.push(item.timeStr);
+  }
+  return parts.filter(Boolean).join(' • ') || t('status_done');
+}
+
+const MENU_PAUSE_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>';
+const MENU_RESUME_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>';
+const MENU_CANCEL_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+const MENU_FOLDER_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
+
+// Inline row controls: pause/resume and cancel while a transfer runs, reveal in
+// the folder once it is done. Kept out of the row's own click target so opening
+// a finished file stays a single, unambiguous action.
+function downloadMenuRowActions(item, payloadStr) {
+  const action = (name, label, icon, extraClass = '') => `
+    <button type="button" class="downloads-menu-row__action${extraClass}" data-action="${name}" data-payload="${payloadStr}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${icon}</button>`;
+
+  if (!item.completed && !item.cancelled) {
+    const pauseLabel = item.paused ? t('resume') : t('pause');
+    const pauseButton = item.pausable === false
+      ? ''
+      : item.paused
+        ? action('resume-download', pauseLabel, MENU_RESUME_ICON)
+        : action('pause-download', pauseLabel, MENU_PAUSE_ICON);
+    return `<span class="downloads-menu-row__actions">${pauseButton}${action('cancel-download', t('cancel'), MENU_CANCEL_ICON, ' downloads-menu-row__action--danger')}</span>`;
+  }
+  if (item.completed) {
+    return `<span class="downloads-menu-row__actions">${action('show-in-folder', t('show_in_folder'), MENU_FOLDER_ICON)}</span>`;
+  }
+  return '';
+}
+
+// The content of the native downloads menu. Shared by the first paint and the
+// live refresh so an open menu always shows the current transfer state.
+function buildDownloadsMenuContent() {
+  let htmlItems = '';
+  let menuItemCount = 0;
+  let menuDividerCount = 0;
+
+  const recent = (getDownloadHistory() || []).filter(Boolean).slice(0, 5);
+  if (recent.length === 0) {
+    htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_downloads'))}</span></button>`;
+    menuItemCount++;
+  } else {
+    recent.forEach((item) => {
+      const safeName = escapeHtml(item.name || t('download'));
+      const payloadStr = encodeURIComponent(JSON.stringify({ id: item.id || '', path: item.path || '', name: item.name || '' }));
+      const active = !item.completed && !item.cancelled;
+      const iconMarkup = item.iconUrl
+        ? `<img src="${item.iconUrl}" width="16" height="16" alt="" />`
+        : `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>`;
+      const progress = Math.min(100, Math.max(0, Number(item.progress) || 0));
+      const progressHtml = active && item.progress !== undefined
+        ? `<span class="nb-progress downloads-menu-row__progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}">
+            <span class="nb-progress__bar" style="width: ${progress}%"></span>
+          </span>`
+        : '';
+      // Finished files open from the row; a live transfer is controlled by the
+      // inline buttons instead.
+      const rowAction = item.completed ? ` data-action="open-download" data-payload="${payloadStr}"` : '';
+      // A finished file is also draggable out of the menu. The popup renderer
+      // handles the drag for the whole document, so the row only needs to carry
+      // the file it names.
+      const dragAttrs = item.completed && !item.cancelled && item.path
+        ? ` draggable="true" data-drag-payload="${payloadStr}"`
+        : '';
+
+      htmlItems += `
+        <div class="nb-menu__item downloads-menu-row" role="menuitem" tabindex="0"${rowAction}${dragAttrs}>
+          <span class="nb-menu__icon">${iconMarkup}</span>
+          <span class="nb-menu__label downloads-menu-row__body">
+            <span class="downloads-menu-row__name">${safeName}</span>
+            <span class="downloads-menu-row__meta"><span class="downloads-menu-row__meta-text">${escapeHtml(downloadMenuMeta(item))}</span></span>
+            ${progressHtml}
+          </span>
+          ${downloadMenuRowActions(item, payloadStr)}
+        </div>
+      `;
+      menuItemCount++;
+    });
+  }
+
+  htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
+  menuDividerCount++;
+
+  const showAllDownloadsPayload = encodeURIComponent(JSON.stringify({ url: 'napture://downloads', newTab: true }));
+  htmlItems += `
+    <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${showAllDownloadsPayload}">
+      <span class="nb-menu__icon">
+        <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+      </span>
+      <span class="nb-menu__label">${escapeHtml(t('show_all_downloads'))}</span>
+      <span class="nb-menu__meta">Ctrl+J</span>
+    </button>
+  `;
+  menuItemCount++;
+
+  htmlItems += `
+    <button class="nb-menu__item" role="menuitem" data-action="open-downloads-folder">
+      <span class="nb-menu__icon">
+        <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+        </svg>
+      </span>
+      <span class="nb-menu__label">${escapeHtml(t('open_downloads_folder'))}</span>
+    </button>
+  `;
+  menuItemCount++;
+
+  return { htmlItems, menuItemCount, menuDividerCount };
+}
+
+// Repaint an open downloads menu from the main-process history. Download
+// progress is broadcast a few times a second, and the menu is a separate view,
+// so without this it froze on whatever it showed when it opened.
+function refreshDownloadsPopup(win) {
+  if (!win || win.isDestroyed()) return false;
+  const state = getWindowState(win);
+  if (!state || !state.isOmnibarPopupVisible || state.activeOmnibarPopupType !== 'downloads') return false;
+  const view = state.omnibarPopupView;
+  if (!view || !view.webContents || view.webContents.isDestroyed() || !state.isOmnibarPopupViewLoaded) return false;
+
+  const { htmlItems } = buildDownloadsMenuContent();
+  // refreshContent remeasures and reports the new height, so the view resizes
+  // itself instead of snapping back to the provisional item-count height.
+  const script = `(function () {
+    var html = ${JSON.stringify(htmlItems)};
+    if (window.refreshContent) {
+      window.refreshContent(html);
+    } else if (window.updateContent) {
+      window.updateContent(html, ${state.omnibarPopupIsLight ? 'true' : 'false'}, ${JSON.stringify(state.omnibarPopupPalette || null)}, 'downloads');
+    }
+  })();`;
+  view.webContents.executeJavaScript(script).catch(() => {});
+  return true;
+}
+
+// Place a menu next to its trigger, or right-aligned under a toolbar button,
+// and keep the whole menu inside the window. This runs twice: once with the
+// item-count estimate while the menu is still invisible, then again with the
+// height the popup measured. A live download row is about twice as tall as an
+// item, so an estimate-based placement sat too low near the screen edge and the
+// height report then cut the bottom of the menu off.
+function positionOmnibarPopup(winContentBounds, type, rect, menuWidth, menuHeight) {
+  let x = winContentBounds.width - menuWidth - 10;
+  let y = 54;
+
+  if (rect) {
+    if (typeof rect.left === 'number' && rect.left < 150) {
+      // Sidebar button: position popup as a flyout to the right of the sidebar button
+      x = Math.round(rect.right + 6);
+      y = Math.round(rect.top);
+    } else if (typeof rect.right === 'number') {
+      // Toolbar button. The container chooser opens from the badge toward the
+      // right so it reads as attached to the badge; other toolbar popups keep
+      // their right-aligned placement.
+      x = type === 'containers' ? Math.round(rect.left) : Math.round(rect.right - menuWidth);
+      y = Math.round(rect.bottom + 4);
+    }
+  }
+
+  if (y + menuHeight > winContentBounds.height - 8) {
+    if (rect && typeof rect.top === 'number' && rect.left >= 150) {
+      y = Math.max(8, Math.round(rect.top - menuHeight - 4));
+    } else {
+      y = Math.max(8, winContentBounds.height - menuHeight - 8);
+    }
+  }
+  if (x + menuWidth > winContentBounds.width - 8) {
+    x = Math.max(8, winContentBounds.width - menuWidth - 8);
+  }
+  if (x < 8) x = 8;
+  return { x, y };
+}
+
 function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupData = null) {
   if (!win || win.isDestroyed()) return;
   const state = getWindowState(win);
@@ -305,6 +511,9 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
 
   state.lastOmnibarPopupRect = rect;
   state.lastOmnibarPopupPlacement = type === 'active-widgets' && popupData ? (popupData.placement || null) : null;
+  // Remembered so refreshDownloadsPopup can repaint in the same theme.
+  state.omnibarPopupIsLight = !!isLight;
+  state.omnibarPopupPalette = paletteTokens || null;
   const omnibarPopupView = state.omnibarPopupView;
   if (!omnibarPopupView || !omnibarPopupView.webContents || omnibarPopupView.webContents.isDestroyed()) return;
 
@@ -323,60 +532,10 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
   if (activeWidgets) {
     htmlItems = popupData && typeof popupData.html === 'string' ? popupData.html : '';
   } else if (type === 'downloads') {
-    const recent = (getDownloadHistory() || []).slice(0, 5);
-    if (recent.length === 0) {
-      htmlItems += `<button class="nb-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="nb-menu__label">${escapeHtml(t('no_recent_downloads'))}</span></button>`;
-      menuItemCount++;
-    } else {
-      recent.forEach((item) => {
-        const safeName = escapeHtml(item.name || t('download'));
-        let metaText = t('status_done');
-        if (item.failed) {
-          metaText = t('status_failed');
-        } else if (!item.completed && !item.cancelled) {
-          metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : t('status_downloading'));
-        } else if (item.cancelled) {
-          metaText = t('status_cancelled');
-        } else if (item.sizeStr) {
-          metaText = item.sizeStr;
-        }
-        const payloadStr = encodeURIComponent(JSON.stringify({ id: item.id || '', path: item.path || '', name: item.name || '' }));
-        const iconMarkup = item.iconUrl
-          ? `<img src="${item.iconUrl}" width="16" height="16" alt="" />`
-          : `<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
-            </svg>`;
-        htmlItems += `
-          <button class="nb-menu__item" role="menuitem" data-action="open-download" data-payload="${payloadStr}">
-            <span class="nb-menu__icon">${iconMarkup}</span>
-            <span class="nb-menu__label">${safeName}</span>
-            <span class="nb-menu__meta">${escapeHtml(metaText)}</span>
-          </button>
-        `;
-        menuItemCount++;
-      });
-    }
-
-    htmlItems += '<div class="nb-menu__divider" role="separator"></div>';
-    menuDividerCount++;
-
-    const showAllDownloadsPayload = encodeURIComponent(JSON.stringify({ url: 'napture://downloads', newTab: true }));
-    htmlItems += `
-      <button class="nb-menu__item" role="menuitem" data-action="open-url" data-payload="${showAllDownloadsPayload}">
-        <span class="nb-menu__icon">
-          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
-          </svg>
-        </span>
-        <span class="nb-menu__label">${escapeHtml(t('show_all_downloads'))}</span>
-        <span class="nb-menu__meta">Ctrl+J</span>
-      </button>
-    `;
-    menuItemCount++;
+    const downloadsMenu = buildDownloadsMenuContent();
+    htmlItems = downloadsMenu.htmlItems;
+    menuItemCount = downloadsMenu.menuItemCount;
+    menuDividerCount = downloadsMenu.menuDividerCount;
   } else if (type === 'history') {
     const historyList = (typeof searchHistory === 'function' ? searchHistory('') : []) || [];
     const recent = historyList.slice(0, 5);
@@ -497,32 +656,10 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
     const position = activeWidgetPopupPosition(winContentBounds, rect, menuWidth, menuHeight, placement);
     x = position.x;
     y = position.y;
-  } else if (rect) {
-    if (typeof rect.left === 'number' && rect.left < 150) {
-      // Sidebar button: position popup as a flyout to the right of the sidebar button
-      x = Math.round(rect.right + 6);
-      y = Math.round(rect.top);
-    } else if (typeof rect.right === 'number') {
-      // Toolbar button. The container chooser opens from the badge toward the
-      // right so it reads as attached to the badge; other toolbar popups keep
-      // their right-aligned placement.
-      x = type === 'containers' ? Math.round(rect.left) : Math.round(rect.right - menuWidth);
-      y = Math.round(rect.bottom + 4);
-    }
-  }
-
-  if (!activeWidgets) {
-    if (y + menuHeight > winContentBounds.height - 8) {
-      if (rect && typeof rect.top === 'number' && rect.left >= 150) {
-        y = Math.max(8, Math.round(rect.top - menuHeight - 4));
-      } else {
-        y = Math.max(8, winContentBounds.height - menuHeight - 8);
-      }
-    }
-    if (x + menuWidth > winContentBounds.width - 8) {
-      x = Math.max(8, winContentBounds.width - menuWidth - 8);
-    }
-    if (x < 8) x = 8;
+  } else {
+    const position = positionOmnibarPopup(winContentBounds, type, rect, menuWidth, menuHeight);
+    x = position.x;
+    y = position.y;
   }
 
   if (win.contentView && win.contentView.children) {
@@ -540,7 +677,11 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
     omnibarPopupView.setIgnoreMouseEvents(false);
   }
 
-  omnibarPopupView.setBounds({ x, y, width: menuWidth, height: menuHeight });
+  // Menus start one pixel tall and only get their real position and size when
+  // the popup reports its measured height. Opening at the item-count estimate
+  // showed a menu that was too short (a download row is about twice as tall as
+  // an item) and, near the screen edge, too low: its bottom was clipped.
+  omnibarPopupView.setBounds({ x, y, width: menuWidth, height: activeWidgets ? menuHeight : 1 });
   if (state.activeOmnibarPopupType === 'active-widgets' && type !== 'active-widgets' && win.webContents && !win.webContents.isDestroyed()) {
     win.webContents.send('active-widgets-overlay-closed');
   }
@@ -1703,6 +1844,8 @@ function getPageActionTarget(event) {
     initOmnibarPopupOverlay,
     ensureOmnibarPopupOverlay,
     showOmnibarPopup,
+    refreshDownloadsPopup,
+    positionOmnibarPopup,
     activeWidgetPopupPosition,
     initContextMenuOverlay,
     ensureContextMenuOverlay,

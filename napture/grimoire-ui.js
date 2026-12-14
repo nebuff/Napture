@@ -21,6 +21,7 @@
 
 const i18n = require('./i18n');
 const { getSetting } = require('./db/history');
+const elements = require('./src/components/elements');
 
 function sharedCss() {
   try {
@@ -216,12 +217,7 @@ body {
   border: 1px solid var(--border-color, #2a2a36); border-radius: 9px; outline: none;
 }
 .g-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.g-search {
-  flex: 1 1 220px; min-width: 160px; font: inherit; font-size: 12px; padding: 8px 11px;
-  color: var(--text-primary, #f4f4f8); background: var(--bg-app, #12131a);
-  border: 1px solid var(--border-color, #2a2a36); border-radius: 9px; outline: none;
-}
-.g-search:focus { border-color: var(--accent, #7f8cff); }
+.g-search-field { flex: 1 1 220px; min-width: 160px; max-width: 420px; }
 .g-foot { display: flex; justify-content: flex-end; margin-top: 14px; min-height: 14px; }
 .g-cache { font-size: 11px; color: #7dd3fc; }
 .g-crumb { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 16px 0 0; font-size: 12px; color: var(--text-secondary, #9a9aac); }
@@ -343,7 +339,7 @@ body {
       </select>
     </div>
     <div class="g-tools">
-      <input class="g-search" id="g-search" type="search" placeholder="${L.search}">
+      ${elements.searchField({ id: 'g-search', placeholder: L.search, className: 'g-search-field' })}
       <button class="g-btn" data-add-pdf="1">${L.addPdf}</button>
     </div>
     <div class="g-crumb" id="g-crumb" hidden></div>

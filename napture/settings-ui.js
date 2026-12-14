@@ -485,38 +485,13 @@ function buildSettingsPage(options = {}) {
       flex-shrink: 0;
     }
 
-    .search-input-wrapper {
-      position: relative;
+    .search-field {
       width: 100%;
-      max-width: 420px;
+      max-width: 460px;
     }
 
-    input[type="text"].search-input, .search-input {
-      width: 100%;
-      background-color: var(--bg-input);
-      border: 1px solid var(--border-color);
-      border-radius: 10px;
-      color: var(--text-primary);
-      padding: 8px 12px 8px 36px !important;
-      font-family: inherit;
-      font-size: 13px;
-      outline: none;
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
-    }
-
-    .search-input:focus {
-      border-color: var(--border-focus);
-      box-shadow: 0 0 0 2px rgba(127, 140, 255, 0.15);
-    }
-
-    .search-icon {
-      position: absolute;
-      left: 12px;
-      top: 50%;
-      transform: translateY(-50%);
-      color: var(--text-secondary);
-      width: 15px;
-      height: 15px;
+    .site-search-field {
+      width: 240px;
     }
 
     .content-viewport {
@@ -1918,13 +1893,7 @@ function buildSettingsPage(options = {}) {
   <!-- Main Area -->
   <main class="main-area">
     <div class="top-bar">
-      <div class="search-input-wrapper">
-        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
-        <input type="text" class="search-input" id="search-filter" placeholder="${t('search_settings_placeholder')}">
-      </div>
+      ${elements.searchField({ id: 'search-filter', placeholder: t('search_settings_placeholder'), className: 'search-field' })}
     </div>
 
     <div class="content-viewport nb-scroll" id="viewport">
@@ -2315,7 +2284,7 @@ function buildSettingsPage(options = {}) {
                 <label class="row-label" for="site-search-input">Find a site</label>
                 <div class="row-desc">Search websites with saved data or visit history.</div>
               </div>
-              <input type="text" id="site-search-input" placeholder="Search sites" autocomplete="off" style="width: 240px;">
+              ${elements.searchField({ id: 'site-search-input', placeholder: 'Search sites', className: 'site-search-field' })}
             </div>
             <div class="card-row">
               <div class="row-info">

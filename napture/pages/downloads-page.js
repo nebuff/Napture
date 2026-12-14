@@ -6,6 +6,19 @@
     let currentFilter = 'all';
     let currentViewMode = 'date'; // 'date' or 'group'
     let searchQuery = '';
+    // Set while a file is being dragged out. A repaint would remove the row the
+    // drag started from, so updates wait until the drag ends.
+    let isDraggingFile = false;
+    let dragResetTimer = null;
+
+    function markFileDragging() {
+      isDraggingFile = true;
+      clearTimeout(dragResetTimer);
+      dragResetTimer = setTimeout(() => { isDraggingFile = false; }, 15000);
+    }
+
+    window.addEventListener('dragend', () => { isDraggingFile = false; });
+    window.addEventListener('mouseup', () => { isDraggingFile = false; });
 
     const searchInput = document.getElementById('search-downloads');
     const downloadsContent = document.getElementById('downloads-content');
@@ -178,16 +191,20 @@
       });
 
       Object.keys(groups).forEach(label => {
-        const groupSec = document.createElement('div');
-        groupSec.className = 'group-section';
+        const groupSec = document.createElement('section');
+        groupSec.className = 'nb-section group-section';
 
-        const titleEl = document.createElement('div');
-        titleEl.className = 'group-title';
+        const headerEl = document.createElement('header');
+        headerEl.className = 'nb-section__header';
+
+        const titleEl = document.createElement('h2');
+        titleEl.className = 'nb-section__title';
         titleEl.textContent = label;
-        groupSec.appendChild(titleEl);
+        headerEl.appendChild(titleEl);
+        groupSec.appendChild(headerEl);
 
         const cardGroup = document.createElement('div');
-        cardGroup.className = 'card-group';
+        cardGroup.className = 'nb-card nb-card--list';
 
         groups[label].forEach(item => {
           const row = createDownloadRow(item);
@@ -209,16 +226,20 @@
       });
 
       Object.keys(groups).forEach(label => {
-        const groupSec = document.createElement('div');
-        groupSec.className = 'group-section';
+        const groupSec = document.createElement('section');
+        groupSec.className = 'nb-section group-section';
 
-        const titleEl = document.createElement('div');
-        titleEl.className = 'group-title';
+        const headerEl = document.createElement('header');
+        headerEl.className = 'nb-section__header';
+
+        const titleEl = document.createElement('h2');
+        titleEl.className = 'nb-section__title';
         titleEl.textContent = label;
-        groupSec.appendChild(titleEl);
+        headerEl.appendChild(titleEl);
+        groupSec.appendChild(headerEl);
 
         const cardGroup = document.createElement('div');
-        cardGroup.className = 'card-group';
+        cardGroup.className = 'nb-card nb-card--list';
 
         groups[label].forEach(item => {
           const row = createDownloadRow(item);
@@ -230,35 +251,63 @@
       });
     }
 
+    // The state that decides a row's progress line and menu action.
+    function getRowState(item) {
+      if (item.cancelled) return 'cancelled';
+      if (item.failed) return 'failed';
+      if (!item.completed) return 'downloading';
+      return 'completed';
+    }
+
+    // The second line of a download row.
+    function buildSubtext(item) {
+      const domain = getDomain(item.url);
+      const sizePrefix = item.sizeStr ? item.sizeStr + ' • ' : '';
+      const domainSuffix = domain ? ' • ' + domain : '';
+      if (!item.completed && !item.cancelled) {
+        return sizePrefix + T('status_downloading') + (item.progress !== undefined ? ' (' + Math.round(item.progress) + '%)' : '') + domainSuffix;
+      }
+      if (item.failed) {
+        // A tool failure is not a user cancel; say so.
+        return sizePrefix + T('status_failed') + domainSuffix;
+      }
+      if (item.cancelled) {
+        return sizePrefix + T('status_cancelled') + domainSuffix;
+      }
+      return sizePrefix + domain;
+    }
+
     function createDownloadRow(item) {
       const row = document.createElement('div');
-      row.className = 'download-row history-row';
+      row.className = 'nb-list-item download-row history-row';
       row.dataset.id = item.id;
-      if (selectedIds.has(item.id)) row.classList.add('selected');
+      row.dataset.state = getRowState(item);
+      if (selectedIds.has(item.id)) row.classList.add('is-active');
+
+      // A finished file can be dragged out to the desktop, a file manager or a
+      // page. The native drag starts in the main process.
+      if (item.path && item.completed && !item.cancelled) {
+        row.draggable = true;
+        row.addEventListener('dragstart', (e) => {
+          e.preventDefault();
+          if (e.target.closest('button, input, label, .row-menu')) return;
+          markFileDragging();
+          if (window.naptureAPI && window.naptureAPI.startDragDownload) {
+            window.naptureAPI.startDragDownload({ id: item.id, path: item.path, name: item.name });
+          }
+        });
+      }
 
       const isDownloading = !item.completed && !item.cancelled;
-      const typeClass = getFileTypeClass(item.name);
       const safeTitle = escapeHtml(item.name || T('downloaded_file'));
-      const domain = escapeHtml(getDomain(item.url));
       const timeStr = escapeHtml(formatTime(item.timestamp || item.receivedBytesTime || Date.now()));
-
-      let subtext = '';
-      if (isDownloading) {
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + T('status_downloading') + (item.progress !== undefined ? ' (' + Math.round(item.progress) + '%)' : '') + (domain ? ' • ' + domain : '');
-      } else if (item.failed) {
-        // A tool failure is not a user cancel; say so.
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + T('status_failed') + (domain ? ' • ' + domain : '');
-      } else if (item.cancelled) {
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + T('status_cancelled') + (domain ? ' • ' + domain : '');
-      } else {
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + domain;
-      }
+      const subtext = escapeHtml(buildSubtext(item));
 
       let iconHtml = '';
       if (item.iconUrl) {
         iconHtml = '<img class="file-icon-img" src="' + escapeHtml(item.iconUrl) + '" alt="" style="width: 100%; height: 100%; object-fit: contain;" />';
       } else {
-        iconHtml = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a9b1d6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
+        iconHtml = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
       }
 
       let progressLine = '';
@@ -268,47 +317,48 @@
 
       const isChecked = selectedIds.has(item.id) ? 'checked' : '';
       const actionItemHtml = isDownloading
-        ? '<button class="nb-btn popover-item danger btn-cancel-dl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>' + escapeHtml(T('cancel_download')) + '</span></button>'
-        : '<button class="nb-btn popover-item danger btn-delete-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>' + escapeHtml(T('remove_from_list')) + '</span></button>';
+        ? '<button type="button" role="menuitem" class="nb-menu__item btn-cancel-dl"><span class="nb-menu__icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span><span class="nb-menu__label">' + escapeHtml(T('cancel_download')) + '</span></button>'
+        : '<button type="button" role="menuitem" class="nb-menu__item btn-delete-item"><span class="nb-menu__icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></span><span class="nb-menu__label">' + escapeHtml(T('remove_from_list')) + '</span></button>';
 
       row.innerHTML = `
-        <div class="checkbox-cell">
+        <label class="nb-checkbox row-check">
           <input type="checkbox" class="row-chk" data-id="${escapeHtml(item.id)}" ${isChecked}>
-        </div>
+        </label>
         <div class="time-cell">${timeStr}</div>
-        <div class="favicon-cell" data-path="${escapeHtml(item.path || '')}">
+        <div class="nb-list-item__icon favicon-cell" data-path="${escapeHtml(item.path || '')}">
           ${iconHtml}
         </div>
-        <div class="info-cell">
-          <span class="row-title" title="${safeTitle}">${safeTitle}</span>
-          <span class="row-domain">${subtext}</span>
+        <div class="nb-list-item__body info-cell">
+          <span class="nb-list-item__title row-title" title="${safeTitle}">${safeTitle}</span>
+          <span class="nb-list-item__desc row-domain">${subtext}</span>
         </div>
         <div class="actions-cell">
-          <button class="nb-btn icon-btn btn-show-folder" title="${T('show_in_folder')}" data-action="open-folder">
+          <button class="nb-icon-btn btn-show-folder" title="${T('show_in_folder')}" aria-label="${T('show_in_folder')}" data-action="open-folder">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
             </svg>
           </button>
-          <button class="nb-btn icon-btn action-menu-btn" title="${T('more_options')}">
+          <button class="nb-icon-btn action-menu-btn" title="${T('more_options')}" aria-label="${T('more_options')}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="5" r="1.5"></circle>
               <circle cx="12" cy="12" r="1.5"></circle>
               <circle cx="12" cy="19" r="1.5"></circle>
             </svg>
           </button>
-          <div class="popover-menu">
-            <button class="nb-btn popover-item btn-open-file">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-              <span>${T('open_file')}</span>
+          <div class="nb-menu row-menu">
+            <button type="button" role="menuitem" class="nb-menu__item btn-open-file">
+              <span class="nb-menu__icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg></span>
+              <span class="nb-menu__label">${T('open_file')}</span>
             </button>
-            <button class="nb-btn popover-item btn-pop-folder">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-              <span>${T('show_in_folder')}</span>
+            <button type="button" role="menuitem" class="nb-menu__item btn-pop-folder">
+              <span class="nb-menu__icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg></span>
+              <span class="nb-menu__label">${T('show_in_folder')}</span>
             </button>
-            <button class="nb-btn popover-item btn-copy-url">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-              <span>${T('copy_download_link')}</span>
+            <button type="button" role="menuitem" class="nb-menu__item btn-copy-url">
+              <span class="nb-menu__icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></span>
+              <span class="nb-menu__label">${T('copy_download_link')}</span>
             </button>
+            <div class="nb-menu__divider" role="separator"></div>
             ${actionItemHtml}
           </div>
         </div>
@@ -335,10 +385,10 @@
           e.stopPropagation();
           if (chk.checked) {
             selectedIds.add(item.id);
-            row.classList.add('selected');
+            row.classList.add('is-active');
           } else {
             selectedIds.delete(item.id);
-            row.classList.remove('selected');
+            row.classList.remove('is-active');
           }
           updateBatchBar();
         });
@@ -368,13 +418,13 @@
 
       // Popover actions
       const actionBtn = row.querySelector('.action-menu-btn');
-      const popover = row.querySelector('.popover-menu');
+      const popover = row.querySelector('.row-menu');
 
       if (actionBtn && popover) {
         actionBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           const wasActive = popover.classList.contains('active');
-          document.querySelectorAll('.popover-menu.active').forEach(p => {
+          document.querySelectorAll('.row-menu.active').forEach(p => {
             p.classList.remove('active');
             const parentRow = p.closest('.download-row');
             if (parentRow) parentRow.classList.remove('popover-open');
@@ -463,7 +513,7 @@
         selectedIds.clear();
         document.querySelectorAll('.row-chk').forEach(c => {
           c.checked = false;
-          c.closest('.download-row').classList.remove('selected');
+          c.closest('.download-row').classList.remove('is-active');
         });
         updateBatchBar();
       });
@@ -497,7 +547,7 @@
 
     // Close open popovers when clicking elsewhere
     document.addEventListener('click', () => {
-      document.querySelectorAll('.popover-menu.active').forEach(p => {
+      document.querySelectorAll('.row-menu.active').forEach(p => {
         p.classList.remove('active');
         const parentRow = p.closest('.download-row');
         if (parentRow) parentRow.classList.remove('popover-open');
@@ -620,11 +670,51 @@
       });
     }
 
+    // A new list arrives several times a second while a download runs.
+    // Rebuilding every row on each update makes the page flicker and throws
+    // away the row menus, so patch the rows in place when the set of rows and
+    // their states did not change.
+    function updateRowsInPlace(filtered) {
+      const rows = downloadsContent.querySelectorAll('.download-row');
+      if (rows.length !== filtered.length) return false;
+      for (let i = 0; i < rows.length; i++) {
+        if (rows[i].dataset.id !== String(filtered[i].id)) return false;
+        if (rows[i].dataset.state !== getRowState(filtered[i])) return false;
+      }
+      filtered.forEach((item, i) => {
+        const row = rows[i];
+        const desc = row.querySelector('.row-domain');
+        if (desc) desc.textContent = buildSubtext(item);
+
+        let line = row.querySelector('.row-progress-line');
+        const isActive = !item.completed && !item.cancelled;
+        if (isActive && item.progress !== undefined) {
+          if (!line) {
+            line = document.createElement('div');
+            line.className = 'row-progress-line';
+            row.appendChild(line);
+          }
+          line.style.width = Math.min(100, Math.max(0, item.progress)) + '%';
+        } else if (line) {
+          line.remove();
+        }
+      });
+      return true;
+    }
+
+    function applyDownloadUpdate(nextList) {
+      allDownloads = nextList || [];
+      updateBadges();
+      if (isDraggingFile) return;
+      if (!updateRowsInPlace(getFilteredDownloads())) {
+        renderDownloads();
+      }
+    }
+
     // Live updates from main process & active download polling
     if (window.naptureAPI && window.naptureAPI.onDownloadUpdated) {
       window.naptureAPI.onDownloadUpdated((updatedList) => {
-        allDownloads = updatedList || [];
-        renderDownloads();
+        applyDownloadUpdate(updatedList);
       });
     }
 
@@ -635,8 +725,8 @@
       if (hasActive && !progressPollTimer) {
         progressPollTimer = setInterval(async () => {
           if (window.naptureAPI && window.naptureAPI.getRecentDownloads) {
-            allDownloads = await window.naptureAPI.getRecentDownloads() || [];
-            renderDownloads();
+            const next = await window.naptureAPI.getRecentDownloads() || [];
+            applyDownloadUpdate(next);
             if (!allDownloads.some(d => !d.completed && !d.cancelled)) {
               clearInterval(progressPollTimer);
               progressPollTimer = null;

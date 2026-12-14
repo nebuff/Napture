@@ -1108,7 +1108,8 @@ svg {
   padding: 0 var(--nb-space-6);
   border: 1px solid var(--nb-border-input);
   border-radius: var(--nb-radius-xl);
-  background-color: var(--nb-bg-input-soft);
+  background-color: var(--nb-bg-input);
+  font-family: var(--nb-font-display);
   transition: var(--nb-transition-colors), box-shadow var(--nb-duration-fast) ease;
 }
 
@@ -1120,12 +1121,21 @@ svg {
 .nb-input-group .nb-input {
   min-height: 0;
   padding: 0;
-  border: none;
+  border: 0;
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
+  font-family: inherit;
 }
 
-.nb-input-group .nb-input:focus {
+/* The group owns the single field surface. Reset the input's own fill in
+   every state so hover/focus cannot paint a second, lighter box inside it. */
+.nb-input-group .nb-input:hover,
+.nb-input-group .nb-input:focus,
+.nb-input-group .nb-input:active {
+  border: 0;
+  background: transparent;
+  background-color: transparent;
   box-shadow: none;
 }
 
@@ -1774,6 +1784,15 @@ svg {
   backdrop-filter: blur(20px) saturate(150%);
   -webkit-backdrop-filter: blur(20px) saturate(150%);
   pointer-events: none;
+}
+
+/* One deeper glass tint for every floating menu. The popup palette supplies
+   the hue; lowering its alpha lets the window material's blur read through
+   downloads, history, suggestions and context menus alike. */
+.nb-menu,
+.nb-popover,
+.nb-tooltip {
+  background: color-mix(in srgb, var(--nb-popup-glass, var(--nb-popup-bg)) 68%, transparent);
 }
 
 /* Chromium samples a transparent backdrop root after premultiplication, so a

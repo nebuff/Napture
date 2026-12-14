@@ -126,7 +126,6 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
       ['HTTPS-only mode', onOff(state.experience.httpsOnly)],
       ['Do Not Track', onOff(state.experience.doNotTrack)],
       ['Third-party cookies', cookieLabel()],
-      ['Interface animations', onOff(state.experience.enableAnimations)],
       ['Import', importLabel]
     ];
     document.getElementById('summary').innerHTML = rows.map(function (row) {

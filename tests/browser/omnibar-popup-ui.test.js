@@ -18,6 +18,7 @@ beforeAll(() => {
     getRecentDownloads: jest.fn().mockResolvedValue([]),
     getHistory: jest.fn().mockResolvedValue([]),
     hideOmnibarPopup: jest.fn(),
+    startDragDownload: jest.fn(),
     onDownloadUpdated: jest.fn()
   };
   window.naptureAPI = api;
@@ -93,6 +94,102 @@ describe('Omnibar popup overlay UI', () => {
       expect(container.textContent).toContain('Cancelled');
       expect(container.textContent).toContain('3 min left');
       expect(container.textContent).not.toContain('six.bin');
+      expect(container.querySelectorAll('.downloads-menu-row__progress')).toHaveLength(1);
+      expect(container.querySelector('.downloads-menu-row__progress').getAttribute('aria-valuenow')).toBe('42');
+    });
+
+    it('offers pause and cancel on a running row and show-in-folder on a finished one', async () => {
+      api.getRecentDownloads.mockResolvedValue(downloads);
+
+      window.showPopup('downloads', false);
+      await flush();
+
+      const rows = container.querySelectorAll('.downloads-menu-row');
+      const running = rows[1];
+      expect(running.querySelector('[data-action="pause-download"]')).not.toBeNull();
+      expect(running.querySelector('[data-action="cancel-download"]')).not.toBeNull();
+      // A running transfer must not open from its row; only the buttons act.
+      expect(running.getAttribute('data-action')).toBeNull();
+
+      running.querySelector('[data-action="pause-download"]').click();
+      expect(api.omnibarPopupAction).toHaveBeenCalledWith('pause-download', {
+        id: 'd2',
+        path: '',
+        name: 'movie.mp4'
+      });
+
+      const done = rows[0];
+      expect(done.getAttribute('data-action')).toBe('open-download');
+      expect(done.querySelector('[data-action="show-in-folder"]')).not.toBeNull();
+    });
+
+    it('swaps pause for resume on a paused download', async () => {
+      api.getRecentDownloads.mockResolvedValue([
+        { id: 'p1', name: 'paused.iso', completed: false, paused: true, progress: 20 }
+      ]);
+
+      window.showPopup('downloads', false);
+      await flush();
+
+      expect(container.querySelector('[data-action="resume-download"]')).not.toBeNull();
+      expect(container.querySelector('[data-action="pause-download"]')).toBeNull();
+    });
+
+    it('starts a native drag for a finished row and holds repaints until the drag ends', async () => {
+      api.getRecentDownloads.mockResolvedValue(downloads);
+
+      window.showPopup('downloads', false);
+      await flush();
+
+      const row = container.querySelector('.downloads-menu-row[draggable="true"]');
+      expect(row).not.toBeNull();
+      row.dispatchEvent(new Event('dragstart', { bubbles: true }));
+
+      expect(api.startDragDownload).toHaveBeenCalledWith({
+        id: 'd1',
+        path: '/tmp/report.pdf',
+        name: 'report.pdf'
+      });
+
+      // A repaint would remove the row the drag started from and cancel it, so
+      // the update is held back while the OS drag is live.
+      const metaBefore = row.querySelector('.downloads-menu-row__meta-text').textContent;
+      api.getRecentDownloads.mockResolvedValue([
+        { ...downloads[0], completed: false, progress: 80 }
+      ]);
+      onDownloadUpdated();
+      await flush();
+      expect(container.querySelector('.downloads-menu-row')).toBe(row);
+      expect(row.querySelector('.downloads-menu-row__meta-text').textContent).toBe(metaBefore);
+
+      // Once the drag ends the next update repaints the list again.
+      window.dispatchEvent(new Event('dragend'));
+      onDownloadUpdated();
+      await flush();
+      expect(container.querySelector('.downloads-menu-row')).not.toBe(row);
+      expect(container.textContent).toContain('80%');
+    });
+
+    it('patches live progress into the same rows instead of rebuilding them', async () => {
+      api.getRecentDownloads.mockResolvedValue([
+        { id: 'd1', name: 'movie.mp4', completed: false, progress: 10, receivedStr: '1 MB', sizeStr: '10 MB' }
+      ]);
+
+      window.showPopup('downloads', false);
+      await flush();
+      const row = container.querySelector('.downloads-menu-row');
+
+      api.getRecentDownloads.mockResolvedValue([
+        { id: 'd1', name: 'movie.mp4', completed: false, progress: 55, receivedStr: '5.5 MB', sizeStr: '10 MB' }
+      ]);
+      onDownloadUpdated();
+      await flush();
+
+      // Same element, updated in place: the row under the pointer survives.
+      expect(container.querySelector('.downloads-menu-row')).toBe(row);
+      expect(row.querySelector('.nb-progress__bar').style.width).toBe('55%');
+      expect(row.querySelector('.downloads-menu-row__progress').getAttribute('aria-valuenow')).toBe('55');
+      expect(row.querySelector('.downloads-menu-row__meta-text').textContent).toContain('5.5 MB');
     });
 
     it('opens a download item through the popup action bridge', async () => {

@@ -21,9 +21,21 @@
       user-select: none;
       -webkit-user-select: none;
     }
+    /* Same glass as the context menus: a translucent tint plus the backdrop
+       blur, and no drop shadow. */
     .permission-card {
       width: 100%;
       animation: nb-pop-in var(--nb-duration-base) var(--nb-ease-out);
+      background: color-mix(in srgb, var(--nb-popup-glass, var(--nb-popup-bg)) 68%, transparent);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
+      box-shadow: none;
+    }
+    /* alpha-safe-blur.js un-premultiplies the backdrop; without this the blur
+       leaves sharp content behind the card. */
+    html.nb-alpha-blur .permission-card {
+      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
     }
     .permission-card[hidden] { display: none !important; }
 
@@ -271,6 +283,7 @@
     <footer id="permission-actions" class="nb-card__footer permission-actions"></footer>
   </div>
 
+  <script src="../alpha-safe-blur.js"></script>
   <script src="permission-prompt.js"></script>
 </body>
 </html>

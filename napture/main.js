@@ -464,6 +464,8 @@ const {
   clearOverlayTeardown,
   initOmnibarPopupOverlay,
   showOmnibarPopup,
+  refreshDownloadsPopup,
+  positionOmnibarPopup,
   activeWidgetPopupPosition,
   initContextMenuOverlay,
   showCustomContextMenu,
@@ -7614,6 +7616,16 @@ if (!app.isPackaged) {
   }
 }
 
+// Byte counts for download rows: 512 B, 12 KB, 5.4 MB, 1.2 GB.
+function formatDownloadAmount(bytes) {
+  const value = Number(bytes);
+  if (!isFinite(value) || value <= 0) return '';
+  if (value >= 1024 * 1024 * 1024) return (value / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
+  if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + ' MB';
+  if (value >= 1024) return Math.round(value / 1024) + ' KB';
+  return Math.round(value) + ' B';
+}
+
 function calculateRemainingTimeStr(receivedBytes, totalBytes, startTime) {
   const elapsedSeconds = (Date.now() - startTime) / 1000;
   if (elapsedSeconds <= 0 || receivedBytes <= 0 || totalBytes <= 0) return t('status_calculating');
@@ -7677,6 +7689,13 @@ function broadcastDownloadUpdated() {
         wc.send('download-updated', downloadHistory);
       } catch (e) {}
     }
+    // The downloads menu is a separate view that does not share this channel,
+    // so an open one has to be repainted with the new progress itself.
+    for (const win of browserWindows) {
+      try {
+        if (win && !win.isDestroyed()) refreshDownloadsPopup(win);
+      } catch (e) {}
+    }
   } catch (e) {
     console.error('Failed to broadcast download update:', e);
   }
@@ -7691,6 +7710,9 @@ require('./main/ipc/downloads')({
   shell,
   dialog,
   BrowserWindow,
+  getWindowFromWebContents,
+  getWindowState,
+  hideOmnibarPopup,
   t,
   getSetting,
   saveDownloadHistory,
@@ -7980,6 +8002,7 @@ require('./main/ipc/omnibar-popup')({
   getWindowFromWebContents,
   getWindowState,
   showOmnibarPopup,
+  positionOmnibarPopup,
   activeWidgetPopupPosition,
   hideOmnibarPopup,
   dismissPagePopups,
@@ -8698,7 +8721,7 @@ app.whenReady().then(async () => {
     }
 
     const totalBytes = item.getTotalBytes();
-    const sizeStr = totalBytes > 0 ? (totalBytes / (1024 * 1024)).toFixed(1) + ' MB' : t('unknown_size');
+    const sizeStr = totalBytes > 0 ? formatDownloadAmount(totalBytes) : t('unknown_size');
     const ext = name.split('.').pop().toLowerCase();
     let type = 'document';
     if (['exe', 'msi', 'bat'].includes(ext)) type = 'exe';
@@ -8758,6 +8781,11 @@ app.whenReady().then(async () => {
           if (totalBytes > 0) {
             newItem.progress = Math.round((received / totalBytes) * 100);
           }
+          // Keep the transferred and total amounts current: they are what the
+          // downloads menu shows next to the percentage.
+          const knownTotal = item.getTotalBytes();
+          if (knownTotal > 0) newItem.sizeStr = formatDownloadAmount(knownTotal);
+          newItem.receivedStr = formatDownloadAmount(received);
           const remainingStr = calculateRemainingTimeStr(received, totalBytes, startTime);
           newItem.timeStr = `${newItem.progress}% • ${remainingStr}`;
         }

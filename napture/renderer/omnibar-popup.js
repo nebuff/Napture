@@ -15,12 +15,42 @@ const popupLang = new URLSearchParams(window.location.search).get('lang');
 if (popupI18n && popupLang && typeof popupI18n.setActiveLanguage === 'function') {
   popupI18n.setActiveLanguage(popupLang);
 }
-const popupT = (key) => {
+const popupT = (key, params) => {
   if (!popupI18n) return key;
-  return typeof popupI18n.tr === 'function' ? popupI18n.tr(key) : popupI18n.t(key, 'en-US');
+  return typeof popupI18n.tr === 'function' ? popupI18n.tr(key, params) : popupI18n.t(key, 'en-US', params);
 };
 let currentPopupType = null;
 let allHistoryItems = [];
+// Set while a file is being dragged out of the menu. A repaint would remove the
+// row the drag started from, so updates wait until the drag ends.
+let isDraggingDownload = false;
+let dragResetTimer = null;
+window.addEventListener('dragend', () => { isDraggingDownload = false; });
+window.addEventListener('mouseup', () => { isDraggingDownload = false; });
+
+// The downloads menu markup comes from the main process and is replaced on
+// every update, so a per-row drag handler would be lost. One document-level
+// handler starts the native drag for any finished download row: the OS drag is
+// owned by the main process, which is why the dragstart is cancelled here.
+document.addEventListener('dragstart', (e) => {
+  const row = e.target && e.target.closest ? e.target.closest('.downloads-menu-row[draggable="true"]') : null;
+  if (!row) return;
+  e.preventDefault();
+  if (e.target.closest('button')) return;
+  isDraggingDownload = true;
+  clearTimeout(dragResetTimer);
+  dragResetTimer = setTimeout(() => { isDraggingDownload = false; }, 15000);
+  const raw = row.getAttribute('data-drag-payload');
+  let data = null;
+  try {
+    data = JSON.parse(decodeURIComponent(raw || ''));
+  } catch (err) {
+    return;
+  }
+  if (window.naptureAPI && window.naptureAPI.startDragDownload) {
+    window.naptureAPI.startDragDownload({ id: data.id || '', path: data.path || '', name: data.name || '' });
+  }
+});
 
 // Escaping is shared with the main renderer; omnibar-popup.html loads
 // dom-utils.js before this script.
@@ -102,25 +132,64 @@ window.updateContent = function(html, isLight) {
   });
 
   container.innerHTML = html;
-  reportHeight();
+  reportHeight(true);
 };
 
-function reportHeight() {
+// Repaint just the menu content while the overlay is already open: swap the
+// markup in place (no open animation) so live download updates do not make the
+// menu flicker, then report the new natural height to resize the view.
+window.refreshContent = function(html) {
+  // A repaint would remove the row the drag started from and cancel it.
+  if (isDraggingDownload) return;
+  const container = document.getElementById('popup-container');
+  if (!container) return;
+  container.innerHTML = html;
+  reportHeight(true);
+};
+
+// The view opens one pixel tall and gets its position and size from this
+// report, so the opening report must always be sent, even when the new menu has
+// the same height as the last one. Later reports (a web font finishing, live
+// download text changing) go only when the height actually changed.
+let lastReportedHeight = 0;
+
+function reportHeight(force) {
   requestAnimationFrame(() => {
     const container = document.getElementById('popup-container');
-    if (!container) return;
-    let height = Math.min(Math.max(container.scrollHeight || container.offsetHeight, 60), 460);
-    if (document.body.dataset.overlayType === 'active-widgets') {
+    if (!container || !container.childElementCount) return;
+    // scrollHeight excludes the menu's own 1px top/bottom border. Reporting
+    // that value made every repaint shrink the overlay by the border height,
+    // which progressively squeezed the rows until their top was clipped.
+    const border = Math.max(0, (container.offsetHeight || 0) - (container.clientHeight || 0));
+    let height = Math.max(60, (container.scrollHeight || container.offsetHeight) + border);
+    if (document.body.dataset.overlayType !== 'active-widgets') {
       // Activity cards are limited by the space available in the window, not by
-      // the smaller popup-menu cap. Include the 1px top/bottom border so the
-      // view is tall enough for the content instead of showing a scrollbar.
-      const border = Math.max(0, (container.offsetHeight || 0) - (container.clientHeight || 0));
-      height = Math.max(60, (container.scrollHeight || container.offsetHeight) + border);
+      // the smaller popup-menu cap.
+      height = Math.min(height, 460);
     }
+    if (!force && height === lastReportedHeight) return;
+    lastReportedHeight = height;
     if (window.naptureAPI && window.naptureAPI.setOmnibarPopupHeight) {
       window.naptureAPI.setOmnibarPopupHeight(height);
     }
   });
+}
+
+// The menu's own height changes when its content changes and when a web font
+// finishes loading. Re-report then, so the view never stays shorter than the
+// menu and cuts off its bottom edge. Active Widgets is excluded: its height is
+// bounded by the view, so watching it would resize in a loop.
+if (typeof ResizeObserver === 'function') {
+  const observedContainer = document.getElementById('popup-container');
+  if (observedContainer) {
+    new ResizeObserver(() => {
+      if (document.body.dataset.overlayType === 'active-widgets') return;
+      reportHeight();
+    }).observe(observedContainer);
+  }
+}
+if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+  document.fonts.ready.then(() => reportHeight()).catch(() => {});
 }
 
 const DOWNLOAD_ICON = `
@@ -200,54 +269,174 @@ async function renderDownloadsView() {
   await refreshDownloadsList();
 }
 
+const PAUSE_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>';
+const RESUME_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>';
+const CANCEL_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+const FOLDER_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
+
+// Live downloads show progress, transferred bytes and the remaining time;
+// finished ones show their size and when they landed.
+function downloadMetaText(item) {
+  if (item.failed) return popupT('status_failed');
+  if (item.cancelled) return popupT('status_cancelled');
+
+  const active = !item.completed;
+  const parts = [];
+  if (active) {
+    if (item.paused) parts.push(popupT('status_paused'));
+    const percent = Math.min(100, Math.max(0, Number(item.progress) || 0));
+    parts.push(`${percent}%`);
+    if (item.receivedStr && item.sizeStr) {
+      parts.push(popupT('download_progress_size', { received: item.receivedStr, total: item.sizeStr }));
+    } else if (item.sizeStr) {
+      parts.push(item.sizeStr);
+    }
+    const eta = typeof item.timeStr === 'string' ? item.timeStr.replace(/^\s*\d+%\s*•\s*/, '').trim() : '';
+    if (!item.paused && eta && !/%$/.test(eta)) parts.push(eta);
+  } else {
+    if (item.sizeStr) parts.push(item.sizeStr);
+    if (item.timeStr) parts.push(item.timeStr);
+  }
+  return parts.filter(Boolean).join(' • ') || popupT('status_done');
+}
+
+function downloadRowAction(action, label, icon, payload, extraClass = '') {
+  return `<button type="button" class="downloads-menu-row__action${extraClass}" data-action="${action}" data-payload="${payload}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${icon}</button>`;
+}
+
+function downloadRowActions(item, payload) {
+  if (!item.completed && !item.cancelled) {
+    const pauseButton = item.pausable === false
+      ? ''
+      : item.paused
+        ? downloadRowAction('resume-download', popupT('resume'), RESUME_ICON, payload)
+        : downloadRowAction('pause-download', popupT('pause'), PAUSE_ICON, payload);
+    return `<span class="downloads-menu-row__actions">${pauseButton}${downloadRowAction('cancel-download', popupT('cancel'), CANCEL_ICON, payload, ' downloads-menu-row__action--danger')}</span>`;
+  }
+  if (item.completed) {
+    return `<span class="downloads-menu-row__actions">${downloadRowAction('show-in-folder', popupT('show_in_folder'), FOLDER_ICON, payload)}</span>`;
+  }
+  return '';
+}
+
+// The state that decides a row's progress bar and menu action.
+function downloadRowState(item) {
+  if (item.cancelled) return 'cancelled';
+  if (item.failed) return 'failed';
+  if (!item.completed) return 'downloading';
+  return 'completed';
+}
+
+function buildDownloadRow(item) {
+  const el = document.createElement('div');
+  el.className = 'nb-menu__item downloads-menu-row';
+  el.setAttribute('role', 'menuitem');
+  el.tabIndex = 0;
+  el.dataset.id = item.id || '';
+  el.dataset.state = downloadRowState(item);
+
+  const safeName = escapeHtml(item.name ||       popupT('download'));
+  const active = !item.completed && !item.cancelled;
+  const payload = encodeURIComponent(JSON.stringify({
+    id: item.id || '',
+    path: item.path || '',
+    name: item.name || ''
+  }));
+  const progress = Math.min(100, Math.max(0, Number(item.progress) || 0));
+  const progressHtml = active && item.progress !== undefined
+    ? `<span class="nb-progress downloads-menu-row__progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}">
+        <span class="nb-progress__bar" style="width: ${progress}%"></span>
+      </span>`
+    : '';
+
+  el.innerHTML = `
+    <span class="nb-menu__icon">${DOWNLOAD_ICON}</span>
+    <span class="nb-menu__label downloads-menu-row__body">
+      <span class="downloads-menu-row__name">${safeName}</span>
+      <span class="downloads-menu-row__meta"><span class="downloads-menu-row__meta-text">${escapeHtml(downloadMetaText(item))}</span></span>
+      ${progressHtml}
+    </span>
+    ${downloadRowActions(item, payload)}
+  `;
+
+  // Only a finished file opens from its row; a running transfer is controlled
+  // by the inline buttons so a stray click cannot launch a partial file.
+  if (item.completed) {
+    el.setAttribute('data-action', 'open-download');
+    el.setAttribute('data-payload', payload);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        el.click();
+      }
+    });
+  }
+
+  // A finished file can be dragged straight out of the menu to the desktop,
+  // a file manager or a page. The native drag starts in the main process.
+  if (item.completed && !item.cancelled && item.path) {
+    el.draggable = true;
+          el.addEventListener('dragstart', (e) => {
+        e.preventDefault();
+        if (e.target.closest('button')) return;
+        isDraggingDownload = true;
+        clearTimeout(dragResetTimer);
+        dragResetTimer = setTimeout(() => { isDraggingDownload = false; }, 15000);
+        if (window.naptureAPI && window.naptureAPI.startDragDownload) {
+        window.naptureAPI.startDragDownload({ id: item.id, path: item.path, name: item.name });
+      }
+    });
+  }
+
+  return el;
+}
+
+// A running download repaints this list several times a second. Rebuilding the
+// rows each time would destroy the row under the pointer, so a drag could never
+// start; patch the live text instead when the rows did not change.
 async function refreshDownloadsList() {
   if (!window.naptureAPI || !window.naptureAPI.getRecentDownloads) return;
-  const items = await window.naptureAPI.getRecentDownloads();
+  const items = (await window.naptureAPI.getRecentDownloads()) || [];
   const listEl = document.getElementById('omnibar-downloads-list');
-  if (!listEl) return;
-  listEl.innerHTML = '';
+  if (!listEl || isDraggingDownload) return;
 
-  if (!items || items.length === 0) {
-    listEl.innerHTML = emptyItem(      popupT('no_recent_downloads'));
-    reportHeight();
+  if (items.length === 0) {
+    if (listEl.dataset.empty !== '1') {
+      listEl.dataset.empty = '1';
+      listEl.innerHTML = emptyItem(      popupT('no_recent_downloads'));
+      reportHeight(true);
+    }
+    return;
+  }
+  listEl.dataset.empty = '';
+
+  const shown = items.slice(0, 5);
+  const rows = Array.from(listEl.querySelectorAll('.downloads-menu-row'));
+  const sameRows = rows.length === shown.length && shown.every((item, i) => (
+    rows[i].dataset.id === String(item.id || '') && rows[i].dataset.state === downloadRowState(item)
+  ));
+
+  if (sameRows) {
+    shown.forEach((item, i) => {
+      const row = rows[i];
+      const meta = row.querySelector('.downloads-menu-row__meta-text');
+      if (meta) meta.textContent = downloadMetaText(item);
+      const bar = row.querySelector('.downloads-menu-row__progress .nb-progress__bar');
+      if (bar) {
+        const progress = Math.min(100, Math.max(0, Number(item.progress) || 0));
+        bar.style.width = progress + '%';
+        const track = bar.parentElement;
+        if (track) track.setAttribute('aria-valuenow', String(progress));
+      }
+    });
     return;
   }
 
+  listEl.innerHTML = '';
   const fragment = document.createDocumentFragment();
-  items.slice(0, 5).forEach(item => {
-    const el = document.createElement('button');
-    el.className = 'nb-menu__item';
-    el.setAttribute('role', 'menuitem');
-
-    const safeName = escapeHtml(item.name ||       popupT('download'));
-    let metaText = popupT('status_done');
-    if (item.failed) {
-      metaText = popupT('status_failed');
-    } else if (!item.completed && !item.cancelled) {
-      metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : popupT('status_downloading'));
-    } else if (item.cancelled) {
-      metaText = popupT('status_cancelled');
-    } else if (item.sizeStr) {
-      metaText = item.sizeStr;
-    }
-
-    el.innerHTML = `
-      <span class="nb-menu__icon">${DOWNLOAD_ICON}</span>
-      <span class="nb-menu__label">${safeName}</span>
-      <span class="nb-menu__meta">${escapeHtml(metaText)}</span>
-    `;
-
-    el.addEventListener('click', () => {
-      if (window.naptureAPI && window.naptureAPI.omnibarPopupAction) {
-        window.naptureAPI.omnibarPopupAction('open-download', { id: item.id || '', path: item.path || '', name: item.name || '' });
-      }
-    });
-
-    fragment.appendChild(el);
-  });
-
+  shown.forEach(item => fragment.appendChild(buildDownloadRow(item)));
   listEl.appendChild(fragment);
-  reportHeight();
+  reportHeight(true);
 }
 
 // Render History View
@@ -311,7 +500,7 @@ function renderHistoryItems(items) {
   const recents = (items || []).slice(0, 5);
   if (recents.length === 0) {
     listEl.innerHTML = emptyItem(      popupT('no_recent_history'));
-    reportHeight();
+    reportHeight(true);
     return;
   }
 
@@ -350,7 +539,7 @@ function renderHistoryItems(items) {
   });
 
   listEl.appendChild(fragment);
-  reportHeight();
+  reportHeight(true);
 }
 
 // Window Controller Interface

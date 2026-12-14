@@ -1202,41 +1202,28 @@ body.dragging-bookmark .shortcuts-grid {
   transition: transform 0.55s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.5s ease;
 }
 
-/* Download Icon Progress Bar */
-.download-icon-bar-container {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  min-width: 24px;
-  min-height: 16px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+/* Download Icon Progress: the download glyph fills from the bottom, so the
+   button keeps its icon shape while it doubles as a progress bar. */
+.download-icon-progress {
+  display: block;
+  flex: none;
+  overflow: visible;
 }
 
-.download-icon-bar-fill {
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  background: var(--accent, #7f8cff);
-  border-radius: 4px;
-  transition: width 0.2s ease;
-  opacity: 0.85;
+.download-icon-progress__track {
+  opacity: 0.28;
 }
 
-.download-icon-bar-text {
-  position: relative;
-  z-index: 1;
-  font-size: 9px;
-  font-weight: 700;
-  color: #ffffff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
-  white-space: nowrap;
-  padding: 0 2px;
+.download-icon-progress__fill {
+  color: var(--accent, #7f8cff);
+}
+
+.download-icon-progress__clip {
+  transition: y 0.2s ease, height 0.2s ease;
+}
+
+.download-icon-progress.is-paused .download-icon-progress__fill {
+  color: var(--text-secondary, #a9b1d6);
 }
 
 /* Download Item Action Buttons */
@@ -2211,7 +2198,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
 }
 
 .activity-card {
-  background: var(--popup-bg);
+  background: var(--nb-popup-glass, var(--popup-bg));
   border: 1px solid var(--popup-border);
   border-radius: 12px;
   display: flex;
@@ -2219,6 +2206,8 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   overflow: visible;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
   position: relative;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   animation: slideUpIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -6771,6 +6760,8 @@ html.nb-alpha-blur .napture-dropdown-menu,
 html.nb-alpha-blur .menu-submenu,
 html.nb-alpha-blur .quick-menu-panel,
 html.nb-alpha-blur .media-volume-popup,
+html.nb-alpha-blur .activity-card,
+html.nb-alpha-blur .active-widgets-content.is-compact.active-widget-menu-open .active-widgets-cards,
 html.nb-alpha-blur .active-widgets-cards.is-active-widget-floating,
 html.nb-alpha-blur .toolbar-folder-dropdown,
 html.nb-alpha-blur .omnibar-popup,
@@ -8268,4 +8259,20 @@ body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] .tabs-
 .chrome-panel--vertical .panel-widget--pinned .shortcut-btn .shortcut-label {
   max-width: 100%;
   transition: max-width 0.18s cubic-bezier(0.2, 0, 0, 1), opacity 0.12s ease;
+}
+
+/* The chrome's floating menus are not all .nb-menu, but they share the same
+   deeper glass tint as the design-system menus so downloads, history and the
+   rest of the chrome never drift apart. Kept last so it also covers menus
+   declared further down this file (widget tooltip and settings). */
+.napture-dropdown-menu,
+.menu-submenu,
+.quick-menu-panel,
+.toolbar-folder-dropdown,
+.omnibar-popup,
+.media-volume-popup,
+.panel-add-menu,
+.panel-widget-tooltip,
+.panel-widget-config {
+  background: color-mix(in srgb, var(--nb-popup-glass, var(--nb-popup-bg)) 68%, transparent);
 }

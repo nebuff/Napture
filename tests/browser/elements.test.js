@@ -7,6 +7,7 @@ const {
   nav,
   sidebar,
   segmented,
+  searchField,
   emptyState
 } = require('../../napture/src/components/elements');
 
@@ -92,6 +93,25 @@ describe('Global elements library', () => {
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('data-experience="balanced"');
     expect(html).not.toContain('role="group" aria-pressed');
+  });
+
+  it('builds one shared search field with a leading icon and unstyled inner input', () => {
+    const html = searchField({
+      id: 'search-filter',
+      placeholder: 'Search "settings"',
+      label: 'Search settings',
+      className: 'search-field',
+      attrs: { 'data-scope': 'settings' }
+    });
+
+    expect(html).toContain('class="nb-input-group search-field"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain('class="nb-input"');
+    expect(html).toContain('id="search-filter"');
+    expect(html).toContain('placeholder="Search &quot;settings&quot;"');
+    expect(html).toContain('aria-label="Search settings"');
+    expect(html).toContain('data-scope="settings"');
+    expect(html).toContain('autocomplete="off"');
   });
 
   it('builds empty states and escapes user-facing copy', () => {

@@ -12,6 +12,9 @@ module.exports = function registerDownloadIpc(deps) {
     shell,
     dialog,
     BrowserWindow,
+    getWindowFromWebContents,
+    getWindowState,
+    hideOmnibarPopup,
     t,
     getSetting,
     saveDownloadHistory,
@@ -132,6 +135,10 @@ module.exports = function registerDownloadIpc(deps) {
     ));
   }
 
+  // Native icons are kept for drags: startDrag must run synchronously in the
+  // dragstart handler, so the icon cannot be fetched at that moment.
+  const dragIconCache = new Map();
+
   ipcMain.handle('get-file-icon', async (event, filePath) => {
     if (!filePath || typeof filePath !== 'string' || !path.isAbsolute(filePath)) return null;
     const resolvedIcon = path.resolve(filePath);
@@ -140,6 +147,7 @@ module.exports = function registerDownloadIpc(deps) {
       if (app && typeof app.getFileIcon === 'function') {
         const nativeImg = await app.getFileIcon(filePath, { size: 'normal' });
         if (nativeImg && !nativeImg.isEmpty()) {
+          dragIconCache.set(resolvedIcon, nativeImg);
           return nativeImg.toDataURL();
         }
       }
@@ -280,6 +288,40 @@ module.exports = function registerDownloadIpc(deps) {
 
   ipcMain.on('show-downloaded-file-in-folder', (event, itemData) => {
     handleShowInFolder(itemData, event);
+  });
+
+  // Dragging a file out of Napture hands it to the OS: the desktop, a file
+  // manager, or a page that accepts file drops. The native drag must start in
+  // the main process, so the page only asks for it here.
+  ipcMain.on('start-drag-download', (event, itemData) => {
+    const target = resolveDownloadTarget(itemData);
+    if (!target.ok) return reportRefused(event, target.error);
+    if (!event.sender || typeof event.sender.startDrag !== 'function') return;
+
+    // startDrag must run while the dragstart event is still being handled, so
+    // nothing may be awaited here. The file's icon is cached by get-file-icon;
+    // the app logo is the fallback when the OS has no icon for the type.
+    const icon = dragIconCache.get(target.filePath) || path.join(__dirname, '..', '..', 'logo.png');
+
+    // Is this drag started from the downloads menu? Then the menu belongs to
+    // the drag and closes when the drag loop returns.
+    let menuWindow = null;
+    try {
+      const win = getWindowFromWebContents(event.sender);
+      const state = win ? getWindowState(win) : null;
+      if (state && state.omnibarPopupView && state.omnibarPopupView.webContents === event.sender) {
+        menuWindow = win;
+      }
+    } catch (e) {}
+
+    try {
+      // The call returns when the user drops the file or cancels the drag.
+      event.sender.startDrag({ file: target.filePath, icon });
+    } catch (e) {
+      reportRefused(event, 'The file could not be dragged out.');
+    }
+
+    if (menuWindow) hideOmnibarPopup(menuWindow);
   });
 
   ipcMain.handle('show-downloaded-file-in-folder', (event, itemData) => {

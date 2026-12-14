@@ -31,6 +31,54 @@ describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
     expect(html).toContain('<script src="napture://pages/shared-ui.js"></script>');
   });
 
+  it('builds the page from the shared shell, form, button, modal and list components', () => {
+    const html = buildDownloadsPage();
+
+    expect(html).toContain('class="nb-app"');
+    expect(html).toContain('class="nb-shell"');
+    expect(html).toContain('class="nb-main"');
+    expect(html).toContain('class="nb-page__scroll nb-scroll"');
+    expect(html).toContain('class="nb-content"');
+    expect(html).toContain('class="nb-input-group search-field"');
+    expect(html).toContain('class="nb-input"');
+    expect(html).toContain('class="nb-card batch-bar"');
+    expect(html).toContain('class="nb-empty empty-state"');
+    expect(html).toContain('class="nb-modal"');
+    expect(html).toContain('class="nb-checkbox clear-option"');
+    expect(html).toContain('nb-btn--danger');
+
+    // Match the chrome and native context menus, which render in Outfit.
+    expect(html).toContain('family=Outfit');
+    expect(html).not.toContain('family=Inter');
+
+    expect(html).not.toContain('class="main-area"');
+    expect(html).not.toContain('class="modal-overlay"');
+    expect(html).not.toContain('class="popover-menu"');
+  });
+
+  it('renders rows with the shared list, checkbox and menu components', () => {
+    expect(pageScript).toContain("row.className = 'nb-list-item download-row history-row'");
+    expect(pageScript).toContain('class="nb-checkbox row-check"');
+    expect(pageScript).toContain('class="nb-list-item__title row-title"');
+    expect(pageScript).toContain('class="nb-list-item__desc row-domain"');
+    expect(pageScript).toContain('class="nb-menu row-menu"');
+    expect(pageScript).toContain('class="nb-menu__item');
+    expect(pageScript).toContain('class="nb-menu__icon"');
+    expect(pageScript).toContain('class="nb-menu__divider"');
+    expect(pageScript).toContain('role="menuitem"');
+    expect(pageScript).toContain('class="nb-icon-btn btn-show-folder"');
+  });
+
+  it('lets a finished file be dragged out of the page', () => {
+    // The row sets draggable and hands the file to the main process, which owns
+    // the native drag. A running transfer must not be draggable.
+    expect(pageScript).toContain('row.draggable = true');
+    expect(pageScript).toContain('item.path && item.completed && !item.cancelled');
+    expect(pageScript).toContain('window.naptureAPI.startDragDownload');
+    // A repaint during the drag would remove the row the drag started from.
+    expect(pageScript).toContain('if (isDraggingFile) return;');
+  });
+
   it('includes sidebar navigation filters with badge counters', () => {
     const html = buildDownloadsPage();
 

@@ -108,8 +108,7 @@ const EXPERIENCE_DEFAULTS = {
   httpsOnly: true,
   doNotTrack: true,
   blockCookies: 'incognito',
-  searchEngine: 'duckduckgo',
-  enableAnimations: true
+  searchEngine: 'duckduckgo'
 };
 
 const EXPERIENCE_PRESETS = [
@@ -228,7 +227,7 @@ function applyWidgetChoices(layout, choices) {
 function normalizeExperience(input) {
   const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const out = { ...EXPERIENCE_DEFAULTS };
-  for (const key of ['adBlock', 'httpsOnly', 'doNotTrack', 'enableAnimations']) {
+  for (const key of ['adBlock', 'httpsOnly', 'doNotTrack']) {
     if (source[key] !== undefined) out[key] = source[key] !== false;
   }
   if (COOKIE_CHOICES.includes(source.blockCookies)) out.blockCookies = source.blockCookies;
@@ -254,8 +253,7 @@ function buildOnboardingSettings(choices) {
     httpsOnly: experience.httpsOnly,
     doNotTrack: experience.doNotTrack,
     blockCookies: experience.blockCookies,
-    searchEngine: experience.searchEngine,
-    enableAnimations: experience.enableAnimations
+    searchEngine: experience.searchEngine
   };
 }
 
@@ -690,6 +688,24 @@ function buildOnboardingPage() {
       color: var(--nb-text-on-accent);
     }
 
+    /* Setup is a one-shot flow, so nothing animates under the pointer: hover
+       still changes fill and outline, but rows, buttons and segments never
+       lift, squash or ease. */
+    .ob-shell .nb-btn,
+    .ob-shell .nb-btn:hover,
+    .ob-shell .nb-btn:active,
+    .ob-shell .nb-card--interactive,
+    .ob-shell .nb-card--interactive:hover,
+    .ob-shell .nb-card--interactive:active,
+    .ob-shell .nb-segmented__item,
+    .ob-shell .nb-segmented__item:hover,
+    .ob-shell .nb-segmented__item:active {
+      transition: none;
+      transform: none;
+    }
+    .ob-shell .nb-card--interactive.is-selected,
+    .ob-shell .nb-segmented__item.is-active { animation: none; }
+
     .ob-section { margin-top: var(--nb-space-9); }
     .ob-section:first-child { margin-top: 0; }
     .ob-section .nb-section__header { text-align: center; }
@@ -868,21 +884,6 @@ function buildOnboardingPage() {
                   <option value="allow">Allow all cookies</option>
                 </select>
               </div>
-            </div>
-          </section>
-
-          <section class="nb-section ob-section">
-            <header class="nb-section__header">
-              <h2 class="nb-section__title">Interface</h2>
-            </header>
-            <div class="nb-card nb-card--list">
-              <label class="nb-list-item ob-setting">
-                <span class="nb-list-item__body">
-                  <span class="nb-list-item__title">Interface animations</span>
-                  <span class="nb-list-item__desc">Smooth transitions for tabs, panels and menus.</span>
-                </span>
-                ${elements.switchControl({ wrapper: 'span', checked: true, attrs: { 'data-setting': 'enableAnimations' } })}
-              </label>
             </div>
           </section>
         </section>

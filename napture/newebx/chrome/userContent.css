@@ -1245,41 +1245,28 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
   transition: transform 0.55s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.5s ease;
 }
 
-/* Download Icon Progress Bar */
-.download-icon-bar-container {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  min-width: 24px;
-  min-height: 16px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+/* Download Icon Progress: the download glyph fills from the bottom, so the
+   button keeps its icon shape while it doubles as a progress bar. */
+.download-icon-progress {
+  display: block;
+  flex: none;
+  overflow: visible;
 }
 
-.download-icon-bar-fill {
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  background: var(--accent, #7f8cff);
-  border-radius: 4px;
-  transition: width 0.2s ease;
-  opacity: 0.85;
+.download-icon-progress__track {
+  opacity: 0.28;
 }
 
-.download-icon-bar-text {
-  position: relative;
-  z-index: 1;
-  font-size: 9px;
-  font-weight: 700;
-  color: #ffffff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
-  white-space: nowrap;
-  padding: 0 2px;
+.download-icon-progress__fill {
+  color: var(--accent, #7f8cff);
+}
+
+.download-icon-progress__clip {
+  transition: y 0.2s ease, height 0.2s ease;
+}
+
+.download-icon-progress.is-paused .download-icon-progress__fill {
+  color: var(--text-secondary, #a9b1d6);
 }
 
 /* Download Item Action Buttons */

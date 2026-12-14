@@ -5301,6 +5301,31 @@ document.addEventListener('pointerdown', (e) => {
   window.lastClickY = e.clientY;
 }, true);
 
+// The active-download icon is the download glyph itself filling from the
+// bottom, so the button keeps its shape while it doubles as a progress bar.
+let downloadIconFillCount = 0;
+
+function buildDownloadProgressIcon(progress, paused) {
+  const fillId = `download-icon-fill-${++downloadIconFillCount}`;
+  const glyph = `
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+    <polyline points="7 10 12 15 17 10"></polyline>
+    <line x1="12" y1="15" x2="12" y2="3"></line>`;
+  const percent = Math.min(100, Math.max(0, Number(progress) || 0));
+  const fillHeight = (24 * percent) / 100;
+  return `
+    <svg class="download-icon-progress${paused ? ' is-paused' : ''}" viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
+      <defs>
+        <clipPath id="${fillId}">
+          <rect class="download-icon-progress__clip" x="0" y="${24 - fillHeight}" width="24" height="${fillHeight}"></rect>
+        </clipPath>
+      </defs>
+      <g class="download-icon-progress__track" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${glyph}</g>
+      <g class="download-icon-progress__fill" clip-path="url(#${fillId})" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${glyph}</g>
+    </svg>
+  `;
+}
+
 function updateDownloadIconState(items) {
   const activeDownloads = (items || []).filter(i => !i.completed && !i.cancelled);
   const targetBtns = [
@@ -5323,39 +5348,36 @@ function updateDownloadIconState(items) {
           <line x1="12" y1="15" x2="12" y2="3"></line>
         </svg>
       `;
+      btn.title = t('nav_downloads');
+      btn.setAttribute('aria-label', t('nav_downloads'));
       return;
     }
 
-    const timeStr = activeItem.timeStr || '';
-    let timeDisplay = activeItem.paused ? t('status_paused') : (timeStr.includes('•') ? timeStr.split('•').pop().trim() : timeStr);
-    if (!timeDisplay || timeDisplay === 'Downloading...' || timeDisplay === t('status_downloading_dots')) {
-      timeDisplay = `${activeItem.progress || 0}%`;
-    }
+    const progress = Math.min(100, Math.max(0, Number(activeItem.progress) || 0));
 
-    // Progress arrives a few times a second. Keep the bar nodes and update the
-    // width/text in place instead of re-parsing markup on every tick.
-    let bar = btn.dataset.downloadState === 'active'
-      ? btn.querySelector('.download-icon-bar-container')
+    // Progress arrives a few times a second. Keep the icon nodes and move the
+    // clip rect in place instead of re-parsing markup on every tick.
+    let icon = btn.dataset.downloadState === 'active'
+      ? btn.querySelector('.download-icon-progress')
       : null;
-    if (!bar) {
+    if (!icon) {
       btn.dataset.downloadState = 'active';
-      btn.innerHTML = '';
-      bar = document.createElement('div');
-      bar.className = 'download-icon-bar-container';
-      const fill = document.createElement('div');
-      fill.className = 'download-icon-bar-fill';
-      const text = document.createElement('span');
-      text.className = 'download-icon-bar-text';
-      bar.appendChild(fill);
-      bar.appendChild(text);
-      btn.appendChild(bar);
+      btn.innerHTML = buildDownloadProgressIcon(progress, activeItem.paused);
+      icon = btn.querySelector('.download-icon-progress');
+    }
+    if (icon) {
+      icon.classList.toggle('is-paused', !!activeItem.paused);
+      const clip = icon.querySelector('.download-icon-progress__clip');
+      if (clip) {
+        const fillHeight = (24 * progress) / 100;
+        clip.setAttribute('y', String(24 - fillHeight));
+        clip.setAttribute('height', String(fillHeight));
+      }
     }
 
-    bar.title = t('downloading_item', { name: activeItem.name || '' });
-    const fill = bar.querySelector('.download-icon-bar-fill');
-    if (fill) fill.style.width = `${activeItem.progress || 0}%`;
-    const text = bar.querySelector('.download-icon-bar-text');
-    if (text) text.textContent = timeDisplay;
+    const title = `${t('downloading_item', { name: activeItem.name || '' })} — ${progress}%`;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
   });
 }
 
@@ -8847,6 +8869,15 @@ if (window.naptureAPI && window.naptureAPI.onOmnibarPopupAction) {
       } else if (window.naptureAPI.openDownloadedFile) {
         window.naptureAPI.openDownloadedFile(data);
       }
+    } else if (action === 'open-downloads-folder') {
+      // The downloads IPC owns the configured download folder and its fallback.
+      if (window.naptureAPI.openDownloadsFolder) window.naptureAPI.openDownloadsFolder();
+    } else if (action === 'pause-download' && data) {
+      if (window.naptureAPI.pauseDownload) window.naptureAPI.pauseDownload(data.id);
+    } else if (action === 'resume-download' && data) {
+      if (window.naptureAPI.resumeDownload) window.naptureAPI.resumeDownload(data.id);
+    } else if (action === 'cancel-download' && data) {
+      if (window.naptureAPI.cancelDownload) window.naptureAPI.cancelDownload(data.id);
     }
   });
 }

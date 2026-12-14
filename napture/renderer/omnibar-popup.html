@@ -18,14 +18,26 @@
       overflow: hidden;
       background: transparent !important;
     }
-    /* The overlay view is sized to the menu, so the menu fills it. */
+    /* The overlay view is sized to the menu that was measured last, so the
+       menu has to grow with its content: a fixed height turns the menu into a
+       shrinking flex box, and a tall row (a live download) then overflows out
+       of the top of the view and gets clipped. The view itself is resized to
+       the height reported after every repaint. */
     #popup-container {
       position: absolute;
-      inset: 0;
+      top: 0;
+      left: 0;
+      right: 0;
       width: 100%;
-      height: 100%;
+      height: auto;
       max-width: none;
       max-height: none;
+    }
+
+    /* Rows keep their natural height for the same reason; the container above
+       measures them instead of compressing them into the old view height. */
+    #popup-container > * {
+      flex-shrink: 0;
     }
     #popup-container.animate {
       animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
@@ -45,16 +57,167 @@
       padding: 8px;
       box-sizing: border-box;
       overflow: auto;
-      background: var(--nb-popup-glass, var(--popup-bg));
+      /* This surface replaces the nb-menu class, so it needs the glass blur
+         explicitly. A lighter tint lets the window material read through. */
+      background: color-mix(in srgb, var(--nb-popup-glass, var(--popup-bg)) 70%, transparent);
+      backdrop-filter: blur(24px) saturate(150%);
+      -webkit-backdrop-filter: blur(24px) saturate(150%);
       border: 1px solid var(--popup-border);
       border-radius: 14px;
       -webkit-app-region: no-drag;
+    }
+    html.nb-alpha-blur #popup-container.active-widgets-overlay {
+      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
     }
     #popup-container.active-widgets-overlay .activity-cards-container {
       display: flex !important;
       width: 100%;
       margin: 0;
       padding: 0;
+    }
+    /* The cards are most of the visible surface; keep them glassy too so the
+       blurred backdrop reads through the menu instead of only in its padding. */
+    #popup-container.active-widgets-overlay .activity-card {
+      background: color-mix(in srgb, var(--nb-popup-glass, var(--popup-bg)) 64%, transparent);
+    }
+
+    /* Downloads menu row: a file entry with live status and inline controls.
+       Only the row composition changes; the menu shell stays untouched. */
+    .downloads-menu-row {
+      height: auto;
+      min-height: 0;
+      align-items: center;
+      gap: var(--nb-space-4);
+      padding: var(--nb-space-3) var(--nb-space-4);
+      cursor: default;
+    }
+
+    .downloads-menu-row[data-action] { cursor: pointer; }
+
+    /* A finished file can be dragged out of the menu. */
+    .downloads-menu-row[draggable="true"] { cursor: grab; }
+    .downloads-menu-row[draggable="true"]:active { cursor: grabbing; }
+
+    .downloads-menu-row:focus-visible {
+      outline: 2px solid var(--nb-popup-accent);
+      outline-offset: -2px;
+    }
+
+    .downloads-menu-row > .nb-menu__icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      flex: none;
+      color: var(--nb-popup-icon);
+    }
+
+    .downloads-menu-row > .nb-menu__icon img {
+      width: 16px;
+      height: 16px;
+      object-fit: contain;
+    }
+
+    .downloads-menu-row > .nb-menu__label {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 2px;
+      padding: 2px 0;
+      white-space: normal;
+      overflow: visible;
+    }
+
+    .downloads-menu-row__name {
+      min-width: 0;
+      color: var(--nb-popup-text);
+      font-size: var(--nb-text-base);
+      font-weight: var(--nb-weight-semibold);
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .downloads-menu-row__meta {
+      display: flex;
+      align-items: center;
+      gap: var(--nb-space-2);
+      min-width: 0;
+      color: var(--nb-popup-text-muted);
+      font-size: var(--nb-text-xs);
+      font-weight: var(--nb-weight-regular);
+      line-height: 1.4;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .downloads-menu-row__meta svg {
+      flex: none;
+      color: var(--nb-popup-icon);
+    }
+
+    .downloads-menu-row__meta-text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .downloads-menu-row__progress {
+      display: block;
+      height: 3px;
+      margin-top: 3px;
+      border-radius: var(--nb-radius-full);
+      overflow: hidden;
+      background: var(--nb-popup-hover);
+    }
+
+    .downloads-menu-row__progress .nb-progress__bar {
+      display: block;
+      background: var(--nb-popup-accent);
+      transition: width 0.2s ease;
+    }
+
+    /* Inline controls sit at the end of the row and stay quiet until hovered. */
+    .downloads-menu-row__actions {
+      display: flex;
+      align-items: center;
+      gap: var(--nb-space-2);
+      flex: none;
+      margin-left: auto;
+      opacity: 0.55;
+      transition: opacity 0.15s ease;
+    }
+
+    .downloads-menu-row:hover .downloads-menu-row__actions,
+    .downloads-menu-row:focus-within .downloads-menu-row__actions {
+      opacity: 1;
+    }
+
+    .downloads-menu-row__action {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border: 0;
+      border-radius: var(--nb-radius-sm);
+      background: transparent;
+      color: var(--nb-popup-text-muted);
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .downloads-menu-row__action:hover {
+      background: var(--nb-popup-hover);
+      color: var(--nb-popup-text);
+    }
+
+    .downloads-menu-row__action--danger:hover {
+      color: var(--nb-danger, #f7768e);
     }
   </style>
 </head>

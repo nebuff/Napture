@@ -98,7 +98,7 @@ describe('onboarding experience settings', () => {
     const settings = buildOnboardingSettings({
       layout: 'arc',
       widgets: allWidgets({ downloads: false }),
-      experience: { adBlock: true, httpsOnly: true, doNotTrack: true, blockCookies: 'all', searchEngine: 'brave', enableAnimations: true }
+      experience: { adBlock: true, httpsOnly: true, doNotTrack: true, blockCookies: 'all', searchEngine: 'brave' }
     });
 
     expect(settings.onboardingComplete).toBe(true);
@@ -260,6 +260,21 @@ describe('onboarding page', () => {
     expect(html).toContain('class="ob-choice__avatar"');
   });
 
+  it('does not animate elements on hover or selection', () => {
+    expect(html).toContain('.ob-shell .nb-card--interactive:hover');
+    expect(html).toContain('.ob-shell .nb-btn:hover');
+    expect(html).toContain('transform: none');
+    expect(html).toContain('transition: none');
+    // Selecting a layout or engine must not play the spring pop animation.
+    expect(html).toContain('.ob-shell .nb-card--interactive.is-selected');
+    expect(html).toContain('animation: none');
+  });
+
+  it('leaves interface animations out of setup', () => {
+    expect(html).not.toContain('Interface animations');
+    expect(html).not.toContain('data-setting="enableAnimations"');
+  });
+
   it('is built from the shared design system', () => {
     expect(html).toContain('data-nb-surface="page"');
     expect(html).toContain('--nb-accent');
@@ -366,7 +381,6 @@ describe('onboarding page', () => {
       'HTTPS-only mode',
       'Do Not Track',
       'Third-party cookies',
-      'Interface animations',
       'Import'
     ]);
     const summary = doc.getElementById('summary').textContent;

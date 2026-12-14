@@ -20,8 +20,11 @@ describe('Download IPC path checks', () => {
   let handlers;
   let ipcMain;
   let deps;
+  let hideOmnibarPopup;
+  let popupWindow;
+  let popupState;
 
-  const event = { sender: { send: jest.fn() } };
+  const event = { sender: { send: jest.fn(), startDrag: jest.fn() } };
 
   function writeFile(dir, name, text = 'x') {
     fs.mkdirSync(dir, { recursive: true });
@@ -45,6 +48,10 @@ describe('Download IPC path checks', () => {
       handle: (channel, fn) => handlers.handle.set(channel, fn)
     };
 
+    hideOmnibarPopup = jest.fn();
+    popupWindow = null;
+    popupState = null;
+
     deps = {
       ipcMain,
       app: { getPath: () => downloadDir, getFileIcon: jest.fn(async () => null) },
@@ -53,6 +60,9 @@ describe('Download IPC path checks', () => {
       shell,
       dialog: {},
       BrowserWindow: { fromWebContents: () => null },
+      getWindowFromWebContents: () => popupWindow,
+      getWindowState: () => popupState,
+      hideOmnibarPopup: (win) => hideOmnibarPopup(win),
       t: (key) => key,
       getSetting: (key, fallback) => (key === 'downloadPath' ? downloadDir : fallback),
       saveDownloadHistory: jest.fn(),
@@ -66,6 +76,7 @@ describe('Download IPC path checks', () => {
     registerDownloadIpc(deps);
     mockOpenSafely.mockClear();
     event.sender.send.mockClear();
+    event.sender.startDrag.mockClear();
   });
 
   afterEach(() => {
@@ -166,5 +177,54 @@ describe('Download IPC path checks', () => {
 
     expect(icon).toBeNull();
     expect(deps.app.getFileIcon).not.toHaveBeenCalled();
+  });
+
+  describe('dragging a finished file out of Napture', () => {
+    function startDrag(itemData) {
+      return handlers.on.get('start-drag-download')(event, itemData);
+    }
+
+    it('starts a native drag for a file inside the download folder', () => {
+      const file = writeFile(downloadDir, 'notes.pdf');
+
+      startDrag({ path: file, name: 'notes.pdf' });
+
+      expect(event.sender.startDrag).toHaveBeenCalledTimes(1);
+      const drag = event.sender.startDrag.mock.calls[0][0];
+      expect(drag.file).toBe(file);
+      expect(typeof drag.icon).toBe('string');
+      expect(drag.icon.endsWith('logo.png')).toBe(true);
+    });
+
+    it('refuses to drag a file outside the download folder', () => {
+      const file = writeFile(outsideDir, 'secret.pdf');
+
+      startDrag({ path: file });
+
+      expect(event.sender.startDrag).not.toHaveBeenCalled();
+      expect(event.sender.send).toHaveBeenCalled();
+    });
+
+    it('closes the downloads menu after a drag that started inside it', () => {
+      const file = writeFile(downloadDir, 'notes.pdf');
+      popupWindow = { isDestroyed: () => false };
+      popupState = { omnibarPopupView: { webContents: event.sender } };
+
+      startDrag({ path: file, name: 'notes.pdf' });
+
+      expect(event.sender.startDrag).toHaveBeenCalledTimes(1);
+      expect(hideOmnibarPopup).toHaveBeenCalledWith(popupWindow);
+    });
+
+    it('leaves a drag that started on a page alone', () => {
+      const file = writeFile(downloadDir, 'notes.pdf');
+      popupWindow = { isDestroyed: () => false };
+      popupState = { omnibarPopupView: { webContents: { other: true } } };
+
+      startDrag({ path: file, name: 'notes.pdf' });
+
+      expect(event.sender.startDrag).toHaveBeenCalledTimes(1);
+      expect(hideOmnibarPopup).not.toHaveBeenCalled();
+    });
   });
 });
