@@ -96,6 +96,9 @@ module.exports = function registerContextMenuIpc(deps) {
           label: child.name || child.id || t('item'),
           enabled: child.enabled !== false
         };
+        // Folder rows keep their id too, so they can be dragged and can take a
+        // bookmark dropped into them.
+        if (child.bookmarkId) entry.bookmarkId = String(child.bookmarkId);
         if (Array.isArray(child.submenu) && child.submenu.length > 0) {
           entry.submenu = buildFolderTemplate(child.submenu);
           return entry;
@@ -142,6 +145,46 @@ module.exports = function registerContextMenuIpc(deps) {
       hideContextMenu(win);
     } catch (err) {
       console.error('[ContextMenu] hide-toolbar-folder-menu error:', err);
+    }
+  });
+
+  // The folder menu is its own view, so a bookmark dragged inside it never
+  // reaches the bookmarks bar as a native drop. The overlay reports the pointer
+  // and the row under it; map the screen point into the chrome window and hand
+  // the drop to the renderer that owns the bar.
+  ipcMain.on('bookmark-menu-drag', (event, data) => {
+    try {
+      const win = getWindowFromWebContents(event.sender) || getMainWindow();
+      if (!win || win.isDestroyed() || !data || !data.id) return;
+      if (!win.webContents || win.webContents.isDestroyed()) return;
+      const bounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
+      const hasPoint = Number.isFinite(data.screenX) && Number.isFinite(data.screenY);
+      const x = hasPoint ? Math.round(data.screenX - bounds.x) : null;
+      const y = hasPoint ? Math.round(data.screenY - bounds.y) : null;
+      const state = getWindowState(win);
+      const menuBounds = state && state.contextMenuView && typeof state.contextMenuView.getBounds === 'function'
+        ? state.contextMenuView.getBounds()
+        : null;
+      const insideMenu = Boolean(menuBounds && x !== null && y !== null &&
+        x >= menuBounds.x && x <= menuBounds.x + menuBounds.width &&
+        y >= menuBounds.y && y <= menuBounds.y + menuBounds.height);
+      const rawPosition = data.menuTarget && data.menuTarget.position;
+      const menuTarget = data.menuTarget && data.menuTarget.id
+        ? {
+          id: String(data.menuTarget.id),
+          position: rawPosition === 'after' || rawPosition === 'inside' ? rawPosition : 'before'
+        }
+        : null;
+      win.webContents.send('bookmark-menu-drag', {
+        id: String(data.id),
+        phase: data.phase === 'end' ? 'end' : 'move',
+        x: x,
+        y: y,
+        insideMenu: insideMenu,
+        menuTarget: menuTarget
+      });
+    } catch (err) {
+      console.error('[ContextMenu] bookmark-menu-drag error:', err);
     }
   });
 

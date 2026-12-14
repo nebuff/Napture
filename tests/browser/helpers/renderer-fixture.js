@@ -29,6 +29,7 @@ const zoomHandlers = [];
 const pasteAndGoHandlers = [];
 const readerModeHandlers = [];
 const toolbarFolderItemHandlers = [];
+const bookmarkMenuDragHandlers = [];
 const closeAllPopupsHandlers = [];
 const windowMaterialHandlers = [];
 
@@ -93,6 +94,7 @@ function installApiMock(options = {}) {
   pasteAndGoHandlers.length = 0;
   readerModeHandlers.length = 0;
   toolbarFolderItemHandlers.length = 0;
+  bookmarkMenuDragHandlers.length = 0;
   closeAllPopupsHandlers.length = 0;
   windowMaterialHandlers.length = 0;
   const overrides = {
@@ -113,6 +115,7 @@ function installApiMock(options = {}) {
     onPasteAndGo: (cb) => { pasteAndGoHandlers.push(cb); return () => {}; },
     onReaderModeState: (cb) => { readerModeHandlers.push(cb); return () => {}; },
     onToolbarFolderItemClicked: (cb) => { toolbarFolderItemHandlers.push(cb); return () => {}; },
+    onBookmarkMenuDrag: (cb) => { bookmarkMenuDragHandlers.push(cb); return () => {}; },
     onCloseAllPopups: (cb) => { closeAllPopupsHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
@@ -227,6 +230,12 @@ function sendToolbarFolderItemClicked(child) {
   for (const handler of toolbarFolderItemHandlers) handler(child);
 }
 
+// Pushes the pointer report the folder menu overlay sends while a bookmark is
+// dragged in it.
+function sendBookmarkMenuDrag(data) {
+  for (const handler of bookmarkMenuDragHandlers) handler(data);
+}
+
 // Fires the dismissal the main process broadcasts when the user presses inside
 // the page (or presses Escape there).
 function sendCloseAllPopups() {
@@ -253,6 +262,7 @@ module.exports = {
   sendPasteAndGo,
   sendReaderModeState,
   sendToolbarFolderItemClicked,
+  sendBookmarkMenuDrag,
   sendCloseAllPopups,
   sendWindowMaterialChanged
 };

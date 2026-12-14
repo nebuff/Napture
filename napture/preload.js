@@ -592,6 +592,14 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   showToolbarFolderMenu: (data) => ipcRenderer.send('show-toolbar-folder-menu', data),
   hideToolbarFolderMenu: () => ipcRenderer.send('hide-toolbar-folder-menu'),
+  // A bookmark dragged in the folder menu: the overlay reports the pointer and
+  // the row under it, and the chrome renders the drop.
+  bookmarkMenuDrag: (data) => ipcRenderer.send('bookmark-menu-drag', data),
+  onBookmarkMenuDrag: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('bookmark-menu-drag', subscription);
+    return () => ipcRenderer.removeListener('bookmark-menu-drag', subscription);
+  },
   setContextMenuHovered: (hovered) => ipcRenderer.send('context-menu-hovered', !!hovered),
   onToolbarFolderItemClicked: (callback) => {
     const subscription = (event, child) => callback(child);

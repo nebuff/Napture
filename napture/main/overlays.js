@@ -649,6 +649,9 @@ function ensureContextMenuOverlay(win, state) {
       background: transparent;
       border: 1px dashed var(--nb-border-strong);
     }
+    /* A row being dragged, and the row that would receive it. */
+    .nb-menu__item.is-dragging { opacity: 0.5; }
+    .nb-menu__item.is-drop-target { background: var(--nb-popup-hover); }
     /* Near the right edge the parent stays under the pointer and the nested
        panel opens to its left. */
     body[data-submenu-side="left"] .nb-menu {
@@ -837,6 +840,86 @@ function ensureContextMenuOverlay(win, state) {
       });
     }
 
+    // Folder menu rows can be dragged. This overlay is its own view, so a drop
+    // here cannot reach the bookmarks bar as a native drop: report the pointer
+    // and the row under it, and the chrome window applies the move.
+    let menuDragId = null;
+    let menuDragRow = null;
+    let menuDragTarget = null;
+
+    function clearMenuDragTarget() {
+      menuDragTarget = null;
+      document.querySelectorAll('.nb-menu__item.is-drop-target').forEach(function(el) {
+        el.classList.remove('is-drop-target');
+      });
+    }
+
+    function reportMenuDrag(phase, event, target, dragId) {
+      const id = dragId || menuDragId;
+      if (!id || !window.naptureAPI || typeof window.naptureAPI.bookmarkMenuDrag !== 'function') return;
+      window.naptureAPI.bookmarkMenuDrag({
+        id: id,
+        phase: phase,
+        screenX: event.screenX,
+        screenY: event.screenY,
+        menuTarget: target && target.id ? { id: target.id, position: target.position } : null
+      });
+    }
+
+    function menuRowPosition(row, event) {
+      const rect = row.getBoundingClientRect();
+      const relY = event.clientY - rect.top;
+      if (rect.height > 0 && relY > rect.height * 0.25 && relY < rect.height * 0.75) return 'inside';
+      if (rect.height > 0 && relY >= rect.height * 0.5) return 'after';
+      return 'before';
+    }
+
+    document.addEventListener('dragstart', function(event) {
+      const row = event.target && event.target.closest ? event.target.closest('.nb-menu__item[data-bookmark-id]') : null;
+      if (!row) return;
+      menuDragId = row.getAttribute('data-bookmark-id');
+      menuDragRow = row;
+      clearMenuDragTarget();
+      row.classList.add('is-dragging');
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        try { event.dataTransfer.setData('text/plain', menuDragId); } catch (err) {}
+      }
+      reportMenuDrag('move', event, null);
+    });
+
+    document.addEventListener('dragover', function(event) {
+      if (!menuDragId) return;
+      if (event.preventDefault) event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      const row = event.target && event.target.closest ? event.target.closest('.nb-menu__item[data-bookmark-id]') : null;
+      if (!row || row.getAttribute('data-bookmark-id') === menuDragId) {
+        clearMenuDragTarget();
+        return;
+      }
+      if (menuDragTarget && menuDragTarget.row === row) return;
+      clearMenuDragTarget();
+      menuDragTarget = { row: row, id: row.getAttribute('data-bookmark-id'), position: menuRowPosition(row, event) };
+      row.classList.add('is-drop-target');
+    });
+
+    document.addEventListener('drag', function(event) {
+      if (!menuDragId) return;
+      reportMenuDrag('move', event, menuDragTarget);
+    });
+
+    document.addEventListener('dragend', function(event) {
+      if (!menuDragId) return;
+      const dragId = menuDragId;
+      const target = menuDragTarget ? { id: menuDragTarget.id, position: menuDragTarget.position } : null;
+      menuDragId = null;
+      clearMenuDragTarget();
+      if (menuDragRow) menuDragRow.classList.remove('is-dragging');
+      menuDragRow = null;
+      reportMenuDrag('end', event, target, dragId);
+      triggerAction(-1);
+    });
+
     // Hover-opened menus close as soon as the pointer leaves the menu; the
     // folder's own leave handler closes them when the pointer never entered.
     document.addEventListener('mouseenter', function() {
@@ -848,6 +931,8 @@ function ensureContextMenuOverlay(win, state) {
       if (hoverCloseEnabled) reportMenuHover(true);
     }, { passive: true });
     document.addEventListener('mouseleave', function() {
+      // A drag that leaves the menu must keep the menu up until the drop lands.
+      if (menuDragId) return;
       if (!hoverCloseEnabled) return;
       reportMenuHover(false);
       triggerAction(-1);
@@ -956,6 +1041,11 @@ function showCustomContextMenu(template, x, y, webContentsTarget, options) {
         const iconHtml = typeof item.icon === 'string' && item.icon
           ? `<span class="nb-menu__icon" aria-hidden="true">${item.icon}</span>`
           : '';
+        // A bookmark row can be dragged out of the menu. Its id travels to the
+        // chrome window, which owns the bookmarks bar and applies the move.
+        const dragAttrs = item.bookmarkId
+          ? ` data-bookmark-id="${escapeHtml(String(item.bookmarkId))}" draggable="true"`
+          : '';
 
         if (children.length > 0) {
           // Reserve this panel's slot before rendering its rows: deeper panels
@@ -966,7 +1056,7 @@ function showCustomContextMenu(template, x, y, webContentsTarget, options) {
           const submenu = renderItems(children);
           submenus[submenuIndex] = { html: submenu.html, height: submenu.height };
           html += `
-            <button type="button" class="nb-menu__item has-submenu${isDisabled ? ' is-disabled' : ''}" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-submenu="${submenuIndex}"${isDisabled ? ' aria-disabled="true"' : ''}>
+            <button type="button" class="nb-menu__item has-submenu${isDisabled ? ' is-disabled' : ''}" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-submenu="${submenuIndex}"${dragAttrs}${isDisabled ? ' aria-disabled="true"' : ''}>
               ${iconHtml}
               <span class="nb-menu__label">${escapeHtml(label)}</span>
               <span class="nb-menu__chevron" aria-hidden="true"></span>
@@ -982,7 +1072,7 @@ function showCustomContextMenu(template, x, y, webContentsTarget, options) {
           : '';
 
         html += `
-          <button type="button" class="nb-menu__item${isDisabled ? ' is-disabled' : ''}" role="menuitem"${isDisabled ? ' aria-disabled="true"' : ''} onclick="if(!this.classList.contains('is-disabled')) { triggerAction(${actionIndex}); }">
+          <button type="button" class="nb-menu__item${isDisabled ? ' is-disabled' : ''}" role="menuitem"${dragAttrs}${isDisabled ? ' aria-disabled="true"' : ''} onclick="if(!this.classList.contains('is-disabled')) { triggerAction(${actionIndex}); }">
             ${iconHtml}
             <span class="nb-menu__label">${escapeHtml(label)}</span>
             ${accelHtml}

@@ -146,6 +146,8 @@ function folderMenuItems(children) {
       const nested = folderMenuItems(child.children);
       items.push({
         name: child.title || t('folder'),
+        // The id lets a menu row be a drag source and a drop target too.
+        bookmarkId: child.id || null,
         submenu: nested.length > 0 ? nested : [{ name: t('folder_menu_empty'), enabled: false }]
       });
       return;
@@ -1966,6 +1968,140 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.onTa
   });
 }
 
+// ----------------------------------------------------
+// Bookmarks dragged out of an open folder menu
+// The folder menu is drawn in its own overlay view, so a drop inside it never
+// reaches this page as a native drop. The overlay reports the pointer and the
+// row under it, and the move runs here with the same rules the bar uses.
+// ----------------------------------------------------
+
+// Which side of a row the pointer sits on. The middle band means "put it
+// inside" (a folder, or a new folder around a link), as on the bar.
+function bookmarkDropPosition(targetType, rect, clientY) {
+  const height = rect && Number.isFinite(rect.height) ? rect.height : 0;
+  const relY = rect && Number.isFinite(rect.top) && Number.isFinite(clientY) ? clientY - rect.top : 0;
+  if (height > 0 && relY > height * 0.25 && relY < height * 0.75) return 'inside';
+  if (height > 0 && relY >= height * 0.5) return 'after';
+  return 'before';
+}
+
+// Moves one bookmark to a drop position. position is 'before', 'after',
+// 'inside', or null for the end of the bookmarks bar.
+function moveBookmarkByDrop(draggedId, targetId, position) {
+  if (!draggedId) return false;
+  const list = (typeof window !== 'undefined' && Array.isArray(window.customBookmarks)) ? window.customBookmarks : customBookmarks;
+  const foundDrag = findBookmark(list, draggedId);
+  if (!foundDrag) return false;
+  const itemToMove = foundDrag.item;
+
+  if (!targetId) {
+    foundDrag.list.splice(foundDrag.index, 1);
+    list.push(itemToMove);
+    return true;
+  }
+  if (targetId === draggedId) return false;
+  // A folder cannot land inside itself.
+  if (itemToMove.type === 'folder' && isDescendant(draggedId, targetId)) return false;
+
+  foundDrag.list.splice(foundDrag.index, 1);
+  // The list shifted after the removal, so look the target up again.
+  const target = findBookmark(list, targetId);
+  if (!target) {
+    list.push(itemToMove);
+    return true;
+  }
+
+  if (position === 'inside') {
+    if (target.item.type === 'folder' || Array.isArray(target.item.children)) {
+      if (!Array.isArray(target.item.children)) target.item.children = [];
+      target.item.children.push(itemToMove);
+      if (!isFolderHoverEnabled()) target.item.isOpen = true;
+    } else {
+      // Wrapping a link in a new folder matches a merge drop on the bar.
+      const existingItem = JSON.parse(JSON.stringify(target.item));
+      const newFolder = {
+        id: 'b-' + Date.now() + '-f',
+        type: 'folder',
+        title: t('new_folder'),
+        isOpen: true,
+        children: [existingItem, itemToMove],
+        _pendingRename: true
+      };
+      target.list.splice(target.index, 1, newFolder);
+    }
+  } else if (position === 'after') {
+    target.list.splice(target.index + 1, 0, itemToMove);
+  } else {
+    target.list.splice(target.index, 0, itemToMove);
+  }
+  return true;
+}
+
+function bookmarkRowAtPoint(x, y) {
+  if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return null;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const el = document.elementFromPoint(x, y);
+  return el && el.closest ? el.closest('.bookmark-item') : null;
+}
+
+function clearMenuDragHover() {
+  if (typeof document === 'undefined') return;
+  const container = (typeof bookmarksContainer !== 'undefined' && bookmarksContainer) || document.getElementById('bookmarks-container');
+  if (!container || !container.querySelectorAll) return;
+  container.querySelectorAll('.drop-target-top, .drop-target-bottom, .drop-target-merge, .shift-down, .shift-up').forEach((el) => {
+    el.classList.remove('drop-target-top', 'drop-target-bottom', 'drop-target-merge', 'shift-down', 'shift-up');
+  });
+}
+
+function handleBookmarkMenuDrag(data) {
+  if (!data || !data.id || typeof document === 'undefined') return;
+  if (!Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
+  const draggedId = String(data.id);
+  const menuTarget = data.menuTarget && data.menuTarget.id
+    ? { id: String(data.menuTarget.id), position: data.menuTarget.position }
+    : null;
+
+  if (data.phase !== 'end') {
+    clearMenuDragHover();
+    // The overlay draws its own highlight for its rows.
+    if (menuTarget || data.insideMenu) return;
+    const row = bookmarkRowAtPoint(data.x, data.y);
+    if (!row || row.dataset.id === draggedId) return;
+    const position = bookmarkDropPosition(row.dataset.type, row.getBoundingClientRect(), data.y);
+    row.classList.add(position === 'inside' ? 'drop-target-merge' : (position === 'after' ? 'drop-target-bottom' : 'drop-target-top'));
+    return;
+  }
+
+  clearMenuDragHover();
+  let targetId = null;
+  let position = null;
+  if (menuTarget) {
+    targetId = menuTarget.id;
+    position = menuTarget.position;
+  } else if (!data.insideMenu) {
+    const row = bookmarkRowAtPoint(data.x, data.y);
+    if (row) {
+      targetId = row.dataset.id;
+      position = bookmarkDropPosition(row.dataset.type, row.getBoundingClientRect(), data.y);
+    }
+  } else {
+    // Released inside the menu but not on a row: keep the bookmark where it is.
+    return;
+  }
+  if (targetId === draggedId) return;
+  if (moveBookmarkByDrop(draggedId, targetId, position)) {
+    saveBookmarks();
+    renderCustomBookmarks();
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.handleBookmarkMenuDrag = handleBookmarkMenuDrag;
+  if (window.naptureAPI && typeof window.naptureAPI.onBookmarkMenuDrag === 'function') {
+    window.naptureAPI.onBookmarkMenuDrag(handleBookmarkMenuDrag);
+  }
+}
+
 // Drag & Drop into Bookmarks
 const targetBookmarksContainer = (typeof bookmarksContainer !== 'undefined' && bookmarksContainer) || (typeof document !== 'undefined' ? document.getElementById('bookmarks-container') : null);
 if (targetBookmarksContainer) {
@@ -2111,7 +2247,8 @@ if (targetBookmarksContainer) {
       return;
     }
     
-    // Check if dragging a bookmark (reorder/move)
+    // Check if dragging a bookmark (reorder/move). A menu drag runs the same
+    // move through moveBookmarkByDrop, so both paths share one rule set.
     try {
       const raw = e.dataTransfer.getData('application/json');
       if (raw) {
@@ -2119,73 +2256,21 @@ if (targetBookmarksContainer) {
         if (parsed.source === 'bookmark') {
           const draggedId = parsed.id;
           const dropTarget = e.target.closest('.bookmark-item');
-          const currentList = (typeof window !== 'undefined' && Array.isArray(window.customBookmarks)) ? window.customBookmarks : customBookmarks;
-          
           if (draggedId) {
-            const foundDrag = findBookmark(currentList, draggedId);
-            if (foundDrag) {
-              const itemToMove = foundDrag.item;
-              
-              if (dropTarget && dropTarget.dataset.id !== draggedId) {
-                const targetId = dropTarget.dataset.id;
-                const targetType = dropTarget.dataset.type;
-                
-                // Prevent dropping folder into its own descendant
-                if (itemToMove.type === 'folder' && isDescendant(draggedId, targetId)) {
-                  dropTarget?.classList.remove('drop-target-top', 'drop-target-bottom');
-                  const allBms = Array.from(bookmarksContainer.querySelectorAll('.bookmark-item'));
-                  allBms.forEach(t => t.classList.remove('shift-down', 'shift-up'));
-                  return;
-                }
-
-                const rect = dropTarget.getBoundingClientRect();
-                const h = rect.height;
-                const relY = e.clientY - rect.top;
-                const isMergeZone = relY > h * 0.25 && relY < h * 0.75;
-                const isAbove = isMergeZone ? (relY <= h * 0.25) : (relY < h * 0.5);
-                
-                const tgtFound = findBookmark(currentList, targetId);
-                if (tgtFound) {
-                  foundDrag.list.splice(foundDrag.index, 1);
-                  
-                  // Re-find target because list might have shifted
-                  const finalTgt = findBookmark(currentList, targetId);
-                  if (finalTgt) {
-                    if (isMergeZone) {
-                      if (targetType === 'folder') {
-                        if (!finalTgt.item.children) finalTgt.item.children = [];
-                        finalTgt.item.children.push(itemToMove);
-                        if (!isFolderHoverEnabled()) {
-                          finalTgt.item.isOpen = true;
-                        }
-                      } else {
-                        const existingItem = JSON.parse(JSON.stringify(finalTgt.item));
-                        const newFolder = {
-                          id: 'b-' + Date.now() + '-f',
-                          type: 'folder',
-                          title: t('new_folder'),
-                          isOpen: true,
-                          children: [existingItem, itemToMove],
-                          _pendingRename: true
-                        };
-                        finalTgt.list.splice(finalTgt.index, 1, newFolder);
-                      }
-                    } else {
-                      if (isAbove) {
-                        finalTgt.list.splice(finalTgt.index, 0, itemToMove);
-                      } else {
-                        finalTgt.list.splice(finalTgt.index + 1, 0, itemToMove);
-                      }
-                    }
-                  } else {
-                    currentList.push(itemToMove);
-                  }
-                }
-              } else if (!dropTarget) {
-                foundDrag.list.splice(foundDrag.index, 1);
-                currentList.push(itemToMove);
-              }
+            let targetId = null;
+            let position = null;
+            if (dropTarget && dropTarget.dataset.id !== draggedId) {
+              targetId = dropTarget.dataset.id;
+              const rect = dropTarget.getBoundingClientRect();
+              const h = rect.height;
+              const relY = e.clientY - rect.top;
+              const isMergeZone = h > 0 && relY > h * 0.25 && relY < h * 0.75;
+              position = isMergeZone ? 'inside' : (relY < h * 0.5 ? 'before' : 'after');
             }
+            // A drop on the dragged row itself, or on no row at all, falls back
+            // to the end of the bar as before.
+            if (!dropTarget) moveBookmarkByDrop(draggedId, null, null);
+            else if (targetId !== draggedId) moveBookmarkByDrop(draggedId, targetId, position);
           }
           
           dropTarget?.classList.remove('drop-target-top', 'drop-target-bottom');
