@@ -247,6 +247,45 @@ function segmented(options = {}) {
 }
 
 /**
+ * `.nb-input-group` search field: one bordered surface, a leading search icon,
+ * and an unstyled input inside it. Every internal page uses this builder so
+ * search fields cannot drift apart.
+ */
+function searchField(options = {}) {
+  const {
+    id = '',
+    name = '',
+    placeholder = '',
+    label = placeholder,
+    value,
+    className = '',
+    inputClassName = '',
+    type = 'text',
+    autocomplete = 'off',
+    attrs: extra = {}
+  } = options;
+
+  const classes = ['nb-input-group'];
+  if (className) classes.push(className);
+  const inputClasses = ['nb-input'];
+  if (inputClassName) inputClasses.push(inputClassName);
+
+  const idAttr = id ? ` id="${escapeHtml(id)}"` : '';
+  const nameAttr = name ? ` name="${escapeHtml(name)}"` : '';
+  const placeholderAttr = placeholder ? ` placeholder="${escapeHtml(placeholder)}"` : '';
+  const labelAttr = label ? ` aria-label="${escapeHtml(label)}"` : '';
+  const valueAttr = value !== undefined && value !== null && value !== ''
+    ? ` value="${escapeHtml(String(value))}"`
+    : '';
+  const extraAttrs = attrs(extra);
+
+  return `<div class="${classes.join(' ')}">`
+    + icon('search', { size: 15 })
+    + `<input type="${escapeHtml(type)}" class="${inputClasses.join(' ')}"${idAttr}${nameAttr}${placeholderAttr}${labelAttr}${valueAttr} autocomplete="${escapeHtml(autocomplete)}"${extraAttrs ? ` ${extraAttrs}` : ''}>`
+    + '</div>';
+}
+
+/**
  * `.nb-empty` feedback state. Every list should render one when it has no
  * rows, so pages never hand-write an empty state.
  */
@@ -282,5 +321,6 @@ module.exports = {
   nav,
   sidebar,
   segmented,
+  searchField,
   emptyState
 };

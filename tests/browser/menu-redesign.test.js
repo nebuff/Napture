@@ -12,8 +12,11 @@ describe('Popup menu redesign', () => {
   const renderer = read('napture/renderer/renderer.js');
   const bookmarks = read('napture/renderer/bookmarks.js');
   const shell = read('napture/renderer/index.html');
+  const omnibar = read('napture/renderer/omnibar-popup.html');
   const downloads = read('napture/downloads-ui.js');
   const history = read('napture/history-ui.js');
+  const downloadsPage = read('napture/pages/downloads-page.js');
+  const historyPage = read('napture/pages/history-page.js');
   const settings = read('napture/settings-ui.js') + read('napture/pages/settings-page.js');
 
   it('paints menus with the page palette instead of a fixed gradient', () => {
@@ -39,9 +42,15 @@ describe('Popup menu redesign', () => {
     expect(chrome).toMatch(/\.toolbar-folder-dropdown \{[^}]*backdrop-filter:\s*blur\(20px\)/);
 
     expect(settings).toMatch(/\.customizer-context-menu \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+    expect(designSystem).toContain('background: color-mix(in srgb, var(--nb-popup-glass, var(--nb-popup-bg)) 68%, transparent);');
     [downloads, history].forEach((source) => {
-      expect(source).toMatch(/\.popover-menu \{[^}]*background:\s*var\(--nb-popup-glass/);
-      expect(source).toMatch(/\.popover-menu \{[^}]*backdrop-filter:\s*blur\(20px\)/);
+      expect(source).toContain('.row-menu {');
+      expect(source).not.toContain('.popover-menu {');
+    });
+    [downloadsPage, historyPage].forEach((source) => {
+      // Action menus reuse the global menu skin instead of a local copy.
+      expect(source).toContain('class="nb-menu row-menu"');
+      expect(source).toContain('nb-menu__item');
     });
   });
 
@@ -58,13 +67,27 @@ describe('Popup menu redesign', () => {
 
     expect(read('napture/renderer/index.html')).toContain('../alpha-safe-blur.js');
     expect(read('napture/renderer/omnibar-popup.html')).toContain('../alpha-safe-blur.js');
+    // Widget cards and the compact icon-hover menu share the same glass.
+    expect(chrome).toContain('html.nb-alpha-blur .activity-card');
+    expect(chrome).toContain('html.nb-alpha-blur .active-widgets-content.is-compact.active-widget-menu-open .active-widgets-cards');
+    // The compact widget strip opens a native overlay whose container drops the
+    // nb-menu class, so the glass blur has to be declared on it directly.
+    expect(omnibar).toMatch(/#popup-container\.active-widgets-overlay \{[^}]*backdrop-filter: blur\(24px\) saturate\(150%\)/);
+    expect(omnibar).toContain('html.nb-alpha-blur #popup-container.active-widgets-overlay');
     expect(settings).toContain('html.nb-alpha-blur .customizer-context-menu');
     expect(settings).toContain('<script src="napture://pages/shared-ui.js"></script>');
     [downloads, history].forEach((source) => {
-      expect(source).toContain('html.nb-alpha-blur .popover-menu');
+      expect(source).not.toContain('.popover-menu');
       expect(source).toContain('<script src="napture://pages/shared-ui.js"></script>');
     });
+    [downloadsPage, historyPage].forEach((source) => {
+      expect(source).toContain('class="nb-menu row-menu"');
+    });
     expect(main).toContain('getAlphaSafeBlurScript');
+    // Every floating menu shares one deeper tint; downloads and history get it
+    // from the same design-system rule as the context menu.
+    expect(designSystem).toContain('background: color-mix(in srgb, var(--nb-popup-glass, var(--nb-popup-bg)) 68%, transparent);');
+    expect(main).not.toContain('captureMenuBackdrop');
   });
 
   it('uses flat rows and drawn chevrons for nested panels', () => {
@@ -149,13 +172,18 @@ describe('Popup menu redesign', () => {
     expect(chrome).toContain('.omnibar-popup-footer-btn');
   });
 
-  it('paints internal page action menus from the same popup tokens', () => {
+  it('paints internal page action menus with the shared menu component', () => {
     [downloads, history].forEach((source) => {
-      expect(source).toContain('.popover-menu {');
-      expect(source).toContain('background: var(--nb-popup-glass, var(--nb-popup-bg))');
-      expect(source).toContain('box-shadow: var(--nb-popup-shadow)');
-      expect(source).toContain('height: var(--nb-control-sm)');
+      expect(source).toContain('.row-menu {');
+      expect(source).not.toContain('.popover-menu {');
       expect(source).not.toContain('background-color: #1f202c');
+    });
+
+    [downloadsPage, historyPage].forEach((source) => {
+      expect(source).toContain('class="nb-menu row-menu"');
+      expect(source).toContain('class="nb-menu__item');
+      expect(source).toContain('class="nb-menu__label"');
+      expect(source).not.toContain('class="popover-menu"');
     });
 
     expect(settings).toContain('.customizer-context-menu {');

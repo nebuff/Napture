@@ -232,6 +232,12 @@ describe('Design system - component catalogue', () => {
     expect(css).toMatch(/\.nb-sidebar__nav \.nb-nav\s*\{[^}]*min-height:\s*0;[^}]*overflow-x:\s*hidden;/);
   });
 
+  it('keeps input groups to one surface in every input state', () => {
+    expect(css).toMatch(/\.nb-input-group \{[^}]*background-color: var\(--nb-bg-input\);/);
+    expect(css).toMatch(/\.nb-input-group \.nb-input:focus,[\s\S]*?background-color: transparent;/);
+    expect(css).toMatch(/\.nb-input-group \.nb-input:focus,\s*\n\s*\.nb-input-group \.nb-input:active \{[\s\S]*?box-shadow: none;/);
+  });
+
   it('keeps animation definitions in the system layer', () => {
     ['nb-spin', 'nb-fade-in', 'nb-pop-in', 'nb-modal-in', 'nb-indeterminate',
       'nb-check-pop', 'nb-select-pop']

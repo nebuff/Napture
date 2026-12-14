@@ -178,16 +178,20 @@
       });
 
       Object.keys(groups).forEach(label => {
-        const groupSec = document.createElement('div');
-        groupSec.className = 'group-section';
+        const groupSec = document.createElement('section');
+        groupSec.className = 'nb-section group-section';
 
-        const titleEl = document.createElement('div');
-        titleEl.className = 'group-title';
+        const headerEl = document.createElement('header');
+        headerEl.className = 'nb-section__header';
+
+        const titleEl = document.createElement('h2');
+        titleEl.className = 'nb-section__title';
         titleEl.textContent = label;
-        groupSec.appendChild(titleEl);
+        headerEl.appendChild(titleEl);
+        groupSec.appendChild(headerEl);
 
         const cardGroup = document.createElement('div');
-        cardGroup.className = 'card-group';
+        cardGroup.className = 'nb-card nb-card--list';
 
         groups[label].forEach(item => {
           const row = createDownloadRow(item);
@@ -209,16 +213,20 @@
       });
 
       Object.keys(groups).forEach(label => {
-        const groupSec = document.createElement('div');
-        groupSec.className = 'group-section';
+        const groupSec = document.createElement('section');
+        groupSec.className = 'nb-section group-section';
 
-        const titleEl = document.createElement('div');
-        titleEl.className = 'group-title';
+        const headerEl = document.createElement('header');
+        headerEl.className = 'nb-section__header';
+
+        const titleEl = document.createElement('h2');
+        titleEl.className = 'nb-section__title';
         titleEl.textContent = label;
-        groupSec.appendChild(titleEl);
+        headerEl.appendChild(titleEl);
+        groupSec.appendChild(headerEl);
 
         const cardGroup = document.createElement('div');
-        cardGroup.className = 'card-group';
+        cardGroup.className = 'nb-card nb-card--list';
 
         groups[label].forEach(item => {
           const row = createDownloadRow(item);
@@ -232,9 +240,9 @@
 
     function createDownloadRow(item) {
       const row = document.createElement('div');
-      row.className = 'download-row history-row';
+      row.className = 'nb-list-item download-row history-row';
       row.dataset.id = item.id;
-      if (selectedIds.has(item.id)) row.classList.add('selected');
+      if (selectedIds.has(item.id)) row.classList.add('is-active');
 
       const isDownloading = !item.completed && !item.cancelled;
       const typeClass = getFileTypeClass(item.name);
@@ -258,7 +266,7 @@
       if (item.iconUrl) {
         iconHtml = '<img class="file-icon-img" src="' + escapeHtml(item.iconUrl) + '" alt="" style="width: 100%; height: 100%; object-fit: contain;" />';
       } else {
-        iconHtml = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a9b1d6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
+        iconHtml = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
       }
 
       let progressLine = '';
@@ -268,47 +276,48 @@
 
       const isChecked = selectedIds.has(item.id) ? 'checked' : '';
       const actionItemHtml = isDownloading
-        ? '<button class="nb-btn popover-item danger btn-cancel-dl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span>' + escapeHtml(T('cancel_download')) + '</span></button>'
-        : '<button class="nb-btn popover-item danger btn-delete-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>' + escapeHtml(T('remove_from_list')) + '</span></button>';
+        ? '<button type="button" role="menuitem" class="nb-menu__item btn-cancel-dl"><span class="nb-menu__icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span><span class="nb-menu__label">' + escapeHtml(T('cancel_download')) + '</span></button>'
+        : '<button type="button" role="menuitem" class="nb-menu__item btn-delete-item"><span class="nb-menu__icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></span><span class="nb-menu__label">' + escapeHtml(T('remove_from_list')) + '</span></button>';
 
       row.innerHTML = `
-        <div class="checkbox-cell">
+        <label class="nb-checkbox row-check">
           <input type="checkbox" class="row-chk" data-id="${escapeHtml(item.id)}" ${isChecked}>
-        </div>
+        </label>
         <div class="time-cell">${timeStr}</div>
-        <div class="favicon-cell" data-path="${escapeHtml(item.path || '')}">
+        <div class="nb-list-item__icon favicon-cell" data-path="${escapeHtml(item.path || '')}">
           ${iconHtml}
         </div>
-        <div class="info-cell">
-          <span class="row-title" title="${safeTitle}">${safeTitle}</span>
-          <span class="row-domain">${subtext}</span>
+        <div class="nb-list-item__body info-cell">
+          <span class="nb-list-item__title row-title" title="${safeTitle}">${safeTitle}</span>
+          <span class="nb-list-item__desc row-domain">${subtext}</span>
         </div>
         <div class="actions-cell">
-          <button class="nb-btn icon-btn btn-show-folder" title="${T('show_in_folder')}" data-action="open-folder">
+          <button class="nb-icon-btn btn-show-folder" title="${T('show_in_folder')}" aria-label="${T('show_in_folder')}" data-action="open-folder">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
             </svg>
           </button>
-          <button class="nb-btn icon-btn action-menu-btn" title="${T('more_options')}">
+          <button class="nb-icon-btn action-menu-btn" title="${T('more_options')}" aria-label="${T('more_options')}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="5" r="1.5"></circle>
               <circle cx="12" cy="12" r="1.5"></circle>
               <circle cx="12" cy="19" r="1.5"></circle>
             </svg>
           </button>
-          <div class="popover-menu">
-            <button class="nb-btn popover-item btn-open-file">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-              <span>${T('open_file')}</span>
+          <div class="nb-menu row-menu">
+            <button type="button" role="menuitem" class="nb-menu__item btn-open-file">
+              <span class="nb-menu__icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg></span>
+              <span class="nb-menu__label">${T('open_file')}</span>
             </button>
-            <button class="nb-btn popover-item btn-pop-folder">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-              <span>${T('show_in_folder')}</span>
+            <button type="button" role="menuitem" class="nb-menu__item btn-pop-folder">
+              <span class="nb-menu__icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg></span>
+              <span class="nb-menu__label">${T('show_in_folder')}</span>
             </button>
-            <button class="nb-btn popover-item btn-copy-url">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-              <span>${T('copy_download_link')}</span>
+            <button type="button" role="menuitem" class="nb-menu__item btn-copy-url">
+              <span class="nb-menu__icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></span>
+              <span class="nb-menu__label">${T('copy_download_link')}</span>
             </button>
+            <div class="nb-menu__divider" role="separator"></div>
             ${actionItemHtml}
           </div>
         </div>
@@ -335,10 +344,10 @@
           e.stopPropagation();
           if (chk.checked) {
             selectedIds.add(item.id);
-            row.classList.add('selected');
+            row.classList.add('is-active');
           } else {
             selectedIds.delete(item.id);
-            row.classList.remove('selected');
+            row.classList.remove('is-active');
           }
           updateBatchBar();
         });
@@ -368,13 +377,13 @@
 
       // Popover actions
       const actionBtn = row.querySelector('.action-menu-btn');
-      const popover = row.querySelector('.popover-menu');
+      const popover = row.querySelector('.row-menu');
 
       if (actionBtn && popover) {
         actionBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           const wasActive = popover.classList.contains('active');
-          document.querySelectorAll('.popover-menu.active').forEach(p => {
+          document.querySelectorAll('.row-menu.active').forEach(p => {
             p.classList.remove('active');
             const parentRow = p.closest('.download-row');
             if (parentRow) parentRow.classList.remove('popover-open');
@@ -463,7 +472,7 @@
         selectedIds.clear();
         document.querySelectorAll('.row-chk').forEach(c => {
           c.checked = false;
-          c.closest('.download-row').classList.remove('selected');
+          c.closest('.download-row').classList.remove('is-active');
         });
         updateBatchBar();
       });
@@ -497,7 +506,7 @@
 
     // Close open popovers when clicking elsewhere
     document.addEventListener('click', () => {
-      document.querySelectorAll('.popover-menu.active').forEach(p => {
+      document.querySelectorAll('.row-menu.active').forEach(p => {
         p.classList.remove('active');
         const parentRow = p.closest('.download-row');
         if (parentRow) parentRow.classList.remove('popover-open');

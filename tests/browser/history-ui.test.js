@@ -29,6 +29,44 @@ describe('Full Screen History UI (buildHistoryPage)', () => {
     expect(html).toContain('<script src="napture://pages/shared-ui.js"></script>');
   });
 
+  it('builds the page from the shared shell, form, button, modal and list components', () => {
+    const html = buildHistoryPage();
+
+    expect(html).toContain('class="nb-app"');
+    expect(html).toContain('class="nb-shell"');
+    expect(html).toContain('class="nb-main"');
+    expect(html).toContain('class="nb-page__scroll nb-scroll"');
+    expect(html).toContain('class="nb-content"');
+    expect(html).toContain('class="nb-input-group search-field"');
+    expect(html).toContain('class="nb-input"');
+    expect(html).toContain('class="nb-card batch-bar"');
+    expect(html).toContain('class="nb-empty empty-state"');
+    expect(html).toContain('class="nb-modal"');
+    expect(html).toContain('class="nb-checkbox clear-option"');
+    expect(html).toContain('nb-btn--danger');
+
+    // Match the chrome and native context menus, which render in Outfit.
+    expect(html).toContain('family=Outfit');
+    expect(html).not.toContain('family=Inter');
+
+    expect(html).not.toContain('class="main-area"');
+    expect(html).not.toContain('class="modal-overlay"');
+    expect(html).not.toContain('class="popover-menu"');
+  });
+
+  it('renders rows with the shared list, checkbox and menu components', () => {
+    expect(pageScript).toContain("row.className = 'nb-list-item history-row'");
+    expect(pageScript).toContain('class="nb-checkbox row-check"');
+    expect(pageScript).toContain('class="nb-list-item__title row-title"');
+    expect(pageScript).toContain('class="nb-list-item__desc row-domain"');
+    expect(pageScript).toContain('class="nb-menu row-menu"');
+    expect(pageScript).toContain('class="nb-menu__item');
+    expect(pageScript).toContain('class="nb-menu__icon"');
+    expect(pageScript).toContain('class="nb-menu__divider"');
+    expect(pageScript).toContain('role="menuitem"');
+    expect(pageScript).toContain('class="nb-icon-btn action-menu-btn"');
+  });
+
   it('includes clear browsing data modal elements', () => {
     const html = buildHistoryPage();
 

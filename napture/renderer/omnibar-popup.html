@@ -45,16 +45,29 @@
       padding: 8px;
       box-sizing: border-box;
       overflow: auto;
-      background: var(--nb-popup-glass, var(--popup-bg));
+      /* This surface replaces the nb-menu class, so it needs the glass blur
+         explicitly. A lighter tint lets the window material read through. */
+      background: color-mix(in srgb, var(--nb-popup-glass, var(--popup-bg)) 70%, transparent);
+      backdrop-filter: blur(24px) saturate(150%);
+      -webkit-backdrop-filter: blur(24px) saturate(150%);
       border: 1px solid var(--popup-border);
       border-radius: 14px;
       -webkit-app-region: no-drag;
+    }
+    html.nb-alpha-blur #popup-container.active-widgets-overlay {
+      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
     }
     #popup-container.active-widgets-overlay .activity-cards-container {
       display: flex !important;
       width: 100%;
       margin: 0;
       padding: 0;
+    }
+    /* The cards are most of the visible surface; keep them glassy too so the
+       blurred backdrop reads through the menu instead of only in its padding. */
+    #popup-container.active-widgets-overlay .activity-card {
+      background: color-mix(in srgb, var(--nb-popup-glass, var(--popup-bg)) 64%, transparent);
     }
   </style>
 </head>

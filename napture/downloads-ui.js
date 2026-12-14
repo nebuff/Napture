@@ -81,262 +81,158 @@ function buildDownloadsPage() {
   ${i18n && i18n.clientLocaleScript ? i18n.clientLocaleScript(lang) : ''}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     /* Tokens, reset and component library: napture/styles/design-system.css */
     ${getDesignSystemCss()}
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    
     ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: var(--bg-app); }
-    ::-webkit-scrollbar-thumb { background: #2E2F3E; border-radius: 4px; }
-    ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+    ::-webkit-scrollbar-track { background: var(--nb-bg-app); }
+    ::-webkit-scrollbar-thumb { background: var(--nb-border-strong); border-radius: var(--nb-radius-full); }
+    ::-webkit-scrollbar-thumb:hover { background: var(--nb-accent); }
 
+    /* Chrome, the context menus and these pages share the Outfit face. */
     body {
-      background-color: var(--bg-app);
-      color: var(--text-primary);
-      font-family: var(--font-main);
-      font-size: 13px;
-      line-height: 1.5;
-      display: flex;
+      --nb-font-sans: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       height: 100vh;
       overflow: hidden;
       user-select: none;
-      -webkit-font-smoothing: antialiased;
     }
 
-    /* The sidebar shell, rows and badges come from the design system:
-       napture/src/components/elements.js renders them. */
-
-    /* Main Content Area */
-    .main-area {
-      flex-grow: 1;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-
-    /* Sticky Search Bar Header */
+    /* Sticky search header. The input itself is the shared .nb-input-group. */
     .top-bar {
       height: 61px;
-      background-color: var(--bg-app);
-      border-bottom: 1px solid var(--border-color);
+      background-color: var(--nb-bg-app);
+      border-bottom: 1px solid var(--nb-border-subtle);
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      padding: 0 36px;
+      padding: 0 var(--nb-space-10);
       flex-shrink: 0;
     }
 
-    .search-input-wrapper {
-      position: relative;
+    .search-field {
       width: 100%;
       max-width: 460px;
     }
 
-    input[type="text"].search-input, .search-input {
-      width: 100%;
-      background-color: var(--bg-input);
-      border: 1px solid var(--border-color);
-      border-radius: 10px;
-      color: var(--text-primary);
-      padding: 8px 12px 8px 36px !important;
-      font-family: inherit;
-      font-size: 13px;
-      outline: none;
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
-    }
-
-    input[type="text"].search-input:focus, .search-input:focus {
-      border-color: var(--border-focus);
-      box-shadow: 0 0 0 2px rgba(127, 140, 255, 0.15);
-    }
-
-    .search-icon {
-      position: absolute;
-      left: 12px;
-      top: 50%;
-      transform: translateY(-50%);
-      color: var(--text-secondary);
-      width: 15px;
-      height: 15px;
-      pointer-events: none;
-    }
-
-    /* Content Viewport */
-    .content-viewport {
-      flex-grow: 1;
-      overflow-y: auto;
-      padding: 28px 40px;
-    }
-
-    .downloads-container, .history-container {
-      max-width: 840px;
-      margin: 0 auto;
-      padding-bottom: 60px;
-    }
-
-    /* View mode tabs use the design system's .nb-tabs / .nb-tab. Only the
-       spacing above the list belongs to this page. */
     .view-tabs-header {
-      margin-bottom: 20px;
+      margin-bottom: var(--nb-space-6);
     }
 
-    /* Batch Selection Bar */
+    /* Batch bar: a shared card with shared buttons. */
     .batch-bar {
       display: none;
+      flex-direction: row;
       align-items: center;
       justify-content: space-between;
-      background-color: var(--bg-card);
-      border: 1px solid var(--border-focus);
-      border-radius: 10px;
-      padding: 10px 18px;
-      margin-bottom: 20px;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+      padding: var(--nb-space-4) var(--nb-space-5);
+      margin-bottom: var(--nb-space-6);
+      border-color: var(--nb-border-focus);
+      box-shadow: var(--nb-shadow-md);
     }
 
-    .batch-bar.active {
-      display: flex;
-    }
+    .batch-bar.active { display: flex; }
 
     .batch-info {
       display: flex;
       align-items: center;
-      gap: 12px;
-      font-weight: 500;
+      gap: var(--nb-space-4);
+      font-weight: var(--nb-weight-medium);
     }
 
     .batch-actions {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: var(--nb-space-3);
     }
 
-    /* Group Section */
+    /* Groups use .nb-section + .nb-card--list; rows use .nb-list-item. */
     .group-section {
-      margin-bottom: 28px;
+      margin-bottom: var(--nb-space-8);
+      animation: nb-fade-in var(--nb-duration-moderate) ease both;
     }
 
-    .group-title {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-secondary);
-      margin-bottom: 10px;
-      letter-spacing: -0.1px;
+    .group-section .nb-card {
+      overflow: visible;
     }
 
-    /* Flat Card Group */
-    .card-group {
-      background-color: var(--bg-card);
-      border: 1px solid var(--border-color);
-      border-radius: 12px;
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
-      position: relative;
+    /* Date/type headings are list labels, not page section headings. */
+    .group-section .nb-section__header {
+      margin-bottom: var(--nb-space-4);
     }
 
-    /* Download Entry Row matching History Row */
-    .download-row, .history-row {
-      display: flex;
-      align-items: center;
-      padding: 12px 18px;
-      border-bottom: 1px solid var(--border-color);
-      gap: 16px;
-      transition: background-color 0.18s ease;
-      position: relative;
+    .group-section .nb-section__title {
+      margin: 0;
+      font-size: var(--nb-text-base);
+      font-weight: var(--nb-weight-semibold);
+      color: var(--nb-text-secondary);
     }
 
-    .download-row:first-child, .history-row:first-child {
-      border-top-left-radius: 11px;
-      border-top-right-radius: 11px;
+    .row-check {
+      flex: none;
     }
 
-    .download-row:last-child, .history-row:last-child {
-      border-bottom-left-radius: 11px;
-      border-bottom-right-radius: 11px;
-      border-bottom: none;
+    .download-row,
+    .history-row {
+      gap: var(--nb-space-5);
+      padding: var(--nb-space-4) var(--nb-space-5);
+      color: var(--nb-text-primary);
+      cursor: default;
     }
 
-    .download-row.popover-open, .history-row.popover-open {
+    .download-row:hover,
+    .history-row:hover {
+      transform: none;
+      background-color: var(--nb-bg-hover);
+    }
+
+    .download-row.is-active,
+    .history-row.is-active {
+      background-color: var(--nb-bg-selected);
+    }
+
+    .download-row.popover-open,
+    .history-row.popover-open {
       z-index: 100;
-    }
-
-    .download-row:hover, .history-row:hover {
-      background-color: var(--bg-hover);
-    }
-
-    .download-row.selected, .history-row.selected {
-      background-color: var(--bg-active);
-    }
-
-    /* Custom Checkbox */
-    .checkbox-cell {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 18px;
-      height: 18px;
-      flex-shrink: 0;
-    }
-
-    .checkbox-cell input[type="checkbox"] {
-      width: 16px;
-      height: 16px;
-      accent-color: var(--accent);
-      cursor: pointer;
     }
 
     .time-cell {
       width: 70px;
-      font-size: 11.5px;
-      color: var(--text-muted);
+      font-size: var(--nb-text-xs);
+      color: var(--nb-text-muted);
       flex-shrink: 0;
     }
 
     .favicon-cell {
-      width: 20px;
-      height: 20px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      border-radius: 4px;
-      background-color: var(--bg-input);
-      color: var(--text-secondary);
+      border-radius: var(--nb-radius-sm);
+      background-color: var(--nb-bg-input);
+      color: var(--nb-text-secondary);
       overflow: hidden;
     }
 
+    .favicon-cell img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
     .info-cell {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      gap: 12px;
+      gap: var(--nb-space-1);
       min-width: 0;
       cursor: pointer;
     }
 
-    .row-title {
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--text-primary);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 480px;
-      transition: color 0.15s ease;
+    .info-cell:hover .row-title {
+      color: var(--nb-accent);
     }
 
-    .row-title:hover {
-      color: var(--accent);
-      text-decoration: underline;
+    .row-title {
+      max-width: 100%;
     }
 
     .row-domain {
-      font-size: 12px;
-      color: var(--text-muted);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      max-width: 100%;
+      font-size: var(--nb-text-sm);
     }
 
     .row-progress-line {
@@ -344,312 +240,149 @@ function buildDownloadsPage() {
       bottom: 0;
       left: 0;
       height: 2px;
-      background-color: var(--accent);
+      background-color: var(--nb-accent);
+      border-radius: var(--nb-radius-full);
     }
 
-    /* Actions Menu Button */
     .actions-cell {
       position: relative;
       flex-shrink: 0;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: var(--nb-space-2);
     }
 
-    .icon-btn {
-      background: transparent;
-      border: none;
-      color: var(--text-secondary);
-      width: 28px;
-      height: 28px;
-      border-radius: 6px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      transition: background-color 0.18s ease, color 0.18s ease;
-    }
-
-    .icon-btn:hover {
-      background-color: var(--bg-hover);
-      color: var(--text-primary);
-    }
-
-    /* Popover Menu */
-    .popover-menu {
+    /* Row actions menu: shared .nb-menu, positioned per row. */
+    .row-menu {
       position: absolute;
       right: 0;
-      top: calc(100% + 4px);
-      background: var(--nb-popup-glass, var(--nb-popup-bg));
-      border: 1px solid var(--nb-popup-border);
-      border-radius: var(--nb-radius-lg);
-      padding: var(--nb-space-3);
-      box-shadow: var(--nb-popup-shadow);
-      backdrop-filter: blur(20px) saturate(150%);
-      -webkit-backdrop-filter: blur(20px) saturate(150%);
+      top: calc(100% + var(--nb-space-2));
       z-index: 1000;
       display: none;
-      min-width: 190px;
+      width: 215px;
       flex-direction: column;
-      gap: var(--nb-space-1);
     }
 
-    html.nb-alpha-blur .popover-menu {
-      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
-      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
-    }
-
-    .popover-menu.active {
+    .row-menu.active {
       display: flex;
       animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
     }
 
-    .popover-item {
-      background: transparent;
-      border: none;
-      color: var(--nb-popup-text);
-      font-family: inherit;
-      font-size: var(--nb-text-base);
-      font-weight: var(--nb-weight-medium);
-      height: var(--nb-control-sm);
-      padding: 0 var(--nb-space-5);
-      border-radius: var(--nb-radius-sm);
-      text-align: left;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: var(--nb-space-5);
-      transition: background-color var(--nb-duration-fast) ease,
-        color var(--nb-duration-fast) ease;
-    }
 
-    .popover-item svg {
-      color: var(--nb-popup-icon);
-      flex-shrink: 0;
-    }
+    /* Shared .nb-empty markup; this class only owns the list's hidden state. */
+    .empty-state { display: none; }
+    .empty-state.active { display: flex; }
 
-    .popover-item:hover {
-      background-color: var(--nb-popup-hover);
-      color: var(--nb-popup-text);
-    }
-
-    .popover-item:hover svg {
-      color: var(--nb-popup-accent);
-    }
-
-    .popover-item.danger {
-      color: var(--nb-danger);
-    }
-
-    .popover-item.danger:hover {
-      background-color: var(--nb-popup-hover);
-      color: var(--nb-danger);
-    }
-
-    /* Actions use the design system's .nb-btn component. */
-
-    /* Empty State */
-    .empty-state {
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 60px 20px;
-      text-align: center;
-      color: var(--text-muted);
-    }
-
-    .empty-state.active {
-      display: flex;
-    }
-
-    .empty-icon {
-      width: 48px;
-      height: 48px;
-      margin-bottom: 16px;
-      color: var(--text-muted);
-      opacity: 0.6;
-    }
-
-    .empty-title {
-      font-size: 16px;
-      font-weight: 600;
-      color: var(--text-secondary);
-      margin-bottom: 6px;
-    }
-
-    /* Flat Toast Notification */
     #toast-bar {
       position: fixed;
-      bottom: 24px;
-      right: 24px;
-      background-color: var(--bg-card);
-      border: 1px solid var(--border-focus);
-      border-radius: 10px;
-      color: var(--text-primary);
-      padding: 12px 20px;
-      font-weight: 500;
-      font-size: 13px;
+      bottom: var(--nb-space-7);
+      right: var(--nb-space-7);
+      background-color: var(--nb-bg-glass-solid);
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-lg);
+      color: var(--nb-text-primary);
+      padding: var(--nb-space-4) var(--nb-space-7);
+      font-weight: var(--nb-weight-medium);
+      font-size: var(--nb-text-base);
       display: none;
-      z-index: 1000;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+      z-index: var(--nb-z-toast);
+      box-shadow: var(--nb-shadow-popup);
     }
 
-    /* Clear Browsing Data Modal (Reused across Settings, History, and Downloads) */
-    .modal-overlay {
-      position: fixed;
-      top: 0; left: 0; right: 0; bottom: 0;
-      background: rgba(10, 11, 14, 0.85);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      z-index: 2000;
-      backdrop-filter: blur(4px);
-    }
-
-    .modal-box {
-      background-color: var(--bg-card);
-      border: 1px solid var(--border-color);
-      border-radius: 16px;
+    .clear-option {
+      display: flex;
       width: 100%;
-      max-width: 460px;
-      padding: 24px;
-    }
-
-    .modal-title {
-      font-size: 16px;
-      font-weight: 600;
-      margin-bottom: 12px;
-    }
-
-    .modal-desc {
-      font-size: 13px;
-      color: var(--text-secondary);
-      margin-bottom: 20px;
-    }
-
-    .checkbox-row {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 12px;
-      cursor: pointer;
-      transition: color 0.15s ease;
-    }
-
-    .checkbox-row:hover {
-      color: var(--accent);
-    }
-
-    .checkbox-row input[type="checkbox"] {
-      width: 16px;
-      height: 16px;
-      accent-color: var(--accent);
-      cursor: pointer;
-    }
-
-    .modal-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 12px;
-      margin-top: 24px;
+      padding: var(--nb-space-3) 0;
     }
   </style>
 </head>
 <body>
+  <div class="nb-app">
+    <div class="nb-shell">
+      ${downloadsSidebar}
 
-  <!-- Left Sidebar -->
-  ${downloadsSidebar}
+      <main class="nb-main">
+        <header class="top-bar">
+          ${elements.searchField({ id: 'search-downloads', placeholder: t('search_downloads_placeholder'), className: 'search-field' })}
+        </header>
 
-  <!-- Main Area -->
-  <main class="main-area">
-    <div class="top-bar">
-      <div class="search-input-wrapper">
-        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
-        <input type="text" class="search-input" id="search-downloads" placeholder="${t('search_downloads_placeholder')}">
-      </div>
+        <div class="nb-page__scroll nb-scroll" id="viewport">
+          <div class="nb-content">
+
+            <!-- View Mode Tabs -->
+            <div class="view-tabs-header">
+              <div class="nb-tabs" role="tablist" aria-label="${t('sec_downloads')}">
+                <button class="nb-tab is-active" id="tab-by-date" role="tab" aria-selected="true">${t('view_by_date')}</button>
+                <button class="nb-tab" id="tab-by-group" role="tab" aria-selected="false">${t('view_by_type')}</button>
+              </div>
+            </div>
+
+            <!-- Batch Bar -->
+            <div class="nb-card batch-bar" id="batch-bar">
+              <div class="batch-info">
+                <span id="selected-count">${t('items_selected', { count: 0 })}</span>
+              </div>
+              <div class="batch-actions">
+                ${elements.button({ label: t('cancel'), variant: 'secondary', size: 'sm', id: 'btn-deselect' })}
+                ${elements.button({ label: t('delete_selected'), variant: 'danger', size: 'sm', id: 'btn-delete-selected' })}
+              </div>
+            </div>
+
+            <!-- Dynamic Downloads Content Container -->
+            <div id="downloads-content">
+              <!-- Populated by JS -->
+            </div>
+
+            <!-- Empty State -->
+            ${elements.emptyState({ id: 'empty-state', className: 'empty-state', icon: 'downloads', title: t('no_downloads_title'), description: t('no_downloads_desc') })}
+
+          </div>
+        </div>
+      </main>
     </div>
-
-    <div class="content-viewport nb-scroll" id="viewport">
-      <div class="downloads-container">
-
-        <!-- View Mode Tabs -->
-        <div class="view-tabs-header">
-          <div class="nb-tabs" role="tablist" aria-label="${t('sec_downloads')}">
-            <button class="nb-tab is-active" id="tab-by-date" role="tab" aria-selected="true">${t('view_by_date')}</button>
-            <button class="nb-tab" id="tab-by-group" role="tab" aria-selected="false">${t('view_by_type')}</button>
-          </div>
-        </div>
-
-        <!-- Batch Bar -->
-        <div class="batch-bar" id="batch-bar">
-          <div class="batch-info">
-            <span id="selected-count">${t('items_selected', { count: 0 })}</span>
-          </div>
-          <div class="batch-actions">
-            <button class="btn nb-btn" id="btn-deselect">${t('cancel')}</button>
-            <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-delete-selected">${t('delete_selected')}</button>
-          </div>
-        </div>
-
-        <!-- Dynamic Downloads Content Container -->
-        <div id="downloads-content">
-          <!-- Populated by JS -->
-        </div>
-
-        <!-- Empty State -->
-        <div class="empty-state" id="empty-state">
-          <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
-          </svg>
-          <div class="empty-title">${t('no_downloads_title')}</div>
-          <div>${t('no_downloads_desc')}</div>
-        </div>
-
-      </div>
-    </div>
-  </main>
+  </div>
 
   <!-- Toast Notification -->
   <div id="toast-bar">${t('downloads_updated')}</div>
 
-  <!-- Reused Clear Browsing Data Modal matching Settings and History pages -->
-  <div class="modal-overlay" id="modal-clear">
-    <div class="modal-box">
-      <h3 class="modal-title">${t('clear_browsing_data')}</h3>
-      <p class="modal-desc">${t('clear_browsing_desc')}</p>
+  <!-- Clear Browsing Data Modal -->
+  <div class="nb-modal" id="modal-clear" style="display: none;">
+    <div class="nb-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="clear-modal-title">
+      <div class="nb-modal__header">
+        <div>
+          <h3 class="nb-modal__title" id="clear-modal-title">${t('clear_browsing_data')}</h3>
+          <p class="nb-modal__desc">${t('clear_browsing_desc')}</p>
+        </div>
+      </div>
 
-      <label class="checkbox-row">
-        <input type="checkbox" id="chk-history">
-        <span>${t('clear_history_option')}</span>
-      </label>
-      <label class="checkbox-row">
-        <input type="checkbox" id="chk-cookies">
-        <span>${t('clear_cookies_option')}</span>
-      </label>
-      <label class="checkbox-row">
-        <input type="checkbox" id="chk-cache">
-        <span>${t('clear_cache_option')}</span>
-      </label>
-      <label class="checkbox-row">
-        <input type="checkbox" id="chk-downloads" checked>
-        <span>${t('clear_downloads_option')}</span>
-      </label>
+      <div class="nb-modal__body">
+        <label class="nb-checkbox clear-option">
+          <input type="checkbox" id="chk-history">
+          <span>${t('clear_history_option')}</span>
+        </label>
+        <label class="nb-checkbox clear-option">
+          <input type="checkbox" id="chk-cookies">
+          <span>${t('clear_cookies_option')}</span>
+        </label>
+        <label class="nb-checkbox clear-option">
+          <input type="checkbox" id="chk-cache">
+          <span>${t('clear_cache_option')}</span>
+        </label>
+        <label class="nb-checkbox clear-option">
+          <input type="checkbox" id="chk-downloads" checked>
+          <span>${t('clear_downloads_option')}</span>
+        </label>
+      </div>
 
-      <div class="modal-actions">
-        <button class="btn nb-btn" id="btn-close-modal">${t('cancel')}</button>
-        <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
+      <div class="nb-modal__footer">
+        ${elements.button({ label: t('cancel'), variant: 'secondary', id: 'btn-close-modal' })}
+        ${elements.button({ label: t('clear_data_btn'), variant: 'danger', id: 'btn-confirm-clear' })}
       </div>
     </div>
   </div>
 
   <script src="napture://pages/downloads-page.js"></script>
-<script src="napture://pages/shared-ui.js"></script>
+  <script src="napture://pages/shared-ui.js"></script>
 </body>
 </html>`;
 }

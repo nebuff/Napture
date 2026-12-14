@@ -26,6 +26,14 @@ describe('Grimoire shelf page', () => {
     scripts.forEach((source) => expect(() => new vm.Script(source)).not.toThrow());
   });
 
+  test('uses the shared search field', () => {
+    const html = buildGrimoirePage();
+
+    expect(html).toContain('class="nb-input-group g-search-field"');
+    expect(html).toContain('id="g-search"');
+    expect(html).not.toContain('class="g-search"');
+  });
+
   test('uses the bridge for every Kindle request', () => {
     const html = buildGrimoirePage();
 

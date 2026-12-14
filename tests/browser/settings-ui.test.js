@@ -413,6 +413,17 @@ describe('Containers settings management', () => {
 });
 
 describe('Site settings section', () => {
+  it('uses the shared search field for page and site searches', () => {
+    const { buildSettingsPage } = require('../../napture/settings-ui');
+    const html = buildSettingsPage();
+
+    expect(html).toContain('class="nb-input-group search-field"');
+    expect(html).toContain('id="search-filter"');
+    expect(html).toContain('class="nb-input-group site-search-field"');
+    expect(html).toContain('id="site-search-input"');
+    expect(html).not.toContain('class="search-input"');
+  });
+
   it('includes the Site settings tab, site list, and confirmation dialog', () => {
     const { buildSettingsPage } = require('../../napture/settings-ui');
     const html = inlinePageScripts(buildSettingsPage());
