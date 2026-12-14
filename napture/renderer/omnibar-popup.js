@@ -216,14 +216,15 @@ async function refreshDownloadsList() {
   const fragment = document.createDocumentFragment();
   items.slice(0, 5).forEach(item => {
     const el = document.createElement('button');
-    el.className = 'nb-menu__item';
+    el.className = 'nb-menu__item downloads-menu-row';
     el.setAttribute('role', 'menuitem');
 
     const safeName = escapeHtml(item.name ||       popupT('download'));
+    const active = !item.completed && !item.cancelled && !item.failed;
     let metaText = popupT('status_done');
     if (item.failed) {
       metaText = popupT('status_failed');
-    } else if (!item.completed && !item.cancelled) {
+    } else if (active) {
       metaText = item.timeStr || (item.progress !== undefined ? `${item.progress}%` : popupT('status_downloading'));
     } else if (item.cancelled) {
       metaText = popupT('status_cancelled');
@@ -231,10 +232,23 @@ async function refreshDownloadsList() {
       metaText = item.sizeStr;
     }
 
+    const metaIcon = active
+      ? `<svg viewBox="0 0 24 24" width="11" height="11" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><polyline points="5 12 12 19 19 12"></polyline></svg>`
+      : '';
+    const progress = Math.min(100, Math.max(0, Number(item.progress) || 0));
+    const progressHtml = active && item.progress !== undefined
+      ? `<span class="nb-progress downloads-menu-row__progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}">
+          <span class="nb-progress__bar" style="width: ${progress}%"></span>
+        </span>`
+      : '';
+
     el.innerHTML = `
       <span class="nb-menu__icon">${DOWNLOAD_ICON}</span>
-      <span class="nb-menu__label">${safeName}</span>
-      <span class="nb-menu__meta">${escapeHtml(metaText)}</span>
+      <span class="nb-menu__label downloads-menu-row__body">
+        <span class="downloads-menu-row__name">${safeName}</span>
+        <span class="downloads-menu-row__meta">${metaIcon}<span class="downloads-menu-row__meta-text">${escapeHtml(metaText)}</span></span>
+        ${progressHtml}
+      </span>
     `;
 
     el.addEventListener('click', () => {

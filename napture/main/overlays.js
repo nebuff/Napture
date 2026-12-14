@@ -341,18 +341,31 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
           metaText = item.sizeStr;
         }
         const payloadStr = encodeURIComponent(JSON.stringify({ id: item.id || '', path: item.path || '', name: item.name || '' }));
+        const active = !item.completed && !item.cancelled && !item.failed;
         const iconMarkup = item.iconUrl
           ? `<img src="${item.iconUrl}" width="16" height="16" alt="" />`
-          : `<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          : `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>`;
+        const metaIcon = active
+          ? `<svg viewBox="0 0 24 24" width="11" height="11" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><polyline points="5 12 12 19 19 12"></polyline></svg>`
+          : '';
+        const progress = Math.min(100, Math.max(0, Number(item.progress) || 0));
+        const progressHtml = active && item.progress !== undefined
+          ? `<span class="nb-progress downloads-menu-row__progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}">
+              <span class="nb-progress__bar" style="width: ${progress}%"></span>
+            </span>`
+          : '';
         htmlItems += `
-          <button class="nb-menu__item" role="menuitem" data-action="open-download" data-payload="${payloadStr}">
+          <button class="nb-menu__item downloads-menu-row" role="menuitem" data-action="open-download" data-payload="${payloadStr}">
             <span class="nb-menu__icon">${iconMarkup}</span>
-            <span class="nb-menu__label">${safeName}</span>
-            <span class="nb-menu__meta">${escapeHtml(metaText)}</span>
+            <span class="nb-menu__label downloads-menu-row__body">
+              <span class="downloads-menu-row__name">${safeName}</span>
+              <span class="downloads-menu-row__meta">${metaIcon}<span class="downloads-menu-row__meta-text">${escapeHtml(metaText)}</span></span>
+              ${progressHtml}
+            </span>
           </button>
         `;
         menuItemCount++;

@@ -93,6 +93,8 @@ describe('Omnibar popup overlay UI', () => {
       expect(container.textContent).toContain('Cancelled');
       expect(container.textContent).toContain('3 min left');
       expect(container.textContent).not.toContain('six.bin');
+      expect(container.querySelectorAll('.downloads-menu-row__progress')).toHaveLength(1);
+      expect(container.querySelector('.downloads-menu-row__progress').getAttribute('aria-valuenow')).toBe('42');
     });
 
     it('opens a download item through the popup action bridge', async () => {

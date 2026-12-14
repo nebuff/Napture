@@ -69,6 +69,71 @@
     #popup-container.active-widgets-overlay .activity-card {
       background: color-mix(in srgb, var(--nb-popup-glass, var(--popup-bg)) 64%, transparent);
     }
+
+    /* Downloads menu row: a two-line file entry inside the existing menu item.
+       Only the row composition changes; the menu shell stays untouched. */
+    .downloads-menu-row {
+      height: auto;
+      min-height: 0;
+      align-items: flex-start;
+      padding: var(--nb-space-4) var(--nb-space-5);
+    }
+
+    .downloads-menu-row > .nb-menu__label {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 1px;
+      white-space: normal;
+      overflow: visible;
+    }
+
+    .downloads-menu-row__name {
+      min-width: 0;
+      color: var(--nb-popup-text);
+      font-size: var(--nb-text-base);
+      font-weight: var(--nb-weight-semibold);
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .downloads-menu-row__meta {
+      display: flex;
+      align-items: center;
+      gap: var(--nb-space-2);
+      min-width: 0;
+      color: var(--nb-popup-text-muted);
+      font-size: var(--nb-text-xs);
+      font-weight: var(--nb-weight-regular);
+      line-height: 1.4;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .downloads-menu-row__meta svg {
+      flex: none;
+      color: var(--nb-popup-icon);
+    }
+
+    .downloads-menu-row__meta-text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .downloads-menu-row__progress {
+      display: block;
+      height: 2px;
+      margin-top: var(--nb-space-2);
+      background: var(--nb-popup-hover);
+    }
+
+    .downloads-menu-row__progress .nb-progress__bar {
+      display: block;
+      background: var(--nb-popup-accent);
+    }
   </style>
 </head>
 <body class="dark-theme">
