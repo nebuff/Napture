@@ -127,12 +127,13 @@ describe('Scroll fade component in the design system', () => {
     expect(indexHtml).toMatch(/<div id="tabs-container" class="nb-scroll">/);
     expect(indexHtml).toContain('<script src="../scroll-mask.js"></script>');
 
+    // Settings keeps its own content viewport; downloads and history use the
+    // design-system page scroll region. Both opt into the fade component, and
+    // every page loads the shared page script that runs scroll-mask.js.
     ['settings-ui.js', 'downloads-ui.js', 'history-ui.js'].forEach((file) => {
       const source = fs.readFileSync(path.join(ROOT, 'napture', file), 'utf8');
-      expect(source).toContain('content-viewport nb-scroll');
-      // Settings still inlines the helper; history and downloads load it from
-      // the shared page script.
-      expect(source).toMatch(/getScrollMaskScript\(\)|<script src="napture:\/\/pages\/shared-ui\.js"><\/script>/);
+      expect(source).toMatch(/class="(?:content-viewport|nb-page__scroll) nb-scroll" id="viewport"/);
+      expect(source).toContain('<script src="napture://pages/shared-ui.js"></script>');
     });
   });
 });

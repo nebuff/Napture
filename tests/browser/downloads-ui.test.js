@@ -69,6 +69,16 @@ describe('Full Screen Downloads UI (buildDownloadsPage)', () => {
     expect(pageScript).toContain('class="nb-icon-btn btn-show-folder"');
   });
 
+  it('lets a finished file be dragged out of the page', () => {
+    // The row sets draggable and hands the file to the main process, which owns
+    // the native drag. A running transfer must not be draggable.
+    expect(pageScript).toContain('row.draggable = true');
+    expect(pageScript).toContain('item.path && item.completed && !item.cancelled');
+    expect(pageScript).toContain('window.naptureAPI.startDragDownload');
+    // A repaint during the drag would remove the row the drag started from.
+    expect(pageScript).toContain('if (isDraggingFile) return;');
+  });
+
   it('includes sidebar navigation filters with badge counters', () => {
     const html = buildDownloadsPage();
 
