@@ -2,6 +2,6 @@
   "napture": "0.26.7-beta",
   "newebxEngine": "v0.9b15265",
   "enableBlurBackground": true,
-  "electronVersion": "46.0.0-alpha.15",
-  "chromiumVersion": "160.0.8172.0"
+  "electronVersion": "46.0.0-beta.3",
+  "chromiumVersion": "160.0.8195.20"
 }
