@@ -415,6 +415,9 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return () => ipcRenderer.removeListener('close-popups-keep-secondary', subscription);
   },
   openDownloadedFile: (itemData) => ipcRenderer.send('open-downloaded-file', itemData),
+  // Starts a native drag so the file can be dropped on the desktop, a file
+  // manager or a page.
+  startDragDownload: (itemData) => ipcRenderer.send('start-drag-download', itemData),
   showDownloadedFileInFolder: (itemData) => ipcRenderer.send('show-downloaded-file-in-folder', itemData),
   pauseDownload: (id) => ipcRenderer.invoke('pause-download', id),
   resumeDownload: (id) => ipcRenderer.invoke('resume-download', id),

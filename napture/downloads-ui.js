@@ -174,10 +174,21 @@ function buildDownloadsPage() {
 
     .download-row,
     .history-row {
+      /* The progress line is anchored to its own row, not to the card. */
+      position: relative;
       gap: var(--nb-space-5);
       padding: var(--nb-space-4) var(--nb-space-5);
       color: var(--nb-text-primary);
       cursor: default;
+    }
+
+    /* A finished file can be dragged out of the page. */
+    .download-row[draggable="true"] {
+      cursor: grab;
+    }
+
+    .download-row[draggable="true"]:active {
+      cursor: grabbing;
     }
 
     .download-row:hover,

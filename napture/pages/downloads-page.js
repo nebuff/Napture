@@ -6,6 +6,19 @@
     let currentFilter = 'all';
     let currentViewMode = 'date'; // 'date' or 'group'
     let searchQuery = '';
+    // Set while a file is being dragged out. A repaint would remove the row the
+    // drag started from, so updates wait until the drag ends.
+    let isDraggingFile = false;
+    let dragResetTimer = null;
+
+    function markFileDragging() {
+      isDraggingFile = true;
+      clearTimeout(dragResetTimer);
+      dragResetTimer = setTimeout(() => { isDraggingFile = false; }, 15000);
+    }
+
+    window.addEventListener('dragend', () => { isDraggingFile = false; });
+    window.addEventListener('mouseup', () => { isDraggingFile = false; });
 
     const searchInput = document.getElementById('search-downloads');
     const downloadsContent = document.getElementById('downloads-content');
@@ -238,29 +251,57 @@
       });
     }
 
+    // The state that decides a row's progress line and menu action.
+    function getRowState(item) {
+      if (item.cancelled) return 'cancelled';
+      if (item.failed) return 'failed';
+      if (!item.completed) return 'downloading';
+      return 'completed';
+    }
+
+    // The second line of a download row.
+    function buildSubtext(item) {
+      const domain = getDomain(item.url);
+      const sizePrefix = item.sizeStr ? item.sizeStr + ' • ' : '';
+      const domainSuffix = domain ? ' • ' + domain : '';
+      if (!item.completed && !item.cancelled) {
+        return sizePrefix + T('status_downloading') + (item.progress !== undefined ? ' (' + Math.round(item.progress) + '%)' : '') + domainSuffix;
+      }
+      if (item.failed) {
+        // A tool failure is not a user cancel; say so.
+        return sizePrefix + T('status_failed') + domainSuffix;
+      }
+      if (item.cancelled) {
+        return sizePrefix + T('status_cancelled') + domainSuffix;
+      }
+      return sizePrefix + domain;
+    }
+
     function createDownloadRow(item) {
       const row = document.createElement('div');
       row.className = 'nb-list-item download-row history-row';
       row.dataset.id = item.id;
+      row.dataset.state = getRowState(item);
       if (selectedIds.has(item.id)) row.classList.add('is-active');
 
-      const isDownloading = !item.completed && !item.cancelled;
-      const typeClass = getFileTypeClass(item.name);
-      const safeTitle = escapeHtml(item.name || T('downloaded_file'));
-      const domain = escapeHtml(getDomain(item.url));
-      const timeStr = escapeHtml(formatTime(item.timestamp || item.receivedBytesTime || Date.now()));
-
-      let subtext = '';
-      if (isDownloading) {
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + T('status_downloading') + (item.progress !== undefined ? ' (' + Math.round(item.progress) + '%)' : '') + (domain ? ' • ' + domain : '');
-      } else if (item.failed) {
-        // A tool failure is not a user cancel; say so.
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + T('status_failed') + (domain ? ' • ' + domain : '');
-      } else if (item.cancelled) {
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + T('status_cancelled') + (domain ? ' • ' + domain : '');
-      } else {
-        subtext = (item.sizeStr ? item.sizeStr + ' • ' : '') + domain;
+      // A finished file can be dragged out to the desktop, a file manager or a
+      // page. The native drag starts in the main process.
+      if (item.path && item.completed && !item.cancelled) {
+        row.draggable = true;
+        row.addEventListener('dragstart', (e) => {
+          e.preventDefault();
+          if (e.target.closest('button, input, label, .row-menu')) return;
+          markFileDragging();
+          if (window.naptureAPI && window.naptureAPI.startDragDownload) {
+            window.naptureAPI.startDragDownload({ id: item.id, path: item.path, name: item.name });
+          }
+        });
       }
+
+      const isDownloading = !item.completed && !item.cancelled;
+      const safeTitle = escapeHtml(item.name || T('downloaded_file'));
+      const timeStr = escapeHtml(formatTime(item.timestamp || item.receivedBytesTime || Date.now()));
+      const subtext = escapeHtml(buildSubtext(item));
 
       let iconHtml = '';
       if (item.iconUrl) {
@@ -629,11 +670,51 @@
       });
     }
 
+    // A new list arrives several times a second while a download runs.
+    // Rebuilding every row on each update makes the page flicker and throws
+    // away the row menus, so patch the rows in place when the set of rows and
+    // their states did not change.
+    function updateRowsInPlace(filtered) {
+      const rows = downloadsContent.querySelectorAll('.download-row');
+      if (rows.length !== filtered.length) return false;
+      for (let i = 0; i < rows.length; i++) {
+        if (rows[i].dataset.id !== String(filtered[i].id)) return false;
+        if (rows[i].dataset.state !== getRowState(filtered[i])) return false;
+      }
+      filtered.forEach((item, i) => {
+        const row = rows[i];
+        const desc = row.querySelector('.row-domain');
+        if (desc) desc.textContent = buildSubtext(item);
+
+        let line = row.querySelector('.row-progress-line');
+        const isActive = !item.completed && !item.cancelled;
+        if (isActive && item.progress !== undefined) {
+          if (!line) {
+            line = document.createElement('div');
+            line.className = 'row-progress-line';
+            row.appendChild(line);
+          }
+          line.style.width = Math.min(100, Math.max(0, item.progress)) + '%';
+        } else if (line) {
+          line.remove();
+        }
+      });
+      return true;
+    }
+
+    function applyDownloadUpdate(nextList) {
+      allDownloads = nextList || [];
+      updateBadges();
+      if (isDraggingFile) return;
+      if (!updateRowsInPlace(getFilteredDownloads())) {
+        renderDownloads();
+      }
+    }
+
     // Live updates from main process & active download polling
     if (window.naptureAPI && window.naptureAPI.onDownloadUpdated) {
       window.naptureAPI.onDownloadUpdated((updatedList) => {
-        allDownloads = updatedList || [];
-        renderDownloads();
+        applyDownloadUpdate(updatedList);
       });
     }
 
@@ -644,8 +725,8 @@
       if (hasActive && !progressPollTimer) {
         progressPollTimer = setInterval(async () => {
           if (window.naptureAPI && window.naptureAPI.getRecentDownloads) {
-            allDownloads = await window.naptureAPI.getRecentDownloads() || [];
-            renderDownloads();
+            const next = await window.naptureAPI.getRecentDownloads() || [];
+            applyDownloadUpdate(next);
             if (!allDownloads.some(d => !d.completed && !d.cancelled)) {
               clearInterval(progressPollTimer);
               progressPollTimer = null;

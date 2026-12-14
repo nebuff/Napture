@@ -18,14 +18,26 @@
       overflow: hidden;
       background: transparent !important;
     }
-    /* The overlay view is sized to the menu, so the menu fills it. */
+    /* The overlay view is sized to the menu that was measured last, so the
+       menu has to grow with its content: a fixed height turns the menu into a
+       shrinking flex box, and a tall row (a live download) then overflows out
+       of the top of the view and gets clipped. The view itself is resized to
+       the height reported after every repaint. */
     #popup-container {
       position: absolute;
-      inset: 0;
+      top: 0;
+      left: 0;
+      right: 0;
       width: 100%;
-      height: 100%;
+      height: auto;
       max-width: none;
       max-height: none;
+    }
+
+    /* Rows keep their natural height for the same reason; the container above
+       measures them instead of compressing them into the old view height. */
+    #popup-container > * {
+      flex-shrink: 0;
     }
     #popup-container.animate {
       animation: nb-pop-in var(--nb-duration-fast) var(--nb-ease-out);
@@ -70,20 +82,50 @@
       background: color-mix(in srgb, var(--nb-popup-glass, var(--popup-bg)) 64%, transparent);
     }
 
-    /* Downloads menu row: a two-line file entry inside the existing menu item.
+    /* Downloads menu row: a file entry with live status and inline controls.
        Only the row composition changes; the menu shell stays untouched. */
     .downloads-menu-row {
       height: auto;
       min-height: 0;
-      align-items: flex-start;
-      padding: var(--nb-space-4) var(--nb-space-5);
+      align-items: center;
+      gap: var(--nb-space-4);
+      padding: var(--nb-space-3) var(--nb-space-4);
+      cursor: default;
+    }
+
+    .downloads-menu-row[data-action] { cursor: pointer; }
+
+    /* A finished file can be dragged out of the menu. */
+    .downloads-menu-row[draggable="true"] { cursor: grab; }
+    .downloads-menu-row[draggable="true"]:active { cursor: grabbing; }
+
+    .downloads-menu-row:focus-visible {
+      outline: 2px solid var(--nb-popup-accent);
+      outline-offset: -2px;
+    }
+
+    .downloads-menu-row > .nb-menu__icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      flex: none;
+      color: var(--nb-popup-icon);
+    }
+
+    .downloads-menu-row > .nb-menu__icon img {
+      width: 16px;
+      height: 16px;
+      object-fit: contain;
     }
 
     .downloads-menu-row > .nb-menu__label {
       display: flex;
       flex-direction: column;
       align-items: stretch;
-      gap: 1px;
+      gap: 2px;
+      padding: 2px 0;
       white-space: normal;
       overflow: visible;
     }
@@ -125,14 +167,57 @@
 
     .downloads-menu-row__progress {
       display: block;
-      height: 2px;
-      margin-top: var(--nb-space-2);
+      height: 3px;
+      margin-top: 3px;
+      border-radius: var(--nb-radius-full);
+      overflow: hidden;
       background: var(--nb-popup-hover);
     }
 
     .downloads-menu-row__progress .nb-progress__bar {
       display: block;
       background: var(--nb-popup-accent);
+      transition: width 0.2s ease;
+    }
+
+    /* Inline controls sit at the end of the row and stay quiet until hovered. */
+    .downloads-menu-row__actions {
+      display: flex;
+      align-items: center;
+      gap: var(--nb-space-2);
+      flex: none;
+      margin-left: auto;
+      opacity: 0.55;
+      transition: opacity 0.15s ease;
+    }
+
+    .downloads-menu-row:hover .downloads-menu-row__actions,
+    .downloads-menu-row:focus-within .downloads-menu-row__actions {
+      opacity: 1;
+    }
+
+    .downloads-menu-row__action {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border: 0;
+      border-radius: var(--nb-radius-sm);
+      background: transparent;
+      color: var(--nb-popup-text-muted);
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .downloads-menu-row__action:hover {
+      background: var(--nb-popup-hover);
+      color: var(--nb-popup-text);
+    }
+
+    .downloads-menu-row__action--danger:hover {
+      color: var(--nb-danger, #f7768e);
     }
   </style>
 </head>
