@@ -528,3 +528,62 @@ describe('Sidebar resize line', () => {
     expect(cssContent).toContain('body.sidebar-resize-settled .sidebar-resizer:hover::after');
   });
 });
+
+describe('Rail display-mode fallback', () => {
+  let block = '';
+
+  beforeAll(() => {
+    const start = cssContent.indexOf('/* Rail fallback for every saved display mode');
+    const end = cssContent.indexOf('/* --------------------------------------------------------------------------\n   Panel scale', start);
+    block = start >= 0 ? cssContent.slice(start, end) : '';
+  });
+
+  it('lays out full-width tabs and bookmarks as one centred icon column in the collapsed sidebar', () => {
+    expect(block).toMatch(/body\.sidebar-collapsed #sidebar \.panel-widget--tabs #tabs-container,\s*body\.sidebar-collapsed #sidebar \.panel-widget--bookmarks #bookmarks-container\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*align-items:\s*center[^}]*gap:\s*4px/s);
+    expect(block).toMatch(/body\.sidebar-collapsed #sidebar \.panel-widget--tabs \.tab,\s*body\.sidebar-collapsed #sidebar \.panel-widget--bookmarks \.bookmark-item\s*\{[^}]*width:\s*32px[^}]*height:\s*32px[^}]*flex:\s*0 0 32px[^}]*margin:\s*0 auto[^}]*padding:\s*0\s*!important[^}]*gap:\s*0[^}]*justify-content:\s*center/s);
+    expect(block).toMatch(/body\.sidebar-collapsed #sidebar \.tab-favicon,\s*body\.sidebar-collapsed #sidebar \.panel-widget--bookmarks \.bookmark-item \.tab-favicon\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/s);
+    expect(block).toMatch(/body\.sidebar-collapsed #sidebar \.panel-widget--bookmarks \.bookmark-folder-icon\s*\{[^}]*width:\s*16px[^}]*height:\s*16px[^}]*margin-right:\s*0/s);
+    expect(block).toMatch(/body\.sidebar-collapsed #sidebar \.panel-widget--bookmarks \.bookmark-folder-group,\s*body\.sidebar-collapsed #sidebar \.panel-widget--bookmarks \.bookmark-children-wrapper,\s*body\.sidebar-collapsed #sidebar \.panel-widget--bookmarks \.bookmark-children\s*\{[^}]*display:\s*contents/s);
+  });
+
+  it('applies the same icon-only fallback in a compact extra vertical panel, regardless of saved display mode', () => {
+    expect(block).toMatch(/\.chrome-panel--vertical\.panel-is-narrow \.panel-widget--tabs #tabs-container,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-widget--bookmarks #bookmarks-container\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*align-items:\s*center/s);
+    expect(block).toMatch(/\.chrome-panel--vertical\.panel-is-narrow \.panel-widget--tabs \.tab,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-widget--bookmarks \.bookmark-item\s*\{[^}]*width:\s*32px[^}]*height:\s*32px[^}]*padding:\s*0\s*!important[^}]*gap:\s*0[^}]*justify-content:\s*center/s);
+    expect(block).toMatch(/\.chrome-panel--vertical\.panel-is-narrow \.tab-favicon,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-widget--bookmarks \.bookmark-item \.tab-favicon\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/s);
+    expect(block).toMatch(/\.chrome-panel--vertical\.panel-is-narrow \.panel-widget--bookmarks \.bookmark-folder-icon\s*\{[^}]*width:\s*16px[^}]*height:\s*16px[^}]*margin-right:\s*0/s);
+    expect(block).toMatch(/\.chrome-panel--vertical\.panel-is-narrow \.panel-widget--bookmarks \.bookmark-folder-group,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-widget--bookmarks \.bookmark-children-wrapper,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-widget--bookmarks \.bookmark-children\s*\{[^}]*display:\s*contents/s);
+  });
+
+  it('does not gate the rail fallback selectors on a saved display mode', () => {
+    expect(block).not.toContain('data-display');
+  });
+
+  it('keeps a full-width bookmarks widget marked full while the collapsed rail falls back to icons', () => {
+    const panelLayout = require('../../napture/renderer/panel-layout');
+    setRendererSetting('panelLayout', JSON.stringify({
+      version: 4,
+      panels: [
+        { id: 'panel-top', edge: 'top', thickness: 48, widgets: [
+          { id: 'brand-menu-btn', type: 'brand', enabled: true },
+          { id: 'address-container', type: 'urlbar', enabled: true }
+        ] },
+        { id: 'panel-sidebar', edge: 'left', thickness: 240, widgets: [
+          { id: 'pinned', type: 'pinned', enabled: true, display: 'rows' },
+          { id: 'bookmarks', type: 'bookmarks', enabled: true, display: 'full' },
+          { id: 'tabs', type: 'tabs', enabled: true, display: 'full' }
+        ] }
+      ]
+    }));
+    setRendererSetting('sidebarCollapsed', true);
+    const bookmarksWidget = document.querySelector('#sidebar .panel-widget--bookmarks');
+    const tabsWidget = document.querySelector('#sidebar .panel-widget--tabs');
+    const pinnedWidget = document.querySelector('#sidebar .panel-widget--pinned');
+    expect(bookmarksWidget.dataset.display).toBe('full');
+    expect(tabsWidget.dataset.display).toBe('full');
+    expect(pinnedWidget.dataset.display).toBe('rows');
+    expect(block).toContain('body.sidebar-collapsed #sidebar .panel-widget--bookmarks #bookmarks-container');
+    expect(block).toContain('body.sidebar-collapsed #sidebar .panel-widget--tabs #tabs-container');
+    setRendererSetting('sidebarCollapsed', false);
+    panelLayout.reset();
+  });
+});

@@ -7905,6 +7905,133 @@ body.sidebar-collapsed #sidebar .panel-widget--tabs[data-display="icons"] .tabs-
   }
 }
 
+/* Rail fallback for every saved display mode: tabs and bookmarks always lay
+   out as one centred icon column, even when their widget is saved as full
+   width. Folders flatten into the same column and every icon is 16px. */
+body.sidebar-collapsed #sidebar .panel-widget--tabs #tabs-container,
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks #bookmarks-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--tabs .tab,
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-item {
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  flex: 0 0 32px;
+  aspect-ratio: auto;
+  margin: 0 auto;
+  padding: 0 !important;
+  gap: 0;
+  justify-content: center;
+}
+
+body.sidebar-collapsed #sidebar .tab-favicon,
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-item .tab-favicon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+}
+
+body.sidebar-collapsed #sidebar .tab-favicon img,
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-item .tab-favicon img {
+  width: 16px;
+  height: 16px;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-folder-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  margin-right: 0;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-folder-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-folder-group,
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-children-wrapper,
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-children {
+  display: contents;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-children-wrapper.collapsed > .bookmark-children,
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-children-wrapper.folder-minimized-hidden > .bookmark-children,
+body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-item.folder-minimized-hidden {
+  display: none;
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widget--tabs #tabs-container,
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks #bookmarks-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widget--tabs .tab,
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-item {
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  flex: 0 0 32px;
+  aspect-ratio: auto;
+  margin: 0 auto;
+  padding: 0 !important;
+  gap: 0;
+  justify-content: center;
+}
+
+.chrome-panel--vertical.panel-is-narrow .tab-favicon,
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-item .tab-favicon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+}
+
+.chrome-panel--vertical.panel-is-narrow .tab-favicon img,
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-item .tab-favicon img {
+  width: 16px;
+  height: 16px;
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-folder-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  margin-right: 0;
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-folder-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-folder-group,
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-children-wrapper,
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-children {
+  display: contents;
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-children-wrapper.collapsed > .bookmark-children,
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-children-wrapper.folder-minimized-hidden > .bookmark-children,
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-item.folder-minimized-hidden {
+  display: none;
+}
+
 /* --------------------------------------------------------------------------
    Panel scale
    The size slider publishes --panel-scale on the panel root. Internal chrome
