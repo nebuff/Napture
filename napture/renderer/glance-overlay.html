@@ -23,15 +23,14 @@
       inset: 0;
       overflow: hidden;
     }
-    /* Opaque canvas behind the faded page snapshot: the live page stays
-       underneath but the page viewport and the small gutter around the page
-       card are fully covered while the glance is open. The browser chrome
-       panels and widgets are outside this view and stay visible where they
-       are. */
+    /* Opaque canvas behind the faded page snapshot, painted by script once the
+       snapshot is ready. Until then it stays transparent so the live page
+       underneath shows through with no flash. The browser chrome panels and
+       widgets are outside this view and stay visible where they are. */
     #glance-canvas {
       position: absolute;
       inset: 0;
-      background: var(--nb-bg-panel-solid);
+      background: transparent;
     }
     /* The page snapshot keeps the tab page's own rect inside the window and
        scales down around its center, so the margin around it shows the same
@@ -63,10 +62,27 @@
       background: var(--nb-bg-panel-solid);
       box-shadow: 0 2px 4px -2px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.3);
       color: var(--nb-text-primary);
+      opacity: 0;
       contain: layout paint style;
       will-change: transform, opacity;
     }
+    /* Snapshot of the clicked link, copied from Zen's opening: it fills the
+       panel while the panel grows from the link, then the content fades in over
+       it during the first quarter of the animation. */
+    #glance-element-preview {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: fill;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: 0;
+    }
+    #glance-element-preview[hidden] { display: none !important; }
     .glance-preview {
+      position: relative;
+      z-index: 1;
       width: 100%;
       height: 100%;
       display: flex;
@@ -220,9 +236,8 @@
       gap: var(--nb-space-6);
       z-index: 2;
       opacity: 0;
-      transform: translateX(-12px);
+      transform: translateX(-20px);
       pointer-events: none;
-      transition: opacity 200ms ease, transform 200ms var(--nb-ease-spring);
       will-change: transform, opacity;
     }
     #glance-buttons.is-visible {
@@ -275,6 +290,7 @@
     <div id="glance-canvas" aria-hidden="true"></div>
     <img id="glance-background" alt="" aria-hidden="true">
     <div id="glance-panel">
+      <img id="glance-element-preview" alt="" aria-hidden="true" hidden>
       <div class="glance-preview">
         <div class="glance-preview-bar">
           <img id="glance-favicon" class="glance-favicon" alt="" hidden>

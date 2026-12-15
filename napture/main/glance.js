@@ -465,6 +465,68 @@ function createGlanceController(deps) {
     }).catch(() => {});
   }
 
+  // Zen starts the opening from a snapshot of the clicked link itself. Capture
+  // that small rect from the opener page so the panel shows it while it grows.
+  function captureElementPreview(record, source) {
+    if (!record || record.elementReady) return;
+    const finish = (dataUrl) => {
+      if (!record || record.closed) return;
+      record.elementDataUrl = typeof dataUrl === 'string' ? dataUrl : '';
+      record.elementReady = true;
+      if (record.overlayInited) {
+        sendToOverlay(record, { type: 'element-preview', dataUrl: record.elementDataUrl });
+      }
+    };
+    const rect = source && typeof source === 'object' ? source : null;
+    if (!rect || !(Number(rect.width) > 0) || !(Number(rect.height) > 0)) {
+      finish('');
+      return;
+    }
+    const view = record.openerView;
+    if (!view || !contentsAlive(view.webContents)) { finish(''); return; }
+    const capture = view.webContents.capturePage;
+    if (typeof capture !== 'function') { finish(''); return; }
+    let pending = null;
+    try {
+      let x = Math.max(0, Math.round(Number(rect.x) || 0));
+      let y = Math.max(0, Math.round(Number(rect.y) || 0));
+      let width = Math.max(1, Math.round(Number(rect.width)));
+      let height = Math.max(1, Math.round(Number(rect.height)));
+      try {
+        const bounds = typeof view.getBounds === 'function' ? view.getBounds() : null;
+        if (bounds && bounds.width > 0 && bounds.height > 0) {
+          width = Math.min(width, Math.round(bounds.width));
+          height = Math.min(height, Math.round(bounds.height));
+          x = Math.min(x, Math.max(0, Math.round(bounds.width) - width));
+          y = Math.min(y, Math.max(0, Math.round(bounds.height) - height));
+        }
+      } catch (e) {}
+      pending = capture.call(view.webContents, { x, y, width, height });
+    } catch (e) {
+      finish('');
+      return;
+    }
+    if (!pending || typeof pending.then !== 'function') { finish(''); return; }
+    pending.then((image) => {
+      if (!image || (typeof image.isEmpty === 'function' && image.isEmpty())) {
+        finish('');
+        return;
+      }
+      let dataUrl = '';
+      try {
+        if (typeof image.toDataURL === 'function') dataUrl = image.toDataURL();
+      } catch (e) { dataUrl = ''; }
+      if (!dataUrl) {
+        try {
+          if (typeof image.toJPEG === 'function') {
+            dataUrl = 'data:image/jpeg;base64,' + image.toJPEG(80).toString('base64');
+          }
+        } catch (e) { dataUrl = ''; }
+      }
+      finish(dataUrl);
+    }).catch(() => finish(''));
+  }
+
   function moveViewToTop(win, view) {
     const children = win && win.contentView && win.contentView.children;
     if (!children || !view) return;
@@ -691,6 +753,8 @@ function createGlanceController(deps) {
       dark: !!(nativeTheme && nativeTheme.shouldUseDarkColors),
       surface,
       background: record.backgroundDataUrl || '',
+      elementData: record.elementDataUrl || '',
+      elementReady: !!record.elementReady,
       title: record.title || address.siteName || record.url || 'Glance',
       url: record.url,
       favicon: record.favicon || '',
@@ -969,7 +1033,9 @@ function createGlanceController(deps) {
           webviewTag: false
         }
       });
-      overlayView.setBackgroundColor(surfaceColor());
+      // Keep the overlay transparent until the page snapshot is decoded, so
+      // the live tab underneath stays visible with no flash while it loads.
+      overlayView.setBackgroundColor('#00000000');
     } catch (err) {
       warn('[Glance] Could not create the overlay view:', err && err.message);
       try { pageView.webContents.destroy(); } catch (e) {}
@@ -995,6 +1061,8 @@ function createGlanceController(deps) {
       source,
       surface,
       backgroundDataUrl: '',
+      elementDataUrl: '',
+      elementReady: false,
       overlayInited: false,
       opened: false,
       closing: false,
@@ -1076,6 +1144,7 @@ function createGlanceController(deps) {
 
     updateChrome(record);
     try { contents.loadURL(url).catch((err) => warn('[Glance] Failed to load', url, err && err.message)); } catch (e) {}
+    captureElementPreview(record, pageSource);
     captureBackground(record);
 
     // If the overlay renderer cannot start its animation, show the page after

@@ -295,6 +295,7 @@ describe('glance overlay controller', () => {
     expect(host.contentView.children[1]).toBe(page);
     expect(page.visible).toBe(false);
     expect(overlay.visible).toBe(true);
+    expect(overlay.background).toBe('#00000000');
 
     expect(overlay.options.webPreferences.preload.endsWith(path.join('napture', 'glance-overlay-preload.js'))).toBe(true);
     // The overlay fills the small gutter around the page card, but stops at the
@@ -561,6 +562,53 @@ describe('glance overlay controller', () => {
     expect(background.dataUrl.startsWith('data:image/jpeg;base64,')).toBe(true);
   });
 
+  it('captures the clicked link as the opening snapshot, like Zen', async () => {
+    const { controller, opener, createdViews } = makeHarness();
+    controller.open({
+      url: 'https://example.com/',
+      openerContents: opener,
+      source: { x: 100, y: 120, width: 160, height: 24 }
+    });
+    const overlay = overlayOf(createdViews);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(opener.capturePage).toHaveBeenCalledWith({ x: 100, y: 120, width: 160, height: 24 });
+    const payload = controller.initPayloadFor(overlay.webContents);
+    expect(payload.elementReady).toBe(true);
+    expect(payload.elementData).toBe('data:image/png;base64,AA');
+  });
+
+  it('sends the link snapshot after the overlay is ready if it finishes later', async () => {
+    const { controller, opener, createdViews } = makeHarness();
+    const backgroundImage = {
+      isEmpty: () => false,
+      getSize: () => ({ width: 800, height: 600 }),
+      toJPEG: () => Buffer.from('jpeg')
+    };
+    let finishElement;
+    opener.capturePage = jest.fn((rect) => {
+      if (rect) return new Promise((resolve) => { finishElement = resolve; });
+      return Promise.resolve(backgroundImage);
+    });
+    controller.open({
+      url: 'https://example.com/',
+      openerContents: opener,
+      source: { x: 100, y: 120, width: 160, height: 24 }
+    });
+    const overlay = overlayOf(createdViews);
+    const payload = controller.initPayloadFor(overlay.webContents);
+    expect(payload.elementReady).toBe(false);
+    expect(payload.elementData).toBe('');
+    finishElement({
+      isEmpty: () => false,
+      toDataURL: () => 'data:image/png;base64,BB'
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(messagesOf(overlay)).toContainEqual({
+      type: 'element-preview',
+      dataUrl: 'data:image/png;base64,BB'
+    });
+  });
+
   it('updates the overlay preview while the page loads and redirects', () => {
     const { controller, opener, createdViews } = makeHarness();
     const record = controller.open({ url: 'https://accounts.google.com/o/oauth2/auth', openerContents: opener });
@@ -806,6 +854,14 @@ describe('glance wiring in the browser', () => {
     expect(menuSource).toContain('x: params.x');
   });
 
+  it('hides Open in Glance when the menu is opened inside a glance', () => {
+    expect(mainSource).toContain('const targetIsGlance =');
+    expect(mainSource).toContain('glance.isView(targetWebContents)');
+    const menuStart = mainSource.indexOf('if (params && params.linkURL)');
+    const menuSource = mainSource.slice(menuStart, mainSource.indexOf("if (params && params.mediaType === 'image')"));
+    expect(menuSource).toContain('...(targetIsGlance ? [] : [{');
+  });
+
   it('closes a glance with its tab, on tab switch, with its window and on quit', () => {
     expect(mainSource).toContain('glance.closeForWindow(win)');
     expect(mainSource).toContain('glance.closeAll()');
@@ -888,6 +944,23 @@ describe('glance wiring in the browser', () => {
     expect(tabPreload).not.toContain('naptureGlanceOverlay');
   });
 
+  it('copies Zen\'s exact opening motion and clicked-link snapshot', () => {
+    expect(glanceSource).toContain('function captureElementPreview(');
+    expect(glanceSource).toContain("type: 'element-preview'");
+    expect(glanceSource).toContain('elementData: record.elementDataUrl');
+    expect(overlayHtml).toContain('id="glance-element-preview"');
+    expect(overlayHtml).toContain('object-fit: fill');
+    expect(overlayPage).toContain('function showElementPreview(');
+    expect(overlayPage).toContain("message.type === 'element-preview'");
+    expect(overlayPage).toContain('BUTTON_ANIMATION_DURATION = 200');
+    expect(overlayPage).toContain('BUTTON_X_OFFSET = -20');
+    expect(overlayPage).toContain('springVisualDuration(total, bounce)');
+    expect(overlayPage).toMatch(/state\.openAnimation = panel\.animate\(frames,\s*\{[^}]*easing: 'ease-in-out'/s);
+    expect(overlayPage).toContain('springProgress(BUTTON_ANIMATION_DURATION, 0)');
+    expect(overlayPage).toContain('springProgress(120, 0.25)');
+    expect(overlayPage).toContain('duration: Math.max(1, duration / 4),');
+  });
+
   it('animates from the link rect to the panel and dims the page behind it', () => {
     expect(GLANCE_BACKGROUND_SCALE).toBe(0.97);
     expect(GLANCE_BACKGROUND_OPACITY).toBe(0.3);
@@ -927,6 +1000,17 @@ describe('glance wiring in the browser', () => {
     expect(rule[1]).toContain('box-shadow: 0 2px 4px -2px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.3)');
     expect(rule[1]).not.toContain('--nb-shadow-popup');
     expect(rule[1]).not.toContain('--nb-shadow-sm');
+  });
+
+  it('keeps the live tab visible until the glance snapshot is ready', () => {
+    expect(glanceSource).toContain("overlayView.setBackgroundColor('#00000000')");
+    expect(glanceSource).not.toContain('overlayView.setBackgroundColor(surfaceColor())');
+    expect(overlayHtml).toMatch(/#glance-canvas\s*\{[^}]*background:\s*transparent;/s);
+    expect(overlayHtml).toMatch(/#glance-panel\s*\{[^}]*opacity:\s*0;/s);
+    expect(overlayPage).toContain('BACKGROUND_WAIT_TIMEOUT');
+    expect(overlayPage).toContain('function beginOpen()');
+    expect(overlayPage).toContain("panel.style.opacity = '1'");
+    expect(overlayPage).toContain('if (cfg.background) showBackground(cfg.background);');
   });
 
   it('gives the glance page the same right-click menu and themed scrollbars as a tab', () => {

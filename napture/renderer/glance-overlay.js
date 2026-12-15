@@ -26,6 +26,9 @@
   const SPRING_SETTLE_DISTANCE = 0.01;
   const BUTTON_SIZE = 40;
   const BUTTON_GAP = 12;
+  const BUTTON_ANIMATION_DURATION = 200;
+  const BUTTON_X_OFFSET = -20;
+  const BACKGROUND_WAIT_TIMEOUT = 220;
 
   const root = document.documentElement;
   root.setAttribute('data-nb-theme', cfg.dark ? 'dark' : 'light');
@@ -34,6 +37,7 @@
   const canvas = document.getElementById('glance-canvas');
   const backgroundEl = document.getElementById('glance-background');
   const panel = document.getElementById('glance-panel');
+  const elementPreviewEl = document.getElementById('glance-element-preview');
   const preview = panel.querySelector('.glance-preview');
   const titleEl = document.getElementById('glance-preview-title');
   const faviconEl = document.getElementById('glance-favicon');
@@ -61,6 +65,7 @@
     duration,
     reduced: duration === 0,
     closing: false,
+    openStarted: false,
     openedFinished: false,
     openAnimation: null,
     closeAnimation: null,
@@ -68,9 +73,16 @@
     revealTimer: null,
     closeDoneSent: false,
     backgroundShown: false,
+    backgroundFallbackTimer: null,
     bgScale: 1,
     bgOpacity: 1,
     bgAnim: null,
+    elementShown: false,
+    elementExpected: false,
+    elementReady: false,
+    buttonsShown: false,
+    buttonsAnimation: null,
+    previewAnimation: null,
     lastFavicon: ''
   };
 
@@ -280,10 +292,14 @@
 
   // ---- Background preview --------------------------------------------------
 
+  // Zen animates the page behind the glance with a spring: scale 1 -> 0.97 and
+  // opacity 1 -> 0.3 over the opening spring duration, with the same 0.2
+  // bounce as the panel arc. The close uses a critically damped spring.
   function animateBackground(open, animateDuration) {
     if (!state.backgroundShown) return;
-    const toTransform = open ? 'scale(' + GLANCE_BACKGROUND_SCALE + ')' : 'scale(1)';
+    const toScale = open ? GLANCE_BACKGROUND_SCALE : 1;
     const toOpacity = open ? GLANCE_BACKGROUND_OPACITY : 1;
+    const toTransform = 'scale(' + toScale + ')';
     const total = state.reduced ? 0 : Math.max(0, Number(animateDuration) || 0);
     if (state.bgAnim) {
       try { state.bgAnim.cancel(); } catch (e) {}
@@ -292,21 +308,25 @@
     if (total <= 0) {
       backgroundEl.style.transform = toTransform;
       backgroundEl.style.opacity = String(toOpacity);
-      state.bgScale = open ? GLANCE_BACKGROUND_SCALE : 1;
+      state.bgScale = toScale;
       state.bgOpacity = toOpacity;
       return;
     }
-    const fromTransform = 'scale(' + state.bgScale + ')';
-    const fromOpacity = state.bgOpacity;
-    state.bgScale = open ? GLANCE_BACKGROUND_SCALE : 1;
+    const bounce = open ? GLANCE_OPEN_BOUNCE : 0;
+    const visualDuration = open ? springVisualDuration(total, bounce) : total;
+    const spring = springProgress(visualDuration, bounce);
+    const fromScale = open ? 1 : state.bgScale;
+    const fromOpacity = open ? 1 : state.bgOpacity;
+    const frames = spring.progress.map((p) => ({
+      transform: 'scale(' + (fromScale + (toScale - fromScale) * p) + ')',
+      opacity: String(Math.min(1, Math.max(0, fromOpacity + (toOpacity - fromOpacity) * p)))
+    }));
+    state.bgScale = toScale;
     state.bgOpacity = toOpacity;
     try {
-      const anim = backgroundEl.animate([
-        { transform: fromTransform, opacity: fromOpacity },
-        { transform: toTransform, opacity: toOpacity }
-      ], {
-        duration: total,
-        easing: open ? 'ease-in-out' : 'ease-out',
+      const anim = backgroundEl.animate(frames, {
+        duration: spring.duration,
+        easing: 'linear',
         fill: 'forwards'
       });
       state.bgAnim = anim;
@@ -325,39 +345,205 @@
 
   function showBackground(dataUrl) {
     if (typeof dataUrl !== 'string' || !dataUrl) return;
-    state.backgroundShown = true;
-    state.bgScale = 1;
-    state.bgOpacity = 1;
-    backgroundEl.style.transform = 'scale(1)';
-    backgroundEl.style.opacity = '1';
     let started = false;
     const start = () => {
-      if (started || !state.backgroundShown) return;
+      if (started) return;
       started = true;
-      if (state.closing) animateBackground(false, duration / 1.5);
-      else animateBackground(true, duration);
+      state.backgroundShown = true;
+      backgroundEl.onload = null;
+      backgroundEl.onerror = null;
+      if (state.closing) {
+        state.bgScale = 1;
+        state.bgOpacity = 1;
+        backgroundEl.style.transform = 'scale(1)';
+        backgroundEl.style.opacity = '1';
+        animateBackground(false, duration / 1.5);
+        return;
+      }
+      if (!state.openStarted) {
+        // Reveal the snapshot and start the opening motion together; until this
+        // frame the transparent overlay showed the live tab underneath.
+        state.bgScale = 1;
+        state.bgOpacity = 1;
+        backgroundEl.style.transform = 'scale(1)';
+        backgroundEl.style.opacity = '1';
+        maybeBeginOpen();
+      } else {
+        // The snapshot arrived after the fallback started the open: settle it
+        // at the faded size instead of flashing back at full size.
+        state.bgScale = GLANCE_BACKGROUND_SCALE;
+        state.bgOpacity = GLANCE_BACKGROUND_OPACITY;
+        backgroundEl.style.transform = 'scale(' + GLANCE_BACKGROUND_SCALE + ')';
+        backgroundEl.style.opacity = String(GLANCE_BACKGROUND_OPACITY);
+      }
     };
     backgroundEl.onload = start;
-    backgroundEl.onerror = () => {};
+    backgroundEl.onerror = () => {
+      backgroundEl.onload = null;
+      backgroundEl.onerror = null;
+      state.backgroundShown = false;
+      if (!state.openStarted && !state.closing) beginOpen();
+    };
+    backgroundEl.style.opacity = '0';
     backgroundEl.src = dataUrl;
     if (backgroundEl.complete && backgroundEl.naturalWidth) start();
   }
 
+  // Zen waits for the clicked link's snapshot before it starts the opening.
+  // Napture already waits for the page snapshot so the live tab shows through
+  // without a flash, and waits for the link snapshot too when one was taken.
+  function showElementPreview(dataUrl) {
+    const hasPreview = typeof dataUrl === 'string' && dataUrl.length > 0;
+    if (!hasPreview || state.closing) {
+      state.elementReady = true;
+      maybeBeginOpen();
+      return;
+    }
+    let done = false;
+    const ready = () => {
+      if (done) return;
+      done = true;
+      elementPreviewEl.onload = null;
+      elementPreviewEl.onerror = null;
+      if (!state.openStarted && !state.closing) state.elementShown = true;
+      state.elementReady = true;
+      maybeBeginOpen();
+    };
+    elementPreviewEl.onload = ready;
+    elementPreviewEl.onerror = () => {
+      if (done) return;
+      done = true;
+      elementPreviewEl.onload = null;
+      elementPreviewEl.onerror = null;
+      elementPreviewEl.hidden = true;
+      elementPreviewEl.removeAttribute('src');
+      state.elementReady = true;
+      maybeBeginOpen();
+    };
+    elementPreviewEl.src = dataUrl;
+    elementPreviewEl.hidden = false;
+    if (elementPreviewEl.complete && elementPreviewEl.naturalWidth) ready();
+  }
+
   // ---- Opening and closing -------------------------------------------------
+
+  function maybeBeginOpen() {
+    if (state.openStarted || state.closing) return;
+    if (!state.backgroundShown) return;
+    if (state.elementExpected && !state.elementReady) return;
+    beginOpen();
+  }
+
+  function beginOpen() {
+    if (state.openStarted || state.closing) return;
+    state.openStarted = true;
+    if (state.backgroundFallbackTimer) {
+      clearTimeout(state.backgroundFallbackTimer);
+      state.backgroundFallbackTimer = null;
+    }
+    panel.style.opacity = '1';
+    runOpenAnimation();
+    if (state.backgroundShown) animateBackground(true, duration);
+  }
 
   function scheduleButtons() {
     if (state.buttonsTimer) clearTimeout(state.buttonsTimer);
-    const delay = state.reduced ? 0 : Math.max(0, duration - 200);
+    const delay = state.reduced ? 0 : Math.max(0, duration - BUTTON_ANIMATION_DURATION);
     state.buttonsTimer = setTimeout(() => {
       state.buttonsTimer = null;
-      if (!state.closing) buttons.classList.add('is-visible');
+      if (state.closing) return;
+      buttons.classList.add('is-visible');
+      state.buttonsShown = true;
+      if (state.buttonsAnimation) {
+        try { state.buttonsAnimation.cancel(); } catch (e) {}
+        state.buttonsAnimation = null;
+      }
+      if (state.reduced) {
+        buttons.style.opacity = '1';
+        buttons.style.transform = 'none';
+        return;
+      }
+      // Zen slides the button column in with a critically damped spring:
+      // opacity 0 -> 1 and x -20px -> 0, visual duration 200ms.
+      const spring = springProgress(BUTTON_ANIMATION_DURATION, 0);
+      const frames = spring.progress.map((p) => ({
+        opacity: String(Math.min(1, Math.max(0, p))),
+        transform: 'translateX(' + (BUTTON_X_OFFSET * (1 - p)) + 'px)'
+      }));
+      try {
+        const anim = buttons.animate(frames, {
+          duration: spring.duration,
+          easing: 'linear',
+          fill: 'both'
+        });
+        state.buttonsAnimation = anim;
+        anim.finished.then(() => {
+          if (state.buttonsAnimation !== anim) return;
+          state.buttonsAnimation = null;
+          buttons.style.opacity = '1';
+          buttons.style.transform = 'none';
+          try { anim.cancel(); } catch (e) {}
+        }).catch(() => {});
+      } catch (e) {
+        buttons.style.opacity = '1';
+        buttons.style.transform = 'none';
+      }
     }, delay);
+  }
+
+  function animateButtonsOut() {
+    if (state.buttonsTimer) {
+      clearTimeout(state.buttonsTimer);
+      state.buttonsTimer = null;
+    }
+    if (state.buttonsAnimation) {
+      try { state.buttonsAnimation.cancel(); } catch (e) {}
+      state.buttonsAnimation = null;
+    }
+    buttons.classList.remove('is-visible');
+    buttons.style.pointerEvents = 'none';
+    if (!state.buttonsShown) {
+      buttons.style.opacity = '0';
+      buttons.style.transform = 'translateX(' + BUTTON_X_OFFSET + 'px)';
+      return;
+    }
+    if (state.reduced) {
+      buttons.style.opacity = '0';
+      buttons.style.transform = 'none';
+      return;
+    }
+    // Zen hides the column with a short 120ms spring (bounce 0.25).
+    const spring = springProgress(120, 0.25);
+    const frames = spring.progress.map((p) => ({
+      opacity: String(Math.min(1, Math.max(0, 1 - p))),
+      transform: 'translateX(0px)'
+    }));
+    try {
+      const anim = buttons.animate(frames, {
+        duration: spring.duration,
+        easing: 'linear',
+        fill: 'forwards'
+      });
+      state.buttonsAnimation = anim;
+      anim.finished.then(() => {
+        if (state.buttonsAnimation !== anim) return;
+        state.buttonsAnimation = null;
+        buttons.style.opacity = '0';
+        try { anim.cancel(); } catch (e) {}
+      }).catch(() => {});
+    } catch (e) {
+      buttons.style.opacity = '0';
+    }
   }
 
   function commitPanelFinal() {
     if (state.openAnimation) {
       try { state.openAnimation.cancel(); } catch (e) {}
       state.openAnimation = null;
+    }
+    if (state.previewAnimation) {
+      try { state.previewAnimation.cancel(); } catch (e) {}
+      state.previewAnimation = null;
     }
     panel.style.transform = finalTransform();
     preview.style.opacity = '1';
@@ -367,6 +553,8 @@
     if (state.closing || state.openedFinished) return;
     state.openedFinished = true;
     commitPanelFinal();
+    elementPreviewEl.hidden = true;
+    elementPreviewEl.removeAttribute('src');
     positionButtons();
     api.openDone(cfg.id);
   }
@@ -385,20 +573,27 @@
     const frames = createArcFrames(sourceRect, panelRect, 'opening');
     const spring = openingSpring();
     scheduleButtons();
-    try {
-      preview.animate([{ opacity: 0 }, { opacity: 1 }], {
-        duration: Math.max(1, duration / 4),
-        easing: 'ease-in-out',
-        fill: 'both'
-      });
-    } catch (e) {
+    if (state.elementShown) {
+      // Zen fades the glance content in over a quarter of the animation
+      // duration, on top of the clicked link snapshot.
+      try {
+        state.previewAnimation = preview.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: Math.max(1, duration / 4),
+          easing: 'ease-in-out',
+          fill: 'both'
+        });
+      } catch (e) {
+        preview.style.opacity = '1';
+      }
+    } else {
       preview.style.opacity = '1';
     }
     panel.style.transform = frames[0].transform;
     try {
+      // Zen passes the spring-sampled arc to Element.animate with ease-in-out.
       state.openAnimation = panel.animate(frames, {
         duration: spring.duration,
-        easing: 'linear',
+        easing: 'ease-in-out',
         fill: 'both'
       });
     } catch (e) {
@@ -445,11 +640,7 @@
   function runCloseAnimation() {
     if (state.closing) return;
     state.closing = true;
-    if (state.buttonsTimer) {
-      clearTimeout(state.buttonsTimer);
-      state.buttonsTimer = null;
-    }
-    buttons.classList.remove('is-visible');
+    animateButtonsOut();
     const currentRect = readCurrentPanelRect();
     if (state.openAnimation) {
       try { state.openAnimation.cancel(); } catch (e) {}
@@ -474,7 +665,7 @@
     try {
       state.closeAnimation = panel.animate(frames, {
         duration,
-        easing: 'linear',
+        easing: 'ease-out',
         fill: 'both'
       });
       state.closeAnimation.finished.then(finishClose).catch(finishClose);
@@ -503,10 +694,12 @@
       applyState(message.state);
     } else if (message.type === 'background') {
       showBackground(message.dataUrl);
+    } else if (message.type === 'element-preview') {
+      showElementPreview(message.dataUrl);
     } else if (message.type === 'surface') {
       if (typeof message.surface === 'string' && message.surface) {
         state.cfg.surface = message.surface;
-        canvas.style.backgroundColor = message.surface;
+        if (state.openStarted) canvas.style.backgroundColor = message.surface;
       }
     } else if (message.type === 'layout') {
       applyLayout(message);
@@ -547,6 +740,20 @@
   });
 
   applyState({});
+  setBackgroundRect();
+  state.elementExpected = !!(cfg.source && Number(cfg.source.width) > 0 && Number(cfg.source.height) > 0);
+  state.elementReady = !state.elementExpected || cfg.elementReady === true;
+  if (typeof cfg.elementData === 'string' && cfg.elementData.length > 0) {
+    state.elementReady = false;
+    showElementPreview(cfg.elementData);
+  }
   if (cfg.background) showBackground(cfg.background);
-  runOpenAnimation();
+  if (!state.openStarted && !state.closing) {
+    // Keep the live tab visible through the transparent overlay until the
+    // snapshots are ready, with a short fallback if a capture never arrives.
+    state.backgroundFallbackTimer = setTimeout(() => {
+      state.backgroundFallbackTimer = null;
+      if (!state.openStarted && !state.closing) beginOpen();
+    }, BACKGROUND_WAIT_TIMEOUT);
+  }
 })();

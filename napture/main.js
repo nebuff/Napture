@@ -759,6 +759,10 @@ const handleContextMenu = (e, params, targetWebContents) => {
       );
     }
 
+    const targetIsGlance = (() => {
+      try { return typeof glance.isView === 'function' && glance.isView(targetWebContents); } catch (e) { return false; }
+    })();
+
     if (params && params.linkURL) {
       template.push(
         {
@@ -769,7 +773,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
           label: t('open_link_container_tab'),
           submenu: containerMenuItems(params.linkURL)
         },
-        {
+        ...(targetIsGlance ? [] : [{
           // The same window a shift+click on the link opens: a glance over the
           // current page, without leaving it.
           label: t('open_in_glance'),
@@ -785,7 +789,7 @@ const handleContextMenu = (e, params, targetWebContents) => {
               console.error('[ContextMenu] Open in glance error:', err);
             }
           }
-        },
+        }]),
         {
           label: t('copy_link_address'),
           click: () => {
