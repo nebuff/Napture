@@ -927,13 +927,6 @@ body.dragging-bookmark .pinned-shortcuts {
   transition: border-color 0.2s, background-color 0.2s, min-height 0.2s;
 }
 
-/* Pins keep their four-column grid and read from the same left edge as the
-   rest of the panel. Keep their vertical breathing room even, though: the
-   pinned block carries an 8px gap below it, so match that above the tiles. */
-body:not(.sidebar-collapsed) #sidebar .sidebar-top .panel-widget--pinned[data-display="icons"] .pinned-shortcuts {
-  padding-top: 8px;
-}
-
 body.dragging-tab .shortcuts-grid,
 body.dragging-bookmark .shortcuts-grid {
   min-height: 40px !important;
@@ -4398,12 +4391,12 @@ body.sidebar-collapsed .sidebar-bottom {
 
 body.sidebar-collapsed .sidebar-bottom .sidebar-bottom-item-wrapper {
   flex: 0 0 auto;
-  width: 36px;
+  width: 32px;
 }
 
 body.sidebar-collapsed .sidebar-bottom .sidebar-action-btn {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
 }
 
 /* Inset keyboard focus rings on rail entries so the outline stays inside the
@@ -4938,6 +4931,7 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
 .chrome-panel--vertical .panel-widget--tabs #tabs-container {
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -5190,6 +5184,8 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
    column as the collapsed sidebar, at any panel scale. */
 .chrome-panel--vertical.panel-is-narrow .panel-widgets,
 .chrome-panel--vertical.panel-is-narrow .panel-actions.panel-widgets-host {
+  width: auto;
+  align-self: stretch;
   margin-left: -9px;
   margin-right: -9px;
   padding-left: 0;
@@ -8164,6 +8160,61 @@ body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-item.folder-m
 .chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-children-wrapper.folder-minimized-hidden > .bookmark-children,
 .chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks .bookmark-item.folder-minimized-hidden {
   display: none;
+}
+
+/* Vertical panel gutter and rail geometry: the first entry starts on the
+   panel's normal top padding. The drop/scroller containers keep their inset
+   only between sections, and rail containers drop the side frame so their
+   32px tiles sit on the same centre line as the rest of the column. */
+body.sidebar-collapsed #sidebar .shortcuts-grid,
+body.sidebar-collapsed #sidebar #tabs-container,
+body.sidebar-collapsed #sidebar #bookmarks-container,
+.chrome-panel--vertical.panel-is-narrow .shortcuts-grid,
+.chrome-panel--vertical.panel-is-narrow .panel-widget--tabs #tabs-container,
+.chrome-panel--vertical.panel-is-narrow .panel-widget--bookmarks #bookmarks-container {
+  padding-top: 0;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+}
+
+body.sidebar-collapsed #sidebar .shortcuts-grid,
+.chrome-panel--vertical.panel-is-narrow .shortcuts-grid {
+  justify-items: center;
+}
+
+.chrome-panel--vertical .panel-widget--pinned .shortcuts-grid,
+.chrome-panel--vertical .panel-widget--tabs #tabs-container,
+.chrome-panel--vertical .panel-widget--bookmarks #bookmarks-container {
+  padding-top: 0;
+  border-top: none;
+}
+
+/* Bottom actions use the same centred column in the rail and the same
+   full-width gutter as the top host while the panel is open. */
+body:not(.sidebar-collapsed) #sidebar .sidebar-bottom,
+.chrome-panel--vertical:not(.panel-is-narrow) > .panel-actions {
+  width: 100%;
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 0;
+  padding-right: 0;
+  align-self: stretch;
+  box-sizing: border-box;
+}
+
+body.sidebar-collapsed #sidebar .sidebar-bottom > .panel-widget--active,
+.chrome-panel--vertical.panel-is-narrow .panel-actions.panel-widgets-host > .panel-widget--active {
+  align-self: center;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Bottom action rows must not narrow or pull sideways on their own: the
+   tab list's hidden horizontal overflow is what used to trigger the right
+   edge scroll mask, and the action host shares the rail's centre line. */
+.chrome-panel--vertical .panel-widget--tabs #tabs-container.nb-scroll {
+  overflow-x: hidden;
 }
 
 /* --------------------------------------------------------------------------
