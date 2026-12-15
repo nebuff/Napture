@@ -43,6 +43,7 @@ global.Headers = MinimalHeaders;
 const fs = require('fs');
 const path = require('path');
 const { handleCustomProtocolRequest } = require('../../napture/protocol-handler');
+const { napturePageCsp } = require('../../napture/internal-page-csp');
 
 async function flushPromises() {
   for (let i = 0; i < 6; i++) await Promise.resolve();
@@ -89,6 +90,24 @@ afterEach(() => {
 });
 
 describe('New tab search suggestions', () => {
+  it('allows the page to fetch napture://suggest under its CSP', async () => {
+    const response = await handleCustomProtocolRequest({
+      url: 'napture://welcome',
+      method: 'GET',
+      headers: new Headers()
+    });
+    const html = await response.text();
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)[1];
+
+    expect(csp).toContain("connect-src 'self' napture:");
+  });
+
+  it('keeps napture: out of the default internal-page connection policy', () => {
+    expect(napturePageCsp()).toContain("connect-src 'self'");
+    expect(napturePageCsp()).not.toContain("connect-src 'self' napture:");
+    expect(napturePageCsp({ connectNapture: true })).toContain("connect-src 'self' napture:");
+  });
+
   it('shows the engine suggestions in a list under the search box', async () => {
     mockSettings.addressSuggestions = true;
 
