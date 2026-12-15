@@ -62,10 +62,14 @@ describe('keeping logins in the profile across restarts (issue #115)', () => {
   });
 
   describe('main process wiring', () => {
-    test('flushes the popup session after the OAuth popup is torn down', () => {
-      expect(mainSource).toContain('session: openerContents.session');
-      expect(mainSource).toContain('let popupSession = null;');
-      expect(mainSource).toContain('flushSessionData(popupSession)');
+    test('flushes the glance session after the sign-in window is torn down', () => {
+      // The glance window that shows a login popup runs in the opener's session,
+      // so its cookies and DOM storage have to be flushed when it goes away.
+      const glanceSource = fs.readFileSync(path.join(REPO_ROOT, 'napture/main/glance.js'), 'utf8');
+      expect(glanceSource).toContain('session = openerContents.session');
+      expect(glanceSource).toContain('let guestSession = null;');
+      expect(glanceSource).toContain('flushSession(guestSession)');
+      expect(mainSource).toContain('flushSession: flushSessionData');
     });
 
     test('flushes every tab session when a window closes', () => {

@@ -29,6 +29,8 @@ module.exports = function createOverlays(deps) {
     getWindowFromWebContents,
     getWindowState,
     getActiveView,
+    bringGlanceToFront,
+    isGlanceContents,
     hideExtensionPopup,
     resolveStoredThemeColor,
     isWelcomeUrl,
@@ -39,6 +41,11 @@ module.exports = function createOverlays(deps) {
     getContextMenuActions,
     setContextMenuTarget
   } = deps;
+
+function raiseGlanceAbove(win) {
+  if (typeof bringGlanceToFront !== 'function') return;
+  try { bringGlanceToFront(win); } catch (e) {}
+}
 
 function hideSuggestionsView(win) {
   if (!win) return;
@@ -237,6 +244,7 @@ function ensureOmnibarPopupOverlay(win, state) {
   if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.omnibarPopupView)) {
     win.contentView.addChildView(state.omnibarPopupView);
   }
+  raiseGlanceAbove(win);
   state.omnibarPopupView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'omnibar-popup.html'), { query: { lang: getAppLang() } })
     .then(() => {
       state.isOmnibarPopupViewLoaded = true;
@@ -672,6 +680,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
       }
     }
   }
+  raiseGlanceAbove(win);
 
   if (typeof omnibarPopupView.setIgnoreMouseEvents === 'function') {
     omnibarPopupView.setIgnoreMouseEvents(false);
@@ -1111,6 +1120,7 @@ function ensureContextMenuOverlay(win, state) {
   if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.contextMenuView)) {
     win.contentView.addChildView(state.contextMenuView);
   }
+  raiseGlanceAbove(win);
   state.contextMenuView.webContents.once('did-finish-load', () => {
     state.isContextMenuViewLoaded = true;
     const pending = state.pendingContextMenu;
@@ -1286,6 +1296,8 @@ function showCustomContextMenu(template, x, y, webContentsTarget, options) {
         }
       }
     }
+    const menuForGlance = typeof isGlanceContents === 'function' && isGlanceContents(webContentsTarget);
+    if (!menuForGlance) raiseGlanceAbove(win);
     if (typeof contextMenuView.setIgnoreMouseEvents === 'function') {
       contextMenuView.setIgnoreMouseEvents(false);
     }
@@ -1380,6 +1392,7 @@ function ensurePageColorPickerOverlay(win, state) {
   if (win && win.contentView && win.contentView.children && !win.contentView.children.includes(state.pageColorPickerView)) {
     win.contentView.addChildView(state.pageColorPickerView);
   }
+  raiseGlanceAbove(win);
 
   state.pageColorPickerView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'page-color-picker.html'), { query: { lang: getAppLang() } })
     .then(() => {
@@ -1426,6 +1439,7 @@ function showPageColorPicker(win, state, view, shot) {
       }
     }
   }
+  raiseGlanceAbove(win);
   if (typeof overlay.setIgnoreMouseEvents === 'function') {
     overlay.setIgnoreMouseEvents(false);
   }
@@ -1498,6 +1512,7 @@ function ensurePermissionPromptOverlay(win, state) {
   try { view.setBorderRadius(16); } catch (e) {}
   view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
   win.contentView.addChildView(view);
+  raiseGlanceAbove(win);
 
   view.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'permission-prompt.html'), { query: { lang: getAppLang() } })
     .then(() => {
@@ -1628,6 +1643,7 @@ function layoutPermissionPrompt(win, state) {
     }
     view.setBounds({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
   } catch (e) {}
+  raiseGlanceAbove(win);
 }
 
 function destroyPermissionPromptView(win, state) {

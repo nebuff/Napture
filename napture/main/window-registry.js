@@ -5,6 +5,13 @@ const { tabViews } = require('./tab-registry');
 
 const browserWindows = new Set();
 const windowStates = new WeakMap();
+let viewWindowResolver = null;
+
+// Views that live outside the tab map (the glance page and overlay) can let the
+// registry find the window that hosts them.
+function setViewWindowResolver(resolver) {
+  viewWindowResolver = typeof resolver === 'function' ? resolver : null;
+}
 
 function getMainWindow() {
   return BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0] || null;
@@ -43,6 +50,12 @@ function getWindowFromWebContents(webContents) {
       }
     }
   }
+  if (viewWindowResolver) {
+    try {
+      const resolved = viewWindowResolver(webContents);
+      if (resolved && (typeof resolved.isDestroyed !== 'function' || !resolved.isDestroyed())) return resolved;
+    } catch (e) {}
+  }
   return getMainWindow();
 }
 
@@ -71,6 +84,7 @@ module.exports = {
   getMainWindow,
   getWindowByTabId,
   getWindowFromWebContents,
+  setViewWindowResolver,
   getWindowState,
   getActiveView
 };

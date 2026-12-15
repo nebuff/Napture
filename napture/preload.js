@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   windowMaximize: () => ipcRenderer.send('window-maximize'),
   windowClose: () => ipcRenderer.send('window-close'),
   resizeViewContents: (bounds) => ipcRenderer.send('resize-view-contents', bounds),
+  setChromeSurface: (color) => ipcRenderer.send('chrome-surface-updated', { color }),
   setDraggingState: (isDragging) => ipcRenderer.send('set-dragging-state', isDragging),
   setSidebarResizing: (isResizing, info) => ipcRenderer.send('set-sidebar-resizing', {
     isResizing,
