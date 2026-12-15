@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-const { loadRendererFixture, sendThemeColor } = require('./helpers/renderer-fixture');
+const { loadRendererFixture, sendThemeColor, setRendererSetting } = require('./helpers/renderer-fixture');
 
 const CONTAINERS = [
   { id: 'work', name: 'Work', color: '#f18e32', icon: 'briefcase' },
@@ -144,6 +144,40 @@ describe('container tabs in the renderer', () => {
       'napture://settings/#containers',
       { activate: true }
     );
+  });
+
+  it('keeps a collapsed sidebar collapsed when the container badge opens the picker', () => {
+    window.naptureAPI.saveSetting = jest.fn();
+    window.naptureAPI.toggleOmnibarPopup = jest.fn();
+    renderer.createTab('https://collapsed.example/', true, null, false, false, 'work');
+    setRendererSetting('sidebarCollapsed', true);
+    expect(document.body.classList.contains('sidebar-collapsed')).toBe(true);
+
+    document.getElementById('container-badge').click();
+
+    expect(document.body.classList.contains('sidebar-collapsed')).toBe(true);
+    expect(document.getElementById('sidebar').classList.contains('is-collapsed')).toBe(true);
+    expect(window.naptureAPI.saveSetting).not.toHaveBeenCalledWith('sidebarCollapsed', false);
+    expect(window.naptureAPI.toggleOmnibarPopup).toHaveBeenCalledWith(expect.objectContaining({ type: 'containers' }));
+
+    setRendererSetting('sidebarCollapsed', false);
+    delete window.naptureAPI.toggleOmnibarPopup;
+  });
+
+  it('keeps an expanded sidebar expanded when the container badge opens the picker', () => {
+    window.naptureAPI.saveSetting = jest.fn();
+    window.naptureAPI.toggleOmnibarPopup = jest.fn();
+    renderer.createTab('https://expanded.example/', true, null, false, false, 'work');
+    setRendererSetting('sidebarCollapsed', false);
+    expect(document.body.classList.contains('sidebar-collapsed')).toBe(false);
+
+    document.getElementById('container-badge').click();
+
+    expect(document.body.classList.contains('sidebar-collapsed')).toBe(false);
+    expect(window.naptureAPI.saveSetting).not.toHaveBeenCalledWith('sidebarCollapsed', false);
+    expect(window.naptureAPI.saveSetting).not.toHaveBeenCalledWith('sidebarCollapsed', true);
+    expect(window.naptureAPI.toggleOmnibarPopup).toHaveBeenCalledWith(expect.objectContaining({ type: 'containers' }));
+    delete window.naptureAPI.toggleOmnibarPopup;
   });
 
   it('anchors the picker to the container badge in the overlay when available', () => {
