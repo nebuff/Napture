@@ -11,14 +11,20 @@ const PAGE_CSS = "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com"
 const PAGE_FONTS = "font-src 'self' https://fonts.gstatic.com data:";
 const PAGE_TAIL = "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
-function napturePageCsp() {
+function napturePageCsp(options) {
+  // The new-tab page fetches its suggestion list from napture://suggest. That
+  // is a different host from napture://welcome, so 'self' alone blocks the
+  // request before the protocol handler can answer it.
+  const connectSrc = options && options.connectNapture
+    ? "connect-src 'self' napture:"
+    : "connect-src 'self'";
   return [
     "default-src 'self'",
     "script-src 'self' napture:",
     PAGE_CSS,
     PAGE_FONTS,
     "img-src 'self' data: https: napture:",
-    "connect-src 'self'",
+    connectSrc,
     PAGE_TAIL
   ].join('; ');
 }
