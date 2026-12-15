@@ -8813,7 +8813,11 @@ if (omnibarHistoryShowAll) {
 
 // Global click outside listener to dismiss omnibar popups
 document.addEventListener('click', (e) => {
-  if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
+  // A card control clicked in the Active Widgets overlay is forwarded as a
+  // click on the control inside the chrome. That synthetic click must not
+  // dismiss the very overlay the user is still hovering.
+  const forwardedActiveWidgetClick = !!window.__naptureActiveWidgetClick;
+  if (!forwardedActiveWidgetClick && window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
     if (!e.target.closest('#toolbar-downloads-btn') && !e.target.closest('#downloads-btn') && !e.target.closest('#toolbar-history-btn') && !e.target.closest('#history-btn')) {
       window.naptureAPI.hideOmnibarPopup();
     }

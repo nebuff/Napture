@@ -75,6 +75,21 @@ describe('Omnibar popup actions', () => {
     }
   );
 
+  it('keeps the Active Widgets menu open when a card control is clicked', async () => {
+    const { listeners, win, hideOmnibarPopup } = createHarness({ popupType: 'active-widgets' });
+
+    await listeners.get('omnibar-popup-action')(
+      { sender: {} },
+      { action: 'active-widget-click', data: { id: 'media-btn-play' } }
+    );
+
+    expect(hideOmnibarPopup).not.toHaveBeenCalled();
+    expect(win.webContents.send).toHaveBeenCalledWith('omnibar-popup-action', {
+      action: 'active-widget-click',
+      data: { id: 'media-btn-play' }
+    });
+  });
+
   it('closes the menu for an action that leaves it', async () => {
     const { listeners, hideOmnibarPopup } = createHarness();
 
