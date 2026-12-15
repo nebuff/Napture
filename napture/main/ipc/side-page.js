@@ -1,0 +1,296 @@
+// Side page IPC: opens a configured site in a native WebContentsView docked to
+// the left or right of the page area. A side page is a real loaded page: it
+// uses the same view setup as a tab (preload, container session, media
+// tracking, shortcuts), and closing it only hides the live view. Opening the
+// same Custom Link again shows the page exactly as it was, without reloading.
+module.exports = function registerSidePageIpc(deps) {
+  const {
+    ipcMain,
+    BrowserWindow,
+    getWindowFromWebContents,
+    getWindowState,
+    getPooledView,
+    replenishViewPool,
+    rememberTabContainer,
+    setupTabView,
+    setViewBackgroundThrottled,
+    stopTabPlayback,
+    stopMediaVideoStream,
+    broadcastMediaState,
+    syncMediaStateToWindows,
+    tabViews,
+    tabFavicons,
+    tabThemeColors,
+    tabContainers,
+    mediaSessionTabIds,
+    mediaFrameByTabId,
+    getCachedMediaInfo,
+    setCachedMediaInfo,
+    getLastActiveMediaTabId,
+    setLastActiveMediaTabId
+  } = deps;
+
+  const OFFSCREEN_X = -10000;
+  const OFFSCREEN_Y = -10000;
+  const DEFAULT_WIDTH = 360;
+  const DEFAULT_HEIGHT = 640;
+
+  function senderWindow(event) {
+    const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
+    return win && !win.isDestroyed() ? win : null;
+  }
+
+  function normalizeBounds(bounds) {
+    if (!bounds || typeof bounds !== 'object') return null;
+    const x = Math.round(Number(bounds.x));
+    const y = Math.round(Number(bounds.y));
+    const width = Math.round(Number(bounds.width));
+    const height = Math.round(Number(bounds.height));
+    if (![x, y, width, height].every(Number.isFinite)) return null;
+    if (width <= 0 || height <= 0) return null;
+    return { x: x, y: y, width: width, height: height };
+  }
+
+  function getSidePages(state) {
+    if (!state.sidePages) state.sidePages = new Map();
+    return state.sidePages;
+  }
+
+  function isViewAlive(view) {
+    return !!(view && view.webContents && !view.webContents.isDestroyed());
+  }
+
+  function isAudible(view) {
+    try {
+      return isViewAlive(view) && typeof view.webContents.isCurrentlyAudible === 'function'
+        && view.webContents.isCurrentlyAudible();
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Keep the live view loaded but offscreen, like a background tab. Audio and
+  // page state keep running; showing it again reuses the same document.
+  function parkRecord(win, record) {
+    if (!record) return;
+    record.visible = false;
+    const view = record.view;
+    if (!isViewAlive(view)) return;
+    try {
+      const bounds = typeof view.getBounds === 'function' ? view.getBounds() : null;
+      const width = bounds && bounds.width > 0 ? bounds.width : (record.bounds && record.bounds.width) || DEFAULT_WIDTH;
+      const height = bounds && bounds.height > 0 ? bounds.height : (record.bounds && record.bounds.height) || DEFAULT_HEIGHT;
+      view.setBounds({ x: OFFSCREEN_X, y: OFFSCREEN_Y, width: width, height: height });
+    } catch (e) {}
+    setViewBackgroundThrottled(view, !isAudible(view));
+  }
+
+  // Remove a side page from every shared registry. The caller decides whether
+  // the native view must also be detached first.
+  function clearRecord(state, record) {
+    if (!record) return;
+    if (state) {
+      if (state.sidePage === record) state.sidePage = null;
+      if (state.sidePages) state.sidePages.delete(record.key);
+    }
+    if (record.tabId) {
+      try { stopMediaVideoStream(record.tabId); } catch (e) {}
+      try { mediaSessionTabIds && mediaSessionTabIds.delete(record.tabId); } catch (e) {}
+      try { mediaFrameByTabId && mediaFrameByTabId.delete(record.tabId); } catch (e) {}
+      try {
+        const cached = getCachedMediaInfo && getCachedMediaInfo();
+        if (cached && cached.tabId === record.tabId && setCachedMediaInfo) setCachedMediaInfo(null);
+      } catch (e) {}
+      try {
+        if (getLastActiveMediaTabId && getLastActiveMediaTabId() === record.tabId && setLastActiveMediaTabId) {
+          setLastActiveMediaTabId(null);
+        }
+      } catch (e) {}
+      try { tabViews.delete(record.tabId); } catch (e) {}
+      try { tabFavicons && tabFavicons.delete(record.tabId); } catch (e) {}
+      try { tabThemeColors && tabThemeColors.delete(record.tabId); } catch (e) {}
+      try { tabContainers && tabContainers.delete(record.tabId); } catch (e) {}
+      try { syncMediaStateToWindows && syncMediaStateToWindows(); } catch (e) {}
+      try { broadcastMediaState && broadcastMediaState({ tabId: record.tabId, state: 'stopped', mediaInfo: null }); } catch (e) {}
+    }
+    const view = record.view;
+    if (isViewAlive(view)) {
+      try {
+        if (stopTabPlayback) stopTabPlayback(view.webContents);
+        view.webContents.destroy();
+      } catch (e) {}
+    }
+  }
+
+  function destroyRecord(win, state, record) {
+    if (!record) return;
+    try {
+      if (win && !win.isDestroyed() && record.view && win.contentView && win.contentView.children.includes(record.view)) {
+        win.contentView.removeChildView(record.view);
+      }
+    } catch (e) {}
+    clearRecord(state, record);
+  }
+
+  function createRecord(win, state, key, data) {
+    const tabId = 'sidepage:' + win.id + ':' + key;
+    const containerId = rememberTabContainer(tabId, null);
+    const view = getPooledView(containerId);
+    try { setTimeout(() => replenishViewPool(containerId), 500); } catch (e) {}
+    // Match the 12px rounded card frame drawn by the renderer (1px border).
+    if (typeof view.setBorderRadius === 'function') {
+      try { view.setBorderRadius(11); } catch (e) {}
+    }
+    const record = {
+      key: key,
+      tabId: tabId,
+      view: view,
+      url: typeof data.url === 'string' ? data.url.trim() : '',
+      side: data.side === 'left' ? 'left' : 'right',
+      widgetId: data.widgetId || null,
+      visible: false,
+      bounds: normalizeBounds(data.bounds)
+    };
+    tabViews.set(tabId, view);
+    setupTabView(view, tabId, win);
+
+    const webContents = view.webContents;
+    webContents.on('before-input-event', (event, input) => {
+      if (input && input.type === 'keyDown' && input.key === 'Escape' && !win.isDestroyed()) {
+        if (state.sidePage !== record) return;
+        parkRecord(win, record);
+        state.sidePage = null;
+        try { win.webContents.send('side-page-closed'); } catch (e) {}
+      }
+    });
+    webContents.on('destroyed', () => {
+      if (!state.sidePages || state.sidePages.get(record.key) !== record) return;
+      const wasActive = state.sidePage === record;
+      clearRecord(state, record);
+      if (wasActive && win && !win.isDestroyed()) {
+        try { win.webContents.send('side-page-closed'); } catch (e) {}
+      }
+    });
+    return record;
+  }
+
+  function showRecord(win, state, record, data) {
+    const view = record.view;
+    if (!isViewAlive(view)) return false;
+    const previous = state.sidePage;
+    if (previous && previous !== record) {
+      parkRecord(win, previous);
+    }
+    state.sidePage = record;
+    record.visible = true;
+    record.side = data.side === 'left' ? 'left' : 'right';
+    if (data.widgetId) record.widgetId = data.widgetId;
+    const bounds = normalizeBounds(data.bounds) || record.bounds || {
+      x: 0, y: 0, width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT
+    };
+    record.bounds = bounds;
+    if (typeof view.setVisible === 'function') {
+      try { view.setVisible(true); } catch (e) {}
+    }
+    if (win.contentView && !win.contentView.children.includes(view)) {
+      try { win.contentView.addChildView(view, 0); } catch (e) {}
+    }
+    try { view.setBounds(bounds); } catch (e) {}
+    setViewBackgroundThrottled(view, false);
+    return true;
+  }
+
+  function openSidePage(win, payload) {
+    if (!win || win.isDestroyed()) return;
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const url = typeof data.url === 'string' ? data.url.trim() : '';
+    if (!url) return;
+    const state = getWindowState(win);
+    if (!state) return;
+    const pages = getSidePages(state);
+    const key = data.widgetId ? ('widget:' + String(data.widgetId)) : ('url:' + url);
+
+    let record = pages.get(key);
+    if (record && !isViewAlive(record.view)) {
+      destroyRecord(win, state, record);
+      pages.delete(key);
+      record = null;
+    }
+
+    // Only one side page is shown at once, but the others stay alive like
+    // background tabs so switching back never refreshes them.
+    for (const other of pages.values()) {
+      if (other !== record && other.visible) parkRecord(win, other);
+    }
+    if (state.sidePage && state.sidePage !== record) {
+      parkRecord(win, state.sidePage);
+      state.sidePage = null;
+    }
+
+    if (!record) {
+      record = createRecord(win, state, key, data);
+      pages.set(key, record);
+      const shown = showRecord(win, state, record, data);
+      if (!shown) {
+        destroyRecord(win, state, record);
+        pages.delete(key);
+        return;
+      }
+      try { record.view.webContents.loadURL(url).catch(() => {}); } catch (e) {}
+      try { record.view.webContents.focus(); } catch (e) {}
+      return;
+    }
+
+    const urlChanged = record.url !== url;
+    record.url = url;
+    showRecord(win, state, record, data);
+    if (urlChanged) {
+      try { record.view.webContents.loadURL(url).catch(() => {}); } catch (e) {}
+    }
+    try { record.view.webContents.focus(); } catch (e) {}
+  }
+
+  function closeSidePage(win) {
+    if (!win || win.isDestroyed()) return;
+    const state = getWindowState(win);
+    if (!state || !state.sidePage) return;
+    const record = state.sidePage;
+    state.sidePage = null;
+    parkRecord(win, record);
+    // Hand the keyboard back to the page behind the side page.
+    try {
+      const activeView = state.activeTabId ? tabViews.get(state.activeTabId) : null;
+      if (activeView && activeView.webContents && !activeView.webContents.isDestroyed()) {
+        activeView.webContents.focus();
+      } else if (win.webContents && !win.webContents.isDestroyed()) {
+        win.webContents.focus();
+      }
+    } catch (e) {}
+  }
+
+  ipcMain.on('side-page:open', (event, payload) => {
+    openSidePage(senderWindow(event), payload);
+  });
+
+  ipcMain.on('side-page:set-bounds', (event, bounds) => {
+    const win = senderWindow(event);
+    if (!win) return;
+    const state = getWindowState(win);
+    if (!state || !state.sidePage) return;
+    const record = state.sidePage;
+    if (!isViewAlive(record.view)) return;
+    const next = normalizeBounds(bounds);
+    if (!next) return;
+    record.bounds = next;
+    if (win.contentView && !win.contentView.children.includes(record.view)) {
+      try { win.contentView.addChildView(record.view, 0); } catch (e) {}
+    }
+    try { record.view.setBounds(next); } catch (e) {}
+  });
+
+  ipcMain.on('side-page:close', (event) => {
+    closeSidePage(senderWindow(event));
+  });
+
+  return { openSidePage: openSidePage, closeSidePage: closeSidePage };
+};

@@ -23,6 +23,14 @@ function getWindowByTabId(tabId) {
     if (state && state.tabs.has(tabId)) {
       return win;
     }
+    if (state && state.sidePage && state.sidePage.tabId === tabId) {
+      return win;
+    }
+    if (state && state.sidePages) {
+      for (const record of state.sidePages.values()) {
+        if (record && record.tabId === tabId) return win;
+      }
+    }
   }
   return null;
 }
@@ -42,6 +50,12 @@ function getWindowFromWebContents(webContents) {
       if (state.pageColorPickerView && !state.pageColorPickerView.webContents.isDestroyed() && state.pageColorPickerView.webContents === webContents) return w;
       if (state.permissionPromptView && !state.permissionPromptView.webContents.isDestroyed() && state.permissionPromptView.webContents === webContents) return w;
       if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === webContents) return w;
+      if (state.sidePage && state.sidePage.view && state.sidePage.view.webContents === webContents) return w;
+      if (state.sidePages) {
+        for (const record of state.sidePages.values()) {
+          if (record && record.view && record.view.webContents === webContents) return w;
+        }
+      }
       if (state.tabs) {
         for (const tabId of state.tabs) {
           const view = tabViews.get(tabId);
