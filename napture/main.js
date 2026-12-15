@@ -75,7 +75,6 @@ const {
   stripTrackingParams,
   isPopupWindowRequest,
   popupWindowBounds,
-  authPopupLayout,
   getAppVersions
 } = require('./shared-utils');
 const {
@@ -100,6 +99,9 @@ const { createTabPopupRegistry } = require('./main/tab-popups');
 // Windows page scripts opened with window.open, tracked against their tab so a
 // closed tab (or a quit) takes them with it (issue #164).
 const tabPopups = createTabPopupRegistry();
+// Glance windows: the small window that shows a link or a login popup over the
+// tab that opened it.
+const { createGlanceController, glanceTarget } = require('./main/glance');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
 const { filePageCsp, cspMeta } = require('./internal-page-csp');
@@ -765,6 +767,18 @@ const handleContextMenu = (e, params, targetWebContents) => {
           submenu: containerMenuItems(params.linkURL)
         },
         {
+          // The same window a shift+click on the link opens: a glance over the
+          // current page, without leaving it.
+          label: t('open_in_glance'),
+          click: () => {
+            try {
+              openGlanceForLink(params.linkURL, targetWebContents);
+            } catch (err) {
+              console.error('[ContextMenu] Open in glance error:', err);
+            }
+          }
+        },
+        {
           label: t('copy_link_address'),
           click: () => {
             try {
@@ -1123,93 +1137,46 @@ function popupWindowOptions(features, containerId) {
   };
 }
 
-// ---- In-app popups (window.open) ----
-// A script-opened popup is drawn inside the Napture window instead of in a
-// separate OS window: a dimmed backdrop with a header the browser paints, and
-// the page in a view below it. The opener never sees that layout, so the tab
-// preload hands it a stand-in handle and the popup preload hands the page a
-// stand-in opener; the main process relays messages between the two, which is
-// what keeps close(), closed, postMessage() and window.close() working for
-// flows like Gleam's giveaway login.
-const inAppPopups = new Map();
-let nextInAppPopupId = 0;
-
-function inAppPopupById(id) {
-  return typeof id === 'string' && id ? inAppPopups.get(id) || null : null;
-}
-
-function inAppPopupViewport(win) {
-  const state = getWindowState(win);
-  const activeView = state ? getActiveView(win) : null;
-  if (activeView) {
-    try {
-      const bounds = activeView.getBounds();
-      if (bounds && bounds.width > 0 && bounds.height > 0) return bounds;
-    } catch (e) {}
+// ---- Glance windows ----
+// A page's window.open() - most often a "Sign in with Google" flow - and a
+// shift+click on a link show that page in a glance: a small window over the tab
+// with a browser-drawn header and the page below it. It replaces the themed
+// popup card that used to be drawn inside the browser window.
+//
+// A window request that asks for real window chrome belongs to a payment or
+// checkout flow and keeps its own OS window; see glanceTarget() below.
+const glance = createGlanceController({
+  BrowserWindow,
+  WebContentsView,
+  path,
+  nativeTheme,
+  getSetting,
+  setSetting,
+  getWindowByTabId,
+  getWindowFromWebContents,
+  findTabIdForWebContents,
+  flushSession: flushSessionData,
+  // Resolved when a glance opens: the user agent is built further down.
+  getUserAgent: () => cleanUserAgent,
+  // The page in a glance is untrusted web content. It gets the same preload and
+  // sandbox flags a tab page gets; these handlers take back the rights a glance
+  // must not have. It cannot open a window, load a non-web document, attach a
+  // webview, or navigate the tab that opened it.
+  secureGlanceContents: (contents) => {
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    const blockNonWeb = (event, url) => {
+      if (!/^https?:/i.test(String(url || ''))) event.preventDefault();
+    };
+    contents.on('will-navigate', blockNonWeb);
+    contents.on('will-redirect', blockNonWeb);
+    contents.on('will-attach-webview', (event) => event.preventDefault());
   }
-  if (state && state.lastViewportBounds && state.lastViewportBounds.width > 0 && state.lastViewportBounds.height > 0) {
-    return state.lastViewportBounds;
-  }
-  try {
-    const [width, height] = win.getContentSize();
-    if (width > 0 && height > 0) return { x: 0, y: 0, width, height };
-  } catch (e) {}
-  return { x: 0, y: 0, width: 900, height: 700 };
-}
+});
 
-function popupUrlOrigin(url) {
-  try { return new URL(String(url)).origin; } catch (e) { return ''; }
-}
-
-function layoutInAppPopup(popup) {
-  if (!popup || popup.closed) return;
-  const win = popup.win;
-  if (!win || win.isDestroyed()) return;
-  const viewport = inAppPopupViewport(win);
-  popup.viewport = viewport;
-  const layout = authPopupLayout(viewport, popup.requested);
-  popup.layout = layout;
-  const relative = (rect) => ({
-    x: rect.x - viewport.x,
-    y: rect.y - viewport.y,
-    width: rect.width,
-    height: rect.height
-  });
-  try {
-    popup.backdropView.setBounds({ x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height });
-  } catch (e) {}
-  try { popup.contentView.setBounds(layout.content); } catch (e) {}
-  try {
-    popup.backdropView.webContents.send('napture-popup:layout', {
-      card: relative(layout.card),
-      header: relative(layout.header)
-    });
-  } catch (e) {}
-}
-
-function notifyInAppPopupOpener(popup, payload) {
-  const contents = popup && popup.openerContents;
-  if (!contents || contents.isDestroyed()) return;
-  try { contents.send('napture-popup:event', Object.assign({ id: popup.id }, payload)); } catch (e) {}
-}
-
-function updateInAppPopupChrome(popup) {
-  if (!popup || popup.closed) return;
-  const contents = popup.contentView && popup.contentView.webContents;
-  if (!contents || contents.isDestroyed()) return;
-  const url = contents.getURL();
-  try {
-    popup.backdropView.webContents.send('napture-popup:update', {
-      title: contents.getTitle() || url || popup.url,
-      url: url || popup.url,
-      favicon: popup.favicon || ''
-    });
-  } catch (e) {}
-  if (url && url !== popup.url) {
-    popup.url = url;
-    // The opener may read `popup.location.href`; same-origin flows check it.
-    notifyInAppPopupOpener(popup, { url });
-  }
+// Opens a link in a glance over the tab it came from.
+function openGlanceForLink(url, openerContents) {
+  if (!/^https?:/i.test(String(url || ''))) return null;
+  return glance.open({ url, openerContents });
 }
 
 // Chromium writes cookies out every 30 seconds (or 512 operations) and keeps
@@ -1232,195 +1199,8 @@ function flushSessionData(targetSession) {
   } catch (e) {}
 }
 
-function destroyInAppPopup(popup, options) {
-  if (!popup || popup.closed) return;
-  popup.closed = true;
-  inAppPopups.delete(popup.id);
-  const win = popup.win;
-  // Capture the session before the views are destroyed; a login flow that just
-  // closed the popup has written its cookies/localStorage into it.
-  let popupSession = null;
-  try {
-    if (popup.contentView && popup.contentView.webContents && !popup.contentView.webContents.isDestroyed()) {
-      popupSession = popup.contentView.webContents.session;
-    }
-  } catch (e) {}
-  const state = win && !win.isDestroyed() ? getWindowState(win) : null;
-  if (state && state.inAppPopup === popup) state.inAppPopup = null;
-  try {
-    if (popup.resizeHandler && win && !win.isDestroyed()) win.removeListener('resize', popup.resizeHandler);
-  } catch (e) {}
-  popup.resizeHandler = null;
-  try {
-    if (popup.openerDestroyedHandler && popup.openerContents && !popup.openerContents.isDestroyed()) {
-      popup.openerContents.removeListener('destroyed', popup.openerDestroyedHandler);
-    }
-  } catch (e) {}
-  popup.openerDestroyedHandler = null;
-  try {
-    if (win && !win.isDestroyed() && win.contentView) {
-      if (win.contentView.children.includes(popup.contentView)) win.contentView.removeChildView(popup.contentView);
-      if (win.contentView.children.includes(popup.backdropView)) win.contentView.removeChildView(popup.backdropView);
-    }
-  } catch (e) {}
-  try {
-    if (popup.contentView && popup.contentView.webContents && !popup.contentView.webContents.isDestroyed()) {
-      popup.contentView.webContents.destroy();
-    }
-  } catch (e) {}
-  try {
-    if (popup.backdropView && popup.backdropView.webContents && !popup.backdropView.webContents.isDestroyed()) {
-      popup.backdropView.webContents.destroy();
-    }
-  } catch (e) {}
-  try { flushSessionData(popupSession); } catch (e) {}
-  notifyInAppPopupOpener(popup, { closed: true });
-  const opener = popup.openerContents;
-  if (!(options && options.keepFocus) && opener && !opener.isDestroyed()) {
-    try { opener.focus(); } catch (e) {}
-  }
-}
-
-function destroyInAppPopupsForWindow(win) {
-  if (!win) return;
-  for (const popup of Array.from(inAppPopups.values())) {
-    if (popup && popup.win === win) destroyInAppPopup(popup, { keepFocus: true });
-  }
-}
-
-function openInAppPopup(win, openerContents, payload) {
-  if (!win || win.isDestroyed() || !openerContents || openerContents.isDestroyed()) return null;
-  const url = payload && typeof payload.url === 'string' ? payload.url.trim() : '';
-  if (!/^https?:/i.test(url)) return null;
-  const state = getWindowState(win);
-  if (!state) return null;
-
-  // One popup at a time per window, like a modal: a second open replaces the
-  // first instead of stacking cards.
-  if (state.inAppPopup) destroyInAppPopup(state.inAppPopup, { keepFocus: true });
-
-  const id = 'napture-popup-' + (++nextInAppPopupId);
-  const bounds = popupWindowBounds(payload && payload.features);
-
-  const backdropView = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      nodeIntegration: false,
-      contextIsolation: true,
-      preload: path.join(__dirname, 'popup-chrome-preload.js')
-    }
-  });
-  backdropView.setBackgroundColor('#00000000');
-  backdropView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-
-  const contentView = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      nodeIntegration: false,
-      contextIsolation: true,
-      userAgent: cleanUserAgent,
-      // Same session as the page that opened it: the popup has to see the
-      // cookies and storage that page just wrote, and the callback has to write
-      // back into the same jar.
-      session: openerContents.session,
-      preload: path.join(__dirname, 'popup-preload.js'),
-      additionalArguments: [
-        '--napture-popup-id=' + id,
-        '--napture-popup-opener-url=' + encodeURIComponent(openerContents.getURL() || '')
-      ]
-    }
-  });
-  contentView.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1b1c22' : '#ffffff');
-  if (typeof contentView.setBorderRadius === 'function') contentView.setBorderRadius(10);
-
-  const popup = {
-    id,
-    win,
-    openerContents,
-    backdropView,
-    contentView,
-    url,
-    favicon: '',
-    requested: { width: bounds.width, height: bounds.height },
-    viewport: null,
-    layout: null,
-    resizeHandler: null,
-    openerDestroyedHandler: null,
-    closed: false
-  };
-  inAppPopups.set(id, popup);
-  state.inAppPopup = popup;
-
-  try {
-    win.contentView.addChildView(backdropView);
-    win.contentView.addChildView(contentView);
-  } catch (e) {
-    destroyInAppPopup(popup, { keepFocus: true });
-    return null;
-  }
-
-  layoutInAppPopup(popup);
-
-  backdropView.webContents.loadFile(path.join(__dirname, 'renderer', 'auth-popup.html'), {
-    query: { popup: id, dark: nativeTheme.shouldUseDarkColors ? '1' : '0' }
-  }).catch((err) => console.error('[Popups] Failed to load the popup frame:', err));
-
-  const contents = contentView.webContents;
-  contents.setUserAgent(cleanUserAgent);
-  watchExternalProtocols(contents, () => win);
-  contents.setWindowOpenHandler((details) => {
-    if (externalProtocols.parseExternalProtocol(details.url)) {
-      openExternalProtocol(win, details.url);
-      return { action: 'deny' };
-    }
-    const targetUrl = unwrapRedirectUrl(details.url);
-    if (targetUrl && targetUrl !== 'about:blank' && win && !win.isDestroyed()) {
-      win.webContents.send('open-url-in-new-tab', { url: targetUrl });
-    }
-    return { action: 'deny' };
-  });
-
-  contents.on('page-title-updated', () => updateInAppPopupChrome(popup));
-  contents.on('did-navigate', () => updateInAppPopupChrome(popup));
-  contents.on('did-navigate-in-page', () => updateInAppPopupChrome(popup));
-  contents.on('page-favicon-updated', (event, favicons) => {
-    if (Array.isArray(favicons) && favicons[0]) {
-      popup.favicon = favicons[0];
-      updateInAppPopupChrome(popup);
-    }
-  });
-  contents.on('before-input-event', (event, input) => {
-    if (input && input.type === 'keyDown' && input.key === 'Escape') destroyInAppPopup(popup);
-  });
-  backdropView.webContents.on('before-input-event', (event, input) => {
-    if (input && input.type === 'keyDown' && input.key === 'Escape') destroyInAppPopup(popup);
-  });
-  contents.once('destroyed', () => destroyInAppPopup(popup, { keepFocus: true }));
-
-  popup.resizeHandler = () => layoutInAppPopup(popup);
-  win.on('resize', popup.resizeHandler);
-  popup.openerDestroyedHandler = () => destroyInAppPopup(popup, { keepFocus: true });
-  openerContents.once('destroyed', popup.openerDestroyedHandler);
-
-  contents.loadURL(url).catch((err) => {
-    console.error('[Popups] Failed to load', url, err && err.message);
-  });
-  try { contents.focus(); } catch (e) {}
-
-  return popup;
-}
-
-// In-app popup IPC.
-require('./main/ipc/in-app-popups')({
-  ipcMain,
-  getWindowFromWebContents,
-  isAuthOrSensitiveUrl,
-  openInAppPopup,
-  inAppPopupById,
-  popupUrlOrigin,
-  notifyInAppPopupOpener,
-  destroyInAppPopup
-});
+// Glance IPC: open from a page, plus the message relay its opener needs.
+require('./main/ipc/glance')({ ipcMain, glance });
 
 // Ensure we eat up the original pendingOpenUrl
 let pendingOpenUrl = null;
@@ -1847,6 +1627,7 @@ function closeTabsInContainer(containerId) {
       if (getTabContainerId(tabId) !== id) continue;
       closed.push(tabId);
       tabPopups.closeForTab(tabId);
+      glance.closeForTab(tabId, { keepFocus: true });
       const view = tabViews.get(tabId);
       if (view) {
         try {
@@ -2170,7 +1951,7 @@ function claimWarmWindow(x, y, width, height) {
     saveCurrentSessionFromMain();
   });
   win.on('closed', () => {
-    destroyInAppPopupsForWindow(win);
+    glance.closeForWindow(win);
     destroySuspendedExtensionPopupsForWindow(win);
     browserWindows.delete(win);
     const state = getWindowState(win);
@@ -2181,6 +1962,7 @@ function claimWarmWindow(x, y, width, height) {
       const sessionsToFlush = new Set();
       for (const tabId of state.tabs) {
         tabPopups.closeForTab(tabId);
+        glance.closeForTab(tabId, { keepFocus: true });
         const view = tabViews.get(tabId);
         if (view) {
           try { sessionsToFlush.add(view.webContents.session); } catch (e) {}
@@ -2388,6 +2170,7 @@ function createBrowserWindow(options = {}) {
         const closedTabSessions = new Set();
         for (const tabId of state.tabs) {
           tabPopups.closeForTab(tabId);
+          glance.closeForTab(tabId, { keepFocus: true });
           const view = tabViews.get(tabId);
           if (view) {
             try { closedTabSessions.add(view.webContents.session); } catch (e) {}
@@ -3403,8 +3186,10 @@ function setupTabView(view, tabId, win) {
   // is handed to the OS instead of failing as an unknown URL scheme.
   watchExternalProtocols(webContents, () => getTargetWin() || win);
 
-  // Capture link clicks configured with target="_blank" and open them in a tab,
-  // while windows the page keeps a handle to stay real windows.
+  // Capture link clicks configured with target="_blank" and open them in a tab.
+  // A window the page keeps a handle to opens in a glance over this tab, except
+  // for a page that needs real window chrome (a payment window), which keeps a
+  // window of its own.
   webContents.setWindowOpenHandler((details) => {
     // A page may also try to open another application directly; hand that to
     // the OS instead of leaving an unopenable window.
@@ -3417,14 +3202,21 @@ function setupTabView(view, tabId, win) {
     const sourceContainerId = getTabContainerId(tabId);
     const isAuthEndpoint = isAuthOrSensitiveUrl(targetUrl) || isAuthOrSensitiveUrl(details.url);
 
-    // Denying the open would hand the page null instead of a window handle, and
-    // redirect-based entry flows (Gleam's giveaway actions and OAuth hand-off)
-    // poll and write into that handle, so they would stop halfway.
+    // A popup a page keeps a handle to - most often a "Sign in with Google"
+    // flow - opens in a glance over this tab. A request that asks for real
+    // window chrome (a payment window) keeps its own window instead, because a
+    // glance is a view and cannot give it the window it reads.
     if (isPopupWindowRequest(details) || isAuthEndpoint) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)
-      };
+      if (glanceTarget(details) === 'window') {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)
+        };
+      }
+      // The page's own window.open() already received a stand-in handle from the
+      // tab preload; this path catches an open from a frame that has no preload.
+      openGlanceForLink(targetUrl || details.url, webContents);
+      return { action: 'deny' };
     }
 
     const destinationContainerId = containerStore.resolveOpenContainerId(targetUrl, sourceContainerId);
@@ -3438,6 +3230,9 @@ function setupTabView(view, tabId, win) {
     return { action: 'deny' };
   });
 
+  // The fallback path: a window the page asked for with window features of its
+  // own (payment, checkout). A glance cannot give it those, so it stays a real
+  // window, and it keeps the same rules every other window follows.
   webContents.on('did-create-window', (childWindow) => {
     if (!childWindow || childWindow.isDestroyed()) return;
 
@@ -3466,10 +3261,14 @@ function setupTabView(view, tabId, win) {
       const isAuthEndpoint = isAuthOrSensitiveUrl(childUrl) || isAuthOrSensitiveUrl(details.url);
 
       if (isPopupWindowRequest(details) || isAuthEndpoint) {
-        return {
-          action: 'allow',
-          overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)
-        };
+        if (glanceTarget(details) === 'window') {
+          return {
+            action: 'allow',
+            overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)
+          };
+        }
+        openGlanceForLink(childUrl || details.url, childWindow.webContents);
+        return { action: 'deny' };
       }
 
       const targetWin = getTargetWin() || getMainWindow();
@@ -4565,7 +4364,6 @@ require('./main/ipc/window-controls')({
   getActiveView,
   resizeActiveView,
   layoutPermissionPrompt,
-  layoutInAppPopup,
   initSuggestionsView
 });
 
@@ -8977,6 +8775,7 @@ app.on('before-quit', () => {
     try { stopTabPlayback(quitView && quitView.webContents); } catch (e) {}
   }
   tabPopups.closeAll();
+  glance.closeAll();
   destroyViewPool();
   if (warmWindow && !warmWindow.isDestroyed()) {
     try { warmWindow.destroy(); } catch (e) {}
@@ -9007,7 +8806,12 @@ require('./main/ipc/tabs')({
   claimWarmWindow,
   clampSidebarWidth,
   clearOverlayTeardown,
-  closeTabPopupWindows: (tabId) => tabPopups.closeForTab(tabId),
+  // A tab that closes takes every window it opened with it: a real popup
+  // window, and the glance it is showing.
+  closeTabPopupWindows: (tabId) => {
+    tabPopups.closeForTab(tabId);
+    glance.closeForTab(tabId, { keepFocus: true });
+  },
   createBrowserWindow,
   fetchProviderSuggestions,
   fs,

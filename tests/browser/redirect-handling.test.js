@@ -7,6 +7,7 @@ const {
   isPopupWindowRequest,
   popupWindowBounds
 } = require('../../napture/shared-utils');
+const { glanceTarget } = require('../../napture/main/glance');
 
 const mainSource = fs.readFileSync(path.join(__dirname, '../../napture/main.js'), 'utf8');
 
@@ -226,20 +227,24 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
   });
 
   describe('setWindowOpenHandler Dispatch Simulation', () => {
-    // Mirrors the routing in napture/main.js: real windows for requests the
-    // page keeps a handle to, tabs for ordinary target="_blank" links.
+    // Mirrors the routing in napture/main.js: a popup the page keeps a handle to
+    // opens in a glance, a request that needs real window chrome keeps its own
+    // window, and an ordinary target="_blank" link opens a tab.
     function simulateWindowOpenHandler(details, targetWin) {
       const targetUrl = unwrapRedirectUrl(details.url);
       const isAuthEndpoint = isAuthOrSensitiveUrl(targetUrl) || isAuthOrSensitiveUrl(details.url);
 
       if (isPopupWindowRequest(details) || isAuthEndpoint) {
-        return { action: 'allow', isPopup: true, targetUrl };
+        if (glanceTarget(details) === 'window') {
+          return { action: 'allow', isPopup: true, isGlance: false, targetUrl };
+        }
+        return { action: 'deny', isPopup: false, isGlance: true, targetUrl };
       }
 
       if (targetWin && !targetWin.isDestroyed()) {
         targetWin.webContents.send('open-url-in-new-tab', { url: targetUrl });
       }
-      return { action: 'deny', isPopup: false, targetUrl };
+      return { action: 'deny', isPopup: false, isGlance: false, targetUrl };
     }
 
     const liveWindow = () => ({
@@ -283,23 +288,40 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
       });
     });
 
-    it('allows popup windows when explicit window popup geometry is specified', () => {
+    it('shows a popup with ordinary geometry in a glance instead of a window', () => {
       const mockWin = liveWindow();
       const details = {
         url: 'https://example.com/checkout/popup',
         disposition: 'new-window',
         frameName: '',
-        features: 'width=500,height=600,menubar=no'
+        features: 'width=500,height=600'
+      };
+
+      const result = simulateWindowOpenHandler(details, mockWin);
+
+      expect(result.action).toBe('deny');
+      expect(result.isGlance).toBe(true);
+      expect(result.isPopup).toBe(false);
+      expect(mockWin.webContents.send).not.toHaveBeenCalled();
+    });
+
+    it('keeps a real window for a payment page that asks for window chrome', () => {
+      const mockWin = liveWindow();
+      const details = {
+        url: 'https://pay.example.com/checkout',
+        disposition: 'new-window',
+        frameName: '',
+        features: 'width=500,height=600,toolbar=yes,status=yes'
       };
 
       const result = simulateWindowOpenHandler(details, mockWin);
 
       expect(result.action).toBe('allow');
       expect(result.isPopup).toBe(true);
-      expect(mockWin.webContents.send).not.toHaveBeenCalled();
+      expect(result.isGlance).toBe(false);
     });
 
-    it('allows the blank named window Gleam opens for its OAuth hand-off', () => {
+    it('keeps the blank named window Gleam opens for its OAuth hand-off, which asks for toolbar and status', () => {
       const mockWin = liveWindow();
       const details = {
         url: 'about:blank',
@@ -310,12 +332,14 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
 
       const result = simulateWindowOpenHandler(details, mockWin);
 
+      // toolbar/scrollbars/status/location are window features a glance cannot
+      // give it, so this one keeps the old path.
       expect(result.action).toBe('allow');
       expect(result.isPopup).toBe(true);
       expect(mockWin.webContents.send).not.toHaveBeenCalled();
     });
 
-    it('allows a named window without geometry so window.open() returns a handle', () => {
+    it('shows a named window without geometry in a glance so window.open() returns a handle', () => {
       const mockWin = liveWindow();
       const details = {
         url: 'https://gleam.io/redirect/entry',
@@ -326,12 +350,12 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
 
       const result = simulateWindowOpenHandler(details, mockWin);
 
-      expect(result.action).toBe('allow');
-      expect(result.isPopup).toBe(true);
+      expect(result.action).toBe('deny');
+      expect(result.isGlance).toBe(true);
       expect(mockWin.webContents.send).not.toHaveBeenCalled();
     });
 
-    it('allows OAuth popups when opened with new-window disposition or features', () => {
+    it('shows an OAuth popup in a glance when it is opened with new-window disposition', () => {
       const mockWin = liveWindow();
       const details = {
         url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test',
@@ -342,12 +366,12 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
 
       const result = simulateWindowOpenHandler(details, mockWin);
 
-      expect(result.action).toBe('allow');
-      expect(result.isPopup).toBe(true);
+      expect(result.action).toBe('deny');
+      expect(result.isGlance).toBe(true);
       expect(mockWin.webContents.send).not.toHaveBeenCalled();
     });
 
-    it('allows an auth endpoint opened as a plain link too, so the callback stays in a window', () => {
+    it('shows an auth endpoint opened as a plain link in a glance too', () => {
       const mockWin = liveWindow();
       const details = {
         url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test',
@@ -356,7 +380,8 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
         features: ''
       };
 
-      expect(simulateWindowOpenHandler(details, mockWin).isPopup).toBe(true);
+      const result = simulateWindowOpenHandler(details, mockWin);
+      expect(result.isGlance).toBe(true);
     });
   });
 
@@ -392,7 +417,7 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
     // Electron reports that call exactly like a target="_blank" link click, so
     // the preload has to mark it before the main process can keep a window.
     it('marks script opens so the page keeps a window handle', () => {
-      expect(preloadSource).toContain('installInAppPopups(contextBridge)');
+      expect(preloadSource).toContain('installGlanceLinks(contextBridge)');
       expect(preloadSource).toContain('executeInMainWorld');
       expect(preloadSource).toContain('__naptureScriptOpen');
     });

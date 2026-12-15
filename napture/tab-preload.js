@@ -7,24 +7,41 @@
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 // Chrome returns a WindowProxy to every script-initiated window.open(), even
-// when the open carries no features and lands in a tab. Electron reports such a
-// call exactly like a target="_blank" link click, so Napture used to route it to
-// a tab and deny it, handing the page null. Scripts that keep and poll that
-// handle (Gleam's giveaway auth opens a placeholder window, pings it every
-// 100 ms and waits for a reply) stopped halfway.
+// when the open carries no features. Electron reports such a call exactly like a
+// target="_blank" link click, so Napture used to route it to a tab and deny it,
+// handing the page null. Scripts that keep and poll that handle (Gleam's
+// giveaway auth opens a placeholder window, pings it every 100 ms and waits for
+// a reply) stopped halfway.
 //
-// Popups are drawn inside the Napture window now, so the call goes to the main
-// process, which opens a view and answers with an id. The page cannot see that
-// view, so it gets a stand-in handle with the parts a page actually uses
+// Popups open in a glance window now, so the call goes to the main process,
+// which shows the page in a glance and answers with an id. The page cannot see
+// that window, so it gets a stand-in handle with the parts a page actually uses
 // (closed, close(), focus(), postMessage()) and an event target for the replies
-// it receives. Ordinary link clicks still open a tab; a blank URL still gets a
-// real window, because pages write into that one before navigating it.
-function installInAppPopups(bridge) {
+// it receives. A shift+click on a link opens the same window. Ordinary link
+// clicks still open a tab; a blank URL still gets a real window, because pages
+// write into that one before navigating it.
+const argValue = (name) => {
+  const prefix = `--${name}=`;
+  const match = (process.argv || []).find((arg) => typeof arg === 'string' && arg.startsWith(prefix));
+  return match ? match.slice(prefix.length) : '';
+};
+
+// Set only when this page is the page of a glance window. It may not open
+// another glance, and it gets the other side of the same handshake below.
+const glanceId = argValue('napture-glance-id');
+let glanceOpenerUrl = '';
+try {
+  glanceOpenerUrl = decodeURIComponent(argValue('napture-glance-opener-url') || '');
+} catch (e) {
+  glanceOpenerUrl = '';
+}
+
+function installGlanceLinks(bridge) {
   const markOpenedWindows = () => {
     const nativeOpen = window.open;
     if (typeof nativeOpen !== 'function' || nativeOpen.__naptureScriptOpen) return;
 
-    const bridgeApi = window.__napturePopupBridge;
+    const bridgeApi = window.__naptureGlanceBridge;
     const popups = new Map();
     const NO_WINDOW_TARGETS = { _self: true, _top: true, _parent: true };
 
@@ -97,10 +114,29 @@ function installInAppPopups(bridge) {
     markedOpen.__naptureScriptOpen = true;
     try { window.open = markedOpen; } catch (e) {}
 
+    // shift+click on a link shows the link in a glance instead of leaving the
+    // page. The page's own click handlers must not run as well, so this runs in
+    // the capture phase and stops the event once it has decided.
+    const openLinkInGlance = (event) => {
+      if (!event || event.defaultPrevented || event.button !== 0 || !event.shiftKey) return;
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target;
+      const anchor = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
+      if (!anchor) return;
+      let absoluteUrl = '';
+      try { absoluteUrl = new URL(anchor.getAttribute('href') || '', document.baseURI).href; } catch (e2) { return; }
+      if (!/^https?:/i.test(absoluteUrl)) return;
+      if (!bridgeApi || typeof bridgeApi.openLink !== 'function') return;
+      event.preventDefault();
+      event.stopPropagation();
+      try { bridgeApi.openLink(absoluteUrl); } catch (e2) {}
+    };
+    try { document.addEventListener('click', openLinkInGlance, true); } catch (e) {}
+
     // Answers from the main process land here: a reply for the page, a new URL
-    // for the handle, or the popup closing.
+    // for the handle, or the glance closing.
     try {
-      Object.defineProperty(window, '__napturePopupEvents', {
+      Object.defineProperty(window, '__naptureGlanceEvents', {
         configurable: true,
         value: {
           deliver(payload) {
@@ -126,28 +162,120 @@ function installInAppPopups(bridge) {
   try { webFrame.executeJavaScript(`(${markOpenedWindows.toString()})()`); } catch (e) {}
 }
 
-try {
-  contextBridge.exposeInMainWorld('__napturePopupBridge', {
-    open: (url, target, features) => ipcRenderer.sendSync('napture-popup:open', { url, target, features }),
-    navigate: (id, url) => ipcRenderer.send('napture-popup:navigate', { id, url }),
-    post: (id, data, targetOrigin) => ipcRenderer.send('napture-popup:post', { id, data, targetOrigin }),
-    close: (id) => ipcRenderer.send('napture-popup:close', { id }),
-    focus: (id) => ipcRenderer.send('napture-popup:focus', { id })
-  });
-} catch (e) {}
-
-ipcRenderer.on('napture-popup:event', (event, payload) => {
+// The page of a glance has no real opener, because it is a view and not a child
+// browsing context. Sign-in flows read window.opener, post the result to it and
+// close themselves, so they get a stand-in that relays to the tab that opened
+// the glance, and the tab's replies arrive as normal message events. The
+// stand-in is built in the main world, where the page reads it.
+function installGlanceOpener(bridge) {
   try {
-    contextBridge.executeInMainWorld({
-      func: (data) => {
-        if (window.__napturePopupEvents) window.__napturePopupEvents.deliver(data);
-      },
-      args: [payload]
+    if (bridge && typeof bridge.executeInMainWorld === 'function') {
+      bridge.executeInMainWorld({ func: installGlanceOpenerMainWorld, args: [glanceOpenerUrl] });
+      return;
+    }
+  } catch (e) {}
+  try { webFrame.executeJavaScript(`(${installGlanceOpenerMainWorld.toString()})(${JSON.stringify(glanceOpenerUrl)})`); } catch (e) {}
+}
+
+function installGlanceOpenerMainWorld(openerHref) {
+  const host = window.__naptureGlanceHost;
+  if (!host) return;
+  const openerUrl = typeof openerHref === 'string' ? openerHref : '';
+  const openerLocation = {
+    href: openerUrl,
+    origin: (() => { try { return new URL(openerUrl).origin; } catch (e) { return ''; } })(),
+    toString() { return openerUrl; }
+  };
+  const standIn = {
+    postMessage(data, targetOrigin) {
+      try { host.post(data, String(targetOrigin == null ? '*' : targetOrigin)); } catch (e) {}
+    },
+    focus() {},
+    blur() {},
+    close() { try { host.closeSelf(); } catch (e) {} },
+    get closed() { return false; },
+    get location() { return openerLocation; },
+    get document() { return null; },
+    toString() { return '[object Window]'; }
+  };
+  try {
+    Object.defineProperty(window, 'opener', { configurable: true, get: () => standIn });
+  } catch (e) {
+    try { window.opener = standIn; } catch (e2) {}
+  }
+  // A login page closes itself when the flow is done.
+  try {
+    window.close = function () { try { host.closeSelf(); } catch (e) {} };
+  } catch (e) {}
+  try {
+    Object.defineProperty(window, '__naptureGlanceEvents', {
+      configurable: true,
+      value: {
+        deliver(payload) {
+          if (!payload) return;
+          const event = new MessageEvent('message', {
+            data: payload.data,
+            origin: typeof payload.origin === 'string' ? payload.origin : '*'
+          });
+          try { Object.defineProperty(event, 'source', { value: standIn, configurable: true }); } catch (e) {}
+          window.dispatchEvent(event);
+        }
+      }
     });
   } catch (e) {}
-});
+}
 
-installInAppPopups(contextBridge);
+if (glanceId) {
+  // The page inside a glance gets the opener handshake and nothing else: no
+  // bridge that could open windows, drive the browser or reach the header.
+  try {
+    contextBridge.exposeInMainWorld('__naptureGlanceHost', {
+      post: (data, targetOrigin) => {
+        try { ipcRenderer.send('glance:to-opener', { id: glanceId, data, targetOrigin }); } catch (e) {}
+      },
+      closeSelf: () => {
+        try { ipcRenderer.send('glance:close', { id: glanceId }); } catch (e) {}
+      }
+    });
+  } catch (e) {}
+
+  ipcRenderer.on('glance:deliver', (event, payload) => {
+    try {
+      contextBridge.executeInMainWorld({
+        func: (data) => {
+          if (window.__naptureGlanceEvents) window.__naptureGlanceEvents.deliver(data);
+        },
+        args: [payload]
+      });
+    } catch (e) {}
+  });
+
+  installGlanceOpener(contextBridge);
+} else {
+  try {
+    contextBridge.exposeInMainWorld('__naptureGlanceBridge', {
+      open: (url, target, features) => ipcRenderer.sendSync('glance:open', { url, target, features }),
+      openLink: (url) => ipcRenderer.send('glance:open-link', { url }),
+      navigate: (id, url) => ipcRenderer.send('glance:navigate', { id, url }),
+      post: (id, data, targetOrigin) => ipcRenderer.send('glance:post', { id, data, targetOrigin }),
+      close: (id) => ipcRenderer.send('glance:close', { id }),
+      focus: (id) => ipcRenderer.send('glance:focus', { id })
+    });
+  } catch (e) {}
+
+  ipcRenderer.on('glance:event', (event, payload) => {
+    try {
+      contextBridge.executeInMainWorld({
+        func: (data) => {
+          if (window.__naptureGlanceEvents) window.__naptureGlanceEvents.deliver(data);
+        },
+        args: [payload]
+      });
+    } catch (e) {}
+  });
+
+  installGlanceLinks(contextBridge);
+}
 
 // ---- YouTube video ads (issue #161) ----
 // YouTube plays pre-rolls and mid-rolls from the same host and the same player

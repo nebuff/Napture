@@ -292,43 +292,7 @@ function popupWindowBounds(features) {
   };
 }
 
-// Geometry for a popup the browser draws inside its own window instead of in a
-// separate OS window. The card is centered in the page viewport, stays small
-// enough to keep the page visible around it, and reserves a strip at the top for
-// the header the browser paints; the page itself fills the rest.
-function authPopupLayout(viewport, requested) {
-  const area = viewport && typeof viewport === 'object' ? viewport : {};
-  const areaX = Number.isFinite(area.x) ? Math.round(area.x) : 0;
-  const areaY = Number.isFinite(area.y) ? Math.round(area.y) : 0;
-  const areaWidth = Number.isFinite(area.width) && area.width > 0 ? Math.round(area.width) : 900;
-  const areaHeight = Number.isFinite(area.height) && area.height > 0 ? Math.round(area.height) : 700;
-
-  const wantWidth = Number.isFinite(requested && requested.width) ? requested.width : 520;
-  const wantHeight = Number.isFinite(requested && requested.height) ? requested.height : 660;
-  const maxWidth = Math.max(240, areaWidth - 32);
-  const maxHeight = Math.max(220, areaHeight - 32);
-  const width = Math.min(Math.max(Math.round(wantWidth), 300), maxWidth);
-  const height = Math.min(Math.max(Math.round(wantHeight), 320), maxHeight);
-
-  const x = areaX + Math.round((areaWidth - width) / 2);
-  const y = areaY + Math.round((areaHeight - height) / 2);
-  const headerHeight = Math.min(52, Math.max(40, Math.round(height * 0.085)));
-
-  return {
-    card: { x, y, width, height },
-    header: { x, y, width, height: headerHeight },
-    headerHeight,
-    content: {
-      x: x + 1,
-      y: y + headerHeight,
-      width: Math.max(1, width - 2),
-      height: Math.max(1, height - headerHeight - 1)
-    }
-  };
-}
-
 module.exports = {
-  authPopupLayout,
   getLogoDataUrl,
   getAppVersions,
   isBlurBackgroundEnabled,

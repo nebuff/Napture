@@ -9,7 +9,6 @@ module.exports = function registerWindowControlIpc(deps) {
     getActiveView,
     resizeActiveView,
     layoutPermissionPrompt,
-    layoutInAppPopup,
     initSuggestionsView
   } = deps;
 
@@ -72,7 +71,6 @@ ipcMain.on('resize-view-contents', (event, bounds) => {
     }
   }
   if (state.activePermissionPrompt) layoutPermissionPrompt(win, state);
-  if (state.inAppPopup) layoutInAppPopup(state.inAppPopup);
 });
 
 ipcMain.on('address-bar-focused', (event) => {
