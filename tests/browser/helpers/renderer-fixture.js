@@ -32,6 +32,7 @@ const toolbarFolderItemHandlers = [];
 const bookmarkMenuDragHandlers = [];
 const closeAllPopupsHandlers = [];
 const windowMaterialHandlers = [];
+const omnibarPopupActionHandlers = [];
 
 function installBrowserStubs() {
   // jsdom has no layout/observer/timer machinery; the renderer expects them.
@@ -97,6 +98,7 @@ function installApiMock(options = {}) {
   bookmarkMenuDragHandlers.length = 0;
   closeAllPopupsHandlers.length = 0;
   windowMaterialHandlers.length = 0;
+  omnibarPopupActionHandlers.length = 0;
   const overrides = {
     windowMaterialEnabled: options.windowMaterialEnabled === true,
     isWindowMaterialEnabled: () => options.windowMaterialEnabled === true,
@@ -117,6 +119,7 @@ function installApiMock(options = {}) {
     onToolbarFolderItemClicked: (cb) => { toolbarFolderItemHandlers.push(cb); return () => {}; },
     onBookmarkMenuDrag: (cb) => { bookmarkMenuDragHandlers.push(cb); return () => {}; },
     onCloseAllPopups: (cb) => { closeAllPopupsHandlers.push(cb); return () => {}; },
+    onOmnibarPopupAction: (cb) => { omnibarPopupActionHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
     getRecentDownloads: () => Promise.resolve([]),
@@ -247,6 +250,11 @@ function sendWindowMaterialChanged(data) {
   for (const handler of windowMaterialHandlers) handler(data);
 }
 
+// Dispatches an action the native omnibar/active-widgets overlay sent to main.
+function sendOmnibarPopupAction(payload) {
+  for (const handler of omnibarPopupActionHandlers) handler(payload);
+}
+
 module.exports = {
   loadRendererFixture,
   setRendererSetting,
@@ -264,5 +272,6 @@ module.exports = {
   sendToolbarFolderItemClicked,
   sendBookmarkMenuDrag,
   sendCloseAllPopups,
-  sendWindowMaterialChanged
+  sendWindowMaterialChanged,
+  sendOmnibarPopupAction
 };

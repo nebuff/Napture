@@ -183,6 +183,8 @@
   const activeCardsHosts = new WeakMap();
   let activeOverlayContent = null;
   let activeOverlayCloseTimer = null;
+  let activeOverlayRefreshTimer = null;
+  let activeOverlayRect = null;
 
   const ACTIVE_CARD_IDS = ['media-card', 'update-card', 'whats-new-card', 'default-browser-card', 'sync-card'];
 
@@ -1457,6 +1459,9 @@
   }
 
   function clearActiveOverlayState() {
+    if (activeOverlayRefreshTimer) clearTimeout(activeOverlayRefreshTimer);
+    activeOverlayRefreshTimer = null;
+    activeOverlayRect = null;
     if (!activeOverlayContent) return;
     const content = activeOverlayContent;
     activeOverlayContent = null;
@@ -1482,6 +1487,14 @@
     if (activeOverlayContent === content) return true;
     const target = anchor || content.querySelector('.active-widget-icon:hover') || content;
     const rect = target.getBoundingClientRect();
+    const rectPayload = {
+      top: rect.top,
+      left: rect.left,
+      right: rect.right,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height
+    };
     const clone = activeOverlayClone();
     if (!clone) return false;
     const height = measureActiveOverlayHeight(clone);
@@ -1492,24 +1505,45 @@
         width: 300,
         height: height,
         placement: activeOverlayPlacement(content),
-        rect: {
-          top: rect.top,
-          left: rect.left,
-          right: rect.right,
-          bottom: rect.bottom,
-          width: rect.width,
-          height: rect.height
-        }
+        rect: rectPayload
       }) === true;
     } catch (e) {
       shown = false;
     }
     if (!shown) return false;
     activeOverlayContent = content;
+    activeOverlayRect = rectPayload;
     clearActiveOverlayClose();
     content.classList.add('active-widgets-overlay-open');
     setActiveIconsExpanded(content, true);
     return true;
+  }
+
+  // Re-send the cards snapshot while the overlay is open so a clicked media
+  // control and changed artwork show up without closing the menu.
+  function refreshActiveWidgetsOverlay() {
+    if (!activeOverlayContent || !activeOverlayRect || typeof window === 'undefined' || !window.naptureAPI) return;
+    if (typeof window.naptureAPI.showActiveWidgetsOverlay !== 'function') return;
+    const clone = activeOverlayClone();
+    if (!clone) return;
+    try {
+      window.naptureAPI.showActiveWidgetsOverlay({
+        html: clone.outerHTML,
+        width: 300,
+        height: measureActiveOverlayHeight(clone),
+        placement: activeOverlayPlacement(activeOverlayContent),
+        rect: activeOverlayRect
+      });
+    } catch (e) {}
+  }
+
+  function scheduleActiveOverlayRefresh() {
+    if (!activeOverlayContent) return;
+    if (activeOverlayRefreshTimer) clearTimeout(activeOverlayRefreshTimer);
+    activeOverlayRefreshTimer = setTimeout(() => {
+      activeOverlayRefreshTimer = null;
+      refreshActiveWidgetsOverlay();
+    }, 30);
   }
 
   function openActiveWidgetMenu(content, anchor) {
@@ -1586,8 +1620,11 @@
     }
     if (!items.length) {
       closeActiveWidgetMenu(content);
-    } else if (content.classList.contains('active-widget-menu-open')) {
-      positionActiveWidgetMenu(content);
+    } else {
+      if (content.classList.contains('active-widget-menu-open')) {
+        positionActiveWidgetMenu(content);
+      }
+      if (activeOverlayContent === content) scheduleActiveOverlayRefresh();
     }
   }
 
@@ -1722,7 +1759,17 @@
         const id = payload.data && payload.data.id;
         if (!id) return;
         const control = document.getElementById(String(id));
-        if (control && typeof control.click === 'function') control.click();
+        if (!control || typeof control.click !== 'function') return;
+        // The card control lives in the chrome behind the native overlay. Run
+        // its real click handler without letting the global outside-click
+        // listener dismiss the overlay the user is still pointing at.
+        window.__naptureActiveWidgetClick = true;
+        try {
+          control.click();
+        } finally {
+          window.__naptureActiveWidgetClick = false;
+        }
+        scheduleActiveOverlayRefresh();
       });
     }
     document.addEventListener('pointerdown', (event) => {

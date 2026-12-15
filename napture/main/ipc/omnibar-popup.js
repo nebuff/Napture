@@ -138,7 +138,14 @@ module.exports = function registerOmnibarPopupIpc(deps) {
 
   // Pause/resume/cancel act on the download the menu is showing, so the menu
   // stays open (and repaints itself from the resulting download update).
-  const KEEPS_MENU_OPEN = new Set(['pause-download', 'resume-download', 'cancel-download']);
+  // Active Widgets card controls (media pause/next, ...) also act in place:
+  // the menu stays up until the pointer leaves it.
+  const KEEPS_MENU_OPEN = new Set([
+    'pause-download',
+    'resume-download',
+    'cancel-download',
+    'active-widget-click'
+  ]);
 
   ipcMain.on('omnibar-popup-action', async (event, { action, data }) => {
     const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
