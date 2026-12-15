@@ -5181,6 +5181,24 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
   display: none !important;
 }
 
+/* A divider touching an empty section on either side follows it out of the
+   layout, so an empty pinned list at the top leaves no stray gap or line
+   above the bookmarks or tabs. */
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging)) + .panel-widget--separator,
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--bookmarks:has(.bookmarks-section.is-empty) + .panel-widget--separator,
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--active.is-empty + .panel-widget--separator,
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--separator:has(+ .panel-widget--pinned .pinned-shortcuts.is-empty:not(.is-dragging)),
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--separator:has(+ .panel-widget--bookmarks .bookmarks-section.is-empty),
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--separator:has(+ .panel-widget--active.is-empty) {
+  display: none !important;
+}
+
 .chrome-panel--horizontal .panel-widget--bookmarks {
   flex: 0 1 auto;
   width: auto;
