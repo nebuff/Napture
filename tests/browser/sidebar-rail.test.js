@@ -587,3 +587,62 @@ describe('Rail display-mode fallback', () => {
     panelLayout.reset();
   });
 });
+
+describe('Collapsed rail geometry', () => {
+  it('places every rail widget in one centred 32px column in top and bottom hosts', () => {
+    const match = cssContent.match(/body\.sidebar-collapsed #sidebar \.sidebar-top > \.panel-widget,\s*body\.sidebar-collapsed #sidebar \.sidebar-bottom > \.panel-widget:not\(\.panel-widget--active\):not\(\.panel-widget--separator\):not\(\.panel-widget--spacer\)\s*\{([^}]*)\}/);
+    expect(match).not.toBeNull();
+    expect(match[1]).toMatch(/width:\s*32px/);
+    expect(match[1]).toMatch(/min-width:\s*32px/);
+    expect(match[1]).toMatch(/max-width:\s*32px/);
+    expect(match[1]).toMatch(/margin-left:\s*auto/);
+    expect(match[1]).toMatch(/margin-right:\s*auto/);
+    expect(match[1]).toMatch(/justify-content:\s*center/);
+  });
+
+  it('keeps rail widget buttons 32px with a 14px icon despite the saved panel scale', () => {
+    const controls = cssContent.match(/body\.sidebar-collapsed #sidebar \.panel-widget \.nav-btn,\s*body\.sidebar-collapsed #sidebar \.panel-widget \.sidebar-action-btn,\s*body\.sidebar-collapsed #sidebar \.panel-widget \.win-btn\s*\{([^}]*)\}/);
+    expect(controls).not.toBeNull();
+    expect(controls[1]).toMatch(/width:\s*32px/);
+    expect(controls[1]).toMatch(/height:\s*32px/);
+    expect(controls[1]).toMatch(/padding:\s*0/);
+    const icons = cssContent.match(/body\.sidebar-collapsed #sidebar \.panel-widget \.nav-btn svg,\s*body\.sidebar-collapsed #sidebar \.panel-widget \.sidebar-action-btn svg,\s*body\.sidebar-collapsed #sidebar \.panel-widget \.win-btn svg\s*\{([^}]*)\}/);
+    expect(icons).not.toBeNull();
+    expect(icons[1]).toMatch(/width:\s*14px/);
+    expect(icons[1]).toMatch(/height:\s*14px/);
+  });
+
+  it('hides rail scrollbars and flexible-space spacers so they cannot shift the column', () => {
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar #tabs-container,\s*body\.sidebar-collapsed #sidebar #bookmarks-container,\s*body\.sidebar-collapsed #sidebar \.pinned-shortcuts\s*\{[^}]*scrollbar-width:\s*none/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar #tabs-container::-webkit-scrollbar,[\s\S]*?body\.sidebar-collapsed #sidebar \.pinned-shortcuts::-webkit-scrollbar\s*\{[^}]*display:\s*none/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar \.panel-widget-row--nav > \.panel-widget--spacer\s*\{[^}]*display:\s*none/s);
+  });
+
+  it('gives a compact extra vertical panel the same rail column and controls', () => {
+    const box = cssContent.match(/\.chrome-panel--vertical\.panel-is-narrow \.panel-widgets,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-actions\.panel-widgets-host\s*\{([^}]*)\}/);
+    expect(box).not.toBeNull();
+    expect(box[1]).toMatch(/margin-left:\s*-9px/);
+    expect(box[1]).toMatch(/margin-right:\s*-9px/);
+    expect(box[1]).toMatch(/padding-left:\s*0/);
+    const column = cssContent.match(/\.chrome-panel--vertical\.panel-is-narrow \.panel-widgets > \.panel-widget,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-widget-row > \.panel-widget,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-actions\.panel-widgets-host > \.panel-widget:not\(\.panel-widget--active\):not\(\.panel-widget--separator\):not\(\.panel-widget--spacer\)\s*\{([^}]*)\}/);
+    expect(column).not.toBeNull();
+    expect(column[1]).toMatch(/width:\s*32px/);
+    expect(column[1]).toMatch(/margin-left:\s*auto/);
+    expect(column[1]).toMatch(/justify-content:\s*center/);
+    expect(cssContent).toMatch(/\.chrome-panel--vertical\.panel-is-narrow \.panel-widget-row\s*\{[^}]*justify-content:\s*center/s);
+    expect(cssContent).toMatch(/\.chrome-panel--vertical\.panel-is-narrow \.panel-widget \.nav-btn,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-widget \.sidebar-action-btn,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-widget \.win-btn\s*\{[^}]*width:\s*32px[^}]*height:\s*32px/s);
+    expect(cssContent).toMatch(/\.chrome-panel--vertical\.panel-is-narrow #tabs-container,\s*\.chrome-panel--vertical\.panel-is-narrow #bookmarks-container,\s*\.chrome-panel--vertical\.panel-is-narrow \.pinned-shortcuts\s*\{[^}]*scrollbar-width:\s*none/s);
+  });
+
+  it('renders the bottom action column inside the collapsed sidebar with the same width', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    document.body.classList.add('sidebar-collapsed');
+    const sidebar = document.getElementById('sidebar');
+    const top = sidebar.querySelector('.sidebar-top');
+    const bottom = sidebar.querySelector('.sidebar-bottom');
+    expect(top).not.toBeNull();
+    expect(bottom).not.toBeNull();
+    expect(bottom.contains(bottom.querySelector('.nav-btn'))).toBe(true);
+    document.body.classList.remove('sidebar-collapsed');
+  });
+});

@@ -414,3 +414,45 @@ describe('Drag drop outlines', () => {
     expect(css).toMatch(/body\.dragging-pinned-site \.bookmarks-section\.is-empty/);
   });
 });
+
+describe('Empty pinned section leaves no space', () => {
+  const css = fs.readFileSync(USER_CHROME_PATH, 'utf8');
+
+  it('gives an empty pinned list zero height in expanded and collapsed sidebars', () => {
+    expect(css).toMatch(/\.pinned-shortcuts\.is-empty:not\(\.is-dragging\)\s*\{[^}]*height:\s*0\s*!important[^}]*min-height:\s*0\s*!important[^}]*max-height:\s*0\s*!important[^}]*margin:\s*0\s*!important[^}]*padding:\s*0\s*!important/s);
+    expect(css).toMatch(/\.pinned-shortcuts\.is-empty:not\(\.is-dragging\) \.shortcuts-grid\s*\{[^}]*height:\s*0\s*!important[^}]*padding:\s*0\s*!important/s);
+    expect(css).toMatch(/\.panel-widget--pinned:has\(\.pinned-shortcuts\.is-empty:not\(\.is-dragging\)\),\s*\nbody:not\(\.panel-edit-mode\):not\(\.dragging-tab\):not\(\.dragging-bookmark\):not\(\.dragging-pinned-site\)\s*\n\s*\.panel-widget--bookmarks:has\(\.bookmarks-section\.is-empty\)\s*\{[^}]*display:\s*none\s*!important/s);
+  });
+
+  it('hides a separator next to an empty pinned, bookmarks or active section on either side', () => {
+    const start = css.indexOf('/* A divider touching an empty section on either side');
+    expect(start).toBeGreaterThan(-1);
+    const block = css.slice(start, css.indexOf('.chrome-panel--horizontal .panel-widget--bookmarks {', start));
+    expect(block).toMatch(/\.panel-widget--pinned:has\(\.pinned-shortcuts\.is-empty:not\(\.is-dragging\)\) \+ \.panel-widget--separator/);
+    expect(block).toMatch(/\.panel-widget--bookmarks:has\(\.bookmarks-section\.is-empty\) \+ \.panel-widget--separator/);
+    expect(block).toMatch(/\.panel-widget--active\.is-empty \+ \.panel-widget--separator/);
+    expect(block).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget--pinned \.pinned-shortcuts\.is-empty:not\(\.is-dragging\)\)/);
+    expect(block).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget--bookmarks \.bookmarks-section\.is-empty\)/);
+    expect(block).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget--active\.is-empty\)/);
+    expect(block).toMatch(/display:\s*none\s*!important/);
+  });
+
+  it('keeps the divider hidden when only the pinned section is empty', () => {
+    localStorage.setItem('pinned-sites', '[]');
+    localStorage.setItem('custom-bookmarks', JSON.stringify([
+      { id: 'b1', type: 'link', title: 'Docs', url: 'https://docs.example/', favicon: null }
+    ]));
+    window.customBookmarks = JSON.parse(localStorage.getItem('custom-bookmarks'));
+    renderer.renderPinnedSites();
+    bookmarks.renderCustomBookmarks();
+
+    const pinned = document.getElementById('pinned-shortcuts');
+    const widget = document.querySelector('#sidebar .panel-widget--pinned');
+    const separator = widget && widget.nextElementSibling;
+    expect(pinned.classList.contains('is-empty')).toBe(true);
+    expect(document.getElementById('shortcuts-grid').children).toHaveLength(0);
+    expect(separator).not.toBeNull();
+    expect(separator.dataset.widgetType).toBe('separator');
+    expect(css).toContain('.panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging)) + .panel-widget--separator');
+  });
+});

@@ -4453,6 +4453,54 @@ body.panel-edit-mode.sidebar-collapsed #sidebar .sidebar-bottom.panel-widgets-ho
   align-self: center;
 }
 
+/* Rail geometry: every widget in a collapsed rail sits in one 32px column,
+   centred on the same line as the tab squares. The saved panel width scale
+   must not resize the rail controls, and a scrollbar or a hidden spacer must
+   not shift the column to one side. */
+body.sidebar-collapsed #sidebar .sidebar-top > .panel-widget,
+body.sidebar-collapsed #sidebar .sidebar-bottom > .panel-widget:not(.panel-widget--active):not(.panel-widget--separator):not(.panel-widget--spacer) {
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  margin-left: auto;
+  margin-right: auto;
+  justify-content: center;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget .nav-btn,
+body.sidebar-collapsed #sidebar .panel-widget .sidebar-action-btn,
+body.sidebar-collapsed #sidebar .panel-widget .win-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--nb-radius-chrome);
+}
+
+body.sidebar-collapsed #sidebar .panel-widget .nav-btn svg,
+body.sidebar-collapsed #sidebar .panel-widget .sidebar-action-btn svg,
+body.sidebar-collapsed #sidebar .panel-widget .win-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget-row--nav > .panel-widget--spacer {
+  display: none;
+}
+
+body.sidebar-collapsed #sidebar #tabs-container,
+body.sidebar-collapsed #sidebar #bookmarks-container,
+body.sidebar-collapsed #sidebar .pinned-shortcuts {
+  scrollbar-width: none;
+}
+
+body.sidebar-collapsed #sidebar #tabs-container::-webkit-scrollbar,
+body.sidebar-collapsed #sidebar #bookmarks-container::-webkit-scrollbar,
+body.sidebar-collapsed #sidebar .pinned-shortcuts::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 /* ==========================================================================
    Napture Panels & Widgets (KDE-style chrome)
    --------------------------------------------------------------------------
@@ -5130,6 +5178,66 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
   }
 }
 
+/* Extra vertical panels folded to the compact rail use the same 32px centred
+   column as the collapsed sidebar, at any panel scale. */
+.chrome-panel--vertical.panel-is-narrow .panel-widgets,
+.chrome-panel--vertical.panel-is-narrow .panel-actions.panel-widgets-host {
+  margin-left: -9px;
+  margin-right: -9px;
+  padding-left: 0;
+  padding-right: 0;
+  box-sizing: border-box;
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widgets > .panel-widget,
+.chrome-panel--vertical.panel-is-narrow .panel-widget-row > .panel-widget,
+.chrome-panel--vertical.panel-is-narrow .panel-actions.panel-widgets-host > .panel-widget:not(.panel-widget--active):not(.panel-widget--separator):not(.panel-widget--spacer) {
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  margin-left: auto;
+  margin-right: auto;
+  justify-content: center;
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widget-row {
+  justify-content: center;
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widget-row > .panel-widget--spacer {
+  display: none;
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widget .nav-btn,
+.chrome-panel--vertical.panel-is-narrow .panel-widget .sidebar-action-btn,
+.chrome-panel--vertical.panel-is-narrow .panel-widget .win-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--nb-radius-chrome);
+}
+
+.chrome-panel--vertical.panel-is-narrow .panel-widget .nav-btn svg,
+.chrome-panel--vertical.panel-is-narrow .panel-widget .sidebar-action-btn svg,
+.chrome-panel--vertical.panel-is-narrow .panel-widget .win-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.chrome-panel--vertical.panel-is-narrow #tabs-container,
+.chrome-panel--vertical.panel-is-narrow #bookmarks-container,
+.chrome-panel--vertical.panel-is-narrow .pinned-shortcuts {
+  scrollbar-width: none;
+}
+
+.chrome-panel--vertical.panel-is-narrow #tabs-container::-webkit-scrollbar,
+.chrome-panel--vertical.panel-is-narrow #bookmarks-container::-webkit-scrollbar,
+.chrome-panel--vertical.panel-is-narrow .pinned-shortcuts::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 /* An empty pinned or bookmarks widget gives its whole slot back instead of
    leaving a gap. While a tab, bookmark or pinned site is being dragged the
    drop-row rules bring it back, and the panel editor keeps every widget
@@ -5178,6 +5286,24 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
   + .panel-widget--separator:has(+ .panel-widget--pinned .pinned-shortcuts.is-empty:not(.is-dragging),
     + .panel-widget--bookmarks .bookmarks-section.is-empty,
     + .panel-widget--active.is-empty) {
+  display: none !important;
+}
+
+/* A divider touching an empty section on either side follows it out of the
+   layout, so an empty pinned list at the top leaves no stray gap or line
+   above the bookmarks or tabs. */
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging)) + .panel-widget--separator,
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--bookmarks:has(.bookmarks-section.is-empty) + .panel-widget--separator,
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--active.is-empty + .panel-widget--separator,
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--separator:has(+ .panel-widget--pinned .pinned-shortcuts.is-empty:not(.is-dragging)),
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--separator:has(+ .panel-widget--bookmarks .bookmarks-section.is-empty),
+body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
+  .panel-widget--separator:has(+ .panel-widget--active.is-empty) {
   display: none !important;
 }
 

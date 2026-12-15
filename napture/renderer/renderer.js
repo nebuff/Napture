@@ -3023,7 +3023,6 @@ function openContainerPicker(options = {}) {
     mode: options.mode || 'new',
     siteUrl: options.siteUrl || (activeTab ? activeTab.url : '')
   };
-  if (sidebarCollapsed && typeof setSidebarCollapsed === 'function') setSidebarCollapsed(false);
 
   const anchor = options.anchor || options.point || null;
   const rect = anchor && typeof anchor.getBoundingClientRect === 'function'
