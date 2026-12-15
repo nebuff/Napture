@@ -127,6 +127,18 @@ if (app && !app.isPackaged) {
     const devUserData = path.join(app.getPath('appData'), 'napture-dev');
     app.setPath('userData', devUserData);
   } catch (e) {}
+  // A fresh dev launch picks up the desktop proxy configuration (for example,
+  // a stale KDE kioslaverc entry for a stopped local SOCKS proxy), which makes
+  // every page fail with ERR_PROXY_CONNECTION_FAILED. Keep dev direct unless
+  // the caller explicitly asks for a proxy.
+  const hasExplicitProxy = process.argv.some((arg) =>
+    arg === '--no-proxy-server' || arg === '--proxy-auto-detect' ||
+    arg.startsWith('--proxy-server') || arg.startsWith('--proxy-pac-url')
+  ) || ['http_proxy', 'https_proxy', 'all_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']
+    .some((name) => Boolean(process.env[name]));
+  if (!hasExplicitProxy) {
+    try { app.commandLine.appendSwitch('no-proxy-server'); } catch (e) {}
+  }
 }
 
 // The blurred material is opt-in through versions.json, but only used when the
