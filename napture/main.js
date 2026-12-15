@@ -385,6 +385,7 @@ const {
   getMainWindow,
   getWindowByTabId,
   getWindowFromWebContents,
+  setViewWindowResolver,
   getWindowState,
   getActiveView
 } = require('./main/window-registry');
@@ -448,6 +449,8 @@ const overlays = require('./main/overlays')({
   getWindowFromWebContents,
   getWindowState,
   getActiveView,
+  bringGlanceToFront: (win) => glance.raiseForWindow(win),
+  isGlanceContents: (contents) => { try { return glance.isView(contents); } catch (e) { return false; } },
   hideExtensionPopup,
   resolveStoredThemeColor,
   isWelcomeUrl,
@@ -772,7 +775,12 @@ const handleContextMenu = (e, params, targetWebContents) => {
           label: t('open_in_glance'),
           click: () => {
             try {
-              openGlanceForLink(params.linkURL, targetWebContents);
+              openGlanceForLink(params.linkURL, targetWebContents, {
+                x: params.x,
+                y: params.y,
+                width: 0,
+                height: 0
+              });
             } catch (err) {
               console.error('[ContextMenu] Open in glance error:', err);
             }
@@ -1019,18 +1027,20 @@ const handleContextMenu = (e, params, targetWebContents) => {
     let posY = (params && typeof params.y === 'number') ? params.y : 100;
     const win = getWindowFromWebContents(targetWebContents) || getMainWindow();
     if (win && !win.isDestroyed() && targetWebContents && !targetWebContents.isDestroyed()) {
+      let targetBounds = null;
       const state = getWindowState(win);
       if (state && state.activeTabId && state.tabs.has(state.activeTabId)) {
         const activeView = tabViews.get(state.activeTabId);
         if (activeView && activeView.webContents && !activeView.webContents.isDestroyed() && activeView.webContents === targetWebContents) {
-          try {
-            const viewBounds = activeView.getBounds();
-            if (viewBounds) {
-              posX += viewBounds.x || 0;
-              posY += viewBounds.y || 0;
-            }
-          } catch (err) {}
+          try { targetBounds = activeView.getBounds(); } catch (err) { targetBounds = null; }
         }
+      }
+      if (!targetBounds) {
+        try { targetBounds = glance.boundsForContents(targetWebContents); } catch (err) { targetBounds = null; }
+      }
+      if (targetBounds) {
+        posX += targetBounds.x || 0;
+        posY += targetBounds.y || 0;
       }
     }
 
@@ -1137,25 +1147,100 @@ function popupWindowOptions(features, containerId) {
   };
 }
 
-// ---- Glance windows ----
+// Themed scrollbar for web pages, shared by tab views and glance pages.
+const NAPTURE_SCROLLBAR_CSS = `
+  /* Custom styled scrollbars inside pages */
+  ::-webkit-scrollbar {
+    width: 10px !important;
+    height: 10px !important;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent !important;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: rgba(127, 140, 255, 0.4) !important;
+    border: 2px solid transparent !important;
+    background-clip: padding-box !important;
+    border-radius: 10px !important;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(127, 140, 255, 0.8) !important;
+  }
+`;
+
+function injectPageScrollbarCSS(webContents) {
+  if (!webContents || webContents.isDestroyed()) return;
+  let currentUrl = '';
+  try { currentUrl = webContents.getURL(); } catch (e) { return; }
+  if (webContents._naptureScrollbarCssUrl === currentUrl) return;
+  webContents._naptureScrollbarCssUrl = currentUrl;
+  try {
+    const pending = webContents.insertCSS(NAPTURE_SCROLLBAR_CSS, { cssOrigin: 'user' });
+    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+  } catch (e) {}
+}
+
+// Gives a glance page the same page-level helpers a tab page gets: the themed
+// scrollbar and the browser's custom right-click menu.
+function wireGlancePageContents(contents) {
+  if (!contents) return;
+  const injectScrollbarCSS = () => injectPageScrollbarCSS(contents);
+  contents.on('did-start-navigation', (event, url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) contents._naptureScrollbarCssUrl = null;
+  });
+  contents.on('dom-ready', injectScrollbarCSS);
+  contents.on('did-frame-finish-load', (event) => {
+    if (event && event.isMainFrame === false) return;
+    injectScrollbarCSS();
+  });
+  contents.on('did-finish-load', injectScrollbarCSS);
+  contents.on('context-menu', (event, params) => handleContextMenu(event, params, contents));
+}
+
+// ---- Glance overlay ----
 // A page's window.open() - most often a "Sign in with Google" flow - and a
-// shift+click on a link show that page in a glance: a small window over the tab
-// with a browser-drawn header and the page below it. It replaces the themed
-// popup card that used to be drawn inside the browser window.
+// shift+click on a link show that page in a glance: an in-window overlay over
+// the current tab, shaped like Zen's glance. It replaces the separate glance
+// window Napture used before.
 //
 // A window request that asks for real window chrome belongs to a payment or
 // checkout flow and keeps its own OS window; see glanceTarget() below.
 const glance = createGlanceController({
-  BrowserWindow,
   WebContentsView,
   path,
   nativeTheme,
-  getSetting,
-  setSetting,
   getWindowByTabId,
   getWindowFromWebContents,
+  getWindowState,
+  getActiveView,
+  getMainWindow,
+  getChromeSurface: (win) => {
+    try {
+      const state = getWindowState(win);
+      return state && typeof state.chromeSurface === 'string' ? state.chromeSurface : '';
+    } catch (e) {
+      return '';
+    }
+  },
+  getTabView: (tabId) => tabViews.get(tabId) || null,
   findTabIdForWebContents,
+  openInNewTab: (url, info) => {
+    const host = info && info.host && !info.host.isDestroyed() ? info.host : null;
+    const win = host || getWindowFromWebContents(info && info.openerContents) || getMainWindow();
+    if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) return false;
+    let containerId;
+    try { if (info && info.tabId) containerId = getTabContainerId(info.tabId); } catch (e) {}
+    win.webContents.send('open-url-in-new-tab', containerId ? { url, containerId } : { url });
+    return true;
+  },
   flushSession: flushSessionData,
+  // A right-click menu opened on the glance page belongs to that view; close
+  // it when the glance closes or starts its closing arc.
+  onClose: (record) => {
+    try {
+      if (record && record.host) hideContextMenu(record.host);
+    } catch (e) {}
+  },
   // Resolved when a glance opens: the user agent is built further down.
   getUserAgent: () => cleanUserAgent,
   // The page in a glance is untrusted web content. It gets the same preload and
@@ -1163,6 +1248,7 @@ const glance = createGlanceController({
   // must not have. It cannot open a window, load a non-web document, attach a
   // webview, or navigate the tab that opened it.
   secureGlanceContents: (contents) => {
+    wireGlancePageContents(contents);
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     const blockNonWeb = (event, url) => {
       if (!/^https?:/i.test(String(url || ''))) event.preventDefault();
@@ -1173,10 +1259,15 @@ const glance = createGlanceController({
   }
 });
 
-// Opens a link in a glance over the tab it came from.
-function openGlanceForLink(url, openerContents) {
+// Let shared window lookups resolve the glance page and overlay views to the
+// window that hosts them.
+setViewWindowResolver((contents) => glance.hostForContents(contents));
+
+// Opens a link in a glance over the tab it came from. The source rect is the
+// clicked link in viewport coordinates and is where the panel grows from.
+function openGlanceForLink(url, openerContents, source) {
   if (!/^https?:/i.test(String(url || ''))) return null;
-  return glance.open({ url, openerContents });
+  return glance.open({ url, openerContents, source });
 }
 
 // Chromium writes cookies out every 30 seconds (or 512 operations) and keeps
@@ -1198,6 +1289,29 @@ function flushSessionData(targetSession) {
     }
   } catch (e) {}
 }
+
+// The chrome renderer reports the colour it paints its panels with. Store it on
+// the window and update any open glance so its backdrop matches the panels.
+function normalizeChromeSurface(value) {
+  if (typeof value !== 'string') return '';
+  const color = value.trim();
+  if (!color || color.length > 80) return '';
+  if (/^#[0-9a-f]{3,8}$/i.test(color)) return color;
+  if (/^(?:rgba?|hsla?)\([\d.,\s%deg-]+\)$/i.test(color)) return color;
+  if (/^[a-z]{3,24}$/i.test(color)) return color;
+  return '';
+}
+
+ipcMain.on('chrome-surface-updated', (event, payload) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return;
+  const state = getWindowState(win);
+  if (!state) return;
+  const color = normalizeChromeSurface(payload && payload.color);
+  if (!color) return;
+  state.chromeSurface = color;
+  try { glance.updateSurfaceForWindow(win, color); } catch (e) {}
+});
 
 // Glance IPC: open from a page, plus the message relay its opener needs.
 require('./main/ipc/glance')({ ipcMain, glance });
@@ -1511,6 +1625,10 @@ function getContainerForWebContents(contents) {
   for (const [tabId, view] of tabViews) {
     if (view && !view.webContents.isDestroyed() && view.webContents === contents) return getTabContainerId(tabId);
   }
+  try {
+    const glanceTabId = glance.tabIdForContents(contents);
+    if (glanceTabId) return getTabContainerId(glanceTabId);
+  } catch (e) {}
   return containerStore.DEFAULT_CONTAINER_ID;
 }
 
@@ -2247,6 +2365,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
       try { activeView.setBorderRadius(0); } catch (e) {}
     }
     activeView.setBounds({ x: 0, y: 0, width: winW, height: winH });
+    try { glance.layoutForWindow(win); } catch (e) {}
     try { grimoireLive.sync(win); } catch (e) {}
     return;
   }
@@ -2255,6 +2374,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
   // WebContentsView. Park the view so it is visible instead of being covered.
   if (state.isToolbarCustomizing) {
     activeView.setBounds({ x: -10000, y: -10000, width: Math.max(1, winW), height: Math.max(1, winH) });
+    try { glance.layoutForWindow(win); } catch (e) {}
     try { grimoireLive.sync(win); } catch (e) {}
     return;
   }
@@ -2294,6 +2414,9 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     try { activeView.setBounds({ x, y, width: w - 1, height: h }); } catch (e) {}
   }
   activeView.setBounds({ x, y, width: w, height: h });
+  // The glance overlay and its page view sit over the tab area, so they follow
+  // the tab view when the window or chrome layout changes.
+  try { glance.layoutForWindow(win); } catch (e) {}
   // The grimoire page's Live view pane sits on this view: it moved with it (or the tab showing is
   // another one, and its page goes out of sight).
   try { grimoireLive.sync(win); } catch (e) {}
@@ -2910,25 +3033,7 @@ function setupTabView(view, tabId, win) {
     const currentUrl = webContents.getURL();
     if (injectedCssUrl === currentUrl) return;
     injectedCssUrl = currentUrl;
-    webContents.insertCSS(`
-      /* Custom styled scrollbars inside pages */
-      ::-webkit-scrollbar {
-        width: 10px !important;
-        height: 10px !important;
-      }
-      ::-webkit-scrollbar-track {
-        background: transparent !important;
-      }
-      ::-webkit-scrollbar-thumb {
-        background-color: rgba(127, 140, 255, 0.4) !important;
-        border: 2px solid transparent !important;
-        background-clip: padding-box !important;
-        border-radius: 10px !important;
-      }
-      ::-webkit-scrollbar-thumb:hover {
-        background-color: rgba(127, 140, 255, 0.8) !important;
-      }
-    `, { cssOrigin: 'user' }).catch(() => {});
+    webContents.insertCSS(NAPTURE_SCROLLBAR_CSS, { cssOrigin: 'user' }).catch(() => {});
   };
 
   const extractThemeColor = () => {
@@ -3215,7 +3320,10 @@ function setupTabView(view, tabId, win) {
       }
       // The page's own window.open() already received a stand-in handle from the
       // tab preload; this path catches an open from a frame that has no preload.
-      openGlanceForLink(targetUrl || details.url, webContents);
+      const popupSource = details && Number.isFinite(Number(details.x)) && Number.isFinite(Number(details.y))
+        ? { x: Number(details.x), y: Number(details.y), width: 0, height: 0 }
+        : undefined;
+      openGlanceForLink(targetUrl || details.url, webContents, popupSource);
       return { action: 'deny' };
     }
 
@@ -3267,7 +3375,10 @@ function setupTabView(view, tabId, win) {
             overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)
           };
         }
-        openGlanceForLink(childUrl || details.url, childWindow.webContents);
+        const childSource = details && Number.isFinite(Number(details.x)) && Number.isFinite(Number(details.y))
+          ? { x: Number(details.x), y: Number(details.y), width: 0, height: 0 }
+          : undefined;
+        openGlanceForLink(childUrl || details.url, childWindow.webContents, childSource);
         return { action: 'deny' };
       }
 
@@ -3286,6 +3397,7 @@ function setupTabView(view, tabId, win) {
   webContents.on('enter-html-full-screen', () => {
     const targetWin = getTargetWin();
     const targetState = targetWin ? getWindowState(targetWin) : null;
+    if (targetWin) { try { glance.closeForWindow(targetWin, { keepFocus: true }); } catch (e) {} }
     if (targetState) targetState.isHtmlFullscreen = true;
     // Hide the rounded corner masks so fullscreen is truly edge-to-edge
     webContents.executeJavaScript(`
@@ -6089,6 +6201,7 @@ function resumeExtensionPopup(parentWin, extensionId, rect, containerId) {
         !parentWin.contentView.children.includes(frame)) {
       parentWin.contentView.addChildView(frame);
     }
+    glance.raiseForWindow(parentWin);
   } catch (e) {}
 
   const size = record.size || {
@@ -6247,6 +6360,7 @@ function openExtensionPopup(event, payload) {
   if (parentWin.contentView && parentWin.contentView.children && !parentWin.contentView.children.includes(frame)) {
     parentWin.contentView.addChildView(frame);
   }
+  try { glance.raiseForWindow(parentWin); } catch (e) {}
 
   view.webContents.loadURL(popupUrl).then(() => {
     if (extensionPopupView !== view || extensionPopupVisible) return;
@@ -7798,6 +7912,7 @@ app.on('web-contents-created', (event, contents) => {
   if (BrowserWindow.fromWebContents(contents)) return;
 
   const isExcludedView = () => {
+    try { if (glance.isView(contents)) return true; } catch (e) {}
     for (const win of browserWindows) {
       if (win.isDestroyed()) continue;
       const state = getWindowState(win);
@@ -8812,6 +8927,8 @@ require('./main/ipc/tabs')({
     tabPopups.closeForTab(tabId);
     glance.closeForTab(tabId, { keepFocus: true });
   },
+  closeGlance: (win, options) => glance.closeForWindow(win, options || {}),
+  raiseGlance: (win) => glance.raiseForWindow(win),
   createBrowserWindow,
   fetchProviderSuggestions,
   fs,

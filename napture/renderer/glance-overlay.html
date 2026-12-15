@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en" data-nb-surface="chrome" data-nb-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: https: http:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'">
+  <link rel="stylesheet" href="../styles/design-system.css">
+  <title>Glance</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: var(--nb-font-sans);
+      color: var(--nb-text-primary);
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: default;
+    }
+    #glance-stage {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    /* Opaque canvas behind the faded page snapshot: the live page stays
+       underneath but the page viewport and the small gutter around the page
+       card are fully covered while the glance is open. The browser chrome
+       panels and widgets are outside this view and stay visible where they
+       are. */
+    #glance-canvas {
+      position: absolute;
+      inset: 0;
+      background: var(--nb-bg-panel-solid);
+    }
+    /* The page snapshot keeps the tab page's own rect inside the window and
+       scales down around its center, so the margin around it shows the same
+       dynamic background colour as the browser panels. */
+    #glance-background {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      border-radius: var(--nb-viewport-radius, 12px);
+      object-fit: cover;
+      transform-origin: 50% 50%;
+      opacity: 0;
+      pointer-events: none;
+      will-change: transform, opacity;
+    }
+    /* Base rect is the 80%-wide panel; JavaScript applies translate + scale
+       from the clicked link position during the open and close arc. The tight
+       shadow fades out inside the small top and bottom gap, so neither its top
+       nor its bottom edge is clipped by the overlay bounds. */
+    #glance-panel {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+      overflow: hidden;
+      border-radius: var(--nb-radius-3xl);
+      background: var(--nb-bg-panel-solid);
+      box-shadow: 0 2px 4px -2px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.3);
+      color: var(--nb-text-primary);
+      contain: layout paint style;
+      will-change: transform, opacity;
+    }
+    .glance-preview {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background-color: var(--nb-bg-panel-solid);
+      background-image: radial-gradient(circle at 50% 34%, var(--nb-accent-softer), transparent 62%);
+    }
+    .glance-preview-bar {
+      flex: 0 0 auto;
+      height: var(--nb-space-12);
+      display: flex;
+      align-items: center;
+      gap: var(--nb-space-5);
+      padding: 0 var(--nb-space-7);
+      background: var(--nb-bg-surface);
+      border-bottom: 1px solid var(--nb-border-subtle);
+      -webkit-app-region: drag;
+    }
+    .glance-favicon {
+      width: var(--nb-icon-md);
+      height: var(--nb-icon-md);
+      flex: 0 0 auto;
+      border-radius: var(--nb-radius-xs);
+      object-fit: contain;
+    }
+    .glance-favicon[hidden] { display: none !important; }
+    .glance-titles {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      line-height: 1.15;
+      -webkit-app-region: no-drag;
+    }
+    .glance-preview-title {
+      font-size: var(--nb-text-sm);
+      font-weight: var(--nb-weight-semibold);
+      color: var(--nb-text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .glance-preview-address {
+      display: flex;
+      align-items: center;
+      gap: var(--nb-space-2);
+      min-width: 0;
+      font-size: var(--nb-text-xs);
+      color: var(--nb-text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .glance-lock {
+      display: inline-flex;
+      align-items: center;
+      flex: 0 0 auto;
+    }
+    .glance-lock[hidden] { display: none !important; }
+    #glance-site {
+      font-weight: var(--nb-weight-medium);
+      color: var(--nb-text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #glance-path {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .glance-preview-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: var(--nb-space-5);
+      padding: var(--nb-space-12);
+      text-align: center;
+    }
+    .glance-preview-hero {
+      max-width: 82%;
+      font-family: var(--nb-font-display);
+      font-size: var(--nb-text-3xl);
+      font-weight: var(--nb-weight-semibold);
+      line-height: var(--nb-leading-tight);
+      color: var(--nb-text-primary);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+    }
+    .glance-preview-sub {
+      max-width: 82%;
+      font-size: var(--nb-text-md);
+      color: var(--nb-text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .glance-preview-lines {
+      width: min(68%, 520px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: var(--nb-space-5);
+      margin-top: var(--nb-space-7);
+    }
+    .glance-preview-lines span {
+      display: block;
+      height: var(--nb-space-5);
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-bg-input-soft);
+    }
+    .glance-preview-lines span:nth-child(1) { width: 100%; }
+    .glance-preview-lines span:nth-child(2) { width: 78%; }
+    .glance-preview-lines span:nth-child(3) { width: 54%; }
+    .glance-progress {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 2px;
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity var(--nb-duration-fast) linear;
+    }
+    body.is-loading .glance-progress { opacity: 1; }
+    .glance-progress::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      height: 100%;
+      width: 40%;
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-accent);
+      animation: glance-progress-run 1.1s var(--nb-ease-out) infinite;
+    }
+    @keyframes glance-progress-run {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(250%); }
+    }
+    /* Round buttons beside the panel, like Zen's glance action column. */
+    #glance-buttons {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      gap: var(--nb-space-6);
+      z-index: 2;
+      opacity: 0;
+      transform: translateX(-12px);
+      pointer-events: none;
+      transition: opacity 200ms ease, transform 200ms var(--nb-ease-spring);
+      will-change: transform, opacity;
+    }
+    #glance-buttons.is-visible {
+      opacity: 1;
+      transform: none;
+      pointer-events: auto;
+    }
+    .glance-action {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: var(--nb-control-xl);
+      height: var(--nb-control-xl);
+      padding: 0;
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-bg-glass-solid);
+      color: var(--nb-text-primary);
+      box-shadow: var(--nb-shadow-md);
+      cursor: pointer;
+      -webkit-app-region: no-drag;
+      backdrop-filter: var(--nb-blur-sm);
+      -webkit-backdrop-filter: var(--nb-blur-sm);
+      transition: background-color var(--nb-duration-fast) ease,
+        border-color var(--nb-duration-fast) ease,
+        color var(--nb-duration-fast) ease,
+        transform var(--nb-duration-fast) ease;
+    }
+    .glance-action:hover {
+      background: var(--nb-bg-hover);
+      border-color: var(--nb-border-strong);
+      transform: scale(1.04);
+    }
+    .glance-action:active {
+      transform: scale(0.96);
+    }
+    #glance-close:hover {
+      background: var(--nb-danger-soft);
+      border-color: var(--nb-danger);
+      color: var(--nb-danger);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #glance-buttons, .glance-progress { transition: none !important; }
+      .glance-progress::after { animation: none; width: 100%; }
+    }
+  </style>
+</head>
+<body class="is-loading">
+  <div id="glance-stage">
+    <div id="glance-canvas" aria-hidden="true"></div>
+    <img id="glance-background" alt="" aria-hidden="true">
+    <div id="glance-panel">
+      <div class="glance-preview">
+        <div class="glance-preview-bar">
+          <img id="glance-favicon" class="glance-favicon" alt="" hidden>
+          <div class="glance-titles">
+            <span id="glance-preview-title" class="glance-preview-title">Glance</span>
+            <span class="glance-preview-address">
+              <span id="glance-lock" class="glance-lock" hidden>
+                <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4" y="10" width="16" height="10" rx="2"></rect>
+                  <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
+                </svg>
+              </span>
+              <span id="glance-site"></span>
+              <span id="glance-path"></span>
+            </span>
+          </div>
+        </div>
+        <div class="glance-preview-body">
+          <div id="glance-hero" class="glance-preview-hero">Glance</div>
+          <div id="glance-sub" class="glance-preview-sub"></div>
+          <div class="glance-preview-lines" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+        </div>
+        <div id="glance-progress" class="glance-progress" aria-hidden="true"></div>
+      </div>
+    </div>
+    <div id="glance-buttons">
+      <button id="glance-close" class="glance-action" type="button" aria-label="Close glance" title="Close glance (Esc)">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+      <button id="glance-expand" class="glance-action" type="button" aria-label="Open in a new tab" title="Open in a new tab">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 3 21 3 21 9"></polyline>
+          <polyline points="9 21 3 21 3 15"></polyline>
+          <line x1="21" y1="3" x2="14" y2="10"></line>
+          <line x1="3" y1="21" x2="10" y2="14"></line>
+        </svg>
+      </button>
+    </div>
+  </div>
+  <script src="glance-overlay.js"></script>
+</body>
+</html>

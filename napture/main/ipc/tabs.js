@@ -19,6 +19,8 @@ module.exports = function registerTabIpc(deps) {
     clampSidebarWidth,
     clearOverlayTeardown,
     closeTabPopupWindows,
+    closeGlance,
+    raiseGlance,
     createBrowserWindow,
     fetchProviderSuggestions,
     fs,
@@ -286,6 +288,12 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   }
   if (!win || !state) return;
   if (!getMainWindow()) return;
+
+  // A glance belongs to the tab that opened it; switching tabs closes it
+  // before the old tab is parked.
+  if (state.activeTabId && state.activeTabId !== tabId) {
+    try { closeGlance(win, { keepFocus: true }); } catch (e) {}
+  }
 
   // Remote tab: owned by another window. Park the current view so the
   // renderer's blurred overlay is visible, and track the remote id without
@@ -719,6 +727,7 @@ ipcMain.on('navigate', (event, url) => {
     hideContextMenu(win);
     hideOmnibarPopup(win);
     hideExtensionPopup(win);
+    try { closeGlance(win, { keepFocus: true }); } catch (e) {}
   }
   const state = getWindowState(win);
   if (!win || !state) return;
@@ -1057,6 +1066,9 @@ ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight,
     keepChromeFocused();
   }
   suggestionsView.setBounds(layout.view);
+  if (typeof raiseGlance === 'function') {
+    try { raiseGlance(win); } catch (e) {}
+  }
   keepChromeFocused();
 
   const script = `if (window.updateContent) { window.updateContent(${JSON.stringify(itemsHtml)}, ${isLight ? 'true' : 'false'}, ${JSON.stringify(palette)}, ${JSON.stringify(layout.card)}); }`;

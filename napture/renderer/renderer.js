@@ -2006,6 +2006,15 @@ function rgbToHsl(r, g, b) {
 }
 
 let lastAppliedThemeKey = null;
+// Tells the main process which colour the chrome panels are painted with, so
+// overlays like Glance can use the same dynamic background around the page.
+function reportChromeSurface() {
+  try {
+    if (!window.naptureAPI || typeof window.naptureAPI.setChromeSurface !== 'function') return;
+    const color = document.documentElement.style.getPropertyValue('--bg-darkest').trim();
+    if (color) window.naptureAPI.setChromeSurface(color);
+  } catch (e) {}
+}
 function applyThemeColor(colorStr) {
   const root = document.documentElement;
 
@@ -2050,6 +2059,7 @@ function applyThemeColor(colorStr) {
     root.style.setProperty('--text-secondary', '#a9b1d6');
     root.style.setProperty('--text-muted', '#565f89');
     root.style.setProperty('--border-overlay', 'rgba(255, 255, 255, 0.08)');
+    reportChromeSurface();
     return;
   }
 
@@ -2113,6 +2123,7 @@ function applyThemeColor(colorStr) {
     root.style.setProperty('--text-muted', `hsl(${h}, ${Math.min(15, s)}%, 48%)`);
     root.style.setProperty('--border-overlay', `rgba(255, 255, 255, 0.08)`);
   }
+  reportChromeSurface();
 }
 
 // ----------------------------------------------------

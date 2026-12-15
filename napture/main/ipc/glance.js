@@ -1,8 +1,9 @@
 'use strict';
 
 // Glance IPC: opening a glance from the page that owns it (window.open, a
-// shift+click on a link) and the small message relay the opener needs. The
-// sender checks and the window bookkeeping live in main/glance.js.
+// shift+click on a link), the overlay animation handshake and the small
+// message relay the opener needs. The sender checks and bookkeeping live in
+// main/glance.js.
 module.exports = function registerGlanceIpc(deps) {
   const { ipcMain, glance } = deps;
 
@@ -11,6 +12,7 @@ module.exports = function registerGlanceIpc(deps) {
     const record = glance.open({
       url: payload && payload.url,
       features: payload && payload.features,
+      source: payload && payload.source,
       openerContents: event.sender
     });
     event.returnValue = record ? { id: record.id, url: record.url } : null;
@@ -18,7 +20,11 @@ module.exports = function registerGlanceIpc(deps) {
 
   // shift+click in the page: the preload stopped the navigation already.
   ipcMain.on('glance:open-link', (event, payload) => {
-    glance.open({ url: payload && payload.url, openerContents: event.sender });
+    glance.open({
+      url: payload && payload.url,
+      source: payload && payload.source,
+      openerContents: event.sender
+    });
   });
 
   ipcMain.on('glance:close', (event, payload) => {
@@ -39,5 +45,23 @@ module.exports = function registerGlanceIpc(deps) {
 
   ipcMain.on('glance:navigate', (event, payload) => {
     glance.navigateFrom(payload && payload.id, event.sender, payload && payload.url);
+  });
+
+  // The trusted overlay document asks for its initial panel/source geometry
+  // and reports when the opening or closing arc has finished.
+  ipcMain.on('glance:overlay-init', (event) => {
+    event.returnValue = glance.initPayloadFor(event.sender);
+  });
+
+  ipcMain.on('glance:overlay-open-done', (event, payload) => {
+    glance.overlayOpenDone(payload && payload.id, event.sender);
+  });
+
+  ipcMain.on('glance:overlay-close-done', (event, payload) => {
+    glance.overlayCloseDone(payload && payload.id, event.sender);
+  });
+
+  ipcMain.on('glance:overlay-action', (event, payload) => {
+    glance.actionFrom(payload && payload.id, event.sender, payload && payload.action);
   });
 };

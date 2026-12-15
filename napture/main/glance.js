@@ -1,27 +1,41 @@
 'use strict';
 
-// The glance window: a small frameless window that shows one page on top of the
-// tab that opened it, like Arc's peek or Zen's glance.
+// Glance: a Zen-style preview overlay drawn inside the browser window.
 //
-// It takes the place of the themed popup card Napture used to draw over the
-// page when a link called window.open(). A pointer to a link opens it too
-// (shift+click, and the link context menu's "Open in Glance").
+// Zen opens a glance as a panel over the current tab instead of a separate
+// window. The page behind scales down and fades, the panel starts at the link
+// that was clicked and springs out along an arc to 80% of the page width,
+// running a little past the page at the top and bottom, and a column of round
+// buttons sits beside it.
+// Clicking outside, Escape, the close button or a tab switch closes it along
+// the same arc.
 //
-// The window draws only its header (favicon, title, address, close button and a
-// progress line). The page itself runs in a WebContentsView below that header
-// with the same preload, sandbox flags and session a tab page gets, so a site
-// in a glance can never reach the browser chrome.
+// Napture keeps the page in its own sandboxed WebContentsView (the same
+// preload and session a tab page gets) and paints the animation, backdrop and
+// buttons in a transparent overlay view underneath that page view. The
+// overlay view covers the page viewport plus the small gutter around the page
+// card, so the backdrop reaches the chrome edge without covering any browser
+// panel or widget. The page view sits above the panel area, while the margins
+// stay clickable.
 //
-// Kept free of `electron` so the geometry, the size memory and the window
-// bookkeeping can be tested without a display (tests/browser/glance.test.js).
+// Kept free of `electron` so the geometry and bookkeeping can be tested
+// without a display (tests/browser/glance.test.js).
 
-const GLANCE_DEFAULT_WIDTH = 480;
-const GLANCE_DEFAULT_HEIGHT = 640;
-const GLANCE_MIN_WIDTH = 320;
-const GLANCE_MIN_HEIGHT = 360;
-const GLANCE_HEADER_HEIGHT = 42;
-const GLANCE_EDGE_GAP = 16;
-const GLANCE_SETTINGS_KEY = 'glanceWindow';
+const GLANCE_PANEL_WIDTH_RATIO = 0.8;
+// The overlay fills the small gutter around the page card, matching
+// #viewport-container's padding (4px on the top/left, 12px on the right/bottom).
+// It stops there, so no chrome panel or dock is covered.
+const GLANCE_SURROUND_INSETS = { left: 4, top: 4, right: 12, bottom: 12 };
+// The panel sits inside the overlay frame and uses that gutter to overhang the
+// page a little at the top and bottom. The small frame insets keep a gap to the
+// chrome panels and leave room for the shadow to fade inside the overlay.
+const GLANCE_PANEL_FRAME_TOP = 3;
+const GLANCE_PANEL_FRAME_BOTTOM = 8;
+const GLANCE_PANEL_RADIUS = 16;
+const GLANCE_BACKGROUND_SCALE = 0.97;
+const GLANCE_BACKGROUND_OPACITY = 0.3;
+const GLANCE_OPEN_BOUNCE = 0.2;
+const GLANCE_ANIMATION_DURATION = 400;
 
 // A window request that asks for real window chrome belongs to a payment,
 // checkout or banking flow: those pages read window.outerWidth and drive their
@@ -43,6 +57,24 @@ function normalizeArea(area) {
   };
 }
 
+function winAlive(win) {
+  if (!win) return false;
+  try {
+    return typeof win.isDestroyed === 'function' ? !win.isDestroyed() : true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function contentsAlive(contents) {
+  if (!contents) return false;
+  try {
+    return typeof contents.isDestroyed === 'function' ? !contents.isDestroyed() : true;
+  } catch (e) {
+    return false;
+  }
+}
+
 // True when the page asked for window features a glance cannot give it.
 function needsOwnWindow(features) {
   if (typeof features !== 'string' || !features.trim()) return false;
@@ -53,66 +85,70 @@ function needsOwnWindow(features) {
   return false;
 }
 
-// Keeps the whole glance window inside the browser window it belongs to.
-function clampGlanceBounds(host, wanted) {
-  const area = normalizeArea(host);
-  const source = wanted && typeof wanted === 'object' ? wanted : {};
-  const maxWidth = Math.max(GLANCE_MIN_WIDTH, area.width - GLANCE_EDGE_GAP * 2);
-  const maxHeight = Math.max(GLANCE_MIN_HEIGHT, area.height - GLANCE_EDGE_GAP * 2);
-  const width = Math.min(Math.max(Math.round(Number(source.width) || GLANCE_DEFAULT_WIDTH), GLANCE_MIN_WIDTH), maxWidth);
-  const height = Math.min(Math.max(Math.round(Number(source.height) || GLANCE_DEFAULT_HEIGHT), GLANCE_MIN_HEIGHT), maxHeight);
+// Which window a window.open() request belongs to. A glance is for links and
+// sign-in flows; a request that needs real window chrome (a payment window)
+// keeps the old real-window path.
+function glanceTarget(details) {
+  const request = details && typeof details === 'object' ? details : {};
+  if (needsOwnWindow(request.features)) return 'window';
+  return 'glance';
+}
 
-  const minX = area.x + GLANCE_EDGE_GAP;
-  const minY = area.y + GLANCE_EDGE_GAP;
-  const maxX = area.x + area.width - width - GLANCE_EDGE_GAP;
-  const maxY = area.y + area.height - height - GLANCE_EDGE_GAP;
-  const wantedX = Number.isFinite(Number(source.x)) ? Math.round(Number(source.x)) : maxX;
-  const wantedY = Number.isFinite(Number(source.y)) ? Math.round(Number(source.y)) : minY;
-
+// The final panel covers 80% of the page viewport width, centered on the page,
+// and fills the overlay frame vertically with a small gap at the top and
+// bottom. That makes it a little longer than the page itself for depth while
+// still stopping short of the chrome panels. Coordinates use the overlay's
+// origin; pass `frame` when the page viewport starts inside a larger overlay.
+function glancePanelRect(viewport, frame) {
+  const page = normalizeArea(viewport);
+  const bounds = normalizeArea(frame || viewport);
+  const width = Math.max(1, Math.round(page.width * GLANCE_PANEL_WIDTH_RATIO));
+  const x = page.x + Math.max(0, Math.round((page.width - width) / 2));
+  const maxTop = Math.max(0, bounds.height - 1);
+  const topInset = Math.min(GLANCE_PANEL_FRAME_TOP, maxTop);
+  const maxBottom = Math.max(0, bounds.height - 1 - topInset);
+  const bottomInset = Math.min(GLANCE_PANEL_FRAME_BOTTOM, maxBottom);
   return {
-    x: Math.min(Math.max(wantedX, minX), Math.max(minX, maxX)),
-    y: Math.min(Math.max(wantedY, minY), Math.max(minY, maxY)),
+    x,
+    y: bounds.y + topInset,
     width,
-    height
+    height: Math.max(1, bounds.height - topInset - bottomInset)
   };
 }
 
-// Where a new glance opens: the size and offset the user last used, or the
-// default size in the top-right corner of the page area. The offset is stored
-// against the browser window, so a restored glance follows that window instead
-// of sitting at a desktop coordinate that may now be somewhere else.
-function rememberedGlanceBounds(host, memory) {
-  const area = normalizeArea(host);
-  const stored = memory && typeof memory === 'object' ? memory : {};
-  const width = Number(stored.width) > 0 ? Number(stored.width) : GLANCE_DEFAULT_WIDTH;
-  const height = Number(stored.height) > 0 ? Number(stored.height) : GLANCE_DEFAULT_HEIGHT;
-  const offsetX = Number.isFinite(Number(stored.offsetX)) ? Number(stored.offsetX) : null;
-  const offsetY = Number.isFinite(Number(stored.offsetY)) ? Number(stored.offsetY) : null;
-  const widthUsed = Math.min(width, Math.max(GLANCE_MIN_WIDTH, area.width - GLANCE_EDGE_GAP * 2));
-  return clampGlanceBounds(area, {
-    width,
-    height,
-    x: offsetX == null ? area.x + area.width - widthUsed - GLANCE_EDGE_GAP : area.x + offsetX,
-    y: offsetY == null ? area.y + GLANCE_EDGE_GAP : area.y + offsetY
-  });
-}
-
-// The record saved between launches. Only the size and the offset within the
-// browser window are kept; an absolute screen position would restore a glance
-// onto a monitor that is no longer there.
-function glanceMemoryFrom(bounds, host) {
-  const area = normalizeArea(host);
-  const rect = bounds && typeof bounds === 'object' ? bounds : {};
+// Where the animation starts. A link click sends the anchor's own rect; a
+// script window.open() sends the last pointer position; with nothing to go on
+// it grows out of the center of the page as a point.
+function normalizeGlanceSource(source, viewport, zoom = 1) {
+  const area = normalizeArea(viewport);
+  const input = source && typeof source === 'object' ? source : {};
+  const scale = Number.isFinite(Number(zoom)) && Number(zoom) > 0 ? Number(zoom) : 1;
+  const hasX = Number.isFinite(Number(input.x));
+  const hasY = Number.isFinite(Number(input.y));
+  let x = hasX ? Number(input.x) : (Number.isFinite(Number(input.left)) ? Number(input.left) : area.width / 2);
+  let y = hasY ? Number(input.y) : (Number.isFinite(Number(input.top)) ? Number(input.top) : area.height / 2);
+  if (!hasX && !hasY && !Number.isFinite(Number(input.left)) && !Number.isFinite(Number(input.top))) {
+    x = area.width / 2;
+    y = area.height / 2;
+  }
+  let width = Number.isFinite(Number(input.width)) && Number(input.width) > 0 ? Number(input.width) : 0;
+  let height = Number.isFinite(Number(input.height)) && Number(input.height) > 0 ? Number(input.height) : 0;
+  x *= scale;
+  y *= scale;
+  width *= scale;
+  height *= scale;
+  const centerX = Math.min(Math.max(x + width / 2, 0), area.width);
+  const centerY = Math.min(Math.max(y + height / 2, 0), area.height);
   return {
-    width: Math.round(Number(rect.width) || GLANCE_DEFAULT_WIDTH),
-    height: Math.round(Number(rect.height) || GLANCE_DEFAULT_HEIGHT),
-    offsetX: Math.round((Number(rect.x) || area.x) - area.x),
-    offsetY: Math.round((Number(rect.y) || area.y) - area.y)
+    x: Math.round((centerX - width / 2) * 100) / 100,
+    y: Math.round((centerY - height / 2) * 100) / 100,
+    width: Math.round(width * 100) / 100,
+    height: Math.round(height * 100) / 100
   };
 }
 
-// The address the header shows: the site name with a lock when the connection
-// is secure, and the path so a redirect that moves to another page is visible.
+// The address the overlay preview shows: the site name with a lock when the
+// connection is secure, and the path so a redirect is visible.
 function glanceAddress(url) {
   const text = typeof url === 'string' ? url : '';
   let parsed = null;
@@ -137,171 +173,351 @@ function glanceAddress(url) {
   };
 }
 
-// Which window a window.open() request belongs to. A glance is for links and
-// sign-in flows; a request that needs real window chrome (a payment window)
-// keeps the old real-window path.
-function glanceTarget(details) {
-  const request = details && typeof details === 'object' ? details : {};
-  if (needsOwnWindow(request.features)) return 'window';
-  return 'glance';
-}
-
 function createGlanceController(deps) {
   const options = deps && typeof deps === 'object' ? deps : {};
   const {
-    BrowserWindow,
     WebContentsView,
     path,
     nativeTheme,
-    getSetting,
-    setSetting,
     getWindowByTabId,
     getWindowFromWebContents,
+    getWindowState,
     findTabIdForWebContents,
     flushSession,
     log
   } = options;
 
-  const glances = new Map(); // tabId -> record
+  const glances = new Map(); // id -> record
   let nextId = 0;
 
   const warn = (...args) => {
     try { (log || console.warn)(...args); } catch (e) {}
   };
 
-  function readMemory() {
-    try {
-      return typeof getSetting === 'function' ? getSetting(GLANCE_SETTINGS_KEY, {}) : {};
-    } catch (e) {
-      return {};
+  function getById(id) {
+    return id ? glances.get(id) || null : null;
+  }
+
+  function findRecordByOverlay(contents) {
+    if (!contents) return null;
+    for (const record of glances.values()) {
+      if (record.overlayView && record.overlayView.webContents === contents) return record;
     }
+    return null;
   }
 
-  function writeMemory(memory) {
-    try {
-      if (typeof setSetting === 'function') setSetting(GLANCE_SETTINGS_KEY, memory);
-    } catch (e) {}
+  function surfaceColor() {
+    return '#171720';
   }
 
-  function contentSize(win) {
+  // The chrome renderer reports the colour it paints its panels with, so the
+  // glance backdrop can use the exact same dynamic tone (including custom page
+  // colours). When no report has arrived yet, use the neutral panel colour.
+  function surfaceForWindow(win) {
+    let color = '';
+    if (typeof options.getChromeSurface === 'function') {
+      try { color = options.getChromeSurface(win); } catch (e) { color = ''; }
+    }
+    return typeof color === 'string' && color.trim() ? color.trim() : surfaceColor();
+  }
+
+  function contentArea(win) {
     try {
       if (win && typeof win.getContentBounds === 'function') {
         const bounds = win.getContentBounds();
-        if (bounds && bounds.width > 0 && bounds.height > 0) return bounds;
+        if (bounds && bounds.width > 0 && bounds.height > 0) {
+          return {
+            x: 0,
+            y: 0,
+            width: Math.max(1, Math.round(bounds.width)),
+            height: Math.max(1, Math.round(bounds.height))
+          };
+        }
       }
     } catch (e) {}
     return { x: 0, y: 0, width: 1280, height: 800 };
   }
 
-  function alive(win) {
-    if (!win) return false;
+  // The overlay reaches just past the page viewport into the gutter around the
+  // page card, matching #viewport-container's padding. It never goes past the
+  // window content, so panels and docks stay uncovered.
+  function frameAroundViewport(pageViewport, bounds) {
+    const page = normalizeArea(pageViewport);
+    const content = normalizeArea(bounds);
+    const minX = Math.max(0, content.x);
+    const minY = Math.max(0, content.y);
+    const maxX = content.x + content.width;
+    const maxY = content.y + content.height;
+    const left = Math.max(minX, page.x - GLANCE_SURROUND_INSETS.left);
+    const top = Math.max(minY, page.y - GLANCE_SURROUND_INSETS.top);
+    const right = Math.min(maxX, page.x + page.width + GLANCE_SURROUND_INSETS.right);
+    const bottom = Math.min(maxY, page.y + page.height + GLANCE_SURROUND_INSETS.bottom);
+    return {
+      x: left,
+      y: top,
+      width: Math.max(1, right - left),
+      height: Math.max(1, bottom - top)
+    };
+  }
+
+  function overlayScopeFor(pageViewport, bounds) {
+    const page = normalizeArea(pageViewport);
+    const frame = frameAroundViewport(page, bounds);
+    return {
+      frame,
+      viewport: {
+        x: page.x - frame.x,
+        y: page.y - frame.y,
+        width: page.width,
+        height: page.height
+      }
+    };
+  }
+
+  // The overlay frame is the overlay's bounds in window coordinates.
+  function resolveScope(win) {
+    return overlayScopeFor(resolveWindowViewport(win), contentArea(win));
+  }
+
+  function resolveFrame(win) {
+    return resolveScope(win).frame;
+  }
+
+  function validBounds(bounds) {
+    if (!bounds || typeof bounds !== 'object') return null;
+    const x = Number(bounds.x);
+    const y = Number(bounds.y);
+    const width = Number(bounds.width);
+    const height = Number(bounds.height);
+    if (!(width > 0) || !(height > 0)) return null;
+    if (x < -100 || y < -100) return null; // parked offscreen
+    return {
+      x: Math.max(0, Math.round(x)),
+      y: Math.max(0, Math.round(y)),
+      width: Math.round(width),
+      height: Math.round(height)
+    };
+  }
+
+  // Rebuilds the page area from the chrome insets the renderer last measured,
+  // matching resizeActiveView() in main.js.
+  function viewportFromState(win) {
+    const state = typeof getWindowState === 'function' ? getWindowState(win) : null;
+    const content = contentArea(win);
+    let x, y, w, h;
+    if (state && state.lastViewportBounds && state.lastViewportBounds.width > 0 && state.lastViewportBounds.height > 0) {
+      x = Math.max(0, Math.round(state.lastViewportBounds.x));
+      y = Math.max(0, Math.round(state.lastViewportBounds.y));
+      w = Math.max(0, Math.min(Math.round(state.lastViewportBounds.width), content.width - x));
+      h = Math.max(0, Math.min(Math.round(state.lastViewportBounds.height), content.height - y));
+    } else if (state && state.viewportInsets) {
+      const insets = state.viewportInsets;
+      x = Math.max(0, Math.min(Math.round(insets.left), content.width));
+      y = Math.max(0, Math.min(Math.round(insets.top), content.height));
+      w = Math.max(0, content.width - x - Math.max(0, Math.round(insets.right)));
+      h = Math.max(0, content.height - y - Math.max(0, Math.round(insets.bottom)));
+    } else {
+      x = state && Number.isFinite(state.sidebarWidth) ? state.sidebarWidth : 240;
+      y = 52;
+      w = Math.max(0, content.width - x - 12);
+      h = Math.max(0, content.height - 48 - 4 - 12);
+    }
+    if (!(w > 0) || !(h > 0)) {
+      return { x: 0, y: 0, width: Math.max(1, content.width), height: Math.max(1, content.height) };
+    }
+    return { x, y, width: w, height: h };
+  }
+
+  function resolveWindowViewport(win) {
+    let view = null;
+    if (typeof options.getActiveView === 'function') {
+      try { view = options.getActiveView(win); } catch (e) { view = null; }
+    }
+    if (view && typeof view.getBounds === 'function') {
+      try {
+        const bounds = validBounds(view.getBounds());
+        if (bounds) return bounds;
+      } catch (e) {}
+    }
+    return viewportFromState(win);
+  }
+
+  function resolveViewport(win, openerContents, tabId) {
+    let view = null;
+    if (tabId && typeof options.getTabView === 'function') {
+      try { view = options.getTabView(tabId); } catch (e) { view = null; }
+    }
+    if (view && openerContents && view.webContents && view.webContents !== openerContents) view = null;
+    if (view && typeof view.getBounds === 'function') {
+      try {
+        const bounds = validBounds(view.getBounds());
+        if (bounds) return bounds;
+      } catch (e) {}
+    }
+    return resolveWindowViewport(win);
+  }
+
+  function panelWindowBounds(record) {
+    const frame = record.frame || { x: 0, y: 0 };
+    const panel = record.panel;
+    return {
+      x: frame.x + panel.x,
+      y: frame.y + panel.y,
+      width: panel.width,
+      height: panel.height
+    };
+  }
+
+  function sendToOverlay(record, payload) {
+    const view = record && record.overlayView;
+    if (!view || !contentsAlive(view.webContents)) return false;
     try {
-      return typeof win.isDestroyed === 'function' ? !win.isDestroyed() : true;
+      view.webContents.send('glance:overlay-message', payload);
+      return true;
     } catch (e) {
       return false;
     }
   }
 
-  function getById(id) {
-    if (!id) return null;
-    for (const record of glances.values()) {
-      if (record.id === id) return record;
+  function notifyOpener(record, payload) {
+    const contents = record && record.openerContents;
+    if (!contentsAlive(contents)) return;
+    try {
+      contents.send('glance:event', Object.assign({ id: record.id }, payload));
+    } catch (e) {}
+  }
+
+  function notifyClose(record) {
+    if (!record || record.closeNotified) return;
+    record.closeNotified = true;
+    if (typeof options.onClose === 'function') {
+      try { options.onClose(record); } catch (e) {}
     }
-    return null;
   }
 
-  function layoutContentView(record) {
-    if (!record || record.closed) return;
-    const win = record.win;
-    if (!alive(win)) return;
-    let bounds = null;
-    try { bounds = win.getContentBounds ? win.getContentBounds() : win.getBounds(); } catch (e) { bounds = null; }
-    if (!bounds || !(bounds.width > 0) || !(bounds.height > 0)) return;
-    try {
-      record.contentView.setBounds({
-        x: 0,
-        y: GLANCE_HEADER_HEIGHT,
-        width: Math.max(1, Math.round(bounds.width)),
-        height: Math.max(1, Math.round(bounds.height) - GLANCE_HEADER_HEIGHT)
-      });
-    } catch (e) {}
-  }
-
-  function sendToChrome(record, payload) {
-    const win = record && record.win;
-    if (!alive(win)) return;
-    try {
-      if (win.webContents && !win.webContents.isDestroyed()) win.webContents.send('glance:state', payload);
-    } catch (e) {}
-  }
-
-  // The header always shows the page that is really loaded, so a redirect from
-  // the opener to the provider and back is visible while it happens.
   function updateChrome(record) {
     if (!record || record.closed) return;
-    const contents = record.contentView && record.contentView.webContents;
-    if (!contents || contents.isDestroyed()) return;
+    const contents = record.pageView && record.pageView.webContents;
+    if (!contentsAlive(contents)) return;
     let url = record.url;
-    let title = '';
+    let title = record.title;
     try { url = contents.getURL() || record.url; } catch (e) {}
     try { title = contents.getTitle() || ''; } catch (e) {}
     record.url = url;
-    sendToChrome(record, {
-      id: record.id,
-      title: title || url || 'Glance',
-      url,
-      favicon: record.favicon || '',
-      address: glanceAddress(url),
-      loading: !!record.loading
+    record.title = title;
+    const address = glanceAddress(url);
+    sendToOverlay(record, {
+      type: 'state',
+      state: {
+        id: record.id,
+        title: title || address.siteName || url || 'Glance',
+        url,
+        favicon: record.favicon || '',
+        address,
+        loading: !!record.loading
+      }
     });
   }
 
-  function rememberBounds(record) {
+  function revealPage(record) {
     if (!record || record.closed) return;
-    const win = record.win;
-    if (!alive(win)) return;
-    let bounds = null;
-    try { bounds = win.getBounds(); } catch (e) { bounds = null; }
-    if (!bounds) return;
-    record.bounds = bounds;
-    const host = contentSize(record.host);
-    record.offset = { x: bounds.x - host.x, y: bounds.y - host.y };
-    writeMemory(glanceMemoryFrom(bounds, host));
+    const pageView = record.pageView;
+    if (!pageView || !contentsAlive(pageView.webContents)) return;
+    if (record.revealTimer) {
+      clearTimeout(record.revealTimer);
+      record.revealTimer = null;
+    }
+    try { if (typeof pageView.setVisible === 'function') pageView.setVisible(true); } catch (e) {}
+    try { pageView.webContents.focus(); } catch (e) {}
   }
 
-  // Keeps the glance over the browser window as it moves, is resized or is
-  // restored from a maximised state.
-  function followHost(record) {
-    if (!record || record.closed || !alive(record.win)) return;
-    const host = contentSize(record.host);
-    const offset = record.offset || { x: 0, y: 0 };
-    const bounds = clampGlanceBounds(host, {
-      x: host.x + offset.x,
-      y: host.y + offset.y,
-      width: record.bounds ? record.bounds.width : GLANCE_DEFAULT_WIDTH,
-      height: record.bounds ? record.bounds.height : GLANCE_DEFAULT_HEIGHT
-    });
-    record.bounds = bounds;
-    try { record.win.setBounds(bounds); } catch (e) {}
+  function captureBackground(record) {
+    const view = record && record.openerView;
+    if (!view || !contentsAlive(view.webContents)) return;
+    const capture = view.webContents.capturePage;
+    if (typeof capture !== 'function') return;
+    let pending = null;
+    try { pending = capture.call(view.webContents); } catch (e) { return; }
+    if (!pending || typeof pending.then !== 'function') return;
+    pending.then((image) => {
+      if (!image || record.closed || record.closing) return;
+      if (typeof image.isEmpty === 'function' && image.isEmpty()) return;
+      let dataUrl = '';
+      try {
+        let out = image;
+        const size = typeof image.getSize === 'function' ? image.getSize() : null;
+        if (size && size.width > 1280 && typeof image.resize === 'function') {
+          out = image.resize({ width: 1280 });
+        }
+        if (typeof out.toJPEG === 'function') {
+          dataUrl = 'data:image/jpeg;base64,' + out.toJPEG(72).toString('base64');
+        } else if (typeof out.toDataURL === 'function') {
+          dataUrl = out.toDataURL();
+        }
+      } catch (e) {
+        try { if (typeof image.toDataURL === 'function') dataUrl = image.toDataURL(); } catch (e2) { dataUrl = ''; }
+      }
+      if (!dataUrl) return;
+      record.backgroundDataUrl = dataUrl;
+      // The overlay may not have loaded its script yet: the init payload will
+      // carry the snapshot in that case. Only send now when it is listening.
+      if (record.overlayInited) sendToOverlay(record, { type: 'background', dataUrl });
+    }).catch(() => {});
   }
 
-  function notifyOpener(record, payload) {
-    const contents = record && record.openerContents;
-    if (!contents || typeof contents.isDestroyed !== 'function' || contents.isDestroyed()) return;
-    try { contents.send('glance:event', Object.assign({ id: record.id }, payload)); } catch (e) {}
+  function moveViewToTop(win, view) {
+    const children = win && win.contentView && win.contentView.children;
+    if (!children || !view) return;
+    try {
+      if (!children.includes(view)) {
+        win.contentView.addChildView(view);
+        return;
+      }
+      if (children[children.length - 1] === view) return;
+      win.contentView.removeChildView(view);
+      win.contentView.addChildView(view);
+    } catch (e) {}
   }
 
-  function finalize(record, optionsIn) {
+  // Chrome popups (omnibar, context menu, permission card) normally sit above
+  // the tab view. A glance is a modal layer for the whole window, so it moves
+  // back to the top whenever one of those panels is shown while it is open.
+  function raiseForWindow(win) {
+    if (!win || !winAlive(win)) return 0;
+    let raised = 0;
+    for (const record of glances.values()) {
+      if (record.closed || record.host !== win) continue;
+      moveViewToTop(win, record.overlayView);
+      moveViewToTop(win, record.pageView);
+      raised += 1;
+    }
+    return raised;
+  }
+
+  function senderAllowed(record, sender) {
+    if (!record || !sender) return false;
+    if (record.openerContents === sender) return true;
+    if (record.pageView && record.pageView.webContents === sender) return true;
+    if (record.overlayView && record.overlayView.webContents === sender) return true;
+    return false;
+  }
+
+  function finalize(record, closeOptions) {
     if (!record || record.closed) return;
+    notifyClose(record);
     record.closed = true;
-    const keepFocus = !!(optionsIn && optionsIn.keepFocus);
-    if (glances.get(record.tabId) === record) glances.delete(record.tabId);
+    record.closing = false;
+    if (record.closeTimer) {
+      clearTimeout(record.closeTimer);
+      record.closeTimer = null;
+    }
+    if (record.revealTimer) {
+      clearTimeout(record.revealTimer);
+      record.revealTimer = null;
+    }
+    if (glances.get(record.id) === record) glances.delete(record.id);
 
-    try { record.host.removeListener('move', record.follow); } catch (e) {}
-    try { record.host.removeListener('resize', record.follow); } catch (e) {}
-    try { record.host.removeListener('maximize', record.follow); } catch (e) {}
-    try { record.host.removeListener('unmaximize', record.follow); } catch (e) {}
-    if (record.openerDestroyedHandler && record.openerContents && !record.openerContents.isDestroyed()) {
+    if (record.openerDestroyedHandler && contentsAlive(record.openerContents)) {
       try { record.openerContents.removeListener('destroyed', record.openerDestroyedHandler); } catch (e) {}
     }
     record.openerDestroyedHandler = null;
@@ -310,50 +526,87 @@ function createGlanceController(deps) {
     // into this session; flush it before the renderer goes away (issue #115).
     let guestSession = null;
     try {
-      if (record.contentView && record.contentView.webContents && !record.contentView.webContents.isDestroyed()) {
-        guestSession = record.contentView.webContents.session;
+      if (record.pageView && record.pageView.webContents && !record.pageView.webContents.isDestroyed()) {
+        guestSession = record.pageView.webContents.session;
       }
     } catch (e) {}
 
-    try {
-      if (record.win && alive(record.win) && record.win.contentView && record.contentView &&
-          record.win.contentView.children && record.win.contentView.children.includes(record.contentView)) {
-        record.win.contentView.removeChildView(record.contentView);
-      }
-    } catch (e) {}
-    try {
-      if (record.contentView && record.contentView.webContents && !record.contentView.webContents.isDestroyed()) {
-        record.contentView.webContents.destroy();
-      }
-    } catch (e) {}
-    try {
-      if (alive(record.win)) record.win.destroy();
-    } catch (e) {}
+    const hostAlive = winAlive(record.host);
+    for (const view of [record.pageView, record.overlayView]) {
+      if (!view) continue;
+      try {
+        if (hostAlive && record.host.contentView && record.host.contentView.children &&
+            record.host.contentView.children.includes(view)) {
+          record.host.contentView.removeChildView(view);
+        }
+      } catch (e) {}
+      try {
+        if (view.webContents && !view.webContents.isDestroyed()) view.webContents.destroy();
+      } catch (e) {}
+    }
     try { if (typeof flushSession === 'function') flushSession(guestSession); } catch (e) {}
 
     notifyOpener(record, { closed: true });
 
-    // Focus and scroll position go back to the page: the glance never touched
-    // the tab's view, so its scroll offset is exactly where it was.
-    if (!keepFocus && record.openerContents && !record.openerContents.isDestroyed()) {
+    const keepFocus = !!(closeOptions && closeOptions.keepFocus);
+    if (!keepFocus && contentsAlive(record.openerContents)) {
       try { record.openerContents.focus(); } catch (e) {}
     }
   }
 
-  function closeForTab(tabId, closeOptions) {
-    const record = tabId ? glances.get(tabId) : null;
-    if (!record) return 0;
-    finalize(record, closeOptions);
-    return 1;
+  // Starts the closing arc. The overlay animates back to the link position and
+  // answers with overlayCloseDone; a timer makes sure a stalled renderer cannot
+  // leave the glance stuck on screen.
+  function requestClose(record, closeOptions) {
+    if (!record || record.closed || record.closing) return false;
+    notifyClose(record);
+    const keepFocus = !!(closeOptions && closeOptions.keepFocus);
+    if (closeOptions && closeOptions.immediate) {
+      finalize(record, { keepFocus });
+      return true;
+    }
+    record.closing = true;
+    record.keepFocusOnClose = keepFocus;
+    if (record.pageView && typeof record.pageView.setVisible === 'function') {
+      try { record.pageView.setVisible(false); } catch (e) {}
+    }
+    if (!record.overlayView || !contentsAlive(record.overlayView.webContents)) {
+      finalize(record, { keepFocus });
+      return true;
+    }
+    sendToOverlay(record, { type: 'close' });
+    record.closeTimer = setTimeout(() => {
+      if (record.closing && !record.closed) {
+        finalize(record, { keepFocus: record.keepFocusOnClose });
+      }
+    }, GLANCE_ANIMATION_DURATION + 500);
+    if (record.closeTimer.unref) record.closeTimer.unref();
+    return true;
   }
 
-  function closeForWindow(win) {
+  function closeRecordImmediately(record, keepFocus) {
+    if (!record || record.closed) return;
+    finalize(record, { keepFocus });
+  }
+
+  function closeForTab(tabId, closeOptions) {
+    if (!tabId) return 0;
     let closed = 0;
     for (const record of Array.from(glances.values())) {
-      if (record.host === win) {
-        finalize(record, { keepFocus: true });
-        closed += 1;
-      }
+      if (record.tabId !== tabId) continue;
+      finalize(record, { keepFocus: !!(closeOptions && closeOptions.keepFocus) });
+      closed += 1;
+    }
+    return closed;
+  }
+
+  function closeForWindow(win, closeOptions) {
+    let closed = 0;
+    for (const record of Array.from(glances.values())) {
+      if (record.host !== win) continue;
+      const keepFocus = closeOptions && typeof closeOptions.keepFocus === 'boolean' ? closeOptions.keepFocus : true;
+      finalize(record, { keepFocus });
+      closed += 1;
     }
     return closed;
   }
@@ -374,6 +627,223 @@ function createGlanceController(deps) {
     return true;
   }
 
+  function closeFrom(id, sender) {
+    const record = getById(id);
+    if (!record || record.closed) return false;
+    if (!senderAllowed(record, sender)) return false;
+    return requestClose(record, { keepFocus: false });
+  }
+
+  function focusFrom(id, sender) {
+    const record = getById(id);
+    if (!record || record.closed || record.openerContents !== sender) return false;
+    try { record.pageView.webContents.focus(); } catch (e) {}
+    return true;
+  }
+
+  function navigateFrom(id, sender, url) {
+    const record = getById(id);
+    if (!record || record.closed || record.openerContents !== sender) return false;
+    const target = typeof url === 'string' ? url.trim() : '';
+    if (!/^https?:/i.test(target)) return false;
+    try { record.pageView.webContents.loadURL(target).catch(() => {}); } catch (e) { return false; }
+    return true;
+  }
+
+  function postToGlance(id, sender, payload) {
+    const record = getById(id);
+    if (!record || record.closed) return false;
+    if (!sender || record.openerContents !== sender) return false;
+    const contents = record.pageView && record.pageView.webContents;
+    if (!contentsAlive(contents)) return false;
+    const openerUrl = record.openerContents && record.openerContents.getURL ? record.openerContents.getURL() : '';
+    let origin = '';
+    try { origin = new URL(openerUrl).origin; } catch (e) { origin = ''; }
+    try {
+      contents.send('glance:deliver', { data: payload && payload.data, origin });
+    } catch (e) {
+      return false;
+    }
+    return true;
+  }
+
+  function postToOpener(id, sender, payload) {
+    const record = getById(id);
+    if (!record || record.closed) return false;
+    const contents = record.pageView && record.pageView.webContents;
+    if (!contentsAlive(contents) || contents !== sender) return false;
+    const pageUrl = contents.getURL ? contents.getURL() : '';
+    let origin = '';
+    try { origin = new URL(pageUrl).origin; } catch (e) { origin = ''; }
+    notifyOpener(record, { hasData: true, data: payload && payload.data, origin });
+    return true;
+  }
+
+  function initPayloadFor(sender) {
+    const record = findRecordByOverlay(sender);
+    if (!record || record.closed) return null;
+    record.overlayInited = true;
+    const address = glanceAddress(record.url);
+    const surface = surfaceForWindow(record.host);
+    record.surface = surface;
+    return {
+      id: record.id,
+      dark: !!(nativeTheme && nativeTheme.shouldUseDarkColors),
+      surface,
+      background: record.backgroundDataUrl || '',
+      title: record.title || address.siteName || record.url || 'Glance',
+      url: record.url,
+      favicon: record.favicon || '',
+      loading: !!record.loading,
+      address,
+      frame: Object.assign({}, record.frame),
+      viewport: Object.assign({}, record.viewport),
+      panel: Object.assign({}, record.panel),
+      source: Object.assign({}, record.source),
+      animationDuration: GLANCE_ANIMATION_DURATION
+    };
+  }
+
+  function updateSurfaceForWindow(win, surface) {
+    if (!win || !winAlive(win)) return 0;
+    const color = typeof surface === 'string' && surface.trim() ? surface.trim() : '';
+    if (!color) return 0;
+    let updated = 0;
+    for (const record of glances.values()) {
+      if (record.closed || record.host !== win) continue;
+      record.surface = color;
+      sendToOverlay(record, { type: 'surface', surface: color });
+      updated += 1;
+    }
+    return updated;
+  }
+
+  function overlayOpenDone(id, sender) {
+    const record = getById(id);
+    if (!record || record.closed || record.closing) return false;
+    if (!record.overlayView || record.overlayView.webContents !== sender) return false;
+    if (record.opened) return true;
+    record.opened = true;
+    revealPage(record);
+    return true;
+  }
+
+  function overlayCloseDone(id, sender) {
+    const record = getById(id);
+    if (!record || record.closed) return false;
+    if (!record.overlayView || record.overlayView.webContents !== sender) return false;
+    if (!record.closing) return false;
+    finalize(record, { keepFocus: !!record.keepFocusOnClose });
+    return true;
+  }
+
+  function expandRecord(record) {
+    if (!record || record.closed) return false;
+    let url = record.url || '';
+    try {
+      const current = record.pageView && contentsAlive(record.pageView.webContents)
+        ? record.pageView.webContents.getURL()
+        : '';
+      if (current) url = current;
+    } catch (e) {}
+    if (!/^https?:/i.test(url)) url = record.url;
+    if (!/^https?:/i.test(url)) return false;
+    const openerContents = record.openerContents;
+    const tabId = record.tabId;
+    const host = record.host;
+    finalize(record, { keepFocus: true });
+    try {
+      if (typeof options.openInNewTab === 'function') {
+        options.openInNewTab(url, { openerContents, tabId, host });
+      } else if (winAlive(host) && host.webContents && !host.webContents.isDestroyed()) {
+        host.webContents.send('open-url-in-new-tab', { url });
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function actionFrom(id, sender, action) {
+    const record = getById(id);
+    if (!record || record.closed) return false;
+    if (!record.overlayView || record.overlayView.webContents !== sender) return false;
+    if (action === 'expand') return expandRecord(record);
+    if (action === 'close') return requestClose(record, { keepFocus: false });
+    return false;
+  }
+
+  // Keeps the overlay and the page view on the tab area when the browser window
+  // resizes or the chrome layout changes.
+  function layoutForWindow(win) {
+    if (!win || !winAlive(win)) return 0;
+    let updated = 0;
+    for (const record of glances.values()) {
+      if (record.closed || record.host !== win) continue;
+      const scope = resolveScope(win);
+      const frame = scope.frame;
+      const viewport = scope.viewport;
+      record.frame = frame;
+      record.viewport = viewport;
+      record.panel = glancePanelRect(viewport, { x: 0, y: 0, width: frame.width, height: frame.height });
+      try { record.overlayView.setBounds(frame); } catch (e) {}
+      try { record.pageView.setBounds(panelWindowBounds(record)); } catch (e) {}
+      sendToOverlay(record, {
+        type: 'layout',
+        frame: Object.assign({}, record.frame),
+        viewport: Object.assign({}, record.viewport),
+        panel: Object.assign({}, record.panel)
+      });
+      updated += 1;
+    }
+    return updated;
+  }
+
+  function isView(contents) {
+    if (!contents) return false;
+    for (const record of glances.values()) {
+      if (record.pageView && record.pageView.webContents === contents) return true;
+      if (record.overlayView && record.overlayView.webContents === contents) return true;
+    }
+    return false;
+  }
+
+  function hostForContents(contents) {
+    if (!contents) return null;
+    for (const record of glances.values()) {
+      if (record.closed || !winAlive(record.host)) continue;
+      if (record.pageView && record.pageView.webContents === contents) return record.host;
+      if (record.overlayView && record.overlayView.webContents === contents) return record.host;
+    }
+    return null;
+  }
+
+  function boundsForContents(contents) {
+    if (!contents) return null;
+    for (const record of glances.values()) {
+      if (record.closed || !record.pageView) continue;
+      if (record.pageView.webContents !== contents) continue;
+      try {
+        const bounds = validBounds(record.pageView.getBounds());
+        if (bounds) return bounds;
+      } catch (e) {}
+      return null;
+    }
+    return null;
+  }
+
+  function tabIdForContents(contents) {
+    if (!contents) return null;
+    for (const record of glances.values()) {
+      if (record.closed) continue;
+      if ((record.pageView && record.pageView.webContents === contents) ||
+          (record.overlayView && record.overlayView.webContents === contents)) {
+        return record.tabId || null;
+      }
+    }
+    return null;
+  }
+
   function open(openOptions) {
     const request = openOptions && typeof openOptions === 'object' ? openOptions : {};
     const url = typeof request.url === 'string' ? request.url.trim() : '';
@@ -384,49 +854,67 @@ function createGlanceController(deps) {
     if (!tabId && typeof findTabIdForWebContents === 'function') {
       try { tabId = findTabIdForWebContents(openerContents); } catch (e) { tabId = null; }
     }
-    let host = tabId && typeof getWindowByTabId === 'function' ? getWindowByTabId(tabId) : null;
-    if ((!host || !alive(host)) && typeof getWindowFromWebContents === 'function') {
-      host = getWindowFromWebContents(openerContents);
+    let host = null;
+    if (tabId && typeof getWindowByTabId === 'function') {
+      try { host = getWindowByTabId(tabId); } catch (e) { host = null; }
     }
-    if (!host || !alive(host)) return null;
+    if ((!host || !winAlive(host)) && typeof getWindowFromWebContents === 'function') {
+      try { host = getWindowFromWebContents(openerContents); } catch (e) { host = null; }
+    }
+    if (host && typeof getWindowState === 'function' && !getWindowState(host) && typeof options.getMainWindow === 'function') {
+      try {
+        const mainWin = options.getMainWindow();
+        if (mainWin && winAlive(mainWin) && getWindowState(mainWin)) host = mainWin;
+      } catch (e) {}
+    }
+    if (!host || !winAlive(host) || !host.contentView) return null;
+    if (typeof getWindowState === 'function' && !getWindowState(host)) return null;
 
-    // One glance at a time per tab: a second one replaces the first instead of
-    // stacking windows.
-    if (tabId) closeForTab(tabId);
+    // One glance per browser window: a second replaces the first instead of
+    // stacking overlays.
+    for (const existing of Array.from(glances.values())) {
+      if (existing.host === host) closeRecordImmediately(existing, true);
+    }
 
     const id = 'glance-' + (++nextId);
-    const hostBounds = contentSize(host);
-    const bounds = rememberedGlanceBounds(hostBounds, readMemory());
-
-    let win = null;
+    const viewportWindow = resolveViewport(host, openerContents, tabId);
+    const scope = overlayScopeFor(viewportWindow, contentArea(host));
+    const frame = scope.frame;
+    const viewport = scope.viewport;
+    let zoom = 1;
     try {
-      win = new BrowserWindow({
-        x: bounds.x,
-        y: bounds.y,
-        width: bounds.width,
-        height: bounds.height,
-        parent: host,
-        frame: false,
-        resizable: true,
-        movable: true,
-        minimizable: false,
-        maximizable: false,
-        fullscreenable: false,
-        skipTaskbar: true,
-        show: false,
-        hasShadow: true,
-        backgroundColor: nativeTheme && nativeTheme.shouldUseDarkColors ? '#1b1c22' : '#ffffff',
-        webPreferences: {
-          preload: path.join(__dirname, '..', 'glance-preload.js'),
-          contextIsolation: true,
-          sandbox: true,
-          nodeIntegration: false,
-          webviewTag: false
-        }
-      });
-    } catch (err) {
-      warn('[Glance] Could not create the window:', err && err.message);
-      return null;
+      if (openerContents && typeof openerContents.getZoomFactor === 'function') {
+        zoom = Number(openerContents.getZoomFactor()) || 1;
+      }
+    } catch (e) { zoom = 1; }
+    // The link rect arrives in page coordinates and the overlay starts a little
+    // before the page origin, so shift it into overlay coordinates.
+    const pageSource = normalizeGlanceSource(
+      request.source,
+      { x: 0, y: 0, width: viewport.width, height: viewport.height },
+      zoom
+    );
+    const source = {
+      x: Math.round((pageSource.x + viewport.x) * 100) / 100,
+      y: Math.round((pageSource.y + viewport.y) * 100) / 100,
+      width: pageSource.width,
+      height: pageSource.height
+    };
+    const panel = glancePanelRect(viewport, { x: 0, y: 0, width: frame.width, height: frame.height });
+    const dark = !!(nativeTheme && nativeTheme.shouldUseDarkColors);
+    const surface = surfaceForWindow(host);
+    let openerView = null;
+    if (tabId && typeof options.getTabView === 'function') {
+      try {
+        const candidate = options.getTabView(tabId);
+        if (candidate && candidate.webContents === openerContents) openerView = candidate;
+      } catch (e) { openerView = null; }
+    }
+    if (!openerView && typeof options.getActiveView === 'function') {
+      try {
+        const active = options.getActiveView(host);
+        if (active && active.webContents === openerContents) openerView = active;
+      } catch (e) { openerView = null; }
     }
 
     const guestPreferences = {
@@ -452,60 +940,112 @@ function createGlanceController(deps) {
     const userAgent = typeof options.getUserAgent === 'function' ? options.getUserAgent() : (options.userAgent || '');
     if (userAgent) guestPreferences.userAgent = userAgent;
 
-    let contentView = null;
+    let pageView = null;
     try {
-      contentView = new WebContentsView({ webPreferences: guestPreferences });
-      contentView.setBackgroundColor(nativeTheme && nativeTheme.shouldUseDarkColors ? '#1b1c22' : '#ffffff');
-      if (typeof contentView.setBorderRadius === 'function') contentView.setBorderRadius(0);
+      pageView = new WebContentsView({ webPreferences: guestPreferences });
+      pageView.setBackgroundColor(surfaceColor());
+      if (typeof pageView.setBorderRadius === 'function') {
+        try { pageView.setBorderRadius(GLANCE_PANEL_RADIUS); } catch (e) {}
+      }
+      if (typeof pageView.setVisible === 'function') {
+        try { pageView.setVisible(false); } catch (e) {}
+      }
     } catch (err) {
       warn('[Glance] Could not create the page view:', err && err.message);
-      try { if (alive(win)) win.destroy(); } catch (e) {}
       return null;
     }
 
+    let overlayView = null;
+    try {
+      overlayView = new WebContentsView({
+        webPreferences: {
+          preload: path.join(__dirname, '..', 'glance-overlay-preload.js'),
+          contextIsolation: true,
+          sandbox: true,
+          nodeIntegration: false,
+          webSecurity: true,
+          allowRunningInsecureContent: false,
+          experimentalFeatures: false,
+          webviewTag: false
+        }
+      });
+      overlayView.setBackgroundColor(surfaceColor());
+    } catch (err) {
+      warn('[Glance] Could not create the overlay view:', err && err.message);
+      try { pageView.webContents.destroy(); } catch (e) {}
+      return null;
+    }
+
+    const address = glanceAddress(url);
     const record = {
       id,
       tabId,
       host,
-      win,
-      contentView,
+      overlayView,
+      pageView,
       openerContents,
+      openerView,
       url,
+      title: address.siteName || url,
       favicon: '',
       loading: true,
-      bounds,
-      offset: { x: bounds.x - hostBounds.x, y: bounds.y - hostBounds.y },
+      frame,
+      viewport,
+      panel,
+      source,
+      surface,
+      backgroundDataUrl: '',
+      overlayInited: false,
+      opened: false,
+      closing: false,
       closed: false,
-      armed: false,
-      follow: null,
+      closeNotified: false,
+      keepFocusOnClose: false,
+      closeTimer: null,
+      revealTimer: null,
       openerDestroyedHandler: null
     };
 
+    // Position the views before attaching them so the panel never flashes at
+    // the wrong size.
     try {
-      win.contentView.addChildView(contentView);
+      overlayView.setBounds(frame);
+      pageView.setBounds(panelWindowBounds(record));
+      host.contentView.addChildView(overlayView);
+      host.contentView.addChildView(pageView);
     } catch (err) {
-      warn('[Glance] Could not attach the page view:', err && err.message);
-      try { contentView.webContents.destroy(); } catch (e) {}
-      try { if (alive(win)) win.destroy(); } catch (e) {}
+      warn('[Glance] Could not attach the glance views:', err && err.message);
+      try { pageView.webContents.destroy(); } catch (e) {}
+      try { overlayView.webContents.destroy(); } catch (e) {}
       return null;
     }
-    if (tabId) glances.set(tabId, record);
-    layoutContentView(record);
 
-    try {
-      win.loadFile(path.join(__dirname, '..', 'renderer', 'glance.html'), {
-        query: {
-          id,
-          dark: nativeTheme && nativeTheme.shouldUseDarkColors ? '1' : '0'
-        }
-      }).catch((err) => warn('[Glance] Failed to load the header:', err && err.message));
-    } catch (e) {}
-
-    const contents = contentView.webContents;
+    glances.set(id, record);
+    const contents = pageView.webContents;
     try { if (userAgent) contents.setUserAgent(userAgent); } catch (e) {}
     if (options.secureGlanceContents) {
       try { options.secureGlanceContents(contents, record); } catch (e) {}
     }
+    try {
+      overlayView.webContents.on('will-navigate', (event) => event.preventDefault());
+      overlayView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      overlayView.webContents.on('before-input-event', (event, input) => {
+        if (input && input.type === 'keyDown' && input.key === 'Escape') requestClose(record, { keepFocus: false });
+      });
+      overlayView.webContents.on('did-fail-load', () => {
+        if (!record.opened && !record.closed && !record.closing) {
+          record.opened = true;
+          revealPage(record);
+        }
+      });
+    } catch (e) {}
+
+    try {
+      const pending = overlayView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'glance-overlay.html'));
+      if (pending && typeof pending.catch === 'function') {
+        pending.catch((err) => warn('[Glance] Failed to load the overlay:', err && err.message));
+      }
+    } catch (e) {}
 
     contents.on('page-title-updated', () => updateChrome(record));
     contents.on('did-navigate', () => updateChrome(record));
@@ -524,138 +1064,39 @@ function createGlanceController(deps) {
       record.loading = false;
       updateChrome(record);
     });
-    // Escape closes the glance from either side of the window: the page keeps
-    // the keyboard while a login form is open, and the header has it after a
-    // click on the address.
     contents.on('before-input-event', (event, input) => {
-      if (input && input.type === 'keyDown' && input.key === 'Escape') finalize(record);
+      if (input && input.type === 'keyDown' && input.key === 'Escape') requestClose(record, { keepFocus: false });
     });
-    try {
-      win.webContents.on('before-input-event', (event, input) => {
-        if (input && input.type === 'keyDown' && input.key === 'Escape') finalize(record);
-      });
-    } catch (e) {}
-
     contents.once('destroyed', () => finalize(record, { keepFocus: true }));
-    // Clicking anywhere outside the glance leaves it, the way a peek closes:
-    // the browser window takes the focus back and the glance goes away. A blur
-    // before the window has had the focus once is the window manager settling
-    // the new window, not a click outside it.
-    win.once('focus', () => { record.armed = true; });
-    win.on('blur', () => { if (record.armed) finalize(record); });
-    win.on('closed', () => finalize(record, { keepFocus: true }));
-    // No resize may take the window outside the browser window, whatever asked
-    // for it.
-    win.on('will-resize', (event, nextBounds) => {
-      if (!nextBounds) return;
-      const clamped = clampGlanceBounds(contentSize(record.host), nextBounds);
-      const same = clamped.x === nextBounds.x && clamped.y === nextBounds.y &&
-        clamped.width === nextBounds.width && clamped.height === nextBounds.height;
-      if (same) return;
-      try { if (event && typeof event.preventDefault === 'function') event.preventDefault(); } catch (e) {}
-      try { win.setBounds(clamped); } catch (e) {}
-    });
-    win.on('resize', () => layoutContentView(record));
-    win.on('resized', () => rememberBounds(record));
-    win.on('moved', () => rememberBounds(record));
-
-    record.follow = () => followHost(record);
-    try {
-      host.on('move', record.follow);
-      host.on('resize', record.follow);
-      host.on('maximize', record.follow);
-      host.on('unmaximize', record.follow);
-    } catch (e) {}
 
     if (openerContents && typeof openerContents.once === 'function') {
       record.openerDestroyedHandler = () => finalize(record, { keepFocus: true });
       try { openerContents.once('destroyed', record.openerDestroyedHandler); } catch (e) {}
     }
 
-    try {
-      win.show();
-      win.focus();
-    } catch (e) {}
-    try { contents.focus(); } catch (e) {}
     updateChrome(record);
+    try { contents.loadURL(url).catch((err) => warn('[Glance] Failed to load', url, err && err.message)); } catch (e) {}
+    captureBackground(record);
 
-    contents.loadURL(url).catch((err) => warn('[Glance] Failed to load', url, err && err.message));
+    // If the overlay renderer cannot start its animation, show the page after
+    // the opening would have finished rather than leaving it hidden.
+    record.revealTimer = setTimeout(() => {
+      if (!record.opened && !record.closed && !record.closing) {
+        record.opened = true;
+        revealPage(record);
+      }
+    }, GLANCE_ANIMATION_DURATION + 700);
+    if (record.revealTimer.unref) record.revealTimer.unref();
 
     return record;
   }
 
-  // The opener's page keeps a stand-in handle. A message it posts to that handle
-  // arrives here and is delivered to the glance page.
-  function postToGlance(id, sender, payload) {
-    const record = getById(id);
-    if (!record || record.closed) return false;
-    if (!sender || record.openerContents !== sender) return false;
-    const contents = record.contentView && record.contentView.webContents;
-    if (!contents || contents.isDestroyed()) return false;
-    const openerUrl = record.openerContents && record.openerContents.getURL ? record.openerContents.getURL() : '';
-    let origin = '';
-    try { origin = new URL(openerUrl).origin; } catch (e) { origin = ''; }
-    try {
-      contents.send('glance:deliver', { data: payload && payload.data, origin });
-    } catch (e) {
-      return false;
-    }
-    return true;
-  }
-
-  // The glance page posts back: the opener gets a normal message event whose
-  // source is the handle it holds, which is what login flows wait for.
-  function postToOpener(id, sender, payload) {
-    const record = getById(id);
-    if (!record || record.closed) return false;
-    const contents = record.contentView && record.contentView.webContents;
-    if (!contents || contents.isDestroyed() || contents !== sender) return false;
-    const pageUrl = contents.getURL ? contents.getURL() : '';
-    let origin = '';
-    try { origin = new URL(pageUrl).origin; } catch (e) { origin = ''; }
-    notifyOpener(record, { hasData: true, data: payload && payload.data, origin });
-    return true;
-  }
-
-  function senderAllowed(record, sender) {
-    if (!record || !sender) return false;
-    if (record.openerContents === sender) return true;
-    const contents = record.contentView && record.contentView.webContents;
-    if (contents && contents === sender) return true;
-    try {
-      if (record.win && !record.win.isDestroyed() && record.win.webContents === sender) return true;
-    } catch (e) {}
-    return false;
-  }
-
-  // The close button, Escape in the header, and window.close() inside the page
-  // all land here. Only the three documents of this glance may call it.
-  function closeFrom(id, sender) {
-    const record = getById(id);
-    if (!record || record.closed) return false;
-    if (!senderAllowed(record, sender)) return false;
-    finalize(record);
-    return true;
-  }
-
-  function focusFrom(id, sender) {
-    const record = getById(id);
-    if (!record || record.closed || record.openerContents !== sender) return false;
-    try { record.contentView.webContents.focus(); } catch (e) {}
-    return true;
-  }
-
-  function navigateFrom(id, sender, url) {
-    const record = getById(id);
-    if (!record || record.closed || record.openerContents !== sender) return false;
-    const target = typeof url === 'string' ? url.trim() : '';
-    if (!/^https?:/i.test(target)) return false;
-    try { record.contentView.webContents.loadURL(target).catch(() => {}); } catch (e) { return false; }
-    return true;
-  }
-
   function countForTab(tabId) {
-    return tabId && glances.has(tabId) ? 1 : 0;
+    let count = 0;
+    for (const record of glances.values()) {
+      if (tabId && record.tabId === tabId) count += 1;
+    }
+    return count;
   }
 
   function count() {
@@ -676,23 +1117,35 @@ function createGlanceController(deps) {
     getById,
     countForTab,
     count,
+    initPayloadFor,
+    overlayOpenDone,
+    overlayCloseDone,
+    actionFrom,
+    layoutForWindow,
+    raiseForWindow,
+    updateSurfaceForWindow,
+    isView,
+    hostForContents,
+    boundsForContents,
+    tabIdForContents,
     // Exposed for the IPC layer and for tests.
     updateChrome
   };
 }
 
 module.exports = {
-  GLANCE_DEFAULT_WIDTH,
-  GLANCE_DEFAULT_HEIGHT,
-  GLANCE_MIN_WIDTH,
-  GLANCE_MIN_HEIGHT,
-  GLANCE_HEADER_HEIGHT,
-  GLANCE_EDGE_GAP,
-  GLANCE_SETTINGS_KEY,
+  GLANCE_PANEL_WIDTH_RATIO,
+  GLANCE_PANEL_FRAME_TOP,
+  GLANCE_PANEL_FRAME_BOTTOM,
+  GLANCE_SURROUND_INSETS,
+  GLANCE_PANEL_RADIUS,
+  GLANCE_BACKGROUND_SCALE,
+  GLANCE_BACKGROUND_OPACITY,
+  GLANCE_OPEN_BOUNCE,
+  GLANCE_ANIMATION_DURATION,
   createGlanceController,
-  clampGlanceBounds,
-  rememberedGlanceBounds,
-  glanceMemoryFrom,
+  glancePanelRect,
+  normalizeGlanceSource,
   glanceAddress,
   glanceTarget,
   needsOwnWindow

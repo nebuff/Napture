@@ -1,22 +1,24 @@
-// The glance window: the small window that shows a link or a login popup over
-// the tab that opened it. These tests run without a display, in the same style
-// as tests/browser/tab-popups.test.js: the controller takes plain objects that
-// answer the little of BrowserWindow/WebContentsView it uses.
+// The glance overlay: the in-window preview that shows a link or a login popup
+// over the current tab. These tests run without a display: the controller takes
+// plain objects that answer the little of WebContentsView it uses.
 const fs = require('fs');
 const path = require('path');
 
 const {
   createGlanceController,
-  clampGlanceBounds,
-  rememberedGlanceBounds,
-  glanceMemoryFrom,
+  glancePanelRect,
+  normalizeGlanceSource,
   glanceAddress,
   glanceTarget,
   needsOwnWindow,
-  GLANCE_DEFAULT_WIDTH,
-  GLANCE_DEFAULT_HEIGHT,
-  GLANCE_HEADER_HEIGHT,
-  GLANCE_SETTINGS_KEY
+  GLANCE_PANEL_WIDTH_RATIO,
+  GLANCE_PANEL_FRAME_TOP,
+  GLANCE_PANEL_FRAME_BOTTOM,
+  GLANCE_SURROUND_INSETS,
+  GLANCE_PANEL_RADIUS,
+  GLANCE_BACKGROUND_SCALE,
+  GLANCE_BACKGROUND_OPACITY,
+  GLANCE_ANIMATION_DURATION
 } = require('../../napture/main/glance');
 
 const read = (file) => fs.readFileSync(path.join(__dirname, '../../napture', file), 'utf8');
@@ -63,145 +65,177 @@ function makeWebContents(extra = {}) {
     setUserAgent: jest.fn(),
     focus: jest.fn(),
     loadURL: jest.fn(() => Promise.resolve()),
+    loadFile: jest.fn(() => Promise.resolve()),
     getURL() { return extra.url || ''; },
-    getTitle() { return extra.title || ''; }
+    getTitle() { return extra.title || ''; },
+    getZoomFactor: jest.fn(() => 1)
   });
   return contents;
 }
 
 function makeHarness(overrides = {}) {
-  const createdWindows = [];
   const createdViews = [];
-  const settings = {};
-
-  const EmitterWindow = makeEmitter({});
-  class FakeBrowserWindow {
-    constructor(options) {
-      makeEmitter(this);
-      this.options = options || {};
-      this.bounds = {
-        x: this.options.x || 0,
-        y: this.options.y || 0,
-        width: this.options.width || 480,
-        height: this.options.height || 640
-      };
-      this.destroyed = false;
-      this.shown = false;
-      this.webContents = makeWebContents();
-      this.contentView = {
-        children: [],
-        addChildView: (view) => { this.contentView.children.push(view); },
-        removeChildView: (view) => {
-          const index = this.contentView.children.indexOf(view);
-          if (index !== -1) this.contentView.children.splice(index, 1);
-        }
-      };
-      createdWindows.push(this);
-    }
-    getBounds() { return Object.assign({}, this.bounds); }
-    setBounds(next) {
-      this.bounds = Object.assign({}, next);
-      this.emit('resize');
-    }
-    getContentBounds() { return Object.assign({}, this.bounds); }
-    isDestroyed() { return this.destroyed; }
-    loadFile(file, loadOptions) {
-      this.loadedFile = { file, loadOptions };
-      return Promise.resolve();
-    }
-    show() { this.shown = true; }
-    focus() { this.focused = true; }
-    destroy() {
-      this.destroyed = true;
-      this.emit('closed');
-    }
-  }
-  void EmitterWindow;
+  let currentViewport = { x: 240, y: 52, width: 920, height: 720 };
+  let currentContent = { x: 0, y: 0, width: 1200, height: 800 };
+  const state = {
+    tabs: new Set(['tab-1']),
+    activeTabId: 'tab-1',
+    lastViewportBounds: null
+  };
+  const openerContents = makeWebContents({ url: 'https://shop.example.com/account' });
+  openerContents.capturePage = jest.fn(() => Promise.resolve({
+    isEmpty: () => false,
+    getSize: () => ({ width: 800, height: 600 }),
+    toJPEG: () => Buffer.from('jpeg'),
+    toDataURL: () => 'data:image/png;base64,AA'
+  }));
+  const openerView = {
+    webContents: openerContents,
+    getBounds: () => Object.assign({}, currentViewport),
+    setBounds: jest.fn()
+  };
 
   class FakeWebContentsView {
     constructor(options) {
       this.options = options || {};
       this.bounds = null;
+      this.visible = true;
       this.background = null;
+      this.borderRadius = 0;
       this.webContents = makeWebContents({
-        session: this.options.webPreferences && this.options.webPreferences.session
+        session: (this.options.webPreferences && this.options.webPreferences.session) || { name: 'default' }
       });
       createdViews.push(this);
     }
     setBounds(bounds) { this.bounds = Object.assign({}, bounds); }
+    getBounds() { return Object.assign({}, this.bounds); }
     setBackgroundColor(color) { this.background = color; }
-    setBorderRadius() {}
+    setBorderRadius(radius) { this.borderRadius = radius; }
+    setVisible(visible) { this.visible = !!visible; }
   }
 
   const host = makeEmitter({
-    destroyed: false,
-    bounds: { x: 100, y: 50, width: 1200, height: 800 },
-    webContents: makeWebContents(),
-    isDestroyed() { return this.destroyed; },
-    getContentBounds() { return Object.assign({}, this.bounds); }
+    contentView: {
+      children: [],
+      addChildView(view) { this.children.push(view); },
+      removeChildView(view) {
+        const index = this.children.indexOf(view);
+        if (index !== -1) this.children.splice(index, 1);
+      }
+    },
+    webContents: makeWebContents({ url: 'napture://welcome' }),
+    isDestroyed() { return false; },
+    getContentBounds() { return Object.assign({}, currentContent); }
   });
 
-  const opener = makeWebContents({ url: 'https://shop.example.com/account' });
+  const openInNewTab = jest.fn();
+  const flushSession = jest.fn();
   const controller = createGlanceController(Object.assign({
-    BrowserWindow: FakeBrowserWindow,
     WebContentsView: FakeWebContentsView,
     path,
     nativeTheme: { shouldUseDarkColors: true },
-    getSetting: (key, fallback) => (key in settings ? settings[key] : fallback),
-    setSetting: (key, value) => { settings[key] = value; },
     getWindowByTabId: () => host,
     getWindowFromWebContents: () => host,
+    getWindowState: () => state,
+    getMainWindow: () => host,
+    getChromeSurface: () => '',
+    getActiveView: () => openerView,
+    getTabView: () => openerView,
     findTabIdForWebContents: () => 'tab-1',
-    flushSession: jest.fn(),
+    openInNewTab,
+    flushSession,
     getUserAgent: () => 'Mozilla/5.0 Test',
+    secureGlanceContents: jest.fn(),
     log: () => {}
   }, overrides));
 
-  return { controller, host, opener, createdWindows, createdViews, settings };
+  return {
+    controller,
+    host,
+    opener: openerContents,
+    openerView,
+    state,
+    createdViews,
+    openInNewTab,
+    flushSession,
+    setViewport(next) { currentViewport = next; },
+    setContent(next) { currentContent = next; }
+  };
 }
 
-describe('glance geometry', () => {
-  it('opens at 480 x 640 inside the browser window', () => {
-    const bounds = clampGlanceBounds({ x: 0, y: 0, width: 1200, height: 800 }, {});
-    expect(bounds.width).toBe(GLANCE_DEFAULT_WIDTH);
-    expect(bounds.height).toBe(GLANCE_DEFAULT_HEIGHT);
-    expect(bounds.x).toBeGreaterThanOrEqual(0);
-    expect(bounds.y).toBeGreaterThanOrEqual(0);
-    expect(bounds.x + bounds.width).toBeLessThanOrEqual(1200);
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(800);
+function overlayOf(createdViews) {
+  return createdViews.find((view) => view.options.webPreferences &&
+    String(view.options.webPreferences.preload).endsWith('glance-overlay-preload.js'));
+}
+
+function pageOf(createdViews) {
+  return createdViews.find((view) => view.options.webPreferences &&
+    String(view.options.webPreferences.preload).endsWith('tab-preload.js'));
+}
+
+function messagesOf(view) {
+  return view.webContents.sent
+    .filter((entry) => entry.channel === 'glance:overlay-message')
+    .map((entry) => entry.payload);
+}
+
+describe('glance panel geometry', () => {
+  it('covers 80% of the page width and leaves a gap at the top and bottom', () => {
+    const panel = glancePanelRect({ x: 0, y: 0, width: 1200, height: 800 });
+    expect(panel.width).toBe(Math.round(1200 * GLANCE_PANEL_WIDTH_RATIO));
+    expect(panel.height).toBe(800 - GLANCE_PANEL_FRAME_TOP - GLANCE_PANEL_FRAME_BOTTOM);
+    expect(panel.x).toBe(Math.round((1200 - panel.width) / 2));
+    expect(panel.y).toBe(GLANCE_PANEL_FRAME_TOP);
+    expect(panel.y).toBeGreaterThan(0);
+    expect(panel.y + panel.height).toBe(800 - GLANCE_PANEL_FRAME_BOTTOM);
+    expect(panel.y + panel.height).toBeLessThan(800);
   });
 
-  it('clamps a window that would sit outside the browser window', () => {
-    const bounds = clampGlanceBounds({ x: 100, y: 50, width: 800, height: 600 }, { x: 5000, y: -400, width: 480, height: 640 });
-    expect(bounds.x).toBeLessThanOrEqual(100 + 800 - bounds.width);
-    expect(bounds.x).toBeGreaterThanOrEqual(100);
-    expect(bounds.y).toBe(50 + 16);
+  it('keeps the gap inside a very short viewport', () => {
+    const tiny = glancePanelRect({ x: 0, y: 0, width: 320, height: 1 });
+    expect(tiny.height).toBe(1);
+    expect(tiny.y).toBe(0);
+    const panel = glancePanelRect({ x: 0, y: 0, width: 320, height: 400 });
+    expect(panel.width).toBe(256);
+    expect(panel.height).toBe(400 - GLANCE_PANEL_FRAME_TOP - GLANCE_PANEL_FRAME_BOTTOM);
+    expect(panel.x).toBe(32);
+    expect(panel.y).toBe(GLANCE_PANEL_FRAME_TOP);
   });
 
-  it('never shrinks the window below its minimum, even on a small browser window', () => {
-    const bounds = clampGlanceBounds({ x: 0, y: 0, width: 200, height: 200 }, { width: 10, height: 10 });
-    expect(bounds.width).toBeGreaterThanOrEqual(320);
-    expect(bounds.height).toBeGreaterThanOrEqual(360);
+  it('runs a little past the page top and bottom inside the overlay frame', () => {
+    const page = { x: GLANCE_SURROUND_INSETS.left, y: GLANCE_SURROUND_INSETS.top, width: 1200, height: 800 };
+    const frame = {
+      x: 0,
+      y: 0,
+      width: 1200 + GLANCE_SURROUND_INSETS.left + GLANCE_SURROUND_INSETS.right,
+      height: 800 + GLANCE_SURROUND_INSETS.top + GLANCE_SURROUND_INSETS.bottom
+    };
+    const panel = glancePanelRect(page, frame);
+    expect(panel.x).toBe(GLANCE_SURROUND_INSETS.left + Math.round((1200 - panel.width) / 2));
+    expect(panel.y).toBe(GLANCE_PANEL_FRAME_TOP);
+    expect(panel.height).toBe(frame.height - GLANCE_PANEL_FRAME_TOP - GLANCE_PANEL_FRAME_BOTTOM);
+    expect(panel.y).toBeLessThan(page.y);
+    expect(panel.y + panel.height).toBeGreaterThan(page.y + page.height);
+    expect(panel.y + panel.height).toBeLessThanOrEqual(frame.height - GLANCE_PANEL_FRAME_BOTTOM);
   });
 
-  it('reopens with the size and offset the user last used', () => {
-    const host = { x: 0, y: 0, width: 1200, height: 900 };
-    const first = rememberedGlanceBounds(host, {});
-    expect(first.width).toBe(GLANCE_DEFAULT_WIDTH);
-    expect(first.x + first.width).toBeLessThan(1200);
-    expect(first.x).toBeGreaterThan(600);
-
-    const restored = rememberedGlanceBounds(host, { width: 640, height: 720, offsetX: 80, offsetY: 120 });
-    expect(restored).toEqual({ x: 80, y: 120, width: 640, height: 720 });
+  it('normalizes a clicked link rect and applies page zoom', () => {
+    const source = normalizeGlanceSource({ x: 100, y: 120, width: 160, height: 24 }, { x: 0, y: 0, width: 900, height: 700 }, 1);
+    expect(source).toEqual({ x: 100, y: 120, width: 160, height: 24 });
+    const zoomed = normalizeGlanceSource({ x: 100, y: 120, width: 160, height: 24 }, { x: 0, y: 0, width: 900, height: 700 }, 1.5);
+    expect(zoomed).toEqual({ x: 150, y: 180, width: 240, height: 36 });
   });
 
-  it('stores the size and the offset, not an absolute screen position', () => {
-    const memory = glanceMemoryFrom({ x: 340, y: 90, width: 520, height: 600 }, { x: 100, y: 50, width: 1200, height: 800 });
-    expect(memory).toEqual({ width: 520, height: 600, offsetX: 240, offsetY: 40 });
-    // The same record lands in the right place in a window that moved.
-    expect(rememberedGlanceBounds({ x: 700, y: 20, width: 1200, height: 800 }, memory)).toEqual({
-      x: 940, y: 60, width: 520, height: 600
+  it('starts from the center point when no click position is known', () => {
+    expect(normalizeGlanceSource(null, { x: 0, y: 0, width: 1000, height: 600 })).toEqual({
+      x: 500, y: 300, width: 0, height: 0
     });
+  });
+
+  it('clamps a click near the edge into the viewport', () => {
+    const source = normalizeGlanceSource({ x: -80, y: -10, width: 20, height: 20 }, { x: 0, y: 0, width: 500, height: 400 });
+    expect(source.x).toBe(-10);
+    expect(source.y).toBe(-10);
   });
 });
 
@@ -239,107 +273,240 @@ describe('glance or a real window', () => {
   });
 });
 
-describe('glance controller', () => {
-  it('opens one frameless window over the tab and loads the page in a view', () => {
-    const { controller, opener, createdWindows, createdViews } = makeHarness();
-    const record = controller.open({ url: 'https://accounts.google.com/signin', openerContents: opener });
+describe('glance overlay controller', () => {
+  it('opens an overlay and a page view over the tab instead of a new window', () => {
+    const { controller, opener, host, createdViews, state } = makeHarness();
+    const record = controller.open({
+      url: 'https://accounts.google.com/signin',
+      openerContents: opener,
+      source: { x: 100, y: 120, width: 160, height: 24 }
+    });
 
     expect(record).not.toBeNull();
-    expect(createdWindows).toHaveLength(1);
-    const win = createdWindows[0];
-    expect(win.options.parent).toBeTruthy();
-    expect(win.options.frame).toBe(false);
-    expect(win.options.width).toBe(GLANCE_DEFAULT_WIDTH);
-    expect(win.options.height).toBe(GLANCE_DEFAULT_HEIGHT);
-    expect(win.loadedFile.file).toContain(path.join('renderer', 'glance.html'));
-    expect(win.shown).toBe(true);
+    expect(createdViews).toHaveLength(2);
+    const page = pageOf(createdViews);
+    const overlay = overlayOf(createdViews);
+    expect(page).toBeTruthy();
+    expect(overlay).toBeTruthy();
 
-    expect(createdViews).toHaveLength(1);
-    const view = createdViews[0];
-    expect(view.bounds.y).toBe(GLANCE_HEADER_HEIGHT);
-    expect(view.bounds.height).toBe(GLANCE_DEFAULT_HEIGHT - GLANCE_HEADER_HEIGHT);
-    expect(view.webContents.loadURL).toHaveBeenCalledWith('https://accounts.google.com/signin');
+    // The overlay view is below the page view; the page view is held hidden
+    // until the opening arc finishes.
+    expect(host.contentView.children[0]).toBe(overlay);
+    expect(host.contentView.children[1]).toBe(page);
+    expect(page.visible).toBe(false);
+    expect(overlay.visible).toBe(true);
+
+    expect(overlay.options.webPreferences.preload.endsWith(path.join('napture', 'glance-overlay-preload.js'))).toBe(true);
+    // The overlay fills the small gutter around the page card, but stops at the
+    // chrome panels and window content edges.
+    const expectedFrame = {
+      x: 240 - GLANCE_SURROUND_INSETS.left,
+      y: 52 - GLANCE_SURROUND_INSETS.top,
+      width: 920 + GLANCE_SURROUND_INSETS.left + GLANCE_SURROUND_INSETS.right,
+      height: 720 + GLANCE_SURROUND_INSETS.top + GLANCE_SURROUND_INSETS.bottom
+    };
+    expect(overlay.bounds).toEqual(expectedFrame);
+    expect(overlay.bounds.x).toBe(236);
+    expect(overlay.bounds.y).toBe(48);
+    expect(overlay.bounds.x + overlay.bounds.width).toBe(1172);
+    expect(overlay.bounds.y + overlay.bounds.height).toBe(784);
+    expect(overlay.webContents.loadFile).toHaveBeenCalledWith(
+      expect.stringContaining(path.join('renderer', 'glance-overlay.html'))
+    );
+
+    const localViewport = {
+      x: GLANCE_SURROUND_INSETS.left,
+      y: GLANCE_SURROUND_INSETS.top,
+      width: 920,
+      height: 720
+    };
+    const frameLocal = { x: 0, y: 0, width: expectedFrame.width, height: expectedFrame.height };
+    const expectedPanel = glancePanelRect(localViewport, frameLocal);
+    expect(page.bounds).toEqual({
+      x: expectedFrame.x + expectedPanel.x,
+      y: expectedFrame.y + expectedPanel.y,
+      width: expectedPanel.width,
+      height: expectedPanel.height
+    });
+    // The panel runs a little past the page top and bottom for depth, but stays
+    // inside the overlay frame so it never covers a chrome panel.
+    expect(page.bounds.y).toBeLessThan(52);
+    expect(page.bounds.y + page.bounds.height).toBeGreaterThan(52 + 720);
+    expect(page.bounds.y).toBeGreaterThan(expectedFrame.y);
+    expect(page.bounds.y + page.bounds.height).toBeLessThan(expectedFrame.y + expectedFrame.height);
+    expect(page.borderRadius).toBe(GLANCE_PANEL_RADIUS);
+    expect(page.webContents.loadURL).toHaveBeenCalledWith('https://accounts.google.com/signin');
+    expect(record.id).toBeTruthy();
+    void state;
   });
 
   it('uses the same session and the same preload a tab page gets', () => {
     const { controller, opener, createdViews } = makeHarness();
     controller.open({ url: 'https://example.com/login', openerContents: opener });
+    const page = pageOf(createdViews);
 
-    const preferences = createdViews[0].options.webPreferences;
+    const preferences = page.options.webPreferences;
     expect(preferences.session).toBe(opener.session);
-    // Security guard: the glance page is an ordinary tab page, nothing more.
     expect(preferences.preload.endsWith(path.join('napture', 'tab-preload.js'))).toBe(true);
     expect(preferences.nodeIntegration).toBe(false);
     expect(preferences.contextIsolation).toBe(true);
     expect(preferences.sandbox).toBe(true);
     expect(preferences.webviewTag).toBe(false);
-    expect(preferences.preload).not.toContain('glance-preload.js');
+    expect(preferences.preload).not.toContain('glance-overlay-preload.js');
     expect(preferences.additionalArguments.join(' ')).toContain('--napture-glance-id=');
     expect(preferences.additionalArguments.join(' ')).toContain('--napture-glance-opener-url=');
   });
 
-  it('shows one glance per tab and replaces the first with a second', () => {
-    const { controller, opener, createdWindows } = makeHarness();
-    controller.open({ url: 'https://example.com/one', openerContents: opener });
+  it('hands the overlay the panel, source and address for the pop-in animation', () => {
+    const { controller, opener, createdViews } = makeHarness();
+    const record = controller.open({
+      url: 'https://accounts.google.com/signin',
+      openerContents: opener,
+      source: { x: 100, y: 120, width: 160, height: 24 }
+    });
+    const overlay = overlayOf(createdViews);
+    const payload = controller.initPayloadFor(overlay.webContents);
+
+    expect(payload.id).toBe(record.id);
+    expect(payload.dark).toBe(true);
+    expect(payload.surface).toBe('#171720');
+    expect(payload.frame).toEqual({
+      x: 240 - GLANCE_SURROUND_INSETS.left,
+      y: 52 - GLANCE_SURROUND_INSETS.top,
+      width: 920 + GLANCE_SURROUND_INSETS.left + GLANCE_SURROUND_INSETS.right,
+      height: 720 + GLANCE_SURROUND_INSETS.top + GLANCE_SURROUND_INSETS.bottom
+    });
+    expect(payload.viewport).toEqual({
+      x: GLANCE_SURROUND_INSETS.left,
+      y: GLANCE_SURROUND_INSETS.top,
+      width: 920,
+      height: 720
+    });
+    expect(payload.panel).toEqual(glancePanelRect(payload.viewport, {
+      x: 0,
+      y: 0,
+      width: payload.frame.width,
+      height: payload.frame.height
+    }));
+    // The link rect arrives in page coordinates and is shifted into the overlay.
+    expect(payload.source).toEqual({
+      x: 100 + GLANCE_SURROUND_INSETS.left,
+      y: 120 + GLANCE_SURROUND_INSETS.top,
+      width: 160,
+      height: 24
+    });
+    expect(payload.animationDuration).toBe(GLANCE_ANIMATION_DURATION);
+    expect(payload.address.siteName).toBe('accounts.google.com');
+    expect(payload.address.secure).toBe(true);
+    expect(payload.loading).toBe(true);
+    expect(controller.initPayloadFor(opener)).toBeNull();
+  });
+
+  it('reveals and focuses the page view only after the opening animation reports done', () => {
+    const { controller, opener, createdViews } = makeHarness();
+    const record = controller.open({ url: 'https://example.com/', openerContents: opener });
+    const page = pageOf(createdViews);
+    const overlay = overlayOf(createdViews);
+
+    expect(page.visible).toBe(false);
+    expect(controller.overlayOpenDone(record.id, opener)).toBe(false);
+    expect(controller.overlayOpenDone(record.id, overlay.webContents)).toBe(true);
+    expect(page.visible).toBe(true);
+    expect(page.webContents.focus).toHaveBeenCalled();
+  });
+
+  it('closes along the arc when the page or overlay asks, then restores focus', () => {
+    const { controller, opener, host, createdViews, flushSession } = makeHarness();
+    const record = controller.open({ url: 'https://example.com/login', openerContents: opener });
+    const page = pageOf(createdViews);
+    const overlay = overlayOf(createdViews);
+    controller.overlayOpenDone(record.id, overlay.webContents);
+
+    expect(controller.closeFrom(record.id, page.webContents)).toBe(true);
+    expect(record.closing).toBe(true);
+    expect(page.visible).toBe(false);
+    expect(messagesOf(overlay)).toContainEqual({ type: 'close' });
+
+    expect(controller.overlayCloseDone(record.id, overlay.webContents)).toBe(true);
+    expect(record.closed).toBe(true);
+    expect(controller.count()).toBe(0);
+    expect(host.contentView.children).not.toContain(page);
+    expect(host.contentView.children).not.toContain(overlay);
+    expect(page.webContents.destroyed).toBe(true);
+    expect(overlay.webContents.destroyed).toBe(true);
+    expect(flushSession).toHaveBeenCalledWith(opener.session);
+    expect(opener.sent).toContainEqual({
+      channel: 'glance:event',
+      payload: { id: record.id, closed: true }
+    });
+    expect(opener.focus).toHaveBeenCalled();
+  });
+
+  it('closes from the floating buttons and outside clicks through the overlay action', () => {
+    const { controller, opener, createdViews } = makeHarness();
+    const record = controller.open({ url: 'https://example.com/', openerContents: opener });
+    const overlay = overlayOf(createdViews);
+
+    expect(controller.actionFrom(record.id, opener, 'close')).toBe(false);
+    expect(controller.actionFrom(record.id, overlay.webContents, 'close')).toBe(true);
+    expect(record.closing).toBe(true);
+    expect(messagesOf(overlay)).toContainEqual({ type: 'close' });
+  });
+
+  it('turns a glance into a regular tab from the expand button', () => {
+    const { controller, opener, host, createdViews, openInNewTab } = makeHarness();
+    const record = controller.open({ url: 'https://example.com/page', openerContents: opener });
+    const overlay = overlayOf(createdViews);
+    const page = pageOf(createdViews);
+    page.webContents.getURL = () => 'https://example.com/page?redirected=1';
+
+    expect(controller.actionFrom(record.id, overlay.webContents, 'expand')).toBe(true);
+    expect(record.closed).toBe(true);
+    expect(controller.count()).toBe(0);
+    expect(host.contentView.children).toHaveLength(0);
+    expect(openInNewTab).toHaveBeenCalledWith('https://example.com/page?redirected=1', expect.objectContaining({
+      openerContents: opener,
+      tabId: 'tab-1',
+      host
+    }));
+  });
+
+  it('closes with Escape from inside the page and from the overlay', () => {
+    const first = makeHarness();
+    const record = first.controller.open({ url: 'https://example.com/', openerContents: first.opener });
+    pageOf(first.createdViews).webContents.emit('before-input-event', {}, { type: 'keyDown', key: 'Escape' });
+    expect(record.closing).toBe(true);
+
+    const second = makeHarness();
+    const other = second.controller.open({ url: 'https://example.com/', openerContents: second.opener });
+    overlayOf(second.createdViews).webContents.emit('before-input-event', {}, { type: 'keyDown', key: 'Escape' });
+    expect(other.closing).toBe(true);
+  });
+
+  it('shows one glance per browser window and replaces the first with a second', () => {
+    const { controller, opener, createdViews } = makeHarness();
+    const first = controller.open({ url: 'https://example.com/one', openerContents: opener });
     expect(controller.countForTab('tab-1')).toBe(1);
 
     const second = controller.open({ url: 'https://example.com/two', openerContents: opener });
     expect(controller.countForTab('tab-1')).toBe(1);
     expect(controller.count()).toBe(1);
-    expect(createdWindows[0].destroyed).toBe(true);
-    expect(createdWindows[1].destroyed).toBe(false);
+    expect(first.closed).toBe(true);
     expect(controller.getById(second.id)).toBe(second);
-    // The opener is told the first window is gone, so a handle it kept is closed.
+    expect(createdViews[0].webContents.destroyed).toBe(true);
+    expect(createdViews[1].webContents.destroyed).toBe(true);
     expect(opener.sent.some((entry) => entry.channel === 'glance:event' && entry.payload.closed === true)).toBe(true);
   });
 
-  it('closes with the close button and gives the focus back to the page', () => {
-    const { controller, opener, createdViews } = makeHarness();
-    const record = controller.open({ url: 'https://example.com/login', openerContents: opener });
-    const guest = createdViews[0].webContents;
-
-    expect(controller.closeFrom(record.id, guest)).toBe(true);
-    expect(record.closed).toBe(true);
-    expect(controller.count()).toBe(0);
-    expect(opener.sent).toContainEqual({ channel: 'glance:event', payload: { id: record.id, closed: true } });
-    expect(opener.focus).toHaveBeenCalled();
-  });
-
-  it('closes with Escape from inside the page and from the header', () => {
-    const first = makeHarness();
-    const record = first.controller.open({ url: 'https://example.com/', openerContents: first.opener });
-    first.createdViews[0].webContents.emit('before-input-event', {}, { type: 'keyDown', key: 'Escape' });
-    expect(record.closed).toBe(true);
-
-    const second = makeHarness();
-    const other = second.controller.open({ url: 'https://example.com/', openerContents: second.opener });
-    second.createdWindows[0].webContents.emit('before-input-event', {}, { type: 'keyDown', key: 'Escape' });
-    expect(other.closed).toBe(true);
-  });
-
-  it('closes when the browser window takes the focus back', () => {
-    const { controller, opener, createdWindows } = makeHarness();
-    const record = controller.open({ url: 'https://example.com/', openerContents: opener });
-    const win = createdWindows[0];
-
-    // A blur before the window ever had the focus is the window manager
-    // settling it, so it must not close the glance.
-    win.emit('blur');
-    expect(record.closed).toBe(false);
-
-    win.emit('focus');
-    win.emit('blur');
-    expect(record.closed).toBe(true);
-    expect(controller.count()).toBe(0);
-  });
-
   it('closes the glance of a tab that closes, and every glance on quit', () => {
-    const { controller, opener, createdWindows } = makeHarness();
+    const { controller, opener, createdViews, flushSession } = makeHarness();
     const record = controller.open({ url: 'https://example.com/', openerContents: opener });
 
     expect(controller.closeForTab('tab-1', { keepFocus: true })).toBe(1);
     expect(record.closed).toBe(true);
-    expect(createdWindows[0].destroyed).toBe(true);
+    expect(createdViews[0].webContents.destroyed).toBe(true);
+    expect(createdViews[1].webContents.destroyed).toBe(true);
+    expect(flushSession).toHaveBeenCalled();
     // The tab is going away, so nothing tries to focus its page.
     expect(opener.focus).not.toHaveBeenCalled();
 
@@ -348,94 +515,198 @@ describe('glance controller', () => {
     expect(controller.count()).toBe(0);
   });
 
-  it('closes the glances of a browser window that goes away', () => {
+  it('closes the glance of a browser window that goes away', () => {
     const { controller, opener, host } = makeHarness();
     controller.open({ url: 'https://example.com/', openerContents: opener });
     expect(controller.closeForWindow(host)).toBe(1);
     expect(controller.count()).toBe(0);
   });
 
-  it('remembers the size and position the user left it at', () => {
-    const { controller, opener, createdWindows, settings } = makeHarness();
-    controller.open({ url: 'https://example.com/', openerContents: opener });
-
-    const win = createdWindows[0];
-    win.setBounds({ x: 240, y: 120, width: 620, height: 700 });
-    win.emit('resized');
-    win.emit('moved');
-
-    expect(settings[GLANCE_SETTINGS_KEY]).toEqual({ width: 620, height: 700, offsetX: 140, offsetY: 70 });
-  });
-
-  it('follows the browser window when it moves or is resized', () => {
-    const { controller, opener, createdWindows, host } = makeHarness();
-    controller.open({ url: 'https://example.com/', openerContents: opener });
-    const win = createdWindows[0];
-
-    host.bounds = { x: 400, y: 200, width: 1200, height: 800 };
-    host.emit('move');
-    expect(win.bounds.x).toBeGreaterThan(400);
-    expect(win.bounds.x + win.bounds.width).toBeLessThanOrEqual(1600);
-
-    host.bounds = { x: 400, y: 200, width: 500, height: 460 };
-    host.emit('resize');
-    expect(win.bounds.width).toBeLessThanOrEqual(500);
-    expect(win.bounds.y + win.bounds.height).toBeLessThanOrEqual(660);
-  });
-
-  it('clamps a resize instead of letting the window leave the browser window', () => {
-    const { controller, opener, createdWindows } = makeHarness();
-    controller.open({ url: 'https://example.com/', openerContents: opener });
-    const win = createdWindows[0];
-    const event = { prevented: false, preventDefault() { this.prevented = true; } };
-
-    win.emit('will-resize', event, { x: 9000, y: 9000, width: 4000, height: 4000 });
-    expect(event.prevented).toBe(true);
-    expect(win.bounds.x + win.bounds.width).toBeLessThanOrEqual(1300);
-    expect(win.bounds.y + win.bounds.height).toBeLessThanOrEqual(850);
-
-    // A resize that stays inside the browser window is left alone.
-    const allowed = { prevented: false, preventDefault() { this.prevented = true; } };
-    win.emit('will-resize', allowed, { x: 200, y: 100, width: 480, height: 600 });
-    expect(allowed.prevented).toBe(false);
-  });
-
   it('closes when the tab that opened it is destroyed', () => {
-    const { controller, opener, createdWindows } = makeHarness();
+    const { controller, opener, host } = makeHarness();
     const record = controller.open({ url: 'https://example.com/', openerContents: opener });
-    expect(createdWindows[0].options.parent).toBeTruthy();
     opener.emit('destroyed');
     expect(record.closed).toBe(true);
+    expect(host.contentView.children).toHaveLength(0);
   });
 
-  it('hands the header the real URL while it redirects', () => {
-    const { controller, opener, createdWindows, createdViews } = makeHarness();
+  it('hands the page snapshot to the overlay when it is ready, not before', async () => {
+    const { controller, opener, createdViews } = makeHarness();
+    controller.open({ url: 'https://example.com/', openerContents: opener });
+    const overlay = overlayOf(createdViews);
+    // The snapshot can finish before the overlay script asks for its init.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(messagesOf(overlay).filter((message) => message.type === 'background')).toHaveLength(0);
+    const payload = controller.initPayloadFor(overlay.webContents);
+    expect(payload.background.startsWith('data:image/jpeg;base64,')).toBe(true);
+    expect(opener.capturePage).toHaveBeenCalled();
+  });
+
+  it('sends the page snapshot after the overlay is ready if it finishes later', async () => {
+    const { controller, opener, createdViews } = makeHarness();
+    let finishCapture;
+    opener.capturePage = jest.fn(() => new Promise((resolve) => { finishCapture = resolve; }));
+    controller.open({ url: 'https://example.com/', openerContents: opener });
+    const overlay = overlayOf(createdViews);
+    const payload = controller.initPayloadFor(overlay.webContents);
+    expect(payload.background).toBe('');
+    finishCapture({
+      isEmpty: () => false,
+      getSize: () => ({ width: 800, height: 600 }),
+      toJPEG: () => Buffer.from('jpeg')
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const background = messagesOf(overlay).find((message) => message.type === 'background');
+    expect(background).toBeTruthy();
+    expect(background.dataUrl.startsWith('data:image/jpeg;base64,')).toBe(true);
+  });
+
+  it('updates the overlay preview while the page loads and redirects', () => {
+    const { controller, opener, createdViews } = makeHarness();
     const record = controller.open({ url: 'https://accounts.google.com/o/oauth2/auth', openerContents: opener });
-    const guest = createdViews[0].webContents;
-    const header = createdWindows[0].webContents;
+    const page = pageOf(createdViews);
+    const overlay = overlayOf(createdViews);
 
-    guest.emit('did-start-loading');
-    guest.getURL = () => 'https://accounts.google.com/o/oauth2/auth?client_id=1';
-    guest.getTitle = () => 'Sign in - Google Accounts';
-    guest.emit('did-navigate');
+    page.webContents.emit('did-start-loading');
+    page.webContents.getURL = () => 'https://accounts.google.com/o/oauth2/auth?client_id=1';
+    page.webContents.getTitle = () => 'Sign in - Google Accounts';
+    page.webContents.emit('did-navigate');
 
-    const last = header.sent.filter((entry) => entry.channel === 'glance:state').pop();
-    expect(last.payload.url).toBe('https://accounts.google.com/o/oauth2/auth?client_id=1');
-    expect(last.payload.title).toBe('Sign in - Google Accounts');
-    expect(last.payload.address.siteName).toBe('accounts.google.com');
-    expect(last.payload.address.secure).toBe(true);
-    expect(last.payload.loading).toBe(true);
+    const last = messagesOf(overlay).filter((message) => message.type === 'state').pop();
+    expect(last.state.url).toBe('https://accounts.google.com/o/oauth2/auth?client_id=1');
+    expect(last.state.title).toBe('Sign in - Google Accounts');
+    expect(last.state.address.siteName).toBe('accounts.google.com');
+    expect(last.state.address.secure).toBe(true);
+    expect(last.state.loading).toBe(true);
 
-    guest.emit('did-stop-loading');
-    expect(header.sent.filter((entry) => entry.channel === 'glance:state').pop().payload.loading).toBe(false);
-    expect(record.id).toBe(last.payload.id);
+    page.webContents.emit('did-stop-loading');
+    expect(messagesOf(overlay).filter((message) => message.type === 'state').pop().state.loading).toBe(false);
+    expect(record.id).toBe(last.state.id);
+  });
+
+  it('follows the page viewport when the window resizes', () => {
+    const { controller, opener, host, createdViews, setViewport, setContent } = makeHarness();
+    controller.open({ url: 'https://example.com/', openerContents: opener });
+    const page = pageOf(createdViews);
+    const overlay = overlayOf(createdViews);
+    const nextViewport = { x: 200, y: 60, width: 1100, height: 760 };
+    const nextContent = { x: 0, y: 0, width: 1400, height: 900 };
+    setViewport(nextViewport);
+    setContent(nextContent);
+
+    const expectedFrame = {
+      x: nextViewport.x - GLANCE_SURROUND_INSETS.left,
+      y: nextViewport.y - GLANCE_SURROUND_INSETS.top,
+      width: nextViewport.width + GLANCE_SURROUND_INSETS.left + GLANCE_SURROUND_INSETS.right,
+      height: nextViewport.height + GLANCE_SURROUND_INSETS.top + GLANCE_SURROUND_INSETS.bottom
+    };
+    expect(controller.layoutForWindow(host)).toBe(1);
+    expect(overlay.bounds).toEqual(expectedFrame);
+    const localViewport = {
+      x: GLANCE_SURROUND_INSETS.left,
+      y: GLANCE_SURROUND_INSETS.top,
+      width: 1100,
+      height: 760
+    };
+    const nextPanel = glancePanelRect(localViewport, {
+      x: 0,
+      y: 0,
+      width: expectedFrame.width,
+      height: expectedFrame.height
+    });
+    expect(page.bounds).toEqual({
+      x: expectedFrame.x + nextPanel.x,
+      y: expectedFrame.y + nextPanel.y,
+      width: nextPanel.width,
+      height: nextPanel.height
+    });
+    const layout = messagesOf(overlay).find((message) => message.type === 'layout');
+    expect(layout).toEqual({
+      type: 'layout',
+      frame: expectedFrame,
+      viewport: localViewport,
+      panel: nextPanel
+    });
+  });
+
+  it('clamps the glance backdrop to the window content at the edges', () => {
+    const { controller, opener, createdViews, setViewport, setContent } = makeHarness();
+    setViewport({ x: 0, y: 0, width: 1200, height: 800 });
+    setContent({ x: 0, y: 0, width: 1200, height: 800 });
+    controller.open({ url: 'https://example.com/', openerContents: opener });
+    expect(overlayOf(createdViews).bounds).toEqual({ x: 0, y: 0, width: 1200, height: 800 });
+  });
+
+  it('stays above existing chrome panels and popups added later', () => {
+    const { controller, opener, host, createdViews } = makeHarness();
+    const popup = { webContents: makeWebContents() };
+    host.contentView.children.push(popup);
+    controller.open({ url: 'https://example.com/', openerContents: opener });
+    const overlay = overlayOf(createdViews);
+    const page = pageOf(createdViews);
+
+    expect(host.contentView.children.slice(-2)).toEqual([overlay, page]);
+
+    const laterPopup = { webContents: makeWebContents() };
+    host.contentView.addChildView(laterPopup);
+    expect(controller.raiseForWindow(host)).toBe(1);
+    expect(host.contentView.children.slice(-2)).toEqual([overlay, page]);
+    expect(host.contentView.children[host.contentView.children.length - 3]).toBe(laterPopup);
+  });
+
+  it('tells window lookups which window owns a glance view and where it sits', () => {
+    const { controller, opener, host, createdViews } = makeHarness();
+    const record = controller.open({ url: 'https://example.com/', openerContents: opener });
+    const page = pageOf(createdViews);
+    const overlay = overlayOf(createdViews);
+
+    expect(controller.hostForContents(page.webContents)).toBe(host);
+    expect(controller.hostForContents(overlay.webContents)).toBe(host);
+    expect(controller.hostForContents(opener)).toBeNull();
+    expect(controller.boundsForContents(page.webContents)).toEqual(page.bounds);
+    expect(controller.boundsForContents(overlay.webContents)).toBeNull();
+    expect(controller.tabIdForContents(page.webContents)).toBe('tab-1');
+    expect(controller.tabIdForContents(opener)).toBeNull();
+
+    controller.closeById(record.id);
+    expect(controller.hostForContents(page.webContents)).toBeNull();
+  });
+
+  it('signals when a glance starts closing so its floating menu can hide', () => {
+    const onClose = jest.fn();
+    const { controller, opener, createdViews } = makeHarness({ onClose });
+    const record = controller.open({ url: 'https://example.com/', openerContents: opener });
+    const overlay = overlayOf(createdViews);
+
+    controller.actionFrom(record.id, overlay.webContents, 'close');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose.mock.calls[0][0]).toBe(record);
+    controller.closeById(record.id);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the dynamic chrome background colour the panels use', () => {
+    let surface = 'rgb(255, 64, 32)';
+    const { controller, opener, host, createdViews } = makeHarness({
+      getChromeSurface: () => surface
+    });
+    const record = controller.open({ url: 'https://example.com/', openerContents: opener });
+    const overlay = overlayOf(createdViews);
+    const payload = controller.initPayloadFor(overlay.webContents);
+    expect(payload.surface).toBe('rgb(255, 64, 32)');
+
+    surface = 'rgb(10, 20, 30)';
+    expect(controller.updateSurfaceForWindow(host, surface)).toBe(1);
+    expect(messagesOf(overlay)).toContainEqual({ type: 'surface', surface: 'rgb(10, 20, 30)' });
+    expect(controller.initPayloadFor(overlay.webContents).surface).toBe('rgb(10, 20, 30)');
+    expect(record.surface).toBe('rgb(10, 20, 30)');
   });
 
   it('refuses to open for anything that is not a web page', () => {
-    const { controller, opener, createdWindows } = makeHarness();
+    const { controller, opener, createdViews } = makeHarness();
     expect(controller.open({ url: 'napture://settings', openerContents: opener })).toBeNull();
     expect(controller.open({ url: 'file:///etc/passwd', openerContents: opener })).toBeNull();
-    expect(createdWindows).toHaveLength(0);
+    expect(createdViews).toHaveLength(0);
   });
 });
 
@@ -443,10 +714,10 @@ describe('glance opener handshake', () => {
   it('delivers a message the opener posts to the glance page', () => {
     const { controller, opener, createdViews } = makeHarness();
     const record = controller.open({ url: 'https://accounts.google.com/', openerContents: opener });
-    const guest = createdViews[0].webContents;
+    const page = pageOf(createdViews);
 
     expect(controller.postToGlance(record.id, opener, { data: { hello: 'opener' } })).toBe(true);
-    expect(guest.sent).toContainEqual({
+    expect(page.webContents.sent).toContainEqual({
       channel: 'glance:deliver',
       payload: { data: { hello: 'opener' }, origin: 'https://shop.example.com' }
     });
@@ -455,10 +726,10 @@ describe('glance opener handshake', () => {
   it('delivers the result the glance page posts back to the opener', () => {
     const { controller, opener, createdViews } = makeHarness();
     const record = controller.open({ url: 'https://accounts.google.com/', openerContents: opener });
-    const guest = createdViews[0].webContents;
-    guest.getURL = () => 'https://accounts.google.com/oauth/callback';
+    const page = pageOf(createdViews);
+    page.webContents.getURL = () => 'https://accounts.google.com/oauth/callback';
 
-    expect(controller.postToOpener(record.id, guest, { data: { token: 'abc' } })).toBe(true);
+    expect(controller.postToOpener(record.id, page.webContents, { data: { token: 'abc' } })).toBe(true);
     expect(opener.sent).toContainEqual({
       channel: 'glance:event',
       payload: { id: record.id, hasData: true, data: { token: 'abc' }, origin: 'https://accounts.google.com' }
@@ -468,7 +739,7 @@ describe('glance opener handshake', () => {
   it('does not relay between another page and the glance', () => {
     const { controller, opener, createdViews } = makeHarness();
     const record = controller.open({ url: 'https://accounts.google.com/', openerContents: opener });
-    const guest = createdViews[0].webContents;
+    const page = pageOf(createdViews);
     const stranger = makeWebContents();
 
     expect(controller.postToGlance(record.id, stranger, { data: 'x' })).toBe(false);
@@ -476,43 +747,47 @@ describe('glance opener handshake', () => {
     expect(controller.postToOpener(record.id, opener, { data: 'x' })).toBe(false);
     expect(controller.closeFrom(record.id, stranger)).toBe(false);
     expect(record.closed).toBe(false);
-    expect(guest.sent.filter((entry) => entry.channel === 'glance:deliver')).toHaveLength(0);
+    expect(page.webContents.sent.filter((entry) => entry.channel === 'glance:deliver')).toHaveLength(0);
   });
 
   it('lets only the opener navigate the glance, and only to a web page', () => {
     const { controller, opener, createdViews } = makeHarness();
     const record = controller.open({ url: 'https://accounts.google.com/', openerContents: opener });
-    const guest = createdViews[0].webContents;
+    const page = pageOf(createdViews);
 
-    expect(controller.navigateFrom(record.id, guest, 'https://evil.example/')).toBe(false);
+    expect(controller.navigateFrom(record.id, page.webContents, 'https://evil.example/')).toBe(false);
     expect(controller.navigateFrom(record.id, opener, 'file:///etc/passwd')).toBe(false);
     expect(controller.navigateFrom(record.id, opener, 'https://accounts.google.com/next')).toBe(true);
-    expect(guest.loadURL).toHaveBeenCalledWith('https://accounts.google.com/next');
+    expect(page.webContents.loadURL).toHaveBeenCalledWith('https://accounts.google.com/next');
   });
 });
 
 describe('glance wiring in the browser', () => {
   const mainSource = read('main.js');
   const tabPreload = read('tab-preload.js');
-  const glancePreload = read('glance-preload.js');
-  const glanceHtml = read('renderer/glance.html');
-  const glancePage = read('renderer/glance.js');
+  const overlayPreload = read('glance-overlay-preload.js');
+  const overlayHtml = read('renderer/glance-overlay.html');
+  const overlayPage = read('renderer/glance-overlay.js');
   const glanceSource = read('main/glance.js');
+  const glanceIpc = read('main/ipc/glance.js');
 
-  it('removed the themed popup path instead of keeping two', () => {
-    expect(exists('popup-preload.js')).toBe(false);
-    expect(exists('popup-chrome-preload.js')).toBe(false);
-    expect(exists('main/ipc/in-app-popups.js')).toBe(false);
-    expect(exists('renderer/auth-popup.html')).toBe(false);
-    expect(exists('renderer/auth-popup.js')).toBe(false);
+  it('removed the separate glance window and its header files', () => {
+    expect(exists('glance-preload.js')).toBe(false);
+    expect(exists('renderer/glance.html')).toBe(false);
+    expect(exists('renderer/glance.js')).toBe(false);
+    expect(exists('glance-overlay-preload.js')).toBe(true);
+    expect(exists('renderer/glance-overlay.html')).toBe(true);
+    expect(exists('renderer/glance-overlay.js')).toBe(true);
+    expect(glanceSource).not.toContain('new BrowserWindow');
+    expect(glanceSource).not.toContain('glance.html');
     expect(mainSource).not.toContain('openInAppPopup');
     expect(mainSource).not.toContain('napture-popup:');
     expect(tabPreload).not.toContain('napture-popup:');
   });
 
   it('routes a window.open() popup into a glance', () => {
-    expect(mainSource).toContain('openGlanceForLink(targetUrl || details.url, webContents)');
-    expect(mainSource).toContain('openGlanceForLink(childUrl || details.url, childWindow.webContents)');
+    expect(mainSource).toContain('openGlanceForLink(targetUrl || details.url, webContents, popupSource)');
+    expect(mainSource).toContain('openGlanceForLink(childUrl || details.url, childWindow.webContents, childSource)');
     expect(mainSource).toContain("require('./main/ipc/glance')({ ipcMain, glance })");
     expect(require('../../napture/main/ipc/glance')).toEqual(expect.any(Function));
   });
@@ -520,49 +795,51 @@ describe('glance wiring in the browser', () => {
   it('keeps a real window for a page that needs its own window features', () => {
     expect(mainSource).toContain("if (glanceTarget(details) === 'window')");
     expect(mainSource).toContain('overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)');
-    // The reason sits in the code, next to the fallback.
     expect(mainSource).toContain('payment');
   });
 
-  it('offers Open in Glance in the link context menu', () => {
-    const menuStart = mainSource.indexOf("if (params && params.linkURL)");
+  it('offers Open in Glance in the link context menu with the click position', () => {
+    const menuStart = mainSource.indexOf('if (params && params.linkURL)');
     const menuSource = mainSource.slice(menuStart, mainSource.indexOf("if (params && params.mediaType === 'image')"));
     expect(menuSource).toContain("label: t('open_in_glance')");
-    expect(menuSource).toContain('openGlanceForLink(params.linkURL, targetWebContents)');
+    expect(menuSource).toContain('openGlanceForLink(params.linkURL, targetWebContents, {');
+    expect(menuSource).toContain('x: params.x');
   });
 
-  it('closes a glance with its tab, with its window and on quit', () => {
+  it('closes a glance with its tab, on tab switch, with its window and on quit', () => {
     expect(mainSource).toContain('glance.closeForWindow(win)');
     expect(mainSource).toContain('glance.closeAll()');
     expect(mainSource).toContain('glance.closeForTab(tabId, { keepFocus: true })');
     const tabsSource = read('main/ipc/tabs.js');
     expect(tabsSource).toContain('closeTabPopupWindows(tabId)');
+    expect(tabsSource).toContain('closeGlance(win, { keepFocus: true })');
   });
 
   it('takes the browser-only rights away from the page in a glance', () => {
     const secureStart = mainSource.indexOf('secureGlanceContents: (contents) => {');
     expect(secureStart).toBeGreaterThan(-1);
     const secureSource = mainSource.slice(secureStart, mainSource.indexOf('});', secureStart));
-    // No window of its own, no local file or browser page, no webview.
     expect(secureSource).toContain("contents.setWindowOpenHandler(() => ({ action: 'deny' }))");
     expect(secureSource).toContain("contents.on('will-navigate', blockNonWeb)");
     expect(secureSource).toContain("contents.on('will-attach-webview', (event) => event.preventDefault())");
-    // The header is a separate document, so the page cannot redraw it.
-    expect(glancePreload).toContain("exposeInMainWorld('naptureGlance'");
-    expect(glancePreload).not.toContain('naptureAPI');
-    expect(glanceSource).toContain("'glance:state'");
-    // The page in the glance can never send a header update itself.
-    expect(tabPreload).not.toContain("'glance:state'");
-    expect(glancePage).toContain("api.onState(");
+    expect(overlayPreload).toContain("exposeInMainWorld('naptureGlanceOverlay'");
+    expect(overlayPreload).not.toContain('naptureAPI');
+    expect(glanceIpc).toContain("'glance:overlay-init'");
+    expect(glanceIpc).toContain("'glance:overlay-open-done'");
+    expect(glanceIpc).toContain("'glance:overlay-close-done'");
+    expect(glanceIpc).toContain("'glance:overlay-action'");
   });
 
-  it('opens a link in a glance on shift+click', () => {
+  it('opens a link in a glance on shift+click and sends the link rect', () => {
     expect(tabPreload).toContain('const openLinkInGlance = (event) => {');
     expect(tabPreload).toContain('event.shiftKey');
     expect(tabPreload).toContain("target.closest('a[href]')");
+    expect(tabPreload).toContain('anchor.getBoundingClientRect()');
     expect(tabPreload).toContain("document.addEventListener('click', openLinkInGlance, true)");
-    expect(tabPreload).toContain("bridgeApi.openLink(absoluteUrl)");
-    expect(tabPreload).toContain("openLink: (url) => ipcRenderer.send('glance:open-link'");
+    expect(tabPreload).toContain('bridgeApi.openLink(absoluteUrl, source)');
+    expect(tabPreload).toContain("openLink: (url, source) => ipcRenderer.send('glance:open-link', { url, source })");
+    expect(tabPreload).toContain("open: (url, target, features, source) => ipcRenderer.sendSync('glance:open', { url, target, features, source })");
+    expect(tabPreload).toContain('lastPointerSource');
   });
 
   it('keeps the opener handshake working in both directions', () => {
@@ -572,33 +849,99 @@ describe('glance wiring in the browser', () => {
     expect(tabPreload).toContain("ipcRenderer.send('glance:to-opener'");
     expect(tabPreload).toContain("ipcRenderer.on('glance:deliver'");
     expect(tabPreload).toContain("ipcRenderer.on('glance:event'");
-    // A glance cannot open another glance: it never gets the opening bridge.
     expect(tabPreload).toContain('if (glanceId) {');
     expect(tabPreload).toContain('} else {');
   });
 
-  it('draws the header the page cannot change', () => {
-    expect(glanceHtml).toContain('id="glance-favicon"');
-    expect(glanceHtml).toContain('id="glance-title"');
-    expect(glanceHtml).toContain('id="glance-site"');
-    expect(glanceHtml).toContain('id="glance-close"');
-    expect(glanceHtml).toContain('class="glance-progress"');
-    expect(glanceHtml).toContain('data-nb-theme');
-    expect(glanceHtml).toContain('-webkit-app-region: drag');
-    expect(glanceHtml).not.toContain('<webview');
-    // The header page itself loads design-system.css and has a strict CSP.
-    expect(glanceHtml).toContain('styles/design-system.css');
-    expect(glanceHtml).toContain("script-src 'self'");
+  it('draws the animated panel, background preview and floating buttons', () => {
+    expect(overlayHtml).toContain('id="glance-stage"');
+    expect(overlayHtml).toContain('id="glance-canvas"');
+    expect(overlayHtml).toContain('id="glance-background"');
+    expect(overlayHtml).toContain('id="glance-panel"');
+    expect(overlayHtml).toContain('id="glance-buttons"');
+    expect(overlayHtml).toContain('id="glance-close"');
+    expect(overlayHtml).toContain('id="glance-expand"');
+    expect(overlayHtml).toContain('id="glance-favicon"');
+    expect(overlayHtml).toContain('id="glance-preview-title"');
+    expect(overlayHtml).toContain('id="glance-site"');
+    expect(overlayHtml).toContain('class="glance-progress"');
+    expect(overlayHtml).toContain('data-nb-theme');
+    expect(overlayHtml).not.toContain('<webview');
+    expect(overlayHtml).toContain('styles/design-system.css');
+    expect(overlayHtml).toContain("script-src 'self'");
+    expect(overlayHtml).toContain('prefers-reduced-motion');
+    expect(overlayPage).toContain('GLANCE_BACKGROUND_SCALE');
+    expect(overlayPage).toContain('GLANCE_BACKGROUND_OPACITY');
+    expect(overlayPage).toContain('GLANCE_OPEN_BOUNCE');
+    expect(overlayPage).toContain('ARC_HEIGHT_RATIO');
+    expect(overlayPage).toContain('function createArcFrames(');
+    expect(overlayPage).toContain('function springProgress(');
+    expect(overlayPage).toContain('function runOpenAnimation()');
+    expect(overlayPage).toContain('function runCloseAnimation()');
+    expect(overlayPage).toContain('if (cfg.background) showBackground(cfg.background);');
+    expect(overlayPage).toContain('api.openDone(cfg.id)');
+    expect(overlayPage).toContain('api.closeDone(cfg.id)');
+    expect(overlayPage).toContain("api.action(cfg.id, 'close')");
+    expect(overlayPage).toContain("api.action(cfg.id, 'expand')");
+    // The page in the glance can never drive the overlay or its animation.
+    expect(tabPreload).not.toContain('glance:overlay-message');
+    expect(tabPreload).not.toContain('naptureGlanceOverlay');
   });
 
-  it('clamps a resize so the window stays inside the browser window', () => {
-    expect(glanceSource).toContain("win.on('will-resize'");
-    expect(glanceSource).toContain('clampGlanceBounds(contentSize(record.host), nextBounds)');
+  it('animates from the link rect to the panel and dims the page behind it', () => {
+    expect(GLANCE_BACKGROUND_SCALE).toBe(0.97);
+    expect(GLANCE_BACKGROUND_OPACITY).toBe(0.3);
+    expect(GLANCE_ANIMATION_DURATION).toBe(400);
+    expect(glanceSource).toContain('GLANCE_PANEL_WIDTH_RATIO = 0.8');
+    expect(glanceSource).toContain('layoutForWindow');
+    expect(mainSource).toContain('glance.layoutForWindow(win)');
+    expect(mainSource).toContain("if (glance.isView(contents)) return true;");
   });
 
-  it('sizes the header strip the window and the page agree on', () => {
-    expect(glanceSource).toContain('GLANCE_HEADER_HEIGHT = 42');
-    expect(glanceHtml).toContain('height: 42px');
-    expect(glanceSource).toContain('y: GLANCE_HEADER_HEIGHT');
+  it('keeps the chrome widgets in place and matches the dynamic background colour', () => {
+    expect(glanceSource).toContain('function surfaceForWindow(');
+    expect(glanceSource).toContain('GLANCE_SURROUND_INSETS');
+    expect(glanceSource).toContain('function frameAroundViewport(');
+    expect(glanceSource).toContain('function overlayScopeFor(');
+    expect(glanceSource).toContain('function resolveFrame(');
+    expect(glanceSource).toContain('function raiseForWindow(');
+    expect(glanceSource).toContain('function updateSurfaceForWindow(');
+    expect(glanceSource).toContain('GLANCE_PANEL_FRAME_TOP');
+    expect(glanceSource).toContain('GLANCE_PANEL_FRAME_BOTTOM');
+    expect(glanceSource).not.toContain('bringChromePopupsForward');
+    expect(mainSource).not.toContain('bringChromePopupsForward');
+    expect(mainSource).toContain("'chrome-surface-updated'");
+    expect(mainSource).toContain('glance.raiseForWindow');
+    expect(read('preload.js')).toContain('setChromeSurface:');
+    expect(read('renderer/renderer.js')).toContain('function reportChromeSurface()');
+    expect(overlayHtml).toContain('--nb-viewport-radius');
+    expect(overlayPage).toContain('function setBackgroundRect()');
+    expect(overlayPage).toContain("message.type === 'surface'");
+    expect(read('main/overlays.js')).toContain('raiseGlanceAbove(win)');
+    expect(read('main/ipc/tabs.js')).toContain('raiseGlance(win)');
+  });
+
+  it('keeps the panel shadow inside the overlay so its edges are not clipped', () => {
+    const rule = overlayHtml.match(/#glance-panel\s*\{([^}]*)\}/);
+    expect(rule).toBeTruthy();
+    expect(rule[1]).toContain('box-shadow: 0 2px 4px -2px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.3)');
+    expect(rule[1]).not.toContain('--nb-shadow-popup');
+    expect(rule[1]).not.toContain('--nb-shadow-sm');
+  });
+
+  it('gives the glance page the same right-click menu and themed scrollbars as a tab', () => {
+    expect(glanceSource).toContain('function hostForContents(');
+    expect(glanceSource).toContain('function boundsForContents(');
+    expect(glanceSource).toContain('function tabIdForContents(');
+    expect(mainSource).toContain('wireGlancePageContents(contents)');
+    expect(mainSource).toContain("contents.on('context-menu', (event, params) => handleContextMenu(event, params, contents));");
+    expect(mainSource).toContain('NAPTURE_SCROLLBAR_CSS');
+    expect(mainSource).toContain('injectPageScrollbarCSS');
+    expect(mainSource).toContain('glance.boundsForContents(targetWebContents)');
+    expect(mainSource).toContain('glance.tabIdForContents(contents)');
+    expect(mainSource).toContain('setViewWindowResolver((contents) => glance.hostForContents(contents));');
+    expect(read('main/window-registry.js')).toContain('function setViewWindowResolver(');
+    expect(read('main/overlays.js')).toContain('isGlanceContents');
+    expect(read('main/overlays.js')).toContain('if (!menuForGlance) raiseGlanceAbove(win);');
   });
 });

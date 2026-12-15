@@ -44,6 +44,32 @@ function installGlanceLinks(bridge) {
     const bridgeApi = window.__naptureGlanceBridge;
     const popups = new Map();
     const NO_WINDOW_TARGETS = { _self: true, _top: true, _parent: true };
+    let lastPointerSource = null;
+    const rectSource = (node) => {
+      try {
+        if (!node || typeof node.getBoundingClientRect !== 'function') return null;
+        const rect = node.getBoundingClientRect();
+        if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
+        return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+      } catch (e) {
+        return null;
+      }
+    };
+    const rememberPointer = (event) => {
+      if (!event || event.button === 2) return;
+      let node = event.target;
+      try {
+        const anchor = node && typeof node.closest === 'function' ? node.closest('a[href]') : null;
+        if (anchor) node = anchor;
+      } catch (e) {}
+      lastPointerSource = rectSource(node) || {
+        x: Number(event.clientX) || 0,
+        y: Number(event.clientY) || 0,
+        width: 0,
+        height: 0
+      };
+    };
+    try { document.addEventListener('pointerdown', rememberPointer, true); } catch (e) {}
 
     const originOf = (url) => {
       try { return new URL(url).origin; } catch (e) { return ''; }
@@ -105,7 +131,7 @@ function installGlanceLinks(bridge) {
       const wantsOwnWindow = !absoluteUrl || !/^https?:/i.test(absoluteUrl) || NO_WINDOW_TARGETS[target] === true;
       if (!wantsOwnWindow && bridgeApi) {
         try {
-          const opened = bridgeApi.open(absoluteUrl, target == null ? '_blank' : String(target), nextFeatures);
+          const opened = bridgeApi.open(absoluteUrl, target == null ? '_blank' : String(target), nextFeatures, lastPointerSource || undefined);
           if (opened && opened.id) return createHandle(opened.id, opened.url || absoluteUrl);
         } catch (e) {}
       }
@@ -127,9 +153,16 @@ function installGlanceLinks(bridge) {
       try { absoluteUrl = new URL(anchor.getAttribute('href') || '', document.baseURI).href; } catch (e2) { return; }
       if (!/^https?:/i.test(absoluteUrl)) return;
       if (!bridgeApi || typeof bridgeApi.openLink !== 'function') return;
+      let source = null;
+      try {
+        const rect = anchor.getBoundingClientRect();
+        source = { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+      } catch (e3) {
+        source = { x: event.clientX || 0, y: event.clientY || 0, width: 0, height: 0 };
+      }
       event.preventDefault();
       event.stopPropagation();
-      try { bridgeApi.openLink(absoluteUrl); } catch (e2) {}
+      try { bridgeApi.openLink(absoluteUrl, source); } catch (e2) {}
     };
     try { document.addEventListener('click', openLinkInGlance, true); } catch (e) {}
 
@@ -254,8 +287,8 @@ if (glanceId) {
 } else {
   try {
     contextBridge.exposeInMainWorld('__naptureGlanceBridge', {
-      open: (url, target, features) => ipcRenderer.sendSync('glance:open', { url, target, features }),
-      openLink: (url) => ipcRenderer.send('glance:open-link', { url }),
+      open: (url, target, features, source) => ipcRenderer.sendSync('glance:open', { url, target, features, source }),
+      openLink: (url, source) => ipcRenderer.send('glance:open-link', { url, source }),
       navigate: (id, url) => ipcRenderer.send('glance:navigate', { id, url }),
       post: (id, data, targetOrigin) => ipcRenderer.send('glance:post', { id, data, targetOrigin }),
       close: (id) => ipcRenderer.send('glance:close', { id }),
