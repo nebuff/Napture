@@ -21,9 +21,35 @@ describe('Grimoire shelf page', () => {
     const html = buildGrimoirePage();
     const scripts = getInlineScripts(html).filter((source) => !source.trim().startsWith('{'));
 
-    // The shelf script plus the system-page dynamic-background script.
-    expect(scripts).toHaveLength(2);
+    // Only the shelf script is inline; the shared page script loads by URL.
+    expect(scripts).toHaveLength(1);
     scripts.forEach((source) => expect(() => new vm.Script(source)).not.toThrow());
+  });
+
+  test('loads the shared page script and theme instead of a CSP-blocked inline script', () => {
+    const html = buildRawGrimoirePage();
+    const inline = getInlineScripts(html).filter((source) => !source.trim().startsWith('{'));
+
+    expect(inline).toHaveLength(0);
+    expect(html).toContain('<script src="napture://pages/shared-ui.js"></script>');
+    expect(html).toContain("script-src 'self' napture:");
+    expect(html).not.toContain('${systemPageThemeScript()}');
+    expect(html).not.toContain('getSystemPageTheme');
+  });
+
+  test('uses the shared design-system page panel and tokens for light and dark themes', () => {
+    const html = buildRawGrimoirePage();
+
+    expect(html).toContain('data-nb-surface="page"');
+    expect(html).toContain('<div class="g-panel nb-card">');
+    expect(html).toContain('body.has-light-theme');
+    expect(html).toMatch(/\.g-panel\s*\{[^}]*padding:/s);
+    expect(html).toMatch(/html\.has-window-material\[data-nb-surface="page"\] \.g-panel,[\s\S]*?backdrop-filter:\s*blur\(20px\) saturate\(150%\)/);
+    expect(html).toMatch(/\.g-card\s*\{[^}]*background:\s*var\(--nb-bg-card\)[^}]*border:\s*1px solid var\(--nb-border-subtle\)/s);
+    expect(html).toMatch(/\.g-book\s*\{[^}]*background:\s*var\(--nb-bg-card\)/s);
+    expect(html).toMatch(/\.g-dialog\s*\{[^}]*background:\s*var\(--nb-bg-panel\)/s);
+    // The page no longer paints an opaque legacy background over the shared page canvas.
+    expect(html).not.toMatch(/(?:^|\n)body\s*\{[^}]*background:/s);
   });
 
   test('uses the shared search field', () => {
