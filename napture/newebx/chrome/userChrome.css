@@ -4406,12 +4406,6 @@ body.sidebar-collapsed .sidebar-bottom .sidebar-action-btn {
   height: 36px;
 }
 
-body.sidebar-collapsed #sidebar :is(.tab, .bookmark-item, .shortcut-btn, .nav-btn, .sidebar-action-btn, .brand-menu-btn, .tabs-empty, .panel-link-btn, .active-widget-icon):focus-visible,
-.chrome-panel--vertical.panel-is-narrow :is(.tab, .bookmark-item, .shortcut-btn, .nav-btn, .sidebar-action-btn, .brand-menu-btn, .tabs-empty, .panel-link-btn, .active-widget-icon):focus-visible {
-  outline: 2px solid var(--nb-border-focus);
-  outline-offset: -2px;
-}
-
 body.sidebar-collapsed .sidebar-bottom .sidebar-separator {
   width: 24px !important;
   height: 1px !important;
