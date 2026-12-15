@@ -587,3 +587,23 @@ describe('Rail display-mode fallback', () => {
     panelLayout.reset();
   });
 });
+
+describe('Rail focus rings', () => {
+  it('insets keyboard focus rings on collapsed and narrow rail entries so they are not clipped', () => {
+    const match = cssContent.match(/body\.sidebar-collapsed #sidebar :is\(([^)]+)\):focus-visible,\s*\.chrome-panel--vertical\.panel-is-narrow :is\(([^)]+)\):focus-visible\s*\{([^}]*)\}/);
+    expect(match).not.toBeNull();
+    for (const selector of [match[1], match[2]]) {
+      for (const entry of ['.tab', '.bookmark-item', '.shortcut-btn', '.nav-btn', '.sidebar-action-btn', '.tabs-empty', '.panel-link-btn', '.active-widget-icon']) {
+        expect(selector).toContain(entry);
+      }
+    }
+    expect(match[3]).toMatch(/outline:\s*2px solid var\(--nb-border-focus\)/);
+    expect(match[3]).toMatch(/outline-offset:\s*-2px/);
+  });
+
+  it('keeps the rail focus rule after the global focus ring rule', () => {
+    const designSystem = fs.readFileSync(path.join(REPO_ROOT, 'napture', 'styles', 'design-system.css'), 'utf8');
+    expect(designSystem).toMatch(/:focus-visible\s*\{[^}]*outline-offset:\s*2px/s);
+    expect(cssContent).toMatch(/\.chrome-panel--vertical\.panel-is-narrow :is\([^)]*\):focus-visible\s*\{[^}]*outline-offset:\s*-2px/s);
+  });
+});
