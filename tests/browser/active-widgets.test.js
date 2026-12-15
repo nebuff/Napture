@@ -3,7 +3,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { loadRendererFixture, setRendererSetting } = require('./helpers/renderer-fixture');
+const { loadRendererFixture, setRendererSetting, sendOmnibarPopupAction } = require('./helpers/renderer-fixture');
 
 const CHROME_CSS = fs.readFileSync(
   path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'userChrome.css'),
@@ -83,6 +83,8 @@ describe('Active Widgets', () => {
     document.body.classList.remove('sidebar-collapsed');
     delete window.naptureAPI.showActiveWidgetsOverlay;
     delete window.naptureAPI.hideActiveWidgetsOverlay;
+    delete window.naptureAPI.hideOmnibarPopup;
+    delete window.naptureAPI.controlMedia;
     resetActivityCards();
   });
 
@@ -183,6 +185,34 @@ describe('Active Widgets', () => {
     expect(CHROME_CSS).toContain('color: #22c55e;');
     expect(CHROME_CSS).not.toContain('background: #22c55e;');
     expect(CHROME_CSS).toMatch(/\.active-widget-icon--media img\s*\{[^}]*border-radius:\s*50%/s);
+  });
+
+  it('keeps the overlay open when a media control inside it is clicked', async () => {
+    setRendererSetting('panelLayout', JSON.stringify(layoutWithActive('top')));
+    const showOverlay = jest.fn(() => true);
+    const hideOmnibarPopup = jest.fn();
+    const controlMedia = jest.fn();
+    window.naptureAPI.showActiveWidgetsOverlay = showOverlay;
+    window.naptureAPI.hideOmnibarPopup = hideOmnibarPopup;
+    window.naptureAPI.controlMedia = controlMedia;
+
+    const content = document.querySelector('#header-bar .active-widgets-content');
+    activateCard('media-card');
+    await tick();
+    content.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(showOverlay).toHaveBeenCalledTimes(1);
+
+    sendOmnibarPopupAction({ action: 'active-widget-click', data: { id: 'media-btn-play' } });
+    await tick(60);
+
+    expect(controlMedia).toHaveBeenCalledWith('play-pause');
+    expect(hideOmnibarPopup).not.toHaveBeenCalled();
+    expect(content.classList.contains('active-widgets-overlay-open')).toBe(true);
+    // The refreshed snapshot shows the control's new state.
+    expect(showOverlay.mock.calls.length).toBeGreaterThanOrEqual(2);
+    const refreshed = showOverlay.mock.calls[showOverlay.mock.calls.length - 1][0];
+    expect(refreshed.html).toContain('M6 19h4V5H6v14zm8-14v14h4V5h-4z');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
 
   it('keeps each active icon once in one ordered row inside the toolbar', async () => {
