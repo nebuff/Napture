@@ -669,6 +669,17 @@ describe('Collapsed rail geometry', () => {
     expect(cssContent).toMatch(/body\.sidebar-collapsed #sidebar \.sidebar-bottom > \.panel-widget--active,\s*\.chrome-panel--vertical\.panel-is-narrow \.panel-actions\.panel-widgets-host > \.panel-widget--active\s*\{[^}]*align-self:\s*center[^}]*margin-left:\s*auto[^}]*margin-right:\s*auto/s);
   });
 
+  it('centers the bottom action column on the rail tab column', () => {
+    const railActions = cssContent.match(/body\.sidebar-collapsed \.sidebar-bottom\s*\{([^}]*)\}/);
+    expect(railActions).not.toBeNull();
+    expect(railActions[1]).toMatch(/flex-direction:\s*column/);
+    expect(railActions[1]).toMatch(/flex-wrap:\s*nowrap/);
+    expect(railActions[1]).toMatch(/align-content:\s*center/);
+    expect(railActions[1]).toMatch(/align-items:\s*center/);
+    expect(railActions[1]).toMatch(/width:\s*100%/);
+    expect(cssContent).toMatch(/\.panel-actions\.panel-widgets-host\s*\{[^}]*flex-direction:\s*column[^}]*flex-wrap:\s*nowrap[^}]*align-content:\s*center[^}]*align-items:\s*center/s);
+  });
+
   it('starts the first widget at the normal panel top padding in every vertical mode', () => {
     expect(cssContent).toMatch(/\.chrome-panel--vertical \.panel-widget--pinned \.shortcuts-grid,\s*\.chrome-panel--vertical \.panel-widget--tabs #tabs-container,\s*\.chrome-panel--vertical \.panel-widget--bookmarks #bookmarks-container\s*\{[^}]*padding-top:\s*0[^}]*border-top:\s*none/s);
     expect(cssContent).not.toMatch(/\.pinned-shortcuts\s*\{[^}]*padding-top:\s*8px/s);

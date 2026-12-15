@@ -4379,6 +4379,11 @@ body.sidebar-collapsed .sidebar-bottom.panel-widgets-host.is-empty {
 body.sidebar-collapsed .sidebar-bottom {
   display: flex !important;
   flex-direction: column;
+  /* The horizontal action bar wraps and packs to flex-end. In a column that
+     makes the single 32px flex line sit at the right edge, off the tab
+     column's centre line, so the rail must stay single-line and centred. */
+  flex-wrap: nowrap;
+  align-content: center;
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
@@ -5154,6 +5159,7 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
   .panel-actions.panel-widgets-host {
     flex-direction: column;
     flex-wrap: nowrap;
+    align-content: center;
     align-items: center;
     align-self: stretch;
     justify-content: flex-end;
