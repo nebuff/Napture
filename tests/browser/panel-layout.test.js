@@ -985,10 +985,13 @@ describe('KDE-style panel and widget chrome', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
   });
 
-  it('keeps a partial row of pinned sites left-aligned with even vertical padding', () => {
+  it('keeps a partial row of pinned sites left-aligned and starts it at the panel top gutter', () => {
     expect(CHROME_CSS).toMatch(/\.shortcuts-grid\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(4,\s*1fr\)/s);
     expect(CHROME_CSS).not.toMatch(/#sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.shortcuts-grid\s*\{[^}]*justify-content:\s*center/s);
-    expect(CHROME_CSS).toMatch(/#sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.pinned-shortcuts\s*\{[^}]*padding-top:\s*8px/s);
+    // Pinned sites no longer add an 8px block above the grid that pushed them
+    // below the panel's normal 12px top padding.
+    expect(CHROME_CSS).not.toMatch(/body:not\(\.sidebar-collapsed\) #sidebar \.sidebar-top \.panel-widget--pinned\[data-display="icons"\] \.pinned-shortcuts\s*\{[^}]*padding-top:\s*8px/s);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel--vertical \.panel-widget--pinned \.shortcuts-grid,\s*\.chrome-panel--vertical \.panel-widget--tabs #tabs-container,\s*\.chrome-panel--vertical \.panel-widget--bookmarks #bookmarks-container\s*\{[^}]*padding-top:\s*0[^}]*border-top:\s*none/s);
   });
 
   it('hides empty bookmarks only while no drag is in progress', () => {
