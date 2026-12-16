@@ -878,3 +878,114 @@ describe('main.js stopTabPlayback', () => {
     expect(() => stopTabPlayback(throwing)).not.toThrow();
   });
 });
+
+describe('main.js permission requests and checks', () => {
+  const siteData = require('../../napture/site-data');
+  const permissionPrompts = require('../../napture/permission-prompts');
+
+  function loadPermissionHandlers(overrides = {}) {
+    return loadFunctions(
+      ['permissionPromptOrigin', 'handlePermissionRequest', 'handlePermissionCheck'],
+      {
+        siteData,
+        permissionPrompts,
+        isPermissionPromptWebContents: () => false,
+        getSetting: (key, fallback) => (key === 'blockCookies' ? 'incognito' : fallback),
+        getContainerIdForSession: () => 'none',
+        storedPermissionDecision: () => null,
+        hasEphemeralPermission: () => false,
+        getWindowFromWebContents: () => ({ isDestroyed: () => false }),
+        requestSitePermissionDecision: jest.fn(async () => true),
+        listShareableTabs: () => [],
+        rememberDisplaySelection: () => {},
+        ...overrides
+      }
+    );
+  }
+
+  function requestPermission(handlers, permission, details, webContents = { session: {} }) {
+    const callback = jest.fn();
+    handlers.handlePermissionRequest(webContents, permission, callback, details);
+    return callback;
+  }
+
+  test('denies permission requests without an http or https origin', () => {
+    const handlers = loadPermissionHandlers();
+    const permissions = [
+      'media', 'display-capture', 'notifications', 'geolocation',
+      'clipboard-read', 'bluetooth', 'mediaKeySystem', 'nfc',
+      'storage-access', 'top-level-storage-access'
+    ];
+    const origins = [
+      { requestingUrl: 'file:///tmp/page.html', securityOrigin: 'null' },
+      { requestingUrl: 'data:text/html,<p>page</p>', securityOrigin: 'null' },
+      { requestingUrl: '', securityOrigin: 'null' },
+      { requestingUrl: 'about:blank' },
+      {}
+    ];
+
+    for (const permission of permissions) {
+      for (const details of origins) {
+        expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(false);
+      }
+    }
+    expect(requestPermission(handlers, 'notifications', undefined)).toHaveBeenCalledWith(false);
+  });
+
+  test('denies permission checks without an http or https origin', () => {
+    const handlers = loadPermissionHandlers();
+    const checks = [
+      ['file:///tmp/page.html', { securityOrigin: 'file://' }],
+      ['data:text/html,<p>page</p>', { securityOrigin: 'null' }],
+      ['null', { securityOrigin: 'null' }],
+      ['', {}],
+      [undefined, undefined]
+    ];
+
+    for (const permission of ['media', 'notifications', 'bluetooth', 'nfc', 'storage-access']) {
+      for (const [requestingOrigin, details] of checks) {
+        expect(handlers.handlePermissionCheck({ session: {} }, permission, requestingOrigin, details)).toBe(false);
+      }
+    }
+  });
+
+  test('denies permissions that have no prompt even on web origins', () => {
+    const handlers = loadPermissionHandlers();
+    const unprompted = [
+      'fullscreen', 'pointerLock', 'clipboard-write', 'clipboard-sanitized-write',
+      'idle-detection', 'window-management', 'new-permission'
+    ];
+    const details = { requestingUrl: 'https://example.com/page', securityOrigin: 'https://example.com' };
+
+    for (const permission of unprompted) {
+      expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(false);
+      expect(handlers.handlePermissionCheck({ session: {} }, permission, 'https://example.com', details)).toBe(false);
+    }
+  });
+
+  test('keeps prompting for supported web permissions', async () => {
+    const decide = jest.fn(async () => true);
+    const handlers = loadPermissionHandlers({ requestSitePermissionDecision: decide });
+    const details = { requestingUrl: 'https://example.com/page', securityOrigin: 'https://example.com' };
+    const callback = requestPermission(handlers, 'notifications', details);
+
+    expect(callback).not.toHaveBeenCalled();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith(true);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', 'https://example.com', {})).toBe(true);
+    expect(requestPermission(handlers, 'storage-access', details)).toHaveBeenCalledWith(true);
+  });
+
+  test('keeps only the permission prompt overlay preview exempt from prompts', () => {
+    const handlers = loadPermissionHandlers({ isPermissionPromptWebContents: () => true });
+    const details = { requestingUrl: 'file:///app/permission-prompt.html' };
+
+    expect(requestPermission(handlers, 'media', details)).toHaveBeenCalledWith(true);
+    expect(requestPermission(handlers, 'notifications', details)).toHaveBeenCalledWith(false);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'media', 'file://', details)).toBe(true);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', 'file://', details)).toBe(false);
+  });
+});

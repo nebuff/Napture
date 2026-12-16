@@ -225,9 +225,8 @@ let downloadHistory = [];
 const activeDownloadItems = new Map();
 
 // ---- Per-site data & permissions (Settings > Site settings) ----
-// Napture grants its supported permissions without a prompt, so this store
-// keeps the last decision per origin. Settings uses it to show what each site
-// can access and to reset those grants; a stored block is still enforced below.
+// Permission decisions are stored per origin so Settings can show what each
+// site can access and reset those decisions. A stored block is enforced below.
 function readSitePermissions() {
   const stored = getSetting('sitePermissions', {});
   return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
@@ -9084,42 +9083,32 @@ app.whenReady().then(async () => {
     callback({});
   }
 
-  // Handle standard browser permission requests cleanly without silent failures
-  const allowedPermissions = [
-    'media', 'display-capture', 'notifications', 'fullscreen', 'pointerLock',
-    'clipboard-read', 'clipboard-write', 'clipboard-sanitized-write',
-    'storage-access', 'top-level-storage-access', 'idle-detection', 'window-management',
-    'bluetooth', 'mediaKeySystem', 'nfc'
-  ];
-  // The overlay's own camera/microphone previews must not prompt again.
-  function permissionPromptOrigin(permission, details) {
-    const requestingUrl = (details && (details.requestingUrl || details.securityOrigin)) || '';
-    const origin = siteData.normalizeOrigin(requestingUrl);
-    const host = siteData.normalizeHost(requestingUrl) || siteData.hostFromUrl(requestingUrl);
+  // Handle standard browser permission requests through an explicit prompt.
+  // Napture's own prompt overlay is the only exception: its camera/microphone
+  // previews are loaded from a file URL and must not prompt again.
+  function permissionPromptOrigin(permission, details, requestingOrigin = '') {
+    const requestingUrl = (details && (details.requestingUrl || details.securityOrigin)) || requestingOrigin || '';
+    const isHttpUrl = typeof requestingUrl === 'string' && /^https?:\/\//i.test(requestingUrl.trim());
+    const origin = isHttpUrl ? siteData.normalizeOrigin(requestingUrl) : '';
+    const host = origin ? siteData.hostFromOrigin(origin) : '';
     return { origin, host, requestingUrl };
   }
 
   function handlePermissionRequest(webContents, permission, callback, details) {
     if (isPermissionPromptWebContents(webContents)) {
-      return callback(allowedPermissions.includes(permission) || permission === 'media');
-    }
-    if (permission === 'storage-access' || permission === 'top-level-storage-access') {
-      const blockCookies = getSetting('blockCookies', 'incognito');
-      if (blockCookies === 'all') {
-        return callback(false);
-      }
-      return callback(true);
-    }
-
-    const prompt = permissionPrompts.describePermissionRequest(permission, details);
-    if (!prompt) {
-      return callback(allowedPermissions.includes(permission));
+      return callback(permission === 'media');
     }
 
     const { origin, host } = permissionPromptOrigin(permission, details);
-    // Non-web pages keep the previous silent grant; there is no site to prompt
-    // for and no Settings row that could reset a decision.
-    if (!origin || !host) return callback(allowedPermissions.includes(permission));
+    if (!origin || !host) return callback(false);
+
+    if (permission === 'storage-access' || permission === 'top-level-storage-access') {
+      const blockCookies = getSetting('blockCookies', 'incognito');
+      return callback(blockCookies !== 'all');
+    }
+
+    const prompt = permissionPrompts.describePermissionRequest(permission, details);
+    if (!prompt) return callback(false);
 
     const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
     const stored = storedPermissionDecision(origin, prompt.names, permissionContainerId);
@@ -9194,25 +9183,24 @@ app.whenReady().then(async () => {
     reply(null);
   }
   function handlePermissionCheck(webContents, permission, requestingOrigin, details) {
-    if (isPermissionPromptWebContents(webContents)) return true;
+    if (isPermissionPromptWebContents(webContents)) return permission === 'media';
+
+    const { origin, host } = permissionPromptOrigin(permission, details, requestingOrigin);
+    if (!origin || !host) return false;
+
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
-      if (blockCookies === 'all') {
-        return false;
-      }
-      return true;
+      return blockCookies !== 'all';
     }
+
     const prompt = permissionPrompts.describePermissionRequest(permission, details);
-    if (prompt) {
-      const { origin } = permissionPromptOrigin(permission, details);
-      if (!origin) return allowedPermissions.includes(permission);
-      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
-      if (storedPermissionDecision(origin, prompt.names, permissionContainerId) === 'block') return false;
-      if (hasEphemeralPermission(webContents, origin, prompt.names)) return true;
-      // Undecided checks stay true so the request reaches the prompt handler.
-      return true;
-    }
-    return allowedPermissions.includes(permission);
+    if (!prompt) return false;
+
+    const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+    if (storedPermissionDecision(origin, prompt.names, permissionContainerId) === 'block') return false;
+    if (hasEphemeralPermission(webContents, origin, prompt.names)) return true;
+    // Undecided checks stay true so the request reaches the prompt handler.
+    return true;
   }
 
   function handleWillDownload(event, item) {
