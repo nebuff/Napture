@@ -3,6 +3,7 @@
 // channels they own. The main process supplies window/tab state through the
 // factory contract so this module never reaches back into main.js.
 const { getAlphaSafeBlurScript, getFaviconContrastScript } = require('../src/components/shared-ui');
+const { lockNavigation } = require('./navigation-lock');
 
 // Menu rows are built as trusted HTML. Favicons can come from pages or history,
 // so keep only https icons and raster data:image URLs; callers must also escape
@@ -234,11 +235,12 @@ function ensureOmnibarPopupOverlay(win, state) {
   state.omnibarPopupView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, '..', 'preload.js'),
+      preload: path.join(__dirname, '..', 'omnibar-popup-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(state.omnibarPopupView.webContents);
   state.omnibarPopupView.webContents.on('before-input-event', (event, input) => {
     if (state.activeOmnibarPopupType !== 'active-widgets') return;
     if (input && input.type === 'keyDown' && input.key === 'Escape') {
@@ -778,11 +780,12 @@ function ensureContextMenuOverlay(win, state) {
   state.contextMenuView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, '..', 'preload.js'),
+      preload: path.join(__dirname, '..', 'context-menu-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(state.contextMenuView.webContents);
   state.contextMenuView.setBackgroundColor('#00000000');
   if (typeof state.contextMenuView.setIgnoreMouseEvents === 'function') {
     state.contextMenuView.setIgnoreMouseEvents(true, { forward: true });
@@ -1435,11 +1438,12 @@ function ensurePageColorPickerOverlay(win, state) {
   state.pageColorPickerView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, '..', 'preload.js'),
+      preload: path.join(__dirname, '..', 'page-color-picker-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(state.pageColorPickerView.webContents);
   state.pageColorPickerView.setBackgroundColor('#00000000');
   if (typeof state.pageColorPickerView.setIgnoreMouseEvents === 'function') {
     state.pageColorPickerView.setIgnoreMouseEvents(true, { forward: true });
@@ -1557,11 +1561,12 @@ function ensurePermissionPromptOverlay(win, state) {
   const view = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, '..', 'preload.js'),
+      preload: path.join(__dirname, '..', 'permission-prompt-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(view.webContents);
   state.permissionPromptView = view;
   state.isPermissionPromptLoaded = false;
   view.setBackgroundColor('#00000000');
