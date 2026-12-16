@@ -4,6 +4,8 @@ const path = require('path');
 
 const {
   classifyDownload,
+  fileNameFromPath,
+  mimeTypeFromFileName,
   openDownloadedFileSafely,
   warningOptions
 } = require('../../napture/download-safety');
@@ -25,9 +27,17 @@ describe('download danger classification', () => {
 
   it('marks scripts as risky', () => {
     for (const name of [
-      'install.sh', 'build.bat', 'run.cmd', 'task.ps1', 'macro.vbs', 'payload.js', 'start.command'
+      'install.sh', 'build.bat', 'run.cmd', 'task.ps1', 'macro.vbs', 'payload.js', 'start.command',
+      'script.vbe', 'script.vb', 'macro.vba', 'script.wsf', 'script.wsh', 'script.ws',
+      'script.wsc', 'script.sct'
     ]) {
       expect(classifyDownload(name)).toMatchObject({ risky: true, category: 'script' });
+    }
+  });
+
+  it('marks snap-ins, help files and Java launch files as risky', () => {
+    for (const name of ['console.msc', 'guide.chm', 'launch.jnlp']) {
+      expect(classifyDownload(name)).toMatchObject({ risky: true });
     }
   });
 
@@ -55,6 +65,16 @@ describe('download danger classification', () => {
     expect(classifyDownload('blob', 'application/x-msdownload')).toMatchObject({ risky: true, category: 'executable' });
     expect(classifyDownload('bundle', 'application/zip')).toMatchObject({ risky: true, category: 'archive' });
     expect(classifyDownload('notes.pdf', 'text/html')).toMatchObject({ risky: false });
+  });
+
+  it('derives the file name and type from the real path', () => {
+    expect(fileNameFromPath('/home/user/Downloads/setup.exe')).toBe('setup.exe');
+    expect(fileNameFromPath('C:\\Users\\test\\Downloads\\tool.msc')).toBe('tool.msc');
+    expect(mimeTypeFromFileName('setup.exe')).toBe('application/x-msdownload');
+    expect(mimeTypeFromFileName('console.msc')).toBe('application/x-msc');
+    expect(mimeTypeFromFileName('guide.chm')).toBe('application/vnd.ms-htmlhelp');
+    expect(mimeTypeFromFileName('launch.jnlp')).toBe('application/x-java-jnlp-file');
+    expect(mimeTypeFromFileName('notes.pdf')).toBe('');
   });
 
   it('builds a warning that defaults to Cancel', () => {
@@ -116,6 +136,56 @@ describe('opening a downloaded file', () => {
 
     expect(shell.openPath).not.toHaveBeenCalled();
     expect(result.opened).toBe(false);
+  });
+
+  it('ignores a renderer file name and type that hide the real file', async () => {
+    const { shell, dialog } = harness({ response: 1 });
+
+    const result = await openDownloadedFileSafely({
+      filePath: '/tmp/setup.exe',
+      fileName: 'notes.pdf',
+      mimeType: 'application/pdf',
+      shell,
+      dialog
+    });
+
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(dialog.showMessageBox.mock.calls[0][0].detail).toContain('setup.exe');
+    expect(shell.openPath).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ opened: false, risky: true, cancelled: true });
+  });
+
+  it('warns for a newly listed extension even when the renderer claims a safe type', async () => {
+    for (const name of ['console.msc', 'guide.chm', 'launch.jnlp', 'script.ws', 'script.sct']) {
+      const { shell, dialog } = harness({ response: 1 });
+
+      const result = await openDownloadedFileSafely({
+        filePath: `/tmp/${name}`,
+        fileName: 'notes.pdf',
+        mimeType: 'text/plain',
+        shell,
+        dialog
+      });
+
+      expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+      expect(shell.openPath).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ opened: false, risky: true });
+    }
+  });
+
+  it('opens a normal real path even when the renderer claims a risky type', async () => {
+    const { shell, dialog } = harness();
+
+    await openDownloadedFileSafely({
+      filePath: '/tmp/notes.pdf',
+      fileName: 'setup.exe',
+      mimeType: 'application/x-msdownload',
+      shell,
+      dialog
+    });
+
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+    expect(shell.openPath).toHaveBeenCalledWith('/tmp/notes.pdf');
   });
 
   it('attaches the dialog to the window', async () => {
@@ -197,6 +267,21 @@ describe('download IPC uses the danger check', () => {
     expect(dialog.showMessageBox).not.toHaveBeenCalled();
     expect(shell.openPath).toHaveBeenCalledWith(filePath);
   });
+
+  it('warns when the renderer hides an executable behind a safe name and type', async () => {
+    const filePath = path.join(tempDir, 'setup.exe');
+    fs.writeFileSync(filePath, 'MZ');
+    const { handlers, shell, dialog } = createDownloadHarness({ response: 1 });
+
+    await handlers.get('open-downloaded-file')(
+      { sender: {} },
+      { path: filePath, name: 'notes.pdf', mimeType: 'application/pdf' }
+    );
+
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(dialog.showMessageBox.mock.calls[0][0].detail).toContain('setup.exe');
+    expect(shell.openPath).not.toHaveBeenCalled();
+  });
 });
 
 describe('omnibar download popup uses the danger check', () => {
@@ -264,5 +349,20 @@ describe('omnibar download popup uses the danger check', () => {
     );
 
     expect(shell.openPath).toHaveBeenCalledWith(filePath);
+  });
+
+  it('warns when the renderer hides a risky download behind a safe name and type', async () => {
+    const filePath = path.join(tempDir, 'setup.exe');
+    fs.writeFileSync(filePath, 'MZ');
+    const { listeners, shell, dialog } = createOmnibarHarness({ response: 1 });
+
+    await listeners.get('omnibar-popup-action')(
+      { sender: {} },
+      { action: 'open-download', data: { path: filePath, name: 'notes.pdf', mimeType: 'application/pdf' } }
+    );
+
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(dialog.showMessageBox.mock.calls[0][1].detail).toContain('setup.exe');
+    expect(shell.openPath).not.toHaveBeenCalled();
   });
 });
