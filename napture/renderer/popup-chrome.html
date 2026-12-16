@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en" data-nb-surface="chrome" data-nb-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'">
+  <link rel="stylesheet" href="../styles/design-system.css">
+  <link rel="stylesheet" href="popup-chrome.css">
+  <title>Napture</title>
+</head>
+<body>
+  <header id="popup-toolbar" role="toolbar" aria-label="Popup window controls">
+    <div class="popup-nav-buttons">
+      <button id="popup-back" class="popup-nav-btn" type="button" title="Go Back" aria-label="Go Back">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+      </button>
+      <button id="popup-forward" class="popup-nav-btn" type="button" title="Go Forward" aria-label="Go Forward">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="9 18 15 12 9 6"></polyline>
+        </svg>
+      </button>
+      <button id="popup-reload" class="popup-nav-btn" type="button" title="Reload" aria-label="Reload">
+        <svg class="popup-reload-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div id="popup-address" class="popup-address" role="group" aria-label="Site address">
+      <button id="popup-security" class="popup-security" type="button" data-security="unknown" aria-haspopup="dialog" aria-expanded="false" title="Site information" aria-label="Site information">
+        <svg id="popup-security-lock" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+        <svg id="popup-security-warning" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+          <line x1="12" y1="9" x2="12" y2="13"></line>
+          <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </svg>
+        <svg id="popup-security-info" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="16" x2="12" y2="12"></line>
+          <line x1="12" y1="8" x2="12.01" y2="8"></line>
+        </svg>
+      </button>
+      <div class="popup-address-text">
+        <span id="popup-address-host" class="popup-address-host"></span><span id="popup-address-path" class="popup-address-path"></span>
+      </div>
+      <div class="popup-address-loading-bar" aria-hidden="true"></div>
+    </div>
+
+    <div class="popup-window-controls">
+      <button id="popup-minimize" class="popup-win-btn" type="button" title="Minimize" aria-label="Minimize">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+      </button>
+      <button id="popup-close" class="popup-win-btn close" type="button" title="Close" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="popup-security-card" class="popup-security-card" role="dialog" aria-label="Site information" data-security="unknown" hidden>
+    <div class="popup-security-card-head">
+      <span class="popup-security-card-dot" aria-hidden="true"></span>
+      <div class="popup-security-card-copy">
+        <div id="popup-security-status" class="popup-security-status">Site information</div>
+        <div id="popup-security-host" class="popup-security-host"></div>
+      </div>
+    </div>
+    <div id="popup-security-url" class="popup-security-url"></div>
+  </div>
+
+  <script src="../site-palette.js"></script>
+  <script src="../popup-chrome-theme.js"></script>
+  <script src="popup-chrome.js"></script>
+</body>
+</html>

@@ -1,0 +1,350 @@
+/* Mini Napture toolbar for real popup windows. The window itself paints the
+   dynamic background; this view stays transparent outside the toolbar so the
+   site-information card can extend over the top of the page without hiding it. */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-user-drag: none;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  font-family: var(--nb-font-sans);
+  color: var(--popup-chrome-text, var(--nb-text-primary));
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  -webkit-font-smoothing: antialiased;
+}
+
+#popup-toolbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 42px;
+  padding: 0 10px;
+  background-color: var(--popup-chrome-bg, var(--nb-bg-panel-solid, #171720));
+  -webkit-app-region: drag;
+  transition: background-color 0.15s ease, color 0.3s ease;
+}
+
+.popup-nav-buttons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag;
+}
+
+.popup-nav-btn,
+.popup-win-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--nb-radius-chrome, 10px);
+  background: transparent;
+  color: var(--popup-chrome-text-secondary, var(--nb-text-secondary));
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+
+.popup-nav-btn:hover:not(:disabled),
+.popup-win-btn:hover {
+  background-color: var(--popup-chrome-control-hover, var(--popup-chrome-hover, rgba(255, 255, 255, 0.1)));
+  color: var(--popup-chrome-text, var(--nb-text-primary));
+}
+
+.popup-nav-btn:active:not(:disabled),
+.popup-win-btn:active {
+  transform: scale(0.92);
+}
+
+.popup-nav-btn:disabled {
+  color: var(--popup-chrome-text-muted, var(--nb-text-muted));
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.popup-nav-btn:focus-visible,
+.popup-win-btn:focus-visible,
+.popup-security:focus-visible {
+  outline: 2px solid var(--popup-chrome-accent, var(--nb-accent));
+  outline-offset: 1px;
+}
+
+.popup-win-btn.close:hover {
+  background-color: var(--nb-danger, #e81123);
+  color: #ffffff;
+}
+
+.popup-reload-icon {
+  display: block;
+  pointer-events: none;
+}
+
+body.is-loading #popup-reload .popup-reload-icon {
+  color: var(--popup-chrome-accent, var(--nb-accent));
+  animation: popupReloadSpin 0.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes popupReloadSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* Mini copy of the normal address bar. */
+.popup-address {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--popup-chrome-address-border, rgba(255, 255, 255, 0.09));
+  border-radius: var(--nb-radius-chrome, 10px);
+  background-color: var(--popup-chrome-address-bg, rgba(255, 255, 255, 0.05));
+  color: var(--popup-chrome-text, var(--nb-text-primary));
+  -webkit-app-region: no-drag;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.popup-address:hover {
+  border-color: var(--popup-chrome-border, rgba(255, 255, 255, 0.14));
+  background-color: var(--popup-chrome-address-hover, rgba(255, 255, 255, 0.1));
+}
+
+body.is-loading .popup-address {
+  border-color: color-mix(in srgb, var(--popup-chrome-accent, #7f8cff) 45%, transparent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--popup-chrome-accent, #7f8cff) 20%, transparent);
+}
+
+.popup-address-loading-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  opacity: 0;
+  transform: scaleY(0);
+  pointer-events: none;
+  background: linear-gradient(90deg, #6366f1 0%, #7f8cff 25%, #c084fc 50%, #f472b6 75%, #38bdf8 100%);
+  background-size: 200% 100%;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+body.is-loading .popup-address-loading-bar {
+  opacity: 1;
+  transform: scaleY(1);
+  animation: popupAddressLoading 1.6s ease-in-out infinite alternate;
+  box-shadow: 0 0 10px rgba(127, 140, 255, 0.55), 0 0 4px rgba(244, 114, 182, 0.35);
+}
+
+@keyframes popupAddressLoading {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 100% 50%; }
+}
+
+.popup-security {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--popup-chrome-text-secondary, var(--nb-text-secondary));
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.popup-security:hover {
+  background-color: var(--popup-chrome-control-hover, rgba(255, 255, 255, 0.1));
+}
+
+.popup-security[data-security="secure"] {
+  color: var(--popup-chrome-security-secure, #10b981);
+}
+
+.popup-security[data-security="insecure"] {
+  color: var(--popup-chrome-security-insecure, #f59e0b);
+}
+
+.popup-security[data-security="system"],
+.popup-security[data-security="local"] {
+  color: var(--popup-chrome-security-info, var(--nb-accent));
+}
+
+.popup-security svg[hidden] {
+  display: none !important;
+}
+
+.popup-address-text {
+  display: flex;
+  align-items: baseline;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--nb-text-base, 13px);
+  font-weight: 450;
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+
+.popup-address-host {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--popup-chrome-text, var(--nb-text-primary));
+  font-weight: var(--nb-weight-semibold, 600);
+}
+
+.popup-address-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--popup-chrome-text-muted, var(--nb-text-muted));
+  font-weight: var(--nb-weight-regular, 400);
+}
+
+.popup-window-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag;
+}
+
+.popup-win-btn {
+  width: 26px;
+  height: 26px;
+}
+
+/* Site-information card, opened from the lock/site-info button. */
+.popup-security-card {
+  position: absolute;
+  top: 38px;
+  left: 8px;
+  width: min(320px, calc(100vw - 16px));
+  padding: var(--nb-space-5, 12px);
+  border: 1px solid var(--nb-popup-border, rgba(255, 255, 255, 0.12));
+  border-radius: var(--nb-radius-xl, 14px);
+  background: var(--nb-popup-bg, #12131a);
+  color: var(--nb-popup-text, var(--nb-text-primary));
+  box-shadow: var(--nb-shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.35));
+  -webkit-app-region: no-drag;
+  z-index: 20;
+  animation: popupSecurityIn 0.14s var(--nb-ease-out, ease-out);
+}
+
+.popup-security-card[hidden] {
+  display: none !important;
+}
+
+@keyframes popupSecurityIn {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.popup-security-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.popup-security-card-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: var(--popup-chrome-security-info, var(--nb-accent));
+}
+
+.popup-security-card[data-security="secure"] .popup-security-card-dot {
+  background: var(--popup-chrome-security-secure, #10b981);
+}
+
+.popup-security-card[data-security="insecure"] .popup-security-card-dot {
+  background: var(--popup-chrome-security-insecure, #f59e0b);
+}
+
+.popup-security-card-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.popup-security-status {
+  color: var(--nb-popup-text, var(--nb-text-primary));
+  font-size: var(--nb-text-sm, 12px);
+  font-weight: var(--nb-weight-semibold, 600);
+  line-height: 1.3;
+}
+
+.popup-security-host {
+  margin-top: 2px;
+  color: var(--nb-popup-text-muted, var(--nb-text-muted));
+  font-size: var(--nb-text-xs, 11px);
+  font-weight: var(--nb-weight-medium, 500);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.popup-security-url {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--nb-popup-divider, var(--nb-border-subtle));
+  color: var(--nb-popup-text-muted, var(--nb-text-muted));
+  font-family: var(--nb-font-mono, monospace);
+  font-size: var(--nb-text-xs, 11px);
+  line-height: 1.45;
+  word-break: break-all;
+  max-height: 52px;
+  overflow: hidden;
+}
+
+/* Light page tones: keep the same compact geometry and soften the hover plate. */
+body.has-light-theme .popup-address {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+body.has-floating-gradient {
+  background-image: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
