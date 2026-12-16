@@ -135,6 +135,50 @@ describe('Chrome Extension Host', () => {
 
       expect(list[0].iconDataUrl).toBeNull();
     });
+
+    it('ignores action default icons that leave the extension folder', async () => {
+      fs.writeFileSync(path.join(mockUserDataPath, 'outside.png'), 'not an icon');
+      await loadStoredExtension({
+        action: { default_popup: '/popup.html', default_icon: '../outside.png' }
+      });
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+
+      await loadStoredExtension({
+        action: { default_popup: '/popup.html', default_icon: { '16': '../../outside.png' } }
+      });
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+    });
+
+    it('rejects non-image icon files inside the extension folder', async () => {
+      const dir = await loadStoredExtension({ icons: { '48': 'manifest.json' } });
+      fs.writeFileSync(path.join(dir, 'secret.txt'), 'local secret');
+
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+
+      await loadStoredExtension({ icons: { '48': 'secret.txt' } });
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+    });
+
+    it('rejects icon symlinks that point outside the extension folder', async () => {
+      if (process.platform === 'win32') return;
+      const outside = path.join(mockUserDataPath, 'outside.png');
+      fs.writeFileSync(outside, Buffer.from('89504e470d0a1a0a', 'hex'));
+      const dir = await loadStoredExtension({ icons: { '48': 'icon.png' } });
+      fs.symlinkSync(outside, path.join(dir, 'icon.png'));
+
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+    });
+
+    it('loads safe image icons from inside the extension folder', async () => {
+      const dir = await loadStoredExtension({ icons: { '48': '/icons/icon.png' } });
+      fs.mkdirSync(path.join(dir, 'icons'), { recursive: true });
+      const bytes = Buffer.from('89504e470d0a1a0a', 'hex');
+      fs.writeFileSync(path.join(dir, 'icons', 'icon.png'), bytes);
+
+      const list = await extensions.init();
+
+      expect(list[0].iconDataUrl).toBe('data:image/png;base64,' + bytes.toString('base64'));
+    });
   });
 
   describe('init', () => {
