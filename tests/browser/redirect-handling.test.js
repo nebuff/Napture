@@ -355,23 +355,40 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
       expect(mockWin.webContents.send).not.toHaveBeenCalled();
     });
 
-    it('shows an OAuth popup in a glance when it is opened with new-window disposition', () => {
+    it('keeps a real window for an OAuth popup that needs a real window handle', () => {
       const mockWin = liveWindow();
       const details = {
         url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test',
         disposition: 'new-window',
         frameName: '',
-        features: ''
+        features: 'width=520,height=660'
       };
 
       const result = simulateWindowOpenHandler(details, mockWin);
 
-      expect(result.action).toBe('deny');
-      expect(result.isGlance).toBe(true);
+      expect(result.action).toBe('allow');
+      expect(result.isPopup).toBe(true);
+      expect(result.isGlance).toBe(false);
       expect(mockWin.webContents.send).not.toHaveBeenCalled();
     });
 
-    it('shows an auth endpoint opened as a plain link in a glance too', () => {
+    it('keeps a real window for the Google sign-in picker opened as a popup', () => {
+      const mockWin = liveWindow();
+      const details = {
+        url: 'https://accounts.google.com/gsi/select?client_id=test&ux_mode=popup',
+        disposition: 'new-window',
+        frameName: '',
+        features: 'width=400,height=500'
+      };
+
+      const result = simulateWindowOpenHandler(details, mockWin);
+
+      expect(result.action).toBe('allow');
+      expect(result.isPopup).toBe(true);
+      expect(result.isGlance).toBe(false);
+    });
+
+    it('keeps a real window for an auth endpoint opened as a plain link too', () => {
       const mockWin = liveWindow();
       const details = {
         url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test',
@@ -381,7 +398,9 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
       };
 
       const result = simulateWindowOpenHandler(details, mockWin);
-      expect(result.isGlance).toBe(true);
+      expect(result.action).toBe('allow');
+      expect(result.isPopup).toBe(true);
+      expect(result.isGlance).toBe(false);
     });
   });
 

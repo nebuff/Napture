@@ -4,15 +4,25 @@
 // shift+click on a link), the overlay animation handshake and the small
 // message relay the opener needs. The sender checks and bookkeeping live in
 // main/glance.js.
+const { glanceTarget } = require('../glance');
+
 module.exports = function registerGlanceIpc(deps) {
   const { ipcMain, glance } = deps;
 
   // Synchronous: the page's window.open() has to return a handle right away.
   ipcMain.on('glance:open', (event, payload) => {
+    const request = payload && typeof payload === 'object' ? payload : {};
+    // A sign-in endpoint needs a real window and window.opener. Answer null so
+    // the page's own window.open() runs and the normal window-open handler
+    // gives it a real popup window instead of a glance.
+    if (glanceTarget({ url: request.url, features: request.features }) === 'window') {
+      event.returnValue = null;
+      return;
+    }
     const record = glance.open({
-      url: payload && payload.url,
-      features: payload && payload.features,
-      source: payload && payload.source,
+      url: request.url,
+      features: request.features,
+      source: request.source,
       openerContents: event.sender
     });
     event.returnValue = record ? { id: record.id, url: record.url } : null;

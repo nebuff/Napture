@@ -1,5 +1,7 @@
 'use strict';
 
+const { isAuthOrSensitiveUrl, unwrapRedirectUrl } = require('../shared-utils');
+
 // Glance: a Zen-style preview overlay drawn inside the browser window.
 //
 // Zen opens a glance as a panel over the current tab instead of a separate
@@ -89,12 +91,25 @@ function needsOwnWindow(features) {
   return false;
 }
 
+// A sign-in popup that reads a real window handle or window.opener (Google's
+// Sign in with Google picker is the common one) cannot finish inside a glance:
+// a glance page is a view with a stand-in opener and can end on a blank screen
+// after authentication. Keep those requests in a real window.
+function needsSignInWindow(details) {
+  const request = details && typeof details === 'object' ? details : {};
+  const url = typeof request.url === 'string' ? request.url.trim() : '';
+  if (!url) return false;
+  const target = unwrapRedirectUrl(url);
+  return isAuthOrSensitiveUrl(target) || isAuthOrSensitiveUrl(url);
+}
+
 // Which window a window.open() request belongs to. A glance is for links and
-// sign-in flows; a request that needs real window chrome (a payment window)
-// keeps the old real-window path.
+// ordinary popups; a sign-in endpoint or a request that needs real window
+// chrome (a payment window) keeps the old real-window path.
 function glanceTarget(details) {
   const request = details && typeof details === 'object' ? details : {};
   if (needsOwnWindow(request.features)) return 'window';
+  if (needsSignInWindow(request)) return 'window';
   return 'glance';
 }
 

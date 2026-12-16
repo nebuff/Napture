@@ -266,10 +266,59 @@ describe('glance or a real window', () => {
     expect(glanceTarget({ features: 'width=500,height=600,menubar=yes' })).toBe('window');
   });
 
-  it('sends an ordinary popup and a sign-in popup to a glance', () => {
+  it('sends an ordinary popup and a non-auth login page to a glance', () => {
     expect(glanceTarget({ features: 'width=520,height=660' })).toBe('glance');
     expect(glanceTarget({ features: '', disposition: 'new-window' })).toBe('glance');
     expect(glanceTarget({})).toBe('glance');
+    expect(glanceTarget({ url: 'https://example.com/login', features: 'width=520,height=660' })).toBe('glance');
+  });
+
+  it('keeps a real window for sign-in hosts that need a real window handle', () => {
+    expect(glanceTarget({
+      url: 'https://accounts.google.com/gsi/select?client_id=123&ux_mode=popup',
+      features: 'width=520,height=660'
+    })).toBe('window');
+    expect(glanceTarget({
+      url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=123',
+      features: 'width=520,height=660'
+    })).toBe('window');
+    expect(glanceTarget({
+      url: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+      features: 'width=520,height=660'
+    })).toBe('window');
+    expect(glanceTarget({
+      url: 'https://www.google.com/url?q=https%3A%2F%2Faccounts.google.com%2Fgsi%2Fselect',
+      features: 'width=520,height=660'
+    })).toBe('window');
+  });
+});
+
+describe('glance popup target selection', () => {
+  const registerGlanceIpc = require('../../napture/main/ipc/glance');
+
+  it('declines a glance for a sign-in popup so the page gets a real window', () => {
+    const ipcMain = makeEmitter({});
+    const controller = { open: jest.fn(() => ({ id: 'glance-1', url: 'https://example.com/login' })) };
+    registerGlanceIpc({ ipcMain, glance: controller });
+
+    const authEvent = { sender: {}, returnValue: undefined };
+    ipcMain.emit('glance:open', authEvent, {
+      url: 'https://accounts.google.com/gsi/select?client_id=123',
+      features: 'width=520,height=660'
+    });
+    expect(authEvent.returnValue).toBeNull();
+    expect(controller.open).not.toHaveBeenCalled();
+
+    const pageEvent = { sender: {}, returnValue: undefined };
+    ipcMain.emit('glance:open', pageEvent, {
+      url: 'https://example.com/login',
+      features: 'width=520,height=660'
+    });
+    expect(pageEvent.returnValue).toEqual({ id: 'glance-1', url: 'https://example.com/login' });
+    expect(controller.open).toHaveBeenCalledWith(expect.objectContaining({
+      url: 'https://example.com/login',
+      features: 'width=520,height=660'
+    }));
   });
 });
 
