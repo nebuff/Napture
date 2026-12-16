@@ -169,7 +169,21 @@ function unzipCrx(crxBuffer) {
   return crxBuffer.slice(zipOffset);
 }
 
-function pickIconPath(manifest) {
+const ICON_MIME_TYPES = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon'
+};
+
+function isSafeIconFile(filePath) {
+  return Boolean(ICON_MIME_TYPES[path.extname(filePath).toLowerCase()]);
+}
+
+function pickIconPaths(manifest) {
   const action = manifest.action || manifest.browser_action || {};
   const candidates = [];
   const collect = (value) => {
@@ -184,17 +198,39 @@ function pickIconPath(manifest) {
   };
   collect(action.default_icon);
   collect(manifest.icons);
-  return candidates[0] || null;
+  return candidates;
+}
+
+// Resolve a manifest icon to a real image file inside the extension folder.
+// Reject paths that leave the folder, symlinks that point outside it, and files
+// that are not one of the supported image formats.
+function resolveIconFile(dir, relativePath) {
+  if (typeof relativePath !== 'string' || !relativePath) return null;
+  const candidate = resolveInsideDir(dir, relativePath);
+  if (!candidate || !isSafeIconFile(candidate)) return null;
+  let realRoot;
+  let realTarget;
+  try {
+    realRoot = fs.realpathSync(path.resolve(dir));
+    realTarget = fs.realpathSync(candidate);
+  } catch (e) {
+    return null;
+  }
+  if (!isPathInside(realRoot, realTarget)) return null;
+  if (!isSafeIconFile(realTarget)) return null;
+  try {
+    if (!fs.statSync(realTarget).isFile()) return null;
+  } catch (e) {
+    return null;
+  }
+  return realTarget;
 }
 
 function toDataUrl(filePath) {
+  const mime = ICON_MIME_TYPES[path.extname(filePath).toLowerCase()];
+  if (!mime) return null;
   try {
     const buffer = fs.readFileSync(filePath);
-    const ext = path.extname(filePath).toLowerCase();
-    const mime = ext === '.svg' ? 'image/svg+xml'
-      : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg'
-        : ext === '.webp' ? 'image/webp'
-          : 'image/png';
     return 'data:' + mime + ';base64,' + buffer.toString('base64');
   } catch (e) {
     return null;
@@ -205,8 +241,11 @@ function describe(extension, dir) {
   const manifest = extension.manifest || {};
   const action = manifest.action || manifest.browser_action || null;
   const popup = action && typeof action.default_popup === 'string' ? action.default_popup.replace(/^\//, '') : null;
-  const iconRel = pickIconPath(manifest);
-  const iconPath = iconRel ? resolveInsideDir(dir, iconRel) : null;
+  let iconPath = null;
+  for (const iconRel of pickIconPaths(manifest)) {
+    iconPath = resolveIconFile(dir, iconRel);
+    if (iconPath) break;
+  }
   return {
     id: extension.id,
     name: extension.name || manifest.name || extension.id,
