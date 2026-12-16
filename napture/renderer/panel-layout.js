@@ -85,7 +85,7 @@
     separator: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="4" x2="12" y2="20"></line></svg>',
     link: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>',
     extension: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v4a3 3 0 1 0 0 6v4H9v-4a3 3 0 1 0 0-6z"></path></svg>',
-    collapse: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="5" height="16" rx="1.5" fill="currentColor" stroke="none"></rect><polyline points="18.5 7.5 14 12 18.5 16.5"></polyline><polyline points="14 7.5 9.5 12 14 16.5"></polyline></svg>',
+    collapse: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line></svg>',
     active: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"></path></svg>',
     music: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="16" cy="16" r="3"></circle></svg>',
     update: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="6 11 12 5 18 11"></polyline></svg>',
@@ -1326,27 +1326,15 @@
     return layout.panels.find((panel) => isCollapsiblePanel(panel)) || null;
   }
 
-  // A solid bar marks the panel edge and two bold chevrons show the move.
-  // They point toward the edge to collapse, and away from it to expand.
+  // Same outline panel mark as the other Napture icons. The divider sits at
+  // the target edge, closer to the edge while collapsed so the icon shows
+  // both the side and the state without any arrows.
   function collapsePanelIcon(edge, collapsed) {
     const right = edge === 'right';
-    const bar = right
-      ? '<rect x="16" y="4" width="5" height="16" rx="1.5" fill="currentColor" stroke="none"></rect>'
-      : '<rect x="3" y="4" width="5" height="16" rx="1.5" fill="currentColor" stroke="none"></rect>';
-    let chevrons;
-    if (right) {
-      chevrons = collapsed
-        ? ['13 7.5 9.5 12 13 16.5', '9.5 7.5 6 12 9.5 16.5']
-        : ['6.5 7.5 10 12 6.5 16.5', '10 7.5 13.5 12 10 16.5'];
-    } else {
-      chevrons = collapsed
-        ? ['11 7.5 14.5 12 11 16.5', '14.5 7.5 18 12 14.5 16.5']
-        : ['17.5 7.5 14 12 17.5 16.5', '14 7.5 10.5 12 14 16.5'];
-    }
-    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' +
-      bar +
-      '<polyline points="' + chevrons[0] + '"></polyline>' +
-      '<polyline points="' + chevrons[1] + '"></polyline>' +
+    const dividerX = right ? (collapsed ? 18 : 15) : (collapsed ? 6 : 9);
+    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<rect x="3" y="4" width="18" height="16" rx="2"></rect>' +
+      '<line x1="' + dividerX + '" y1="4" x2="' + dividerX + '" y2="20"></line>' +
     '</svg>';
   }
 
