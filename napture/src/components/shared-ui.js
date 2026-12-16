@@ -48,6 +48,26 @@ function getAlphaSafeBlurScript() {
   return '';
 }
 
+const FAVICON_CONTRAST_PATH = path.join(__dirname, '..', '..', 'favicon-contrast.js');
+
+let _cachedFaviconContrastScript = null;
+
+/**
+ * The favicon contrast runtime (napture/favicon-contrast.js), inlined for
+ * generated native menus so light favicons get the same dark plate as tabs.
+ */
+function getFaviconContrastScript() {
+  if (_cachedFaviconContrastScript) return _cachedFaviconContrastScript;
+  try {
+    const source = fs.readFileSync(FAVICON_CONTRAST_PATH, 'utf8');
+    _cachedFaviconContrastScript = `<script>\n${source}\n</script>`;
+    return _cachedFaviconContrastScript;
+  } catch (e) {
+    console.error('[FaviconContrast] Failed to load favicon-contrast.js:', e);
+  }
+  return '';
+}
+
 const SCROLL_MASK_PATH = path.join(__dirname, '..', '..', 'scroll-mask.js');
 
 let _cachedScrollMaskScript = null;
@@ -155,6 +175,7 @@ module.exports = {
   getSharedDesignSystemCss,
   getSharedScrollMaskScript,
   getAlphaSafeBlurScript,
+  getFaviconContrastScript,
   getSystemPageThemeScript,
   generateCommonHead
 };

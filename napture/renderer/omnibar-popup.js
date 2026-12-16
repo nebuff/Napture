@@ -61,6 +61,20 @@ function escapeHtml(str) {
   return popupDomUtils.escapeHtml(str);
 }
 
+// Light favicons in menu rows get the same dark plate as tab favicons.
+const popupFaviconContrast = (window.NaptureFaviconContrast && window.naptureAPI && typeof window.naptureAPI.loadFaviconImage === 'function')
+  ? window.NaptureFaviconContrast.createFaviconContrastController({
+      loadImage: (url) => window.naptureAPI.loadFaviconImage(url)
+    })
+  : null;
+function applyMenuFaviconContrast(root) {
+  if (!popupFaviconContrast || !root || typeof root.querySelectorAll !== 'function') return;
+  root.querySelectorAll('.nb-menu__icon').forEach((icon) => {
+    const img = icon.querySelector('img');
+    popupFaviconContrast.apply(icon, img ? img.getAttribute('src') : null);
+  });
+}
+
 function getFaviconForUrl(url) {
   if (!url) return '';
   try {
@@ -132,6 +146,7 @@ window.updateContent = function(html, isLight) {
   });
 
   container.innerHTML = html;
+  applyMenuFaviconContrast(container);
   reportHeight(true);
 };
 
@@ -143,9 +158,13 @@ window.refreshContent = function(html) {
   if (isDraggingDownload) return;
   const container = document.getElementById('popup-container');
   if (!container) return;
-  container.innerHTML = html;
+    container.innerHTML = html;
+  applyMenuFaviconContrast(container);
   reportHeight(true);
 };
+
+
+
 
 // The view opens one pixel tall and gets its position and size from this
 // report, so the opening report must always be sent, even when the new menu has
@@ -436,6 +455,7 @@ async function refreshDownloadsList() {
   const fragment = document.createDocumentFragment();
   shown.forEach(item => fragment.appendChild(buildDownloadRow(item)));
   listEl.appendChild(fragment);
+  applyMenuFaviconContrast(listEl);
   reportHeight(true);
 }
 
@@ -539,6 +559,7 @@ function renderHistoryItems(items) {
   });
 
   listEl.appendChild(fragment);
+  applyMenuFaviconContrast(listEl);
   reportHeight(true);
 }
 

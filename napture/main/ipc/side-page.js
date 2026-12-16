@@ -27,7 +27,9 @@ module.exports = function registerSidePageIpc(deps) {
     getCachedMediaInfo,
     setCachedMediaInfo,
     getLastActiveMediaTabId,
-    setLastActiveMediaTabId
+    setLastActiveMediaTabId,
+    closeGlanceForTab,
+    layoutGlanceForWindow
   } = deps;
 
   const OFFSCREEN_X = -10000;
@@ -69,11 +71,77 @@ module.exports = function registerSidePageIpc(deps) {
     }
   }
 
+  function getNavigationState(record) {
+    const wc = record && record.view && record.view.webContents;
+    const fallback = { canGoBack: false, canGoForward: false };
+    if (!wc || wc.isDestroyed()) return fallback;
+    try {
+      const history = wc.navigationHistory;
+      if (history && typeof history.canGoBack === 'function') {
+        return {
+          canGoBack: !!history.canGoBack(),
+          canGoForward: typeof history.canGoForward === 'function' ? !!history.canGoForward() : false
+        };
+      }
+    } catch (e) {}
+    try {
+      return {
+        canGoBack: typeof wc.canGoBack === 'function' ? !!wc.canGoBack() : false,
+        canGoForward: typeof wc.canGoForward === 'function' ? !!wc.canGoForward() : false
+      };
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function sendSidePageState(win, record) {
+    if (!win || win.isDestroyed() || !record || !win.webContents || win.webContents.isDestroyed()) return;
+    const wc = record.view && record.view.webContents;
+    const nav = getNavigationState(record);
+    let url = record.url || '';
+    let title = '';
+    if (wc && !wc.isDestroyed()) {
+      try { url = wc.getURL() || url; } catch (e) {}
+      try { title = wc.getTitle() || ''; } catch (e) {}
+    }
+    try {
+      win.webContents.send('side-page-state', {
+        widgetId: record.widgetId || null,
+        url: url,
+        title: title,
+        loading: !!record.loading,
+        canGoBack: nav.canGoBack,
+        canGoForward: nav.canGoForward
+      });
+    } catch (e) {}
+  }
+
+  function navigateRecord(record, action) {
+    const wc = record && record.view && record.view.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    try {
+      if (action === 'back') {
+        if (wc.navigationHistory && typeof wc.navigationHistory.goBack === 'function') wc.navigationHistory.goBack();
+        else if (typeof wc.goBack === 'function') wc.goBack();
+      } else if (action === 'forward') {
+        if (wc.navigationHistory && typeof wc.navigationHistory.goForward === 'function') wc.navigationHistory.goForward();
+        else if (typeof wc.goForward === 'function') wc.goForward();
+      } else if (action === 'reload') {
+        if (typeof wc.reload === 'function') wc.reload();
+      }
+    } catch (e) {}
+  }
+
   // Keep the live view loaded but offscreen, like a background tab. Audio and
   // page state keep running; showing it again reuses the same document.
   function parkRecord(win, record) {
     if (!record) return;
     record.visible = false;
+    try {
+      if (typeof closeGlanceForTab === 'function' && record.tabId) {
+        closeGlanceForTab(record.tabId, { keepFocus: true });
+      }
+    } catch (e) {}
     const view = record.view;
     if (!isViewAlive(view)) return;
     try {
@@ -94,6 +162,9 @@ module.exports = function registerSidePageIpc(deps) {
       if (state.sidePages) state.sidePages.delete(record.key);
     }
     if (record.tabId) {
+      try {
+        if (typeof closeGlanceForTab === 'function') closeGlanceForTab(record.tabId, { keepFocus: true });
+      } catch (e) {}
       try { stopMediaVideoStream(record.tabId); } catch (e) {}
       try { mediaSessionTabIds && mediaSessionTabIds.delete(record.tabId); } catch (e) {}
       try { mediaFrameByTabId && mediaFrameByTabId.delete(record.tabId); } catch (e) {}
@@ -149,12 +220,27 @@ module.exports = function registerSidePageIpc(deps) {
       side: data.side === 'left' ? 'left' : 'right',
       widgetId: data.widgetId || null,
       visible: false,
+      loading: false,
       bounds: normalizeBounds(data.bounds)
     };
     tabViews.set(tabId, view);
     setupTabView(view, tabId, win);
 
     const webContents = view.webContents;
+    const refreshState = () => {
+      if (state.sidePage === record) sendSidePageState(win, record);
+    };
+    webContents.on('did-navigate', refreshState);
+    webContents.on('did-navigate-in-page', refreshState);
+    webContents.on('page-title-updated', refreshState);
+    webContents.on('did-start-loading', () => {
+      record.loading = true;
+      refreshState();
+    });
+    webContents.on('did-stop-loading', () => {
+      record.loading = false;
+      refreshState();
+    });
     webContents.on('before-input-event', (event, input) => {
       if (input && input.type === 'keyDown' && input.key === 'Escape' && !win.isDestroyed()) {
         if (state.sidePage !== record) return;
@@ -197,6 +283,7 @@ module.exports = function registerSidePageIpc(deps) {
     }
     try { view.setBounds(bounds); } catch (e) {}
     setViewBackgroundThrottled(view, false);
+    sendSidePageState(win, record);
     return true;
   }
 
@@ -286,6 +373,39 @@ module.exports = function registerSidePageIpc(deps) {
       try { win.contentView.addChildView(record.view, 0); } catch (e) {}
     }
     try { record.view.setBounds(next); } catch (e) {}
+    try {
+      if (typeof layoutGlanceForWindow === 'function') layoutGlanceForWindow(win);
+    } catch (e) {}
+  });
+
+  function activeRecordForEvent(event) {
+    const win = senderWindow(event);
+    if (!win || win.isDestroyed()) return null;
+    const state = getWindowState(win);
+    const record = state && state.sidePage;
+    if (!record || !isViewAlive(record.view)) return null;
+    return { win: win, record: record };
+  }
+
+  ipcMain.on('side-page:back', (event) => {
+    const active = activeRecordForEvent(event);
+    if (!active) return;
+    navigateRecord(active.record, 'back');
+    sendSidePageState(active.win, active.record);
+  });
+
+  ipcMain.on('side-page:forward', (event) => {
+    const active = activeRecordForEvent(event);
+    if (!active) return;
+    navigateRecord(active.record, 'forward');
+    sendSidePageState(active.win, active.record);
+  });
+
+  ipcMain.on('side-page:reload', (event) => {
+    const active = activeRecordForEvent(event);
+    if (!active) return;
+    navigateRecord(active.record, 'reload');
+    sendSidePageState(active.win, active.record);
   });
 
   ipcMain.on('side-page:close', (event) => {

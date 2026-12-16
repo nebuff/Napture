@@ -143,6 +143,7 @@ body {
 .g-panel { padding: 20px 22px; }
 /* Match the shared page glass over the window material. */
 html.has-window-material[data-nb-surface="page"] .g-panel,
+html.has-window-material[data-nb-surface="page"] .g-sort,
 html.has-window-material[data-nb-surface="page"] .g-card,
 html.has-window-material[data-nb-surface="page"] .g-book,
 html.has-window-material[data-nb-surface="page"] .g-device,

@@ -2,7 +2,7 @@
 // omnibar popup, page colour picker and permission prompts) plus the IPC
 // channels they own. The main process supplies window/tab state through the
 // factory contract so this module never reaches back into main.js.
-const { getAlphaSafeBlurScript } = require('../src/components/shared-ui');
+const { getAlphaSafeBlurScript, getFaviconContrastScript } = require('../src/components/shared-ui');
 
 module.exports = function createOverlays(deps) {
   const {
@@ -821,6 +821,7 @@ function ensureContextMenuOverlay(win, state) {
     <div class="nb-menu nb-menu--submenu is-hidden" id="submenuContainer" role="menu"></div>
   </div>
   ${getAlphaSafeBlurScript()}
+  ${getFaviconContrastScript()}
   <script>
     const POPUP_TOKENS = ${JSON.stringify(sitePalette.POPUP_TOKENS)};
     const MENU_STEP = ${MENU_GEOMETRY.submenuGap + MENU_GEOMETRY.width};
@@ -840,6 +841,21 @@ function ensureContextMenuOverlay(win, state) {
     function triggerAction(index) {
       if (window.naptureAPI && window.naptureAPI.contextMenuAction) {
         window.naptureAPI.contextMenuAction(index);
+      }
+    }
+
+    // Light favicons in menu rows get the same dark plate as tab favicons.
+    var menuFaviconContrast = (window.NaptureFaviconContrast && window.naptureAPI && typeof window.naptureAPI.loadFaviconImage === 'function')
+      ? window.NaptureFaviconContrast.createFaviconContrastController({
+          loadImage: function(url) { return window.naptureAPI.loadFaviconImage(url); }
+        })
+      : null;
+    function applyMenuFaviconContrast(root) {
+      if (!menuFaviconContrast || !root || typeof root.querySelectorAll !== 'function') return;
+      var icons = root.querySelectorAll('.nb-menu__icon');
+      for (var i = 0; i < icons.length; i++) {
+        var img = icons[i].querySelector('img');
+        menuFaviconContrast.apply(icons[i], img ? img.getAttribute('src') : null);
       }
     }
     // Every nesting level gets its own panel, so Download Media › Audio › MP3 ›
@@ -900,6 +916,7 @@ function ensureContextMenuOverlay(win, state) {
       if (item.getAttribute('aria-expanded') === 'true') return;
       closeFrom(level + 2);
       panel.innerHTML = data.html;
+      applyMenuFaviconContrast(panel);
       placePanel(panel, level + 1);
       panel.classList.remove('is-hidden');
       // Line the panel up with the row that opened it, inside this overlay.
@@ -947,6 +964,7 @@ function ensureContextMenuOverlay(win, state) {
       }
       closeSubmenu();
       container.innerHTML = html;
+      applyMenuFaviconContrast(container);
       container.classList.remove('is-hidden');
       placePanel(container, 0);
       // The overlay is sized for the parent menu plus its nested panels. When

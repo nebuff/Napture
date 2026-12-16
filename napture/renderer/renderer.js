@@ -798,21 +798,41 @@ function ensureSidePageElement() {
   page.className = 'side-page hidden';
   page.setAttribute('aria-label', 'Side page');
   page.innerHTML = '<div class="side-page-header">' +
-      '<span class="side-page-title"></span>' +
-      '<button type="button" class="side-page-close" id="side-page-close" title="Close side page" aria-label="Close side page">' +
-        '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>' +
-      '</button>' +
+      '<div class="side-page-toolbar" role="toolbar" aria-label="Side page toolbar">' +
+        '<button type="button" class="side-page-toolbar-btn" id="side-page-back" title="Go Back" aria-label="Go Back" data-i18n-title="go_back" data-i18n-aria-label="go_back" disabled>' +
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>' +
+        '</button>' +
+        '<button type="button" class="side-page-toolbar-btn" id="side-page-forward" title="Go Forward" aria-label="Go Forward" data-i18n-title="go_forward" data-i18n-aria-label="go_forward" disabled>' +
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>' +
+        '</button>' +
+        '<button type="button" class="side-page-toolbar-btn" id="side-page-reload" title="Reload Page" aria-label="Reload Page" data-i18n-title="reload_page" data-i18n-aria-label="reload_page">' +
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path></svg>' +
+        '</button>' +
+      '</div>' +
     '</div>' +
     '<div class="side-page-body" id="side-page-body"></div>' +
     '<div class="side-page-resizer" id="side-page-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag to resize sidebar (double-click to reset)" tabindex="0"></div>';
   const mainContainer = document.getElementById('main-container');
   if (mainContainer) mainContainer.appendChild(page);
   else document.body.appendChild(page);
-  const closeBtn = page.querySelector('#side-page-close');
-  if (closeBtn) closeBtn.addEventListener('click', (event) => {
+  if (typeof applyTranslations === 'function') applyTranslations(page);
+  const backBtn = page.querySelector('#side-page-back');
+  if (backBtn) backBtn.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    closeSidePage();
+    if (window.naptureAPI && typeof window.naptureAPI.sidePageBack === 'function') window.naptureAPI.sidePageBack();
+  });
+  const forwardBtn = page.querySelector('#side-page-forward');
+  if (forwardBtn) forwardBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (window.naptureAPI && typeof window.naptureAPI.sidePageForward === 'function') window.naptureAPI.sidePageForward();
+  });
+  const reloadBtn = page.querySelector('#side-page-reload');
+  if (reloadBtn) reloadBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (window.naptureAPI && typeof window.naptureAPI.sidePageReload === 'function') window.naptureAPI.sidePageReload();
   });
   const resizer = page.querySelector('#side-page-resizer');
   if (resizer) bindSidePageResizer(page, resizer);
@@ -867,6 +887,18 @@ function scheduleSidePageBounds() {
   setTimeout(run, 120);
 }
 
+function updateSidePageNavState(state) {
+  if (!state) return;
+  const page = document.getElementById('side-page');
+  if (!page) return;
+  const backBtn = page.querySelector('#side-page-back');
+  if (backBtn) backBtn.disabled = !state.canGoBack;
+  const forwardBtn = page.querySelector('#side-page-forward');
+  if (forwardBtn) forwardBtn.disabled = !state.canGoForward;
+  const toolbar = page.querySelector('.side-page-toolbar');
+  if (toolbar && state.title) toolbar.title = state.title;
+}
+
 function openSidePage(options) {
   if (!options || !options.url) return;
   const side = options.side === 'left' ? 'left' : 'right';
@@ -877,8 +909,7 @@ function openSidePage(options) {
   page.classList.toggle('side-page--right', side !== 'left');
   page.dataset.side = side;
   applySidePageWidth(page);
-  const titleEl = page.querySelector('.side-page-title');
-  if (titleEl) titleEl.textContent = options.title || options.url;
+  updateSidePageNavState({ canGoBack: false, canGoForward: false });
   const body = page.querySelector('.side-page-body');
   if (body) body.dataset.url = options.url;
   activeSidePage = {
@@ -962,6 +993,14 @@ function toggleSideLink(item) {
 if (window.naptureAPI && typeof window.naptureAPI.onSidePageClosed === 'function') {
   window.naptureAPI.onSidePageClosed(() => {
     if (activeSidePage) closeSidePage();
+  });
+}
+
+if (window.naptureAPI && typeof window.naptureAPI.onSidePageState === 'function') {
+  window.naptureAPI.onSidePageState((state) => {
+    if (!activeSidePage || !state) return;
+    if (activeSidePage.widgetId && state.widgetId && state.widgetId !== activeSidePage.widgetId) return;
+    updateSidePageNavState(state);
   });
 }
 
@@ -9450,7 +9489,6 @@ if (typeof module !== 'undefined' && module.exports) {
 
   let overlayEl = document.getElementById('remote-tab-overlay');
   if (!overlayEl) {
-    const viewport = document.getElementById('viewport-container') || document.getElementById('viewport-placeholder') || document.body;
     overlayEl = document.createElement('div');
     overlayEl.id = 'remote-tab-overlay';
     overlayEl.innerHTML = `
@@ -9475,12 +9513,15 @@ if (typeof module !== 'undefined' && module.exports) {
         </div>
       </div>`;
     try {
-      const vp = document.getElementById('viewport-container');
-      if (vp) {
-        if (getComputedStyle(vp).position === 'static') vp.style.position = 'relative';
-        vp.appendChild(overlayEl);
+      // Mount inside the placeholder so the overlay has the same bounds and
+      // rounded corners as the native page view. Mounting it on the padded
+      // #viewport-container made it spill over the right and bottom gutter.
+      const host = document.getElementById('viewport-placeholder') || document.getElementById('viewport-container');
+      if (host) {
+        if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+        host.appendChild(overlayEl);
       } else {
-        (document.getElementById('viewport-placeholder') || document.body).appendChild(overlayEl);
+        document.body.appendChild(overlayEl);
       }
     } catch (e) {}
   }
@@ -9493,6 +9534,14 @@ if (typeof module !== 'undefined' && module.exports) {
 
   let currentRemoteTabId = null;
   let currentRemoteSourceId = null;
+  let remoteCheckSeq = 0;
+
+  function getActiveTabId() {
+    try {
+      return (typeof window !== 'undefined' && window.activeTabId)
+        || (typeof activeTabId !== 'undefined' ? activeTabId : null);
+    } catch (e) { return null; }
+  }
 
   function getTabById(id) {
     try {
@@ -9501,7 +9550,8 @@ if (typeof module !== 'undefined' && module.exports) {
     } catch (e) { return null; }
   }
 
-  async function showRemoteOverlay(tabId, info) {
+  async function showRemoteOverlay(tabId, info, seq) {
+    if (seq !== undefined && seq !== remoteCheckSeq) return;
     currentRemoteTabId = tabId;
     currentRemoteSourceId = (info && info.sourceTabId) || tabId;
     const tab = getTabById(tabId);
@@ -9539,21 +9589,31 @@ if (typeof module !== 'undefined' && module.exports) {
       bgEl.style.backgroundImage = '';
       try {
         if (window.naptureAPI && window.naptureAPI.getTabPreview) {
-          const preview = await window.naptureAPI.getTabPreview(currentRemoteSourceId);
-          if (preview && currentRemoteTabId === tabId) bgEl.style.backgroundImage = `url("${preview}")`;
+          const sourceId = currentRemoteSourceId;
+          const preview = await window.naptureAPI.getTabPreview(sourceId);
+          if (seq !== undefined && seq !== remoteCheckSeq) return;
+          if (preview && currentRemoteTabId === tabId && currentRemoteSourceId === sourceId) {
+            bgEl.style.backgroundImage = `url("${preview}")`;
+          }
         }
       } catch (e) {}
     }
+    if (seq !== undefined && seq !== remoteCheckSeq) return;
     overlayEl.classList.add('visible');
   }
 
   function hideRemoteOverlay() {
+    // Invalidate any in-flight remote check so it cannot re-show the overlay
+    // after the user moved to a local tab or dismissed it.
+    remoteCheckSeq++;
     currentRemoteTabId = null;
     currentRemoteSourceId = null;
     overlayEl.classList.remove('visible');
   }
 
   async function checkAndShowRemote(tabId) {
+    const seq = ++remoteCheckSeq;
+    const isCurrent = () => seq === remoteCheckSeq && (!tabId || getActiveTabId() === tabId);
     if (!tabId) { hideRemoteOverlay(); return; }
     const tab = getTabById(tabId);
     // Explicit remote placeholder always shows overlay
@@ -9562,15 +9622,18 @@ if (typeof module !== 'undefined' && module.exports) {
       try {
         if (window.naptureAPI && window.naptureAPI.getTabOwner) {
           const owner = await window.naptureAPI.getTabOwner(tab.remoteSourceId || tabId);
+          if (!isCurrent()) return;
           if (owner && owner.found) { info.title = owner.title || info.title; info.url = owner.url || info.url; info.favicon = owner.favicon || info.favicon; }
           else if (window.naptureAPI.getTabOwnerByUrl && tab.url) {
             const byUrl = await window.naptureAPI.getTabOwnerByUrl(tab.url);
+            if (!isCurrent()) return;
             if (byUrl && byUrl.found) { info.sourceTabId = byUrl.tabId; currentRemoteSourceId = byUrl.tabId; info.title = byUrl.title || info.title; info.favicon = byUrl.favicon || info.favicon; }
             else { hideRemoteOverlay(); return; }
           } else { hideRemoteOverlay(); return; }
         }
       } catch (e) {}
-      await showRemoteOverlay(tabId, info);
+      if (!isCurrent()) return;
+      await showRemoteOverlay(tabId, info, seq);
       return;
     }
     try {
@@ -9578,10 +9641,11 @@ if (typeof module !== 'undefined' && module.exports) {
       // 1) same tab id owned elsewhere (shared bookmark id)
       if (window.naptureAPI.getTabOwner) {
         const owner = await window.naptureAPI.getTabOwner(tabId);
+        if (!isCurrent()) return;
         if (owner && owner.found && !owner.ownedByRequester) {
           const t = getTabById(tabId);
           if (t) { t.isRemote = true; t.remoteSourceId = tabId; }
-          await showRemoteOverlay(tabId, { title: owner.title, url: owner.url, favicon: owner.favicon, sourceTabId: tabId });
+          await showRemoteOverlay(tabId, { title: owner.title, url: owner.url, favicon: owner.favicon, sourceTabId: tabId }, seq);
           return;
         }
       }
@@ -9591,18 +9655,19 @@ if (typeof module !== 'undefined' && module.exports) {
         const isWelcome = !clean || clean === 'about:blank' || clean.includes('napture://welcome');
         if (!isWelcome) {
           const byUrl = await window.naptureAPI.getTabOwnerByUrl(tab.url);
+          if (!isCurrent()) return;
           if (byUrl && byUrl.found && !byUrl.ownedByRequester && byUrl.tabId !== tabId) {
             // Duplicate URL: keep current tab id but remember remote source for Focus here
-            await showRemoteOverlay(tabId, { title: byUrl.title, url: byUrl.url, favicon: byUrl.favicon, sourceTabId: byUrl.tabId });
-            // stash duplicate mapping
-            currentRemoteSourceId = byUrl.tabId;
+            await showRemoteOverlay(tabId, { title: byUrl.title, url: byUrl.url, favicon: byUrl.favicon, sourceTabId: byUrl.tabId }, seq);
             return;
           }
         }
       }
     } catch (e) {}
-    // Local tab: hide overlay if it was for another tab
-    if (!currentRemoteTabId || currentRemoteTabId === tabId) hideRemoteOverlay();
+    if (seq !== remoteCheckSeq) return;
+    // The checked tab is local (for example a new tab): never leave another
+    // tab's overlay covering it.
+    hideRemoteOverlay();
   }
 
   async function focusRemoteHere() {
@@ -9645,7 +9710,7 @@ if (typeof module !== 'undefined' && module.exports) {
     } catch (e) {} finally {
       try { hideRemoteOverlay(); } catch (e) {}
       if (focusBtn) { focusBtn.disabled = false; focusBtn.textContent = t('remote_tab_focus'); }
-      setTimeout(() => { try { checkAndShowRemote(window.activeTabId || (typeof activeTabId !== 'undefined' ? activeTabId : null)); } catch (e) {} }, 300);
+      setTimeout(() => { try { checkAndShowRemote(getActiveTabId()); } catch (e) {} }, 300);
     }
   }
 
@@ -9658,6 +9723,13 @@ if (typeof module !== 'undefined' && module.exports) {
       const origSwitch = switchTab;
       const wrapped = function(tabId, ...rest) {
         const r = origSwitch.call(this, tabId, ...rest);
+        // A local tab switch must clear the previous remote overlay right away
+        // (creating a new tab does this through switchTab). Remote placeholders
+        // keep it until the async ownership check resolves.
+        try {
+          const nextTab = getTabById(tabId);
+          if (!nextTab || !nextTab.isRemote) hideRemoteOverlay();
+        } catch (e) {}
         setTimeout(() => { checkAndShowRemote(tabId); }, 60);
         setTimeout(() => { checkAndShowRemote(tabId); }, 400);
         return r;

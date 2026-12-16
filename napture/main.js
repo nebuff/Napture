@@ -1053,6 +1053,17 @@ const handleContextMenu = (e, params, targetWebContents) => {
           try { targetBounds = activeView.getBounds(); } catch (err) { targetBounds = null; }
         }
       }
+      if (!targetBounds && state) {
+        const matchesView = (record) => !!(record && record.view && record.view.webContents === targetWebContents);
+        const sideRecord = matchesView(state.sidePage)
+          ? state.sidePage
+          : (state.sidePages && typeof state.sidePages.values === 'function'
+            ? Array.from(state.sidePages.values()).find(matchesView)
+            : null);
+        if (sideRecord) {
+          try { targetBounds = sideRecord.view.getBounds(); } catch (err) { targetBounds = sideRecord.bounds || null; }
+        }
+      }
       if (!targetBounds) {
         try { targetBounds = glance.boundsForContents(targetWebContents); } catch (err) { targetBounds = null; }
       }
@@ -6962,7 +6973,9 @@ require('./main/ipc/side-page')({
   getCachedMediaInfo: () => cachedMediaInfo,
   setCachedMediaInfo: (value) => { cachedMediaInfo = value; },
   getLastActiveMediaTabId: () => lastActiveMediaTabId,
-  setLastActiveMediaTabId: (value) => { lastActiveMediaTabId = value; }
+  setLastActiveMediaTabId: (value) => { lastActiveMediaTabId = value; },
+  closeGlanceForTab: (tabId, options) => glance.closeForTab(tabId, options || {}),
+  layoutGlanceForWindow: (win) => { try { glance.layoutForWindow(win); } catch (e) {} }
 });
 
 

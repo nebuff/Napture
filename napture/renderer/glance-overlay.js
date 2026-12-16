@@ -49,6 +49,14 @@
   const buttons = document.getElementById('glance-buttons');
   const closeBtn = document.getElementById('glance-close');
   const expandBtn = document.getElementById('glance-expand');
+  // A sidebar glance uses its own pill in the sidebar header, so the overlay's
+  // floating action buttons stay hidden during the open and close animation.
+  const sidebarGlance = !!cfg.sidePage;
+  if (sidebarGlance && buttons) {
+    buttons.hidden = true;
+    buttons.style.display = 'none';
+    buttons.setAttribute('aria-hidden', 'true');
+  }
 
   const prefersReduced = (() => {
     try {
@@ -447,6 +455,7 @@
   }
 
   function scheduleButtons() {
+    if (sidebarGlance) return;
     if (state.buttonsTimer) clearTimeout(state.buttonsTimer);
     const delay = state.reduced ? 0 : Math.max(0, duration - BUTTON_ANIMATION_DURATION);
     state.buttonsTimer = setTimeout(() => {

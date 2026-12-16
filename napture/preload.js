@@ -379,10 +379,18 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   openSidePage: (payload) => ipcRenderer.send('side-page:open', payload),
   setSidePageBounds: (bounds) => ipcRenderer.send('side-page:set-bounds', bounds),
   closeSidePage: () => ipcRenderer.send('side-page:close'),
+  sidePageBack: () => ipcRenderer.send('side-page:back'),
+  sidePageForward: () => ipcRenderer.send('side-page:forward'),
+  sidePageReload: () => ipcRenderer.send('side-page:reload'),
   onSidePageClosed: (callback) => {
     const subscription = () => callback();
     ipcRenderer.on('side-page-closed', subscription);
     return () => ipcRenderer.removeListener('side-page-closed', subscription);
+  },
+  onSidePageState: (callback) => {
+    const subscription = (event, state) => callback(state);
+    ipcRenderer.on('side-page-state', subscription);
+    return () => ipcRenderer.removeListener('side-page-state', subscription);
   },
   onActivateTab: (callback) => {
     const subscription = (event, data) => callback(data);

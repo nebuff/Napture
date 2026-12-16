@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en" data-nb-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="stylesheet" href="../styles/design-system.css">
+  <title>Glance controls</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: var(--nb-font-sans, 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: default;
+    }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #glance-control-bar {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      width: 100%;
+      height: 100%;
+      padding: 3px;
+      border: 1px solid var(--nb-popup-border, var(--border-overlay, rgba(255, 255, 255, 0.12)));
+      border-radius: 999px;
+      background: var(--nb-popup-glass, var(--popup-bg, #12131a));
+      box-shadow: var(--nb-popup-shadow, var(--nb-shadow-md));
+      color: var(--nb-popup-text, var(--nb-text-primary, #ffffff));
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
+      -webkit-app-region: no-drag;
+    }
+    .glance-control-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      flex: 0 0 auto;
+      padding: 0;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .glance-control-btn:hover {
+      background-color: var(--nb-popup-hover, var(--bg-hover, rgba(255, 255, 255, 0.12)));
+      color: var(--nb-text-primary, #ffffff);
+    }
+    .glance-control-btn:focus-visible {
+      outline: 2px solid var(--nb-accent, #7f8cff);
+      outline-offset: 1px;
+    }
+    #glance-controls-close:hover {
+      background-color: var(--nb-danger-soft, rgba(247, 118, 142, 0.22));
+      color: var(--nb-danger, #f7768e);
+    }
+    .glance-control-btn svg {
+      display: block;
+      pointer-events: none;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .glance-control-btn { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div id="glance-control-bar" role="toolbar" aria-label="Glance controls">
+    <button id="glance-fullscreen" class="glance-control-btn" type="button" aria-label="Open in a new tab" title="Open in a new tab">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="15 3 21 3 21 9"></polyline>
+        <polyline points="9 21 3 21 3 15"></polyline>
+        <line x1="21" y1="3" x2="14" y2="10"></line>
+        <line x1="3" y1="21" x2="10" y2="14"></line>
+      </svg>
+    </button>
+    <button id="glance-controls-close" class="glance-control-btn" type="button" aria-label="Close glance" title="Close glance (Esc)">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    </button>
+  </div>
+  <script src="glance-controls.js"></script>
+</body>
+</html>
