@@ -7244,7 +7244,7 @@ html.nb-alpha-blur .panel-widget-config {
   border-radius: 14px;
   border: 1px solid var(--nb-popup-border);
   background: var(--nb-popup-glass, var(--nb-popup-bg));
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+  box-shadow: var(--nb-shadow-md);
   backdrop-filter: blur(20px) saturate(150%);
   -webkit-backdrop-filter: blur(20px) saturate(150%);
   color: var(--nb-popup-text);
@@ -8837,7 +8837,7 @@ body.is-resizing-side-page .side-page-body {
   min-height: 0;
   border-radius: 12px;
   border: 1px solid var(--border-overlay);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--nb-shadow-md);
   background-color: var(--bg-darkest);
   overflow: hidden;
 }
