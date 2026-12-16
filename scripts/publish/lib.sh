@@ -27,6 +27,15 @@ json_get() { # json_get <file> <key>
   node -e 'const fs=require("fs");const v=JSON.parse(fs.readFileSync(process.argv[1],"utf8"))[process.argv[2]];process.stdout.write(v===undefined?String(""):String(v));' "$1" "$2"
 }
 
+# Prints the valid NAME from VERSIONING/<version>/name.json, or nothing.
+release_name_for_version() {
+  local version="${1:-}"
+  [ -n "$version" ] || return 0
+  local name_file="$REPO_ROOT/VERSIONING/$version/name.json"
+  [ -f "$name_file" ] || return 0
+  node -e 'const fs=require("fs");try{const data=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(data&&typeof data.NAME==="string"){const name=data.NAME.trim();if(name)process.stdout.write(name);}}catch(e){}' "$name_file"
+}
+
 # Populates VERSION, CHANNEL, TAG and RELEASE_TITLE from scripts/publish/state.json.
 load_release() {
   [ -f "$STATE_FILE" ] || die "no release state at ${STATE_FILE#"$REPO_ROOT"/}. Run scripts/publish/version.sh <version> first."
@@ -35,11 +44,11 @@ load_release() {
   TAG="$(json_get "$STATE_FILE" tag)"
   [ -n "$VERSION" ] && [ -n "$TAG" ] || die "release state is incomplete: $STATE_FILE"
   if [ "$CHANNEL" != "beta" ]; then CHANNEL="stable"; fi
+  local release_name=""
+  release_name="$(release_name_for_version "$VERSION" 2>/dev/null || true)"
   RELEASE_TITLE="Napture $VERSION"
-  if [ "$CHANNEL" = "beta" ]; then
-    # The tag keeps the -beta suffix, but the title reads better without it:
-    # "Napture 0.22.5 Beta", not "Napture 0.22.5-beta Beta".
-    RELEASE_TITLE="Napture ${VERSION%-beta*} Beta"
+  if [ -n "$release_name" ]; then
+    RELEASE_TITLE="Napture $VERSION \"$release_name\""
   fi
 }
 

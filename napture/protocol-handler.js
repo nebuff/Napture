@@ -24,6 +24,7 @@ function t(key, params) {
 }
 
 const { getLogoDataUrl, getAppVersions } = require('./shared-utils');
+const versioning = require('./versioning');
 
 // Internal pages request the same logo, script, stylesheet and font files on
 // every navigation, and each request used to stat and read the file from disk
@@ -822,8 +823,12 @@ ${'      <input type="text" name="q" id="si" placeholder="' + t('welcome_search_
 
 function buildAboutPage() {
   const { naptureVersion, newebChromiumVersion } = getAppVersions();
-  const logoDataUrl = getLogoDataUrl();
+  const release = versioning.getVersionInfo(naptureVersion);
+  const plainVersion = naptureVersion.replace(/^v/, '');
+  const logoDataUrl = release.iconDataUrl || getLogoDataUrl();
   const logoImgSrc = logoDataUrl || 'napture://logo';
+  const appName = versioning.escapeHtmlText(release.hasName ? release.displayName : 'Napture');
+  const versionText = versioning.escapeHtmlText(plainVersion);
 
   return [
     '<!DOCTYPE html>',
@@ -984,13 +989,13 @@ function buildAboutPage() {
     '<body>',
     '<script src="napture://pages/about-page.js"></script>',
     '<div class="about-card">',
-    '  <img src="' + logoImgSrc + '" alt="' + t('napture_logo') + '" class="app-logo">',
-    '  <h1 class="app-name">Napture</h1>',
+    '  <img src="' + versioning.escapeHtmlText(logoImgSrc) + '" alt="' + t('napture_logo') + '" class="app-logo">',
+    '  <h1 class="app-name">' + appName + '</h1>',
     '  <p class="app-subtitle"></p>',
     '  <div class="version-list">',
     '    <div class="version-item">',
     '      <span class="version-label">' + t('about_napture_version') + '</span>',
-    '      <span class="version-value">v' + naptureVersion.replace(/^v/, '') + '</span>',
+    '      <span class="version-value">v' + versionText + '</span>',
     '    </div>',
     '    <div class="version-item">',
     '      <span class="version-label">Neweb-Chromium</span>',
