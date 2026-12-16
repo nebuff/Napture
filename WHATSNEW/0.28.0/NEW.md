@@ -8,7 +8,7 @@ Links that used to open a popup card inside the window now open in a glance. A g
 - Shift+click a link, or pick "Open in Glance" from the link menu, to open it in a glance.
 - Escape, the close button, or a click outside closes the glance and gives focus back to the page.
 - Napture remembers the size and place you last used and keeps the glance inside the browser window.
-- Sign-in popups like "Sign in with Google" open in a glance too, and the login finishes the same way as in a tab. Payment windows that need real window buttons still open in a real window.
+- Payment windows that need real window buttons still open in a real window.
 - Inside a sidebar site, a glance shows a small control pill in the sidebar header to open it in a tab or close it.
 
 ## Sidebar sites and collapse
@@ -37,8 +37,17 @@ History, Downloads, permissions and the address bar menus now use the new design
 - You can drag a finished download out of the Downloads popup or the Downloads page.
 - Light favicons in menu rows now sit on a dark plate in the light theme, same as tabs.
 
+## Popup windows
+
+Popup windows now look like a mini Napture. A slim toolbar sits at the top, and the page sits on the dynamic background.
+
+- The toolbar has Back, Forward and Reload.
+- The site link bar shows the real domain and has the secure site button.
+- The background around the page follows the Napture theme.
+
 ## Fixes
 
+- Sign-in and SSO popups used to end on a blank screen after login in a glance. They now open in a normal window, and the redirect works.
 - The new tab page search box shows suggestions again.
 - Active widgets in the top bar stay in one row, up to five icons.
 - Clicking a media control in the Active Widgets card no longer closes it, and the card updates right away.
