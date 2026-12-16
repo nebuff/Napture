@@ -103,6 +103,7 @@ const tabPopups = createTabPopupRegistry();
 // tab that opened it.
 const { createGlanceController, glanceTarget } = require('./main/glance');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
+const { lockNavigation } = require('./main/navigation-lock');
 const sitePalette = require('./site-palette');
 const {
   POPUP_PAGE_RADIUS,
@@ -2334,11 +2335,12 @@ function initSuggestionsView(win, state) {
   state.suggestionsView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'suggestions-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(state.suggestionsView.webContents);
   state.suggestionsView.setBackgroundColor('#00000000');
   state.isSuggestionsViewLoaded = false;
 
@@ -5937,12 +5939,13 @@ function openSettingsWindow(options) {
     autoHideMenuBar: true,
     backgroundColor: '#12131a',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'settings-preload.js'),
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(settingsWindow.webContents);
 
   if (focusedWindow && !focusedWindow.isDestroyed() && getWindowState(focusedWindow)) {
     settingsWindow._naptureTintSourceWindow = focusedWindow;
@@ -7536,12 +7539,13 @@ function openTourThanksWindow() {
     title: 'Thanks for installing Napture',
     icon: path.join(__dirname, 'logo.png'),
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'tour-thanks-preload.js'),
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(win.webContents);
   tourThanksWindow = win;
   win.on('closed', () => {
     if (tourThanksWindow === win) tourThanksWindow = null;
@@ -7817,12 +7821,13 @@ function createImporterWindow(browserName) {
     backgroundColor: '#00000000',
     icon: path.join(__dirname, 'logo.png'),
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'importer-preload.js'),
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(importerWindow.webContents);
 
   importerWindow.on('closed', () => {
     importerWindow = null;
