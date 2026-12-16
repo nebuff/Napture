@@ -48,9 +48,11 @@ Popup windows now look like a mini Napture. A slim toolbar sits at the top, and 
 ## Fixes
 
 - Sign-in and SSO popups used to end on a blank screen after login in a glance. They now open in a normal window, and the redirect works.
+- The background of the mini Napture popup window no longer flickers or distorts while you move or resize the window.
 - The new tab page search box shows suggestions again.
 - Active widgets in the top bar stay in one row, up to five icons.
 - Clicking a media control in the Active Widgets card no longer closes it, and the card updates right away.
+- The Active Widgets menu no longer flickers when you use the multimedia widget controls, such as skipping to the previous or next song.
 - Bookmark drag and drop works inside open folder menus. You can reorder a bookmark or move it out of a folder.
 - Full width tabs and bookmarks show as icons in a narrow rail.
 - The Grimoire page uses the same blurred panel as other system pages.
