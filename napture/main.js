@@ -1232,8 +1232,8 @@ function wireGlancePageContents(contents) {
 // the current tab, shaped like Zen's glance. It replaces the separate glance
 // window Napture used before.
 //
-// A window request that asks for real window chrome belongs to a payment or
-// checkout flow and keeps its own OS window; see glanceTarget() below.
+// A sign-in endpoint and a window request that asks for real window chrome keep
+// their own OS window; see glanceTarget() below.
 const glance = createGlanceController({
   WebContentsView,
   path,
@@ -3385,10 +3385,10 @@ function setupTabView(view, tabId, win) {
     const sourceContainerId = getTabContainerId(tabId);
     const isAuthEndpoint = isAuthOrSensitiveUrl(targetUrl) || isAuthOrSensitiveUrl(details.url);
 
-    // A popup a page keeps a handle to - most often a "Sign in with Google"
-    // flow - opens in a glance over this tab. A request that asks for real
-    // window chrome (a payment window) keeps its own window instead, because a
-    // glance is a view and cannot give it the window it reads.
+    // A popup a page keeps a handle to opens in a glance over this tab. A
+    // sign-in endpoint or a request that asks for real window chrome keeps its
+    // own window instead, because a glance is a view and cannot give it the
+    // real window handle or window.opener the flow reads.
     if (isPopupWindowRequest(details) || isAuthEndpoint) {
       if (glanceTarget(details) === 'window') {
         return {
