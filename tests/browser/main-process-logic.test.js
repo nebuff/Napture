@@ -123,6 +123,26 @@ describe('main.js escapeHtml', () => {
   });
 });
 
+describe('overlay favicon URL filter', () => {
+  const { safeFaviconUrl } = loadFunctions(['safeFaviconUrl'], { URL });
+
+  test('keeps https icons and safe raster data:image icons', () => {
+    expect(safeFaviconUrl('https://cdn.example/favicon.ico')).toBe('https://cdn.example/favicon.ico');
+    expect(safeFaviconUrl('data:image/png;base64,iVBORw0KGgo=')).toBe('data:image/png;base64,iVBORw0KGgo=');
+    expect(safeFaviconUrl('data:image/x-icon;base64,AAAB')).toBe('data:image/x-icon;base64,AAAB');
+  });
+
+  test('rejects other schemes, SVG data URLs and attribute-breaking payloads', () => {
+    expect(safeFaviconUrl('http://cdn.example/favicon.ico')).toBe('');
+    expect(safeFaviconUrl('javascript:alert(1)')).toBe('');
+    expect(safeFaviconUrl('data:text/html,<script>alert(1)</script>')).toBe('');
+    expect(safeFaviconUrl('data:image/svg+xml,<svg onload=alert(1)>')).toBe('');
+    expect(safeFaviconUrl('data:image/png;base64,AAAA" onerror="alert(1)')).toBe('');
+    expect(safeFaviconUrl('')).toBe('');
+    expect(safeFaviconUrl(null)).toBe('');
+  });
+});
+
 describe('main.js safeDownloadFileName', () => {
   const { safeDownloadFileName } = loadFunctions(['safeDownloadFileName']);
 
