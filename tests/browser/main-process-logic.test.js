@@ -471,9 +471,12 @@ describe('download IPC path checks', () => {
   const DOWNLOADS = '/home/user/Downloads';
 
   function loadResolve({ configuredDir = DOWNLOADS, files = [], history = [], items = new Map() } = {}) {
+    const { fileNameFromPath, mimeTypeFromFileName } = require('../../napture/download-safety');
     const fns = loadFunctions(
       ['getDownloadRoots', 'isInsideDownloadFolder', 'isFileOnDisk', 'findRecordedDownload', 'resolveDownloadTarget'],
       {
+        fileNameFromPath,
+        mimeTypeFromFileName,
         app: { getPath: (name) => (name === 'downloads' ? DOWNLOADS : `/home/user/${name}`) },
         fs: {
           statSync: (target) => {
@@ -519,6 +522,19 @@ describe('download IPC path checks', () => {
     const target = resolve({ id: 'dl-1', path: '/elsewhere/claimed.pdf' });
 
     expect(target).toMatchObject({ ok: true, filePath: '/data/dl/recorded.pdf', fileName: 'recorded.pdf' });
+  });
+
+  test('ignores a renderer name and type that differ from the real path', () => {
+    const resolve = loadResolve({ configuredDir: '/data/dl', files: ['/data/dl/setup.exe'] });
+
+    const target = resolve({ path: '/data/dl/setup.exe', name: 'notes.pdf', mimeType: 'application/pdf' });
+
+    expect(target).toMatchObject({
+      ok: true,
+      filePath: '/data/dl/setup.exe',
+      fileName: 'setup.exe',
+      mimeType: 'application/x-msdownload'
+    });
   });
 });
 

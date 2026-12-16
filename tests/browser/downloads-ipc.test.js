@@ -5,6 +5,7 @@ const path = require('path');
 
 const mockOpenSafely = jest.fn(async () => {});
 jest.mock('../../napture/download-safety', () => ({
+  ...jest.requireActual('../../napture/download-safety'),
   openDownloadedFileSafely: (...args) => mockOpenSafely(...args)
 }));
 
@@ -149,6 +150,30 @@ describe('Download IPC path checks', () => {
     const arg = mockOpenSafely.mock.calls[0][0];
     expect(arg.filePath).toBe(recorded);
     expect(arg.fileName).toBe('recorded.pdf');
+  });
+
+  it('derives the file name and type from the real path, not the renderer fields', async () => {
+    const file = writeFile(downloadDir, 'setup.exe');
+
+    const result = await openFile({ path: file, name: 'notes.pdf', mimeType: 'application/pdf' });
+
+    expect(result).toEqual({ ok: true });
+    const arg = mockOpenSafely.mock.calls[0][0];
+    expect(arg.filePath).toBe(file);
+    expect(arg.fileName).toBe('setup.exe');
+    expect(arg.mimeType).toBe('application/x-msdownload');
+  });
+
+  it('ignores a recorded name and renderer type that differ from the real path', async () => {
+    const file = writeFile(downloadDir, 'setup.exe');
+    history.push({ id: 'dl-1', name: 'notes.pdf', path: file, completed: true });
+
+    await openFile({ id: 'dl-1', name: 'notes.pdf', mimeType: 'application/pdf' });
+
+    const arg = mockOpenSafely.mock.calls[0][0];
+    expect(arg.filePath).toBe(file);
+    expect(arg.fileName).toBe('setup.exe');
+    expect(arg.mimeType).toBe('application/x-msdownload');
   });
 
   it('refuses a path outside the download folder for show in folder', async () => {
