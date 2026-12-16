@@ -215,6 +215,25 @@ describe('Active Widgets', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
 
+  it('does not resend an identical overlay snapshot for a media update that changes nothing visible', async () => {
+    setRendererSetting('panelLayout', JSON.stringify(layoutWithActive('top')));
+    const showOverlay = jest.fn(() => true);
+    window.naptureAPI.showActiveWidgetsOverlay = showOverlay;
+
+    const content = document.querySelector('#header-bar .active-widgets-content');
+    activateCard('media-card');
+    await tick();
+    content.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(showOverlay).toHaveBeenCalledTimes(1);
+
+    // A hidden card changing class triggers the active-card observer, but the
+    // overlay snapshot still contains only the visible media card.
+    document.getElementById('update-card').classList.add('dismissed');
+    await tick(60);
+    expect(showOverlay).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+
   it('keeps each active icon once in one ordered row inside the toolbar', async () => {
     setRendererSetting('panelLayout', JSON.stringify(layoutWithActive('top')));
     const content = document.querySelector('#header-bar .active-widgets-content');
@@ -295,6 +314,8 @@ describe('Active Widgets', () => {
     expect(preload).toContain("type: 'active-widgets'");
     expect(preload).toContain("active-widgets-overlay-hover");
     expect(overlays).toContain("type === 'active-widgets'");
+    expect(overlays).toContain("state.isOmnibarPopupVisible && state.activeOmnibarPopupType === 'active-widgets'");
+    expect(overlays).toContain('window.refreshActiveWidgetsContent');
     expect(overlays).toContain("active-widgets-overlay-closed");
     expect(overlays).toContain('activeWidgetPopupPosition');
     expect(overlayIpc).toContain("ipcMain.on('active-widgets-overlay-hover'");

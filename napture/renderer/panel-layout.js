@@ -190,6 +190,7 @@
   let activeOverlayCloseTimer = null;
   let activeOverlayRefreshTimer = null;
   let activeOverlayRect = null;
+  let activeOverlayHtml = null;
 
   const ACTIVE_CARD_IDS = ['media-card', 'update-card', 'whats-new-card', 'default-browser-card', 'sync-card'];
 
@@ -1659,6 +1660,7 @@
     if (activeOverlayRefreshTimer) clearTimeout(activeOverlayRefreshTimer);
     activeOverlayRefreshTimer = null;
     activeOverlayRect = null;
+    activeOverlayHtml = null;
     if (!activeOverlayContent) return;
     const content = activeOverlayContent;
     activeOverlayContent = null;
@@ -1694,11 +1696,12 @@
     };
     const clone = activeOverlayClone();
     if (!clone) return false;
+    const html = clone.outerHTML;
     const height = measureActiveOverlayHeight(clone);
     let shown = false;
     try {
       shown = window.naptureAPI.showActiveWidgetsOverlay({
-        html: clone.outerHTML,
+        html,
         width: 300,
         height: height,
         placement: activeOverlayPlacement(content),
@@ -1710,6 +1713,7 @@
     if (!shown) return false;
     activeOverlayContent = content;
     activeOverlayRect = rectPayload;
+    activeOverlayHtml = html;
     clearActiveOverlayClose();
     content.classList.add('active-widgets-overlay-open');
     setActiveIconsExpanded(content, true);
@@ -1723,14 +1727,17 @@
     if (typeof window.naptureAPI.showActiveWidgetsOverlay !== 'function') return;
     const clone = activeOverlayClone();
     if (!clone) return;
+    const html = clone.outerHTML;
+    if (html === activeOverlayHtml) return;
     try {
       window.naptureAPI.showActiveWidgetsOverlay({
-        html: clone.outerHTML,
+        html,
         width: 300,
         height: measureActiveOverlayHeight(clone),
         placement: activeOverlayPlacement(activeOverlayContent),
         rect: activeOverlayRect
       });
+      activeOverlayHtml = html;
     } catch (e) {}
   }
 

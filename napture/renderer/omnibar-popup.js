@@ -163,6 +163,132 @@ window.refreshContent = function(html) {
   reportHeight(true);
 };
 
+// Update the open Active Widgets menu in place instead of swapping its markup.
+// Rebuilding the cards restarted their slide-in animation and recreated the
+// controls under the pointer, which made the menu flicker when a media control
+// was used (issue #223).
+function patchActiveWidgetNode(current, next) {
+  if (!current || !next) return next ? next.cloneNode(true) : null;
+  if (current.nodeType !== next.nodeType) return next.cloneNode(true);
+  if (current.nodeType !== 1) {
+    if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
+    return current;
+  }
+  const nextId = next.getAttribute('id') || '';
+  if (current.tagName !== next.tagName || (nextId && (current.getAttribute('id') || '') !== nextId)) {
+    return next.cloneNode(true);
+  }
+  Array.from(current.attributes).forEach((attr) => {
+    if (!next.hasAttribute(attr.name)) current.removeAttribute(attr.name);
+  });
+  Array.from(next.attributes).forEach((attr) => {
+    if (current.getAttribute(attr.name) !== attr.value) current.setAttribute(attr.name, attr.value);
+  });
+
+  const existing = Array.from(current.childNodes);
+  const desired = Array.from(next.childNodes);
+  const used = new Set();
+  const desiredIds = new Set(desired
+    .filter((node) => node.nodeType === 1 && (node.getAttribute('id') || ''))
+    .map((node) => node.getAttribute('id')));
+  const dataKey = (node) => node.getAttribute('data-active-kind') || node.getAttribute('data-action') || '';
+  let cursor = current.firstChild;
+  desired.forEach((nextChild) => {
+    let match = null;
+    if (nextChild.nodeType === 1) {
+      const id = nextChild.getAttribute('id') || '';
+      if (id) {
+        match = existing.find((node) => !used.has(node) && node.nodeType === 1 &&
+          node.tagName === nextChild.tagName && (node.getAttribute('id') || '') === id);
+      }
+      const key = dataKey(nextChild);
+      if (!match && key) {
+        match = existing.find((node) => !used.has(node) && node.nodeType === 1 &&
+          node.tagName === nextChild.tagName && !desiredIds.has(node.getAttribute('id') || '') &&
+          dataKey(node) === key);
+      }
+      if (!match) {
+        const className = nextChild.getAttribute('class') || '';
+        match = existing.find((node) => !used.has(node) && node.nodeType === 1 &&
+          node.tagName === nextChild.tagName && !desiredIds.has(node.getAttribute('id') || '') &&
+          (node.getAttribute('class') || '') === className);
+      }
+      if (!match) {
+        match = existing.find((node) => !used.has(node) && node.nodeType === 1 &&
+          node.tagName === nextChild.tagName && !desiredIds.has(node.getAttribute('id') || ''));
+      }
+    } else {
+      match = existing.find((node) => !used.has(node) && node.nodeType === nextChild.nodeType);
+    }
+    if (match) {
+      used.add(match);
+      const morph = patchActiveWidgetNode(match, nextChild);
+      if (morph !== match) {
+        if (match.parentNode === current) current.removeChild(match);
+        current.insertBefore(morph, cursor);
+        cursor = morph.nextSibling;
+      } else {
+        if (match !== cursor) current.insertBefore(match, cursor);
+        cursor = match.nextSibling;
+      }
+    } else {
+      const clone = nextChild.cloneNode(true);
+      current.insertBefore(clone, cursor);
+      cursor = clone.nextSibling;
+    }
+  });
+  existing.forEach((node) => {
+    if (!used.has(node) && node.parentNode === current) current.removeChild(node);
+  });
+  return current;
+}
+
+function patchActiveWidgetsContent(container, html) {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const nextRoot = template.content.firstElementChild;
+  if (!nextRoot) return false;
+  const currentRoot = container.firstElementChild;
+  const nextId = nextRoot.getAttribute('id') || '';
+  if (!currentRoot || currentRoot.tagName !== nextRoot.tagName ||
+      (nextId && (currentRoot.getAttribute('id') || '') !== nextId)) {
+    container.innerHTML = '';
+    container.appendChild(nextRoot);
+    return true;
+  }
+  patchActiveWidgetNode(currentRoot, nextRoot);
+  return true;
+}
+
+// Repaint an open Active Widgets overlay from a fresh snapshot without
+// restarting the cards' open animation or resizing the view when the height
+// did not change.
+window.refreshActiveWidgetsContent = function(html, isLight, palette) {
+  const container = document.getElementById('popup-container');
+  if (!container) return;
+  const theme = isLight ? 'light-theme' : 'dark-theme';
+  if (document.body.className !== theme) document.body.className = theme;
+  document.body.dataset.overlayType = 'active-widgets';
+  document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
+  if (!container.classList.contains('active-widgets-overlay')) {
+    container.className = 'active-widgets-overlay';
+    container.setAttribute('role', 'dialog');
+  }
+  const popupTokens = (window.NaptureSitePalette && window.NaptureSitePalette.POPUP_TOKENS) || [];
+  [document.documentElement, document.body].forEach((element) => {
+    if (!element) return;
+    popupTokens.forEach((name) => element.style.removeProperty(name));
+    if (palette) {
+      Object.keys(palette).forEach((name) => element.style.setProperty(name, palette[name]));
+    }
+  });
+  if (typeof html === 'string' && html) {
+    patchActiveWidgetsContent(container, html);
+    applyMenuFaviconContrast(container);
+  }
+  reportHeight();
+};
+
 
 
 

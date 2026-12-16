@@ -70,6 +70,42 @@ describe('Omnibar popup overlay UI', () => {
     });
   });
 
+  describe('active widgets overlay', () => {
+    it('patches an open menu in place so media controls do not replay the card animation', () => {
+      const before = '<div class="activity-cards-container" id="activity-cards-container">' +
+        '<div class="activity-card media-card" id="media-card">' +
+          '<button class="media-btn" id="media-btn-play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>' +
+          '<img id="media-artwork-img" src="old.png"/>' +
+        '</div>' +
+      '</div>';
+      window.updateContent(before, false, null, 'active-widgets');
+      const card = container.querySelector('#media-card');
+      const playPath = container.querySelector('#media-btn-play path');
+      const artwork = container.querySelector('#media-artwork-img');
+      expect(container.className).toBe('active-widgets-overlay animate');
+      api.setOmnibarPopupHeight.mockClear();
+
+      const after = '<div class="activity-cards-container" id="activity-cards-container">' +
+        '<div class="activity-card media-card" id="media-card">' +
+          '<button class="media-btn" id="media-btn-play"><svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>' +
+          '<img id="media-artwork-img" src="new.png"/>' +
+        '</div>' +
+      '</div>';
+      window.refreshActiveWidgetsContent(after, false, null);
+
+      // The card, button and artwork nodes stay alive, so the open animation
+      // does not replay and the control under the pointer is not replaced.
+      expect(container.querySelector('#media-card')).toBe(card);
+      expect(container.querySelector('#media-btn-play path')).toBe(playPath);
+      expect(container.querySelector('#media-artwork-img')).toBe(artwork);
+      expect(playPath.getAttribute('d')).toBe('M6 19h4V5H6v14zm8-14v14h4V5h-4z');
+      expect(artwork.getAttribute('src')).toBe('new.png');
+      expect(container.className).toBe('active-widgets-overlay animate');
+      // The height did not change, so the view is not resized again.
+      expect(api.setOmnibarPopupHeight).not.toHaveBeenCalled();
+    });
+  });
+
   describe('downloads view', () => {
     const downloads = [
       { id: 'd1', path: '/tmp/report.pdf', name: 'report.pdf', completed: true, sizeStr: '2.1 MB' },
