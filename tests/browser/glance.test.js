@@ -3,6 +3,7 @@
 // plain objects that answer the little of WebContentsView it uses.
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const {
   createGlanceController,
@@ -1121,5 +1122,172 @@ describe('glance wiring in the browser', () => {
     expect(read('main/window-registry.js')).toContain('function setViewWindowResolver(');
     expect(read('main/overlays.js')).toContain('isGlanceContents');
     expect(read('main/overlays.js')).toContain('if (!menuForGlance) raiseGlanceAbove(win);');
+  });
+});
+
+describe('glance opener location isolation', () => {
+  function openerLocationMessages(page) {
+    return page.webContents.sent
+      .filter((entry) => entry.channel === 'glance:opener-location')
+      .map((entry) => entry.payload.url);
+  }
+
+  it('passes only the opener origin to a glance window', () => {
+    const { controller, opener, createdViews } = makeHarness();
+    opener.getURL = () => 'https://shop.example.com/account?tab=orders';
+    controller.open({ url: 'https://cdn.example.net/widget', openerContents: opener });
+    const page = pageOf(createdViews);
+    const argumentsList = page.options.webPreferences.additionalArguments;
+    const openerArg = argumentsList.find((value) => value.startsWith('--napture-glance-opener-url='));
+
+    expect(openerArg).toBe('--napture-glance-opener-url=' + encodeURIComponent('https://shop.example.com'));
+    expect(decodeURIComponent(openerArg.split('=')[1])).toBe('https://shop.example.com');
+    expect(openerArg).not.toContain('shop.example.com/account');
+    expect(openerArg).not.toContain('tab=orders');
+  });
+
+  it('sends only the opener origin to a cross-origin glance page', () => {
+    const { controller, opener, createdViews } = makeHarness();
+    opener.getURL = () => 'https://shop.example.com/account?tab=orders';
+    const record = controller.open({ url: 'https://evil.example/page', openerContents: opener });
+    const page = pageOf(createdViews);
+    page.webContents.getURL = () => 'https://evil.example/page';
+
+    expect(controller.openerLocationFor(page.webContents)).toBe('https://shop.example.com');
+    page.webContents.emit('did-navigate', {}, 'https://evil.example/page');
+    page.webContents.emit('dom-ready');
+    const locations = openerLocationMessages(page);
+    expect(locations.length).toBeGreaterThan(0);
+    for (const location of locations) expect(location).toBe('https://shop.example.com');
+    expect(record.closed).toBe(false);
+  });
+
+  it('sends the full opener URL only to a same-origin glance page', () => {
+    const { controller, opener, createdViews } = makeHarness();
+    const openerUrl = 'https://shop.example.com/account?tab=orders';
+    opener.getURL = () => openerUrl;
+    const record = controller.open({ url: 'https://shop.example.com/help', openerContents: opener });
+    const page = pageOf(createdViews);
+    page.webContents.getURL = () => 'https://shop.example.com/help';
+
+    expect(controller.openerLocationFor(page.webContents)).toBe(openerUrl);
+    page.webContents.emit('did-navigate', {}, 'https://shop.example.com/help');
+    expect(openerLocationMessages(page).pop()).toBe(openerUrl);
+
+    // A page that later navigates to another origin goes back to the origin only.
+    page.webContents.getURL = () => 'https://other.example/page';
+    page.webContents.emit('did-navigate', {}, 'https://other.example/page');
+    expect(openerLocationMessages(page).pop()).toBe('https://shop.example.com');
+    expect(record.closed).toBe(false);
+  });
+
+  it('checks the opener origin in the main process for the preload handshake', () => {
+    const registerGlanceIpc = require('../../napture/main/ipc/glance');
+    const ipcMain = makeEmitter({});
+    const openerLocationFor = jest.fn((sender, pageUrl) =>
+      pageUrl === 'https://shop.example.com/help' ? 'https://shop.example.com/account?tab=orders' : 'https://shop.example.com');
+    registerGlanceIpc({ ipcMain, glance: { open: jest.fn(), openerLocationFor } });
+
+    const mainFrame = { id: 'main', url: 'https://shop.example.com/help' };
+    const sameOrigin = {
+      sender: { mainFrame },
+      senderFrame: mainFrame,
+      returnValue: undefined
+    };
+    ipcMain.emit('glance:opener-location', sameOrigin);
+    expect(openerLocationFor).toHaveBeenCalledWith(sameOrigin.sender, 'https://shop.example.com/help');
+    expect(sameOrigin.returnValue).toEqual({ url: 'https://shop.example.com/account?tab=orders' });
+
+    const crossFrame = { id: 'main', url: 'https://evil.example/page' };
+    const crossOrigin = {
+      sender: { mainFrame: crossFrame },
+      senderFrame: crossFrame,
+      returnValue: undefined
+    };
+    ipcMain.emit('glance:opener-location', crossOrigin);
+    expect(crossOrigin.returnValue).toEqual({ url: 'https://shop.example.com' });
+
+    const subframe = {
+      sender: { mainFrame },
+      senderFrame: { id: 'child', url: 'https://shop.example.com/help' },
+      returnValue: undefined
+    };
+    ipcMain.emit('glance:opener-location', subframe);
+    expect(subframe.returnValue).toBeNull();
+  });
+
+  it('keeps the full opener URL out of a cross-origin opener stand-in', () => {
+    const tabPreload = read('tab-preload.js');
+    const extract = (source, name) => {
+      const start = source.indexOf(`function ${name}(`);
+      expect(start).toBeGreaterThan(-1);
+      let depth = 0;
+      for (let i = source.indexOf('{', start); i < source.length; i++) {
+        const ch = source[i];
+        if (ch === '"' || ch === "'" || ch === '`') {
+          let j = i + 1;
+          while (j < source.length && source[j] !== ch) {
+            if (source[j] === '\\') j++;
+            j++;
+          }
+          i = j;
+          continue;
+        }
+        if (ch === '/' && source[i + 1] === '/') {
+          i = source.indexOf('\n', i);
+          if (i === -1) break;
+          continue;
+        }
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) return source.slice(start, i + 1);
+        }
+      }
+      throw new Error(`unbalanced braces while extracting ${name}`);
+    };
+    const install = (pageOrigin, openerOrigin, openerHref) => {
+      const window = {
+        location: { origin: pageOrigin },
+        __naptureGlanceHost: { post() {}, closeSelf() {} }
+      };
+      const context = vm.createContext({
+        window,
+        URL,
+        MessageEvent: class MessageEvent { constructor(type, init) { this.type = type; Object.assign(this, init); } },
+        console
+      });
+      vm.runInContext(
+        `(${extract(tabPreload, 'installGlanceOpenerMainWorld')})(${JSON.stringify(openerOrigin)}, ${JSON.stringify(openerHref)});`,
+        context
+      );
+      return window;
+    };
+
+    const openerUrl = 'https://shop.example.com/account?tab=orders';
+    const cross = install('https://evil.example', 'https://shop.example.com', openerUrl);
+    expect(cross.opener.location.href).toBe('https://shop.example.com');
+    expect(cross.opener.location.toString()).toBe('https://shop.example.com');
+    expect(String(cross.opener.location)).toBe('https://shop.example.com');
+    expect(cross.opener.location.origin).toBe('https://shop.example.com');
+    cross.__naptureGlanceOpenerLocation.update(openerUrl);
+    expect(cross.opener.location.href).toBe('https://shop.example.com');
+
+    const same = install('https://shop.example.com', 'https://shop.example.com', openerUrl);
+    expect(same.opener.location.href).toBe(openerUrl);
+    expect(same.opener.location.toString()).toBe(openerUrl);
+    same.__naptureGlanceOpenerLocation.update('https://shop.example.com/account?tab=profile');
+    expect(same.opener.location.href).toBe('https://shop.example.com/account?tab=profile');
+    same.__naptureGlanceOpenerLocation.update('https://evil.example/page');
+    expect(same.opener.location.href).toBe('https://shop.example.com');
+  });
+
+  it('reduces the command-line opener value to an origin in the preload', () => {
+    const tabPreload = read('tab-preload.js');
+    expect(tabPreload).toContain("argValue('napture-glance-opener-url')");
+    expect(tabPreload).toContain('glanceOpenerOrigin = parsed.origin');
+    expect(tabPreload).toContain("ipcRenderer.sendSync('glance:opener-location')");
+    expect(tabPreload).toContain("ipcRenderer.on('glance:opener-location'");
+    expect(tabPreload).toContain('applyOpenerHref(openerHref)');
   });
 });

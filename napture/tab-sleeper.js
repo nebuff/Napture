@@ -6,6 +6,28 @@
 
 const { MIN_TAB_AGE_MS } = require('./memory-manager');
 
+const TAB_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+function isValidTabId(tabId) {
+  return typeof tabId === 'string' && TAB_ID_PATTERN.test(tabId);
+}
+
+function getArchiveFilePath(context, tabId) {
+  const { path, getArchivePath } = context;
+  if (!isValidTabId(tabId)) return null;
+  try {
+    const archiveRoot = path.resolve(getArchivePath());
+    const candidate = path.resolve(archiveRoot, `${tabId}.json`);
+    const relative = path.relative(archiveRoot, candidate);
+    if (!relative || path.isAbsolute(relative) || relative.startsWith('..') || relative.includes(path.sep)) {
+      return null;
+    }
+    return candidate;
+  } catch (e) {
+    return null;
+  }
+}
+
 function captureNavigationHistory(webContents, { maxEntries = 50 } = {}) {
   try {
     const history = webContents.navigationHistory;
@@ -73,16 +95,18 @@ function getAppMemorySnapshot(app) {
 }
 
 function rehydrateArchivedTab(context, view, tabId, url) {
-  const { fs, path, getArchivePath } = context;
-  const file = path.join(getArchivePath(), `${tabId}.json`);
+  const { fs } = context;
+  const file = getArchiveFilePath(context, tabId);
   const fallbackUrl = (url && url !== 'about:blank') ? url : 'napture://welcome';
   let data = null;
 
-  try {
-    if (fs.existsSync(file)) data = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (e) {
-    data = null;
-    try { fs.unlinkSync(file); } catch (err) {}
+  if (file) {
+    try {
+      if (fs.existsSync(file)) data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (e) {
+      data = null;
+      try { fs.unlinkSync(file); } catch (err) {}
+    }
   }
 
   const archivedUrl = data && typeof data.url === 'string' ? data.url : null;
@@ -99,7 +123,9 @@ function rehydrateArchivedTab(context, view, tabId, url) {
     if ((scrollX || scrollY) && view.webContents && !view.webContents.isDestroyed()) {
       view.webContents.executeJavaScript(`window.scrollTo(${scrollX}, ${scrollY});`).catch(() => {});
     }
-    try { fs.unlinkSync(file); } catch (e) {}
+    if (file) {
+      try { fs.unlinkSync(file); } catch (e) {}
+    }
   };
 
   const navigation = data && data.navigation;
@@ -142,6 +168,8 @@ function sleepTabToDisk(context, win, state, tabId, view) {
   } = context;
 
   if (!view || !view.webContents || view.webContents.isDestroyed() || view._isArchiving) return Promise.resolve();
+  const archiveFile = getArchiveFilePath(context, tabId);
+  if (!archiveFile) return Promise.resolve();
   // Defensive guard for direct callers: never archive a tab that was used
   // moments ago, even if a stale candidate list asks for it.
   if (Number(view._lastActiveAt || 0) > 0 && Date.now() - Number(view._lastActiveAt) < MIN_TAB_AGE_MS) {
@@ -201,7 +229,6 @@ function sleepTabToDisk(context, win, state, tabId, view) {
       savedAt: Date.now()
     };
 
-    const archiveFile = path.join(getArchivePath(), `${tabId}.json`);
     let serialized;
     try {
       serialized = JSON.stringify(payload);
@@ -373,6 +400,9 @@ async function runMemorySaver(context, { forcedPressure = null } = {}) {
 }
 
 module.exports = {
+  TAB_ID_PATTERN,
+  isValidTabId,
+  getArchiveFilePath,
   captureNavigationHistory,
   captureScrollState,
   getAppMemorySnapshot,

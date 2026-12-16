@@ -26,6 +26,7 @@ module.exports = function registerUpdaterIpc(deps) {
 const http = require('http');
 const https = require('https');
 const AdmZip = require('adm-zip');
+const { lockNavigation } = require('./navigation-lock');
 const { spawn } = require('child_process');
 const {
   createUpdaterWorkFolder,
@@ -252,12 +253,13 @@ function openUpdaterWindow() {
     backgroundColor: '#00000000',
     icon: path.join(__dirname, '..', 'logo.png'),
     webPreferences: {
-      preload: path.join(__dirname, '..', 'preload.js'),
+      preload: path.join(__dirname, '..', 'updater-preload.js'),
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(win.webContents);
 
   const updaterHtmlPath = path.join(app.getPath('userData'), 'updater.html');
   try {

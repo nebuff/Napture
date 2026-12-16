@@ -1,7 +1,7 @@
 // Download IPC: list history, pause/resume/cancel, clear entries, reveal files
 // and open the downloads folder. Download state stays owned by the main process
 // and is reached through the getter/setter pair.
-const { openDownloadedFileSafely } = require('../../download-safety');
+const { openDownloadedFileSafely, fileNameFromPath, mimeTypeFromFileName } = require('../../download-safety');
 
 module.exports = function registerDownloadIpc(deps) {
   const {
@@ -85,11 +85,12 @@ module.exports = function registerDownloadIpc(deps) {
       if (!isFileOnDisk(recorded)) {
         return { ok: false, error: 'The downloaded file is no longer on disk.' };
       }
+      const recordedName = fileNameFromPath(recorded);
       return {
         ok: true,
         filePath: recorded,
-        fileName: record.name || path.basename(recorded),
-        mimeType: (itemData && itemData.mimeType) || null
+        fileName: recordedName,
+        mimeType: mimeTypeFromFileName(recordedName)
       };
     }
 
@@ -107,11 +108,12 @@ module.exports = function registerDownloadIpc(deps) {
     if (!isFileOnDisk(resolved)) {
       return { ok: false, error: 'The downloaded file is not on disk.' };
     }
+    const resolvedName = fileNameFromPath(resolved);
     return {
       ok: true,
       filePath: resolved,
-      fileName: (sent && sent.name) || path.basename(resolved),
-      mimeType: (sent && sent.mimeType) || null
+      fileName: resolvedName,
+      mimeType: mimeTypeFromFileName(resolvedName)
     };
   }
 

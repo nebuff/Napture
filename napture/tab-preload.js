@@ -29,11 +29,21 @@ const argValue = (name) => {
 // Set only when this page is the page of a glance window. It may not open
 // another glance, and it gets the other side of the same handshake below.
 const glanceId = argValue('napture-glance-id');
-let glanceOpenerUrl = '';
+// The glance window only gets the opener origin. The main process sends the
+// full opener URL later only when this page shares that origin.
+let glanceOpenerOrigin = '';
 try {
-  glanceOpenerUrl = decodeURIComponent(argValue('napture-glance-opener-url') || '');
+  const rawOpener = decodeURIComponent(argValue('napture-glance-opener-url') || '');
+  if (rawOpener) {
+    try {
+      const parsed = new URL(rawOpener);
+      glanceOpenerOrigin = parsed.origin && parsed.origin !== 'null' ? parsed.origin : '';
+    } catch (e) {
+      glanceOpenerOrigin = '';
+    }
+  }
 } catch (e) {
-  glanceOpenerUrl = '';
+  glanceOpenerOrigin = '';
 }
 
 function installGlanceLinks(bridge) {
@@ -200,24 +210,53 @@ function installGlanceLinks(bridge) {
 // close themselves, so they get a stand-in that relays to the tab that opened
 // the glance, and the tab's replies arrive as normal message events. The
 // stand-in is built in the main world, where the page reads it.
-function installGlanceOpener(bridge) {
+function installGlanceOpener(bridge, openerOrigin, openerHref) {
+  const origin = typeof openerOrigin === 'string' ? openerOrigin : '';
+  const href = typeof openerHref === 'string' && openerHref ? openerHref : origin;
   try {
     if (bridge && typeof bridge.executeInMainWorld === 'function') {
-      bridge.executeInMainWorld({ func: installGlanceOpenerMainWorld, args: [glanceOpenerUrl] });
+      bridge.executeInMainWorld({ func: installGlanceOpenerMainWorld, args: [origin, href] });
       return;
     }
   } catch (e) {}
-  try { webFrame.executeJavaScript(`(${installGlanceOpenerMainWorld.toString()})(${JSON.stringify(glanceOpenerUrl)})`); } catch (e) {}
+  try { webFrame.executeJavaScript(`(${installGlanceOpenerMainWorld.toString()})(${JSON.stringify(origin)}, ${JSON.stringify(href)})`); } catch (e) {}
 }
 
-function installGlanceOpenerMainWorld(openerHref) {
+function installGlanceOpenerMainWorld(openerOrigin, openerHref) {
   const host = window.__naptureGlanceHost;
   if (!host) return;
-  const openerUrl = typeof openerHref === 'string' ? openerHref : '';
+  const origin = (() => {
+    try {
+      const parsed = new URL(String(openerOrigin || ''));
+      return parsed.origin && parsed.origin !== 'null' ? parsed.origin : '';
+    } catch (e) { return ''; }
+  })();
+  let locationHref = origin;
+  // Keep the full opener URL only when this page and the opener share an
+  // origin. The main process makes the same check before it sends the URL;
+  // this is a second guard inside the page's main world.
+  const applyOpenerHref = (value) => {
+    const candidate = typeof value === 'string' ? value : '';
+    let candidateOrigin = '';
+    try {
+      const parsed = new URL(candidate);
+      candidateOrigin = parsed.origin && parsed.origin !== 'null' ? parsed.origin : '';
+    } catch (e) { candidateOrigin = ''; }
+    let pageOrigin = '';
+    try { pageOrigin = window.location.origin; } catch (e) { pageOrigin = ''; }
+    if (origin && candidateOrigin === origin && pageOrigin === origin) {
+      locationHref = candidate;
+    } else {
+      locationHref = origin;
+    }
+  };
+  applyOpenerHref(openerHref);
   const openerLocation = {
-    href: openerUrl,
-    origin: (() => { try { return new URL(openerUrl).origin; } catch (e) { return ''; } })(),
-    toString() { return openerUrl; }
+    get href() { return locationHref; },
+    get origin() { return origin; },
+    get host() { try { return new URL(locationHref).host; } catch (e) { return ''; } },
+    get protocol() { try { return new URL(locationHref).protocol; } catch (e) { return ''; } },
+    toString() { return locationHref; }
   };
   const standIn = {
     postMessage(data, targetOrigin) {
@@ -231,6 +270,12 @@ function installGlanceOpenerMainWorld(openerHref) {
     get document() { return null; },
     toString() { return '[object Window]'; }
   };
+  try {
+    Object.defineProperty(window, '__naptureGlanceOpenerLocation', {
+      configurable: true,
+      value: { update: applyOpenerHref }
+    });
+  } catch (e) {}
   try {
     Object.defineProperty(window, 'opener', { configurable: true, get: () => standIn });
   } catch (e) {
@@ -283,7 +328,27 @@ if (glanceId) {
     } catch (e) {}
   });
 
-  installGlanceOpener(contextBridge);
+  // Ask the main process for the opener location allowed for this document.
+  let glanceOpenerHref = glanceOpenerOrigin;
+  try {
+    const located = ipcRenderer.sendSync('glance:opener-location');
+    if (located && typeof located.url === 'string' && located.url) glanceOpenerHref = located.url;
+  } catch (e) {
+    glanceOpenerHref = glanceOpenerOrigin;
+  }
+  installGlanceOpener(contextBridge, glanceOpenerOrigin, glanceOpenerHref);
+
+  ipcRenderer.on('glance:opener-location', (event, payload) => {
+    try {
+      contextBridge.executeInMainWorld({
+        func: (url) => {
+          const tracker = window.__naptureGlanceOpenerLocation;
+          if (tracker && typeof tracker.update === 'function') tracker.update(url);
+        },
+        args: [payload && typeof payload.url === 'string' ? payload.url : '']
+      });
+    } catch (e) {}
+  });
 } else {
   try {
     contextBridge.exposeInMainWorld('__naptureGlanceBridge', {

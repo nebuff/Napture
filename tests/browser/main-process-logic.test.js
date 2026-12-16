@@ -123,6 +123,26 @@ describe('main.js escapeHtml', () => {
   });
 });
 
+describe('overlay favicon URL filter', () => {
+  const { safeFaviconUrl } = loadFunctions(['safeFaviconUrl'], { URL });
+
+  test('keeps https icons and safe raster data:image icons', () => {
+    expect(safeFaviconUrl('https://cdn.example/favicon.ico')).toBe('https://cdn.example/favicon.ico');
+    expect(safeFaviconUrl('data:image/png;base64,iVBORw0KGgo=')).toBe('data:image/png;base64,iVBORw0KGgo=');
+    expect(safeFaviconUrl('data:image/x-icon;base64,AAAB')).toBe('data:image/x-icon;base64,AAAB');
+  });
+
+  test('rejects other schemes, SVG data URLs and attribute-breaking payloads', () => {
+    expect(safeFaviconUrl('http://cdn.example/favicon.ico')).toBe('');
+    expect(safeFaviconUrl('javascript:alert(1)')).toBe('');
+    expect(safeFaviconUrl('data:text/html,<script>alert(1)</script>')).toBe('');
+    expect(safeFaviconUrl('data:image/svg+xml,<svg onload=alert(1)>')).toBe('');
+    expect(safeFaviconUrl('data:image/png;base64,AAAA" onerror="alert(1)')).toBe('');
+    expect(safeFaviconUrl('')).toBe('');
+    expect(safeFaviconUrl(null)).toBe('');
+  });
+});
+
 describe('main.js safeDownloadFileName', () => {
   const { safeDownloadFileName } = loadFunctions(['safeDownloadFileName']);
 
@@ -451,9 +471,12 @@ describe('download IPC path checks', () => {
   const DOWNLOADS = '/home/user/Downloads';
 
   function loadResolve({ configuredDir = DOWNLOADS, files = [], history = [], items = new Map() } = {}) {
+    const { fileNameFromPath, mimeTypeFromFileName } = require('../../napture/download-safety');
     const fns = loadFunctions(
       ['getDownloadRoots', 'isInsideDownloadFolder', 'isFileOnDisk', 'findRecordedDownload', 'resolveDownloadTarget'],
       {
+        fileNameFromPath,
+        mimeTypeFromFileName,
         app: { getPath: (name) => (name === 'downloads' ? DOWNLOADS : `/home/user/${name}`) },
         fs: {
           statSync: (target) => {
@@ -499,6 +522,19 @@ describe('download IPC path checks', () => {
     const target = resolve({ id: 'dl-1', path: '/elsewhere/claimed.pdf' });
 
     expect(target).toMatchObject({ ok: true, filePath: '/data/dl/recorded.pdf', fileName: 'recorded.pdf' });
+  });
+
+  test('ignores a renderer name and type that differ from the real path', () => {
+    const resolve = loadResolve({ configuredDir: '/data/dl', files: ['/data/dl/setup.exe'] });
+
+    const target = resolve({ path: '/data/dl/setup.exe', name: 'notes.pdf', mimeType: 'application/pdf' });
+
+    expect(target).toMatchObject({
+      ok: true,
+      filePath: '/data/dl/setup.exe',
+      fileName: 'setup.exe',
+      mimeType: 'application/x-msdownload'
+    });
   });
 });
 
@@ -876,5 +912,116 @@ describe('main.js stopTabPlayback', () => {
       executeJavaScript() { throw new Error('already gone'); }
     });
     expect(() => stopTabPlayback(throwing)).not.toThrow();
+  });
+});
+
+describe('main.js permission requests and checks', () => {
+  const siteData = require('../../napture/site-data');
+  const permissionPrompts = require('../../napture/permission-prompts');
+
+  function loadPermissionHandlers(overrides = {}) {
+    return loadFunctions(
+      ['permissionPromptOrigin', 'handlePermissionRequest', 'handlePermissionCheck'],
+      {
+        siteData,
+        permissionPrompts,
+        isPermissionPromptWebContents: () => false,
+        getSetting: (key, fallback) => (key === 'blockCookies' ? 'incognito' : fallback),
+        getContainerIdForSession: () => 'none',
+        storedPermissionDecision: () => null,
+        hasEphemeralPermission: () => false,
+        getWindowFromWebContents: () => ({ isDestroyed: () => false }),
+        requestSitePermissionDecision: jest.fn(async () => true),
+        listShareableTabs: () => [],
+        rememberDisplaySelection: () => {},
+        ...overrides
+      }
+    );
+  }
+
+  function requestPermission(handlers, permission, details, webContents = { session: {} }) {
+    const callback = jest.fn();
+    handlers.handlePermissionRequest(webContents, permission, callback, details);
+    return callback;
+  }
+
+  test('denies permission requests without an http or https origin', () => {
+    const handlers = loadPermissionHandlers();
+    const permissions = [
+      'media', 'display-capture', 'notifications', 'geolocation',
+      'clipboard-read', 'bluetooth', 'mediaKeySystem', 'nfc',
+      'storage-access', 'top-level-storage-access'
+    ];
+    const origins = [
+      { requestingUrl: 'file:///tmp/page.html', securityOrigin: 'null' },
+      { requestingUrl: 'data:text/html,<p>page</p>', securityOrigin: 'null' },
+      { requestingUrl: '', securityOrigin: 'null' },
+      { requestingUrl: 'about:blank' },
+      {}
+    ];
+
+    for (const permission of permissions) {
+      for (const details of origins) {
+        expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(false);
+      }
+    }
+    expect(requestPermission(handlers, 'notifications', undefined)).toHaveBeenCalledWith(false);
+  });
+
+  test('denies permission checks without an http or https origin', () => {
+    const handlers = loadPermissionHandlers();
+    const checks = [
+      ['file:///tmp/page.html', { securityOrigin: 'file://' }],
+      ['data:text/html,<p>page</p>', { securityOrigin: 'null' }],
+      ['null', { securityOrigin: 'null' }],
+      ['', {}],
+      [undefined, undefined]
+    ];
+
+    for (const permission of ['media', 'notifications', 'bluetooth', 'nfc', 'storage-access']) {
+      for (const [requestingOrigin, details] of checks) {
+        expect(handlers.handlePermissionCheck({ session: {} }, permission, requestingOrigin, details)).toBe(false);
+      }
+    }
+  });
+
+  test('denies permissions that have no prompt even on web origins', () => {
+    const handlers = loadPermissionHandlers();
+    const unprompted = [
+      'fullscreen', 'pointerLock', 'clipboard-write', 'clipboard-sanitized-write',
+      'idle-detection', 'window-management', 'new-permission'
+    ];
+    const details = { requestingUrl: 'https://example.com/page', securityOrigin: 'https://example.com' };
+
+    for (const permission of unprompted) {
+      expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(false);
+      expect(handlers.handlePermissionCheck({ session: {} }, permission, 'https://example.com', details)).toBe(false);
+    }
+  });
+
+  test('keeps prompting for supported web permissions', async () => {
+    const decide = jest.fn(async () => true);
+    const handlers = loadPermissionHandlers({ requestSitePermissionDecision: decide });
+    const details = { requestingUrl: 'https://example.com/page', securityOrigin: 'https://example.com' };
+    const callback = requestPermission(handlers, 'notifications', details);
+
+    expect(callback).not.toHaveBeenCalled();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith(true);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', 'https://example.com', {})).toBe(true);
+    expect(requestPermission(handlers, 'storage-access', details)).toHaveBeenCalledWith(true);
+  });
+
+  test('keeps only the permission prompt overlay preview exempt from prompts', () => {
+    const handlers = loadPermissionHandlers({ isPermissionPromptWebContents: () => true });
+    const details = { requestingUrl: 'file:///app/permission-prompt.html' };
+
+    expect(requestPermission(handlers, 'media', details)).toHaveBeenCalledWith(true);
+    expect(requestPermission(handlers, 'notifications', details)).toHaveBeenCalledWith(false);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'media', 'file://', details)).toBe(true);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', 'file://', details)).toBe(false);
   });
 });

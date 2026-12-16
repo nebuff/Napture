@@ -3,6 +3,7 @@
 // Window/tab state and the view pool stay in the main process; the reassigned
 // media bookkeeping values are reached through getter/setter pairs.
 const { computeSuggestionOverlayLayout } = require('../../suggestion-layout');
+const { getArchiveFilePath } = require('../../tab-sleeper');
 
 module.exports = function registerTabIpc(deps) {
   const {
@@ -155,7 +156,8 @@ ipcMain.on('warmup-tab', (event, { tabId, url }) => {
       view._isWarmingUp = false;
     });
 
-    if (fs.existsSync(path.join(getArchivePath(), `${tabId}.json`))) {
+    const archiveFile = getArchiveFilePath({ path, getArchivePath }, tabId);
+    if (archiveFile && fs.existsSync(archiveFile)) {
       rehydrateArchivedTab(view, tabId, url);
     } else {
       view.webContents.loadURL(url);
@@ -403,7 +405,8 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
     setupTabView(newActiveView, tabId, win);
 
     const targetUrl = (url && url !== 'about:blank') ? url : 'napture://welcome';
-    if (fs.existsSync(path.join(getArchivePath(), `${tabId}.json`))) {
+    const archiveFile = getArchiveFilePath({ path, getArchivePath }, tabId);
+    if (archiveFile && fs.existsSync(archiveFile)) {
       rehydrateArchivedTab(newActiveView, tabId, targetUrl);
     } else {
       newActiveView.webContents.once('did-finish-load', () => {
@@ -694,7 +697,10 @@ ipcMain.on('close-tab', (event, tabId) => {
   const view = tabViews.get(tabId);
   if (!view) {
     // The tab was asleep/lazy and has no renderer; drop its archive too.
-    try { fs.unlinkSync(path.join(getArchivePath(), `${tabId}.json`)); } catch (e) {}
+    const archiveFile = getArchiveFilePath({ path, getArchivePath }, tabId);
+    if (archiveFile) {
+      try { fs.unlinkSync(archiveFile); } catch (e) {}
+    }
     return;
   }
 

@@ -81,18 +81,26 @@ function contentsAlive(contents) {
   }
 }
 
+// The origin used to decide whether a glance page may hear its opener's full
+// URL. A URL without a usable origin (an opaque origin such as file: or data:)
+// never matches.
+function originOfUrl(url) {
+  try {
+    const parsed = new URL(String(url || ''));
+    if (!parsed.origin || parsed.origin === 'null') return '';
+    return parsed.origin;
+  } catch (e) {
+    return '';
+  }
+}
+
 // postMessage delivery accepts '*' or the exact origin of the receiver's
 // current page. The receiver can navigate after the handle is created.
 function targetOriginMatches(targetOrigin, receiverUrl) {
   if (targetOrigin === '*') return true;
   if (typeof targetOrigin !== 'string' || !targetOrigin) return false;
-  let origin = '';
-  try {
-    origin = new URL(receiverUrl).origin;
-  } catch (e) {
-    return false;
-  }
-  if (!origin || origin === 'null') return false;
+  const origin = originOfUrl(receiverUrl);
+  if (!origin) return false;
   return targetOrigin === origin;
 }
 
@@ -253,6 +261,65 @@ function createGlanceController(deps) {
       if (record.controlsView && record.controlsView.webContents === contents) return record;
     }
     return null;
+  }
+
+  function findRecordByPageContents(contents) {
+    if (!contents) return null;
+    for (const record of glances.values()) {
+      if (record.pageView && record.pageView.webContents === contents) return record;
+    }
+    return null;
+  }
+
+  // The opener location a glance page may see: its full opener URL only when
+  // the page and the opener share an origin, otherwise just the opener origin.
+  function openerLocationUrlFor(record, pageUrl) {
+    if (!record) return '';
+    let openerUrl = record.openerUrl || '';
+    try {
+      if (contentsAlive(record.openerContents) && typeof record.openerContents.getURL === 'function') {
+        const liveUrl = record.openerContents.getURL();
+        if (typeof liveUrl === 'string' && liveUrl) openerUrl = liveUrl;
+      }
+    } catch (e) {}
+    const openerOrigin = originOfUrl(openerUrl) || record.openerOrigin || '';
+    const pageOrigin = originOfUrl(pageUrl);
+    if (openerOrigin && pageOrigin && pageOrigin === openerOrigin) {
+      return openerUrl || openerOrigin;
+    }
+    return record.openerOrigin || openerOrigin || '';
+  }
+
+  function openerLocationFor(contents, pageUrl) {
+    const record = findRecordByPageContents(contents);
+    if (!record || record.closed) return '';
+    let currentUrl = typeof pageUrl === 'string' ? pageUrl : '';
+    if (!currentUrl) {
+      try {
+        currentUrl = contents && typeof contents.getURL === 'function' ? (contents.getURL() || '') : '';
+      } catch (e) {
+        currentUrl = '';
+      }
+    }
+    return openerLocationUrlFor(record, currentUrl);
+  }
+
+  function sendOpenerLocation(record, pageUrl) {
+    if (!record || record.closed) return;
+    const contents = record.pageView && record.pageView.webContents;
+    if (!contentsAlive(contents)) return;
+    let currentUrl = typeof pageUrl === 'string' ? pageUrl : '';
+    if (!currentUrl) {
+      try {
+        currentUrl = typeof contents.getURL === 'function' ? (contents.getURL() || '') : '';
+      } catch (e) {
+        currentUrl = '';
+      }
+    }
+    const url = openerLocationUrlFor(record, currentUrl);
+    try {
+      contents.send('glance:opener-location', { url });
+    } catch (e) {}
   }
 
   function surfaceColor() {
@@ -1147,6 +1214,10 @@ function createGlanceController(deps) {
     const surface = surfaceForWindow(host);
     let openerView = resolveOpenerView(host, openerContents, tabId);
     if (!openerView || !openerContents || openerView.webContents !== openerContents) openerView = null;
+    const openerUrl = openerContents && typeof openerContents.getURL === 'function'
+      ? String(openerContents.getURL() || '')
+      : '';
+    const openerOrigin = originOfUrl(openerUrl);
 
     const guestPreferences = {
       // The same preload, isolation and sandbox a normal tab page gets: a
@@ -1161,7 +1232,9 @@ function createGlanceController(deps) {
       webviewTag: false,
       additionalArguments: [
         '--napture-glance-id=' + id,
-        '--napture-glance-opener-url=' + encodeURIComponent(glanceAddress(openerContents && openerContents.getURL ? openerContents.getURL() : '').url)
+        // Only the opener origin goes to the renderer. The full opener URL is
+        // sent later by the main process after it verifies both origins match.
+        '--napture-glance-opener-url=' + encodeURIComponent(openerOrigin)
       ]
     };
     // Same session as the tab that opened it, so the login page sees the
@@ -1244,6 +1317,8 @@ function createGlanceController(deps) {
       controlsView,
       openerContents,
       openerView,
+      openerUrl,
+      openerOrigin,
       url,
       title: address.siteName || url,
       favicon: '',
@@ -1331,8 +1406,16 @@ function createGlanceController(deps) {
     }
 
     contents.on('page-title-updated', () => updateChrome(record));
-    contents.on('did-navigate', () => updateChrome(record));
-    contents.on('did-navigate-in-page', () => updateChrome(record));
+    contents.on('did-navigate', (event, navUrl) => {
+      updateChrome(record);
+      sendOpenerLocation(record, typeof navUrl === 'string' ? navUrl : '');
+    });
+    contents.on('did-navigate-in-page', (event, navUrl) => {
+      updateChrome(record);
+      sendOpenerLocation(record, typeof navUrl === 'string' ? navUrl : '');
+    });
+    contents.on('dom-ready', () => sendOpenerLocation(record));
+    contents.on('did-finish-load', () => sendOpenerLocation(record));
     contents.on('page-favicon-updated', (event, favicons) => {
       if (Array.isArray(favicons) && favicons[0]) {
         record.favicon = favicons[0];
@@ -1402,6 +1485,7 @@ function createGlanceController(deps) {
     countForTab,
     count,
     initPayloadFor,
+    openerLocationFor,
     overlayOpenDone,
     overlayCloseDone,
     actionFrom,

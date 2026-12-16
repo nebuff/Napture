@@ -177,19 +177,27 @@ describe('popup mini toolbar files', () => {
     expect(preload).toContain("'popup-chrome:popover'");
   });
 
-  test('keeps popup views repainted and in step with the window while moving or resizing', () => {
-    expect(main).toContain('function layoutPopupChromeWindow(record)');
-    expect(main).toContain('invalidatePopupChromeViews(record);');
-    expect(main).toContain('contents.invalidate();');
-    expect(main).toContain('function schedulePopupChromeLayout(record)');
-    expect(main).toContain('record.layoutTimer = setTimeout(() => {');
+  test('matches popup view backgrounds and resizes without repaint churn', () => {
+    expect(main).toContain('function setPopupChromeViewBackground(view, color)');
+    expect(main).toContain('function updatePopupChromeBackground(record)');
+    expect(main).toContain('setPopupChromeViewBackground(record.pageView, background);');
+    expect(main).toContain("setPopupChromeViewBackground(record.toolbarView, record.popoverOpen ? '#00000000' : background);");
+    expect(main).toContain('setPopupChromeViewBackground(pageView, POPUP_FALLBACK_BACKGROUND);');
+    expect(main).toContain('setPopupChromeViewBackground(toolbarView, POPUP_FALLBACK_BACKGROUND);');
+    expect(main).not.toContain("toolbarView.setBackgroundColor('#00000000');");
+    expect(main).toContain('function popupChromeLayoutKey(record, contentBounds)');
+    expect(main).toContain('function layoutPopupChromeWindow(record, options = {})');
+    expect(main).toContain('popupChromeLayoutKey(record, contentBounds)');
     expect(main).toContain('function wirePopupChromeMoveSync(record)');
+    expect(main).toContain('layoutPopupChromeWindow(record, { skipIfUnchanged: true });');
     expect(main).toContain("win.on('move', sync);");
     expect(main).toContain("win.on('moved', sync);");
     expect(main).toContain("win.on('restore', sync);");
-    expect(main).toContain('record.moveSettleTimer = setTimeout(() => {');
-    expect(main).toContain('clearTimeout(record.layoutTimer);');
-    expect(main).toContain('clearTimeout(record.moveSettleTimer);');
+    expect(main).not.toContain('function invalidatePopupChromeViews(record)');
+    expect(main).not.toContain('function schedulePopupChromeLayout(record)');
+    expect(main).not.toContain('contents.invalidate();');
+    expect(main).not.toContain('layoutTimer');
+    expect(main).not.toContain('moveSettleTimer');
   });
 
   test('creates the popup shell window with the toolbar and page views', () => {
@@ -206,8 +214,8 @@ describe('popup mini toolbar files', () => {
     expect(main).toContain("ipcMain.on('popup-chrome:init'");
     expect(main).toContain("ipcMain.on('popup-chrome:action'");
     expect(main).toContain("ipcMain.on('popup-chrome:popover'");
-    expect(main).toContain('setBackgroundColor(popupChromeThemeBackground(record))');
-    expect(main).toContain('win.on(\'resize\', () => schedulePopupChromeLayout(record));');
+    expect(main).toContain('updatePopupChromeBackground(record);');
+    expect(main).toContain('win.on(\'resize\', () => layoutPopupChromeWindow(record));');
     expect(main).toContain('wirePopupChromeMoveSync(record);');
     expect(main).toContain('extractPopupChromeTheme(record);');
     const optionsStart = main.indexOf('function popupWindowOptions(');

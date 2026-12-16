@@ -3,6 +3,23 @@
 // channels they own. The main process supplies window/tab state through the
 // factory contract so this module never reaches back into main.js.
 const { getAlphaSafeBlurScript, getFaviconContrastScript } = require('../src/components/shared-ui');
+const { lockNavigation } = require('./navigation-lock');
+
+// Menu rows are built as trusted HTML. Favicons can come from pages or history,
+// so keep only https icons and raster data:image URLs; callers must also escape
+// the returned value as an HTML attribute.
+function safeFaviconUrl(value) {
+  const url = typeof value === 'string' ? value.trim() : '';
+  if (!url || /[\u0000-\u001f\u007f]/.test(url)) return '';
+  if (/^data:image\/(?:png|jpe?g|gif|webp|bmp|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9=._-]+)*,[a-z0-9+/=%._~-]*$/i.test(url)) {
+    return url;
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:') return url;
+  } catch (e) {}
+  return '';
+}
 
 module.exports = function createOverlays(deps) {
   const {
@@ -218,11 +235,12 @@ function ensureOmnibarPopupOverlay(win, state) {
   state.omnibarPopupView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, '..', 'preload.js'),
+      preload: path.join(__dirname, '..', 'omnibar-popup-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(state.omnibarPopupView.webContents);
   state.omnibarPopupView.webContents.on('before-input-event', (event, input) => {
     if (state.activeOmnibarPopupType !== 'active-widgets') return;
     if (input && input.type === 'keyDown' && input.key === 'Escape') {
@@ -371,8 +389,9 @@ function buildDownloadsMenuContent() {
       const safeName = escapeHtml(item.name || t('download'));
       const payloadStr = encodeURIComponent(JSON.stringify({ id: item.id || '', path: item.path || '', name: item.name || '' }));
       const active = !item.completed && !item.cancelled;
-      const iconMarkup = item.iconUrl
-        ? `<img src="${item.iconUrl}" width="16" height="16" alt="" />`
+      const iconUrl = safeFaviconUrl(item.iconUrl);
+      const iconMarkup = iconUrl
+        ? `<img src="${escapeHtml(iconUrl)}" width="16" height="16" alt="" />`
         : `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
             <polyline points="7 10 12 15 17 10"></polyline>
@@ -577,9 +596,10 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
         try {
           if (item.url) domain = new URL(item.url).hostname;
         } catch(e) {}
-        const faviconUrl = item.favicon_url || (domain ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32` : '');
+        const fallbackFavicon = domain ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32` : '';
+        const faviconUrl = safeFaviconUrl(item.favicon_url) || fallbackFavicon;
         const iconMarkup = faviconUrl
-          ? `<img src="${faviconUrl}" width="15" height="15" alt="" onerror="this.style.display='none'" />`
+          ? `<img src="${escapeHtml(faviconUrl)}" width="15" height="15" alt="" onerror="this.style.display='none'" />`
           : `<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="10"></circle>
               <polyline points="12 6 12 12 16 14"></polyline>
@@ -760,11 +780,12 @@ function ensureContextMenuOverlay(win, state) {
   state.contextMenuView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, '..', 'preload.js'),
+      preload: path.join(__dirname, '..', 'context-menu-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(state.contextMenuView.webContents);
   state.contextMenuView.setBackgroundColor('#00000000');
   if (typeof state.contextMenuView.setIgnoreMouseEvents === 'function') {
     state.contextMenuView.setIgnoreMouseEvents(true, { forward: true });
@@ -1417,11 +1438,12 @@ function ensurePageColorPickerOverlay(win, state) {
   state.pageColorPickerView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, '..', 'preload.js'),
+      preload: path.join(__dirname, '..', 'page-color-picker-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(state.pageColorPickerView.webContents);
   state.pageColorPickerView.setBackgroundColor('#00000000');
   if (typeof state.pageColorPickerView.setIgnoreMouseEvents === 'function') {
     state.pageColorPickerView.setIgnoreMouseEvents(true, { forward: true });
@@ -1539,11 +1561,12 @@ function ensurePermissionPromptOverlay(win, state) {
   const view = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, '..', 'preload.js'),
+      preload: path.join(__dirname, '..', 'permission-prompt-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(view.webContents);
   state.permissionPromptView = view;
   state.isPermissionPromptLoaded = false;
   view.setBackgroundColor('#00000000');

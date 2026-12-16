@@ -114,6 +114,71 @@ describe('Chrome Extension Host', () => {
       await extensions.init();
       expect(extensions.getPopupUrl(STORE_ID)).toBeNull();
     });
+
+    it('returns no metadata or permissions for IDs that are not store IDs', async () => {
+      await loadStoredExtension();
+      await extensions.init();
+
+      expect(extensions.isValidExtensionId(STORE_ID)).toBe(true);
+      expect(extensions.isValidExtensionId('../outside')).toBe(false);
+      expect(extensions.getDescriptor('../outside')).toBeNull();
+      expect(extensions.getPopupUrl('../outside')).toBeNull();
+      expect(extensions.getPermissions('../outside')).toBeNull();
+      expect(extensions.getPermissions(STORE_ID)).not.toBeNull();
+    });
+
+    it('ignores manifest icon paths that leave the extension folder', async () => {
+      fs.writeFileSync(path.join(mockUserDataPath, 'outside.png'), 'not an icon');
+      await loadStoredExtension({ icons: { '48': '../outside.png' } });
+
+      const list = await extensions.init();
+
+      expect(list[0].iconDataUrl).toBeNull();
+    });
+
+    it('ignores action default icons that leave the extension folder', async () => {
+      fs.writeFileSync(path.join(mockUserDataPath, 'outside.png'), 'not an icon');
+      await loadStoredExtension({
+        action: { default_popup: '/popup.html', default_icon: '../outside.png' }
+      });
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+
+      await loadStoredExtension({
+        action: { default_popup: '/popup.html', default_icon: { '16': '../../outside.png' } }
+      });
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+    });
+
+    it('rejects non-image icon files inside the extension folder', async () => {
+      const dir = await loadStoredExtension({ icons: { '48': 'manifest.json' } });
+      fs.writeFileSync(path.join(dir, 'secret.txt'), 'local secret');
+
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+
+      await loadStoredExtension({ icons: { '48': 'secret.txt' } });
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+    });
+
+    it('rejects icon symlinks that point outside the extension folder', async () => {
+      if (process.platform === 'win32') return;
+      const outside = path.join(mockUserDataPath, 'outside.png');
+      fs.writeFileSync(outside, Buffer.from('89504e470d0a1a0a', 'hex'));
+      const dir = await loadStoredExtension({ icons: { '48': 'icon.png' } });
+      fs.symlinkSync(outside, path.join(dir, 'icon.png'));
+
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+    });
+
+    it('loads safe image icons from inside the extension folder', async () => {
+      const dir = await loadStoredExtension({ icons: { '48': '/icons/icon.png' } });
+      fs.mkdirSync(path.join(dir, 'icons'), { recursive: true });
+      const bytes = Buffer.from('89504e470d0a1a0a', 'hex');
+      fs.writeFileSync(path.join(dir, 'icons', 'icon.png'), bytes);
+
+      const list = await extensions.init();
+
+      expect(list[0].iconDataUrl).toBe('data:image/png;base64,' + bytes.toString('base64'));
+    });
   });
 
   describe('init', () => {
@@ -152,6 +217,14 @@ describe('Chrome Extension Host', () => {
       fs.mkdirSync(path.join(root, 'empty-folder'), { recursive: true });
       fs.mkdirSync(root, { recursive: true });
       fs.writeFileSync(path.join(root, 'stray.txt'), 'not an extension');
+
+      expect(await extensions.init()).toEqual([]);
+      expect(loadExtension).not.toHaveBeenCalled();
+    });
+
+    it('ignores stored folders whose names are not extension IDs', async () => {
+      const root = path.join(mockUserDataPath, 'extensions');
+      writeManifest(path.join(root, 'not-an-extension-id'), { name: 'Odd folder', version: '1.0.0' });
 
       expect(await extensions.init()).toEqual([]);
       expect(loadExtension).not.toHaveBeenCalled();
@@ -510,9 +583,29 @@ describe('Chrome Extension Host', () => {
       expect(list).toEqual([]);
     });
 
-    it('is safe to call for an extension that was never installed', async () => {
-      expect(await extensions.remove('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).toEqual([]);
-      expect(removeExtension).toHaveBeenCalled();
+    it('does not touch disk or sessions for an ID that is not installed', async () => {
+      const id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      const dir = path.join(mockUserDataPath, 'extensions', id);
+      const marker = path.join(dir, 'manifest.json');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(marker, '{}');
+
+      expect(await extensions.remove(id)).toEqual([]);
+      expect(removeExtension).not.toHaveBeenCalled();
+      expect(fs.existsSync(marker)).toBe(true);
+    });
+
+    it('rejects IDs outside the store ID format and deletes nothing', async () => {
+      const victim = path.join(mockUserDataPath, 'victim');
+      const marker = path.join(victim, 'keep.txt');
+      fs.mkdirSync(victim, { recursive: true });
+      fs.writeFileSync(marker, 'keep');
+
+      for (const id of ['../victim', '..', victim, STORE_ID.toUpperCase(), 'z'.repeat(32), STORE_ID + '/../victim']) {
+        await expect(extensions.remove(id)).rejects.toThrow('Invalid extension ID');
+      }
+      expect(removeExtension).not.toHaveBeenCalled();
+      expect(fs.readFileSync(marker, 'utf8')).toBe('keep');
     });
   });
 });

@@ -103,6 +103,7 @@ const tabPopups = createTabPopupRegistry();
 // tab that opened it.
 const { createGlanceController, glanceTarget } = require('./main/glance');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
+const { lockNavigation } = require('./main/navigation-lock');
 const sitePalette = require('./site-palette');
 const {
   POPUP_PAGE_RADIUS,
@@ -225,9 +226,8 @@ let downloadHistory = [];
 const activeDownloadItems = new Map();
 
 // ---- Per-site data & permissions (Settings > Site settings) ----
-// Napture grants its supported permissions without a prompt, so this store
-// keeps the last decision per origin. Settings uses it to show what each site
-// can access and to reset those grants; a stored block is still enforced below.
+// Permission decisions are stored per origin so Settings can show what each
+// site can access and reset those decisions. A stored block is enforced below.
 function readSitePermissions() {
   const stored = getSetting('sitePermissions', {});
   return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
@@ -1275,9 +1275,24 @@ function popupChromeThemeBackground(record) {
   return POPUP_FALLBACK_BACKGROUND;
 }
 
+function setPopupChromeViewBackground(view, color) {
+  if (!view || typeof view.setBackgroundColor !== 'function') return;
+  try { view.setBackgroundColor(color); } catch (e) {}
+}
+
 function updatePopupChromeBackground(record) {
   if (!isPopupChromeRecordAlive(record)) return;
-  try { record.win.setBackgroundColor(popupChromeThemeBackground(record)); } catch (e) {}
+  const background = popupChromeThemeBackground(record);
+  try { record.win.setBackgroundColor(background); } catch (e) {}
+  // WebContentsView defaults to white. On Windows and KDE/X11 the native
+  // window and child views are painted on separate surfaces, so a white or
+  // transparent view shows through as a flash while the window resizes or
+  // moves. Give the page and toolbar the same background as the window.
+  setPopupChromeViewBackground(record.pageView, background);
+  // The toolbar view only needs transparency while the site-information card
+  // overlaps the page. Keep it opaque otherwise so no transparent child view
+  // is repainted over the window during a move or resize.
+  setPopupChromeViewBackground(record.toolbarView, record.popoverOpen ? '#00000000' : background);
 }
 
 function popupChromeState(record) {
@@ -1325,58 +1340,33 @@ function sendPopupChromeState(record) {
   try { record.toolbarContents.send('popup-chrome:state', state); } catch (e) {}
 }
 
-function invalidatePopupChromeViews(record) {
-  if (!isPopupChromeRecordAlive(record)) return;
-  for (const contents of [record.pageContents, record.toolbarContents]) {
-    try {
-      if (contents && !contents.isDestroyed() && typeof contents.invalidate === 'function') {
-        contents.invalidate();
-      }
-    } catch (e) {}
-  }
+function popupChromeLayoutKey(record, contentBounds) {
+  const width = Math.max(1, Math.round(Number(contentBounds && contentBounds.width) || 0));
+  const height = Math.max(1, Math.round(Number(contentBounds && contentBounds.height) || 0));
+  return `${width}x${height}:${record.popoverOpen ? 'popover' : 'bar'}`;
 }
 
-function layoutPopupChromeWindow(record) {
+function layoutPopupChromeWindow(record, options = {}) {
   if (!isPopupChromeRecordAlive(record) || !record.toolbarView || !record.pageView) return;
   let contentBounds;
   try { contentBounds = record.win.getContentBounds(); } catch (e) { return; }
+  const key = popupChromeLayoutKey(record, contentBounds);
+  if (options.skipIfUnchanged && record.lastLayoutKey === key) return;
+  record.lastLayoutKey = key;
   try { record.toolbarView.setBounds(popupToolbarBounds(contentBounds, record.popoverOpen)); } catch (e) {}
   try { record.pageView.setBounds(popupPageBounds(contentBounds)); } catch (e) {}
-  // A moved or resized WebContentsView can keep its old compositor surface
-  // until it is asked to repaint. Without this the page and the transparent
-  // toolbar lag over the dynamic window background and it flickers/distorts
-  // during a live move or resize (issue #224).
-  invalidatePopupChromeViews(record);
 }
 
-// A window edge drag sends many resize events per frame. Coalesce them into
-// one layout per frame from the window's live bounds so the page, toolbar and
-// dynamic background stay in step instead of flickering (issue #224).
-function schedulePopupChromeLayout(record) {
-  if (!isPopupChromeRecordAlive(record) || record.layoutTimer) return;
-  record.layoutTimer = setTimeout(() => {
-    record.layoutTimer = null;
-    if (!isPopupChromeRecordAlive(record)) return;
-    layoutPopupChromeWindow(record);
-  }, 16);
-}
-
-// The popup page and toolbar are native WebContentsViews too. Moving the window
-// (especially across monitors with different scale factors) can leave them at
-// stale bounds or with a stale frame, so resync on every move and again after
-// the drag settles, like the main browser window (issue #224).
+// Window motion does not change the local bounds of child views. Only resync
+// when the content size changes (for example, a DPI change across monitors).
+// Calling setBounds or invalidate on every move event makes Windows and KDE
+// repaint the child surfaces faster than the compositor can present them.
 function wirePopupChromeMoveSync(record) {
   const win = record && record.win;
   if (!win || win.isDestroyed()) return;
   const sync = () => {
     if (!isPopupChromeRecordAlive(record)) return;
-    layoutPopupChromeWindow(record);
-    if (record.moveSettleTimer) clearTimeout(record.moveSettleTimer);
-    record.moveSettleTimer = setTimeout(() => {
-      record.moveSettleTimer = null;
-      if (!isPopupChromeRecordAlive(record)) return;
-      layoutPopupChromeWindow(record);
-    }, 120);
+    layoutPopupChromeWindow(record, { skipIfUnchanged: true });
   };
   win.on('move', sync);
   win.on('moved', sync);
@@ -1405,14 +1395,6 @@ function cleanupPopupChromeRecord(record) {
   if (record.popupShowTimer) {
     clearTimeout(record.popupShowTimer);
     record.popupShowTimer = null;
-  }
-  if (record.layoutTimer) {
-    clearTimeout(record.layoutTimer);
-    record.layoutTimer = null;
-  }
-  if (record.moveSettleTimer) {
-    clearTimeout(record.moveSettleTimer);
-    record.moveSettleTimer = null;
   }
   popupChromeByContents.delete(record.pageContents);
   popupChromeByContents.delete(record.toolbarContents);
@@ -1490,6 +1472,7 @@ function createChromePopupWindow(options, details, containerId, tabId) {
     throw e;
   }
   const pageContents = pageView.webContents;
+  setPopupChromeViewBackground(pageView, POPUP_FALLBACK_BACKGROUND);
   try { pageView.setBorderRadius(POPUP_PAGE_RADIUS); } catch (e) {}
 
   const toolbarView = new WebContentsView({
@@ -1506,7 +1489,7 @@ function createChromePopupWindow(options, details, containerId, tabId) {
     }
   });
   const toolbarContents = toolbarView.webContents;
-  toolbarView.setBackgroundColor('#00000000');
+  setPopupChromeViewBackground(toolbarView, POPUP_FALLBACK_BACKGROUND);
   toolbarContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   toolbarContents.on('will-navigate', (event) => event.preventDefault());
 
@@ -1533,13 +1516,13 @@ function createChromePopupWindow(options, details, containerId, tabId) {
     shown: false,
     closing: false,
     popupShowTimer: null,
-    layoutTimer: null,
-    moveSettleTimer: null,
+    lastLayoutKey: null,
     pageSession: null
   };
   try { record.pageSession = pageContents.session; } catch (e) {}
   popupChromeByContents.set(pageContents, record);
   popupChromeByContents.set(toolbarContents, record);
+  updatePopupChromeBackground(record);
 
   // The popup's own audio must stop when the tab that opened it closes (#164).
   try { tabPopups.track(tabId, win); } catch (e) {}
@@ -1595,7 +1578,10 @@ function createChromePopupWindow(options, details, containerId, tabId) {
   });
 
   win.on('close', () => { record.closing = true; });
-  win.on('resize', () => schedulePopupChromeLayout(record));
+  // Resize the child views synchronously. Delaying this by a frame leaves the
+  // page and toolbar at the old bounds while Windows or KDE has already
+  // painted the new window frame, which shows the background through them.
+  win.on('resize', () => layoutPopupChromeWindow(record));
   wirePopupChromeMoveSync(record);
   win.on('closed', () => cleanupPopupChromeRecord(record));
 
@@ -1667,6 +1653,7 @@ ipcMain.on('popup-chrome:popover', (event, payload) => {
   const record = popupChromeByContents.get(event.sender);
   if (!isPopupChromeRecordAlive(record) || record.toolbarContents !== event.sender) return;
   record.popoverOpen = !!(payload && payload.open);
+  updatePopupChromeBackground(record);
   layoutPopupChromeWindow(record);
 });
 
@@ -2334,7 +2321,10 @@ function closeTabsInContainer(containerId) {
       tabContainers.delete(tabId);
       tabFavicons.delete(tabId);
       tabThemeColors.delete(tabId);
-      try { fs.unlinkSync(path.join(getArchivePath(), `${tabId}.json`)); } catch (e) {}
+      const archiveFile = tabSleeper.getArchiveFilePath({ path, getArchivePath }, tabId);
+      if (archiveFile) {
+        try { fs.unlinkSync(archiveFile); } catch (e) {}
+      }
       try { win.webContents.send('remove-tab', tabId); } catch (e) {}
     }
   }
@@ -2348,11 +2338,12 @@ function initSuggestionsView(win, state) {
   state.suggestionsView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'suggestions-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(state.suggestionsView.webContents);
   state.suggestionsView.setBackgroundColor('#00000000');
   state.isSuggestionsViewLoaded = false;
 
@@ -5951,12 +5942,13 @@ function openSettingsWindow(options) {
     autoHideMenuBar: true,
     backgroundColor: '#12131a',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'settings-preload.js'),
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(settingsWindow.webContents);
 
   if (focusedWindow && !focusedWindow.isDestroyed() && getWindowState(focusedWindow)) {
     settingsWindow._naptureTintSourceWindow = focusedWindow;
@@ -7415,6 +7407,7 @@ function openExtensionTab(props, senderWebContents) {
 require('./main/ipc/extensions')({
   ipcMain,
   BrowserWindow,
+  settingsFile: path.join(app.getPath('userData'), 'settings.html'),
   browserWindows,
   getWindowFromWebContents,
   getWindowState,
@@ -7549,12 +7542,13 @@ function openTourThanksWindow() {
     title: 'Thanks for installing Napture',
     icon: path.join(__dirname, 'logo.png'),
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'tour-thanks-preload.js'),
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(win.webContents);
   tourThanksWindow = win;
   win.on('closed', () => {
     if (tourThanksWindow === win) tourThanksWindow = null;
@@ -7830,12 +7824,13 @@ function createImporterWindow(browserName) {
     backgroundColor: '#00000000',
     icon: path.join(__dirname, 'logo.png'),
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'importer-preload.js'),
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(importerWindow.webContents);
 
   importerWindow.on('closed', () => {
     importerWindow = null;
@@ -9083,42 +9078,32 @@ app.whenReady().then(async () => {
     callback({});
   }
 
-  // Handle standard browser permission requests cleanly without silent failures
-  const allowedPermissions = [
-    'media', 'display-capture', 'notifications', 'fullscreen', 'pointerLock',
-    'clipboard-read', 'clipboard-write', 'clipboard-sanitized-write',
-    'storage-access', 'top-level-storage-access', 'idle-detection', 'window-management',
-    'bluetooth', 'mediaKeySystem', 'nfc'
-  ];
-  // The overlay's own camera/microphone previews must not prompt again.
-  function permissionPromptOrigin(permission, details) {
-    const requestingUrl = (details && (details.requestingUrl || details.securityOrigin)) || '';
-    const origin = siteData.normalizeOrigin(requestingUrl);
-    const host = siteData.normalizeHost(requestingUrl) || siteData.hostFromUrl(requestingUrl);
+  // Handle standard browser permission requests through an explicit prompt.
+  // Napture's own prompt overlay is the only exception: its camera/microphone
+  // previews are loaded from a file URL and must not prompt again.
+  function permissionPromptOrigin(permission, details, requestingOrigin = '') {
+    const requestingUrl = (details && (details.requestingUrl || details.securityOrigin)) || requestingOrigin || '';
+    const isHttpUrl = typeof requestingUrl === 'string' && /^https?:\/\//i.test(requestingUrl.trim());
+    const origin = isHttpUrl ? siteData.normalizeOrigin(requestingUrl) : '';
+    const host = origin ? siteData.hostFromOrigin(origin) : '';
     return { origin, host, requestingUrl };
   }
 
   function handlePermissionRequest(webContents, permission, callback, details) {
     if (isPermissionPromptWebContents(webContents)) {
-      return callback(allowedPermissions.includes(permission) || permission === 'media');
-    }
-    if (permission === 'storage-access' || permission === 'top-level-storage-access') {
-      const blockCookies = getSetting('blockCookies', 'incognito');
-      if (blockCookies === 'all') {
-        return callback(false);
-      }
-      return callback(true);
-    }
-
-    const prompt = permissionPrompts.describePermissionRequest(permission, details);
-    if (!prompt) {
-      return callback(allowedPermissions.includes(permission));
+      return callback(permission === 'media');
     }
 
     const { origin, host } = permissionPromptOrigin(permission, details);
-    // Non-web pages keep the previous silent grant; there is no site to prompt
-    // for and no Settings row that could reset a decision.
-    if (!origin || !host) return callback(allowedPermissions.includes(permission));
+    if (!origin || !host) return callback(false);
+
+    if (permission === 'storage-access' || permission === 'top-level-storage-access') {
+      const blockCookies = getSetting('blockCookies', 'incognito');
+      return callback(blockCookies !== 'all');
+    }
+
+    const prompt = permissionPrompts.describePermissionRequest(permission, details);
+    if (!prompt) return callback(false);
 
     const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
     const stored = storedPermissionDecision(origin, prompt.names, permissionContainerId);
@@ -9193,25 +9178,24 @@ app.whenReady().then(async () => {
     reply(null);
   }
   function handlePermissionCheck(webContents, permission, requestingOrigin, details) {
-    if (isPermissionPromptWebContents(webContents)) return true;
+    if (isPermissionPromptWebContents(webContents)) return permission === 'media';
+
+    const { origin, host } = permissionPromptOrigin(permission, details, requestingOrigin);
+    if (!origin || !host) return false;
+
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
-      if (blockCookies === 'all') {
-        return false;
-      }
-      return true;
+      return blockCookies !== 'all';
     }
+
     const prompt = permissionPrompts.describePermissionRequest(permission, details);
-    if (prompt) {
-      const { origin } = permissionPromptOrigin(permission, details);
-      if (!origin) return allowedPermissions.includes(permission);
-      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
-      if (storedPermissionDecision(origin, prompt.names, permissionContainerId) === 'block') return false;
-      if (hasEphemeralPermission(webContents, origin, prompt.names)) return true;
-      // Undecided checks stay true so the request reaches the prompt handler.
-      return true;
-    }
-    return allowedPermissions.includes(permission);
+    if (!prompt) return false;
+
+    const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+    if (storedPermissionDecision(origin, prompt.names, permissionContainerId) === 'block') return false;
+    if (hasEphemeralPermission(webContents, origin, prompt.names)) return true;
+    // Undecided checks stay true so the request reaches the prompt handler.
+    return true;
   }
 
   function handleWillDownload(event, item) {

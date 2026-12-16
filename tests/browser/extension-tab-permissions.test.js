@@ -4,8 +4,10 @@
 // permission shows addresses, a host permission shows only the tabs it covers,
 // and a tab is only moved when the extension may read both addresses.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const vm = require('vm');
+const { pathToFileURL } = require('url');
 
 const {
   createTabAccess,
@@ -17,6 +19,7 @@ const {
 
 const EXT_ID = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const OTHER_ID = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const SETTINGS_FILE = path.join(os.tmpdir(), 'napture-settings.html');
 
 const TABS = [
   {
@@ -122,13 +125,15 @@ function loadBridge(manifests = {}) {
       fromId: jest.fn(() => win),
       getFocusedWindow: jest.fn(() => null)
     },
+    settingsFile: SETTINGS_FILE,
     browserWindows: [],
     getWindowFromWebContents: jest.fn(() => win),
     getWindowState: jest.fn(() => ({ tabs: new Set([11, 12]), activeTabId: 11 })),
     tabViews: new Map([[11, { webContents: viewWebContents }]]),
     extensionHost: {
       getPermissions: jest.fn((id) => (Object.prototype.hasOwnProperty.call(manifests, id) ? manifests[id] : null)),
-      list: jest.fn(() => [])
+      list: jest.fn(() => []),
+      remove: jest.fn(async () => [])
     },
     openExtensionTab: jest.fn((props) => ({
       id: 99,
@@ -350,5 +355,68 @@ describe('extension tab bridge permissions', () => {
     expect(await bridge.handlers.get('extensions:tabs-query')(event, {})).toEqual([]);
     expect(await bridge.handlers.get('extensions:tabs-get')(event, 11)).toBeNull();
     expect(await bridge.handlers.get('extensions:tabs-create')(event, { url: 'https://example.com/' })).toBeNull();
+  });
+});
+
+describe('extension removal IPC', () => {
+  const settingsUrl = pathToFileURL(SETTINGS_FILE).href;
+
+  test('removes an installed extension for the settings window', async () => {
+    const bridge = loadBridge({});
+    const event = bridge.eventFor(settingsUrl);
+
+    expect(await bridge.handlers.get('extensions:remove')(event, EXT_ID)).toEqual([]);
+    expect(bridge.deps.extensionHost.remove).toHaveBeenCalledWith(EXT_ID);
+    expect(bridge.deps.removeExtensionToolbarButton).toHaveBeenCalledWith(EXT_ID);
+    expect(bridge.deps.broadcastExtensionsChanged).toHaveBeenCalled();
+  });
+
+  test('removes an installed extension for the internal settings page', async () => {
+    const bridge = loadBridge({});
+    const event = bridge.eventFor('napture://settings/#extensions');
+
+    expect(await bridge.handlers.get('extensions:remove')(event, EXT_ID)).toEqual([]);
+    expect(bridge.deps.extensionHost.remove).toHaveBeenCalledWith(EXT_ID);
+  });
+
+  test('refuses senders that are not trusted settings windows', async () => {
+    const bridge = loadBridge({});
+    const handler = bridge.handlers.get('extensions:remove');
+    const events = [
+      bridge.eventFor('https://example.com/'),
+      bridge.eventFor('file:///tmp/other.html'),
+      bridge.eventFor('chrome-extension://' + EXT_ID + '/popup.html'),
+      bridge.eventFor('napture://settings/', {
+        senderFrame: { url: 'napture://settings/', parent: { url: 'napture://settings/' } }
+      }),
+      bridge.eventFor(settingsUrl, { senderFrame: null }),
+      bridge.eventFor(settingsUrl, { sender: null })
+    ];
+
+    for (const event of events) {
+      await expect(handler(event, EXT_ID)).rejects.toThrow('Not allowed');
+    }
+    expect(bridge.deps.extensionHost.remove).not.toHaveBeenCalled();
+  });
+
+  test('refuses a trusted page that has no trusted window', async () => {
+    const bridge = loadBridge({});
+    bridge.deps.getWindowFromWebContents.mockReturnValue(null);
+    bridge.deps.BrowserWindow.fromWebContents.mockReturnValue(null);
+    const event = bridge.eventFor('napture://settings/');
+
+    await expect(bridge.handlers.get('extensions:remove')(event, EXT_ID)).rejects.toThrow('Not allowed');
+    expect(bridge.deps.extensionHost.remove).not.toHaveBeenCalled();
+  });
+
+  test('refuses IDs that are not plain store IDs before removal', async () => {
+    const bridge = loadBridge({});
+    const handler = bridge.handlers.get('extensions:remove');
+    const event = bridge.eventFor(settingsUrl);
+
+    for (const id of ['../outside', '..', '/tmp/outside', '', EXT_ID.toUpperCase(), 'z'.repeat(32), EXT_ID + '/../x']) {
+      await expect(handler(event, id)).rejects.toThrow('Invalid extension ID');
+    }
+    expect(bridge.deps.extensionHost.remove).not.toHaveBeenCalled();
   });
 });
