@@ -81,6 +81,21 @@ function contentsAlive(contents) {
   }
 }
 
+// postMessage delivery accepts '*' or the exact origin of the receiver's
+// current page. The receiver can navigate after the handle is created.
+function targetOriginMatches(targetOrigin, receiverUrl) {
+  if (targetOrigin === '*') return true;
+  if (typeof targetOrigin !== 'string' || !targetOrigin) return false;
+  let origin = '';
+  try {
+    origin = new URL(receiverUrl).origin;
+  } catch (e) {
+    return false;
+  }
+  if (!origin || origin === 'null') return false;
+  return targetOrigin === origin;
+}
+
 // True when the page asked for window features a glance cannot give it.
 function needsOwnWindow(features) {
   if (typeof features !== 'string' || !features.trim()) return false;
@@ -832,6 +847,8 @@ function createGlanceController(deps) {
     if (!sender || record.openerContents !== sender) return false;
     const contents = record.pageView && record.pageView.webContents;
     if (!contentsAlive(contents)) return false;
+    const pageUrl = contents.getURL ? contents.getURL() : '';
+    if (!targetOriginMatches(payload && payload.targetOrigin, pageUrl)) return false;
     const openerUrl = record.openerContents && record.openerContents.getURL ? record.openerContents.getURL() : '';
     let origin = '';
     try { origin = new URL(openerUrl).origin; } catch (e) { origin = ''; }
@@ -848,6 +865,9 @@ function createGlanceController(deps) {
     if (!record || record.closed) return false;
     const contents = record.pageView && record.pageView.webContents;
     if (!contentsAlive(contents) || contents !== sender) return false;
+    const opener = record.openerContents;
+    const openerUrl = opener && opener.getURL ? opener.getURL() : '';
+    if (!targetOriginMatches(payload && payload.targetOrigin, openerUrl)) return false;
     const pageUrl = contents.getURL ? contents.getURL() : '';
     let origin = '';
     try { origin = new URL(pageUrl).origin; } catch (e) { origin = ''; }
