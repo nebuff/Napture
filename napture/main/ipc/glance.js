@@ -57,6 +57,22 @@ module.exports = function registerGlanceIpc(deps) {
     glance.navigateFrom(payload && payload.id, event.sender, payload && payload.url);
   });
 
+  // The glance page's preload asks for its opener location while it starts.
+  // The main process compares the committed page origin with the opener origin
+  // and returns the full opener URL only when they match.
+  ipcMain.on('glance:opener-location', (event) => {
+    const frame = event && event.senderFrame ? event.senderFrame : null;
+    if (frame && event.sender && event.sender.mainFrame && frame !== event.sender.mainFrame) {
+      event.returnValue = null;
+      return;
+    }
+    const frameUrl = frame && typeof frame.url === 'string' ? frame.url : '';
+    const location = typeof glance.openerLocationFor === 'function'
+      ? glance.openerLocationFor(event.sender, frameUrl)
+      : '';
+    event.returnValue = location ? { url: location } : null;
+  });
+
   // The trusted overlay document asks for its initial panel/source geometry
   // and reports when the opening or closing arc has finished.
   ipcMain.on('glance:overlay-init', (event) => {
