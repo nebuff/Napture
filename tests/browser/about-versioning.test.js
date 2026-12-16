@@ -55,6 +55,17 @@ describe('About page release names', () => {
     expect(html).not.toContain(mockLogo);
   });
 
+  test('inherits the 1.0.0 name and icon for 1.0.1 and 1.1.0', async () => {
+    for (const version of ['1.0.1', '1.1.0']) {
+      mockVersion = version;
+      const html = await aboutHtml();
+
+      expect(html).toContain(`<h1 class="app-name">Napture ${version} &quot;Tomoya Okazaki&quot;</h1>`);
+      expect(html).toContain('src="data:image/png;base64,');
+      expect(html).not.toContain(mockLogo);
+    }
+  });
+
   test('keeps the normal Napture logo and plain version for 0.28.0', async () => {
     mockVersion = '0.28.0';
     const html = await aboutHtml();
@@ -62,6 +73,16 @@ describe('About page release names', () => {
     expect(html).toContain('<h1 class="app-name">Napture</h1>');
     expect(html).toContain(`src="${mockLogo}"`);
     expect(html).toContain('v0.28.0');
+    expect(html).not.toContain('Tomoya Okazaki');
+  });
+
+  test('never uses the 1.x folder for another major version', async () => {
+    mockVersion = '2.0.0';
+    const html = await aboutHtml();
+
+    expect(html).toContain('<h1 class="app-name">Napture</h1>');
+    expect(html).toContain(`src="${mockLogo}"`);
+    expect(html).toContain('v2.0.0');
     expect(html).not.toContain('Tomoya Okazaki');
   });
 });

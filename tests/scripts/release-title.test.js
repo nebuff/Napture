@@ -12,6 +12,11 @@ function makeReleaseRepo({ version, channel = 'stable', tag = `v${version}`, fil
     path.join(REPO_ROOT, 'scripts', 'publish', 'lib.sh'),
     path.join(root, 'scripts', 'publish', 'lib.sh')
   );
+  fs.mkdirSync(path.join(root, 'napture'), { recursive: true });
+  fs.copyFileSync(
+    path.join(REPO_ROOT, 'napture', 'versioning.js'),
+    path.join(root, 'napture', 'versioning.js')
+  );
   fs.writeFileSync(
     path.join(root, 'scripts', 'publish', 'state.json'),
     JSON.stringify({ version, channel, tag }, null, 2) + '\n'
@@ -42,6 +47,57 @@ describe('release workflow title', () => {
       expect(releaseTitle(root)).toBe('Napture 1.0.0 "Tomoya Okazaki"');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('uses the 1.0.0 name for 1.0.1 and 1.1.0', () => {
+    for (const version of ['1.0.1', '1.1.0', '1.0.0-beta']) {
+      const root = makeReleaseRepo({
+        version,
+        files: { 'VERSIONING/1.0.0/name.json': JSON.stringify({ NAME: 'Tomoya Okazaki' }) }
+      });
+      try {
+        expect(releaseTitle(root)).toBe(`Napture ${version} "Tomoya Okazaki"`);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test('lets a later 1.x folder take over only from its own version', () => {
+    const files = {
+      'VERSIONING/1.0.0/name.json': JSON.stringify({ NAME: 'Tomoya Okazaki' }),
+      'VERSIONING/1.2.0/name.json': JSON.stringify({ NAME: 'New Character' })
+    };
+    for (const [version, expected] of [
+      ['1.1.0', 'Napture 1.1.0 "Tomoya Okazaki"'],
+      ['1.2.0', 'Napture 1.2.0 "New Character"'],
+      ['1.2.1', 'Napture 1.2.1 "New Character"']
+    ]) {
+      const root = makeReleaseRepo({ version, files });
+      try {
+        expect(releaseTitle(root)).toBe(expected);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test('keeps 0.x plain and never uses a higher folder', () => {
+    const zero = makeReleaseRepo({
+      version: '0.28.0',
+      files: { 'VERSIONING/1.0.0/name.json': JSON.stringify({ NAME: 'Tomoya Okazaki' }) }
+    });
+    const lower = makeReleaseRepo({
+      version: '1.1.0',
+      files: { 'VERSIONING/1.2.0/name.json': JSON.stringify({ NAME: 'New Character' }) }
+    });
+    try {
+      expect(releaseTitle(zero)).toBe('Napture 0.28.0');
+      expect(releaseTitle(lower)).toBe('Napture 1.1.0');
+    } finally {
+      fs.rmSync(zero, { recursive: true, force: true });
+      fs.rmSync(lower, { recursive: true, force: true });
     }
   });
 

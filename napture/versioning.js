@@ -1,8 +1,12 @@
 // Per-release display names and icons for the installed Napture build.
 //
 // Content lives in VERSIONING/<version>/name.json and icon.png. A version
-// directory must match the current version string exactly; there is no fuzzy
-// matching or fallback to another directory. name.json holds one field:
+// directory is named after the version that introduced the name. The exact
+// version directory wins. When it is missing, the highest directory in the same
+// major line at or below the current version applies, so one folder names the
+// rest of its major line. Prerelease suffixes count as their base version, and
+// directories from another major line or from a higher version never apply.
+// name.json holds one field:
 //   { "NAME": "Tomoya Okazaki" }
 // The release name is display text from a file, so callers escape it for the
 // context they put it in.
@@ -54,19 +58,63 @@ function resolveVersioningRoot(baseDir) {
   return candidates[candidates.length - 1];
 }
 
-// Exact directory name only. Reject separators and dot segments so a version
-// string from a file can never escape the versioning root.
+const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z]+(?:[.\-][0-9A-Za-z]+)*))?(?:\+[0-9A-Za-z]+(?:[.\-][0-9A-Za-z]+)*)?$/;
+
+function parseVersion(value) {
+  const raw = value == null ? '' : String(value);
+  const match = SEMVER_RE.exec(raw);
+  if (!match) return null;
+  return {
+    raw,
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] || ''
+  };
+}
+
+// Prerelease suffixes count as their base version, so only the numeric parts
+// take part in ordering here.
+function compareBaseVersions(a, b) {
+  return (a.major - b.major) || (a.minor - b.minor) || (a.patch - b.patch);
+}
+
+// Stable releases sort above prereleases of the same base version. The raw
+// name breaks the remaining ties so the choice is deterministic.
+function compareCandidates(a, b) {
+  return compareBaseVersions(a, b)
+    || (Number(!a.prerelease) - Number(!b.prerelease))
+    || a.raw.localeCompare(b.raw);
+}
+
+// Exact directory name first. Otherwise the highest directory in the same major
+// line at or below the current base version. Reject separators and dot segments
+// so a version string from a file can never escape the versioning root.
 function resolveVersionDirectory(root, version) {
   const wanted = version == null ? '' : String(version);
-  if (!wanted || wanted === '.' || wanted === '..' || /[\\/]/.test(wanted)) return null;
+  if (!wanted) return null;
   let entries;
   try {
     entries = fs.readdirSync(root, { withFileTypes: true });
   } catch (e) {
     return null;
   }
-  const match = entries.find((entry) => entry.isDirectory() && entry.name === wanted);
-  return match ? { name: match.name, path: path.join(root, match.name) } : null;
+  const directories = entries.filter((entry) => entry.isDirectory());
+  if (wanted !== '.' && wanted !== '..' && !/[\\/]/.test(wanted)) {
+    const exact = directories.find((entry) => entry.name === wanted);
+    if (exact) return { name: exact.name, path: path.join(root, exact.name) };
+  }
+  const current = parseVersion(wanted);
+  if (!current) return null;
+  let best = null;
+  for (const entry of directories) {
+    const candidate = parseVersion(entry.name);
+    if (!candidate) continue;
+    if (candidate.major !== current.major) continue;
+    if (compareBaseVersions(candidate, current) > 0) continue;
+    if (!best || compareCandidates(candidate, best) > 0) best = candidate;
+  }
+  return best ? { name: best.raw, path: path.join(root, best.raw) } : null;
 }
 
 function readReleaseName(directory) {

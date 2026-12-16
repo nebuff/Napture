@@ -155,7 +155,7 @@
           return;
         }
 
-        published.forEach(release => list.appendChild(Site.createReleaseCard(release)));
+        published.forEach(release => list.appendChild(Site.createReleaseCard(release, { releases: published })));
 
         // Deep links (e.g. from the download page) need the cards to exist first.
         if (window.location.hash.length > 1) {

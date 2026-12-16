@@ -36,13 +36,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (Site) {
     try {
-      const release = Site.latestRelease(await Site.getReleases());
+      const releases = await Site.getReleases();
+      const release = Site.latestRelease(releases);
 
       if (!release) {
         if (latestReleaseSummary) latestReleaseSummary.textContent = 'No releases have been published yet.';
       } else {
         const version = `v${Site.tagVersion(release)}`;
-        const releaseLabel = Site.releaseDisplayName(release) || version;
+        const releaseLabel = Site.releaseDisplayName(release, releases) || version;
         const date = Site.formatDate(release.published_at || release.created_at);
 
         if (latestReleaseSummary) {

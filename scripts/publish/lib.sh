@@ -27,13 +27,13 @@ json_get() { # json_get <file> <key>
   node -e 'const fs=require("fs");const v=JSON.parse(fs.readFileSync(process.argv[1],"utf8"))[process.argv[2]];process.stdout.write(v===undefined?String(""):String(v));' "$1" "$2"
 }
 
-# Prints the valid NAME from VERSIONING/<version>/name.json, or nothing.
+# Prints the valid NAME that applies to the version, or nothing. Uses the same
+# lookup as the app: exact folder first, then the highest same-major folder at
+# or below the version.
 release_name_for_version() {
   local version="${1:-}"
   [ -n "$version" ] || return 0
-  local name_file="$REPO_ROOT/VERSIONING/$version/name.json"
-  [ -f "$name_file" ] || return 0
-  node -e 'const fs=require("fs");try{const data=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(data&&typeof data.NAME==="string"){const name=data.NAME.trim();if(name)process.stdout.write(name);}}catch(e){}' "$name_file"
+  node -e 'try{const versioning=require(process.argv[1]);const info=versioning.getVersionInfo(process.argv[2],{root:process.argv[3]});if(info.name)process.stdout.write(info.name);}catch(e){}' "$REPO_ROOT/napture/versioning.js" "$version" "$REPO_ROOT"
 }
 
 # Populates VERSION, CHANNEL, TAG and RELEASE_TITLE from scripts/publish/state.json.

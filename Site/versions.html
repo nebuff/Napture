@@ -358,6 +358,7 @@
       };
 
       const state = { os: null, arch: null, format: null };
+      let releases = [];
       let release = null;
       let betaRelease = null;
       let assets = [];
@@ -508,7 +509,7 @@
         const betaVersion = document.getElementById('download-beta-version');
         const betaBtn = document.getElementById('wizard-beta-btn');
 
-        title.textContent = Site.releaseDisplayName(release) || `Napture ${version}`;
+        title.textContent = Site.releaseDisplayName(release, releases) || `Napture ${version}`;
 
         if (betaBlock) {
           if (betaRelease && betaRelease !== release) {
@@ -633,7 +634,7 @@
 
       async function init() {
         try {
-          const releases = await Site.getReleases();
+          releases = await Site.getReleases();
           release = Site.latestRelease(releases);
           betaRelease = releases.find(item => item.prerelease) || null;
         } catch (error) {
@@ -650,7 +651,7 @@
 
         assets = Site.releaseAssets(release);
         const version = Site.tagVersion(release);
-        const releaseLabel = Site.releaseDisplayName(release) || `v${version}`;
+        const releaseLabel = Site.releaseDisplayName(release, releases) || `v${version}`;
 
         if (releaseNotesBtn) {
           releaseNotesBtn.href = `releases.html#release-${release.tag_name}`;
