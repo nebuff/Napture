@@ -1,13 +1,13 @@
 # Release names and icons
 
-Major Napture releases get a display name and an icon. The version number stays
+Major version lines get a display name and an icon. The version number stays
 plain semver everywhere the code reads it (`package.json`, `versions.json`, the
 updater, the installer and the git tag `v<version>`). The name is only a display
 label.
 
 ## Add a version
 
-Copy the version folder, rename it to the exact version string, then edit the two
+Create a folder named after the version that starts the name, then add the two
 files:
 
 ```
@@ -29,10 +29,20 @@ version.
 
 ## Rules
 
-- The folder name must be the exact version string, for example `1.0.0` or
-  `1.0.0-beta`. There is no fuzzy matching.
-- No folder for the current version means the normal Napture logo and the plain
-  version, exactly as before.
+- The exact version folder comes first, for example `VERSIONING/1.0.0` for
+  version `1.0.0`.
+- If there is no exact folder, the highest folder in the same major version at
+  or below the current version applies. One folder names the rest of its major
+  line: with only `VERSIONING/1.0.0`, both `1.0.1` and `1.1.0` use
+  `Tomoya Okazaki` and its icon.
+- A later folder takes over from its own version. A `VERSIONING/1.2.0` folder
+  applies to `1.2.0` and `1.2.1`, while `1.1.0` keeps the `1.0.0` name.
+- A folder from another major version or from a higher version never applies.
+  With no folder for its major version at or below the current version (for
+  example any `0.x.x` version), the app shows the plain version and the normal
+  Napture logo, exactly as before.
+- Prerelease suffixes count as their base version, so `1.0.0-beta` uses the
+  `1.0.0` folder when no exact `1.0.0-beta` folder exists.
 - If the icon is missing or is not a valid PNG, the normal Napture logo stays and
   the release name still shows.
 - If `name.json` is missing, empty, or has no `NAME`, only the plain version
@@ -41,5 +51,6 @@ version.
   `Napture 1.0.0 "Tomoya Okazaki"`.
 - The name is untrusted display text and is always escaped as text, never as
   HTML.
-- The GitHub release title uses `Napture <version> "<NAME>"` when the folder
-  exists; otherwise it stays `Napture <version>`. The tag stays `v<version>`.
+- The GitHub release title and the website use `Napture <version> "<NAME>"`
+  with the same lookup; otherwise they show the plain version. The tag stays
+  `v<version>`.

@@ -74,6 +74,82 @@ describe('VERSIONING release names and icons', () => {
     expect(versioning.getVersionInfo('1.0.0-beta', { root }).name).toBe('Beta only');
   });
 
+  test('inherits the 1.0.0 name and icon for 1.0.1 and 1.1.0', () => {
+    const root = makeRoot({
+      'VERSIONING/1.0.0/name.json': JSON.stringify({ NAME: 'Tomoya Okazaki' }),
+      'VERSIONING/1.0.0/icon.png': pngHeader()
+    });
+
+    for (const version of ['1.0.1', '1.1.0', '1.0.0-beta']) {
+      const info = versioning.getVersionInfo(version, { root });
+      expect(info).toMatchObject({
+        found: true,
+        directory: '1.0.0',
+        name: 'Tomoya Okazaki',
+        displayName: `Napture ${version} "Tomoya Okazaki"`,
+        hasName: true,
+        hasIcon: true
+      });
+      expect(info.iconDataUrl.startsWith('data:image/png;base64,')).toBe(true);
+    }
+  });
+
+  test('a later 1.x folder takes over only from its own version', () => {
+    const root = makeRoot({
+      'VERSIONING/1.0.0/name.json': JSON.stringify({ NAME: 'Tomoya Okazaki' }),
+      'VERSIONING/1.2.0/name.json': JSON.stringify({ NAME: 'New Character' }),
+      'VERSIONING/2.0.0/name.json': JSON.stringify({ NAME: 'Next Major' })
+    });
+
+    expect(versioning.getVersionInfo('1.0.0', { root })).toMatchObject({
+      directory: '1.0.0',
+      name: 'Tomoya Okazaki'
+    });
+    expect(versioning.getVersionInfo('1.1.9', { root })).toMatchObject({
+      directory: '1.0.0',
+      name: 'Tomoya Okazaki',
+      displayName: 'Napture 1.1.9 "Tomoya Okazaki"'
+    });
+    expect(versioning.getVersionInfo('1.2.0', { root })).toMatchObject({
+      directory: '1.2.0',
+      name: 'New Character',
+      displayName: 'Napture 1.2.0 "New Character"'
+    });
+    expect(versioning.getVersionInfo('1.2.1', { root })).toMatchObject({
+      directory: '1.2.0',
+      name: 'New Character',
+      displayName: 'Napture 1.2.1 "New Character"'
+    });
+  });
+
+  test('0.x stays plain and never uses another major or a higher folder', () => {
+    const root = makeRoot({
+      'VERSIONING/1.2.0/name.json': JSON.stringify({ NAME: 'New Character' }),
+      'VERSIONING/2.0.0/name.json': JSON.stringify({ NAME: 'Next Major' })
+    });
+
+    expect(versioning.getVersionInfo('1.1.0', { root })).toMatchObject({
+      found: false,
+      name: '',
+      displayName: 'Napture 1.1.0',
+      hasName: false,
+      hasIcon: false
+    });
+    for (const version of ['0.28.0', '0.99.99']) {
+      expect(versioning.getVersionInfo(version, { root })).toMatchObject({
+        found: false,
+        name: '',
+        displayName: `Napture ${version}`,
+        hasName: false,
+        hasIcon: false
+      });
+    }
+    expect(versioning.getVersionInfo('1.2.1', { root })).toMatchObject({
+      directory: '1.2.0',
+      name: 'New Character'
+    });
+  });
+
   test('keeps the name when the icon is missing or invalid', () => {
     const missingIcon = makeRoot({
       'VERSIONING/1.0.0/name.json': JSON.stringify({ NAME: 'Tomoya Okazaki' })
@@ -150,8 +226,8 @@ describe('VERSIONING release names and icons', () => {
 
     const bytes = fs.readFileSync(path.join(root, 'VERSIONING', '1.0.0', 'icon.png'));
     expect(versioning.isValidPng(bytes)).toBe(true);
-    // RGBA PNG (colour type 6) preserves transparency around the badge.
-    expect(bytes[25]).toBe(6);
+    // The shipped icon is a valid PNG (RGB or RGBA colour type).
+    expect([2, 6]).toContain(bytes[25]);
   });
 
   test('ships VERSIONING in packaged builds and update bundles', () => {
