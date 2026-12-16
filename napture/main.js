@@ -2333,7 +2333,10 @@ function closeTabsInContainer(containerId) {
       tabContainers.delete(tabId);
       tabFavicons.delete(tabId);
       tabThemeColors.delete(tabId);
-      try { fs.unlinkSync(path.join(getArchivePath(), `${tabId}.json`)); } catch (e) {}
+      const archiveFile = tabSleeper.getArchiveFilePath({ path, getArchivePath }, tabId);
+      if (archiveFile) {
+        try { fs.unlinkSync(archiveFile); } catch (e) {}
+      }
       try { win.webContents.send('remove-tab', tabId); } catch (e) {}
     }
   }

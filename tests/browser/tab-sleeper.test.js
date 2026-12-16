@@ -6,7 +6,9 @@ const {
   runMemorySaver,
   sleepTabToDisk,
   rehydrateArchivedTab,
-  captureNavigationHistory
+  captureNavigationHistory,
+  isValidTabId,
+  getArchiveFilePath
 } = require('../../napture/tab-sleeper');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -426,6 +428,85 @@ describe('tab-sleeper integration', () => {
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(wc.loadURL).toHaveBeenCalledWith('https://archived.test/');
+  });
+
+  test('accepts only strict tab IDs and keeps archive paths inside the archive folder', () => {
+    const archiveDir = path.join(os.tmpdir(), 'napture-archive-root', 'SwapArchive');
+    const context = { path, getArchivePath: () => archiveDir };
+
+    expect(isValidTabId('tab-abc123-1700000000000')).toBe(true);
+    expect(isValidTabId('restored-tab')).toBe(true);
+    expect(isValidTabId('')).toBe(false);
+    expect(isValidTabId('../outside')).toBe(false);
+    expect(isValidTabId('nested/tab')).toBe(false);
+    expect(isValidTabId('nested\\tab')).toBe(false);
+    expect(isValidTabId('..')).toBe(false);
+    expect(isValidTabId('tab.json')).toBe(false);
+    expect(isValidTabId(null)).toBe(false);
+
+    expect(getArchiveFilePath(context, 'tab-1')).toBe(path.join(archiveDir, 'tab-1.json'));
+    expect(getArchiveFilePath(context, '../outside')).toBeNull();
+    expect(getArchiveFilePath(context, 'nested/tab')).toBeNull();
+  });
+
+  test('does not read or delete files outside the archive folder when waking a crafted tab ID', () => {
+    const harness = track(setupHarness({
+      activeTabId: 'active',
+      tabs: { active: { pid: 1, lastActiveAt: Date.now() } },
+      settings: {},
+      metricsByPid: { 1: 100 }
+    }));
+
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-sleep-root-'));
+    const archiveDir = path.join(rootDir, 'archive');
+    fs.mkdirSync(archiveDir, { recursive: true });
+    harness.context.getArchivePath = () => archiveDir;
+    tempDirs.push(rootDir);
+    const outsideFile = path.join(rootDir, 'outside.json');
+    const outsideContent = JSON.stringify({ url: 'https://outside.test/' });
+    fs.writeFileSync(outsideFile, outsideContent);
+
+    const wc = makeWebContents({ pid: 12 });
+    const handlers = {};
+    wc.once = jest.fn((event, handler) => { handlers[event] = handler; });
+    wc.loadURL = jest.fn();
+
+    rehydrateArchivedTab(harness.context, { webContents: wc }, '../outside', 'https://fallback.test');
+    if (handlers['did-finish-load']) handlers['did-finish-load']();
+
+    expect(wc.loadURL).toHaveBeenCalledWith('https://fallback.test');
+    expect(wc.navigationHistory.restore).not.toHaveBeenCalled();
+    expect(fs.existsSync(outsideFile)).toBe(true);
+    expect(fs.readFileSync(outsideFile, 'utf8')).toBe(outsideContent);
+  });
+
+  test('does not write an archive outside the archive folder for a crafted tab ID', async () => {
+    const now = Date.now();
+    const harness = track(setupHarness({
+      activeTabId: 'active',
+      tabs: {
+        active: { pid: 1, lastActiveAt: now },
+        '../escape': { pid: 2, lastActiveAt: now - 90 * MINUTE }
+      },
+      settings: { memorySaver: true, memoryTarget: 1500 },
+      metricsByPid: { 1: 100, 2: 100 }
+    }));
+
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-sleep-root-'));
+    const archiveDir = path.join(rootDir, 'archive');
+    fs.mkdirSync(archiveDir, { recursive: true });
+    const outsideFile = path.join(rootDir, 'escape.json');
+    harness.context.getArchivePath = () => archiveDir;
+    tempDirs.push(rootDir);
+
+    const view = harness.tabViews.get('../escape');
+    await sleepTabToDisk(harness.context, harness.win, harness.state, '../escape', view);
+
+    expect(fs.existsSync(outsideFile)).toBe(false);
+    expect(fs.existsSync(path.join(archiveDir, 'escape.json'))).toBe(false);
+    expect(fs.readdirSync(archiveDir)).toEqual([]);
+    expect(view.webContents.destroy).not.toHaveBeenCalled();
+    expect(harness.state.sleptTabs.has('../escape')).toBe(false);
   });
 
   test('caps archived navigation history to the most recent 50 entries', () => {
