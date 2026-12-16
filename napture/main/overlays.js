@@ -533,6 +533,26 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
   const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
   const activeWidgets = type === 'active-widgets';
 
+  // The Active Widgets menu is already open and the chrome sent a fresh
+  // snapshot (a media control was used, artwork changed, ...). Patch the open
+  // menu in place instead of running the open path again: that replaced the
+  // cards and restarted their slide-in animation on every media update, which
+  // made the menu flicker (issue #223).
+  if (activeWidgets && state.isOmnibarPopupVisible && state.activeOmnibarPopupType === 'active-widgets') {
+    const htmlItems = popupData && typeof popupData.html === 'string' ? popupData.html : '';
+    const refreshArgs = [htmlItems, !!isLight, paletteTokens || null];
+    const refreshScript = `(function() {
+      const args = ${JSON.stringify(refreshArgs)};
+      if (window.refreshActiveWidgetsContent) {
+        window.refreshActiveWidgetsContent.apply(null, args);
+      } else if (window.refreshContent) {
+        window.refreshContent(args[0]);
+      }
+    })();`;
+    omnibarPopupView.webContents.executeJavaScript(refreshScript).catch(() => {});
+    return;
+  }
+
   let htmlItems = '';
   let menuItemCount = 0;
   let menuDividerCount = 0;
