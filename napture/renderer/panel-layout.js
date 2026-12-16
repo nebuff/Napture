@@ -20,7 +20,7 @@
 
   const EDGES = ['top', 'bottom', 'left', 'right'];
   const HORIZONTAL_EDGES = new Set(['top', 'bottom']);
-  const MULTI_TYPES = new Set(['spacer', 'separator', 'link']);
+  const MULTI_TYPES = new Set(['spacer', 'separator', 'link', 'collapse']);
   // Only the top bar is mandatory. The sidebar can be removed and added back.
   const CORE_PANELS = new Set(['panel-top']);
   const REQUIRED_WIDGETS = new Set(['brand-menu-btn', 'address-container']);
@@ -63,6 +63,8 @@
   const WIDGET_DISPLAY_DEFAULT = { pinned: 'icons', tabs: 'full', bookmarks: 'full' };
   const WIDGET_WIDTH_MIN = 120;
   const WIDGET_WIDTH_MAX = 900;
+  // A collapsed vertical side panel shrinks to a slim clickable strip.
+  const PANEL_COLLAPSED_SIZE = 10;
   const LAYOUT_VERSION = 4;
 
   const ICONS = {
@@ -83,6 +85,7 @@
     separator: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="4" x2="12" y2="20"></line></svg>',
     link: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>',
     extension: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v4a3 3 0 1 0 0 6v4H9v-4a3 3 0 1 0 0-6z"></path></svg>',
+    collapse: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line></svg>',
     active: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"></path></svg>',
     music: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="16" cy="16" r="3"></circle></svg>',
     update: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="6 11 12 5 18 11"></polyline></svg>',
@@ -122,10 +125,12 @@
     { id: 'downloads-btn', type: 'system', group: 'Tabs & Bookmarks', name: 'Downloads', desc: 'Recent downloads popup.', icon: ICONS.downloads },
     { id: 'history-btn', type: 'system', group: 'Tabs & Bookmarks', name: 'History', desc: 'Recent browsing history popup.', icon: ICONS.history },
     { id: 'active-widgets', type: 'active', group: 'Tabs & Bookmarks', name: 'Active Widgets', desc: 'Media, updates and browser notices. Expands into live cards; compacts to status icons in a bar or rail.', icon: ICONS.active },
+    { id: 'extensions', type: 'extensions', group: 'Extensions', name: 'Extensions', desc: 'All installed extension buttons in one widget.', icon: ICONS.extension },
     { id: 'window-controls', type: 'window-controls', group: 'Window', name: 'Window Controls', desc: 'Minimize, maximize and close.', icon: ICONS.window },
     { id: 'template-spacer', type: 'spacer', group: 'Layout', name: 'Flexible Space', desc: 'Pushes neighbouring widgets apart.', icon: ICONS.spacer, multi: true },
     { id: 'template-separator', type: 'separator', group: 'Layout', name: 'Separator', desc: 'A thin divider between widgets.', icon: ICONS.separator, multi: true },
-    { id: 'template-link', type: 'link', group: 'Layout', name: 'Custom Link', desc: 'A button that opens any site.', icon: ICONS.link, multi: true, customLink: true }
+    { id: 'template-link', type: 'link', group: 'Layout', name: 'Custom Link', desc: 'A button that opens any site.', icon: ICONS.link, multi: true, customLink: true },
+    { id: 'template-collapse', type: 'collapse', group: 'Layout', name: 'Panel Collapse', desc: 'Collapse or expand a configured vertical side panel.', icon: ICONS.collapse, multi: true }
   ];
 
   let ctx = null;
@@ -288,7 +293,7 @@
 
   function widgetCanConfigure(item) {
     if (!item) return false;
-    return !!WIDGET_DISPLAY_OPTIONS[item.type] || item.type === 'urlbar' || item.type === 'link';
+    return !!WIDGET_DISPLAY_OPTIONS[item.type] || item.type === 'urlbar' || item.type === 'link' || item.type === 'collapse';
   }
 
   function defaultWidget(id, type) {
@@ -428,6 +433,21 @@
         name: name,
         url: url,
         favicon: raw.favicon || (ctx && ctx.getFaviconForUrl ? ctx.getFaviconForUrl(url) : null),
+        openInSidebar: raw.openInSidebar === true || raw.sidebar === true || raw.openInSide === true,
+        sidebarSide: (raw.sidebarSide || raw.sidebarPosition || raw.side) === 'left' ? 'left' : 'right',
+        enabled: raw.enabled !== false
+      };
+    }
+    if (type === 'collapse' || type === 'panel-collapse' || type === 'collapse-panel' || type === 'auto-collapse' || type === 'autocollapse' || type === 'panel-toggle') {
+      const panelId = typeof raw.panelId === 'string' ? raw.panelId
+        : (typeof raw.targetPanelId === 'string' ? raw.targetPanelId
+          : (typeof raw.targetPanel === 'string' ? raw.targetPanel
+            : (typeof raw.collapsePanel === 'string' ? raw.collapsePanel
+              : (typeof raw.panel === 'string' ? raw.panel : 'panel-top'))));
+      return {
+        id: cleanId(raw.id, nextUid('collapse')),
+        type: 'collapse',
+        panelId: panelId,
         enabled: raw.enabled !== false
       };
     }
@@ -442,7 +462,7 @@
         enabled: raw.enabled !== false
       };
     }
-    if (type === 'system' || type === 'brand' || type === 'urlbar' || type === 'tabs' || type === 'pinned' || type === 'bookmarks' || type === 'window-controls' || type === 'active') {
+    if (type === 'system' || type === 'brand' || type === 'urlbar' || type === 'tabs' || type === 'pinned' || type === 'bookmarks' || type === 'window-controls' || type === 'active' || type === 'extensions') {
       const known = BASE_CATALOG.find((candidate) => candidate.id === raw.id);
       if (!known && type !== 'extension') {
         if (type === 'system') return null;
@@ -561,6 +581,9 @@
         id: id,
         edge: edge,
         thickness: thickness,
+        // Only extra vertical side panels collapse to a slim strip. Horizontal
+        // bars keep their height, and the built-in sidebar has its own rail.
+        collapsed: !HORIZONTAL_EDGES.has(edge) && id !== 'panel-sidebar' && rawPanel.collapsed === true,
         // The page-facing divider is on by default; only an explicit false
         // turns it off so older saved layouts keep their lines.
         border: rawPanel.border !== false,
@@ -619,6 +642,20 @@
         if (finalSeen.has(key)) return false;
         finalSeen.add(key);
         return true;
+      });
+    });
+
+    // A collapse widget always points at a vertical side panel that still
+    // exists. Horizontal bars cannot collapse. The built-in sidebar is a
+    // valid target and toggles its own collapsed rail.
+    const verticalIds = panels
+      .filter((panel) => !HORIZONTAL_EDGES.has(panel.edge))
+      .map((panel) => panel.id);
+    const fallbackCollapsePanel = verticalIds[0] || '';
+    panels.forEach((panel) => {
+      panel.widgets.forEach((widget) => {
+        if (!widget || widget.type !== 'collapse') return;
+        if (!verticalIds.includes(widget.panelId)) widget.panelId = fallbackCollapsePanel;
       });
     });
 
@@ -1135,6 +1172,24 @@
     return btn;
   }
 
+  function updateLinkButtonState(btn, item) {
+    if (!btn || !item) return;
+    const sidebarMode = item.openInSidebar === true;
+    const side = item.sidebarSide === 'left' ? 'left' : 'right';
+    const open = sidebarMode && ctx && ctx.isSideLinkOpen ? !!ctx.isSideLinkOpen(item.id) : false;
+    btn.classList.toggle('panel-link-btn--sidebar', sidebarMode);
+    btn.classList.toggle('is-active', open);
+    if (sidebarMode) {
+      btn.dataset.sidebarSide = side;
+      btn.setAttribute('aria-pressed', open ? 'true' : 'false');
+      btn.title = (item.name || tOr('link', 'Link')) + ' — ' + (open ? 'Close side page' : 'Open in side page (' + side + ')');
+    } else {
+      delete btn.dataset.sidebarSide;
+      btn.removeAttribute('aria-pressed');
+      btn.title = (item.name || tOr('link', 'Link')) + (item.url ? ' — ' + item.url : '');
+    }
+  }
+
   function getLinkButton(item) {
     const cacheKey = 'link:' + item.id;
     let btn = dynamicNodes.get(cacheKey);
@@ -1145,49 +1200,189 @@
       dynamicNodes.set(cacheKey, btn);
     }
     btn.id = 'panel-link-' + item.id;
-    btn.title = (item.name || tOr('link', 'Link')) + (item.url ? ' — ' + item.url : '');
     btn.setAttribute('aria-label', item.name || tOr('link', 'Link'));
     const favicon = item.favicon || (ctx.getFaviconForUrl ? ctx.getFaviconForUrl(item.url) : null);
-    if (favicon) {
-      btn.innerHTML = '<img src="' + esc(favicon) + '" width="16" height="16" alt="" onerror="this.style.display=\'none\';if(this.nextElementSibling)this.nextElementSibling.classList.remove(\'hidden\');"><span class="panel-link-fallback hidden">' + ICONS.link + '</span>';
-    } else {
-      btn.innerHTML = ICONS.link;
-    }
+    const iconMarkup = favicon
+      ? '<img src="' + esc(favicon) + '" width="16" height="16" alt="" onerror="this.style.display=\'none\';if(this.nextElementSibling)this.nextElementSibling.classList.remove(\'hidden\');"><span class="panel-link-fallback hidden">' + ICONS.link + '</span>'
+      : ICONS.link;
+    btn.innerHTML = iconMarkup;
+    updateLinkButtonState(btn, item);
     btn.onclick = (event) => {
       if (editing) return;
       event.stopPropagation();
       if (!item.url) return;
+      if (item.openInSidebar === true && ctx.toggleSideLink) {
+        ctx.toggleSideLink(item);
+        return;
+      }
       if (ctx.createTab) ctx.createTab(item.url, true);
       else if (ctx.navigate) ctx.navigate(item.url);
     };
     return btn;
   }
 
-  function getExtensionButton(item) {
-    const cacheKey = 'extnode:' + item.id;
-    let btn = dynamicNodes.get(cacheKey);
-    if (!btn) {
-      btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'nav-btn panel-action-btn panel-extension-btn';
-      dynamicNodes.set(cacheKey, btn);
-    }
-    const descriptor = ctx.getExtensionDescriptor ? ctx.getExtensionDescriptor(item.extensionId) : null;
-    const name = (descriptor && descriptor.name) || item.name || 'Extension';
+  function syncSideLinks() {
+    if (!layout) return;
+    layout.panels.forEach((panel) => {
+      panel.widgets.forEach((item) => {
+        if (!item || item.type !== 'link') return;
+        const btn = dynamicNodes.get('link:' + item.id);
+        if (btn) updateLinkButtonState(btn, item);
+      });
+    });
+  }
+
+  function createExtensionButton(extensionId, name, descriptor, icon) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'nav-btn panel-action-btn panel-extension-btn';
+    btn.dataset.extensionId = extensionId;
     btn.title = name;
     btn.setAttribute('aria-label', name);
-    btn.innerHTML = ctx.extensionIconMarkup ? ctx.extensionIconMarkup(descriptor, 16) : ICONS.extension;
-    btn.onclick = (event) => {
+    btn.innerHTML = icon || (ctx.extensionIconMarkup ? ctx.extensionIconMarkup(descriptor, 16) : ICONS.extension);
+    btn.addEventListener('click', (event) => {
       if (editing) return;
       event.stopPropagation();
       if (!ctx.openExtensionPopup) return;
       const rect = btn.getBoundingClientRect();
-      ctx.openExtensionPopup(item.extensionId, {
+      ctx.openExtensionPopup(extensionId, {
         left: Math.round(rect.left),
         right: Math.round(rect.right),
         top: Math.round(rect.top),
         bottom: Math.round(rect.bottom)
       });
+    });
+    return btn;
+  }
+
+  function getExtensionButton(item) {
+    const cacheKey = 'extnode:' + item.id;
+    let btn = dynamicNodes.get(cacheKey);
+    const descriptor = ctx.getExtensionDescriptor ? ctx.getExtensionDescriptor(item.extensionId) : null;
+    const name = (descriptor && descriptor.name) || item.name || 'Extension';
+    if (!btn) {
+      btn = createExtensionButton(item.extensionId, name, descriptor);
+      // Keep the original id-based hook for layouts saved before the
+      // combined Extensions widget existed.
+      btn.id = 'panel-extension-' + item.id;
+      dynamicNodes.set(cacheKey, btn);
+    }
+    btn.title = name;
+    btn.setAttribute('aria-label', name);
+    btn.innerHTML = ctx.extensionIconMarkup ? ctx.extensionIconMarkup(descriptor, 16) : ICONS.extension;
+    return btn;
+  }
+
+  function getExtensionsWidget(item) {
+    const cacheKey = 'extensions:' + item.id;
+    let box = dynamicNodes.get(cacheKey);
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'panel-extensions-widget';
+      dynamicNodes.set(cacheKey, box);
+    }
+    box.innerHTML = '';
+    let entries = [];
+    try {
+      entries = ctx && ctx.getExtensionPaletteItems ? (ctx.getExtensionPaletteItems() || []) : [];
+    } catch (e) {
+      entries = [];
+    }
+    const usable = entries.filter((entry) => entry && entry.extensionId);
+    if (!usable.length) {
+      const placeholder = document.createElement('span');
+      placeholder.className = 'panel-extensions-empty';
+      placeholder.title = tOr('extensions', 'Extensions');
+      placeholder.setAttribute('aria-hidden', 'true');
+      placeholder.innerHTML = ICONS.extension;
+      box.appendChild(placeholder);
+    } else {
+      usable.forEach((entry) => {
+        const descriptor = ctx.getExtensionDescriptor ? ctx.getExtensionDescriptor(entry.extensionId) : null;
+        const name = entry.name || (descriptor && descriptor.name) || 'Extension';
+        const icon = entry.icon || (ctx.extensionIconMarkup ? ctx.extensionIconMarkup(descriptor, 16) : ICONS.extension);
+        box.appendChild(createExtensionButton(entry.extensionId, name, descriptor, icon));
+      });
+    }
+    return box;
+  }
+
+  function isCollapsiblePanel(panel) {
+    return !!panel && !isHorizontal(panel);
+  }
+
+  function isPanelTargetCollapsed(panel) {
+    if (!panel) return false;
+    if (panel.id === 'panel-sidebar') {
+      return !!(ctx && typeof ctx.isSidebarCollapsed === 'function' && ctx.isSidebarCollapsed());
+    }
+    return panel.collapsed === true;
+  }
+
+  function collapseTargetPanel(item) {
+    if (!item || !layout) return null;
+    const target = getPanel(item.panelId);
+    if (isCollapsiblePanel(target)) return target;
+    return layout.panels.find((panel) => isCollapsiblePanel(panel)) || null;
+  }
+
+  // Same outline panel mark as the other Napture icons. The divider sits at
+  // the target edge, closer to the edge while collapsed so the icon shows
+  // both the side and the state without any arrows.
+  function collapsePanelIcon(edge, collapsed) {
+    const right = edge === 'right';
+    const dividerX = right ? (collapsed ? 18 : 15) : (collapsed ? 6 : 9);
+    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<rect x="3" y="4" width="18" height="16" rx="2"></rect>' +
+      '<line x1="' + dividerX + '" y1="4" x2="' + dividerX + '" y2="20"></line>' +
+    '</svg>';
+  }
+
+  function updateCollapseButton(btn, item) {
+    if (!btn || !item) return;
+    const target = collapseTargetPanel(item);
+    const collapsed = isPanelTargetCollapsed(target);
+    btn.disabled = !target;
+    btn.classList.toggle('is-active', collapsed);
+    btn.setAttribute('aria-pressed', collapsed ? 'true' : 'false');
+    if (target) {
+      btn.title = (collapsed ? 'Expand ' : 'Collapse ') + panelDisplayName(target);
+      btn.innerHTML = collapsePanelIcon(target.edge, collapsed);
+    } else {
+      btn.title = 'No vertical panel to collapse';
+      btn.innerHTML = ICONS.collapse;
+    }
+    btn.setAttribute('aria-label', btn.title);
+  }
+
+  function syncCollapseButtons() {
+    if (!layout) return;
+    layout.panels.forEach((panel) => {
+      panel.widgets.forEach((item) => {
+        if (!item || item.type !== 'collapse') return;
+        const btn = dynamicNodes.get('collapse:' + item.id);
+        if (btn) updateCollapseButton(btn, item);
+      });
+    });
+  }
+
+  function getCollapseButton(item) {
+    const cacheKey = 'collapse:' + item.id;
+    let btn = dynamicNodes.get(cacheKey);
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nav-btn panel-action-btn panel-collapse-btn';
+      dynamicNodes.set(cacheKey, btn);
+    }
+    btn.id = 'panel-collapse-' + item.id;
+    updateCollapseButton(btn, item);
+    btn.onclick = (event) => {
+      if (editing) return;
+      event.stopPropagation();
+      const current = collapseTargetPanel(item);
+      if (!current) return;
+      togglePanelCollapsed(current.id);
     };
     return btn;
   }
@@ -1205,6 +1400,8 @@
     if (item.type === 'bookmarks') return sources.get('bookmarks') || null;
     if (item.type === 'link') return getLinkButton(item);
     if (item.type === 'extension') return getExtensionButton(item);
+    if (item.type === 'extensions') return getExtensionsWidget(item);
+    if (item.type === 'collapse') return getCollapseButton(item);
     return null;
   }
 
@@ -1850,6 +2047,8 @@
     if (item.type === 'separator') classes.push('panel-widget--separator', 'panel-widget--compact');
     if (item.type === 'link') classes.push('panel-widget--link', 'panel-widget--compact');
     if (item.type === 'extension') classes.push('panel-widget--extension', 'panel-widget--compact');
+    if (item.type === 'extensions') classes.push('panel-widget--extensions');
+    if (item.type === 'collapse') classes.push('panel-widget--collapse', 'panel-widget--compact');
     if (item.type === 'active') classes.push('panel-widget--active');
     if (['back-btn', 'forward-btn', 'reload-btn', 'home-btn', 'address-container', 'downloads-btn', 'history-btn', 'newtab-btn'].includes(item.id)) {
       classes.push('panel-widget--browser');
@@ -2096,6 +2295,8 @@
     if (entry) return entry.name;
     if (item.type === 'link') return item.name || 'Custom Link';
     if (item.type === 'extension') return item.name || 'Extension';
+    if (item.type === 'extensions') return tOr('extensions', 'Extensions');
+    if (item.type === 'collapse') return 'Panel Collapse';
     if (item.type === 'separator') return tOr('fixed_separator', 'Separator');
     if (item.type === 'spacer') return tOr('flexible_space', 'Flexible Space');
     return item.type || 'Widget';
@@ -2373,6 +2574,15 @@
       }
       if (event.target.id === 'panel-widget-config-folder-menu') {
         applyBookmarkFolderSetting('openFolderInMenu', !!event.target.checked);
+        return;
+      }
+      if (event.target.id === 'panel-widget-collapse-panel') {
+        setCollapseTarget(event.target.value);
+        return;
+      }
+      if (event.target.id === 'panel-widget-link-sidebar') {
+        const sideSelect = document.getElementById('panel-widget-link-sidebar-side');
+        if (sideSelect) sideSelect.classList.toggle('is-inactive', !event.target.checked);
       }
     });
     config.addEventListener('submit', (event) => {
@@ -2425,7 +2635,9 @@
       return markup;
     }
     if (item.type === 'link') {
-      return '<form class="panel-widget-config-link-form" data-widget-link-form>' +
+      const sidebarOn = item.openInSidebar === true;
+      const side = item.sidebarSide === 'left' ? 'left' : 'right';
+      return '<form class="panel-widget-config-link-form panel-widget-config-form" data-widget-link-form>' +
         '<label class="panel-widget-config-field">' +
           '<span>' + esc(tOr('panel_link_name', 'Name')) + '</span>' +
           '<input type="text" id="panel-widget-link-name" value="' + esc(item.name || '') + '"' +
@@ -2436,10 +2648,44 @@
           '<input type="text" inputmode="url" id="panel-widget-link-url" value="' + esc(item.url || '') + '"' +
             ' placeholder="' + esc(tOr('panel_link_url_placeholder', 'example.com or https://example.com')) + '" autocomplete="off" required>' +
         '</label>' +
+        '<label class="panel-widget-config-switch">' +
+          '<span class="panel-widget-config-switch-text">' +
+            '<span class="panel-widget-config-option-name">' + esc(tOr('panel_link_open_sidebar', 'Open in sidebar')) + '</span>' +
+            '<span class="panel-widget-config-option-desc">' + esc(tOr('panel_link_open_sidebar_desc', 'Open this site in a side page and toggle it from the link button.')) + '</span>' +
+          '</span>' +
+          '<input type="checkbox" id="panel-widget-link-sidebar" data-widget-link-sidebar' + (sidebarOn ? ' checked' : '') + '>' +
+          '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
+        '</label>' +
+        '<label class="panel-widget-config-field">' +
+          '<span>' + esc(tOr('panel_link_sidebar_side', 'Sidebar side')) + '</span>' +
+          '<select id="panel-widget-link-sidebar-side" data-widget-link-sidebar-side' + (sidebarOn ? '' : ' class="is-inactive"') + '>' +
+            '<option value="left"' + (side === 'left' ? ' selected' : '') + '>' + esc(tOr('left', 'Left')) + '</option>' +
+            '<option value="right"' + (side === 'right' ? ' selected' : '') + '>' + esc(tOr('right', 'Right')) + '</option>' +
+          '</select>' +
+        '</label>' +
         '<div class="panel-widget-config-link-actions">' +
           '<button type="submit" class="panel-widget-config-link-save">' + esc(tOr('save', 'Save')) + '</button>' +
         '</div>' +
       '</form>';
+    }
+    if (item.type === 'collapse') {
+      const panels = layout ? layout.panels.filter((panel) => isCollapsiblePanel(panel)) : [];
+      if (!panels.length) {
+        return '<div class="panel-widget-config-hint">' +
+          esc(tOr('panel_collapse_no_target', 'Add a left or right panel first. Horizontal bars cannot collapse.')) +
+        '</div>';
+      }
+      const currentId = (collapseTargetPanel(item) || panels[0] || {}).id || '';
+      return '<div class="panel-widget-config-form">' +
+        '<label class="panel-widget-config-field">' +
+          '<span>' + esc(tOr('panel_collapse_target', 'Vertical panel')) + '</span>' +
+          '<select id="panel-widget-collapse-panel" data-widget-collapse-panel>' +
+            panels.map((panel) => (
+              '<option value="' + esc(panel.id) + '"' + (panel.id === currentId ? ' selected' : '') + '>' + esc(panelDisplayName(panel)) + '</option>'
+            )).join('') +
+          '</select>' +
+        '</label>' +
+      '</div>';
     }
     if (item.type === 'urlbar') {
       const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
@@ -2569,15 +2815,62 @@
       if (ctx.toast) ctx.toast('Enter a valid website URL');
       return;
     }
+    const sidebarInput = config && config.querySelector('#panel-widget-link-sidebar');
+    const sideSelect = config && config.querySelector('#panel-widget-link-sidebar-side');
     let name = nameInput ? nameInput.value.trim() : '';
     if (!name) name = parsedUrl.hostname.replace(/^www\./, '') || 'Link';
     item.name = name;
     item.url = url;
     item.favicon = ctx && ctx.getFaviconForUrl ? ctx.getFaviconForUrl(url) : null;
+    item.openInSidebar = !!(sidebarInput && sidebarInput.checked);
+    item.sidebarSide = sideSelect && sideSelect.value === 'left' ? 'left' : 'right';
     pendingLinkDraft = null;
     closeWidgetConfig();
     persist();
     render();
+    syncSideLinks();
+  }
+
+  function setCollapseTarget(panelId) {
+    if (!widgetConfigTarget) return;
+    const panel = getPanel(widgetConfigTarget.panelId);
+    const item = panel && panel.widgets.find((widget) => widget.id === widgetConfigTarget.widgetId);
+    if (!item || item.type !== 'collapse') return;
+    const target = getPanel(panelId);
+    if (!isCollapsiblePanel(target)) return;
+    if (item.panelId === target.id) return;
+    item.panelId = target.id;
+    persist();
+    render();
+  }
+
+  function togglePanelCollapsed(panelId) {
+    const panel = getPanel(panelId);
+    if (!panel || isHorizontal(panel)) return false;
+    if (panel.id === 'panel-sidebar') {
+      const collapsed = !isPanelTargetCollapsed(panel);
+      if (ctx && ctx.setSidebarCollapsed) ctx.setSidebarCollapsed(collapsed);
+      render();
+      if (ctx && ctx.syncViewSize) ctx.syncViewSize();
+      return collapsed;
+    }
+    panel.collapsed = panel.collapsed !== true;
+    persist();
+    render();
+    if (ctx && ctx.syncViewSize) ctx.syncViewSize();
+    return panel.collapsed;
+  }
+
+  function normalizeCollapseTargets() {
+    if (!layout) return;
+    const verticalIds = layout.panels.filter((panel) => isCollapsiblePanel(panel)).map((panel) => panel.id);
+    const fallback = verticalIds[0] || '';
+    layout.panels.forEach((panel) => {
+      panel.widgets.forEach((widget) => {
+        if (!widget || widget.type !== 'collapse') return;
+        if (!verticalIds.includes(widget.panelId)) widget.panelId = fallback;
+      });
+    });
   }
 
   function applyFullUrlSetting(value) {
@@ -2641,7 +2934,7 @@
   function applyPanelSize(el, panel) {
     if (panel.id === 'panel-sidebar') {
       applyPanelScale(el, sidebarPanelScale());
-      el.classList.remove('panel-is-narrow');
+      el.classList.remove('panel-is-narrow', 'panel-collapsed');
       el.style.removeProperty('height');
       el.style.removeProperty('width');
       el.style.removeProperty('--panel-thickness');
@@ -2650,16 +2943,25 @@
     const limits = sizeLimits(panel);
     const size = clamp(Math.round(Number(panel.thickness) || defaultPanelSize(panel)), limits.min, limits.max);
     panel.thickness = size;
-    el.style.setProperty('--panel-thickness', size + 'px');
-    const scaleMin = isHorizontal(panel) ? PANEL_SCALE_MIN_HORIZONTAL : PANEL_SCALE_MIN_VERTICAL;
-    const scaleRef = isHorizontal(panel) ? PANEL_SCALE_REF_HORIZONTAL : PANEL_SCALE_REF_VERTICAL;
+    // Only vertical side panels can collapse. Horizontal bars keep their
+    // height, and the built-in sidebar has its own collapsed rail.
+    const verticalPanel = !isHorizontal(panel);
+    if (!verticalPanel) panel.collapsed = false;
+    const collapsed = verticalPanel && panel.collapsed === true;
+    el.classList.toggle('panel-collapsed', collapsed);
+    el.classList.remove('is-collapsed');
+    el.dataset.collapsed = collapsed ? 'true' : 'false';
+    const appliedSize = collapsed ? PANEL_COLLAPSED_SIZE : size;
+    el.style.setProperty('--panel-thickness', appliedSize + 'px');
+    const scaleMin = verticalPanel ? PANEL_SCALE_MIN_VERTICAL : PANEL_SCALE_MIN_HORIZONTAL;
+    const scaleRef = verticalPanel ? PANEL_SCALE_REF_VERTICAL : PANEL_SCALE_REF_HORIZONTAL;
     applyPanelScale(el, clamp(size / scaleRef, scaleMin, PANEL_SCALE_MAX));
-    if (isHorizontal(panel)) {
-      el.style.height = size + 'px';
-      el.style.width = '';
-    } else {
-      el.style.width = size + 'px';
+    if (verticalPanel) {
+      el.style.width = appliedSize + 'px';
       el.style.height = '';
+    } else {
+      el.style.height = appliedSize + 'px';
+      el.style.width = '';
     }
     // Narrow side panels use the compact rail chrome, including editor
     // controls that the normal panel label and remove badge would overhang.
@@ -3250,6 +3552,7 @@
       if (next === lastSidebarCollapsed) return;
       lastSidebarCollapsed = next;
       updateActiveWidgetModes();
+      syncCollapseButtons();
       const host = document.querySelector('#sidebar .sidebar-bottom.panel-widgets-host');
       if (!host) return;
       if (next) {
@@ -3377,6 +3680,7 @@
 
     applyPanelSize(el, panel);
     applyPanelBorder(el, panel);
+    if (horizontal) panel.collapsed = false;
 
     const visibleWidgets = panel.widgets.filter((item) => item && item.enabled !== false);
     el.classList.toggle('panel-is-empty', visibleWidgets.length === 0);
@@ -3488,6 +3792,15 @@
           selectPanel(panel.id);
         }
         selectPanel(panel.id);
+      };
+    } else if (!horizontal && panel.collapsed === true) {
+      // The slim strip left behind is still clickable: clicking it expands the
+      // panel even when its toggle widget lives somewhere else.
+      el.onclick = (event) => {
+        if (event.target.closest('.panel-widget')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        togglePanelCollapsed(panel.id);
       };
     }
 
@@ -3765,6 +4078,11 @@
     let widget = null;
     if (entry.type === 'spacer') widget = { id: nextUid('spacer'), type: 'spacer', enabled: true };
     else if (entry.type === 'separator') widget = { id: nextUid('sep'), type: 'separator', enabled: true };
+    else if (entry.type === 'collapse') {
+      const verticalPanels = layout.panels.filter((panel) => isCollapsiblePanel(panel));
+      const preferred = verticalPanels.find((panel) => panel.id !== targetPanel.id) || verticalPanels[0];
+      widget = { id: nextUid('collapse'), type: 'collapse', panelId: preferred ? preferred.id : '', enabled: true };
+    }
     else if (entry.type === 'extension') widget = { id: entry.id, type: 'extension', extensionId: entry.extensionId, name: entry.name, enabled: true };
     else {
       widget = { id: entry.id, type: entry.type, enabled: true };
@@ -3817,9 +4135,12 @@
       // from the rail, so it starts full-width.
       panel.sidebarCutoff = edge === 'top' && layout.panels.some((candidate) =>
         candidate.edge === edge && candidate.sidebarCutoff === true);
+      if (!wasHorizontal) panel.collapsed = false;
     } else {
       delete panel.sidebarCutoff;
+      panel.collapsed = false;
     }
+    normalizeCollapseTargets();
     normalizeSidebarCutoff(previousEdge);
     normalizeSidebarCutoff(edge);
     if (panel.id !== 'panel-sidebar' && wasHorizontal !== isHorizontal(panel)) {
@@ -3934,6 +4255,7 @@
     }
     layout.panels = layout.panels.filter((candidate) => candidate.id !== panel.id);
     normalizeSidebarCutoff(panel.edge);
+    normalizeCollapseTargets();
     selectedPanelId = fallback ? fallback.id : 'panel-top';
     persist();
     render();
@@ -4302,25 +4624,9 @@
   }
 
   function getCatalog() {
-    const list = BASE_CATALOG.slice();
-    if (ctx && ctx.getExtensionPaletteItems) {
-      try {
-        const extensions = ctx.getExtensionPaletteItems() || [];
-        extensions.forEach((entry) => {
-          if (!entry || !entry.id) return;
-          list.push({
-            id: entry.id,
-            type: 'extension',
-            group: 'Extensions',
-            name: entry.name || 'Extension',
-            desc: entry.desc || 'Extension toolbar button.',
-            icon: entry.icon || ICONS.extension,
-            extensionId: entry.extensionId || String(entry.id).replace(/^ext:/, '')
-          });
-        });
-      } catch (e) {}
-    }
-    return list;
+    // Every installed extension lives in the single Extensions widget, so the
+    // palette does not offer one card per extension.
+    return BASE_CATALOG.slice();
   }
 
   function placedWidgetForEntry(entry) {
@@ -4621,6 +4927,11 @@
     getLayout: function () { return layout; },
     getSerializedLayout: serialize,
     setEditing: setEditing,
+    syncSideLinks: syncSideLinks,
+    togglePanelCollapsed: togglePanelCollapsed,
+    isPanelCollapsed: function (panelId) {
+      return isPanelTargetCollapsed(getPanel(panelId));
+    },
     destroy: destroy,
     isEditing: function () { return editing; }
   };

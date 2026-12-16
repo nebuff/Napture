@@ -376,6 +376,14 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   extensionsRemove: (extensionId) => ipcRenderer.invoke('extensions:remove', extensionId),
   openExtensionPopup: (payload) => ipcRenderer.send('extensions:open-popup', payload),
   hideExtensionPopup: () => ipcRenderer.send('hide-extension-popup'),
+  openSidePage: (payload) => ipcRenderer.send('side-page:open', payload),
+  setSidePageBounds: (bounds) => ipcRenderer.send('side-page:set-bounds', bounds),
+  closeSidePage: () => ipcRenderer.send('side-page:close'),
+  onSidePageClosed: (callback) => {
+    const subscription = () => callback();
+    ipcRenderer.on('side-page-closed', subscription);
+    return () => ipcRenderer.removeListener('side-page-closed', subscription);
+  },
   onActivateTab: (callback) => {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('activate-tab', subscription);

@@ -1751,6 +1751,53 @@ function stopTabPlayback(webContents) {
   } catch (e) {}
 }
 
+// Remove every side page a window owns when it closes. Side pages share tab
+// view setup and media bookkeeping, so their records must leave those maps too.
+function cleanupSidePagesForWindow(win, state) {
+  if (!state) return;
+  const records = new Set();
+  if (state.sidePages && typeof state.sidePages.values === 'function') {
+    for (const record of state.sidePages.values()) records.add(record);
+    state.sidePages.clear();
+  }
+  if (state.sidePage) records.add(state.sidePage);
+  state.sidePage = null;
+  for (const record of records) {
+    if (!record) continue;
+    const view = record.view;
+    if (record.tabId) {
+      try { stopMediaVideoStream(record.tabId); } catch (e) {}
+      try { mediaSessionTabIds.delete(record.tabId); } catch (e) {}
+      try { mediaFrameByTabId.delete(record.tabId); } catch (e) {}
+      try {
+        if (cachedMediaInfo && cachedMediaInfo.tabId === record.tabId) cachedMediaInfo = null;
+        if (lastActiveMediaTabId === record.tabId) lastActiveMediaTabId = null;
+      } catch (e) {}
+      try { tabViews.delete(record.tabId); } catch (e) {}
+      try { tabFavicons.delete(record.tabId); } catch (e) {}
+      try { tabThemeColors.delete(record.tabId); } catch (e) {}
+      try { tabContainers.delete(record.tabId); } catch (e) {}
+    }
+    if (view) {
+      try {
+        if (win && !win.isDestroyed() && win.contentView && win.contentView.children.includes(view)) {
+          win.contentView.removeChildView(view);
+        }
+      } catch (e) {}
+      try {
+        if (view.webContents && !view.webContents.isDestroyed()) {
+          stopTabPlayback(view.webContents);
+          view.webContents.destroy();
+        }
+      } catch (e) {}
+    }
+  }
+  if (records.size) {
+    try { syncMediaStateToWindows(); } catch (e) {}
+    try { broadcastMediaState({ tabId: null, state: 'stopped', mediaInfo: null }); } catch (e) {}
+  }
+}
+
 function closeTabsInContainer(containerId) {
   const id = containerStore.normalizeContainerId(containerId);
   if (id === containerStore.DEFAULT_CONTAINER_ID) return [];
@@ -2118,6 +2165,7 @@ function claimWarmWindow(x, y, width, height) {
         try { state.omnibarPopupView.webContents.destroy(); } catch(e) {}
         state.omnibarPopupView = null;
       }
+      cleanupSidePagesForWindow(win, state);
       if (state.contextMenuWin && !state.contextMenuWin.isDestroyed()) {
         state.contextMenuWin.destroy();
         state.contextMenuWin = null;
@@ -2325,6 +2373,7 @@ function createBrowserWindow(options = {}) {
           try { state.omnibarPopupView.webContents.destroy(); } catch(e) {}
           state.omnibarPopupView = null;
         }
+        cleanupSidePagesForWindow(win, state);
         if (state.pageColorPickerView) {
           try { state.pageColorPickerView.webContents.destroy(); } catch(e) {}
           state.pageColorPickerView = null;
@@ -3993,6 +4042,7 @@ function isPlayingTabVisibleAnywhere(tabId) {
     const st = getWindowState(w);
     if (!st) continue;
     if (st.activeTabId === tabId && st.tabs.has(tabId)) return true;
+    if (st.sidePage && st.sidePage.tabId === tabId && st.sidePage.visible !== false) return true;
   }
   return false;
 }
@@ -6886,6 +6936,33 @@ require('./main/ipc/extensions')({
   suspendedExtensionPopups,
   getExtensionPopupView: () => extensionPopupView,
   getExtensionPopupZoomFactor: () => extensionPopupZoomFactor
+});
+
+// Side page for Custom Links opened in sidebar mode.
+require('./main/ipc/side-page')({
+  ipcMain,
+  BrowserWindow,
+  getWindowFromWebContents,
+  getWindowState,
+  getPooledView,
+  replenishViewPool,
+  rememberTabContainer,
+  setupTabView,
+  setViewBackgroundThrottled,
+  stopTabPlayback,
+  stopMediaVideoStream,
+  broadcastMediaState,
+  syncMediaStateToWindows,
+  tabViews,
+  tabFavicons,
+  tabThemeColors,
+  tabContainers,
+  mediaSessionTabIds,
+  mediaFrameByTabId,
+  getCachedMediaInfo: () => cachedMediaInfo,
+  setCachedMediaInfo: (value) => { cachedMediaInfo = value; },
+  getLastActiveMediaTabId: () => lastActiveMediaTabId,
+  setLastActiveMediaTabId: (value) => { lastActiveMediaTabId = value; }
 });
 
 
