@@ -508,7 +508,7 @@
         const betaVersion = document.getElementById('download-beta-version');
         const betaBtn = document.getElementById('wizard-beta-btn');
 
-        title.textContent = `Napture ${version}`;
+        title.textContent = Site.releaseDisplayName(release) || `Napture ${version}`;
 
         if (betaBlock) {
           if (betaRelease && betaRelease !== release) {
@@ -650,12 +650,13 @@
 
         assets = Site.releaseAssets(release);
         const version = Site.tagVersion(release);
+        const releaseLabel = Site.releaseDisplayName(release) || `v${version}`;
 
         if (releaseNotesBtn) {
           releaseNotesBtn.href = `releases.html#release-${release.tag_name}`;
         }
 
-        summary.innerHTML = `Pick your platform and we'll hand you the right <strong>v${Site.escapeHtml(version)}</strong>${release.prerelease ? ' (pre-release)' : ''} build \u2022 ${Site.escapeHtml(Site.formatDate(release.published_at || release.created_at))}.`;
+        summary.innerHTML = `Pick your platform and we'll hand you the right <strong>${Site.escapeHtml(releaseLabel)}</strong>${release.prerelease ? ' (pre-release)' : ''} build \u2022 ${Site.escapeHtml(Site.formatDate(release.published_at || release.created_at))}.`;
 
         if (assets.length === 0) {
           summary.textContent = `v${version} has no installer assets attached yet.`;

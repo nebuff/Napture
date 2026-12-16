@@ -92,6 +92,7 @@
       "napture/**/*",
       "!napture/bin/**",
       "WHATSNEW/**/*",
+      "VERSIONING/**/*",
       "versions.json",
       "package.json"
     ],

@@ -189,6 +189,21 @@
     return String((release && release.tag_name) || '').replace(/^v/i, '');
   }
 
+  // The release workflow titles named releases as Napture <version> "<NAME>".
+  function releaseAlias(release) {
+    const name = String((release && release.name) || '').trim();
+    if (!name) return '';
+    const match = /^Napture\s+\S+\s+"([\s\S]+)"$/.exec(name);
+    if (match) return match[1].trim();
+    return '';
+  }
+
+  function releaseDisplayName(release) {
+    const alias = releaseAlias(release);
+    if (!alias) return '';
+    return `Napture ${tagVersion(release)} "${alias}"`;
+  }
+
   function formatDate(isoString) {
     if (!isoString) return '';
     const date = new Date(isoString);
@@ -483,7 +498,7 @@
 
     const version = document.createElement('span');
     version.className = 'release-banner-version';
-    version.textContent = `v${tagVersion(release)}`;
+    version.textContent = releaseDisplayName(release) || `v${tagVersion(release)}`;
 
     const time = document.createElement('span');
     time.className = 'release-banner-time';
@@ -578,6 +593,8 @@
     preferredFormats,
     pickAsset,
     tagVersion,
+    releaseAlias,
+    releaseDisplayName,
     formatDate,
     timeAgo,
     isRecentRelease,

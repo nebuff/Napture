@@ -83,6 +83,7 @@ const {
   shouldAttemptX11Blur
 } = require('./window-material');
 const whatsNew = require('./whats-new');
+const versioning = require('./versioning');
 const { getWhatsNewHtml } = require('./whats-new-ui');
 const onboarding = require('./onboarding');
 const { buildTourThanksPage } = require('./tour-thanks');
@@ -5745,6 +5746,11 @@ let aboutWindow = null;
 function getAboutHtml() {
   const platformName = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform;
   const archName = process.arch === 'ia32' ? 'x86' : process.arch;
+  const { naptureVersion } = getAppVersions();
+  const releaseInfo = versioning.getVersionInfo(naptureVersion);
+  const aboutLogo = versioning.escapeHtmlText(releaseInfo.iconDataUrl || 'logo.png');
+  const aboutHeading = versioning.escapeHtmlText(releaseInfo.hasName ? releaseInfo.displayName : t('napture_browser'));
+  const aboutVersion = releaseInfo.hasName ? naptureVersion.replace(/^v/, '') : '1.0.0';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -5840,10 +5846,10 @@ function getAboutHtml() {
 </head>
 <body>
   <div class="logo-container">
-    <img src="logo.png" alt="${t('napture_logo')}">
+    <img src="${aboutLogo}" alt="${t('napture_logo')}">
   </div>
-  <h1>${t('napture_browser')}</h1>
-  <div class="version-badge">${t('about_version_developer', { version: '1.0.0' })}</div>
+  <h1>${aboutHeading}</h1>
+  <div class="version-badge">${t('about_version_developer', { version: aboutVersion })}</div>
 
   <div class="desc-card">
     ${t('about_browser_description')}

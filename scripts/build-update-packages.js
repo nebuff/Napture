@@ -288,6 +288,10 @@ async function main() {
             // the update zip replaces the app folder, so it has to carry them.
             addFolder('WHATSNEW');
 
+            // Release names and icons are read from VERSIONING/<version>/ at
+            // runtime, so the update zip carries that folder too.
+            addFolder('VERSIONING');
+
             // Assets & Manifests
             addFile('versions.json');
             addFile('package.json');

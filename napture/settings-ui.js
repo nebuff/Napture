@@ -17,6 +17,7 @@ if (typeof require !== 'undefined') {
 
 const { PANEL_LAYOUT_THEMES } = require('./panel-layout-themes');
 const elements = require('./src/components/elements');
+const versioning = require('./versioning');
 
 // The single global design system (napture/styles/design-system.css). The
 // shared-ui module owns the cache; keep the local name for the template sites.
@@ -298,6 +299,14 @@ function buildSettingsPage(options = {}) {
   const savedPanelLayouts = sanitizeCustomPanelLayouts(settings.customPanelLayouts);
   const livePanelLayout = currentPanelLayout(settings);
   const { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion } = getAppVersions();
+  const releaseInfo = versioning.getVersionInfo(naptureVersion);
+  const plainVersion = naptureVersion.replace(/^v/, '');
+  const aboutIcon = releaseInfo.iconDataUrl
+    ? `<img class="about-release-icon" src="${releaseInfo.iconDataUrl}" alt="">`
+    : '';
+  const aboutProduct = versioning.escapeHtmlText(
+    releaseInfo.hasName ? releaseInfo.displayName : t('napture_browser_product')
+  );
 
   const versions = {
     electron: electronVersion,
@@ -1628,6 +1637,13 @@ function buildSettingsPage(options = {}) {
     }
 
     /* Software Update Clean Layout */
+    .about-release-icon {
+      width: 24px;
+      height: 24px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+
     .update-version-badge {
       font-size: 10px;
       font-weight: 600;
@@ -2497,8 +2513,9 @@ function buildSettingsPage(options = {}) {
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label" style="display: flex; align-items: center; gap: 10px;">
-                  ${t('napture_browser_product')}
-                  <span class="update-version-badge">v${naptureVersion.replace(/^v/, '')}</span>
+                  ${aboutIcon}
+                  ${aboutProduct}
+                  <span class="update-version-badge">v${plainVersion}</span>
                 </div>
                 <div class="row-desc" id="update-card-status">${t('about_desc')}</div>
               </div>
