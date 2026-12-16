@@ -1,6 +1,8 @@
 // Extension IPC: toolbar popup lifecycle, the chrome.tabs / chrome.windows
 // bridge and the extension store commands. Extension state and the popup
 // machinery stay in the main process; this module only maps channels onto it.
+const path = require('path');
+const { fileURLToPath } = require('url');
 const {
   createTabAccess,
   tabsForAccess,
@@ -9,10 +11,39 @@ const {
   checkTabNavigation
 } = require('../../extension-tab-access');
 
+const EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
+
+function isValidExtensionId(id) {
+  return typeof id === 'string' && EXTENSION_ID_PATTERN.test(id);
+}
+
+// Only Napture's own settings surfaces manage installed extensions: the
+// settings window's local file and the internal settings page in a tab.
+function isTrustedExtensionFrame(frame, settingsFile) {
+  if (!frame) return false;
+  let url;
+  try {
+    if (frame.parent) return false;
+    url = new URL(String(frame.url || ''));
+  } catch (e) {
+    return false;
+  }
+  if (url.protocol === 'napture:') return true;
+  if (url.protocol !== 'file:' || !settingsFile) return false;
+  try {
+    const file = path.resolve(fileURLToPath(url));
+    const settings = path.resolve(settingsFile);
+    return process.platform === 'win32' ? file.toLowerCase() === settings.toLowerCase() : file === settings;
+  } catch (e) {
+    return false;
+  }
+}
+
 module.exports = function registerExtensionIpc(deps) {
   const {
     ipcMain,
     BrowserWindow,
+    settingsFile,
     browserWindows,
     getWindowFromWebContents,
     getWindowState,
@@ -253,6 +284,27 @@ module.exports = function registerExtensionIpc(deps) {
     return found ? windowsForAccess(access, [found])[0] || null : null;
   });
 
+  function hasTrustedWindow(event) {
+    const sender = event && event.sender;
+    if (!sender) return false;
+    let win = null;
+    try {
+      win = typeof getWindowFromWebContents === 'function' ? getWindowFromWebContents(sender) : null;
+    } catch (e) {
+      win = null;
+    }
+    if (!win && BrowserWindow && typeof BrowserWindow.fromWebContents === 'function') {
+      try { win = BrowserWindow.fromWebContents(sender); } catch (e) { win = null; }
+    }
+    return Boolean(win && (typeof win.isDestroyed !== 'function' || !win.isDestroyed()));
+  }
+
+  function isTrustedExtensionSender(event) {
+    if (!event || !event.sender) return false;
+    if (!hasTrustedWindow(event)) return false;
+    return isTrustedExtensionFrame(event.senderFrame, settingsFile);
+  }
+
   ipcMain.handle('extensions:list', () => extensionHost.list());
 
   ipcMain.handle('extensions:install', async (event, input) => {
@@ -264,6 +316,12 @@ module.exports = function registerExtensionIpc(deps) {
   });
 
   ipcMain.handle('extensions:remove', async (event, extensionId) => {
+    if (!isTrustedExtensionSender(event)) {
+      throw new Error('Not allowed');
+    }
+    if (!isValidExtensionId(extensionId)) {
+      throw new Error('Invalid extension ID');
+    }
     const list = await extensionHost.remove(extensionId);
     destroyExtensionPopupsForExtension(extensionId);
     removeExtensionToolbarButton(extensionId);
