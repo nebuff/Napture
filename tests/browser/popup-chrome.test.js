@@ -177,6 +177,21 @@ describe('popup mini toolbar files', () => {
     expect(preload).toContain("'popup-chrome:popover'");
   });
 
+  test('keeps popup views repainted and in step with the window while moving or resizing', () => {
+    expect(main).toContain('function layoutPopupChromeWindow(record)');
+    expect(main).toContain('invalidatePopupChromeViews(record);');
+    expect(main).toContain('contents.invalidate();');
+    expect(main).toContain('function schedulePopupChromeLayout(record)');
+    expect(main).toContain('record.layoutTimer = setTimeout(() => {');
+    expect(main).toContain('function wirePopupChromeMoveSync(record)');
+    expect(main).toContain("win.on('move', sync);");
+    expect(main).toContain("win.on('moved', sync);");
+    expect(main).toContain("win.on('restore', sync);");
+    expect(main).toContain('record.moveSettleTimer = setTimeout(() => {');
+    expect(main).toContain('clearTimeout(record.layoutTimer);');
+    expect(main).toContain('clearTimeout(record.moveSettleTimer);');
+  });
+
   test('creates the popup shell window with the toolbar and page views', () => {
     expect(main).toContain('createWindow: (options) => createChromePopupWindow(options, details, sourceContainerId, tabId)');
     expect(main).toContain('new BaseWindow({');
@@ -192,7 +207,8 @@ describe('popup mini toolbar files', () => {
     expect(main).toContain("ipcMain.on('popup-chrome:action'");
     expect(main).toContain("ipcMain.on('popup-chrome:popover'");
     expect(main).toContain('setBackgroundColor(popupChromeThemeBackground(record))');
-    expect(main).toContain('win.on(\'resize\', () => layoutPopupChromeWindow(record));');
+    expect(main).toContain('win.on(\'resize\', () => schedulePopupChromeLayout(record));');
+    expect(main).toContain('wirePopupChromeMoveSync(record);');
     expect(main).toContain('extractPopupChromeTheme(record);');
     const optionsStart = main.indexOf('function popupWindowOptions(');
     const optionsSource = main.slice(optionsStart, main.indexOf('\n}\n', optionsStart) + 3);

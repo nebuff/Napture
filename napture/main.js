@@ -1325,12 +1325,62 @@ function sendPopupChromeState(record) {
   try { record.toolbarContents.send('popup-chrome:state', state); } catch (e) {}
 }
 
+function invalidatePopupChromeViews(record) {
+  if (!isPopupChromeRecordAlive(record)) return;
+  for (const contents of [record.pageContents, record.toolbarContents]) {
+    try {
+      if (contents && !contents.isDestroyed() && typeof contents.invalidate === 'function') {
+        contents.invalidate();
+      }
+    } catch (e) {}
+  }
+}
+
 function layoutPopupChromeWindow(record) {
   if (!isPopupChromeRecordAlive(record) || !record.toolbarView || !record.pageView) return;
   let contentBounds;
   try { contentBounds = record.win.getContentBounds(); } catch (e) { return; }
   try { record.toolbarView.setBounds(popupToolbarBounds(contentBounds, record.popoverOpen)); } catch (e) {}
   try { record.pageView.setBounds(popupPageBounds(contentBounds)); } catch (e) {}
+  // A moved or resized WebContentsView can keep its old compositor surface
+  // until it is asked to repaint. Without this the page and the transparent
+  // toolbar lag over the dynamic window background and it flickers/distorts
+  // during a live move or resize (issue #224).
+  invalidatePopupChromeViews(record);
+}
+
+// A window edge drag sends many resize events per frame. Coalesce them into
+// one layout per frame from the window's live bounds so the page, toolbar and
+// dynamic background stay in step instead of flickering (issue #224).
+function schedulePopupChromeLayout(record) {
+  if (!isPopupChromeRecordAlive(record) || record.layoutTimer) return;
+  record.layoutTimer = setTimeout(() => {
+    record.layoutTimer = null;
+    if (!isPopupChromeRecordAlive(record)) return;
+    layoutPopupChromeWindow(record);
+  }, 16);
+}
+
+// The popup page and toolbar are native WebContentsViews too. Moving the window
+// (especially across monitors with different scale factors) can leave them at
+// stale bounds or with a stale frame, so resync on every move and again after
+// the drag settles, like the main browser window (issue #224).
+function wirePopupChromeMoveSync(record) {
+  const win = record && record.win;
+  if (!win || win.isDestroyed()) return;
+  const sync = () => {
+    if (!isPopupChromeRecordAlive(record)) return;
+    layoutPopupChromeWindow(record);
+    if (record.moveSettleTimer) clearTimeout(record.moveSettleTimer);
+    record.moveSettleTimer = setTimeout(() => {
+      record.moveSettleTimer = null;
+      if (!isPopupChromeRecordAlive(record)) return;
+      layoutPopupChromeWindow(record);
+    }, 120);
+  };
+  win.on('move', sync);
+  win.on('moved', sync);
+  win.on('restore', sync);
 }
 
 function extractPopupChromeTheme(record) {
@@ -1355,6 +1405,14 @@ function cleanupPopupChromeRecord(record) {
   if (record.popupShowTimer) {
     clearTimeout(record.popupShowTimer);
     record.popupShowTimer = null;
+  }
+  if (record.layoutTimer) {
+    clearTimeout(record.layoutTimer);
+    record.layoutTimer = null;
+  }
+  if (record.moveSettleTimer) {
+    clearTimeout(record.moveSettleTimer);
+    record.moveSettleTimer = null;
   }
   popupChromeByContents.delete(record.pageContents);
   popupChromeByContents.delete(record.toolbarContents);
@@ -1475,6 +1533,8 @@ function createChromePopupWindow(options, details, containerId, tabId) {
     shown: false,
     closing: false,
     popupShowTimer: null,
+    layoutTimer: null,
+    moveSettleTimer: null,
     pageSession: null
   };
   try { record.pageSession = pageContents.session; } catch (e) {}
@@ -1535,7 +1595,8 @@ function createChromePopupWindow(options, details, containerId, tabId) {
   });
 
   win.on('close', () => { record.closing = true; });
-  win.on('resize', () => layoutPopupChromeWindow(record));
+  win.on('resize', () => schedulePopupChromeLayout(record));
+  wirePopupChromeMoveSync(record);
   win.on('closed', () => cleanupPopupChromeRecord(record));
 
   layoutPopupChromeWindow(record);
