@@ -165,5 +165,58 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
       expect(text).toContain('Napture Force Update');
       expect(text).toContain('Napture is up to date');
     });
+
+    it('sends framing headers on every internal page response', async () => {
+      const routes = [
+        'napture://welcome',
+        'napture://newtab',
+        'napture://settings',
+        'napture://history',
+        'napture://downloads',
+        'napture://about',
+        'napture://grimoire',
+        'napture://keyboard',
+        'napture://update-force',
+        'napture://error?code=-105'
+      ];
+
+      for (const url of routes) {
+        const res = handleCustomProtocolRequest({ url });
+        expect(res.headers.get('Content-Type')).toContain('text/html');
+        expect(res.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+        expect(res.headers.get('X-Frame-Options')).toBe('DENY');
+        await res.text();
+      }
+    });
+
+    it('gives the keyboard page a strict content policy', async () => {
+      const res = handleCustomProtocolRequest({ url: 'napture://keyboard' });
+      const html = await res.text();
+      const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html);
+
+      expect(meta).not.toBeNull();
+      const csp = meta[1];
+      expect(csp).toContain("default-src 'self'");
+      const scriptSrc = csp.split(';').find((part) => part.trim().startsWith('script-src')) || '';
+      expect(scriptSrc).toContain("'self' napture:");
+      expect(scriptSrc).not.toContain('unsafe-inline');
+      expect(scriptSrc).not.toContain('unsafe-eval');
+      expect(csp).not.toContain('connect-src *');
+      expect(csp).toContain("connect-src 'self'");
+      expect(csp).toContain("object-src 'none'");
+      expect(csp).toContain("base-uri 'none'");
+      expect(csp).toContain("frame-ancestors 'none'");
+      expect(csp).toContain("form-action 'none'");
+    });
+
+    it('gives the welcome page a content policy in its markup', async () => {
+      const res = handleCustomProtocolRequest({ url: 'napture://welcome' });
+      const html = await res.text();
+      const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html);
+
+      expect(meta).not.toBeNull();
+      expect(meta[1]).toContain("default-src 'self'");
+      expect(meta[1]).toContain("frame-ancestors 'none'");
+    });
   });
 });

@@ -84,7 +84,9 @@ function internalPageHeaders() {
     'Cache-Control': 'no-cache, no-store, must-revalidate',
     'Pragma': 'no-cache',
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer'
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "frame-ancestors 'none'",
+    'X-Frame-Options': 'DENY'
   };
 }
 
@@ -443,11 +445,7 @@ function handleCustomProtocolRequest(request) {
     // Default welcome / new tab page
     const html = buildWelcomePage();
     return new Response(html, {
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        'Pragma': 'no-cache'
-      }
+      headers: internalPageHeaders()
     });
 
   } catch (e) {
@@ -1015,6 +1013,7 @@ function buildKeyboardPage() {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
+    cspMeta(napturePageCsp()),
     '<title>' + t('keyboard_shortcuts_page_title') + '</title>',
     '<link rel="preconnect" href="https://fonts.googleapis.com">',
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
