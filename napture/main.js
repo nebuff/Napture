@@ -64,7 +64,7 @@ if (supervisingRelaunch) return;
 
 // `components` only exists in castlabs' Electron for Content Security builds;
 // it installs and updates the Widevine CDM that packaged releases use.
-const { app, BrowserWindow, WebContentsView, View, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, desktopCapturer, nativeTheme, powerMonitor, components } = require('electron');
+const { app, BrowserWindow, BaseWindow, WebContentsView, View, webContents, ipcMain, session, shell, Menu, clipboard, dialog, screen, desktopCapturer, nativeTheme, powerMonitor, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -104,6 +104,14 @@ const tabPopups = createTabPopupRegistry();
 const { createGlanceController, glanceTarget } = require('./main/glance');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
 const sitePalette = require('./site-palette');
+const {
+  POPUP_PAGE_RADIUS,
+  POPUP_FALLBACK_BACKGROUND,
+  POPUP_MIN_WIDTH,
+  POPUP_MIN_HEIGHT,
+  popupToolbarBounds,
+  popupPageBounds
+} = require('./main/popup-chrome');
 const { filePageCsp, cspMeta } = require('./internal-page-csp');
 const customBackgroundRules = require('./custom-background-rules');
 const siteData = require('./site-data');
@@ -398,6 +406,7 @@ const {
   getWindowByTabId,
   getWindowFromWebContents,
   setViewWindowResolver,
+  addViewWindowResolver,
   getWindowState,
   getActiveView
 } = require('./main/window-registry');
@@ -1157,6 +1166,11 @@ function popupWindowOptions(features, containerId) {
   const partition = containerStore.getPartitionForContainer(containerId);
   return {
     autoHideMenuBar: true,
+    frame: false,
+    show: false,
+    backgroundColor: POPUP_FALLBACK_BACKGROUND,
+    minWidth: POPUP_MIN_WIDTH,
+    minHeight: POPUP_MIN_HEIGHT,
     width: bounds.width,
     height: bounds.height,
     ...(bounds.x == null ? {} : { x: bounds.x }),
@@ -1175,6 +1189,425 @@ function popupWindowOptions(features, containerId) {
     }
   };
 }
+
+// ---- Real popup windows: mini Napture toolbar ----
+// A popup that needs a real window handle (sign-in, SSO, payment) keeps its
+// own window, but gets a slim Napture toolbar instead of a bare OS frame: back,
+// forward, reload, the real site address and the secure site-info button. The
+// page sits inset below the toolbar so the window's dynamic background shows
+// around it, like the normal browser.
+const POPUP_THEME_COLOR_SCRIPT = `
+  (function() {
+    function parseColor(colorStr) {
+      if (!colorStr) return null;
+      const container = document.documentElement || document.body;
+      if (!container) return null;
+      const temp = document.createElement('div');
+      temp.style.color = colorStr;
+      container.appendChild(temp);
+      const style = window.getComputedStyle(temp).color;
+      container.removeChild(temp);
+      const clean = style.replace('rgba(', '').replace('rgb(', '').replace(')', '');
+      const parts = clean.split(',');
+      if (parts.length >= 3) {
+        const a = parts.length >= 4 ? parseFloat(parts[3].trim()) : 1;
+        if (a < 0.1) return null;
+        return { r: parseInt(parts[0].trim()), g: parseInt(parts[1].trim()), b: parseInt(parts[2].trim()), a };
+      }
+      return null;
+    }
+    function rgbToHex(c) {
+      if (!c) return null;
+      const r = c.r.toString(16).padStart(2, '0');
+      const g = c.g.toString(16).padStart(2, '0');
+      const b = c.b.toString(16).padStart(2, '0');
+      return '#' + r + g + b;
+    }
+    const darkMeta = document.querySelector('meta[name="theme-color"][media*="dark"]');
+    const defaultMeta = document.querySelector('meta[name="theme-color"]:not([media])') || document.querySelector('meta[name="theme-color"]');
+    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    let explicitMetaColor = null;
+    if (prefersDark && darkMeta && darkMeta.content) explicitMetaColor = darkMeta.content;
+    else if (defaultMeta && defaultMeta.content) explicitMetaColor = defaultMeta.content;
+    if (explicitMetaColor) {
+      const parsedMeta = parseColor(explicitMetaColor);
+      if (parsedMeta) return { status: 'blended', color: rgbToHex(parsedMeta) };
+    }
+    let primaryBgStr = null;
+    const selectors = ['body', 'html', '#app', '#root', '#main', 'main', '#canvas', '[role="main"]', '.app', 'body > div'];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const bg = window.getComputedStyle(el).backgroundColor;
+      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+        const parsed = parseColor(bg);
+        if (parsed && parsed.a >= 0.5) { primaryBgStr = bg; break; }
+      }
+    }
+    if (!primaryBgStr) {
+      const loc = window.location.href.toLowerCase();
+      if (loc.startsWith('napture://') || loc.startsWith('about:')) return { status: 'blended', color: null };
+      return { status: 'blended', color: '#ffffff' };
+    }
+    const primaryRGB = parseColor(primaryBgStr);
+    if (!primaryRGB) return { status: 'blended', color: '#ffffff' };
+    return { status: 'blended', color: rgbToHex(primaryRGB) };
+  })()
+`;
+const popupChromeByContents = new Map();
+
+// Let shared window lookups (permissions, context menus, IPC helpers) resolve
+// the popup's trusted toolbar and page back to its shell window.
+addViewWindowResolver((contents) => {
+  const record = popupChromeByContents.get(contents);
+  return record && record.win && !record.win.isDestroyed() ? record.win : null;
+});
+
+function isPopupChromeRecordAlive(record) {
+  return !!(record && !record.closed && record.win && !record.win.isDestroyed());
+}
+
+function popupChromeThemeBackground(record) {
+  let dynamicBackground = true;
+  try { dynamicBackground = getSetting('dynamicBackground', true) !== false; } catch (e) {}
+  const color = record && typeof record.themeColor === 'string' ? record.themeColor.trim() : '';
+  if (dynamicBackground && /^#[0-9a-f]{3,8}$/i.test(color)) return color;
+  return POPUP_FALLBACK_BACKGROUND;
+}
+
+function updatePopupChromeBackground(record) {
+  if (!isPopupChromeRecordAlive(record)) return;
+  try { record.win.setBackgroundColor(popupChromeThemeBackground(record)); } catch (e) {}
+}
+
+function popupChromeState(record) {
+  const page = record && record.pageContents;
+  let url = record && record.url ? record.url : '';
+  let title = '';
+  let canGoBack = false;
+  let canGoForward = false;
+  if (page && !page.isDestroyed()) {
+    try { url = page.getURL() || url; } catch (e) {}
+    try { title = page.getTitle() || ''; } catch (e) {}
+    try {
+      const history = page.navigationHistory;
+      if (history && typeof history.canGoBack === 'function') {
+        canGoBack = !!history.canGoBack();
+        canGoForward = typeof history.canGoForward === 'function' ? !!history.canGoForward() : false;
+      } else {
+        canGoBack = typeof page.canGoBack === 'function' ? !!page.canGoBack() : false;
+        canGoForward = typeof page.canGoForward === 'function' ? !!page.canGoForward() : false;
+      }
+    } catch (e) {}
+  }
+  let dynamicBackground = true;
+  try { dynamicBackground = getSetting('dynamicBackground', true) !== false; } catch (e) {}
+  let dark = true;
+  try { dark = !!nativeTheme.shouldUseDarkColors; } catch (e) {}
+  return {
+    url,
+    title,
+    loading: !!(record && record.loading),
+    canGoBack,
+    canGoForward,
+    theme: {
+      color: record && record.themeColor ? record.themeColor : null,
+      dynamicBackground,
+      dark
+    }
+  };
+}
+
+function sendPopupChromeState(record) {
+  if (!isPopupChromeRecordAlive(record) || !record.toolbarContents || record.toolbarContents.isDestroyed()) return;
+  const state = popupChromeState(record);
+  record.state = state;
+  try { record.toolbarContents.send('popup-chrome:state', state); } catch (e) {}
+}
+
+function layoutPopupChromeWindow(record) {
+  if (!isPopupChromeRecordAlive(record) || !record.toolbarView || !record.pageView) return;
+  let contentBounds;
+  try { contentBounds = record.win.getContentBounds(); } catch (e) { return; }
+  try { record.toolbarView.setBounds(popupToolbarBounds(contentBounds, record.popoverOpen)); } catch (e) {}
+  try { record.pageView.setBounds(popupPageBounds(contentBounds)); } catch (e) {}
+}
+
+function extractPopupChromeTheme(record) {
+  if (!isPopupChromeRecordAlive(record) || !record.pageContents || record.pageContents.isDestroyed()) return;
+  const contents = record.pageContents;
+  let targetUrl = '';
+  try { targetUrl = contents.getURL(); } catch (e) { return; }
+  if (!targetUrl || targetUrl === record.lastThemeUrl) return;
+  record.lastThemeUrl = targetUrl;
+  contents.executeJavaScript(POPUP_THEME_COLOR_SCRIPT).then((result) => {
+    if (!isPopupChromeRecordAlive(record) || contents.isDestroyed()) return;
+    try { if (contents.getURL() !== targetUrl) return; } catch (e) { return; }
+    record.themeColor = result && typeof result.color === 'string' ? result.color : null;
+    updatePopupChromeBackground(record);
+    sendPopupChromeState(record);
+  }).catch(() => {});
+}
+
+function cleanupPopupChromeRecord(record) {
+  if (!record || record.closed) return;
+  record.closed = true;
+  if (record.popupShowTimer) {
+    clearTimeout(record.popupShowTimer);
+    record.popupShowTimer = null;
+  }
+  popupChromeByContents.delete(record.pageContents);
+  popupChromeByContents.delete(record.toolbarContents);
+  try {
+    const pageSession = record.pageSession || (record.pageContents && !record.pageContents.isDestroyed() ? record.pageContents.session : null);
+    flushSessionData(pageSession);
+  } catch (e) {}
+  try { if (record.toolbarContents && !record.toolbarContents.isDestroyed()) record.toolbarContents.destroy(); } catch (e) {}
+  try { if (record.pageContents && !record.pageContents.isDestroyed()) record.pageContents.destroy(); } catch (e) {}
+}
+
+function routePopupChromeWindowOpen(record, details) {
+  const win = record && record.win;
+  if (!win || win.isDestroyed()) return { action: 'deny' };
+  if (externalProtocols.parseExternalProtocol(details.url)) {
+    openExternalProtocol(win, details.url);
+    return { action: 'deny' };
+  }
+
+  const childUrl = unwrapRedirectUrl(details.url);
+  let sourceContainerId;
+  try { sourceContainerId = getTabContainerId(record.tabId); } catch (e) {}
+  const isAuthEndpoint = isAuthOrSensitiveUrl(childUrl) || isAuthOrSensitiveUrl(details.url);
+
+  if (isPopupWindowRequest(details) || isAuthEndpoint) {
+    if (glanceTarget(details) === 'window') {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId),
+        createWindow: (options) => createChromePopupWindow(options, details, sourceContainerId, record.tabId)
+      };
+    }
+    const childSource = details && Number.isFinite(Number(details.x)) && Number.isFinite(Number(details.y))
+      ? { x: Number(details.x), y: Number(details.y), width: 0, height: 0 }
+      : undefined;
+    openGlanceForLink(childUrl || details.url, record.pageContents, childSource);
+    return { action: 'deny' };
+  }
+
+  const targetWin = getWindowByTabId(record.tabId) || getMainWindow();
+  if (targetWin && !targetWin.isDestroyed() && targetWin.webContents && !targetWin.webContents.isDestroyed()) {
+    targetWin.webContents.send('open-url-in-new-tab', { url: childUrl });
+  }
+  return { action: 'deny' };
+}
+
+function createChromePopupWindow(options, details, containerId, tabId) {
+  const defaults = popupWindowOptions(details && details.features, containerId);
+  const source = options && typeof options === 'object' ? options : {};
+  const width = Math.max(POPUP_MIN_WIDTH, Number(source.width) > 0 ? Number(source.width) : Number(defaults.width));
+  const height = Math.max(POPUP_MIN_HEIGHT, Number(source.height) > 0 ? Number(source.height) : Number(defaults.height));
+  const x = source.x == null ? defaults.x : source.x;
+  const y = source.y == null ? defaults.y : source.y;
+
+  const win = new BaseWindow({
+    width,
+    height,
+    ...(x == null ? {} : { x }),
+    ...(y == null ? {} : { y }),
+    minWidth: POPUP_MIN_WIDTH,
+    minHeight: POPUP_MIN_HEIGHT,
+    frame: false,
+    show: false,
+    backgroundColor: POPUP_FALLBACK_BACKGROUND,
+    title: 'Napture'
+  });
+
+  let pageView;
+  try {
+    pageView = source.webContents
+      ? new WebContentsView({ webContents: source.webContents })
+      : new WebContentsView({ webPreferences: defaults.webPreferences });
+  } catch (e) {
+    try { win.destroy(); } catch (_) {}
+    throw e;
+  }
+  const pageContents = pageView.webContents;
+  try { pageView.setBorderRadius(POPUP_PAGE_RADIUS); } catch (e) {}
+
+  const toolbarView = new WebContentsView({
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      experimentalFeatures: false,
+      webviewTag: false,
+      spellcheck: false,
+      preload: path.join(__dirname, 'popup-chrome-preload.js')
+    }
+  });
+  const toolbarContents = toolbarView.webContents;
+  toolbarView.setBackgroundColor('#00000000');
+  toolbarContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  toolbarContents.on('will-navigate', (event) => event.preventDefault());
+
+  // Page first, toolbar on top: the toolbar view can extend over the top of the
+  // page while the site-information card is open, staying transparent else.
+  win.contentView.addChildView(pageView);
+  win.contentView.addChildView(toolbarView);
+
+  const record = {
+    win,
+    pageView,
+    toolbarView,
+    pageContents,
+    toolbarContents,
+    containerId,
+    tabId,
+    url: details && details.url ? details.url : '',
+    loading: false,
+    popoverOpen: false,
+    themeColor: null,
+    lastThemeUrl: '',
+    state: null,
+    closed: false,
+    shown: false,
+    closing: false,
+    popupShowTimer: null,
+    pageSession: null
+  };
+  try { record.pageSession = pageContents.session; } catch (e) {}
+  popupChromeByContents.set(pageContents, record);
+  popupChromeByContents.set(toolbarContents, record);
+
+  // The popup's own audio must stop when the tab that opened it closes (#164).
+  try { tabPopups.track(tabId, win); } catch (e) {}
+
+  try { pageContents.setUserAgent(cleanUserAgent); } catch (e) {}
+  watchExternalProtocols(pageContents, () => win);
+  pageContents.setWindowOpenHandler((details) => routePopupChromeWindowOpen(record, details));
+
+  const sendState = () => sendPopupChromeState(record);
+  pageContents.on('did-start-loading', () => {
+    record.loading = true;
+    sendState();
+  });
+  pageContents.on('did-stop-loading', () => {
+    record.loading = false;
+    sendState();
+  });
+  pageContents.on('did-fail-load', () => {
+    record.loading = false;
+    sendState();
+  });
+  pageContents.on('did-start-navigation', (event, url, isInPlace, isMainFrame) => {
+    if (isMainFrame === false || isInPlace) return;
+    if (typeof url === 'string' && url) record.url = url;
+    record.lastThemeUrl = '';
+    sendState();
+  });
+  pageContents.on('did-navigate', (event, url) => {
+    if (typeof url === 'string' && url) record.url = url;
+    sendState();
+  });
+  pageContents.on('did-navigate-in-page', (event, url, isMainFrame) => {
+    if (isMainFrame === false) return;
+    if (typeof url === 'string' && url) record.url = url;
+    sendState();
+  });
+  pageContents.on('page-title-updated', (event, title) => {
+    sendState();
+    try { if (!win.isDestroyed()) win.setTitle(title || 'Napture'); } catch (e) {}
+  });
+  pageContents.on('dom-ready', () => {
+    injectPageScrollbarCSS(pageContents);
+  });
+  pageContents.on('did-finish-load', () => {
+    record.loading = false;
+    try { injectPageScrollbarCSS(pageContents); } catch (e) {}
+    sendState();
+    extractPopupChromeTheme(record);
+  });
+  pageContents.on('destroyed', () => {
+    if (record.closed || record.closing) return;
+    try { if (!win.isDestroyed()) win.close(); } catch (e) {}
+  });
+
+  win.on('close', () => { record.closing = true; });
+  win.on('resize', () => layoutPopupChromeWindow(record));
+  win.on('closed', () => cleanupPopupChromeRecord(record));
+
+  layoutPopupChromeWindow(record);
+  const showPopup = () => {
+    if (record.shown || record.closed || win.isDestroyed()) return;
+    record.shown = true;
+    if (record.popupShowTimer) {
+      clearTimeout(record.popupShowTimer);
+      record.popupShowTimer = null;
+    }
+    layoutPopupChromeWindow(record);
+    sendPopupChromeState(record);
+    try { win.show(); } catch (e) {}
+  };
+  try {
+    const pendingLoad = toolbarContents.loadFile(path.join(__dirname, 'renderer', 'popup-chrome.html'));
+    if (pendingLoad && typeof pendingLoad.then === 'function') pendingLoad.then(showPopup).catch(showPopup);
+    else showPopup();
+  } catch (e) {
+    showPopup();
+  }
+  record.popupShowTimer = setTimeout(showPopup, 600);
+
+  return pageContents;
+}
+
+ipcMain.on('popup-chrome:init', (event) => {
+  const record = popupChromeByContents.get(event.sender);
+  if (!isPopupChromeRecordAlive(record) || record.toolbarContents !== event.sender) {
+    event.returnValue = null;
+    return;
+  }
+  const state = popupChromeState(record);
+  record.state = state;
+  event.returnValue = state;
+});
+
+ipcMain.on('popup-chrome:action', (event, payload) => {
+  const record = popupChromeByContents.get(event.sender);
+  if (!isPopupChromeRecordAlive(record) || record.toolbarContents !== event.sender) return;
+  const action = payload && typeof payload.action === 'string' ? payload.action : '';
+  const page = record.pageContents;
+  if (!page || page.isDestroyed()) return;
+  if (action === 'back') {
+    if (page.navigationHistory && typeof page.navigationHistory.goBack === 'function') {
+      if (typeof page.navigationHistory.canGoBack === 'function' && !page.navigationHistory.canGoBack()) return;
+      page.navigationHistory.goBack();
+    } else if (typeof page.goBack === 'function' && (typeof page.canGoBack !== 'function' || page.canGoBack())) {
+      page.goBack();
+    }
+  } else if (action === 'forward') {
+    if (page.navigationHistory && typeof page.navigationHistory.goForward === 'function') {
+      if (typeof page.navigationHistory.canGoForward === 'function' && !page.navigationHistory.canGoForward()) return;
+      page.navigationHistory.goForward();
+    } else if (typeof page.goForward === 'function' && (typeof page.canGoForward !== 'function' || page.canGoForward())) {
+      page.goForward();
+    }
+  } else if (action === 'reload') {
+    if (typeof page.reload === 'function') page.reload();
+  } else if (action === 'minimize') {
+    try { record.win.minimize(); } catch (e) {}
+  } else if (action === 'close') {
+    try { record.win.close(); } catch (e) {}
+  }
+});
+
+ipcMain.on('popup-chrome:popover', (event, payload) => {
+  const record = popupChromeByContents.get(event.sender);
+  if (!isPopupChromeRecordAlive(record) || record.toolbarContents !== event.sender) return;
+  record.popoverOpen = !!(payload && payload.open);
+  layoutPopupChromeWindow(record);
+});
 
 // Themed scrollbar for web pages, shared by tab views and glance pages.
 const NAPTURE_SCROLLBAR_CSS = `
@@ -3393,7 +3826,8 @@ function setupTabView(view, tabId, win) {
       if (glanceTarget(details) === 'window') {
         return {
           action: 'allow',
-          overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)
+          overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId),
+          createWindow: (options) => createChromePopupWindow(options, details, sourceContainerId, tabId)
         };
       }
       // The page's own window.open() already received a stand-in handle from the
@@ -3450,7 +3884,8 @@ function setupTabView(view, tabId, win) {
         if (glanceTarget(details) === 'window') {
           return {
             action: 'allow',
-            overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId)
+            overrideBrowserWindowOptions: popupWindowOptions(details.features, sourceContainerId),
+            createWindow: (options) => createChromePopupWindow(options, details, sourceContainerId, tabId)
           };
         }
         const childSource = details && Number.isFinite(Number(details.x)) && Number.isFinite(Number(details.y))
