@@ -40,6 +40,37 @@ function getExtensionsRoot() {
   return path.join(app.getPath('userData'), EXTENSIONS_DIR_NAME);
 }
 
+function isValidExtensionId(id) {
+  return typeof id === 'string' && STORE_ID_PATTERN.test(id);
+}
+
+function isPathInside(root, target) {
+  const relative = path.relative(root, target);
+  return Boolean(relative) && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+function isInsideExtensionsRoot(target) {
+  return isPathInside(path.resolve(getExtensionsRoot()), path.resolve(target));
+}
+
+// Extension folders live directly under the extensions root and are named after
+// a store ID. Refuse anything that is not that shape.
+function resolveExtensionDir(id) {
+  if (!isValidExtensionId(id)) return null;
+  const root = path.resolve(getExtensionsRoot());
+  const dir = path.resolve(root, id);
+  if (path.dirname(dir) !== root) return null;
+  if (!isInsideExtensionsRoot(dir)) return null;
+  return dir;
+}
+
+function resolveInsideDir(dir, relativePath) {
+  if (typeof relativePath !== 'string' || !relativePath) return null;
+  const root = path.resolve(dir);
+  const target = path.resolve(root, relativePath.replace(/^[/\\]+/, ''));
+  return isPathInside(root, target) ? target : null;
+}
+
 function sessionsForExtensions() {
   const list = [];
   if (session && session.defaultSession) list.push(session.defaultSession);
@@ -175,6 +206,7 @@ function describe(extension, dir) {
   const action = manifest.action || manifest.browser_action || null;
   const popup = action && typeof action.default_popup === 'string' ? action.default_popup.replace(/^\//, '') : null;
   const iconRel = pickIconPath(manifest);
+  const iconPath = iconRel ? resolveInsideDir(dir, iconRel) : null;
   return {
     id: extension.id,
     name: extension.name || manifest.name || extension.id,
@@ -182,13 +214,15 @@ function describe(extension, dir) {
     description: manifest.description || '',
     hasAction: Boolean(action),
     popupPath: popup,
-    iconDataUrl: iconRel ? toDataUrl(path.join(dir, iconRel)) : null
+    iconDataUrl: iconPath ? toDataUrl(iconPath) : null
   };
 }
 
 function readManifest(dir) {
+  const resolved = path.resolve(dir);
+  if (!isInsideExtensionsRoot(resolved)) return null;
   try {
-    return JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    return JSON.parse(fs.readFileSync(path.join(resolved, 'manifest.json'), 'utf8'));
   } catch (e) {
     return null;
   }
@@ -348,11 +382,20 @@ function guardContentScripts(dir, manifest) {
 }
 
 async function loadFromDir(dir, expectedId) {
+  if (expectedId !== undefined && expectedId !== null && !isValidExtensionId(expectedId)) {
+    throw new Error('Invalid extension ID');
+  }
+  if (!isInsideExtensionsRoot(dir)) {
+    throw new Error('Extension directory is outside the extensions folder');
+  }
   const manifest = readManifest(dir);
   shimBackgroundScript(dir, manifest);
   guardContentScripts(dir, manifest);
   const ext = await session.defaultSession.extensions.loadExtension(dir, { allowFileAccess: false });
   const descriptor = describe(ext, dir);
+  if (!isValidExtensionId(descriptor.id)) {
+    throw new Error('Invalid extension ID');
+  }
   if (expectedId && descriptor.id !== expectedId) {
     throw new Error('Extension ID mismatch: expected ' + expectedId + ', loaded ' + descriptor.id);
   }
@@ -378,11 +421,13 @@ async function init() {
 
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const dir = path.join(root, entry.name);
+    // Stored folders are named after the store ID.
+    if (!isValidExtensionId(entry.name)) continue;
+    const dir = resolveExtensionDir(entry.name);
+    if (!dir) continue;
     if (!fs.existsSync(path.join(dir, 'manifest.json'))) continue;
     try {
-      // Stored folders are named after the store ID.
-      await loadFromDir(dir, STORE_ID_PATTERN.test(entry.name) ? entry.name : null);
+      await loadFromDir(dir, entry.name);
     } catch (e) {
       console.error('Failed to load extension from ' + dir + ':', e && e.message);
     }
@@ -395,6 +440,7 @@ function list() {
 }
 
 function getDescriptor(id) {
+  if (!isValidExtensionId(id)) return null;
   return installed.get(id) || null;
 }
 
@@ -403,9 +449,9 @@ function getDescriptor(id) {
 // features the extension uses. Returns null for an id that is not installed.
 function getPermissions(id) {
   const key = typeof id === 'string' ? id : '';
-  if (!key || !installed.has(key)) return null;
+  if (!isValidExtensionId(key) || !installed.has(key)) return null;
   const dir = extensionDirs.get(key);
-  if (!dir) return null;
+  if (!dir || !isInsideExtensionsRoot(dir)) return null;
   const manifest = readManifest(dir);
   if (!manifest) return null;
   const declared = Array.isArray(manifest.permissions) ? manifest.permissions : [];
@@ -428,7 +474,10 @@ async function installFromStore(input) {
 
   const root = getExtensionsRoot();
   fs.mkdirSync(root, { recursive: true });
-  const targetDir = path.join(root, id);
+  const targetDir = resolveExtensionDir(id);
+  if (!targetDir) {
+    throw new Error(t('ext_enter_id'));
+  }
 
   if (installed.has(id)) {
     return getDescriptor(id);
@@ -449,6 +498,9 @@ async function installFromStore(input) {
   }
 
   const tmpDir = targetDir + '.tmp';
+  if (!isInsideExtensionsRoot(tmpDir)) {
+    throw new Error(t('ext_enter_id'));
+  }
   fs.rmSync(tmpDir, { recursive: true, force: true });
   fs.mkdirSync(tmpDir, { recursive: true });
   try {
@@ -481,7 +533,14 @@ async function installFromStore(input) {
 }
 
 async function remove(id) {
-  const dir = path.join(getExtensionsRoot(), id);
+  if (!isValidExtensionId(id)) {
+    throw new Error('Invalid extension ID');
+  }
+  const dir = resolveExtensionDir(id);
+  if (!dir) {
+    throw new Error('Invalid extension ID');
+  }
+  if (!installed.has(id)) return list();
   for (const ses of sessionsForExtensions()) {
     try { ses.extensions.removeExtension(id); } catch (e) {}
   }
@@ -492,6 +551,7 @@ async function remove(id) {
 }
 
 function getPopupUrl(id) {
+  if (!isValidExtensionId(id)) return null;
   const ext = installed.get(id);
   if (!ext || !ext.popupPath) return null;
   return 'chrome-extension://' + id + '/' + ext.popupPath;
@@ -505,6 +565,8 @@ module.exports = {
   getDescriptor,
   getPopupUrl,
   normalizeStoreId,
+  isValidExtensionId,
+  resolveExtensionDir,
   getPermissions,
   getExtensionsRoot,
   addSession,

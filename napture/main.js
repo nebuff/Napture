@@ -7415,6 +7415,7 @@ function openExtensionTab(props, senderWebContents) {
 require('./main/ipc/extensions')({
   ipcMain,
   BrowserWindow,
+  settingsFile: path.join(app.getPath('userData'), 'settings.html'),
   browserWindows,
   getWindowFromWebContents,
   getWindowState,
