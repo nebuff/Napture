@@ -1,5 +1,8 @@
 ## Glance
 
+<img width="1864" height="1033" alt="image" src="https://github.com/user-attachments/assets/9844fce9-5de8-4181-9987-917a19c02e86" />
+
+
 Links that used to open a popup card inside the window now open in a glance. A glance is a small window over the page with its own header: favicon, title, address with a lock, and a close button.
 
 - Shift+click a link, or pick "Open in Glance" from the link menu, to open it in a glance.
