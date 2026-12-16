@@ -1275,9 +1275,24 @@ function popupChromeThemeBackground(record) {
   return POPUP_FALLBACK_BACKGROUND;
 }
 
+function setPopupChromeViewBackground(view, color) {
+  if (!view || typeof view.setBackgroundColor !== 'function') return;
+  try { view.setBackgroundColor(color); } catch (e) {}
+}
+
 function updatePopupChromeBackground(record) {
   if (!isPopupChromeRecordAlive(record)) return;
-  try { record.win.setBackgroundColor(popupChromeThemeBackground(record)); } catch (e) {}
+  const background = popupChromeThemeBackground(record);
+  try { record.win.setBackgroundColor(background); } catch (e) {}
+  // WebContentsView defaults to white. On Windows and KDE/X11 the native
+  // window and child views are painted on separate surfaces, so a white or
+  // transparent view shows through as a flash while the window resizes or
+  // moves. Give the page and toolbar the same background as the window.
+  setPopupChromeViewBackground(record.pageView, background);
+  // The toolbar view only needs transparency while the site-information card
+  // overlaps the page. Keep it opaque otherwise so no transparent child view
+  // is repainted over the window during a move or resize.
+  setPopupChromeViewBackground(record.toolbarView, record.popoverOpen ? '#00000000' : background);
 }
 
 function popupChromeState(record) {
@@ -1325,58 +1340,33 @@ function sendPopupChromeState(record) {
   try { record.toolbarContents.send('popup-chrome:state', state); } catch (e) {}
 }
 
-function invalidatePopupChromeViews(record) {
-  if (!isPopupChromeRecordAlive(record)) return;
-  for (const contents of [record.pageContents, record.toolbarContents]) {
-    try {
-      if (contents && !contents.isDestroyed() && typeof contents.invalidate === 'function') {
-        contents.invalidate();
-      }
-    } catch (e) {}
-  }
+function popupChromeLayoutKey(record, contentBounds) {
+  const width = Math.max(1, Math.round(Number(contentBounds && contentBounds.width) || 0));
+  const height = Math.max(1, Math.round(Number(contentBounds && contentBounds.height) || 0));
+  return `${width}x${height}:${record.popoverOpen ? 'popover' : 'bar'}`;
 }
 
-function layoutPopupChromeWindow(record) {
+function layoutPopupChromeWindow(record, options = {}) {
   if (!isPopupChromeRecordAlive(record) || !record.toolbarView || !record.pageView) return;
   let contentBounds;
   try { contentBounds = record.win.getContentBounds(); } catch (e) { return; }
+  const key = popupChromeLayoutKey(record, contentBounds);
+  if (options.skipIfUnchanged && record.lastLayoutKey === key) return;
+  record.lastLayoutKey = key;
   try { record.toolbarView.setBounds(popupToolbarBounds(contentBounds, record.popoverOpen)); } catch (e) {}
   try { record.pageView.setBounds(popupPageBounds(contentBounds)); } catch (e) {}
-  // A moved or resized WebContentsView can keep its old compositor surface
-  // until it is asked to repaint. Without this the page and the transparent
-  // toolbar lag over the dynamic window background and it flickers/distorts
-  // during a live move or resize (issue #224).
-  invalidatePopupChromeViews(record);
 }
 
-// A window edge drag sends many resize events per frame. Coalesce them into
-// one layout per frame from the window's live bounds so the page, toolbar and
-// dynamic background stay in step instead of flickering (issue #224).
-function schedulePopupChromeLayout(record) {
-  if (!isPopupChromeRecordAlive(record) || record.layoutTimer) return;
-  record.layoutTimer = setTimeout(() => {
-    record.layoutTimer = null;
-    if (!isPopupChromeRecordAlive(record)) return;
-    layoutPopupChromeWindow(record);
-  }, 16);
-}
-
-// The popup page and toolbar are native WebContentsViews too. Moving the window
-// (especially across monitors with different scale factors) can leave them at
-// stale bounds or with a stale frame, so resync on every move and again after
-// the drag settles, like the main browser window (issue #224).
+// Window motion does not change the local bounds of child views. Only resync
+// when the content size changes (for example, a DPI change across monitors).
+// Calling setBounds or invalidate on every move event makes Windows and KDE
+// repaint the child surfaces faster than the compositor can present them.
 function wirePopupChromeMoveSync(record) {
   const win = record && record.win;
   if (!win || win.isDestroyed()) return;
   const sync = () => {
     if (!isPopupChromeRecordAlive(record)) return;
-    layoutPopupChromeWindow(record);
-    if (record.moveSettleTimer) clearTimeout(record.moveSettleTimer);
-    record.moveSettleTimer = setTimeout(() => {
-      record.moveSettleTimer = null;
-      if (!isPopupChromeRecordAlive(record)) return;
-      layoutPopupChromeWindow(record);
-    }, 120);
+    layoutPopupChromeWindow(record, { skipIfUnchanged: true });
   };
   win.on('move', sync);
   win.on('moved', sync);
@@ -1405,14 +1395,6 @@ function cleanupPopupChromeRecord(record) {
   if (record.popupShowTimer) {
     clearTimeout(record.popupShowTimer);
     record.popupShowTimer = null;
-  }
-  if (record.layoutTimer) {
-    clearTimeout(record.layoutTimer);
-    record.layoutTimer = null;
-  }
-  if (record.moveSettleTimer) {
-    clearTimeout(record.moveSettleTimer);
-    record.moveSettleTimer = null;
   }
   popupChromeByContents.delete(record.pageContents);
   popupChromeByContents.delete(record.toolbarContents);
@@ -1490,6 +1472,7 @@ function createChromePopupWindow(options, details, containerId, tabId) {
     throw e;
   }
   const pageContents = pageView.webContents;
+  setPopupChromeViewBackground(pageView, POPUP_FALLBACK_BACKGROUND);
   try { pageView.setBorderRadius(POPUP_PAGE_RADIUS); } catch (e) {}
 
   const toolbarView = new WebContentsView({
@@ -1506,7 +1489,7 @@ function createChromePopupWindow(options, details, containerId, tabId) {
     }
   });
   const toolbarContents = toolbarView.webContents;
-  toolbarView.setBackgroundColor('#00000000');
+  setPopupChromeViewBackground(toolbarView, POPUP_FALLBACK_BACKGROUND);
   toolbarContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   toolbarContents.on('will-navigate', (event) => event.preventDefault());
 
@@ -1533,13 +1516,13 @@ function createChromePopupWindow(options, details, containerId, tabId) {
     shown: false,
     closing: false,
     popupShowTimer: null,
-    layoutTimer: null,
-    moveSettleTimer: null,
+    lastLayoutKey: null,
     pageSession: null
   };
   try { record.pageSession = pageContents.session; } catch (e) {}
   popupChromeByContents.set(pageContents, record);
   popupChromeByContents.set(toolbarContents, record);
+  updatePopupChromeBackground(record);
 
   // The popup's own audio must stop when the tab that opened it closes (#164).
   try { tabPopups.track(tabId, win); } catch (e) {}
@@ -1595,7 +1578,10 @@ function createChromePopupWindow(options, details, containerId, tabId) {
   });
 
   win.on('close', () => { record.closing = true; });
-  win.on('resize', () => schedulePopupChromeLayout(record));
+  // Resize the child views synchronously. Delaying this by a frame leaves the
+  // page and toolbar at the old bounds while Windows or KDE has already
+  // painted the new window frame, which shows the background through them.
+  win.on('resize', () => layoutPopupChromeWindow(record));
   wirePopupChromeMoveSync(record);
   win.on('closed', () => cleanupPopupChromeRecord(record));
 
@@ -1667,6 +1653,7 @@ ipcMain.on('popup-chrome:popover', (event, payload) => {
   const record = popupChromeByContents.get(event.sender);
   if (!isPopupChromeRecordAlive(record) || record.toolbarContents !== event.sender) return;
   record.popoverOpen = !!(payload && payload.open);
+  updatePopupChromeBackground(record);
   layoutPopupChromeWindow(record);
 });
 
