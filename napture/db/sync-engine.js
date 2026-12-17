@@ -505,6 +505,7 @@ function getChangedUserSettings() {
     doNotTrack: false,
     httpsOnly: false,
     adBlock: true,
+    adBlockAllowlist: [],
     customFilters: '',
     secureDns: 'cloudflare',
     secureDnsEnabled: false,

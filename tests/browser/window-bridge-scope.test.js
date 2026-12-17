@@ -73,7 +73,7 @@ const expectedKeys = {
       'onSystemPageThemeChanged', 'onUpdateDownloadProgress', 'openExternal',
       'openGrimoireShelf', 'replayTour', 'resetAllData', 'resetAllSettings',
       'saveBookmarksTree', 'saveSetting', 'selectDownloadDirectory', 'setContainerSite',
-      'triggerToolbarCustomize', 'updateContainer'
+      'setSiteAdblockAllowlist', 'triggerToolbarCustomize', 'updateContainer'
     ],
     'tour-thanks-preload.js': ['windowClose'],
     'updater-preload.js': [

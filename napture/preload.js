@@ -350,6 +350,8 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   clearSiteData: (payload) => ipcRenderer.invoke('site-data:clear', payload),
   clearAllSiteData: (containerId) => ipcRenderer.invoke('site-data:clear-all', { containerId }),
   clearPageSiteData: (payload) => ipcRenderer.invoke('page-actions-clear-site-data', payload),
+  getAdblockSiteState: () => ipcRenderer.invoke('adblock:site-state'),
+  setSiteAdblockAllowlist: (payload) => ipcRenderer.invoke('adblock:set-site-allowlist', payload),
   // Link-bar permission badge and the three-dot Permissions submenu.
   getSitePermissions: () => ipcRenderer.invoke('permissions:site'),
   setSitePermission: (payload) => ipcRenderer.invoke('permissions:set', payload),

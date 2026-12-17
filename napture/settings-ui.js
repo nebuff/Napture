@@ -249,6 +249,7 @@ function getDefaultSettings() {
     doNotTrack: false,
     httpsOnly: false,
     adBlock: true,
+    adBlockAllowlist: [],
     customFilters: '',
 
     // 3. Search Engine

@@ -71,6 +71,7 @@ module.exports = function registerSettingsIpc(deps) {
       doNotTrack: false,
       httpsOnly: false,
       adBlock: true,
+      adBlockAllowlist: [],
       customFilters: '',
       dnsProvider: 'system',
       customDnsPrimary: '',

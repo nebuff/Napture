@@ -579,6 +579,7 @@ const PERMISSION_ICONS = {
   nfc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8.5a8 8 0 0 0 0 7"></path><path d="M9.5 6a12 12 0 0 0 0 12"></path><path d="M13 3.5a16 16 0 0 1 0 17"></path><path d="M16.5 2v2"></path></svg>'
 };
 let sitePermissionsState = { key: '', list: [], token: 0 };
+let adblockSiteState = { key: '', allowlisted: false, token: 0 };
 let permissionBadgeSignature = '';
 
 function updatePageLoadingState(isLoading) {
@@ -2756,6 +2757,7 @@ function updateHeaderVisibility(url) {
   document.body.classList.toggle('is-system-page-tab', !isWelcome && isSystemPageUrl(url));
   updatePageActionsButton(url);
   refreshSitePermissions();
+  refreshAdblockSiteState();
 }
 
 // The three-dot page menu only makes sense for a real page, not the new-tab
@@ -2788,6 +2790,9 @@ function buildPageActionsMenuItems() {
     : [{ id: DEFAULT_CONTAINER_ID, name: t('no_container'), color: null }];
 
   if (!window.NapturePageActions) return [];
+  const activeHost = typeof window.NapturePageActions.hostFromUrl === 'function'
+    ? window.NapturePageActions.hostFromUrl(activeTab.url)
+    : '';
   return window.NapturePageActions.buildPageActionsMenu({
     url: activeTab.url,
     title: activeTab.title,
@@ -2797,7 +2802,8 @@ function buildPageActionsMenuItems() {
     currentContainerId: normalizeContainerId(activeTab.containerId),
     readerModeAvailable: !!activeTab.readerModeAvailable,
     readerModeActive: !!activeTab.readerModeActive,
-    permissions: sitePermissionsState.list
+    permissions: sitePermissionsState.list,
+    adBlockAllowlisted: !!activeHost && adblockSiteState.key === activeHost && adblockSiteState.allowlisted
   });
 }
 
@@ -2900,6 +2906,36 @@ function refreshSitePermissions(force) {
       return result.permissions;
     })
     .catch(() => sitePermissionsState.list);
+}
+
+function refreshAdblockSiteState(force) {
+  const context = activePermissionContext();
+  if (!context.host) {
+    adblockSiteState = { key: '', allowlisted: false, token: adblockSiteState.token };
+    return Promise.resolve(false);
+  }
+  const key = context.host;
+  if (!force && key === adblockSiteState.key) return Promise.resolve(adblockSiteState.allowlisted);
+
+  const api = window.naptureAPI || {};
+  if (typeof api.getAdblockSiteState !== 'function') return Promise.resolve(adblockSiteState.allowlisted);
+
+  const token = ++adblockSiteState.token;
+  let request;
+  try {
+    request = api.getAdblockSiteState();
+  } catch (e) {
+    return Promise.resolve(adblockSiteState.allowlisted);
+  }
+  return Promise.resolve(request)
+    .then((result) => {
+      if (token !== adblockSiteState.token) return adblockSiteState.allowlisted;
+      if (!result || result.ok === false || !result.host) return adblockSiteState.allowlisted;
+      if (context.host && result.host !== context.host) return adblockSiteState.allowlisted;
+      adblockSiteState = { key, allowlisted: !!result.allowlisted, token };
+      return adblockSiteState.allowlisted;
+    })
+    .catch(() => adblockSiteState.allowlisted);
 }
 
 // The badge and the three-dot Permissions entry open the same hover menu, so
@@ -3060,6 +3096,30 @@ function handlePageAction(action, payload) {
     case 'page-actions-set-permission':
       updateSitePermission(payload && payload.name, payload && payload.decision);
       break;
+    case 'page-actions-toggle-adblock-allowlist': {
+      if (!window.naptureAPI || typeof window.naptureAPI.setSiteAdblockAllowlist !== 'function') break;
+      const host = payload && payload.host
+        ? String(payload.host)
+        : (activeTab && window.NapturePageActions && typeof window.NapturePageActions.hostFromUrl === 'function'
+          ? window.NapturePageActions.hostFromUrl(activeTab.url)
+          : '');
+      if (!host) break;
+      const next = !(adblockSiteState.key === host && adblockSiteState.allowlisted);
+      window.naptureAPI.setSiteAdblockAllowlist({ host, allowlisted: next }).then((result) => {
+        if (!result || result.ok === false) {
+          showToast((result && result.error) || t('adblock_allowlist_failed'));
+          return;
+        }
+        adblockSiteState = { key: host, allowlisted: next, token: adblockSiteState.token };
+        refreshAdblockSiteState(true);
+        showToast(next
+          ? t('adblock_allowlist_added', { host })
+          : t('adblock_allowlist_removed', { host }));
+      }).catch(() => {
+        showToast(t('adblock_allowlist_failed'));
+      });
+      break;
+    }
     case 'page-actions-inspect':
       if (window.naptureAPI && window.naptureAPI.inspectActiveTab) window.naptureAPI.inspectActiveTab();
       break;
@@ -3168,7 +3228,10 @@ if (pageActionsBtn) {
 // A prompt answered (or a Settings reset) changes decisions elsewhere; mirror
 // the new state in the badge row immediately.
 if (window.naptureAPI && typeof window.naptureAPI.onSiteDataChanged === 'function') {
-  window.naptureAPI.onSiteDataChanged(() => { refreshSitePermissions(true); });
+  window.naptureAPI.onSiteDataChanged(() => {
+    refreshSitePermissions(true);
+    refreshAdblockSiteState(true);
+  });
 }
 
 function switchTab(tabId) {

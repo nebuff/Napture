@@ -2784,6 +2784,7 @@ PAGE_DATA.releaseNotesSource
       if (site.permissions && site.permissions.length > 0) {
         parts.push(site.permissions.length + (site.permissions.length === 1 ? ' permission' : ' permissions'));
       }
+      if (site.adBlockAllowlisted) parts.push('Ads & trackers allowed');
       if (site.lastUsed) {
         try { parts.push('Last used ' + new Date(site.lastUsed).toLocaleDateString()); } catch (e) {}
       }
@@ -2921,6 +2922,18 @@ PAGE_DATA.releaseNotesSource
         '</div>' +
         '<div class="card-row">' +
           '<div class="row-info">' +
+            '<div class="row-label">Ad & tracker blocker</div>' +
+            '<div class="row-desc">' + (site.adBlockAllowlisted
+              ? 'This website is on the allowlist. Ads and trackers can load on ' + escapeHtml(site.host) + '.'
+              : 'Ads and trackers are blocked on this website. Turn on to add it to the allowlist.') + '</div>' +
+          '</div>' +
+          '<label class="nb-switch">' +
+            '<input type="checkbox" data-site-adblock-allowlist="' + escapeHtml(site.host) + '"' + (site.adBlockAllowlisted ? ' checked' : '') + ' aria-label="Allow ads and trackers on ' + escapeHtml(site.host) + '">' +
+            '<span class="nb-switch__track" aria-hidden="true"></span>' +
+          '</label>' +
+        '</div>' +
+        '<div class="card-row">' +
+          '<div class="row-info">' +
             '<div class="row-label">Cookies & site data</div>' +
             '<div class="row-desc">' + escapeHtml(String(site.cookieCount)) + " cookies plus local storage, IndexedDB, service workers and other site storage. Clearing this may sign you out or reset the site's preferences." + '</div>' +
           '</div>' +
@@ -3015,6 +3028,31 @@ PAGE_DATA.releaseNotesSource
       });
     }
 
+    function setSiteAdblockAllowlist(host, allowlisted) {
+      if (!window.naptureAPI || typeof window.naptureAPI.setSiteAdblockAllowlist !== 'function') {
+        showToast('Could not update the ad blocker allowlist. Restart Napture and try again.');
+        return Promise.resolve();
+      }
+      return window.naptureAPI.setSiteAdblockAllowlist({
+        host: host,
+        containerId: siteSettingsState.containerId,
+        allowlisted: !!allowlisted
+      }).then(function (result) {
+        if (!result || result.ok === false) {
+          showToast((result && result.error) || 'Could not update the ad blocker allowlist.');
+          return refreshSiteSettings();
+        }
+        return refreshSiteSettings().then(function () {
+          showToast(allowlisted
+            ? 'Ads and trackers are allowed on ' + host + '.'
+            : 'Ads and trackers are blocked on ' + host + '.');
+        });
+      }).catch(function (err) {
+        showToast(String(err && err.message ? err.message : err));
+        return refreshSiteSettings();
+      });
+    }
+
     function revokeSitePermission(host, permissionName, permissionLabel) {
       if (!window.naptureAPI || !window.naptureAPI.clearSiteData) return Promise.resolve();
       return window.naptureAPI.clearSiteData({
@@ -3095,6 +3133,12 @@ PAGE_DATA.releaseNotesSource
           renderSiteSettingsList();
           const detail = document.getElementById('site-settings-detail');
           if (detail && detail.scrollIntoView) detail.scrollIntoView({ block: 'nearest' });
+        });
+        list.addEventListener('change', function (event) {
+          const toggle = event.target.closest('[data-site-adblock-allowlist]');
+          if (!toggle) return;
+          const host = toggle.getAttribute('data-site-adblock-allowlist');
+          if (host) setSiteAdblockAllowlist(host, toggle.checked);
         });
       }
 
