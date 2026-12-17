@@ -3960,6 +3960,9 @@ function setupTabView(view, tabId, win) {
   // When a page requests fullscreen, expand the view to cover the entire screen.
   // NOTE: pooled WebContentsViews are reused across windows, so always resolve
   // the owning window at event time instead of using the captured `win`.
+  // Electron already enters and leaves window fullscreen for HTML fullscreen,
+  // so do not call win.setFullScreen here. A second setFullScreen caller races
+  // Electron's own exit and can leave the page stuck in fullscreen.
   webContents.on('enter-html-full-screen', () => {
     const targetWin = getTargetWin();
     const targetState = targetWin ? getWindowState(targetWin) : null;
@@ -3973,7 +3976,6 @@ function setupTabView(view, tabId, win) {
       })()
     `).catch(() => {});
     if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.setFullScreen(true);
       targetWin.webContents.send('html-fullscreen-state', true);
       resizeActiveView(targetWin);
     }
@@ -3991,7 +3993,6 @@ function setupTabView(view, tabId, win) {
       })()
     `).catch(() => {});
     if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.setFullScreen(false);
       targetWin.webContents.send('html-fullscreen-state', false);
       resizeActiveView(targetWin);
     }
@@ -9108,6 +9109,11 @@ app.whenReady().then(async () => {
       return callback(blockCookies !== 'all');
     }
 
+    // Fullscreen (including video fullscreen on sites like YouTube) is
+    // requested by Chromium with the user gesture already checked. It has no
+    // site prompt and must stay allowed for web origins.
+    if (permission === 'fullscreen') return callback(true);
+
     const prompt = permissionPrompts.describePermissionRequest(permission, details);
     if (!prompt) return callback(false);
 
@@ -9193,6 +9199,9 @@ app.whenReady().then(async () => {
       const blockCookies = getSetting('blockCookies', 'incognito');
       return blockCookies !== 'all';
     }
+
+    // Fullscreen is allowed for web origins without a stored decision.
+    if (permission === 'fullscreen') return true;
 
     const prompt = permissionPrompts.describePermissionRequest(permission, details);
     if (!prompt) return false;

@@ -44,6 +44,10 @@ ipcMain.on('resize-view-contents', (event, bounds) => {
   if (!win || !state) return;
   if (!bounds || typeof bounds !== 'object') return;
   if (bounds.width <= 0 || bounds.height <= 0) return;
+  // During HTML fullscreen the native view covers the whole window. Do not
+  // replace the normal chrome bounds with the fullscreen layout, or leaving
+  // fullscreen would restore the page at the wrong size.
+  if (state.isHtmlFullscreen) return;
   state.lastViewportBounds = bounds;
   // Keep the measured chrome frame around: it is the fallback used after tab
   // switches (which deliberately drop the exact cached viewport bounds).
