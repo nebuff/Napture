@@ -139,20 +139,6 @@ Napture packs the tools that make browsing faster, cleaner, and more private.
 
 Install from [Napture Site](https://napture.xyz/)
 
-Head over to the [Latest Releases](https://github.com/nebuff/Napture/releases/latest) page and download the build for your platform.
-
-## Usage of LLM's
-
-@neru-nebuff is my AI agent which is [Codebuff](https://freebuff.com/)
-
-Every commit and PR created by Neru is AI
-
-**My usage of AI:** The AI never merges anything without my approval & look-over of the work, Usually I tweakingand changing things about the work done. I also have it start on new features and functions and I finish them.
-
-I do **NOT** use Claude or any paid models. for the sake of not using Anthropic and directly funding AI's success, I selectively use Deepseek 4.1 Flash because of its lesser impact on the world.
-
-I do **NOT** completely support the usage of AI models because of they're way of being ran. But for someone to create a successful project they must use some sort of LLM now so I have setup a way I really like where I do mostly everything still but only use the AI for what its best at. 
-
 ## License & Legal
 
 Distributed under the MIT License. See `LICENSE` for more information.
