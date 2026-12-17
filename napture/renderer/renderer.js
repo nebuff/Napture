@@ -6333,13 +6333,14 @@ if (window.naptureAPI && typeof window.naptureAPI.getSharedPinnedTabs === 'funct
   const mode = currentSettings.startupMode || 'restore_all';
   const shouldRestorePinned = (mode === 'restore_all' || mode === 'restore_pinned' || mode === 'restore_pinned_bookmarks');
   const shouldRestoreSession = (mode !== 'restore_none') || restoreAfterUpdate;
+  const shouldRestoreStartupSession = shouldRestoreSession && mode !== 'open_home';
 
   if (shouldRestorePinned) {
   }
   renderPinnedSites();
 
   let restoredTabs = 0;
-  if (window.naptureAPI && window.naptureAPI.loadSession && shouldRestoreSession) {
+  if (window.naptureAPI && window.naptureAPI.loadSession && shouldRestoreStartupSession) {
     const sessionTabs = await window.naptureAPI.loadSession();
     if (sessionTabs && sessionTabs.length > 0) {
       const pinnedUrls = new Set(pinnedSites.map(p => (p.url || '').trim().toLowerCase().replace(/\/+$/, '')));
@@ -6386,7 +6387,10 @@ if (window.naptureAPI && typeof window.naptureAPI.getSharedPinnedTabs === 'funct
   const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
   const regularTabsCount = tabs.filter(t => !pinnedTabIds.has(t.id) && !bookmarkTabIds.has(t.id)).length;
   if (restoredTabs === 0 && regularTabsCount === 0) {
-    createTab('napture://welcome');
+    const startupHome = mode === 'open_home' && currentSettings.homeUrl
+      ? String(currentSettings.homeUrl).trim()
+      : '';
+    createTab(startupHome || 'napture://welcome');
   }
 })();
 

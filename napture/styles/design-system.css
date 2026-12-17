@@ -2163,6 +2163,23 @@ html.nb-alpha-blur[data-nb-surface="page"] .nb-popover {
   line-height: 18px;
 }
 
+.nb-nav__group-label {
+  padding: var(--nb-space-4) var(--nb-space-6) var(--nb-space-2);
+  margin-top: var(--nb-space-2);
+  color: var(--nb-text-muted);
+  font-size: var(--nb-text-xs);
+  font-weight: var(--nb-weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  list-style: none;
+  user-select: none;
+}
+
+.nb-nav__group-label:first-child {
+  margin-top: 0;
+  padding-top: var(--nb-space-2);
+}
+
 /* --------------------------------------------------------------------------
    8.10 Feedback: empty state, progress, spinner, skeleton
    -------------------------------------------------------------------------- */

@@ -49,19 +49,6 @@ PAGE_DATA.releaseNotesSource
 
     const toast = document.getElementById('toast-bar');
 
-    // Replay the first-run tour from the window it explains. The button stays
-    // disabled only while the request is in flight.
-    (function initTourReplay() {
-      const button = document.getElementById('btn-replay-tour');
-      if (!button || !window.naptureAPI || typeof window.naptureAPI.replayTour !== 'function') return;
-      button.addEventListener('click', () => {
-        button.disabled = true;
-        Promise.resolve(window.naptureAPI.replayTour())
-          .catch(() => {})
-          .then(() => { button.disabled = false; });
-      });
-    })();
-
     // Grimoire link: Settings > Grimoire shows the paired Kindle and opens the
     // shelf, which owns discovery and pairing by comparing a number.
     (function initGrimoireSettings() {
@@ -437,6 +424,14 @@ PAGE_DATA.releaseNotesSource
       'setting-httpsOnly': 'httpsOnly',
       'setting-adBlock': 'adBlock',
       'setting-secureDns': 'secureDns',
+      'setting-secureDnsEnabled': 'secureDnsEnabled',
+      'setting-customDohUrl': 'customDohUrl',
+      'setting-dnsProvider': 'dnsProvider',
+      'setting-customDnsPrimary': 'customDnsPrimary',
+      'setting-customDnsSecondary': 'customDnsSecondary',
+      'setting-dnsOverHttpsMode': 'dnsOverHttpsMode',
+      'setting-startupMode': 'startupMode',
+      'setting-showDownloadsOverlay': 'showDownloadsOverlay',
       'setting-askSaveLocation': 'askSaveLocation',
       'setting-language': 'language',
       'setting-hardwareAcceleration': 'hardwareAcceleration',
@@ -480,6 +475,66 @@ PAGE_DATA.releaseNotesSource
         el.addEventListener('input', handleUpdate);
       }
     });
+
+    // --- DNS settings: reveal only the rows that apply to the chosen options ---
+    function updateDnsFieldVisibility() {
+      const providerEl = document.getElementById('setting-dnsProvider');
+      const isCustomProvider = !!(providerEl && providerEl.value === 'custom');
+      document.querySelectorAll('[data-dns-custom]').forEach((row) => {
+        row.hidden = !isCustomProvider;
+      });
+
+      const dohToggle = document.getElementById('setting-secureDnsEnabled');
+      const dohOn = !!(dohToggle && dohToggle.checked);
+      const dohProviderEl = document.getElementById('setting-secureDns');
+      const isCustomDoh = !!(dohProviderEl && dohProviderEl.value === 'custom');
+      document.querySelectorAll('[data-doh-row]').forEach((row) => {
+        row.hidden = !dohOn;
+      });
+      document.querySelectorAll('[data-doh-custom]').forEach((row) => {
+        row.hidden = !(dohOn && isCustomDoh);
+      });
+    }
+    updateDnsFieldVisibility();
+    ['setting-dnsProvider', 'setting-secureDnsEnabled', 'setting-secureDns'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('change', updateDnsFieldVisibility);
+      el.addEventListener('input', updateDnsFieldVisibility);
+    });
+
+    function isValidDnsAddress(value) {
+      const raw = String(value == null ? '' : value).trim();
+      if (!raw) return true;
+      if (/^\[[0-9a-fA-F:.]+\](?::\d{1,5})?$/.test(raw)) return true;
+      if (/^(\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?$/.test(raw)) {
+        return raw.split(/[:.]/).slice(0, 4).every((part) => Number(part) <= 255);
+      }
+      return /^[0-9a-fA-F:]+$/.test(raw) && raw.includes(':');
+    }
+    function isValidDohUrl(value) {
+      const raw = String(value == null ? '' : value).trim();
+      if (!raw) return true;
+      return /^https:\/\/[^\s]+$/i.test(raw);
+    }
+    const dnsPrimaryInput = document.getElementById('setting-customDnsPrimary');
+    if (dnsPrimaryInput) {
+      dnsPrimaryInput.addEventListener('change', () => {
+        if (!isValidDnsAddress(dnsPrimaryInput.value)) showToast(PAGE_DATA.dns_invalid_server);
+      });
+    }
+    const dnsSecondaryInput = document.getElementById('setting-customDnsSecondary');
+    if (dnsSecondaryInput) {
+      dnsSecondaryInput.addEventListener('change', () => {
+        if (!isValidDnsAddress(dnsSecondaryInput.value)) showToast(PAGE_DATA.dns_invalid_server);
+      });
+    }
+    const dohUrlInput = document.getElementById('setting-customDohUrl');
+    if (dohUrlInput) {
+      dohUrlInput.addEventListener('change', () => {
+        if (!isValidDohUrl(dohUrlInput.value)) showToast(PAGE_DATA.dns_invalid_doh_url);
+      });
+    }
 
     // --- Custom ad-block filter rules ---
     const customFiltersInput = document.getElementById('setting-customFilters');
@@ -2270,6 +2325,10 @@ PAGE_DATA.releaseNotesSource
         } else {
           el.value = String(val);
         }
+      }
+
+      if (key === 'dnsProvider' || key === 'secureDnsEnabled' || key === 'secureDns') {
+        updateDnsFieldVisibility();
       }
 
       // Update Radio Grids (performanceMode, safeBrowsing, startupMode)

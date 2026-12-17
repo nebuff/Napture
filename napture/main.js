@@ -1929,6 +1929,24 @@ app.commandLine.appendSwitch('enable-blink-features', 'WebNFC');
 
 // Apply configured language before app is ready
 initDB();
+// Apply DNS preferences before Chromium starts its network service. DoH mode
+// and templates become command-line switches; main-process lookups use the
+// selected plain DNS servers.
+try {
+  const dnsSettings = require('./dns-settings');
+  dnsSettings.applyDnsSettings({
+    app,
+    settings: {
+      dnsProvider: getSetting('dnsProvider', 'system'),
+      customDnsPrimary: getSetting('customDnsPrimary', ''),
+      customDnsSecondary: getSetting('customDnsSecondary', ''),
+      secureDnsEnabled: getSetting('secureDnsEnabled', false),
+      secureDns: getSetting('secureDns', 'cloudflare'),
+      customDohUrl: getSetting('customDohUrl', ''),
+      dnsOverHttpsMode: getSetting('dnsOverHttpsMode', 'secure')
+    }
+  });
+} catch (e) {}
 // A profile with no saved preferences is a fresh install, so the first window
 // opens the setup wizard; existing profiles are marked onboarded and start
 // normally. Runs before any window is created.
