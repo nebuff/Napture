@@ -988,7 +988,7 @@ describe('main.js permission requests and checks', () => {
   test('denies permissions that have no prompt even on web origins', () => {
     const handlers = loadPermissionHandlers();
     const unprompted = [
-      'fullscreen', 'pointerLock', 'clipboard-write', 'clipboard-sanitized-write',
+      'pointerLock', 'clipboard-write', 'clipboard-sanitized-write',
       'idle-detection', 'window-management', 'new-permission'
     ];
     const details = { requestingUrl: 'https://example.com/page', securityOrigin: 'https://example.com' };
@@ -997,6 +997,16 @@ describe('main.js permission requests and checks', () => {
       expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(false);
       expect(handlers.handlePermissionCheck({ session: {} }, permission, 'https://example.com', details)).toBe(false);
     }
+  });
+
+  test('allows fullscreen on web origins without a prompt', () => {
+    const handlers = loadPermissionHandlers();
+    const details = { requestingUrl: 'https://www.youtube.com/watch?v=test', securityOrigin: 'https://www.youtube.com' };
+
+    expect(requestPermission(handlers, 'fullscreen', details)).toHaveBeenCalledWith(true);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'fullscreen', 'https://www.youtube.com', details)).toBe(true);
+    expect(requestPermission(handlers, 'fullscreen', { requestingUrl: 'file:///tmp/page.html' })).toHaveBeenCalledWith(false);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'fullscreen', 'file://', { requestingUrl: 'file:///tmp/page.html' })).toBe(false);
   });
 
   test('keeps prompting for supported web permissions', async () => {

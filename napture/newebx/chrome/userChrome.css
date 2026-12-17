@@ -52,7 +52,13 @@ body.light-theme.is-material-background {
 }
 
 /* HTML Fullscreen mode — viewport fills entire screen */
-#app.html-fullscreen .body-content {
+#app.html-fullscreen #header-bar,
+#app.html-fullscreen #sidebar {
+  display: none !important;
+}
+
+#app.html-fullscreen #main-container {
+  height: 100vh;
   padding: 0;
   gap: 0;
 }
