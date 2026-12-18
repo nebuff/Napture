@@ -329,7 +329,7 @@
 
   function widgetCanConfigure(item) {
     if (!item) return false;
-    return !!WIDGET_DISPLAY_OPTIONS[item.type] || item.type === 'urlbar' || item.type === 'link' || item.type === 'collapse';
+    return !!WIDGET_DISPLAY_OPTIONS[item.type] || item.type === 'urlbar' || item.type === 'link' || item.type === 'collapse' || item.type === 'window-controls';
   }
 
   function defaultWidget(id, type) {
@@ -516,6 +516,10 @@
       }
       const display = widgetDisplay({ type: normalized.type, display: raw.display });
       if (display) normalized.display = display;
+      if (normalized.type === 'window-controls') {
+        if (raw.flipHorizontal === true) normalized.flipHorizontal = true;
+        if (raw.flipVertical === true) normalized.flipVertical = true;
+      }
       return normalized;
     }
     return null;
@@ -2276,6 +2280,10 @@
         // Layout editing must never type into the address bar, activate window
         // buttons or navigate a bookmark. Keep the control visible but inert.
         if (typeof content.toggleAttribute === 'function') content.toggleAttribute('inert', editing);
+        if (item.type === 'window-controls') {
+          content.classList.toggle('window-controls--flip-horizontal', item.flipHorizontal === true);
+          content.classList.toggle('window-controls--flip-vertical', item.flipVertical === true);
+        }
         wrapper.appendChild(content);
       }
     }
@@ -2630,6 +2638,14 @@
         setCollapseTarget(event.target.value);
         return;
       }
+      if (event.target.id === 'panel-widget-config-flip-horizontal') {
+        applyWindowControlsFlip('flipHorizontal', !!event.target.checked);
+        return;
+      }
+      if (event.target.id === 'panel-widget-config-flip-vertical') {
+        applyWindowControlsFlip('flipVertical', !!event.target.checked);
+        return;
+      }
       if (event.target.id === 'panel-widget-link-sidebar') {
         const sideSelect = document.getElementById('panel-widget-link-sidebar-side');
         if (sideSelect) sideSelect.classList.toggle('is-inactive', !event.target.checked);
@@ -2643,7 +2659,18 @@
     return config;
   }
 
-  function widgetConfigMarkup(item) {
+  function widgetConfigSwitchMarkup(id, name, desc, checked) {
+    return '<label class="panel-widget-config-switch">' +
+      '<span class="panel-widget-config-switch-text">' +
+        '<span class="panel-widget-config-option-name">' + esc(name) + '</span>' +
+        '<span class="panel-widget-config-option-desc">' + esc(desc) + '</span>' +
+      '</span>' +
+      '<input type="checkbox" id="' + esc(id) + '"' + (checked ? ' checked' : '') + '>' +
+      '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
+    '</label>';
+  }
+
+  function widgetConfigMarkup(item, panel) {
     const options = WIDGET_DISPLAY_OPTIONS[item.type];
     if (options) {
       const current = widgetDisplay(item);
@@ -2737,6 +2764,27 @@
         '</label>' +
       '</div>';
     }
+    if (item.type === 'window-controls') {
+      const resolvedPanel = panel || (widgetConfigTarget ? getPanel(widgetConfigTarget.panelId) : null);
+      const horizontal = !resolvedPanel || isHorizontal(resolvedPanel);
+      const rowFlip = widgetConfigSwitchMarkup(
+        'panel-widget-config-flip-horizontal',
+        tOr(horizontal ? 'panel_window_flip' : 'panel_window_flip_open', horizontal ? 'Flip window controls' : 'Flip open panel'),
+        tOr(horizontal ? 'panel_window_flip_desc' : 'panel_window_flip_open_desc', horizontal
+          ? 'Put Close on the left and Minimize on the right.'
+          : 'Put Close on the left and Minimize on the right when the panel is open.'),
+        item.flipHorizontal === true
+      );
+      if (horizontal) return rowFlip;
+      const verticalFlip = widgetConfigSwitchMarkup(
+        'panel-widget-config-flip-vertical',
+        tOr('panel_window_flip_collapsed', 'Flip collapsed panel'),
+        tOr('panel_window_flip_collapsed_desc', 'Put Close at the top and Minimize at the bottom when the panel is collapsed.'),
+        item.flipVertical === true
+      );
+      return '<div class="panel-widget-config-label">' + esc(tOr('panel_window_order', 'Window button order')) + '</div>' +
+        rowFlip + verticalFlip;
+    }
     if (item.type === 'urlbar') {
       const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
       const checked = !!(settings && settings.showFullUrl);
@@ -2755,8 +2803,9 @@
   function renderWidgetConfig(item) {
     if (!item || !widgetCanConfigure(item)) return;
     const config = ensureWidgetConfig();
+    const panel = widgetConfigTarget ? getPanel(widgetConfigTarget.panelId) : null;
     config.querySelector('.panel-widget-config-title').textContent = widgetLabel(item);
-    config.querySelector('.panel-widget-config-body').innerHTML = widgetConfigMarkup(item);
+    config.querySelector('.panel-widget-config-body').innerHTML = widgetConfigMarkup(item, panel);
   }
 
   function positionWidgetConfig(anchor) {
@@ -2840,6 +2889,18 @@
     if (!options || !options.some((option) => option.value === value)) return;
     if (item.display === value) return;
     item.display = value;
+    persist();
+    render();
+  }
+
+  function applyWindowControlsFlip(key, value) {
+    if (!widgetConfigTarget) return;
+    if (key !== 'flipHorizontal' && key !== 'flipVertical') return;
+    const panel = getPanel(widgetConfigTarget.panelId);
+    const item = panel && panel.widgets.find((widget) => widget.id === widgetConfigTarget.widgetId);
+    if (!item || item.type !== 'window-controls') return;
+    if (value) item[key] = true;
+    else delete item[key];
     persist();
     render();
   }

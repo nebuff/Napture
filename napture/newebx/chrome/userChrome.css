@@ -5389,7 +5389,44 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
 
 .chrome-panel--vertical .window-controls {
   flex-direction: column;
+  align-items: stretch;
   width: 100%;
+}
+
+/* An open vertical panel keeps its window controls in one horizontal row,
+   like a title bar, with each button taking an equal share of the width.
+   The collapsed sidebar and narrow rails keep their stacked 32px tiles. */
+.chrome-panel--vertical:not(.panel-is-narrow) .window-controls {
+  flex-direction: row;
+}
+
+.chrome-panel--vertical:not(.panel-is-narrow) .panel-widget--window .win-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+body.sidebar-collapsed #sidebar .window-controls {
+  flex-direction: column;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--window .win-btn {
+  flex: 0 0 auto;
+  width: 32px;
+}
+
+/* Per-widget flip settings: reverse the row on horizontal panels and open
+   vertical panels, and reverse the column only when the vertical panel is
+   collapsed to a rail. */
+.chrome-panel--horizontal .window-controls.window-controls--flip-horizontal,
+.chrome-panel--vertical:not(.panel-is-narrow) .window-controls.window-controls--flip-horizontal {
+  flex-direction: row-reverse;
+}
+
+body.sidebar-collapsed #sidebar .window-controls.window-controls--flip-vertical,
+.chrome-panel--vertical.panel-is-narrow .window-controls.window-controls--flip-vertical,
+.chrome-panel--vertical.panel-collapsed .window-controls.window-controls--flip-vertical {
+  flex-direction: column-reverse;
 }
 
 .panel-brand-content {
