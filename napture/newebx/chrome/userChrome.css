@@ -8863,3 +8863,157 @@ html.nb-alpha-blur .side-page-toolbar {
   background-color: var(--bg-darkest);
   overflow: hidden;
 }
+
+/* The side page and normal side panels follow the animation while an auto-hide
+   panel moves, so they may extend into the panel slot until the slide ends. */
+body.is-side-page-auto-hide-moving #main-container,
+body.is-auto-hide-layout-moving #main-container {
+  overflow: visible;
+}
+
+/* ==========================================================================
+   Auto-hide panels
+   --------------------------------------------------------------------------
+   Mirrors Zen compact mode: the panel rests just outside its window edge
+   with a 4px peek (6px float / 2 + 1px), slides in with the same 0.25s spring
+   curve, and slides out with the same 0.15s ease. While open the panel stays
+   in the flex layout so the native page view shrinks to make room; a hidden
+   dock keeps only the peek strip clear so the pointer can still reach it.
+   ========================================================================== */
+/* Hidden panels leave the layout so the page grows back. The panel element
+   itself stays fixed at its edge, shifted out until only the peek shows. */
+#panel-dock-top > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow),
+#panel-dock-bottom > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow),
+#panel-dock-left > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow),
+#panel-dock-right > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow) {
+  position: fixed !important;
+  z-index: 12000 !important;
+  margin: 0 !important;
+  transition: translate 0.15s ease, visibility 0.15s ease !important;
+}
+
+#panel-dock-left > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow)[data-edge="left"] {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: auto;
+  height: 100%;
+  translate: calc(-100% + var(--nb-autohide-peek)) 0;
+}
+
+#panel-dock-right > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow)[data-edge="right"] {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  left: auto;
+  height: 100%;
+  translate: calc(100% - var(--nb-autohide-peek)) 0;
+}
+
+#panel-dock-top > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow)[data-edge="top"] {
+  top: 0;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  translate: 0 calc(-100% + var(--nb-autohide-peek));
+}
+
+#panel-dock-bottom > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow)[data-edge="bottom"] {
+  top: auto;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  translate: 0 calc(100% - var(--nb-autohide-peek));
+}
+
+/* In flow while sliding out, or while the reveal distance is measured. */
+.chrome-panel.panel-auto-hide.panel-auto-hide-inflow:not(.panel-auto-hide-shown),
+#sidebar.panel-auto-hide.panel-auto-hide-inflow:not(.panel-auto-hide-shown) {
+  translate: var(--nb-autohide-dx, 0px) var(--nb-autohide-dy, 0px);
+  transition: translate 0.15s ease, visibility 0.15s ease !important;
+}
+
+.chrome-panel.panel-auto-hide.panel-auto-hide-shown,
+#sidebar.panel-auto-hide.panel-auto-hide-shown {
+  translate: none;
+  transition: translate 0.25s var(--nb-autohide-show-ease) !important;
+  visibility: visible;
+}
+
+.chrome-panel.panel-auto-hide.panel-auto-hide-inflow.panel-auto-hide-measure,
+#sidebar.panel-auto-hide.panel-auto-hide-inflow.panel-auto-hide-measure {
+  transition: none !important;
+}
+
+/* A hidden dock adds the peek strip at its window-facing edge, giving the
+   pointer a renderer-side target outside the native page view. Normal panels
+   on the same edge keep their space. */
+#panel-dock-left[data-auto-hide-peek="true"]::before,
+#panel-dock-right[data-auto-hide-peek="true"]::after,
+#panel-dock-top[data-auto-hide-peek="true"]::before,
+#panel-dock-bottom[data-auto-hide-peek="true"]::after {
+  content: "";
+  display: block;
+  flex: 0 0 var(--nb-autohide-peek);
+  pointer-events: none;
+}
+
+#panel-dock-left[data-auto-hide-peek="true"]::before,
+#panel-dock-right[data-auto-hide-peek="true"]::after {
+  width: var(--nb-autohide-peek);
+  min-width: var(--nb-autohide-peek);
+  max-width: var(--nb-autohide-peek);
+  align-self: stretch;
+}
+
+#panel-dock-top[data-auto-hide-peek="true"]::before,
+#panel-dock-bottom[data-auto-hide-peek="true"]::after {
+  width: 100%;
+  height: var(--nb-autohide-peek);
+  min-height: var(--nb-autohide-peek);
+  max-height: var(--nb-autohide-peek);
+}
+
+.panel-autohide-trigger {
+  position: fixed;
+  display: none;
+  z-index: 12001;
+  background: transparent;
+  pointer-events: auto;
+  -webkit-app-region: no-drag !important;
+  touch-action: none;
+}
+
+.panel-autohide-trigger.is-visible {
+  display: block;
+}
+
+.panel-autohide-trigger[data-edge="left"] {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--nb-autohide-peek);
+}
+
+.panel-autohide-trigger[data-edge="right"] {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: var(--nb-autohide-peek);
+}
+
+.panel-autohide-trigger[data-edge="top"] {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--nb-autohide-peek);
+  /* The hidden top edge is the titlebar peek, so it still moves the window. */
+  -webkit-app-region: drag !important;
+}
+
+.panel-autohide-trigger[data-edge="bottom"] {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: var(--nb-autohide-peek);
+}

@@ -1526,6 +1526,7 @@ if (isInternalPage()) {
       getSiteData: (containerId) => ipcRenderer.invoke('site-data:list', { containerId }),
       clearSiteData: (payload) => ipcRenderer.invoke('site-data:clear', payload),
       clearAllSiteData: (containerId) => ipcRenderer.invoke('site-data:clear-all', { containerId }),
+      setSiteAdblockAllowlist: (payload) => ipcRenderer.invoke('adblock:set-site-allowlist', payload),
       onContainersChanged: (callback) => {
         const subscription = (event, state) => callback(state);
         ipcRenderer.on('containers-changed', subscription);

@@ -249,6 +249,7 @@ function getDefaultSettings() {
     doNotTrack: false,
     httpsOnly: false,
     adBlock: true,
+    adBlockAllowlist: [],
     customFilters: '',
 
     // 3. Search Engine
@@ -264,6 +265,13 @@ function getDefaultSettings() {
     showDownloadsOverlay: true,
 
     // 6. Privacy & Security
+    dnsProvider: 'system',
+    customDnsPrimary: '',
+    customDnsSecondary: '',
+    secureDns: 'cloudflare',
+    secureDnsEnabled: false,
+    customDohUrl: '',
+    dnsOverHttpsMode: 'secure',
     clearOnExit: false,
     blockPopups: true,
     blockLocationAccess: true,
@@ -318,21 +326,27 @@ function buildSettingsPage(options = {}) {
   // The sidebar is data, not markup: the elements library owns the row
   // structure, icons and active state. Only the section targets live here.
   const navEntries = [
+    { group: t('nav_group_general') },
     { target: 'appearance', label: t('nav_appearance'), icon: 'appearance', active: true },
     { target: 'toolbar', label: t('nav_toolbar'), icon: 'toolbar' },
+    { target: 'search', label: t('nav_search'), icon: 'search' },
+    { target: 'startup', label: t('nav_startup'), icon: 'power' },
+    { target: 'languages', label: t('nav_languages'), icon: 'globe' },
+    { group: t('nav_group_privacy') },
+    { target: 'privacy', label: t('nav_privacy'), icon: 'privacy' },
+    { target: 'dns', label: t('nav_dns'), icon: 'network' },
+    { target: 'sites', label: 'Site settings', icon: 'globe' },
+    { target: 'containers', label: t('nav_containers'), icon: 'containers' },
+    { group: t('nav_group_tools') },
     { target: 'extensions', label: t('nav_extensions'), icon: 'extensions' },
     { target: 'snippets', label: t('nav_snippets'), icon: 'snippets' },
-    { target: 'import', label: t('import'), icon: 'import' },
-    { target: 'search', label: t('nav_search'), icon: 'search' },
-    { target: 'privacy', label: t('nav_privacy'), icon: 'privacy' },
-    { target: 'containers', label: t('nav_containers'), icon: 'containers' },
     { target: 'grimoire', label: t('nav_grimoire'), icon: 'grimoire' },
-    { target: 'sites', label: 'Site settings', icon: 'globe' },
+    { target: 'import', label: t('import'), icon: 'import' },
     { target: 'downloads', label: t('nav_downloads'), icon: 'folder' },
-    { target: 'languages', label: t('nav_languages'), icon: 'globe' },
+    { target: 'default-browser', label: t('nav_default_browser'), icon: 'browser' },
+    { group: t('nav_group_system') },
     { target: 'system', label: t('nav_system'), icon: 'system' }
   ];
-  navEntries.push({ target: 'default-browser', label: t('nav_default_browser'), icon: 'browser' });
   if (devMode) {
     navEntries.push({ target: 'dev', label: 'Developer', icon: 'dev', className: 'nb-nav__item--dev' });
   }
@@ -345,13 +359,15 @@ function buildSettingsPage(options = {}) {
     title: t('settings_title'),
     icon: 'settings',
     ariaLabel: t('settings_title'),
-    items: navEntries.map((entry) => ({
-      label: entry.label,
-      icon: entry.icon,
-      active: entry.active === true,
-      className: entry.className || '',
-      attrs: { 'data-target': entry.target }
-    }))
+    items: navEntries.map((entry) => entry.group
+      ? { group: entry.group }
+      : {
+          label: entry.label,
+          icon: entry.icon,
+          active: entry.active === true,
+          className: entry.className || '',
+          attrs: { 'data-target': entry.target }
+        })
   });
 
   const PAGE_DATA_JSON = JSON.stringify({
@@ -379,6 +395,8 @@ function buildSettingsPage(options = {}) {
     snippet_label: t('snippet_label'),
     snippets: settings.snippets || '',
     adblock_custom_saved: t('adblock_custom_saved'),
+    dns_invalid_server: t('dns_invalid_server'),
+    dns_invalid_doh_url: t('dns_invalid_doh_url'),
     grimoire_forget_on_kindle: t('grimoire_forget_on_kindle'),
     grimoire_unlink_confirm: t('grimoire_unlink_confirm'),
     grimoire_status_linked: t('grimoire_status_linked'),
@@ -633,6 +651,10 @@ function buildSettingsPage(options = {}) {
 
     .card-row:last-child {
       border-bottom: none;
+    }
+
+    .card-row[hidden] {
+      display: none;
     }
 
     .row-info {
@@ -1921,15 +1943,6 @@ function buildSettingsPage(options = {}) {
           <div class="card-group">
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">First-run tour</div>
-                <div class="row-desc">Walk through the address bar, tabs, panels, extensions, settings and connections again.</div>
-              </div>
-              <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-replay-tour">Replay the tour</button>
-            </div>
-          </div>
-          <div class="card-group">
-            <div class="card-row">
-              <div class="row-info">
                 <div class="row-label">${t('dynamic_bg_label')}</div>
                 <div class="row-desc">${t('dynamic_bg_desc')}</div>
               </div>
@@ -2133,6 +2146,24 @@ function buildSettingsPage(options = {}) {
           </div>
         </div>
 
+        <!-- SECTION: Startup -->
+        <div class="section" id="sec-startup">
+          <div class="section-header"><h2 class="section-title">${t('sec_startup')}</h2></div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('startup_behavior_label')}</div>
+                <div class="row-desc">${t('startup_behavior_desc')}</div>
+              </div>
+              <select id="setting-startupMode">
+                <option value="restore_all" ${settings.startupMode === 'restore_all' || !settings.startupMode ? 'selected' : ''}>${t('startup_restore')}</option>
+                <option value="open_home" ${settings.startupMode === 'open_home' ? 'selected' : ''}>${t('startup_home')}</option>
+                <option value="restore_none" ${settings.startupMode === 'restore_none' ? 'selected' : ''}>${t('startup_welcome')}</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
         <!-- SECTION 5: Privacy & Security -->
         <div class="section" id="sec-privacy">
           <div class="section-header"><h2 class="section-title">${t('sec_privacy')}</h2></div>
@@ -2210,17 +2241,84 @@ function buildSettingsPage(options = {}) {
               </div>
               ${elements.switchControl({ id: 'setting-httpsOnly', checked: settings.httpsOnly })}
             </div>
+          </div>
+        </div>
+
+        <!-- SECTION: DNS & Network -->
+        <div class="section" id="sec-dns">
+          <div class="section-header"><h2 class="section-title">${t('sec_dns')}</h2></div>
+          <div class="card-group">
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">${t('secure_dns_label')}</div>
-                <div class="row-desc">${t('secure_dns_desc')}</div>
+                <div class="row-label">${t('dns_provider_label')}</div>
+                <div class="row-desc">${t('dns_provider_desc')}</div>
               </div>
-              <select id="setting-secureDns">
-                <option value="cloudflare" ${settings.secureDns === 'cloudflare' ? 'selected' : ''}>${t('dns_cloudflare')}</option>
-                <option value="google" ${settings.secureDns === 'google' ? 'selected' : ''}>${t('dns_google')}</option>
-                <option value="os" ${settings.secureDns === 'os' ? 'selected' : ''}>${t('dns_os')}</option>
+              <select id="setting-dnsProvider">
+                <option value="system" ${settings.dnsProvider === 'system' || !settings.dnsProvider ? 'selected' : ''}>${t('dns_system')}</option>
+                <option value="cloudflare" ${settings.dnsProvider === 'cloudflare' ? 'selected' : ''}>${t('dns_cloudflare')}</option>
+                <option value="google" ${settings.dnsProvider === 'google' ? 'selected' : ''}>${t('dns_google')}</option>
+                <option value="quad9" ${settings.dnsProvider === 'quad9' ? 'selected' : ''}>${t('dns_quad9')}</option>
+                <option value="opendns" ${settings.dnsProvider === 'opendns' ? 'selected' : ''}>${t('dns_opendns')}</option>
+                <option value="custom" ${settings.dnsProvider === 'custom' ? 'selected' : ''}>${t('dns_custom')}</option>
               </select>
             </div>
+            <div class="card-row" data-dns-custom ${settings.dnsProvider === 'custom' ? '' : 'hidden'}>
+              <div class="row-info">
+                <div class="row-label">${t('dns_custom_primary_label')}</div>
+                <div class="row-desc">${t('dns_custom_primary_desc')}</div>
+              </div>
+              <input type="text" id="setting-customDnsPrimary" value="${escapeHtmlText(settings.customDnsPrimary || '')}" placeholder="${t('dns_custom_placeholder')}" style="width: 220px;" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="card-row" data-dns-custom ${settings.dnsProvider === 'custom' ? '' : 'hidden'}>
+              <div class="row-info">
+                <div class="row-label">${t('dns_custom_secondary_label')}</div>
+                <div class="row-desc">${t('dns_custom_secondary_desc')}</div>
+              </div>
+              <input type="text" id="setting-customDnsSecondary" value="${escapeHtmlText(settings.customDnsSecondary || '')}" placeholder="${t('dns_custom_placeholder')}" style="width: 220px;" autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('dns_doh_label')}</div>
+                <div class="row-desc">${t('dns_doh_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-secureDnsEnabled', checked: settings.secureDnsEnabled === true })}
+            </div>
+            <div class="card-row" data-doh-row ${settings.secureDnsEnabled === true ? '' : 'hidden'}>
+              <div class="row-info">
+                <div class="row-label">${t('dns_doh_provider_label')}</div>
+                <div class="row-desc">${t('dns_doh_provider_desc')}</div>
+              </div>
+              <select id="setting-secureDns">
+                <option value="cloudflare" ${(settings.secureDns || 'cloudflare') === 'cloudflare' ? 'selected' : ''}>${t('dns_cloudflare')}</option>
+                <option value="google" ${settings.secureDns === 'google' ? 'selected' : ''}>${t('dns_google')}</option>
+                <option value="quad9" ${settings.secureDns === 'quad9' ? 'selected' : ''}>${t('dns_doh_quad9')}</option>
+                <option value="adguard" ${settings.secureDns === 'adguard' ? 'selected' : ''}>${t('dns_doh_adguard')}</option>
+                <option value="custom" ${settings.secureDns === 'custom' ? 'selected' : ''}>${t('dns_doh_custom')}</option>
+                <option value="os" ${settings.secureDns === 'os' ? 'selected' : ''}>${t('dns_doh_os')}</option>
+              </select>
+            </div>
+            <div class="card-row" data-doh-custom ${(settings.secureDnsEnabled === true && settings.secureDns === 'custom') ? '' : 'hidden'}>
+              <div class="row-info">
+                <div class="row-label">${t('dns_custom_doh_label')}</div>
+                <div class="row-desc">${t('dns_custom_doh_desc')}</div>
+              </div>
+              <input type="text" id="setting-customDohUrl" value="${escapeHtmlText(settings.customDohUrl || '')}" placeholder="${t('dns_custom_doh_placeholder')}" style="width: 220px;" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="card-row" data-doh-row ${settings.secureDnsEnabled === true ? '' : 'hidden'}>
+              <div class="row-info">
+                <div class="row-label">${t('dns_doh_mode_label')}</div>
+                <div class="row-desc">${t('dns_doh_mode_desc')}</div>
+              </div>
+              <select id="setting-dnsOverHttpsMode">
+                <option value="secure" ${(settings.dnsOverHttpsMode || 'secure') !== 'automatic' ? 'selected' : ''}>${t('dns_doh_mode_secure')}</option>
+                <option value="automatic" ${settings.dnsOverHttpsMode === 'automatic' ? 'selected' : ''}>${t('dns_doh_mode_automatic')}</option>
+              </select>
+            </div>
+          </div>
+          <div style="font-size: 12px; color: var(--text-secondary); margin-top: -8px;">
+            ${t('dns_restart_note')}
           </div>
         </div>
 
@@ -2339,6 +2437,13 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc">${t('ask_download_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-askSaveLocation', checked: settings.askSaveLocation })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('downloads_overlay_label')}</div>
+                <div class="row-desc">${t('downloads_overlay_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-showDownloadsOverlay', checked: settings.showDownloadsOverlay !== false })}
             </div>
           </div>
         </div>

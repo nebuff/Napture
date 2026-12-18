@@ -11,6 +11,7 @@ module.exports = function registerSiteDataIpc(deps) {
     clearAllHistory,
     readSitePermissions,
     writeSitePermissions,
+    readAdBlockAllowlist,
     broadcastSiteDataChanged,
     getPageActionTarget,
     reloadTabsForSite
@@ -65,12 +66,14 @@ module.exports = function registerSiteDataIpc(deps) {
         cookies: true,
         cache: typeof targetSession.clearData === 'function',
         history: isDefaultProfile,
-        permissions: true
+        permissions: true,
+        adBlock: true
       },
       sites: siteData.buildSiteSummaries({
         historySites,
         cookieHosts: siteData.summarizeCookies(cookies),
-        permissions: siteData.permissionsForContainer(readSitePermissions(), resolvedContainerId)
+        permissions: siteData.permissionsForContainer(readSitePermissions(), resolvedContainerId),
+        adBlockAllowlist: typeof readAdBlockAllowlist === 'function' ? readAdBlockAllowlist() : []
       })
     };
   }

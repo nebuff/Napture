@@ -199,6 +199,7 @@ containerStore.setSessionModule(session);
 const requestSettingsCache = {
   version: -1,
   adBlock: true,
+  adBlockAllowlist: [],
   httpsOnly: false,
   doNotTrack: false,
   defaultZoom: '100'
@@ -208,6 +209,7 @@ function getRequestSettings() {
   const version = getSettingsVersion();
   if (requestSettingsCache.version !== version) {
     requestSettingsCache.adBlock = getSetting('adBlock', true);
+    requestSettingsCache.adBlockAllowlist = siteData.normalizeAdBlockAllowlist(getSetting('adBlockAllowlist', []));
     requestSettingsCache.httpsOnly = getSetting('httpsOnly', false);
     requestSettingsCache.doNotTrack = getSetting('doNotTrack', false);
     requestSettingsCache.defaultZoom = getSetting('defaultZoom', '100');
@@ -232,6 +234,33 @@ const activeDownloadItems = new Map();
 function readSitePermissions() {
   const stored = getSetting('sitePermissions', {});
   return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+}
+
+// Hosts whose ads and trackers pass through the blocker. Stored as a plain
+// array of hostnames; an entry also covers its subdomains.
+function readAdBlockAllowlist() {
+  try {
+    return siteData.normalizeAdBlockAllowlist(getSetting('adBlockAllowlist', []));
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeAdBlockAllowlist(list) {
+  const normalized = siteData.normalizeAdBlockAllowlist(list);
+  try {
+    if (setSetting('adBlockAllowlist', normalized) === false) return null;
+    return normalized;
+  } catch (e) {
+    console.error('Error saving ad blocker allowlist:', e);
+    return null;
+  }
+}
+
+function isAdBlockAllowlistedUrl(url) {
+  const host = siteData.hostFromUrl(url);
+  if (!host) return false;
+  return siteData.isHostAllowlisted(host, getRequestSettings().adBlockAllowlist);
 }
 
 // Permission checks run for every permission a page or frame asks for, and the
@@ -1929,6 +1958,24 @@ app.commandLine.appendSwitch('enable-blink-features', 'WebNFC');
 
 // Apply configured language before app is ready
 initDB();
+// Apply DNS preferences before Chromium starts its network service. DoH mode
+// and templates become command-line switches; main-process lookups use the
+// selected plain DNS servers.
+try {
+  const dnsSettings = require('./dns-settings');
+  dnsSettings.applyDnsSettings({
+    app,
+    settings: {
+      dnsProvider: getSetting('dnsProvider', 'system'),
+      customDnsPrimary: getSetting('customDnsPrimary', ''),
+      customDnsSecondary: getSetting('customDnsSecondary', ''),
+      secureDnsEnabled: getSetting('secureDnsEnabled', false),
+      secureDns: getSetting('secureDns', 'cloudflare'),
+      customDohUrl: getSetting('customDohUrl', ''),
+      dnsOverHttpsMode: getSetting('dnsOverHttpsMode', 'secure')
+    }
+  });
+} catch (e) {}
 // A profile with no saved preferences is a fresh install, so the first window
 // opens the setup wizard; existing profiles are marked onboarded and start
 // normally. Runs before any window is created.
@@ -2149,11 +2196,13 @@ function getContainerForWebContents(contents) {
 function reloadTabsForSite(host, containerId) {
   const normalizedHost = siteData.normalizeHost(host);
   if (!normalizedHost) return 0;
-  const container = containerStore.normalizeContainerId(containerId);
+  // A null container means every container (used by the global ad blocker
+  // allowlist); a container id limits the reload to that profile.
+  const container = containerId == null ? null : containerStore.normalizeContainerId(containerId);
   let reloaded = 0;
   for (const [tabId, view] of tabViews) {
     if (!view || !view.webContents || view.webContents.isDestroyed()) continue;
-    if (containerStore.normalizeContainerId(getTabContainerId(tabId)) !== container) continue;
+    if (container !== null && containerStore.normalizeContainerId(getTabContainerId(tabId)) !== container) continue;
     let url = '';
     try { url = view.webContents.getURL(); } catch (e) { continue; }
     if (siteData.hostFromUrl(url) !== normalizedHost) continue;
@@ -5040,6 +5089,7 @@ ${PAGE_MEDIA_HELPERS}
 require('./main/ipc/window-controls')({
   ipcMain,
   BrowserWindow,
+  screen,
   getWindowState,
   getActiveView,
   resizeActiveView,
@@ -8055,6 +8105,7 @@ require('./main/ipc/site-data')({
   clearAllHistory,
   readSitePermissions,
   writeSitePermissions,
+  readAdBlockAllowlist,
   broadcastSiteDataChanged,
   getPageActionTarget,
   reloadTabsForSite
@@ -8572,7 +8623,22 @@ app.on('web-contents-created', (event, contents) => {
   // left the menu stuck open. before-mouse-event fires for every frame of the
   // WebContents, including cross-origin iframes.
   contents.on('before-mouse-event', (evt, mouse) => {
-    if (!mouse || mouse.type !== 'mouseDown') return;
+    if (!mouse) return;
+    // While an auto-hide panel is open, pointer movement over the native page
+    // view has to reach the chrome renderer so the panel can slide away.
+    if (mouse.type === 'mouseMove') {
+      if (isExcludedView()) return;
+      const moveWin = getWindowFromWebContents(contents);
+      if (!moveWin || moveWin.isDestroyed()) return;
+      const moveState = getWindowState(moveWin);
+      if (!moveState || !moveState.autoHideOpen) return;
+      const now = Date.now();
+      if (moveState.autoHideOverPageSentAt && now - moveState.autoHideOverPageSentAt < 100) return;
+      moveState.autoHideOverPageSentAt = now;
+      try { moveWin.webContents.send('auto-hide-pointer-over-page'); } catch (e) {}
+      return;
+    }
+    if (mouse.type !== 'mouseDown') return;
     // A right-click opens or moves the menu instead of closing it.
     if (mouse.button === 'right') return;
     if (isExcludedView()) return;
@@ -8953,8 +9019,24 @@ app.whenReady().then(async () => {
   }
   adblockCustomFilterReloader = rebuildCustomFiltersEngine;
 
+  // Registered before the filter lists finish loading so the per-site
+  // allowlist stays usable even when the lists failed to download.
+  require('./main/ipc/adblocker')({
+    ipcMain,
+    getSetting,
+    injectCustomCosmeticFilters,
+    getAdBlocker: () => adBlocker,
+    siteData,
+    getPageActionTarget,
+    readAdBlockAllowlist,
+    writeAdBlockAllowlist,
+    reloadTabsForSite,
+    broadcastSiteDataChanged
+  });
+
   function injectCustomCosmeticFilters(event, url, msg) {
     if (!customFiltersEngine || !event || !event.sender || event.sender.isDestroyed()) return;
+    if (url && isAdBlockAllowlistedUrl(url)) return;
     try {
       let hostname = '';
       let domain = '';
@@ -9010,12 +9092,6 @@ app.whenReady().then(async () => {
         for (const container of containerStore.getContainers()) {
           try { registerAdblockPreload(containerStore.getSessionForContainer(container.id)); } catch (e) {}
         }
-        require('./main/ipc/adblocker')({
-          ipcMain,
-          getSetting,
-          injectCustomCosmeticFilters,
-          getAdBlocker: () => adBlocker
-        });
       } catch (err) {
         console.error('Cosmetic filtering unavailable:', err && err.message);
       }
@@ -9030,16 +9106,60 @@ app.whenReady().then(async () => {
   // The tab preload asks once per YouTube frame whether blocking is on. The
   // answer comes from the cached settings, so the check never queries SQLite on
   // the preload's synchronous IPC path.
+  function isFrameAdBlockAllowlisted(event) {
+    let url = '';
+    try {
+      if (event && event.senderFrame) {
+        const top = event.senderFrame.top;
+        url = (top && top.url) || event.senderFrame.url || '';
+      }
+    } catch (e) {}
+    if (!url && event && event.sender) {
+      try { url = event.sender.getURL() || ''; } catch (e) {}
+    }
+    return !!url && isAdBlockAllowlistedUrl(url);
+  }
+
   ipcMain.on('napture:ad-block-enabled', (event) => {
+    if (isFrameAdBlockAllowlisted(event)) {
+      event.returnValue = false;
+      return;
+    }
     event.returnValue = Boolean(getRequestSettings().adBlock);
   });
+
+  // The website in the tab owns the request, including requests made by its
+  // frames, so an allowlisted site lets its ads and trackers through.
+  function requestSiteHost(details) {
+    if (!details) return '';
+    try {
+      const topUrl = details.frame && details.frame.top && details.frame.top.url;
+      const topHost = siteData.hostFromUrl(topUrl);
+      if (topHost) return topHost;
+    } catch (e) {}
+    for (const source of [details.initiatorOrigin, details.referrer]) {
+      const host = siteData.hostFromUrl(source) || siteData.hostFromOrigin(source);
+      if (host) return host;
+    }
+    try {
+      const wc = details.webContents || (details.webContentsId != null && webContents ? webContents.fromId(details.webContentsId) : null);
+      if (wc && !wc.isDestroyed()) return siteData.hostFromUrl(wc.getURL());
+    } catch (e) {}
+    return '';
+  }
 
   function handleBeforeRequest(details, callback) {
     const requestSettings = getRequestSettings();
     const adBlockEnabled = requestSettings.adBlock;
     let allowlisted = false;
+    let siteAllowlisted = false;
 
-    if (adBlockEnabled && details.resourceType !== 'mainFrame' && customFiltersEngine && electronDetailsToRequest) {
+    if (adBlockEnabled) {
+      const siteHost = requestSiteHost(details);
+      siteAllowlisted = !!siteHost && siteData.isHostAllowlisted(siteHost, requestSettings.adBlockAllowlist);
+    }
+
+    if (adBlockEnabled && !siteAllowlisted && details.resourceType !== 'mainFrame' && customFiltersEngine && electronDetailsToRequest) {
       try {
         const custom = customFiltersEngine.match(electronDetailsToRequest(details));
         if (custom.redirect) return callback({ redirectURL: custom.redirect.dataUrl });
@@ -9048,7 +9168,7 @@ app.whenReady().then(async () => {
       } catch (e) {}
     }
 
-    if (adBlockEnabled && !allowlisted && adBlocker && details.resourceType !== 'mainFrame') {
+    if (adBlockEnabled && !siteAllowlisted && !allowlisted && adBlocker && details.resourceType !== 'mainFrame') {
       try {
         const { match, redirect } = adBlocker.match(electronDetailsToRequest(details));
         if (redirect) return callback({ redirectURL: redirect.dataUrl });
@@ -9056,7 +9176,7 @@ app.whenReady().then(async () => {
       } catch (e) {}
     }
 
-    if (adBlockEnabled && !allowlisted) {
+    if (adBlockEnabled && !siteAllowlisted && !allowlisted) {
       const lowerUrl = details.url.toLowerCase();
       for (let i = 0; i < adTrackerPatterns.length; i++) {
         if (lowerUrl.includes(adTrackerPatterns[i])) {

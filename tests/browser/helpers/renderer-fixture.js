@@ -33,6 +33,10 @@ const bookmarkMenuDragHandlers = [];
 const closeAllPopupsHandlers = [];
 const windowMaterialHandlers = [];
 const omnibarPopupActionHandlers = [];
+const autoHideEdgeHoverHandlers = [];
+const autoHidePointerOverPageHandlers = [];
+const autoHidePointerPositionHandlers = [];
+const autoHidePopupOpenHandlers = [];
 
 function installBrowserStubs() {
   // jsdom has no layout/observer/timer machinery; the renderer expects them.
@@ -99,6 +103,10 @@ function installApiMock(options = {}) {
   closeAllPopupsHandlers.length = 0;
   windowMaterialHandlers.length = 0;
   omnibarPopupActionHandlers.length = 0;
+  autoHideEdgeHoverHandlers.length = 0;
+  autoHidePointerOverPageHandlers.length = 0;
+  autoHidePointerPositionHandlers.length = 0;
+  autoHidePopupOpenHandlers.length = 0;
   const overrides = {
     windowMaterialEnabled: options.windowMaterialEnabled === true,
     isWindowMaterialEnabled: () => options.windowMaterialEnabled === true,
@@ -120,6 +128,10 @@ function installApiMock(options = {}) {
     onBookmarkMenuDrag: (cb) => { bookmarkMenuDragHandlers.push(cb); return () => {}; },
     onCloseAllPopups: (cb) => { closeAllPopupsHandlers.push(cb); return () => {}; },
     onOmnibarPopupAction: (cb) => { omnibarPopupActionHandlers.push(cb); return () => {}; },
+    onAutoHideEdgeHover: (cb) => { autoHideEdgeHoverHandlers.push(cb); return () => {}; },
+    onAutoHidePointerOverPage: (cb) => { autoHidePointerOverPageHandlers.push(cb); return () => {}; },
+    onAutoHidePointerPosition: (cb) => { autoHidePointerPositionHandlers.push(cb); return () => {}; },
+    onAutoHidePopupOpen: (cb) => { autoHidePopupOpenHandlers.push(cb); return () => {}; },
     loadSession: () => Promise.resolve([]),
     extensionsList: () => Promise.resolve([]),
     getRecentDownloads: () => Promise.resolve([]),
@@ -255,6 +267,26 @@ function sendOmnibarPopupAction(payload) {
   for (const handler of omnibarPopupActionHandlers) handler(payload);
 }
 
+// Mirrors the main process detecting the pointer at a hidden panel's edge.
+function sendAutoHideEdgeHover(edge) {
+  for (const handler of autoHideEdgeHoverHandlers) handler(edge);
+}
+
+// Mirrors pointer movement over the native page view while a panel is open.
+function sendAutoHidePointerOverPage() {
+  for (const handler of autoHidePointerOverPageHandlers) handler();
+}
+
+// Mirrors the main process cursor poll while a panel is open.
+function sendAutoHidePointerPosition(point) {
+  for (const handler of autoHidePointerPositionHandlers) handler(point);
+}
+
+// Mirrors the main process reporting whether a native popup is open.
+function sendAutoHidePopupOpen(open) {
+  for (const handler of autoHidePopupOpenHandlers) handler(open);
+}
+
 module.exports = {
   loadRendererFixture,
   setRendererSetting,
@@ -273,5 +305,9 @@ module.exports = {
   sendBookmarkMenuDrag,
   sendCloseAllPopups,
   sendWindowMaterialChanged,
-  sendOmnibarPopupAction
+  sendOmnibarPopupAction,
+  sendAutoHideEdgeHover,
+  sendAutoHidePointerOverPage,
+  sendAutoHidePointerPosition,
+  sendAutoHidePopupOpen
 };

@@ -78,6 +78,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   getSiteData: (containerId) => ipcRenderer.invoke('site-data:list', { containerId }),
   clearSiteData: (payload) => ipcRenderer.invoke('site-data:clear', payload),
   clearAllSiteData: (containerId) => ipcRenderer.invoke('site-data:clear-all', { containerId }),
+  setSiteAdblockAllowlist: (payload) => ipcRenderer.invoke('adblock:set-site-allowlist', payload),
   onSiteDataChanged: (callback) => subscribe('site-data-changed', () => callback()),
   grimoireStatus: () => ipcRenderer.invoke('grimoire:status'),
   grimoireUnlink: (linkId) => ipcRenderer.invoke('grimoire:unlink', linkId),
