@@ -3119,6 +3119,12 @@
   // collapsed empty panel must not reserve a phantom strip beside the page.
   function dockRailWidth(dockId, panels) {
     if (!panels.length) return 0;
+    // A collapsed rail visually shrinks to a slim strip, but it must not resize
+    // the cut-off horizontal bars. Keep using the panel's configured width so
+    // collapsing or expanding it leaves those bars at the same size.
+    if (panels.some(isPanelTargetCollapsed)) {
+      return Math.round(panels.reduce((sum, panel) => sum + currentPanelSize(panel), 0));
+    }
     const dock = document.getElementById(dockId);
     const rect = dock && dock.getBoundingClientRect ? dock.getBoundingClientRect() : null;
     if (rect && rect.width > 0) return Math.round(rect.width);

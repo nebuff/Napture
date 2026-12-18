@@ -4211,19 +4211,20 @@ body.sidebar-collapsed .header-left {
 /* Keep the Napture mark visible in the rail; its label appears as a floating
    pill so revealing it never shifts the toolbar. The negative margin cancels
    the header's 16px inset so the mark centers over the 52px rail. */
-body.sidebar-collapsed .brand-menu-btn:where(#header-bar *, #sidebar *) {
+body.sidebar-collapsed .brand-menu-btn:where(#sidebar *) {
   margin-left: -5px;
   padding: 2px 4px;
 }
 
-body.sidebar-collapsed .brand-logo:where(#header-bar *, #sidebar *) {
+body.sidebar-collapsed .brand-logo:where(#sidebar *) {
   opacity: 1;
   transform: scale(1) rotate(0deg);
 }
 
 /* The rail mark never expands on hover; only the intro text is hidden. A
-   brand moved into an extra panel keeps its normal expanded appearance. */
-body.sidebar-collapsed .brand-badge .brand-text-group:where(#header-bar *, #sidebar *) {
+   brand in a horizontal panel keeps its normal expanded appearance so
+   collapsing the rail does not shift the icons beside it. */
+body.sidebar-collapsed .brand-badge .brand-text-group:where(#sidebar *) {
   max-width: 0;
   opacity: 0;
   transform: translateX(-14px);
