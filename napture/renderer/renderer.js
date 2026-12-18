@@ -619,29 +619,268 @@ function generateId() {
 // ----------------------------------------------------
 let _viewResizeRaf = null;
 let _lastSentBounds = null;
+// Auto-hide panels animate the native page view frame by frame. While the
+// animation drives the bounds, ordinary placeholder resizes (including the
+// jump when the dock enters or leaves the flex layout) must not override it.
+let _viewBoundsLocked = false;
+const AUTO_HIDE_LAYOUT_PEEK = 4;
+let autoHideLayoutMotionEls = new Set();
 
-function sendViewResize() {
+function measureViewportBounds() {
   const placeholder = document.getElementById('viewport-placeholder');
-  if (!placeholder || !window.naptureAPI || !window.naptureAPI.resizeViewContents) return;
+  if (!placeholder || typeof placeholder.getBoundingClientRect !== 'function') return null;
   const rect = placeholder.getBoundingClientRect();
-  const bounds = {
-    x: Math.round(rect.left),
-    y: Math.round(rect.top),
-    width: Math.round(rect.width),
-    height: Math.round(rect.height)
-  };
+  const x = Math.round(rect.left);
+  const y = Math.round(rect.top);
+  const right = Math.round(rect.left + rect.width);
+  const bottom = Math.round(rect.top + rect.height);
+  const bounds = { x: x, y: y, width: right - x, height: bottom - y };
+  if (bounds.width <= 0 || bounds.height <= 0) return null;
+  return bounds;
+}
+
+function applyViewBounds(raw) {
+  if (!raw || !window.naptureAPI || !window.naptureAPI.resizeViewContents) return;
+  const x = Math.round(Number(raw.x));
+  const y = Math.round(Number(raw.y));
+  const right = Math.round(Number(raw.x) + Number(raw.width));
+  const bottom = Math.round(Number(raw.y) + Number(raw.height));
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(right) || !Number.isFinite(bottom)) return;
+  const bounds = { x: x, y: y, width: right - x, height: bottom - y };
   if (bounds.width <= 0 || bounds.height <= 0) return;
-  // Avoid redundant IPC calls if bounds have not changed
-  if (_lastSentBounds &&
+  // Avoid redundant IPC calls if bounds have not changed. The side page still
+  // needs the current frame so it follows the page back to rest when a panel
+  // animation releases the bounds lock.
+  const changed = !(_lastSentBounds &&
       _lastSentBounds.x === bounds.x &&
       _lastSentBounds.y === bounds.y &&
       _lastSentBounds.width === bounds.width &&
-      _lastSentBounds.height === bounds.height) {
+      _lastSentBounds.height === bounds.height);
+  if (changed) {
+    _lastSentBounds = bounds;
+    window.naptureAPI.resizeViewContents(bounds);
+  }
+  if (activeSidePage) {
+    if (_viewBoundsLocked) syncSidePageBounds(bounds);
+    else scheduleSidePageBounds();
+  }
+  if (_viewBoundsLocked) syncAutoHideNormalPanelMotion(bounds);
+  else resetAutoHideNormalPanelMotion();
+}
+
+function sendViewResize() {
+  if (_viewBoundsLocked) return;
+  const bounds = measureViewportBounds();
+  if (!bounds) return;
+  applyViewBounds(bounds);
+}
+
+function autoHideNormalPanelElements() {
+  if (typeof document === 'undefined' || !document.querySelectorAll) return [];
+  return Array.from(document.querySelectorAll(
+    '#panel-dock-top > .chrome-panel:not(.panel-auto-hide), ' +
+    '#panel-dock-bottom > .chrome-panel:not(.panel-auto-hide), ' +
+    '#panel-dock-left > .chrome-panel:not(.panel-auto-hide), ' +
+    '#panel-dock-right > .chrome-panel:not(.panel-auto-hide)'
+  ));
+}
+
+function autoHidePanelDockEdge(el) {
+  const parent = el && el.parentElement;
+  if (!parent) return null;
+  const match = /^panel-dock-(left|right|top|bottom)$/.exec(parent.id || '');
+  return match ? match[1] : null;
+}
+
+function autoHidePanelSpan(el, edge) {
+  if (!el) return 0;
+  if (edge === 'left' || edge === 'right') {
+    if (el.offsetWidth) return Number(el.offsetWidth) || 0;
+    try {
+      const rect = el.getBoundingClientRect && el.getBoundingClientRect();
+      return rect ? Number(rect.width) || 0 : 0;
+    } catch (e) { return 0; }
+  }
+  if (el.offsetHeight) return Number(el.offsetHeight) || 0;
+  try {
+    const rect = el.getBoundingClientRect && el.getBoundingClientRect();
+    return rect ? Number(rect.height) || 0 : 0;
+  } catch (e) { return 0; }
+}
+
+function clearAutoHideNormalPanelMotion(el) {
+  if (!el || !el.style) return;
+  el.style.removeProperty('transform');
+  if (el.classList && el.classList.contains('panel-auto-hide-layout-size')) {
+    el.style.removeProperty('height');
+    el.classList.remove('panel-auto-hide-layout-size');
+  }
+  if (el.classList && el.classList.contains('panel-auto-hide-layout-width')) {
+    el.style.removeProperty('width');
+    el.style.removeProperty('max-width');
+    el.classList.remove('panel-auto-hide-layout-width');
+  }
+  if (el.classList) el.classList.remove('panel-auto-hide-layout-motion');
+}
+
+function autoHideDockHasNormalPanel(edge) {
+  const dock = document.getElementById('panel-dock-' + edge);
+  if (!dock) return false;
+  return Array.from(dock.children).some((child) => (
+    child.classList && child.classList.contains('chrome-panel') &&
+    !child.classList.contains('panel-auto-hide') &&
+    child.style && child.style.display !== 'none'
+  ));
+}
+
+function resetAutoHideNormalPanelMotion() {
+  autoHideLayoutMotionEls.forEach((el) => clearAutoHideNormalPanelMotion(el));
+  autoHideLayoutMotionEls = new Set();
+  if (document.body && document.body.classList) {
+    document.body.classList.remove('is-auto-hide-layout-moving');
+  }
+}
+
+// Normal panels take the final flex layout as soon as an auto-hide panel
+// enters the flow. Move them with the same page frame so a non-auto-hide
+// vertical panel shifts and resizes with a horizontal panel, and so a normal
+// panel on the same edge follows its sliding neighbor.
+function syncAutoHideNormalPanelMotion(pageBounds) {
+  const panels = autoHideNormalPanelElements();
+  if (!panels.length) {
+    resetAutoHideNormalPanelMotion();
     return;
   }
-  _lastSentBounds = bounds;
-  window.naptureAPI.resizeViewContents(bounds);
-  if (activeSidePage) scheduleSidePageBounds();
+  const base = measureViewportBounds();
+  let leftDelta = 0;
+  let rightDelta = 0;
+  let topDelta = 0;
+  let bottomDelta = 0;
+  if (base && pageBounds) {
+    const baseRight = base.x + base.width;
+    const baseBottom = base.y + base.height;
+    const pageRight = pageBounds.x + pageBounds.width;
+    const pageBottom = pageBounds.y + pageBounds.height;
+    leftDelta = pageBounds.x - base.x;
+    rightDelta = pageRight - baseRight;
+    topDelta = pageBounds.y - base.y;
+    bottomDelta = pageBottom - baseBottom;
+  }
+  const hasNormalLeftRail = autoHideDockHasNormalPanel('left');
+  const hasNormalRightRail = autoHideDockHasNormalPanel('right');
+  const edgeState = {};
+  ['left', 'right', 'top', 'bottom'].forEach((edge) => {
+    const dock = document.getElementById('panel-dock-' + edge);
+    let size = 0;
+    if (dock) {
+      Array.from(dock.children).forEach((child) => {
+        if (!child.classList || !child.classList.contains('chrome-panel') ||
+            !child.classList.contains('panel-auto-hide') ||
+            !child.classList.contains('panel-auto-hide-inflow')) return;
+        size += autoHidePanelSpan(child, edge);
+      });
+    }
+    const delta = edge === 'left' ? -leftDelta
+      : edge === 'right' ? rightDelta
+      : edge === 'top' ? -topDelta : bottomDelta;
+    const denom = size - AUTO_HIDE_LAYOUT_PEEK;
+    const q = Math.abs(denom) > 0.5 && Math.abs(delta) > 0.0001 ? delta / denom : 0;
+    edgeState[edge] = { size: size, q: q };
+  });
+  const nextStyled = new Set();
+  panels.forEach((el) => {
+    const edge = autoHidePanelDockEdge(el);
+    if (!edge) {
+      clearAutoHideNormalPanelMotion(el);
+      return;
+    }
+    if (el.style && el.style.display === 'none') {
+      clearAutoHideNormalPanelMotion(el);
+      return;
+    }
+    const dock = el.parentElement;
+    let autoBefore = 0;
+    let autoAfter = 0;
+    let passed = false;
+    Array.from(dock.children).forEach((child) => {
+      if (child === el) { passed = true; return; }
+      if (!child.classList || !child.classList.contains('chrome-panel') ||
+          !child.classList.contains('panel-auto-hide') ||
+          !child.classList.contains('panel-auto-hide-inflow')) return;
+      const span = autoHidePanelSpan(child, edge);
+      if (passed) autoAfter += span;
+      else autoBefore += span;
+    });
+    const state = edgeState[edge];
+    let dx = 0;
+    let dy = 0;
+    let heightExtra = 0;
+    let widthExtra = 0;
+    if (edge === 'left') {
+      dx = state.q * (AUTO_HIDE_LAYOUT_PEEK - autoBefore);
+      dy += topDelta;
+      heightExtra += bottomDelta - topDelta;
+    } else if (edge === 'right') {
+      dx = state.q * (autoAfter - AUTO_HIDE_LAYOUT_PEEK);
+      dy += topDelta;
+      heightExtra += bottomDelta - topDelta;
+    } else if (edge === 'top') {
+      dy = state.q * (AUTO_HIDE_LAYOUT_PEEK - autoBefore);
+    } else {
+      dy = state.q * (autoAfter - AUTO_HIDE_LAYOUT_PEEK);
+    }
+    // A cut-off horizontal bar expands around an auto-hide vertical rail. Give
+    // it the same hidden-side width and shift as the page frame.
+    if ((edge === 'top' || edge === 'bottom') && el.dataset && el.dataset.sidebarCutoff === 'true') {
+      if (Math.abs(leftDelta) > 0.001) {
+        if (hasNormalLeftRail) {
+          dx += leftDelta;
+          widthExtra += -leftDelta;
+        } else {
+          dx += leftDelta - AUTO_HIDE_LAYOUT_PEEK;
+          widthExtra += -leftDelta + AUTO_HIDE_LAYOUT_PEEK;
+        }
+      }
+      if (Math.abs(rightDelta) > 0.001) {
+        widthExtra += hasNormalRightRail ? rightDelta : rightDelta + AUTO_HIDE_LAYOUT_PEEK;
+      }
+    }
+    const hasTransform = Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001;
+    const moving = hasTransform || Math.abs(heightExtra) > 0.001 || Math.abs(widthExtra) > 0.001;
+    if (!moving) {
+      clearAutoHideNormalPanelMotion(el);
+      return;
+    }
+    if (hasTransform) el.style.transform = 'translate(' + dx + 'px, ' + dy + 'px)';
+    else el.style.removeProperty('transform');
+    if (Math.abs(heightExtra) > 0.001) {
+      el.style.height = 'calc(100% ' + (heightExtra > 0 ? '+' : '-') + ' ' + Math.abs(heightExtra) + 'px)';
+      el.classList.add('panel-auto-hide-layout-size');
+    } else if (el.classList.contains('panel-auto-hide-layout-size')) {
+      el.style.removeProperty('height');
+      el.classList.remove('panel-auto-hide-layout-size');
+    }
+    if (Math.abs(widthExtra) > 0.001) {
+      const expression = 'calc(100% - var(--sidebar-cutoff-left-width, 0px) - var(--sidebar-cutoff-right-width, 0px) ' +
+        (widthExtra > 0 ? '+' : '-') + ' ' + Math.abs(widthExtra) + 'px)';
+      el.style.setProperty('width', expression, 'important');
+      el.style.setProperty('max-width', expression, 'important');
+      el.classList.add('panel-auto-hide-layout-width');
+    } else if (el.classList.contains('panel-auto-hide-layout-width')) {
+      el.style.removeProperty('width');
+      el.style.removeProperty('max-width');
+      el.classList.remove('panel-auto-hide-layout-width');
+    }
+    el.classList.add('panel-auto-hide-layout-motion');
+    nextStyled.add(el);
+  });
+  autoHideLayoutMotionEls.forEach((el) => {
+    if (!nextStyled.has(el)) clearAutoHideNormalPanelMotion(el);
+  });
+  autoHideLayoutMotionEls = nextStyled;
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle('is-auto-hide-layout-moving', autoHideLayoutMotionEls.size > 0);
+  }
 }
 
 // Observe resizing of the placeholder with rAF-debounced throttling to prevent IPC flooding and CPU spikes
@@ -663,6 +902,7 @@ if (viewportPlaceholder) {
 let activeSidePage = null;
 let sidePageBounds = null;
 let sidePageBeforeEdit = null;
+let sidePageMotion = { dx: 0, dy: 0, extra: 0 };
 const SIDE_PAGE_WIDTH_DEFAULT = 360;
 const SIDE_PAGE_WIDTH_MIN = 240;
 const SIDE_PAGE_WIDTH_STEP = 16;
@@ -853,28 +1093,120 @@ function syncSideLinkButtons() {
   }
 }
 
-function syncSidePageBounds() {
-  if (!activeSidePage) return;
+function resetSidePageMotion(page) {
+  sidePageMotion = { dx: 0, dy: 0, extra: 0 };
+  const el = page || document.getElementById('side-page');
+  if (el && el.style) {
+    el.style.removeProperty('transform');
+    el.style.removeProperty('height');
+  }
+  if (document.body && document.body.classList) {
+    document.body.classList.remove('is-side-page-auto-hide-moving');
+  }
+}
+
+// The side page sits in the final flex layout at once when an auto-hide panel
+// enters the flow. Recover its layout rect from the transformed element so the
+// same page-bounds frame can place both the native view and its DOM frame.
+function measureSidePageNaturalBounds(body) {
+  if (!body || typeof body.getBoundingClientRect !== 'function') return null;
+  const rect = body.getBoundingClientRect();
+  const motion = sidePageMotion;
+  const left = rect.left - motion.dx;
+  const top = rect.top - motion.dy;
+  const right = rect.right - motion.dx;
+  const bottom = rect.bottom - motion.dy - motion.extra;
+  if (![left, top, right, bottom].every(Number.isFinite)) return null;
+  if (right - left <= 0 || bottom - top <= 0) return null;
+  return { left: left, top: top, right: right, bottom: bottom };
+}
+
+// A left/right panel moves the side page only when the page is docked on that
+// same side. Top and bottom panels move every side page. The deltas come from
+// the animated page frame against the final placeholder layout.
+function sidePageMotionFor(pageBounds) {
+  const base = measureViewportBounds();
+  if (!base || !pageBounds) return { dx: 0, dy: 0, extra: 0 };
+  const baseRight = base.x + base.width;
+  const baseBottom = base.y + base.height;
+  const pageRight = pageBounds.x + pageBounds.width;
+  const pageBottom = pageBounds.y + pageBounds.height;
+  const leftDelta = pageBounds.x - base.x;
+  const rightDelta = pageRight - baseRight;
+  const topDelta = pageBounds.y - base.y;
+  const bottomDelta = pageBottom - baseBottom;
+  const side = activeSidePage && activeSidePage.side === 'left' ? 'left' : 'right';
+  return {
+    dx: side === 'left' ? leftDelta : rightDelta,
+    dy: topDelta,
+    extra: bottomDelta - topDelta
+  };
+}
+
+function applySidePageMotion(motion) {
+  const dx = motion && Number.isFinite(Number(motion.dx)) ? Number(motion.dx) : 0;
+  const dy = motion && Number.isFinite(Number(motion.dy)) ? Number(motion.dy) : 0;
+  const extra = motion && Number.isFinite(Number(motion.extra)) ? Number(motion.extra) : 0;
+  const moving = Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001 || Math.abs(extra) > 0.001;
+  sidePageMotion = moving ? { dx: dx, dy: dy, extra: extra } : { dx: 0, dy: 0, extra: 0 };
+  const page = document.getElementById('side-page');
+  if (page && page.style) {
+    if (moving) {
+      page.style.transform = 'translate(' + dx + 'px, ' + dy + 'px)';
+      if (Math.abs(extra) > 0.001) {
+        page.style.height = 'calc(100% ' + (extra > 0 ? '+' : '-') + ' ' + Math.abs(extra) + 'px)';
+      } else {
+        page.style.removeProperty('height');
+      }
+    } else {
+      page.style.removeProperty('transform');
+      page.style.removeProperty('height');
+    }
+  }
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle('is-side-page-auto-hide-moving', moving);
+  }
+  return sidePageMotion;
+}
+
+function currentSidePagePageBounds() {
+  if (_viewBoundsLocked && _lastSentBounds) return _lastSentBounds;
+  return null;
+}
+
+function syncSidePageBounds(pageBounds) {
+  if (!activeSidePage) return null;
   const page = document.getElementById('side-page');
   const body = page && page.querySelector('.side-page-body');
-  if (!body) return;
-  const rect = body.getBoundingClientRect();
+  if (!body) return null;
+  const effectivePageBounds = pageBounds === undefined
+    ? currentSidePagePageBounds()
+    : pageBounds;
+  const natural = measureSidePageNaturalBounds(body);
+  if (!natural) return null;
+  const motion = sidePageMotionFor(effectivePageBounds);
+  applySidePageMotion(motion);
+  const left = Math.round(natural.left + motion.dx);
+  const top = Math.round(natural.top + motion.dy);
+  const right = Math.round(natural.right + motion.dx);
+  const bottom = Math.round(natural.bottom + motion.dy + motion.extra);
   const bounds = {
-    x: Math.round(rect.left),
-    y: Math.round(rect.top),
-    width: Math.round(rect.width),
-    height: Math.round(rect.height)
+    x: left,
+    y: top,
+    width: right - left,
+    height: bottom - top
   };
-  if (bounds.width <= 0 || bounds.height <= 0) return;
+  if (bounds.width <= 0 || bounds.height <= 0) return null;
   if (sidePageBounds &&
       sidePageBounds.x === bounds.x && sidePageBounds.y === bounds.y &&
       sidePageBounds.width === bounds.width && sidePageBounds.height === bounds.height) {
-    return;
+    return bounds;
   }
   sidePageBounds = bounds;
   if (window.naptureAPI && window.naptureAPI.setSidePageBounds) {
     window.naptureAPI.setSidePageBounds(bounds);
   }
+  return bounds;
 }
 
 function scheduleSidePageBounds() {
@@ -920,15 +1252,22 @@ function openSidePage(options) {
     title: options.title || ''
   };
   sidePageBounds = null;
+  resetSidePageMotion(page);
   let initialBounds = null;
-  if (body && typeof body.getBoundingClientRect === 'function') {
-    const rect = body.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
+  const natural = measureSidePageNaturalBounds(body);
+  if (natural) {
+    const lockBounds = currentSidePagePageBounds();
+    const motion = sidePageMotionFor(lockBounds);
+    const left = Math.round(natural.left + motion.dx);
+    const top = Math.round(natural.top + motion.dy);
+    const right = Math.round(natural.right + motion.dx);
+    const bottom = Math.round(natural.bottom + motion.dy + motion.extra);
+    if (right - left > 0 && bottom - top > 0) {
       initialBounds = {
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height)
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top
       };
     }
   }
@@ -942,6 +1281,7 @@ function openSidePage(options) {
     });
   }
   syncSideLinkButtons();
+  if (currentSidePagePageBounds()) syncSidePageBounds();
   sendViewResize();
   scheduleSidePageBounds();
 }
@@ -951,6 +1291,7 @@ function closeSidePage(options) {
   activeSidePage = null;
   sidePageBounds = null;
   const page = document.getElementById('side-page');
+  resetSidePageMotion(page);
   if (page) page.classList.add('hidden');
   if ((!options || options.notifyMain !== false) && window.naptureAPI && window.naptureAPI.closeSidePage) {
     window.naptureAPI.closeSidePage();
@@ -9367,6 +9708,17 @@ function initializePanelLayout() {
     toggleHistory: (btn) => toggleOmnibarHistoryPopup(btn),
     stopEditing: (saveChanges) => stopToolbarCustomizing(saveChanges),
     syncViewSize: () => sendViewResize(),
+    measureViewBounds: () => measureViewportBounds(),
+    setViewBounds: (bounds) => {
+      _viewBoundsLocked = true;
+      applyViewBounds(bounds);
+    },
+    releaseViewBounds: () => {
+      _viewBoundsLocked = false;
+      resetAutoHideNormalPanelMotion();
+      if (activeSidePage) syncSidePageBounds(null);
+      sendViewResize();
+    },
     getExtensionPaletteItems: () => getExtensionPaletteItems(),
     getExtensionDescriptor: (id) => getExtensionDescriptor(id),
     extensionIconMarkup: (descriptor, size) => extensionIconMarkup(descriptor, size),

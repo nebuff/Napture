@@ -66,6 +66,16 @@
   // A collapsed vertical side panel shrinks to a slim clickable strip.
   const PANEL_COLLAPSED_SIZE = 10;
   const LAYOUT_VERSION = 4;
+  // Auto-hide copies Zen's compact-mode sidebar: a 6px float leaves a 4px
+  // peek in the window, the panel slides in with the same spring curve, and
+  // it hides again 150ms after the pointer leaves.
+  const AUTO_HIDE_FLOAT = 6;
+  const AUTO_HIDE_PEEK = AUTO_HIDE_FLOAT / 2 + 1;
+  const AUTO_HIDE_KEEP_OPEN_MS = 150;
+  const AUTO_HIDE_HIDE_MS = 150;
+  const AUTO_HIDE_SHOW_MS = 250;
+  // Let the CSS transition finish before releasing the page bounds lock.
+  const AUTO_HIDE_VIEW_GRACE_MS = 60;
 
   const ICONS = {
     brand: '<img src="logo.png" class="panel-palette-brand-logo" width="16" height="16" alt="">',
@@ -149,6 +159,20 @@
   let pendingLinkDraft = null;
   let panelSizeSyncFrame = null;
   let sidebarCutoffObserver = null;
+  const autoHideGroups = new Map();
+  const autoHideTriggers = new Map();
+  let autoHideGlobalBound = false;
+  let autoHideOverPageUnsubscribe = null;
+  let autoHidePointerPositionUnsubscribe = null;
+  let autoHidePopupOpenUnsubscribe = null;
+  let autoHideEdgeHoverUnsubscribe = null;
+  let autoHideNativePopupOpen = false;
+  // While an auto-hide panel moves, the native page view cannot use CSS
+  // transitions. Drive its bounds each frame from the panel's visual position
+  // so the page moves with the panel instead of jumping.
+  const autoHideViewEdges = new Map();
+  let autoHideViewFrame = null;
+  let autoHideViewLocked = false;
 
   // A palette entry is copied into the target panel; an existing widget is
   // moved. The native drag session rejects a drop whose dropEffect is not in
@@ -238,10 +262,21 @@
   // hides it), so layout geometry must treat it as absent in that state: a
   // hidden row takes no space and cannot be the row a rail reaches a bar
   // through.
+  function panelHasVisibleWidgets(panel) {
+    return !!panel && Array.isArray(panel.widgets) &&
+      panel.widgets.some((widget) => widget && widget.enabled !== false);
+  }
+
   function panelOccupiesSpace(panel) {
     if (!panel) return false;
     if (editing) return true;
-    return panel.widgets.some((widget) => widget && widget.enabled !== false);
+    // An auto-hidden panel is out of flow, so it takes no space in the dock
+    // or in a cut-off stack until it slides back in.
+    if (panel.autoHide === true) {
+      const group = autoHideGroups.get(panel.edge);
+      if (!group || !group.inflow) return false;
+    }
+    return panelHasVisibleWidgets(panel);
   }
 
   function isCorePanel(id) {
@@ -585,6 +620,8 @@
         // Only extra vertical side panels collapse to a slim strip. Horizontal
         // bars keep their height, and the built-in sidebar has its own rail.
         collapsed: !HORIZONTAL_EDGES.has(edge) && id !== 'panel-sidebar' && rawPanel.collapsed === true,
+        // Auto-hide slides the panel out of the window edge until hovered.
+        autoHide: rawPanel.autoHide === true,
         // The page-facing divider is on by default; only an explicit false
         // turns it off so older saved layouts keep their lines.
         border: rawPanel.border !== false,
@@ -691,7 +728,7 @@
     return JSON.stringify(layout);
   }
 
-  function persist() {
+  function persist(skipSave) {
     if (!layout) return;
     const json = serialize();
     if (ctx && ctx.getSettings) {
@@ -701,7 +738,7 @@
     try {
       if (typeof localStorage !== 'undefined') localStorage.setItem('napture-panel-layout', json);
     } catch (e) {}
-    if (ctx && ctx.saveSetting) {
+    if (!skipSave && ctx && ctx.saveSetting) {
       try {
         const pending = ctx.saveSetting('panelLayout', json);
         if (pending && typeof pending.catch === 'function') pending.catch(() => {});
@@ -713,10 +750,11 @@
     if (!ctx) return;
     const settings = ctx.getSettings ? ctx.getSettings() : null;
     if (!settings) return;
+    const rawLayout = settings.panelLayout;
     let next = null;
-    if (settings.panelLayout) {
+    if (rawLayout) {
       try {
-        next = sanitizeLayout(settings.panelLayout);
+        next = sanitizeLayout(rawLayout);
       } catch (e) {
         return;
       }
@@ -728,11 +766,16 @@
       return;
     }
     if (layout && JSON.stringify(layout) === JSON.stringify(next)) return;
+    resetAutoHideRuntime(true);
     layout = next;
+    // Do not echo a layout that already came back in our own serialized form.
+    // Saving it again would broadcast another setting-changed event and let two
+    // quick layout updates bounce each other in a loop.
+    const alreadyNormalized = typeof rawLayout === 'string' && rawLayout === JSON.stringify(next);
     if (editing && !layout.panels.some((panel) => panel.id === selectedPanelId)) {
       selectedPanelId = 'panel-top';
     }
-    persist();
+    persist(alreadyNormalized);
     render();
   }
 
@@ -3172,6 +3215,7 @@
   function panelConfigMarkup(panel) {
     const borderOn = panel.border !== false;
     const cutoffOn = panel.sidebarCutoff === true;
+    const autoHideOn = panel.autoHide === true;
     // Horizontal bars always expose the option; it becomes visible in the
     // layout as soon as a rail is present on the left.
     const showCutoff = isHorizontal(panel);
@@ -3194,7 +3238,16 @@
             '<input type="checkbox" id="panel-config-sidebar-cutoff"' + (cutoffOn ? ' checked' : '') + '>' +
             '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
           '</label>'
-        : '');
+        : '') +
+      '<div class="panel-widget-config-label">' + esc(tOr('panel_behavior', 'Behavior')) + '</div>' +
+      '<label class="panel-widget-config-switch">' +
+        '<span class="panel-widget-config-switch-text">' +
+          '<span class="panel-widget-config-option-name">' + esc(tOr('panel_auto_hide', 'Auto-hide')) + '</span>' +
+          '<span class="panel-widget-config-option-desc">' + esc(tOr('panel_auto_hide_desc', 'Slide this panel out of the way until you move the pointer to the edge.')) + '</span>' +
+        '</span>' +
+        '<input type="checkbox" id="panel-config-auto-hide"' + (autoHideOn ? ' checked' : '') + '>' +
+        '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
+      '</label>';
   }
 
   function renderPanelConfig(panel) {
@@ -3255,6 +3308,23 @@
     panel.border = !!value;
     applyPanelBorder(getPanelElement(panel), panel);
     persist();
+  }
+
+  function setPanelAutoHide(value) {
+    const panel = getPanel(selectedPanelId);
+    if (!panel) return;
+    panel.autoHide = !!value;
+    persist();
+    // Auto-hide rests while the editor is open, so the toggle only changes the
+    // stored state; leaving the editor starts the panel hidden.
+    if (!editing) {
+      resetAutoHideRuntime(true);
+      layout.panels.forEach((candidate) => applyAutoHidePanelState(candidate));
+      syncAutoHideChrome();
+      updateSidebarCutoff();
+      schedulePanelViewSync();
+    }
+    if (selectedPanelId === panel.id) renderPanelConfig(getPanel(panel.id));
   }
 
   function setSidebarCutoff(value) {
@@ -3655,7 +3725,7 @@
     if (!dock) return;
     const panels = Array.from(dock.children).filter((el) => el.classList && el.classList.contains('chrome-panel'));
     panels.forEach((el) => el.classList.remove('panel-dock-edge'));
-    const visible = panels.filter((el) => getComputedStyle(el).display !== 'none');
+    const visible = panels.filter((el) => getComputedStyle(el).display !== 'none' && !panelElementHiddenByAutoHide(el));
     if (visible.length) visible[visible.length - 1].classList.add('panel-dock-edge');
   }
 
@@ -3668,8 +3738,708 @@
     // The class may still sit on a panel that was just moved to another dock.
     document.querySelectorAll('.chrome-panel.panel-window-drag').forEach((el) => el.classList.remove('panel-window-drag'));
     const panels = Array.from(dock.children).filter((el) => el.classList && el.classList.contains('chrome-panel'));
-    const topmost = panels.find((el) => getComputedStyle(el).display !== 'none');
+    const topmost = panels.find((el) => getComputedStyle(el).display !== 'none' && !panelElementHiddenByAutoHide(el));
     if (topmost) topmost.classList.add('panel-window-drag');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Auto-hide panels
+  // ---------------------------------------------------------------------------
+  // Auto-hide copies Zen's compact-mode sidebar. A panel rests just outside
+  // the window with a small peek, slides in when the pointer reaches that
+  // edge, and slides back out 150ms after the pointer leaves. The native page
+  // view sits above the renderer, so an open panel stays in the flex layout
+  // (the page shrinks to make room) while the peek keeps a 4px strip clear as
+  // the hover target.
+
+  function autoHideGroupFor(edge) {
+    let group = autoHideGroups.get(edge);
+    if (!group) {
+      group = { open: false, inflow: false, revealing: false, closeTimer: null, finishTimer: null, revealFrame: null, refPanelId: null, restEdge: 0, groupSize: 0 };
+      autoHideGroups.set(edge, group);
+    }
+    return group;
+  }
+
+  function autoHidePanelsForEdge(edge) {
+    if (!layout || editing) return [];
+    return layout.panels.filter((panel) => panel && panel.edge === edge && panel.autoHide === true && panelHasVisibleWidgets(panel));
+  }
+
+  function autoHideViewSupported() {
+    return !!(ctx &&
+      typeof ctx.measureViewBounds === 'function' &&
+      typeof ctx.setViewBounds === 'function' &&
+      typeof ctx.releaseViewBounds === 'function');
+  }
+
+  function autoHideNow() {
+    if (typeof performance !== 'undefined' && typeof performance.now === 'function') return performance.now();
+    return Date.now();
+  }
+
+  function measureAutoHideViewRect() {
+    if (!autoHideViewSupported()) return null;
+    let bounds = null;
+    try { bounds = ctx.measureViewBounds(); } catch (e) { bounds = null; }
+    if (!bounds) return null;
+    const x = Number(bounds.x);
+    const y = Number(bounds.y);
+    const width = Number(bounds.width);
+    const height = Number(bounds.height);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) return null;
+    if (width <= 0 || height <= 0) return null;
+    return { left: x, top: y, right: x + width, bottom: y + height };
+  }
+
+  function sendAutoHideViewRect(rect) {
+    if (!rect || !autoHideViewSupported()) return;
+    const width = rect.right - rect.left;
+    const height = rect.bottom - rect.top;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+    try { ctx.setViewBounds({ x: rect.left, y: rect.top, width: width, height: height }); } catch (e) {}
+  }
+
+  function holdAutoHideViewBounds() {
+    if (!autoHideViewSupported() || autoHideViewLocked) return;
+    const rect = measureAutoHideViewRect();
+    if (!rect) return;
+    sendAutoHideViewRect(rect);
+    autoHideViewLocked = true;
+  }
+
+  // 1 while the panel is at its hidden position, 0 at its resting slot. The
+  // value follows the panel's real rendered edge, so the page matches the CSS
+  // spring curve and its small overshoot exactly.
+  function autoHideHiddenFraction(edge, group) {
+    if (!group || !group.inflow || !group.refPanelId) return 0;
+    const refEl = panelEls.get(group.refPanelId);
+    if (!refEl || typeof refEl.getBoundingClientRect !== 'function') return 0;
+    const rect = refEl.getBoundingClientRect();
+    const viewportWidth = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+    const viewportHeight = (typeof window !== 'undefined' && window.innerHeight) || 800;
+    let current;
+    let hidden;
+    if (edge === 'left') {
+      current = rect.right;
+      hidden = AUTO_HIDE_PEEK;
+    } else if (edge === 'right') {
+      current = rect.left;
+      hidden = viewportWidth - AUTO_HIDE_PEEK;
+    } else if (edge === 'top') {
+      current = rect.bottom;
+      hidden = AUTO_HIDE_PEEK;
+    } else {
+      current = rect.top;
+      hidden = viewportHeight - AUTO_HIDE_PEEK;
+    }
+    const rest = Number(group.restEdge);
+    if (!Number.isFinite(rest)) return 0;
+    const denom = hidden - rest;
+    if (Math.abs(denom) < 0.5) return 0;
+    const value = (current - rest) / denom;
+    if (!Number.isFinite(value)) return 0;
+    return Math.max(-0.1, Math.min(1.1, value));
+  }
+
+  function computeAutoHideViewBounds() {
+    const base = measureAutoHideViewRect();
+    if (!base) return null;
+    let left = base.left;
+    let top = base.top;
+    let right = base.right;
+    let bottom = base.bottom;
+    autoHideViewEdges.forEach((anim, edge) => {
+      const group = autoHideGroups.get(edge);
+      if (!group || !group.inflow) return;
+      const q = autoHideHiddenFraction(edge, group);
+      const delta = Math.max(0, (Number(group.groupSize) || 0) - AUTO_HIDE_PEEK);
+      if (edge === 'left') left = base.left - q * delta;
+      else if (edge === 'right') right = base.right + q * delta;
+      else if (edge === 'top') top = base.top - q * delta;
+      else if (edge === 'bottom') bottom = base.bottom + q * delta;
+    });
+    return { left: left, top: top, right: right, bottom: bottom };
+  }
+
+  function releaseAutoHideViewLock() {
+    if (!autoHideViewLocked) return;
+    autoHideViewLocked = false;
+    if (autoHideViewSupported()) {
+      try { ctx.releaseViewBounds(); } catch (e) {}
+    }
+  }
+
+  function stepAutoHideViewAnimation() {
+    autoHideViewFrame = null;
+    if (!autoHideViewEdges.size) {
+      releaseAutoHideViewLock();
+      return;
+    }
+    const now = autoHideNow();
+    autoHideViewEdges.forEach((anim, edge) => {
+      if (now - anim.start >= anim.duration + AUTO_HIDE_VIEW_GRACE_MS) autoHideViewEdges.delete(edge);
+    });
+    if (!autoHideViewEdges.size) {
+      releaseAutoHideViewLock();
+      return;
+    }
+    const rect = computeAutoHideViewBounds();
+    if (rect) sendAutoHideViewRect(rect);
+    if (typeof requestAnimationFrame === 'function') {
+      autoHideViewFrame = requestAnimationFrame(stepAutoHideViewAnimation);
+    } else {
+      releaseAutoHideViewLock();
+    }
+  }
+
+  function startAutoHideViewTransition(edge, duration) {
+    if (!autoHideViewSupported()) return;
+    holdAutoHideViewBounds();
+    if (!autoHideViewLocked) return;
+    autoHideViewEdges.set(edge, { start: autoHideNow(), duration: duration });
+    if (!autoHideViewFrame && typeof requestAnimationFrame === 'function') {
+      autoHideViewFrame = requestAnimationFrame(stepAutoHideViewAnimation);
+    }
+  }
+
+  function cancelAutoHideViewAnimation() {
+    autoHideViewEdges.clear();
+    if (autoHideViewFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(autoHideViewFrame);
+    autoHideViewFrame = null;
+    /* Also unlock the controller: its bounds lock lives outside this closure. */
+    releaseAutoHideViewLock();
+  }
+
+  function panelElementHiddenByAutoHide(el) {
+    return !!(el && el.classList && el.classList.contains('panel-auto-hide') &&
+      !el.classList.contains('panel-auto-hide-inflow'));
+  }
+
+  function autoHidePanelVisible(panel) {
+    return !!panel && panel.autoHide === true && !editing && panelHasVisibleWidgets(panel);
+  }
+
+  function applyAutoHidePanelState(panel, targetEl) {
+    if (!panel) return;
+    // renderPanel passes its element before it is attached to a dock. Calling
+    // getPanelElement there would see a disconnected node and replace it.
+    const el = targetEl || getPanelElement(panel);
+    if (!el) return;
+    const active = autoHidePanelVisible(panel);
+    el.classList.toggle('panel-auto-hide', active);
+    if (!active) {
+      el.classList.remove('panel-auto-hide-inflow', 'panel-auto-hide-shown', 'panel-auto-hide-measure');
+      el.style.removeProperty('--nb-autohide-dx');
+      el.style.removeProperty('--nb-autohide-dy');
+      return;
+    }
+    const group = autoHideGroupFor(panel.edge);
+    const inflow = !!group.inflow;
+    el.classList.toggle('panel-auto-hide-inflow', inflow);
+    if (!inflow) {
+      el.classList.remove('panel-auto-hide-shown', 'panel-auto-hide-measure');
+      return;
+    }
+    el.classList.toggle('panel-auto-hide-shown', !!group.open && !group.revealing);
+  }
+
+  function ensureAutoHideTriggers() {
+    if (typeof document === 'undefined' || !document.body) return;
+    EDGES.forEach((edge) => {
+      let trigger = autoHideTriggers.get(edge);
+      if (!trigger || !trigger.isConnected) {
+        trigger = document.querySelector('.panel-autohide-trigger[data-edge="' + edge + '"]');
+      }
+      if (!trigger) {
+        trigger = makeDiv('panel-autohide-trigger');
+        trigger.dataset.edge = edge;
+        trigger.setAttribute('aria-hidden', 'true');
+        trigger.addEventListener('mouseenter', () => openAutoHideEdge(edge));
+        trigger.addEventListener('pointerdown', () => openAutoHideEdge(edge));
+        document.body.appendChild(trigger);
+      }
+      autoHideTriggers.set(edge, trigger);
+    });
+  }
+
+  function syncAutoHideMainTracking() {
+    if (typeof window === 'undefined' || !window.naptureAPI) return;
+    let anyOpen = false;
+    // Keep polling while a panel slides out too, so the pointer can bring it
+    // back before it finishes hiding.
+    autoHideGroups.forEach((group) => { if (group.open || group.inflow) anyOpen = true; });
+    const hiddenEdges = [];
+    EDGES.forEach((edge) => {
+      const panels = autoHidePanelsForEdge(edge);
+      const group = autoHideGroupFor(edge);
+      if (panels.length && !group.inflow) hiddenEdges.push(edge);
+    });
+    try {
+      if (typeof window.naptureAPI.setAutoHideOpen === 'function') window.naptureAPI.setAutoHideOpen(anyOpen);
+    } catch (e) {}
+    try {
+      if (typeof window.naptureAPI.setAutoHideEdges === 'function') window.naptureAPI.setAutoHideEdges(hiddenEdges);
+    } catch (e) {}
+  }
+
+  function syncAutoHideChrome() {
+    ensureAutoHideTriggers();
+    EDGES.forEach((edge) => {
+      const panels = autoHidePanelsForEdge(edge);
+      const group = autoHideGroupFor(edge);
+      const dock = document.getElementById('panel-dock-' + edge);
+      if (dock) {
+        if (panels.length && !group.inflow) dock.dataset.autoHidePeek = 'true';
+        else delete dock.dataset.autoHidePeek;
+      }
+      const trigger = autoHideTriggers.get(edge);
+      if (trigger) trigger.classList.toggle('is-visible', panels.length > 0 && !group.inflow);
+    });
+    // Opening, closing or resetting an auto-hide panel changes which top panel
+    // is visible, so refresh the window titlebar drag role at the same time.
+    markWindowDragPanel();
+    syncAutoHideMainTracking();
+  }
+
+  function resetAutoHideRuntime(skipSync) {
+    EDGES.forEach((edge) => {
+      const group = autoHideGroups.get(edge);
+      if (!group) return;
+      if (group.closeTimer) clearTimeout(group.closeTimer);
+      if (group.finishTimer) clearTimeout(group.finishTimer);
+      if (group.revealFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(group.revealFrame);
+      group.open = false;
+      group.inflow = false;
+      group.revealing = false;
+      group.closeTimer = null;
+      group.finishTimer = null;
+      group.revealFrame = null;
+      group.refPanelId = null;
+      group.restEdge = 0;
+      group.groupSize = 0;
+    });
+    cancelAutoHideViewAnimation();
+    panelEls.forEach((el) => {
+      if (!el || !el.classList) return;
+      el.classList.remove('panel-auto-hide', 'panel-auto-hide-inflow', 'panel-auto-hide-shown', 'panel-auto-hide-measure');
+      if (el.style) {
+        el.style.removeProperty('--nb-autohide-dx');
+        el.style.removeProperty('--nb-autohide-dy');
+      }
+    });
+    if (!skipSync) syncAutoHideChrome();
+    else syncAutoHideMainTracking();
+  }
+
+  function openAutoHideEdge(edge) {
+    if (editing) return;
+    const panels = autoHidePanelsForEdge(edge);
+    if (!panels.length) return;
+    const group = autoHideGroupFor(edge);
+    if (group.closeTimer) { clearTimeout(group.closeTimer); group.closeTimer = null; }
+    if (group.finishTimer) { clearTimeout(group.finishTimer); group.finishTimer = null; }
+    if (group.open && group.inflow) return;
+    group.open = true;
+    if (group.inflow) {
+      // Still sliding out: reverse with the same spring.
+      if (group.revealFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(group.revealFrame);
+      group.revealFrame = null;
+      group.revealing = false;
+      panels.forEach((panel) => {
+        const el = getPanelElement(panel);
+        if (!el) return;
+        el.classList.remove('panel-auto-hide-measure');
+        el.classList.add('panel-auto-hide-shown');
+      });
+      syncAutoHideChrome();
+      updateSidebarCutoff();
+      schedulePanelViewSync();
+      startAutoHideViewTransition(edge, AUTO_HIDE_SHOW_MS);
+      return;
+    }
+    const entries = [];
+    panels.forEach((panel) => {
+      const el = getPanelElement(panel);
+      if (!el) return;
+      entries.push({ panel, el });
+    });
+    if (!entries.length) { group.open = false; return; }
+    // Lock the page at its current (hidden) bounds before the dock grows, then
+    // let the animation loop follow the panel as it slides in.
+    holdAutoHideViewBounds();
+    entries.forEach(({ el }) => {
+      el.classList.remove('panel-auto-hide-shown');
+      // A previous close keeps its measured offset; clear it before measuring
+      // the natural dock slot again.
+      el.style.removeProperty('--nb-autohide-dx');
+      el.style.removeProperty('--nb-autohide-dy');
+      el.classList.add('panel-auto-hide-inflow', 'panel-auto-hide-measure');
+    });
+    // Drop the peek spacer before measuring: the panel's resting slot is the
+    // slot it has after the dock opens, not the 4px-peek layout.
+    const peekDock = document.getElementById('panel-dock-' + edge);
+    if (peekDock) delete peekDock.dataset.autoHidePeek;
+    // Lay the panels out in their dock slots before measuring, so the hidden
+    // translate distance reaches off the window edge for any panel stack.
+    void document.body.offsetWidth;
+    const viewportWidth = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+    const viewportHeight = (typeof window !== 'undefined' && window.innerHeight) || 800;
+    entries.forEach((entry) => {
+      const { panel, el } = entry;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+      entry.rect = rect;
+      let dx = 0;
+      let dy = 0;
+      if (panel.edge === 'left') dx = AUTO_HIDE_PEEK - rect.right;
+      else if (panel.edge === 'right') dx = (viewportWidth - AUTO_HIDE_PEEK) - rect.left;
+      else if (panel.edge === 'top') dy = AUTO_HIDE_PEEK - rect.bottom;
+      else if (panel.edge === 'bottom') dy = (viewportHeight - AUTO_HIDE_PEEK) - rect.top;
+      el.style.setProperty('--nb-autohide-dx', Math.round(dx) + 'px');
+      el.style.setProperty('--nb-autohide-dy', Math.round(dy) + 'px');
+    });
+    const firstEntry = entries[0];
+    const firstRect = firstEntry.rect || { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    group.refPanelId = firstEntry.panel.id;
+    group.restEdge = firstEntry.panel.edge === 'left' ? firstRect.right
+      : firstEntry.panel.edge === 'right' ? firstRect.left
+      : firstEntry.panel.edge === 'top' ? firstRect.bottom : firstRect.top;
+    group.groupSize = entries.reduce((sum, entry) => {
+      const r = entry.rect || { width: 0, height: 0 };
+      return sum + (entry.panel.edge === 'left' || entry.panel.edge === 'right' ? (Number(r.width) || 0) : (Number(r.height) || 0));
+    }, 0);
+    group.inflow = true;
+    group.revealing = true;
+    syncAutoHideChrome();
+    updateSidebarCutoff();
+    schedulePanelViewSync();
+    // The measure class keeps transitions off while this reflow commits the
+    // hidden offset. Removing it together with adding the shown state starts
+    // the spring from the edge instead of jumping or sliding out first.
+    void document.body.offsetWidth;
+    startAutoHideViewTransition(edge, AUTO_HIDE_SHOW_MS);
+    const reveal = () => {
+      group.revealFrame = null;
+      if (!group.open || !group.inflow) { group.revealing = false; return; }
+      autoHidePanelsForEdge(edge).forEach((panel) => {
+        const el = getPanelElement(panel);
+        if (!el) return;
+        el.classList.remove('panel-auto-hide-measure');
+        el.classList.add('panel-auto-hide-shown');
+      });
+      group.revealing = false;
+      updateSidebarCutoff();
+      schedulePanelViewSync();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      group.revealFrame = requestAnimationFrame(reveal);
+    } else {
+      reveal();
+    }
+  }
+
+  function autoHideGroupMustStayOpen(edge) {
+    if (editing) return true;
+    const panels = autoHidePanelsForEdge(edge);
+    if (!panels.length) return false;
+    if (typeof document !== 'undefined' && document.body) {
+      const body = document.body;
+      if (body.classList.contains('is-resizing-panel') ||
+          body.classList.contains('dragging-tab') ||
+          body.classList.contains('dragging-bookmark') ||
+          body.classList.contains('dragging-pinned-site')) return true;
+    }
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    for (const panel of panels) {
+      const el = getPanelElement(panel);
+      if (!el) continue;
+      if (active && el.contains && el.contains(active)) {
+        const tag = active.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (active.isContentEditable && active.getAttribute && active.getAttribute('contenteditable') === 'true')) return true;
+      }
+    }
+    if (typeof document !== 'undefined' && document.querySelector &&
+        document.querySelector(
+          '#napture-main-menu:not(.hidden), .napture-dropdown-menu:not(.hidden), ' +
+          '.omnibar-popup:not(.hidden), #downloads-panel:not(.hidden), #history-panel:not(.hidden), ' +
+          '#address-suggestions:not(.hidden), #quick-menu-panel:not(.hidden), ' +
+          '.toolbar-folder-dropdown:not(.hidden), ' +
+          '.active-widgets-content.active-widget-menu-open .activity-cards-container:not(.hidden), ' +
+          '.activity-cards-container.is-active-widget-floating:not(.hidden)'
+        )) return true;
+    if (autoHideNativePopupOpen) return true;
+    return false;
+  }
+
+  function autoHideGroupHeld(edge) {
+    if (autoHideGroupMustStayOpen(edge)) return true;
+    const panels = autoHidePanelsForEdge(edge);
+    for (const panel of panels) {
+      const el = getPanelElement(panel);
+      if (!el) continue;
+      try {
+        if (el.matches && el.matches(':hover')) return true;
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  function scheduleAutoHideClose(edge) {
+    const panels = autoHidePanelsForEdge(edge);
+    if (!panels.length) return;
+    const group = autoHideGroupFor(edge);
+    if (!group.open || group.closeTimer || group.finishTimer) return;
+    if (autoHideGroupMustStayOpen(edge)) return;
+    group.closeTimer = setTimeout(() => {
+      group.closeTimer = null;
+      if (!group.open) return;
+      if (autoHideGroupHeld(edge)) return;
+      startAutoHide(edge);
+    }, AUTO_HIDE_KEEP_OPEN_MS);
+  }
+
+  function startAutoHide(edge) {
+    const group = autoHideGroupFor(edge);
+    if (!group.open && !group.inflow) return;
+    group.open = false;
+    if (group.revealing) {
+      if (group.revealFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(group.revealFrame);
+      group.revealFrame = null;
+      group.revealing = false;
+    }
+    if (!group.inflow) {
+      syncAutoHideChrome();
+      return;
+    }
+    // Start following the panel out before removing the shown state, so the
+    // page moves with it instead of waiting for the layout change.
+    startAutoHideViewTransition(edge, AUTO_HIDE_HIDE_MS);
+    autoHidePanelsForEdge(edge).forEach((panel) => {
+      const el = getPanelElement(panel);
+      if (el) el.classList.remove('panel-auto-hide-shown');
+    });
+    syncAutoHideMainTracking();
+    // Keep the panel in flow while it slides out, then free its space and let
+    // the page grow back.
+    group.finishTimer = setTimeout(() => {
+      group.finishTimer = null;
+      finishAutoHide(edge);
+    }, AUTO_HIDE_HIDE_MS);
+  }
+
+  function finishAutoHide(edge) {
+    const group = autoHideGroupFor(edge);
+    group.inflow = false;
+    group.open = false;
+    group.revealing = false;
+    autoHidePanelsForEdge(edge).forEach((panel) => {
+      const el = getPanelElement(panel);
+      if (!el) return;
+      el.classList.remove('panel-auto-hide-inflow', 'panel-auto-hide-shown', 'panel-auto-hide-measure');
+    });
+    syncAutoHideChrome();
+    updateSidebarCutoff();
+    // The dock left the flex layout while the bounds lock is still held for a
+    // few grace frames. Re-apply the current frame now so the page and side
+    // page drop their motion offset with the panel instead of one frame later.
+    if (autoHideViewLocked) {
+      const rect = computeAutoHideViewBounds();
+      if (rect) sendAutoHideViewRect(rect);
+    }
+    schedulePanelViewSync();
+  }
+
+  function autoHideEdgeContainsPoint(edge, x, y) {
+    let inside = false;
+    autoHidePanelsForEdge(edge).forEach((panel) => {
+      if (inside) return;
+      const el = getPanelElement(panel);
+      const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (!rect) return;
+      if (x >= rect.left - AUTO_HIDE_PEEK && x <= rect.right + AUTO_HIDE_PEEK &&
+          y >= rect.top - AUTO_HIDE_PEEK && y <= rect.bottom + AUTO_HIDE_PEEK) {
+        inside = true;
+      }
+    });
+    return inside;
+  }
+
+  function handleAutoHidePointerAt(x, y) {
+    if (!layout || editing) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    EDGES.forEach((edge) => {
+      const group = autoHideGroups.get(edge);
+      if (!group || !group.inflow) return;
+      const inside = autoHideEdgeContainsPoint(edge, x, y);
+      if (inside) {
+        // Moving back onto a panel that is still sliding out brings it back.
+        if (!group.open) { openAutoHideEdge(edge); return; }
+        if (group.closeTimer) { clearTimeout(group.closeTimer); group.closeTimer = null; }
+      } else if (group.open) {
+        scheduleAutoHideClose(edge);
+      }
+    });
+  }
+
+  function handleAutoHideMouseMove(event) {
+    if (!layout || editing || !event) return;
+    handleAutoHidePointerAt(Number(event.clientX), Number(event.clientY));
+  }
+
+  // Main polls the real cursor while an auto-hide panel is open. Its position
+  // is needed over blank titlebar space, where draggable regions swallow DOM
+  // mouse events and :hover, so a pending close timer must be cancelled here.
+  function handleAutoHidePointerPosition(point) {
+    if (!layout || editing || !point) return;
+    handleAutoHidePointerAt(Number(point.x), Number(point.y));
+  }
+
+  function handleAutoHideMouseLeave() {
+    if (!layout || editing) return;
+    EDGES.forEach((edge) => {
+      const group = autoHideGroups.get(edge);
+      if (group && group.open && !autoHideGroupHeld(edge)) scheduleAutoHideClose(edge);
+    });
+  }
+
+  // A popup owned by the main process (menu, omnibar popup, extension popup,
+  // prompt) stays above the panel and swallows pointer events. Hold every open
+  // panel, and bring back one that already started to slide out.
+  function handleAutoHidePopupOpen(open) {
+    if (!layout || editing) return;
+    autoHideNativePopupOpen = !!open;
+    if (!autoHideNativePopupOpen) return;
+    EDGES.forEach((edge) => {
+      const group = autoHideGroups.get(edge);
+      if (!group) return;
+      if (group.closeTimer) {
+        clearTimeout(group.closeTimer);
+        group.closeTimer = null;
+      }
+      if (group.inflow && !group.open) openAutoHideEdge(edge);
+    });
+  }
+
+  function handleAutoHideEdgeHover(edge) {
+    if (!layout || editing || !EDGES.includes(edge)) return;
+    if (!autoHidePanelsForEdge(edge).length) return;
+    const group = autoHideGroupFor(edge);
+    if (group.open && group.inflow) return;
+    openAutoHideEdge(edge);
+  }
+
+  // The native page view swallows pointer events, so the main process mirrors
+  // pointer movement over the page back to the chrome. The pointer is then
+  // definitely outside every panel on that edge, so close without asking
+  // :hover (which may still be stale while the view had the pointer).
+  function handleAutoHidePointerOverPage() {
+    if (!layout || editing) return;
+    EDGES.forEach((edge) => {
+      const group = autoHideGroups.get(edge);
+      if (!group || !group.open || group.closeTimer || group.finishTimer) return;
+      if (autoHideGroupMustStayOpen(edge)) return;
+      group.closeTimer = setTimeout(() => {
+        group.closeTimer = null;
+        if (!group.open) return;
+        if (autoHideGroupMustStayOpen(edge)) return;
+        startAutoHide(edge);
+      }, AUTO_HIDE_KEEP_OPEN_MS);
+    });
+  }
+
+  function handleAutoHideFocusIn(event) {
+    if (!layout || editing) return;
+    const target = event && event.target;
+    if (!target || !target.closest) return;
+    const panelEl = target.closest('.chrome-panel.panel-auto-hide');
+    if (!panelEl || !panelEl.dataset) return;
+    const edge = panelEl.dataset.edge;
+    if (edge && autoHidePanelsForEdge(edge).length) openAutoHideEdge(edge);
+  }
+
+  function handleAutoHideFocusOut() {
+    if (!layout || editing) return;
+    setTimeout(() => {
+      if (!layout || editing) return;
+      EDGES.forEach((edge) => {
+        const group = autoHideGroups.get(edge);
+        if (group && group.open && !autoHideGroupHeld(edge)) scheduleAutoHideClose(edge);
+      });
+    }, 0);
+  }
+
+  function handleAutoHideWindowBlur() {
+    handleAutoHideMouseLeave();
+  }
+
+  function bindAutoHideGlobalEvents() {
+    if (autoHideGlobalBound || typeof document === 'undefined') return;
+    autoHideGlobalBound = true;
+    ensureAutoHideTriggers();
+    document.addEventListener('mousemove', handleAutoHideMouseMove);
+    document.addEventListener('mouseleave', handleAutoHideMouseLeave);
+    if (document.documentElement) document.documentElement.addEventListener('mouseleave', handleAutoHideMouseLeave);
+    document.addEventListener('focusin', handleAutoHideFocusIn);
+    document.addEventListener('focusout', handleAutoHideFocusOut);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', handleAutoHideWindowBlur);
+      if (window.naptureAPI && typeof window.naptureAPI.onAutoHideEdgeHover === 'function') {
+        try { autoHideEdgeHoverUnsubscribe = window.naptureAPI.onAutoHideEdgeHover(handleAutoHideEdgeHover); } catch (e) { autoHideEdgeHoverUnsubscribe = null; }
+      }
+      if (window.naptureAPI && typeof window.naptureAPI.onAutoHidePointerOverPage === 'function') {
+        try { autoHideOverPageUnsubscribe = window.naptureAPI.onAutoHidePointerOverPage(handleAutoHidePointerOverPage); } catch (e) { autoHideOverPageUnsubscribe = null; }
+      }
+      if (window.naptureAPI && typeof window.naptureAPI.onAutoHidePointerPosition === 'function') {
+        try { autoHidePointerPositionUnsubscribe = window.naptureAPI.onAutoHidePointerPosition(handleAutoHidePointerPosition); } catch (e) { autoHidePointerPositionUnsubscribe = null; }
+      }
+      if (window.naptureAPI && typeof window.naptureAPI.onAutoHidePopupOpen === 'function') {
+        try { autoHidePopupOpenUnsubscribe = window.naptureAPI.onAutoHidePopupOpen(handleAutoHidePopupOpen); } catch (e) { autoHidePopupOpenUnsubscribe = null; }
+      }
+    }
+  }
+
+  function teardownAutoHide() {
+    resetAutoHideRuntime(true);
+    if (autoHideGlobalBound && typeof document !== 'undefined') {
+      autoHideGlobalBound = false;
+      document.removeEventListener('mousemove', handleAutoHideMouseMove);
+      document.removeEventListener('mouseleave', handleAutoHideMouseLeave);
+      if (document.documentElement) document.documentElement.removeEventListener('mouseleave', handleAutoHideMouseLeave);
+      document.removeEventListener('focusin', handleAutoHideFocusIn);
+      document.removeEventListener('focusout', handleAutoHideFocusOut);
+      if (typeof window !== 'undefined') window.removeEventListener('blur', handleAutoHideWindowBlur);
+    }
+    if (typeof autoHideEdgeHoverUnsubscribe === 'function') {
+      try { autoHideEdgeHoverUnsubscribe(); } catch (e) {}
+    }
+    autoHideEdgeHoverUnsubscribe = null;
+    if (typeof autoHideOverPageUnsubscribe === 'function') {
+      try { autoHideOverPageUnsubscribe(); } catch (e) {}
+    }
+    autoHideOverPageUnsubscribe = null;
+    if (typeof autoHidePointerPositionUnsubscribe === 'function') {
+      try { autoHidePointerPositionUnsubscribe(); } catch (e) {}
+    }
+    autoHidePointerPositionUnsubscribe = null;
+    if (typeof autoHidePopupOpenUnsubscribe === 'function') {
+      try { autoHidePopupOpenUnsubscribe(); } catch (e) {}
+    }
+    autoHidePopupOpenUnsubscribe = null;
+    autoHideNativePopupOpen = false;
+    if (typeof window !== 'undefined' && window.naptureAPI) {
+      try {
+        if (typeof window.naptureAPI.setAutoHideOpen === 'function') window.naptureAPI.setAutoHideOpen(false);
+      } catch (e) {}
+      try {
+        if (typeof window.naptureAPI.setAutoHideEdges === 'function') window.naptureAPI.setAutoHideEdges([]);
+      } catch (e) {}
+    }
+    autoHideTriggers.forEach((trigger) => { if (trigger && trigger.parentElement) trigger.parentElement.removeChild(trigger); });
+    autoHideTriggers.clear();
+    EDGES.forEach((edge) => {
+      const dock = typeof document !== 'undefined' ? document.getElementById('panel-dock-' + edge) : null;
+      if (dock) delete dock.dataset.autoHidePeek;
+    });
   }
 
   function renderPanel(panel) {
@@ -3687,6 +4457,7 @@
 
     applyPanelSize(el, panel);
     applyPanelBorder(el, panel);
+    applyAutoHidePanelState(panel, el);
     if (horizontal) panel.collapsed = false;
 
     const visibleWidgets = panel.widgets.filter((item) => item && item.enabled !== false);
@@ -3938,6 +4709,7 @@
       }
     }
 
+    syncAutoHideChrome();
     updateSidebarCutoff();
     observeCutoffDocks();
     markDockEdges();
@@ -4442,6 +5214,8 @@
           setPanelBorder(!!event.target.checked);
         } else if (event.target.id === 'panel-config-sidebar-cutoff') {
           setSidebarCutoff(!!event.target.checked);
+        } else if (event.target.id === 'panel-config-auto-hide') {
+          setPanelAutoHide(!!event.target.checked);
         }
       });
     }
@@ -4803,6 +5577,7 @@
   // ---------------------------------------------------------------------------
   function setEditing(value) {
     editing = !!value;
+    resetAutoHideRuntime(true);
     const workspace = ensureEditor();
     if (editing) {
       if (!selectedPanelId || !getPanel(selectedPanelId)) selectedPanelId = 'panel-top';
@@ -4832,6 +5607,7 @@
     stripLegacyChrome();
     layout = loadLayout();
     ensureEditor();
+    bindAutoHideGlobalEvents();
     render();
     observeSidebarCollapse();
     observeSidebarSize();
@@ -4877,6 +5653,7 @@
     pendingLinkDraft = null;
     closeWidgetConfig();
     closePanelConfig();
+    teardownAutoHide();
     if (sidebarSizeObserver) {
       sidebarSizeObserver.disconnect();
       sidebarSizeObserver = null;

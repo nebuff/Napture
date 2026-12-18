@@ -82,6 +82,28 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     width: info && info.width,
     clientX: info && info.clientX
   }),
+  setAutoHideOpen: (open) => ipcRenderer.send('auto-hide-open', !!open),
+  setAutoHideEdges: (edges) => ipcRenderer.send('auto-hide-edges', Array.isArray(edges) ? edges : []),
+  onAutoHideEdgeHover: (callback) => {
+    const subscription = (event, edge) => callback(edge);
+    ipcRenderer.on('auto-hide-edge-hover', subscription);
+    return () => ipcRenderer.removeListener('auto-hide-edge-hover', subscription);
+  },
+  onAutoHidePointerOverPage: (callback) => {
+    const subscription = () => callback();
+    ipcRenderer.on('auto-hide-pointer-over-page', subscription);
+    return () => ipcRenderer.removeListener('auto-hide-pointer-over-page', subscription);
+  },
+  onAutoHidePointerPosition: (callback) => {
+    const subscription = (event, point) => callback(point);
+    ipcRenderer.on('auto-hide-pointer-position', subscription);
+    return () => ipcRenderer.removeListener('auto-hide-pointer-position', subscription);
+  },
+  onAutoHidePopupOpen: (callback) => {
+    const subscription = (event, open) => callback(!!open);
+    ipcRenderer.on('auto-hide-popup-open', subscription);
+    return () => ipcRenderer.removeListener('auto-hide-popup-open', subscription);
+  },
   setSuggestionsHeight: (height) => ipcRenderer.send('set-suggestions-height', height),
   getSuggestions: (query) => ipcRenderer.invoke('get-suggestions', query),
   updateSuggestionsOverlay: (payload) => ipcRenderer.send('update-suggestions-overlay', payload),

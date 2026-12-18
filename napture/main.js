@@ -5089,6 +5089,7 @@ ${PAGE_MEDIA_HELPERS}
 require('./main/ipc/window-controls')({
   ipcMain,
   BrowserWindow,
+  screen,
   getWindowState,
   getActiveView,
   resizeActiveView,
@@ -8622,7 +8623,22 @@ app.on('web-contents-created', (event, contents) => {
   // left the menu stuck open. before-mouse-event fires for every frame of the
   // WebContents, including cross-origin iframes.
   contents.on('before-mouse-event', (evt, mouse) => {
-    if (!mouse || mouse.type !== 'mouseDown') return;
+    if (!mouse) return;
+    // While an auto-hide panel is open, pointer movement over the native page
+    // view has to reach the chrome renderer so the panel can slide away.
+    if (mouse.type === 'mouseMove') {
+      if (isExcludedView()) return;
+      const moveWin = getWindowFromWebContents(contents);
+      if (!moveWin || moveWin.isDestroyed()) return;
+      const moveState = getWindowState(moveWin);
+      if (!moveState || !moveState.autoHideOpen) return;
+      const now = Date.now();
+      if (moveState.autoHideOverPageSentAt && now - moveState.autoHideOverPageSentAt < 100) return;
+      moveState.autoHideOverPageSentAt = now;
+      try { moveWin.webContents.send('auto-hide-pointer-over-page'); } catch (e) {}
+      return;
+    }
+    if (mouse.type !== 'mouseDown') return;
     // A right-click opens or moves the menu instead of closing it.
     if (mouse.button === 'right') return;
     if (isExcludedView()) return;

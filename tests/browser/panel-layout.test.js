@@ -3,7 +3,15 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { loadRendererFixture, sendTabContextMenuAction, setRendererSetting } = require('./helpers/renderer-fixture');
+const {
+  loadRendererFixture,
+  sendTabContextMenuAction,
+  setRendererSetting,
+  sendAutoHideEdgeHover,
+  sendAutoHidePointerOverPage,
+  sendAutoHidePointerPosition,
+  sendAutoHidePopupOpen
+} = require('./helpers/renderer-fixture');
 const { PANEL_LAYOUT_THEMES } = require('../../napture/panel-layout-themes');
 
 const CHROME_CSS = fs.readFileSync(
@@ -2008,6 +2016,433 @@ describe('KDE-style panel and widget chrome', () => {
 
     panelLayout.exitEditMode();
     document.getElementById('btn-customizer-restore-defaults').click();
+  });
+
+  it('auto-hides any panel from its settings popover and reveals it at the edge', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.enterEditMode();
+    const config = document.getElementById('panel-config');
+    const sidebar = document.getElementById('sidebar');
+    const header = document.getElementById('header-bar');
+
+    document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('btn-panel-config').click();
+    let toggle = config.querySelector('#panel-config-auto-hide');
+    expect(toggle).not.toBeNull();
+    expect(toggle.checked).toBe(false);
+    expect(config.querySelector('.panel-widget-config-label:last-of-type').textContent).toBe('Behavior');
+
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-sidebar').autoHide).toBe(true);
+    expect(JSON.parse(localStorage.getItem('napture-panel-layout')).panels.find((panel) => panel.id === 'panel-sidebar').autoHide).toBe(true);
+    // Auto-hide rests while the editor is open so every panel stays editable.
+    expect(sidebar.classList.contains('panel-auto-hide')).toBe(false);
+
+    panelLayout.exitEditMode();
+    expect(sidebar.classList.contains('panel-auto-hide')).toBe(true);
+    expect(sidebar.classList.contains('panel-auto-hide-inflow')).toBe(false);
+    expect(document.getElementById('panel-dock-left').dataset.autoHidePeek).toBe('true');
+    let trigger = document.querySelector('.panel-autohide-trigger[data-edge="left"]');
+    expect(trigger.classList.contains('is-visible')).toBe(true);
+
+    trigger.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(sidebar.classList.contains('panel-auto-hide-inflow')).toBe(true);
+    expect(sidebar.classList.contains('panel-auto-hide-shown')).toBe(true);
+    expect(document.getElementById('panel-dock-left').dataset.autoHidePeek).toBeUndefined();
+    expect(trigger.classList.contains('is-visible')).toBe(false);
+
+    // Re-enabling the editor closes the hidden panels and shows every switch.
+    panelLayout.enterEditMode();
+    expect(sidebar.classList.contains('panel-auto-hide')).toBe(false);
+    header.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('btn-panel-config').click();
+    expect(config.querySelector('#panel-config-sidebar-cutoff')).not.toBeNull();
+    toggle = config.querySelector('#panel-config-auto-hide');
+    expect(toggle).not.toBeNull();
+    expect(toggle.checked).toBe(false);
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-top').autoHide).toBe(true);
+
+    panelLayout.exitEditMode();
+    expect(header.classList.contains('panel-auto-hide')).toBe(true);
+    expect(header.classList.contains('panel-auto-hide-inflow')).toBe(false);
+    // A hidden top bar cannot be the titlebar until it slides back in.
+    expect(header.classList.contains('panel-window-drag')).toBe(false);
+    expect(document.getElementById('panel-dock-top').dataset.autoHidePeek).toBe('true');
+    trigger = document.querySelector('.panel-autohide-trigger[data-edge="top"]');
+    expect(trigger.classList.contains('is-visible')).toBe(true);
+    trigger.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(header.classList.contains('panel-auto-hide-inflow')).toBe(true);
+    expect(header.classList.contains('panel-auto-hide-shown')).toBe(true);
+    // Moving the window from the top must work again once the bar is open.
+    expect(header.classList.contains('panel-window-drag')).toBe(true);
+    expect(document.getElementById('panel-dock-top').dataset.autoHidePeek).toBeUndefined();
+    expect(document.getElementById('panel-dock-left').dataset.autoHidePeek).toBe('true');
+
+    // A reload reads the saved flags back and starts the panels hidden again.
+    panelLayout.getLayout().panels.forEach((panel) => { panel.autoHide = false; });
+    panelLayout.syncFromSettings();
+    expect(panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-top').autoHide).toBe(true);
+    expect(panelLayout.getLayout().panels.find((panel) => panel.id === 'panel-sidebar').autoHide).toBe(true);
+    expect(header.classList.contains('panel-auto-hide-inflow')).toBe(false);
+    expect(sidebar.classList.contains('panel-auto-hide-inflow')).toBe(false);
+
+    // Same float, peek and transitions as Zen compact mode.
+    expect(CHROME_CSS).toMatch(/--nb-autohide-float:\s*6px/);
+    expect(CHROME_CSS).toMatch(/--nb-autohide-peek:\s*calc\(var\(--nb-autohide-float\) \/ 2 \+ 1px\)/);
+    expect(CHROME_CSS).toMatch(/transition:\s*translate 0\.25s var\(--nb-autohide-show-ease\)/);
+    expect(CHROME_CSS).toMatch(/transition:\s*translate 0\.15s ease/);
+    expect(CHROME_CSS).toMatch(/--nb-autohide-show-ease:\s*linear\(0 0%,/);
+    expect(CHROME_CSS).toMatch(/\.panel-auto-hide:not\(\.panel-auto-hide-inflow\)\[data-edge="left"\]\s*\{[^}]*translate:\s*calc\(-100% \+ var\(--nb-autohide-peek\)\)/s);
+    expect(CHROME_CSS).toMatch(/\.panel-auto-hide:not\(\.panel-auto-hide-inflow\)\[data-edge="right"\]\s*\{[^}]*translate:\s*calc\(100% - var\(--nb-autohide-peek\)\)/s);
+    expect(CHROME_CSS).toMatch(/\.panel-auto-hide:not\(\.panel-auto-hide-inflow\)\[data-edge="top"\]\s*\{[^}]*translate:\s*0 calc\(-100% \+ var\(--nb-autohide-peek\)\)/s);
+    expect(CHROME_CSS).toMatch(/\.panel-auto-hide:not\(\.panel-auto-hide-inflow\)\[data-edge="bottom"\]\s*\{[^}]*translate:\s*0 calc\(100% - var\(--nb-autohide-peek\)\)/s);
+    expect(CHROME_CSS).toMatch(/#panel-dock-left\[data-auto-hide-peek="true"\][\s\S]*?width:\s*var\(--nb-autohide-peek\)/);
+    expect(CHROME_CSS).toMatch(/\.panel-autohide-trigger\[data-edge="top"\]\s*\{[^}]*-webkit-app-region:\s*drag !important;/s);
+    // Panel-specific rules such as #header-bar's position and transition must
+    // not win over the auto-hide animation for any panel.
+    expect(CHROME_CSS).toMatch(/#panel-dock-top > \.chrome-panel\.panel-auto-hide:not\(\.panel-auto-hide-inflow\)[\s\S]*?\{[^}]*position:\s*fixed !important;/);
+    expect(CHROME_CSS).toMatch(/transition:\s*translate 0\.15s ease, visibility 0\.15s ease !important/);
+    expect(CHROME_CSS).toMatch(/transition:\s*translate 0\.25s var\(--nb-autohide-show-ease\) !important/);
+    expect(CHROME_CSS).toMatch(/\.chrome-panel\.panel-auto-hide\.panel-auto-hide-inflow\.panel-auto-hide-measure,\s*#sidebar\.panel-auto-hide\.panel-auto-hide-inflow\.panel-auto-hide-measure\s*\{\s*transition:\s*none !important;/);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.exitEditMode();
+    expect(document.querySelector('.panel-autohide-trigger.is-visible')).toBeNull();
+    expect(document.getElementById('panel-dock-left').dataset.autoHidePeek).toBeUndefined();
+    expect(document.getElementById('panel-dock-top').dataset.autoHidePeek).toBeUndefined();
+  });
+
+  it('opens a hidden panel when the main process reports a pointer at the window edge', () => {
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.exitEditMode();
+    panelLayout.enterEditMode();
+    const sidebar = document.getElementById('sidebar');
+    document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('btn-panel-config').click();
+    const toggle = document.querySelector('#panel-config-auto-hide');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    panelLayout.exitEditMode();
+
+    expect(sidebar.classList.contains('panel-auto-hide-inflow')).toBe(false);
+    sendAutoHideEdgeHover('right');
+    expect(sidebar.classList.contains('panel-auto-hide-inflow')).toBe(false);
+    sendAutoHideEdgeHover('left');
+    expect(sidebar.classList.contains('panel-auto-hide-inflow')).toBe(true);
+    expect(sidebar.classList.contains('panel-auto-hide-shown')).toBe(true);
+    expect(document.querySelector('.panel-autohide-trigger[data-edge="left"]').classList.contains('is-visible')).toBe(false);
+
+    document.getElementById('btn-customizer-restore-defaults').click();
+    panelLayout.exitEditMode();
+  });
+
+  it('keeps an auto-hide panel open while the pointer sits on its blank drag area', () => {
+    jest.useFakeTimers();
+    const header = document.getElementById('header-bar');
+    try {
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.exitEditMode();
+      panelLayout.enterEditMode();
+      header.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      document.getElementById('btn-panel-config').click();
+      const toggle = document.querySelector('#panel-config-auto-hide');
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event('change', { bubbles: true }));
+      panelLayout.exitEditMode();
+
+      header.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1200, bottom: 48, width: 1200, height: 48 });
+      const trigger = document.querySelector('.panel-autohide-trigger[data-edge="top"]');
+      trigger.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(header.classList.contains('panel-auto-hide-inflow')).toBe(true);
+      jest.advanceTimersByTime(16);
+      expect(header.classList.contains('panel-auto-hide-shown')).toBe(true);
+
+      // A page hover starts the close timer, then the real cursor poll reports
+      // the pointer on blank header space. Drag regions fire no mousemove or
+      // :hover, so this poll is the only signal that keeps the panel open.
+      sendAutoHidePointerOverPage();
+      sendAutoHidePointerPosition({ x: 900, y: 24 });
+      jest.advanceTimersByTime(400);
+      expect(header.classList.contains('panel-auto-hide-inflow')).toBe(true);
+      expect(header.classList.contains('panel-auto-hide-shown')).toBe(true);
+
+      // Once the cursor is over the page, the next poll starts the close.
+      sendAutoHidePointerPosition({ x: 600, y: 300 });
+      jest.advanceTimersByTime(400);
+      expect(header.classList.contains('panel-auto-hide-inflow')).toBe(false);
+      expect(header.classList.contains('panel-auto-hide-shown')).toBe(false);
+    } finally {
+      delete header.getBoundingClientRect;
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.exitEditMode();
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps an auto-hide panel open while a native or inline popup is open', () => {
+    jest.useFakeTimers();
+    const header = document.getElementById('header-bar');
+    const popup = document.getElementById('omnibar-downloads-popup');
+    try {
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.exitEditMode();
+      panelLayout.enterEditMode();
+      header.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      document.getElementById('btn-panel-config').click();
+      const toggle = document.querySelector('#panel-config-auto-hide');
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event('change', { bubbles: true }));
+      panelLayout.exitEditMode();
+
+      header.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1200, bottom: 48, width: 1200, height: 48 });
+      const trigger = document.querySelector('.panel-autohide-trigger[data-edge="top"]');
+      trigger.dispatchEvent(new MouseEvent('mouseenter'));
+      jest.advanceTimersByTime(16);
+      expect(header.classList.contains('panel-auto-hide-shown')).toBe(true);
+
+      // A native popup reports open while the pointer starts a close timer.
+      // The open popup must cancel that timer and keep the panel visible.
+      sendAutoHidePointerOverPage();
+      sendAutoHidePopupOpen(true);
+      sendAutoHidePointerPosition({ x: 600, y: 300 });
+      jest.advanceTimersByTime(400);
+      expect(header.classList.contains('panel-auto-hide-inflow')).toBe(true);
+      expect(header.classList.contains('panel-auto-hide-shown')).toBe(true);
+
+      // Closing the native popup lets the pointer over the page hide it again.
+      sendAutoHidePopupOpen(false);
+      sendAutoHidePointerPosition({ x: 600, y: 300 });
+      jest.advanceTimersByTime(400);
+      expect(header.classList.contains('panel-auto-hide-inflow')).toBe(false);
+      expect(header.classList.contains('panel-auto-hide-shown')).toBe(false);
+
+      // DOM popups hold the panel through the same path.
+      trigger.dispatchEvent(new MouseEvent('mouseenter'));
+      jest.advanceTimersByTime(16);
+      popup.classList.remove('hidden');
+      sendAutoHidePointerPosition({ x: 600, y: 300 });
+      jest.advanceTimersByTime(400);
+      expect(header.classList.contains('panel-auto-hide-inflow')).toBe(true);
+      expect(header.classList.contains('panel-auto-hide-shown')).toBe(true);
+
+      popup.classList.add('hidden');
+      sendAutoHidePointerPosition({ x: 600, y: 300 });
+      jest.advanceTimersByTime(400);
+      expect(header.classList.contains('panel-auto-hide-inflow')).toBe(false);
+      expect(header.classList.contains('panel-auto-hide-shown')).toBe(false);
+    } finally {
+      popup.classList.add('hidden');
+      delete header.getBoundingClientRect;
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.exitEditMode();
+      jest.useRealTimers();
+    }
+  });
+
+  it('moves the native page view each frame while an auto-hide panel opens', () => {
+    const placeholder = document.getElementById('viewport-placeholder');
+    const sidebar = document.getElementById('sidebar');
+    const leftDock = document.getElementById('panel-dock-left');
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancel = window.cancelAnimationFrame;
+    let frames = [];
+    const flushFrame = () => {
+      const pending = frames;
+      frames = [];
+      pending.forEach((cb) => cb(16));
+    };
+    try {
+      window.requestAnimationFrame = (cb) => { frames.push(cb); return frames.length; };
+      window.cancelAnimationFrame = () => {};
+      window.naptureAPI.resizeViewContents = jest.fn();
+      placeholder.getBoundingClientRect = () => (leftDock.dataset.autoHidePeek === 'true'
+        ? { left: 4, top: 0, right: 1200, bottom: 800, width: 1196, height: 800 }
+        : { left: 240, top: 0, right: 1200, bottom: 800, width: 960, height: 800 });
+      let progress = 0;
+      sidebar.getBoundingClientRect = () => {
+        if (sidebar.classList.contains('panel-auto-hide-measure') &&
+            !sidebar.style.getPropertyValue('--nb-autohide-dx')) {
+          return { left: 0, top: 0, right: 240, bottom: 800, width: 240, height: 800 };
+        }
+        if (!sidebar.classList.contains('panel-auto-hide-inflow')) {
+          return { left: -236, top: 0, right: 4, bottom: 800, width: 240, height: 800 };
+        }
+        const right = 4 + progress * 236;
+        return { left: right - 240, top: 0, right: right, bottom: 800, width: 240, height: 800 };
+      };
+
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.enterEditMode();
+      document.querySelector('#sidebar [data-widget-id="tabs"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      document.getElementById('btn-panel-config').click();
+      const toggle = document.querySelector('#panel-config-auto-hide');
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event('change', { bubbles: true }));
+      panelLayout.exitEditMode();
+
+      const trigger = document.querySelector('.panel-autohide-trigger[data-edge="left"]');
+      trigger.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(window.naptureAPI.resizeViewContents).toHaveBeenCalledWith({ x: 4, y: 0, width: 1196, height: 800 });
+      expect(sidebar.style.getPropertyValue('--nb-autohide-dx')).toBe('-236px');
+
+      // First frame commits the hidden offset, then the panel starts moving.
+      flushFrame();
+      progress = 0.5;
+      flushFrame();
+      expect(window.naptureAPI.resizeViewContents).toHaveBeenCalledWith({ x: 122, y: 0, width: 1078, height: 800 });
+    } finally {
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.exitEditMode();
+      window.requestAnimationFrame = originalRaf;
+      window.cancelAnimationFrame = originalCancel;
+      delete window.naptureAPI.resizeViewContents;
+      delete placeholder.getBoundingClientRect;
+      delete sidebar.getBoundingClientRect;
+    }
+  });
+
+  it('moves a side page and its frame each frame while an auto-hide panel opens', () => {
+    const placeholder = document.getElementById('viewport-placeholder');
+    const header = document.getElementById('header-bar');
+    const topDock = document.getElementById('panel-dock-top');
+    const vw = window.innerWidth || 1200;
+    const vh = window.innerHeight || 800;
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancel = window.cancelAnimationFrame;
+    const originalOpenSidePage = window.naptureAPI.openSidePage;
+    const originalSetSidePageBounds = window.naptureAPI.setSidePageBounds;
+    const originalResizeViewContents = window.naptureAPI.resizeViewContents;
+    const originalCloseSidePage = window.naptureAPI.closeSidePage;
+    let frames = [];
+    const flushFrame = () => {
+      const pending = frames;
+      frames = [];
+      pending.forEach((cb) => cb(16));
+    };
+    let progress = 0;
+    let sidePage = null;
+    let body = null;
+    try {
+      window.requestAnimationFrame = (cb) => { frames.push(cb); return frames.length; };
+      window.cancelAnimationFrame = () => {};
+      window.naptureAPI.openSidePage = jest.fn();
+      window.naptureAPI.setSidePageBounds = jest.fn();
+      window.naptureAPI.resizeViewContents = jest.fn();
+      window.naptureAPI.closeSidePage = jest.fn();
+
+      placeholder.getBoundingClientRect = () => (topDock.dataset.autoHidePeek === 'true'
+        ? { left: 0, top: 4, right: vw, bottom: vh, width: vw, height: vh - 4 }
+        : { left: 0, top: 48, right: vw, bottom: vh, width: vw, height: vh - 48 });
+      header.getBoundingClientRect = () => {
+        if (header.classList.contains('panel-auto-hide-measure') &&
+            !header.style.getPropertyValue('--nb-autohide-dy')) {
+          return { left: 0, top: 0, right: vw, bottom: 48, width: vw, height: 48 };
+        }
+        if (!header.classList.contains('panel-auto-hide-inflow')) {
+          return { left: 0, top: -44, right: vw, bottom: 4, width: vw, height: 48 };
+        }
+        const bottom = 4 + progress * 44;
+        return { left: 0, top: bottom - 48, right: vw, bottom: bottom, width: vw, height: 48 };
+      };
+
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.exitEditMode();
+      const layout = panelLayout.getLayout();
+      layout.panels[0].widgets.push({
+        id: 'test-side-link',
+        type: 'link',
+        name: 'Side page',
+        url: 'https://example.com',
+        openInSidebar: true,
+        sidebarSide: 'right'
+      });
+      layout.panels[0].autoHide = true;
+      panelLayout.render();
+      expect(header.classList.contains('panel-auto-hide')).toBe(true);
+      expect(header.classList.contains('panel-auto-hide-inflow')).toBe(false);
+
+      const linkButton = document.querySelector('#panel-link-test-side-link');
+      expect(linkButton).not.toBeNull();
+      linkButton.click();
+      sidePage = document.getElementById('side-page');
+      expect(sidePage).not.toBeNull();
+      body = sidePage.querySelector('.side-page-body');
+      // Match a real browser: the DOM frame is at the final dock layout while
+      // the panel is open, and at the compact edge layout while it is hidden.
+      body.getBoundingClientRect = () => {
+        const match = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(sidePage.style.transform || '');
+        const dx = match ? Number(match[1]) : 0;
+        const dy = match ? Number(match[2]) : 0;
+        const heightMatch = /calc\(100% ([+-])\s*([\d.]+)px\)/.exec(sidePage.style.height || '');
+        const extra = heightMatch
+          ? (heightMatch[1] === '+' ? 1 : -1) * Number(heightMatch[2])
+          : 0;
+        const naturalTop = topDock.dataset.autoHidePeek === 'true' ? 46 : 90;
+        return {
+          left: vw - 352 + dx,
+          top: naturalTop + dy,
+          right: vw - 12 + dx,
+          bottom: vh - 12 + dy + extra,
+          width: 340,
+          height: (vh - 12 - naturalTop) + extra
+        };
+      };
+
+      frames = [];
+      const trigger = document.querySelector('.panel-autohide-trigger[data-edge="top"]');
+      trigger.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(window.naptureAPI.resizeViewContents).toHaveBeenCalledWith({ x: 0, y: 4, width: vw, height: vh - 4 });
+
+      flushFrame();
+      progress = 0.5;
+      flushFrame();
+      expect(window.naptureAPI.resizeViewContents).toHaveBeenCalledWith({ x: 0, y: 26, width: vw, height: vh - 26 });
+      expect(window.naptureAPI.setSidePageBounds).toHaveBeenCalledWith({
+        x: vw - 352,
+        y: 68,
+        width: 340,
+        height: vh - 80
+      });
+      expect(sidePage.style.transform).toBe('translate(0px, -22px)');
+      expect(sidePage.style.height).toBe('calc(100% + 22px)');
+      expect(document.body.classList.contains('is-side-page-auto-hide-moving')).toBe(true);
+      const sidebar = document.getElementById('sidebar');
+      expect(sidebar.style.transform).toBe('translate(0px, -22px)');
+      expect(sidebar.style.height).toBe('calc(100% + 22px)');
+      expect(document.body.classList.contains('is-auto-hide-layout-moving')).toBe(true);
+      expect(CHROME_CSS).toMatch(/body\.is-side-page-auto-hide-moving #main-container,\s*body\.is-auto-hide-layout-moving #main-container\s*\{[^}]*overflow:\s*visible/s);
+    } finally {
+      if (linkButtonExists()) document.querySelector('#panel-link-test-side-link').click();
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.exitEditMode();
+      window.requestAnimationFrame = originalRaf;
+      window.cancelAnimationFrame = originalCancel;
+      window.naptureAPI.openSidePage = originalOpenSidePage;
+      window.naptureAPI.setSidePageBounds = originalSetSidePageBounds;
+      window.naptureAPI.resizeViewContents = originalResizeViewContents;
+      window.naptureAPI.closeSidePage = originalCloseSidePage;
+      delete placeholder.getBoundingClientRect;
+      delete header.getBoundingClientRect;
+      if (body) delete body.getBoundingClientRect;
+      if (sidePage) {
+        sidePage.style.removeProperty('transform');
+        sidePage.style.removeProperty('height');
+      }
+      const sidebar = document.getElementById('sidebar');
+      if (sidebar) {
+        sidebar.style.removeProperty('transform');
+        sidebar.style.removeProperty('height');
+        sidebar.classList.remove('panel-auto-hide-layout-motion', 'panel-auto-hide-layout-size');
+      }
+      document.body.classList.remove('is-side-page-auto-hide-moving', 'is-auto-hide-layout-moving');
+    }
+
+    function linkButtonExists() {
+      return !!document.querySelector('#panel-link-test-side-link');
+    }
   });
 
   it('shows Panel cut-off only for horizontal panels and moves the rail', () => {
