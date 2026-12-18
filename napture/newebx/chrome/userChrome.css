@@ -328,6 +328,15 @@ body.sidebar-collapsed #napture-main-menu.is-context-menu {
   -webkit-app-region: no-drag !important;
 }
 
+/* The Napture mark is a light star, so it gets the same dark plate as a light
+   favicon while the dynamic background is light. */
+body.has-light-theme .brand-logo {
+  padding: 3px;
+  border-radius: 5px;
+  background-color: rgba(18, 19, 26, 0.85);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
 .brand-text-group {
   display: flex;
   align-items: center;
