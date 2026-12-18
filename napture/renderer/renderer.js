@@ -6360,6 +6360,10 @@ function showToast(message) {
   }, 4000);
 }
 
+if (window.naptureAPI && typeof window.naptureAPI.onShowToast === 'function') {
+  window.naptureAPI.onShowToast((message) => showToast(message));
+}
+
 if (window.naptureAPI && window.naptureAPI.onMediaDownloadError) {
   window.naptureAPI.onMediaDownloadError((data) => {
     const message = data && data.message ? data.message : t('media_download_failed');

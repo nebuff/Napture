@@ -101,6 +101,40 @@ describe('Chrome Extension Host', () => {
     });
   });
 
+  describe('parseStorePageUrl', () => {
+    it('recognises a Chrome Web Store detail page and builds a display name', () => {
+      expect(extensions.parseStorePageUrl(
+        'https://chromewebstore.google.com/detail/ultimate-car-driving-game/aomkpefnllinimbhddlfhelelngakbbn?hl=en'
+      )).toEqual({
+        id: 'aomkpefnllinimbhddlfhelelngakbbn',
+        slug: 'ultimate-car-driving-game',
+        name: 'Ultimate Car Driving Game'
+      });
+    });
+
+    it('accepts legacy chrome.google.com detail links and id-only detail URLs', () => {
+      expect(extensions.parseStorePageUrl(
+        'https://chrome.google.com/webstore/detail/ublock-origin/' + STORE_ID
+      )).toEqual({ id: STORE_ID, slug: 'ublock-origin', name: 'Ublock Origin' });
+      expect(extensions.parseStorePageUrl(
+        'https://chromewebstore.google.com/detail/' + STORE_ID
+      )).toEqual({ id: STORE_ID, slug: '', name: '' });
+      expect(extensions.parseStorePageUrl(
+        'https://chromewebstore.google.com/detail/my-extension/' + STORE_ID + '/reviews'
+      ).id).toBe(STORE_ID);
+    });
+
+    it('ignores pages that are not extension detail pages on the store', () => {
+      expect(extensions.parseStorePageUrl('https://chromewebstore.google.com/')).toBeNull();
+      expect(extensions.parseStorePageUrl('https://chromewebstore.google.com/search?q=ublock')).toBeNull();
+      expect(extensions.parseStorePageUrl('https://chromewebstore.google.com/detail/not-an-id')).toBeNull();
+      expect(extensions.parseStorePageUrl('https://example.com/detail/ublock/' + STORE_ID)).toBeNull();
+      expect(extensions.parseStorePageUrl('javascript:alert(1)')).toBeNull();
+      expect(extensions.parseStorePageUrl('')).toBeNull();
+      expect(extensions.parseStorePageUrl(null)).toBeNull();
+    });
+  });
+
   describe('paths and lookups', () => {
     it('stores extensions under the user data directory', () => {
       expect(extensions.getExtensionsRoot()).toBe(path.join(mockUserDataPath, 'extensions'));

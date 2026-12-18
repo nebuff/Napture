@@ -1623,23 +1623,31 @@ function permissionPromptLabel(kind, names) {
   return { label: '', template: '' };
 }
 
+function isExtensionInstallPrompt(request) {
+  return !!(request && request.prompt && request.prompt.kind === 'extension-install');
+}
+
 function buildPermissionPromptPayload(request) {
+  const installPrompt = isExtensionInstallPrompt(request);
   const config = permissionPrompts.PERMISSION_KINDS[request.prompt.kind] || {};
-  const text = permissionPromptLabel(request.prompt.kind, request.prompt.names);
+  const text = installPrompt
+    ? { label: t('extension_install_prompt_label', { name: request.extensionName || '' }), template: '' }
+    : permissionPromptLabel(request.prompt.kind, request.prompt.names);
   return {
     requestId: request.id,
     host: request.host,
     kind: request.prompt.kind,
-    deviceKind: config.deviceKind || '',
-    choices: request.prompt.choices || config.choices || ['block', 'allow'],
+    deviceKind: installPrompt ? '' : (config.deviceKind || ''),
+    choices: installPrompt ? ['cancel', 'install'] : (request.prompt.choices || config.choices || ['block', 'allow']),
     // Only the screen prompt needs the tab list; it is empty for every other kind.
-    tabs: Array.isArray(request.tabs) ? request.tabs : [],
+    tabs: installPrompt ? [] : (Array.isArray(request.tabs) ? request.tabs : []),
     label: text.label,
     labelTemplate: text.template,
     labels: {
-      wantsTo: t('permission_wants_to'),
+      wantsTo: installPrompt ? t('extension_install_prompt_wants_to') : t('permission_wants_to'),
       allow: t('permission_allow'),
       block: t('permission_block'),
+      install: t('extension_install_btn'),
       allowWhileVisiting: t('permission_allow_while_visiting'),
       allowOnce: t('permission_allow_once'),
       neverAllow: t('permission_never_allow'),
@@ -1738,15 +1746,17 @@ function showNextPermissionPrompt(win, state) {
   while (state.permissionPromptQueue.length > 0) {
     const next = state.permissionPromptQueue.shift();
     if (!next || next.settled) continue;
-    const decision = storedPermissionDecision(next.origin, next.prompt.names, next.containerId);
-    if (decision === 'block') {
-      settlePermissionRequest(next, false);
-      continue;
-    }
-    if (decision === 'allow' || hasEphemeralPermission(next.webContents, next.origin, next.prompt.names)) {
-      for (const name of next.prompt.names) recordSitePermission(next.origin, name, next.containerId, 'allow');
-      settlePermissionRequest(next, true);
-      continue;
+    if (!isExtensionInstallPrompt(next)) {
+      const decision = storedPermissionDecision(next.origin, next.prompt.names, next.containerId);
+      if (decision === 'block') {
+        settlePermissionRequest(next, false);
+        continue;
+      }
+      if (decision === 'allow' || hasEphemeralPermission(next.webContents, next.origin, next.prompt.names)) {
+        for (const name of next.prompt.names) recordSitePermission(next.origin, name, next.containerId, 'allow');
+        settlePermissionRequest(next, true);
+        continue;
+      }
     }
     state.activePermissionPrompt = next;
     break;
@@ -1844,10 +1854,65 @@ function requestSitePermissionDecision(win, webContents, origin, containerId, pr
   });
 }
 
+function requestExtensionInstallPrompt(win, webContents, info) {
+  return new Promise((resolve) => {
+    const state = getWindowState(win);
+    if (!state || !info || !info.id) {
+      resolve(false);
+      return;
+    }
+    const duplicate = state.permissionPromptQueue.concat(state.activePermissionPrompt ? [state.activePermissionPrompt] : [])
+      .some((entry) => entry && !entry.settled && isExtensionInstallPrompt(entry) && entry.extensionId === info.id);
+    if (duplicate) {
+      resolve(false);
+      return;
+    }
+    const request = {
+      id: ++permissionPromptSequence,
+      win,
+      webContents,
+      origin: '',
+      host: t('extension_store_name'),
+      containerId: '',
+      prompt: { kind: 'extension-install', names: ['extension-install'], choices: ['cancel', 'install'] },
+      extensionId: info.id,
+      extensionName: info.name || info.id,
+      tabs: [],
+      dev: false,
+      resolve,
+      settled: false,
+      cleanup: null
+    };
+
+    const onNavigate = (event, url, isInPlace, isMainFrame) => {
+      if (isMainFrame) cancelPermissionRequest(request);
+    };
+    const onDestroyed = () => cancelPermissionRequest(request);
+    request.cleanup = () => {
+      try { webContents.removeListener('did-start-navigation', onNavigate); } catch (e) {}
+      try { webContents.removeListener('destroyed', onDestroyed); } catch (e) {}
+    };
+    try { webContents.on('did-start-navigation', onNavigate); } catch (e) {}
+    try { webContents.once('destroyed', onDestroyed); } catch (e) {}
+
+    state.permissionPromptQueue.push(request);
+    showNextPermissionPrompt(win, state);
+  });
+}
+
 function respondToPermissionPrompt(win, state, payload) {
   const request = state && state.activePermissionPrompt;
   if (!request || !payload) return;
   if (Number(payload.requestId) !== request.id) return;
+  if (isExtensionInstallPrompt(request)) {
+    const choice = payload.choice;
+    if (choice !== 'install' && choice !== 'cancel' && choice !== 'dismiss') return;
+    state.activePermissionPrompt = null;
+    settlePermissionRequest(request, choice);
+    destroyPermissionPromptView(win, state);
+    showNextPermissionPrompt(win, state);
+    return choice === 'install';
+  }
   if (!permissionPrompts.isValidAnswer(payload.choice, request.prompt.kind)) return;
 
   let result = false;
@@ -1945,6 +2010,7 @@ function getPageActionTarget(event) {
     cancelPermissionRequest,
     cancelActivePermissionPrompt,
     requestSitePermissionDecision,
+    requestExtensionInstallPrompt,
     respondToPermissionPrompt,
     getPageActionTarget
   };

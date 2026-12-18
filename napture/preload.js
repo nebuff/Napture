@@ -383,6 +383,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     ipcRenderer.on('permission-prompt:show', subscription);
     return () => ipcRenderer.removeListener('permission-prompt:show', subscription);
   },
+  onShowToast: (callback) => {
+    const subscription = (event, message) => callback(message);
+    ipcRenderer.on('show-toast', subscription);
+    return () => ipcRenderer.removeListener('show-toast', subscription);
+  },
   respondPermission: (payload) => ipcRenderer.send('permission-prompt:respond', payload),
   setPermissionPromptHeight: (height) => ipcRenderer.send('permission-prompt:resize', height),
   onContainersChanged: (callback) => {

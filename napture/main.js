@@ -532,6 +532,7 @@ const {
   isPermissionPromptWebContents,
   layoutPermissionPrompt,
   requestSitePermissionDecision,
+  requestExtensionInstallPrompt,
   cancelActivePermissionPrompt,
   getPageActionTarget
 } = overlays;
@@ -3454,6 +3455,7 @@ function setupTabView(view, tabId, win) {
   webContents.on('did-start-navigation', (event, url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
       injectedCssUrl = null;
+      view._naptureStorePromptDismissedId = '';
       const activeWin = getTargetWin();
       const lowerUrl = (url || '').toLowerCase();
       const isInternal = lowerUrl.startsWith('napture://') || lowerUrl.startsWith('about:');
@@ -3856,6 +3858,9 @@ function setupTabView(view, tabId, win) {
     const url = webContents.getURL();
     const title = webContents.getTitle();
     addHistory(url, title, null);
+
+    // A Chrome Web Store detail page offers to install its extension.
+    maybePromptStoreExtensionInstall(webContents, tabId, url);
   });
 
   const sendNavUpdate = () => {
@@ -3874,6 +3879,16 @@ function setupTabView(view, tabId, win) {
 
   webContents.on('did-navigate', sendNavUpdate);
   webContents.on('did-navigate-in-page', sendNavUpdate);
+
+  // The Chrome Web Store switches between extension pages without a full
+  // reload, so offer the install prompt for the new detail page too.
+  webContents.on('did-navigate-in-page', (event, url, isMainFrame) => {
+    if (isMainFrame === false) return;
+    setTimeout(() => {
+      if (webContents.isDestroyed()) return;
+      maybePromptStoreExtensionInstall(webContents, tabId, webContents.getURL());
+    }, 300);
+  });
 
   webContents.on('page-title-updated', (event, title) => {
     const targetWin = getTargetWin();
@@ -6487,6 +6502,73 @@ function addExtensionToolbarButton(ext) {
   const next = layout.filter((item) => item && item.id !== itemId);
   next.push({ id: itemId, type: 'extension', extensionId: ext.id, name: ext.name, enabled: true });
   writeToolbarLayoutSetting(next);
+}
+
+const pendingExtensionInstalls = new Set();
+
+function showBrowserToast(win, message) {
+  if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed() || !message) return;
+  try { win.webContents.send('show-toast', String(message)); } catch (e) {}
+}
+
+function storeExtensionPromptInfo(webContents, url) {
+  const parsed = extensionHost.parseStorePageUrl(url);
+  if (!parsed) return null;
+  let title = '';
+  try { title = webContents && !webContents.isDestroyed() ? String(webContents.getTitle() || '').trim() : ''; } catch (e) {}
+  const cleanedTitle = title.replace(/\s*[-–—|]\s*Chrome Web Store.*$/i, '').trim();
+  const name = parsed.name || (cleanedTitle && cleanedTitle.toLowerCase() !== 'chrome web store' ? cleanedTitle : '') || parsed.id;
+  return { id: parsed.id, name };
+}
+
+async function installExtensionFromStorePage(win, info) {
+  if (!info || !info.id || pendingExtensionInstalls.has(info.id)) return;
+  if (extensionHost.getDescriptor(info.id)) {
+    addExtensionToolbarButton(extensionHost.getDescriptor(info.id));
+    broadcastExtensionsChanged();
+    return;
+  }
+  pendingExtensionInstalls.add(info.id);
+  try {
+    const ext = await extensionHost.installFromStore(info.id);
+    addExtensionToolbarButton(ext);
+    broadcastExtensionsChanged();
+    refreshExtensionContextMenus(ext.id).catch(() => {});
+    showBrowserToast(win, (ext && ext.name ? ext.name : (info.name || 'Extension')) + ' ' + t('extension_installed_toast'));
+  } catch (err) {
+    console.error('[Extensions] Install from store page failed:', err && err.message);
+    const reason = String((err && err.message) || err || 'Unknown error')
+      .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    showBrowserToast(win, t('extension_install_failed', { reason }));
+  } finally {
+    pendingExtensionInstalls.delete(info.id);
+  }
+}
+
+// Visiting a Chrome Web Store detail page offers to install that extension,
+// using the same card as site permission prompts. A dismissed prompt stays
+// dismissed for that page until the tab navigates again.
+function maybePromptStoreExtensionInstall(webContents, tabId, url) {
+  if (!webContents || webContents.isDestroyed()) return;
+  const info = storeExtensionPromptInfo(webContents, url);
+  if (!info) return;
+  const view = tabViews.get(tabId);
+  if (!view || view.webContents !== webContents) return;
+  if (extensionHost.getDescriptor(info.id) || pendingExtensionInstalls.has(info.id)) return;
+  const win = getWindowByTabId(tabId);
+  if (!win || win.isDestroyed()) return;
+  const state = getWindowState(win);
+  if (!state || state.activeTabId !== tabId) return;
+  if (view._naptureStorePromptDismissedId === info.id) return;
+  requestExtensionInstallPrompt(win, webContents, info)
+    .then((answer) => {
+      if (answer === 'install') return installExtensionFromStorePage(win, info);
+      if ((answer === 'cancel' || answer === 'dismiss') && view.webContents === webContents) {
+        view._naptureStorePromptDismissedId = info.id;
+      }
+      return undefined;
+    })
+    .catch(() => {});
 }
 
 function removeExtensionToolbarButton(extensionId) {
@@ -9712,6 +9794,7 @@ require('./main/ipc/tabs')({
   searchHistory,
   setViewBackgroundThrottled,
   setupTabView,
+  maybePromptStoreExtensionInstall,
   stopMediaVideoStream,
   stopSidebarResizeTracking,
   stopTabPlayback,

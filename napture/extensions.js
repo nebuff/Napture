@@ -123,6 +123,50 @@ function normalizeStoreId(input) {
   return match ? match[0] : null;
 }
 
+function nameFromStoreSlug(slug) {
+  let raw = String(slug || '').trim();
+  if (!raw) return '';
+  try { raw = decodeURIComponent(raw); } catch (e) {}
+  const words = raw.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!words) return '';
+  return words.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+}
+
+// Recognise a Chrome Web Store extension detail page. Returns the store ID
+// and a display name taken from the URL slug, or null for any other page.
+function parseStorePageUrl(input) {
+  let parsed;
+  try {
+    parsed = new URL(String(input || '').trim());
+  } catch (e) {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  const host = parsed.hostname.toLowerCase();
+  const segments = (parsed.pathname || '').split('/').filter(Boolean);
+  let detailSegments;
+  if (host === 'chromewebstore.google.com') {
+    if (segments[0] !== 'detail') return null;
+    detailSegments = segments.slice(1);
+  } else if (host === 'chrome.google.com') {
+    if (segments[0] !== 'webstore' || segments[1] !== 'detail') return null;
+    detailSegments = segments.slice(2);
+  } else {
+    return null;
+  }
+  let idIndex = -1;
+  for (let i = detailSegments.length - 1; i >= 0; i--) {
+    if (STORE_ID_PATTERN.test(detailSegments[i])) {
+      idIndex = i;
+      break;
+    }
+  }
+  if (idIndex === -1) return null;
+  const id = detailSegments[idIndex];
+  const slugSegment = detailSegments.slice(0, idIndex).find((segment) => !STORE_ID_PATTERN.test(segment)) || '';
+  return { id, slug: slugSegment, name: nameFromStoreSlug(slugSegment) };
+}
+
 function fetchBuffer(url, redirectsLeft = 5) {
   return new Promise((resolve, reject) => {
     const request = https.get(url, {
@@ -604,6 +648,8 @@ module.exports = {
   getDescriptor,
   getPopupUrl,
   normalizeStoreId,
+  nameFromStoreSlug,
+  parseStorePageUrl,
   isValidExtensionId,
   resolveExtensionDir,
   getPermissions,
