@@ -18,6 +18,10 @@ const CHROME_CSS = fs.readFileSync(
   path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'userChrome.css'),
   'utf8'
 );
+const DESIGN_SYSTEM_CSS = fs.readFileSync(
+  path.join(__dirname, '..', '..', 'napture', 'styles', 'design-system.css'),
+  'utf8'
+);
 
 describe('KDE-style panel and widget chrome', () => {
   let panelLayout;
@@ -2090,11 +2094,11 @@ describe('KDE-style panel and widget chrome', () => {
     expect(sidebar.classList.contains('panel-auto-hide-inflow')).toBe(false);
 
     // Same float, peek and transitions as Zen compact mode.
-    expect(CHROME_CSS).toMatch(/--nb-autohide-float:\s*6px/);
-    expect(CHROME_CSS).toMatch(/--nb-autohide-peek:\s*calc\(var\(--nb-autohide-float\) \/ 2 \+ 1px\)/);
+    expect(DESIGN_SYSTEM_CSS).toMatch(/--nb-autohide-float:\s*6px/);
+    expect(DESIGN_SYSTEM_CSS).toMatch(/--nb-autohide-peek:\s*calc\(var\(--nb-autohide-float\) \/ 2 \+ 1px\)/);
     expect(CHROME_CSS).toMatch(/transition:\s*translate 0\.25s var\(--nb-autohide-show-ease\)/);
     expect(CHROME_CSS).toMatch(/transition:\s*translate 0\.15s ease/);
-    expect(CHROME_CSS).toMatch(/--nb-autohide-show-ease:\s*linear\(0 0%,/);
+    expect(DESIGN_SYSTEM_CSS).toMatch(/--nb-autohide-show-ease:\s*linear\(0 0%,/);
     expect(CHROME_CSS).toMatch(/\.panel-auto-hide:not\(\.panel-auto-hide-inflow\)\[data-edge="left"\]\s*\{[^}]*translate:\s*calc\(-100% \+ var\(--nb-autohide-peek\)\)/s);
     expect(CHROME_CSS).toMatch(/\.panel-auto-hide:not\(\.panel-auto-hide-inflow\)\[data-edge="right"\]\s*\{[^}]*translate:\s*calc\(100% - var\(--nb-autohide-peek\)\)/s);
     expect(CHROME_CSS).toMatch(/\.panel-auto-hide:not\(\.panel-auto-hide-inflow\)\[data-edge="top"\]\s*\{[^}]*translate:\s*0 calc\(-100% \+ var\(--nb-autohide-peek\)\)/s);
