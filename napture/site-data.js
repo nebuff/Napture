@@ -255,9 +255,10 @@ function setHostAllowlisted(allowlist, host, allowlisted) {
 // Merges the materialized history rollup with the two live Electron sources.
 // Sites only appear when they actually have data or recorded activity, and
 // recent use is the strongest sort key the browser knows.
-function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions = {}, adBlockAllowlist = [] } = {}) {
+function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions = {}, adBlockAllowlist = [], blockAiHosts = [] } = {}) {
   const sites = new Map();
   const allowlist = normalizeAdBlockAllowlist(adBlockAllowlist);
+  const blockAiHostSet = new Set();
 
   function ensure(host) {
     if (!sites.has(host)) {
@@ -275,6 +276,12 @@ function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions
   }
 
   for (const allowedHost of allowlist) ensure(allowedHost);
+  for (const entry of Array.isArray(blockAiHosts) ? blockAiHosts : []) {
+    const host = normalizeHost(entry);
+    if (!host) continue;
+    blockAiHostSet.add(host);
+    ensure(host);
+  }
 
   const historyIndex = historySites instanceof Map ? historySites : new Map();
   for (const entry of historyIndex.values()) {
@@ -326,7 +333,7 @@ function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions
   }
 
   return Array.from(sites.values())
-    .filter((site) => site.historyCount > 0 || site.cookieCount > 0 || site.permissions.length > 0 || isHostAllowlisted(site.host, allowlist))
+    .filter((site) => site.historyCount > 0 || site.cookieCount > 0 || site.permissions.length > 0 || isHostAllowlisted(site.host, allowlist) || blockAiHostSet.has(site.host))
     .map((site) => ({
       host: site.host,
       origins: Array.from(site.origins).sort(),

@@ -150,6 +150,56 @@ describe('page-actions menu model', () => {
     expect(flattenLabels(emptyMenu)).not.toContain('Site Data');
   });
 
+  it('builds a Site Blocker submenu with ads and AI toggles', () => {
+    const items = pageActions.buildPageActionsMenu({
+      url: 'https://docs.google.com/document/d/1/edit',
+      containers,
+      currentContainerId: 'none',
+      adBlockAllowlisted: false,
+      blockAiSupported: true,
+      blockAiBlocking: false
+    });
+
+    const blocker = findTopLevel(items, 'Site Blocker');
+    expect(blocker).toBeTruthy();
+    expect(blocker.submenu).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        label: 'Allow Ads & Trackers on This Site',
+        action: 'page-actions-toggle-adblock-allowlist',
+        accelerator: 'Off'
+      }),
+      expect.objectContaining({
+        label: 'AI Blocker',
+        action: 'page-actions-toggle-block-ai',
+        payload: { host: 'docs.google.com' },
+        accelerator: 'Off',
+        enabled: true
+      })
+    ]));
+
+    const blocking = pageActions.buildPageActionsMenu({
+      url: 'https://docs.google.com/document/d/1/edit',
+      containers,
+      currentContainerId: 'none',
+      blockAiSupported: true,
+      blockAiBlocking: true
+    });
+    const aiOn = findTopLevel(blocking, 'Site Blocker').submenu
+      .find((item) => item.action === 'page-actions-toggle-block-ai');
+    expect(aiOn.accelerator).toBe('On');
+
+    const unsupported = pageActions.buildPageActionsMenu({
+      url: 'https://github.com/nebuff/Napture',
+      containers,
+      currentContainerId: 'none'
+    });
+    const blockerOnOtherSite = findTopLevel(unsupported, 'Site Blocker');
+    expect(blockerOnOtherSite).toBeTruthy();
+    const aiOff = blockerOnOtherSite.submenu.find((item) => item.action === 'page-actions-toggle-block-ai');
+    expect(aiOff.enabled).toBe(false);
+    expect(aiOff.accelerator).toBe('Not available');
+  });
+
   it('falls back to the default container and a generic pick label without a host', () => {
     const items = pageActions.buildPageActionsMenu({ url: '', containers: [] });
     const dynamic = findTopLevel(items, 'Dynamic Background');
@@ -220,6 +270,32 @@ describe('link-bar page actions integration', () => {
     sendTabContextMenuAction('page-actions-toggle-dynamic');
 
     expect(window.naptureAPI.saveSetting).toHaveBeenCalledWith('dynamicBackground', false);
+  });
+
+  it('toggles AI Blocker for the active site from the Site Blocker menu', async () => {
+    window.naptureAPI.getBlockAiSiteState = jest.fn(() => Promise.resolve({
+      ok: true,
+      host: 'docs.google.com',
+      supported: true,
+      blocking: false
+    }));
+    window.naptureAPI.setBlockAiSiteRules = jest.fn(() => Promise.resolve({
+      ok: true,
+      host: 'docs.google.com',
+      features: ['panel'],
+      override: true
+    }));
+    renderer.createTab('https://docs.google.com/document/d/1/edit', true);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    sendTabContextMenuAction('page-actions-toggle-block-ai', { host: 'docs.google.com' });
+
+    expect(window.naptureAPI.setBlockAiSiteRules).toHaveBeenCalledWith({
+      host: 'docs.google.com',
+      enabled: true
+    });
   });
 
   it('starts the eyedropper for the active tab', () => {

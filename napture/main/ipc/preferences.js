@@ -30,7 +30,8 @@ module.exports = function registerPreferencesIpc(deps) {
     registerWindowsBrowser,
     getSettingsWindow,
     getAdblockCustomFilterReloader,
-    onAutoDownloadSettingChanged
+    onAutoDownloadSettingChanged,
+    onBlockAiSettingsChanged
   } = deps;
 
 ipcMain.handle('get-settings', () => {
@@ -272,6 +273,11 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   if (key === 'customFilters' && typeof reloadAdblockFilters === 'function') {
     reloadAdblockFilters(value);
   }
+  if (key === 'blockAi' || key === 'blockAiFeatures' || key === 'blockAiGroup' || key === 'blockAiSites') {
+    if (typeof onBlockAiSettingsChanged === 'function') {
+      try { onBlockAiSettingsChanged(); } catch (e) {}
+    }
+  }
   if (key === 'spellCheck') {
     for (const targetSession of getAllBrowserSessions()) {
       try { targetSession.setSpellCheckerEnabled(Boolean(value)); } catch (e) {}
@@ -326,6 +332,11 @@ ipcMain.handle('save-all-settings', (event, settings) => {
       for (const targetSession of getAllBrowserSessions()) {
         try { targetSession.setSpellCheckerEnabled(Boolean(settings.spellCheck)); } catch (e) {}
       }
+    }
+  }
+  if (settings && (settings.blockAi !== undefined || settings.blockAiFeatures !== undefined || settings.blockAiGroup !== undefined || settings.blockAiSites !== undefined)) {
+    if (typeof onBlockAiSettingsChanged === 'function') {
+      try { onBlockAiSettingsChanged(); } catch (e) {}
     }
   }
   broadcastSettingChanged('ALL', settings);

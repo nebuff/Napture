@@ -12,6 +12,8 @@ module.exports = function registerSiteDataIpc(deps) {
     readSitePermissions,
     writeSitePermissions,
     readAdBlockAllowlist,
+    blockAi,
+    readBlockAiSettings,
     broadcastSiteDataChanged,
     getPageActionTarget,
     reloadTabsForSite
@@ -60,6 +62,23 @@ module.exports = function registerSiteDataIpc(deps) {
       try { historySites = getHistorySites(); } catch (e) { historySites = null; }
     }
 
+    const blockAiSettings = typeof readBlockAiSettings === 'function'
+      ? readBlockAiSettings()
+      : { blockAi: false, blockAiFeatures: [], blockAiSites: {} };
+    const summaries = siteData.buildSiteSummaries({
+      historySites,
+      cookieHosts: siteData.summarizeCookies(cookies),
+      permissions: siteData.permissionsForContainer(readSitePermissions(), resolvedContainerId),
+      adBlockAllowlist: typeof readAdBlockAllowlist === 'function' ? readAdBlockAllowlist() : [],
+      blockAiHosts: Object.keys(blockAiSettings.blockAiSites || {})
+    });
+    const sites = blockAi && typeof blockAi.getSiteBlockAiState === 'function'
+      ? summaries.map((site) => {
+          const state = blockAi.getSiteBlockAiState(site.host, blockAiSettings);
+          return state ? { ...site, blockAi: state } : site;
+        })
+      : summaries;
+
     return {
       container: { id: resolvedContainerId, name: containerStore.getContainer(resolvedContainerId).name },
       supported: {
@@ -67,14 +86,10 @@ module.exports = function registerSiteDataIpc(deps) {
         cache: typeof targetSession.clearData === 'function',
         history: isDefaultProfile,
         permissions: true,
-        adBlock: true
+        adBlock: true,
+        blockAi: true
       },
-      sites: siteData.buildSiteSummaries({
-        historySites,
-        cookieHosts: siteData.summarizeCookies(cookies),
-        permissions: siteData.permissionsForContainer(readSitePermissions(), resolvedContainerId),
-        adBlockAllowlist: typeof readAdBlockAllowlist === 'function' ? readAdBlockAllowlist() : []
-      })
+      sites
     };
   }
 
