@@ -29,6 +29,9 @@ const argValue = (name) => {
 // Set only when this page is the page of a glance window. It may not open
 // another glance, and it gets the other side of the same handshake below.
 const glanceId = argValue('napture-glance-id');
+// True in a pinned or bookmarked tab: hyperlinks to another domain open in
+// a glance instead of leaving the tab or opening a new tab.
+let glanceLinkMode = false;
 // The glance window only gets the opener origin. The main process sends the
 // full opener URL later only when this page shares that origin.
 let glanceOpenerOrigin = '';
@@ -83,6 +86,41 @@ function installGlanceLinks(bridge) {
 
     const originOf = (url) => {
       try { return new URL(url).origin; } catch (e) { return ''; }
+    };
+    const domainOf = (url) => {
+      try {
+        const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+        if (!host) return '';
+        if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return host;
+        const parts = host.split('.').filter(Boolean);
+        if (parts.length <= 2) return host;
+        const suffix2 = parts.slice(-2).join('.');
+        if (/^(co|com|org|net|gov|edu|ac|ne|or|go)\.[a-z]{2}$/.test(suffix2)) return parts.slice(-3).join('.');
+        return suffix2;
+      } catch (e) {
+        return '';
+      }
+    };
+    const unwrapRedirectLink = (url) => {
+      try {
+        const parsed = new URL(url);
+        const host = parsed.hostname.toLowerCase();
+        if (/(^|\.)google\.[a-z]+(\.[a-z]+)?$/i.test(host) && parsed.pathname === '/url') {
+          const target = parsed.searchParams.get('url') || parsed.searchParams.get('q');
+          if (target && /^https?:\/\//i.test(target)) return target;
+        }
+        const isDuckDuckGo = host === 'duckduckgo.com' || host.endsWith('.duckduckgo.com');
+        if (isDuckDuckGo && parsed.pathname === '/l/') {
+          const target = parsed.searchParams.get('uddg');
+          if (target && /^https?:\/\//i.test(target)) return target;
+        }
+      } catch (e) {}
+      return url;
+    };
+    const sameDomain = (urlA, urlB) => {
+      const a = domainOf(urlA);
+      const b = domainOf(urlB);
+      return !!a && a === b;
     };
 
     const createHandle = (id, url) => {
@@ -150,18 +188,38 @@ function installGlanceLinks(bridge) {
     markedOpen.__naptureScriptOpen = true;
     try { window.open = markedOpen; } catch (e) {}
 
-    // shift+click on a link shows the link in a glance instead of leaving the
-    // page. The page's own click handlers must not run as well, so this runs in
-    // the capture phase and stops the event once it has decided.
+    // A click on a link shows it in a glance instead of leaving the page when
+    // Shift is held or when the tab is pinned or bookmarked. The page's own
+    // click handlers must not run as well, so this runs in the capture phase
+    // and stops the event once it has decided.
     const openLinkInGlance = (event) => {
-      if (!event || event.defaultPrevented || event.button !== 0 || !event.shiftKey) return;
+      if (!event || event.defaultPrevented || event.button !== 0) return;
+      let pinnedOrBookmarked = false;
+      try {
+        pinnedOrBookmarked = !!(bridgeApi && typeof bridgeApi.linkMode === 'function' && bridgeApi.linkMode());
+      } catch (e) {
+        pinnedOrBookmarked = false;
+      }
+      if (!event.shiftKey && !pinnedOrBookmarked) return;
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       const target = event.target;
       const anchor = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
       if (!anchor) return;
+      try { if (anchor.hasAttribute && anchor.hasAttribute('download')) return; } catch (e) {}
       let absoluteUrl = '';
       try { absoluteUrl = new URL(anchor.getAttribute('href') || '', document.baseURI).href; } catch (e2) { return; }
       if (!/^https?:/i.test(absoluteUrl)) return;
+      // A link to the same document only scrolls; it does not leave the page.
+      try {
+        const current = new URL(window.location.href);
+        const next = new URL(absoluteUrl);
+        if (current.href.split('#')[0] === next.href.split('#')[0]) return;
+      } catch (e4) {}
+      const redirectTarget = unwrapRedirectLink(absoluteUrl);
+      // In a pinned or bookmarked tab a link on the same domain stays in the
+      // tab; only another domain opens in a glance. Shift+click always glances.
+      if (!event.shiftKey && sameDomain(redirectTarget, window.location.href)) return;
+      if (redirectTarget && /^https?:/i.test(redirectTarget)) absoluteUrl = redirectTarget;
       if (!bridgeApi || typeof bridgeApi.openLink !== 'function') return;
       let source = null;
       try {
@@ -351,9 +409,20 @@ if (glanceId) {
   });
 } else {
   try {
+    glanceLinkMode = ipcRenderer.sendSync('glance:link-mode') === true;
+  } catch (e) {
+    glanceLinkMode = false;
+  }
+  try {
+    ipcRenderer.on('glance-link-mode', (event, enabled) => {
+      glanceLinkMode = enabled === true;
+    });
+  } catch (e) {}
+  try {
     contextBridge.exposeInMainWorld('__naptureGlanceBridge', {
       open: (url, target, features, source) => ipcRenderer.sendSync('glance:open', { url, target, features, source }),
       openLink: (url, source) => ipcRenderer.send('glance:open-link', { url, source }),
+      linkMode: () => glanceLinkMode,
       navigate: (id, url) => ipcRenderer.send('glance:navigate', { id, url }),
       post: (id, data, targetOrigin) => ipcRenderer.send('glance:post', { id, data, targetOrigin }),
       close: (id) => ipcRenderer.send('glance:close', { id }),

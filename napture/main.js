@@ -70,6 +70,7 @@ const fs = require('fs');
 const os = require('os');
 const {
   unwrapRedirectUrl,
+  isSameSiteDomain,
   isAuthOrSensitiveUrl,
   isBlurBackgroundEnabled,
   stripTrackingParams,
@@ -616,6 +617,46 @@ function findTabIdForWebContents(contents) {
     if (view && view.webContents && !view.webContents.isDestroyed() && view.webContents === contents) return tabId;
   }
   return null;
+}
+
+// A pinned site or a bookmarked tab keeps its page. Hyperlinks, popups and
+// redirects to another domain go to a glance instead of a new tab or window.
+function isPinnedOrBookmarkedTab(tabId) {
+  if (tabId == null) return false;
+  const contains = (list) => !!list && (typeof list.has === 'function' ? list.has(tabId) : Array.isArray(list) && list.includes(tabId));
+  for (const win of browserWindows) {
+    if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) continue;
+    const state = getWindowState(win);
+    if (!state) continue;
+    if (contains(state.pinnedTabs)) return true;
+    if (contains(state.bookmarkTabs)) return true;
+  }
+  return false;
+}
+
+function pinnedHomeUrlForTab(tabId) {
+  if (tabId == null) return '';
+  for (const win of browserWindows) {
+    if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) continue;
+    const state = getWindowState(win);
+    if (!state || !Array.isArray(state.pinnedTabEntries)) continue;
+    for (const entry of state.pinnedTabEntries) {
+      if (entry && entry.tabId === tabId && entry.url) return entry.url;
+    }
+  }
+  return '';
+}
+
+function sendGlanceLinkModeForView(view, tabId) {
+  if (!view || !view.webContents) return;
+  if (typeof view.webContents.isDestroyed === 'function' && view.webContents.isDestroyed()) return;
+  try { view.webContents.send('glance-link-mode', isPinnedOrBookmarkedTab(tabId)); } catch (e) {}
+}
+
+function syncGlanceLinkModesForWindow(win) {
+  const state = getWindowState(win);
+  if (!state || !state.tabs) return;
+  for (const tabId of state.tabs) sendGlanceLinkModeForView(tabViews.get(tabId), tabId);
 }
 
 function sendReaderModeState(tabId, state) {
@@ -1768,6 +1809,18 @@ const glance = createGlanceController({
   },
   getTabView: (tabId) => tabViews.get(tabId) || null,
   findTabIdForWebContents,
+  isPinnedOrBookmarkedContents: (contents) => isPinnedOrBookmarkedTab(findTabIdForWebContents(contents)),
+  isForcedGlanceContents: (contents, url) => {
+    const tabId = findTabIdForWebContents(contents);
+    if (!isPinnedOrBookmarkedTab(tabId)) return false;
+    let openerUrl = '';
+    try { openerUrl = contents && typeof contents.getURL === 'function' ? (contents.getURL() || '') : ''; } catch (e) {}
+    if (!openerUrl) openerUrl = pinnedHomeUrlForTab(tabId);
+    if (!openerUrl || !url) return true;
+    const unwrapped = unwrapRedirectUrl(typeof url === 'string' ? url : String(url || ''));
+    const target = typeof unwrapped === 'string' ? unwrapped : url;
+    return !isSameSiteDomain(target, openerUrl);
+  },
   openInNewTab: (url, info) => {
     const host = info && info.host && !info.host.isDestroyed() ? info.host : null;
     const win = host || getWindowFromWebContents(info && info.openerContents) || getMainWindow();
@@ -1820,8 +1873,10 @@ const mediaWatermark = createMediaWatermark({
 // Opens a link in a glance over the tab it came from. The source rect is the
 // clicked link in viewport coordinates and is where the panel grows from.
 function openGlanceForLink(url, openerContents, source) {
-  if (!/^https?:/i.test(String(url || ''))) return null;
-  return glance.open({ url, openerContents, source });
+  const unwrapped = unwrapRedirectUrl(typeof url === 'string' ? url : String(url || ''));
+  const target = typeof unwrapped === 'string' ? unwrapped : url;
+  if (!/^https?:/i.test(String(target || ''))) return null;
+  return glance.open({ url: target, openerContents, source });
 }
 
 // Chromium writes cookies out every 30 seconds (or 512 operations) and keeps
@@ -2618,6 +2673,9 @@ function createWarmWindow() {
     isHtmlFullscreen: false,
     tabs: new Set(),
     pinnedTabs: new Set(),
+    // Tab ids that belong to a bookmark. Links and redirects in these tabs
+    // open in a glance like pinned tabs.
+    bookmarkTabs: new Set(),
     // Live pin ids with their URLs, shared with other windows so a pin opened
     // there gets the cross-window "Focus here" screen (issue #127).
     pinnedTabEntries: [],
@@ -2791,6 +2849,9 @@ function createBrowserWindow(options = {}) {
     isHtmlFullscreen: false,
     tabs: new Set(),
     pinnedTabs: new Set(),
+    // Tab ids that belong to a bookmark. Links and redirects in these tabs
+    // open in a glance like pinned tabs.
+    bookmarkTabs: new Set(),
     // Live pin ids with their URLs, shared with other windows so a pin opened
     // there gets the cross-window "Focus here" screen (issue #127).
     pinnedTabEntries: [],
@@ -3298,6 +3359,7 @@ function applyPerformanceModeToWindow(win, isFocused = true, mode = null) {
 function setupTabView(view, tabId, win) {
   const webContents = view.webContents;
   if (!webContents || webContents.isDestroyed()) return;
+  sendGlanceLinkModeForView(view, tabId);
   if (webContents._naptureSetup) return;
   webContents._naptureSetup = true;
   let injectedCssUrl = null;
@@ -3944,10 +4006,48 @@ function setupTabView(view, tabId, win) {
   // is handed to the OS instead of failing as an unknown URL scheme.
   watchExternalProtocols(webContents, () => getTargetWin() || win);
 
+  // A pinned or bookmarked tab keeps its page: a link, script navigation or
+  // redirect to another domain opens in a glance over the tab instead. A
+  // navigation inside the same domain stays in the tab.
+  webContents.on('will-navigate', (event, navUrl, isInPlace, isMainFrame) => {
+    if (isMainFrame === false) return;
+    const currentTabId = findTabIdForWebContents(webContents) || tabId;
+    if (!isPinnedOrBookmarkedTab(currentTabId)) return;
+    const target = unwrapRedirectUrl(navUrl);
+    if (!/^https?:/i.test(String(target || ''))) return;
+    let currentUrl = '';
+    try { currentUrl = typeof webContents.getURL === 'function' ? (webContents.getURL() || '') : ''; } catch (e) {}
+    if (!/^https?:/i.test(currentUrl)) return;
+    try {
+      const from = new URL(currentUrl);
+      const to = new URL(target);
+      // A same-document link only scrolls the page.
+      if (from.origin === to.origin && from.pathname === to.pathname && from.search === to.search) return;
+    } catch (e) {}
+    if (isSameSiteDomain(target, currentUrl)) return;
+    if (openGlanceForLink(target, webContents)) event.preventDefault();
+  });
+
+  // A server redirect from a pinned or bookmarked tab to another domain also
+  // opens in a glance. The first load of the tab keeps its normal redirects.
+  webContents.on('will-redirect', (event, navUrl, isInPlace, isMainFrame) => {
+    if (isMainFrame === false) return;
+    const currentTabId = findTabIdForWebContents(webContents) || tabId;
+    if (!isPinnedOrBookmarkedTab(currentTabId)) return;
+    const target = unwrapRedirectUrl(navUrl);
+    if (!/^https?:/i.test(String(target || ''))) return;
+    let currentUrl = '';
+    try { currentUrl = typeof webContents.getURL === 'function' ? (webContents.getURL() || '') : ''; } catch (e) {}
+    if (!/^https?:/i.test(currentUrl)) return;
+    if (isSameSiteDomain(target, currentUrl)) return;
+    if (openGlanceForLink(target, webContents)) event.preventDefault();
+  });
+
   // Capture link clicks configured with target="_blank" and open them in a tab.
   // A window the page keeps a handle to opens in a glance over this tab, except
   // for a page that needs real window chrome (a payment window), which keeps a
-  // window of its own.
+  // window of its own. A pinned or bookmarked tab sends links, popups and
+  // redirects to another domain into a glance instead of a new tab or window.
   webContents.setWindowOpenHandler((details) => {
     // A page may also try to open another application directly; hand that to
     // the OS instead of leaving an unopenable window.
@@ -3959,6 +4059,21 @@ function setupTabView(view, tabId, win) {
     const targetUrl = unwrapRedirectUrl(details.url);
     const sourceContainerId = getTabContainerId(tabId);
     const isAuthEndpoint = isAuthOrSensitiveUrl(targetUrl) || isAuthOrSensitiveUrl(details.url);
+    const popupSource = details && Number.isFinite(Number(details.x)) && Number.isFinite(Number(details.y))
+      ? { x: Number(details.x), y: Number(details.y), width: 0, height: 0 }
+      : undefined;
+
+    const currentTabId = findTabIdForWebContents(webContents) || tabId;
+    if (isPinnedOrBookmarkedTab(currentTabId)) {
+      let openerUrl = '';
+      try { openerUrl = typeof webContents.getURL === 'function' ? (webContents.getURL() || '') : ''; } catch (e) {}
+      if (!openerUrl) openerUrl = pinnedHomeUrlForTab(currentTabId);
+      if (!openerUrl || !isSameSiteDomain(targetUrl || details.url, openerUrl)) {
+        if (openGlanceForLink(targetUrl || details.url, webContents, popupSource)) {
+          return { action: 'deny' };
+        }
+      }
+    }
 
     // A popup a page keeps a handle to opens in a glance over this tab. A
     // sign-in endpoint or a request that asks for real window chrome keeps its
@@ -3974,9 +4089,6 @@ function setupTabView(view, tabId, win) {
       }
       // The page's own window.open() already received a stand-in handle from the
       // tab preload; this path catches an open from a frame that has no preload.
-      const popupSource = details && Number.isFinite(Number(details.x)) && Number.isFinite(Number(details.y))
-        ? { x: Number(details.x), y: Number(details.y), width: 0, height: 0 }
-        : undefined;
       openGlanceForLink(targetUrl || details.url, webContents, popupSource);
       return { action: 'deny' };
     }
@@ -4101,6 +4213,7 @@ function presentTabView(win, state, tabId, view) {
   if (!win || win.isDestroyed() || !state || !view) return false;
   const webContents = view.webContents;
   if (!webContents || webContents.isDestroyed()) return false;
+  sendGlanceLinkModeForView(view, tabId);
 
   // Park the tab that was showing, exactly like a normal switch does. Skipping
   // this would leave the old view attached on top of the new one, because
@@ -9855,6 +9968,7 @@ require('./main/ipc/tabs')({
   stopMediaVideoStream,
   stopSidebarResizeTracking,
   stopTabPlayback,
+  syncGlanceLinkModesForWindow,
   syncMediaStateToWindows,
   tabContainers,
   tabFavicons,

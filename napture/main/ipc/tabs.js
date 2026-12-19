@@ -60,6 +60,7 @@ module.exports = function registerTabIpc(deps) {
     stopMediaVideoStream,
     stopSidebarResizeTracking,
     stopTabPlayback,
+    syncGlanceLinkModesForWindow,
     syncMediaStateToWindows,
     tabContainers,
     tabFavicons,
@@ -260,6 +261,24 @@ ipcMain.on('sync-pinned-tabs', (event, pinnedTabs) => {
   state.pinnedTabs = new Set(entries.map(entry => entry.tabId));
   state.pinnedTabEntries = entries.filter(entry => entry.url);
   broadcastSharedPinnedTabs();
+  if (typeof syncGlanceLinkModesForWindow === 'function') {
+    try { syncGlanceLinkModesForWindow(win); } catch (e) {}
+  }
+});
+
+// Bookmarked tabs keep their page like pinned tabs: hyperlinks, popups and
+// redirects they open go to a glance instead of a new tab or window.
+ipcMain.on('sync-bookmark-tabs', (event, bookmarkTabs) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const state = getWindowState(win);
+  if (!state) return;
+  const entries = (Array.isArray(bookmarkTabs) ? bookmarkTabs : [])
+    .map(entry => (entry && typeof entry === 'object' ? entry.tabId : entry))
+    .filter(tabId => tabId != null);
+  state.bookmarkTabs = new Set(entries);
+  if (typeof syncGlanceLinkModesForWindow === 'function') {
+    try { syncGlanceLinkModesForWindow(win); } catch (e) {}
+  }
 });
 
 ipcMain.handle('get-shared-pinned-tabs', () => collectSharedPinnedTabs());

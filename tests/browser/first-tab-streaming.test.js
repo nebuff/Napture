@@ -94,6 +94,7 @@ function loadPresentTabView() {
   const stubs = {
     setViewBackgroundThrottled: jest.fn(),
     resizeActiveView: jest.fn(),
+    sendGlanceLinkModeForView: jest.fn(),
     tabViews: new Map()
   };
   const context = vm.createContext(stubs);

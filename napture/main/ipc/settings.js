@@ -184,6 +184,7 @@ module.exports = function registerSettingsIpc(deps) {
           state.mruTabs = [];
           state.pinnedTabs.clear();
           state.pinnedTabEntries = [];
+          if (state.bookmarkTabs) state.bookmarkTabs.clear();
           state.sleptTabs.clear();
           state.sleepingTabInfo.clear();
           state.activeTabId = null;
