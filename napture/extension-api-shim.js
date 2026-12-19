@@ -65,6 +65,45 @@ function installExtensionApiShim() {
     return Promise.resolve(returned === undefined ? value : returned);
   };
 
+  // The worker has no IPC bridge to the main process. Actions that must open a
+  // Napture tab or window are queued in the extension's own storage; the
+  // extension popup or an open extension page reads the queue and forwards it
+  // to the tab bridge.
+  const queueOpenRequest = (kind, payload, callback) => {
+    const KEY = '__napture_open_requests_v1';
+    const finish = (result) => {
+      if (typeof callback === 'function') {
+        try { callback(result); } catch (e) {}
+      }
+      return Promise.resolve(result);
+    };
+    try {
+      const storageLocal = api.storage && api.storage.local;
+      if (!storageLocal || typeof storageLocal.get !== 'function' || typeof storageLocal.set !== 'function') {
+        return finish(undefined);
+      }
+      storageLocal.get(KEY, function (data) {
+        try {
+          const list = data && Array.isArray(data[KEY]) ? data[KEY].slice() : [];
+          list.push({ kind, payload: payload || {}, at: Date.now() });
+          const written = storageLocal.set({ [KEY]: list });
+          if (written && typeof written.catch === 'function') written.catch(() => {});
+        } catch (e) {}
+        finish(undefined);
+      });
+      return Promise.resolve(undefined);
+    } catch (e) {
+      return finish(undefined);
+    }
+  };
+  if (api.runtime && typeof api.runtime.openOptionsPage !== 'function') {
+    try {
+      api.runtime.openOptionsPage = function (callback) {
+        return queueOpenRequest('options', {}, callback);
+      };
+    } catch (e) {}
+  }
+
   provide('webNavigation', {
     onBeforeNavigate: event(),
     onCommitted: event(),
@@ -361,6 +400,59 @@ function installNaptureWindowsShim() {
       .then((win) => finish(win, arguments));
   };
   windows.getLastFocused = windows.getCurrent;
+  windows.create = function (options) {
+    const args = arguments;
+    const request = options && typeof options === 'object' ? options : {};
+    const url = typeof request.url === 'string' ? request.url : '';
+    const tab = url ? {
+      id: -1,
+      windowId: -1,
+      index: 0,
+      active: true,
+      highlighted: true,
+      selected: true,
+      pinned: false,
+      incognito: false,
+      url,
+      title: '',
+      status: 'complete',
+      audible: false,
+      mutedInfo: { muted: false },
+      discarded: false,
+      autoDiscardable: true,
+      groupId: -1
+    } : null;
+    const created = {
+      id: -1,
+      focused: true,
+      alwaysOnTop: false,
+      incognito: false,
+      type: request.type || 'normal',
+      state: 'normal',
+      left: request.left || 0,
+      top: request.top || 0,
+      width: request.width || 0,
+      height: request.height || 0
+    };
+    if (tab) created.tabs = [tab];
+    const callback = Array.prototype.slice.call(args).reverse().find((arg) => typeof arg === 'function');
+    try {
+      if (storageLocal && typeof storageLocal.get === 'function' && typeof storageLocal.set === 'function') {
+        storageLocal.get('__napture_open_requests_v1', function (data) {
+          try {
+            const key = '__napture_open_requests_v1';
+            const list = data && Array.isArray(data[key]) ? data[key].slice() : [];
+            list.push({ kind: 'window', payload: request, at: Date.now() });
+            const written = storageLocal.set({ [key]: list });
+            if (written && typeof written.catch === 'function') written.catch(() => {});
+          } catch (e) {}
+          finish(created, args);
+        });
+        return Promise.resolve(created);
+      }
+    } catch (e) {}
+    return finish(created, args);
+  };
   windows.get = function (id) {
     const options = arguments[1] && typeof arguments[1] === 'object' ? arguments[1] : {};
     const args = arguments;
@@ -1025,6 +1117,24 @@ function installNaptureTabsShim() {
     }
     return Promise.resolve(value);
   };
+  const OPEN_KEY = '__napture_open_requests_v1';
+  const queueOpen = (kind, payload, callback, result) => {
+    try {
+      if (storageLocal && typeof storageLocal.get === 'function' && typeof storageLocal.set === 'function') {
+        storageLocal.get(OPEN_KEY, function (data) {
+          try {
+            const list = data && Array.isArray(data[OPEN_KEY]) ? data[OPEN_KEY].slice() : [];
+            list.push({ kind, payload: payload || {}, at: Date.now() });
+            const written = storageLocal.set({ [OPEN_KEY]: list });
+            if (written && typeof written.catch === 'function') written.catch(() => {});
+          } catch (e) {}
+          settle(result, callback);
+        });
+        return Promise.resolve(result);
+      }
+    } catch (e) {}
+    return settle(result, callback);
+  };
 
   // Napture's tab snapshot describes the pages the user is actually browsing;
   // Electron's native worker tabs describe only the extension's own window.
@@ -1229,6 +1339,32 @@ function installNaptureTabsShim() {
   try {
     tabs.query = shimQuery;
     tabs.get = shimGet;
+    // chrome.tabs.create is missing in Electron's worker. Queue the request for
+    // an open extension page to forward to Napture's tab bridge.
+    tabs.create = function (props, callback) {
+      const request = props && typeof props === 'object' ? props : {};
+      const url = typeof request.url === 'string' ? request.url : 'about:blank';
+      const active = request.active !== false;
+      const tab = {
+        id: -1,
+        windowId: -1,
+        index: 0,
+        active,
+        highlighted: active,
+        selected: active,
+        pinned: false,
+        incognito: false,
+        url,
+        title: '',
+        status: 'complete',
+        audible: false,
+        mutedInfo: { muted: false },
+        discarded: false,
+        autoDiscardable: true,
+        groupId: -1
+      };
+      return queueOpen('tab', { url, active, windowId: request.windowId }, callback, tab);
+    };
     // Other shims (chrome.windows) read the live tab list through this; the
     // snapshot they used before only existed while a popup was open.
     if (nativeQuery) tabs.__naptureNativeQuery = nativeQuery;

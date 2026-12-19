@@ -40,6 +40,9 @@ function createTabAccess(info) {
     if (!patterns.includes(entry)) patterns.push(entry);
   }
   return {
+    // The extension's own chrome-extension:// pages always belong to it, even
+    // though match patterns cannot name the chrome-extension scheme.
+    extensionId: typeof source.id === 'string' ? source.id : '',
     // Reading every tab needs the "tabs" permission. A host permission is not
     // enough for tabs outside its patterns.
     canSeeAllTabs: permissions.includes('tabs'),
@@ -47,6 +50,18 @@ function createTabAccess(info) {
     // let an extension send a tab somewhere else.
     patterns
   };
+}
+
+// True when the address is a page that belongs to this extension itself, such
+// as its settings, popup or sign-out page.
+function isOwnExtensionUrl(access, rawUrl) {
+  if (!access || !access.extensionId) return false;
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    return parsed.protocol === 'chrome-extension:' && parsed.hostname === access.extensionId;
+  } catch (e) {
+    return false;
+  }
 }
 
 // Chrome match patterns: <scheme>://<host><path>, where the scheme may be `*`
@@ -59,7 +74,7 @@ function matchesPattern(pattern, rawUrl) {
     try { return WEB_SCHEMES.has(new URL(rawUrl).protocol); } catch (e) { return false; }
   }
 
-  const parts = /^(\*|https?|wss?|file|ftp):\/\/([^/]*)(\/.*)?$/i.exec(pattern);
+  const parts = /^(\*|https?|wss?|file|ftp|chrome-extension):\/\/([^/]*)(\/.*)?$/i.exec(pattern);
   if (!parts) return false;
 
   let parsed;
@@ -100,9 +115,10 @@ function canSeeTabUrl(access, url) {
   return canChangeTabUrl(access, url);
 }
 
-/** True when a host permission covers that address. */
+/** True when a host permission covers that address, or it is the extension's own page. */
 function canChangeTabUrl(access, url) {
   if (!access) return false;
+  if (isOwnExtensionUrl(access, url)) return true;
   const patterns = Array.isArray(access.patterns) ? access.patterns : [];
   return patterns.some((pattern) => matchesPattern(pattern, url));
 }
@@ -152,6 +168,7 @@ module.exports = {
   NOT_ALLOWED_MESSAGE,
   UNSUPPORTED_URL_MESSAGE,
   createTabAccess,
+  isOwnExtensionUrl,
   matchesPattern,
   canSeeTabUrl,
   canChangeTabUrl,

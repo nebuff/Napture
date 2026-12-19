@@ -7635,7 +7635,7 @@ function collectExtensionWindows(populate) {
 function tabUrlMatchesPattern(url, pattern) {
   if (!url || !pattern) return false;
   if (pattern === '<all_urls>') return true;
-  const match = String(pattern).match(/^(\*|https?|file|ftp):\/\/([^/]*)(\/.*)?$/i);
+  const match = String(pattern).match(/^(\*|https?|file|ftp|chrome-extension):\/\/([^/]*)(\/.*)?$/i);
   if (!match) return String(url).startsWith(String(pattern).replace(/\*/g, ''));
   let parsed;
   try { parsed = new URL(url); } catch (e) { return false; }
@@ -9538,6 +9538,35 @@ app.whenReady().then(async () => {
       return callback(permission === 'media');
     }
 
+    // Extension pages run on chrome-extension:// and have no web origin, but
+    // their own pages still need the browser permissions extensions declare
+    // (notifications, clipboard, ...). Grant the same safe set as before.
+    let extensionPageUrl = '';
+    try {
+      if (details && typeof details.requestingUrl === 'string') extensionPageUrl = details.requestingUrl;
+      if (!extensionPageUrl && details && typeof details.securityOrigin === 'string') extensionPageUrl = details.securityOrigin;
+      if (!extensionPageUrl && webContents && typeof webContents.getURL === 'function') extensionPageUrl = webContents.getURL() || '';
+    } catch (e) {}
+    const extensionPageMatch = /^chrome-extension:\/\/([a-p]{32})(?:[/?#]|$)/i.exec(String(extensionPageUrl || '').trim());
+    if (extensionPageMatch) {
+      let extensionInstalled = true;
+      try {
+        if (typeof extensionHost !== 'undefined' && extensionHost) {
+          if (typeof extensionHost.getDescriptor === 'function') extensionInstalled = Boolean(extensionHost.getDescriptor(extensionPageMatch[1]));
+          else if (typeof extensionHost.getPermissions === 'function') extensionInstalled = Boolean(extensionHost.getPermissions(extensionPageMatch[1]));
+        }
+      } catch (e) { extensionInstalled = false; }
+      if (extensionInstalled) {
+        if (permission === 'storage-access' || permission === 'top-level-storage-access') {
+          return callback(getSetting('blockCookies', 'incognito') !== 'all');
+        }
+        const extensionAllowed = ['media', 'display-capture', 'notifications', 'fullscreen', 'pointerLock',
+          'clipboard-read', 'clipboard-write', 'clipboard-sanitized-write', 'idle-detection',
+          'window-management', 'bluetooth', 'mediaKeySystem', 'nfc'];
+        return callback(extensionAllowed.indexOf(permission) !== -1);
+      }
+    }
+
     const { origin, host } = permissionPromptOrigin(permission, details);
     if (!origin || !host) return callback(false);
 
@@ -9628,6 +9657,36 @@ app.whenReady().then(async () => {
   }
   function handlePermissionCheck(webContents, permission, requestingOrigin, details) {
     if (isPermissionPromptWebContents(webContents)) return permission === 'media';
+
+    // Extension pages (chrome-extension://) keep access to the safe permission
+    // set their manifest declares; web origins still need a stored decision
+    // or prompt below.
+    let extensionPageUrl = '';
+    try {
+      if (details && typeof details.requestingUrl === 'string') extensionPageUrl = details.requestingUrl;
+      if (!extensionPageUrl && details && typeof details.securityOrigin === 'string') extensionPageUrl = details.securityOrigin;
+      if (!extensionPageUrl && typeof requestingOrigin === 'string') extensionPageUrl = requestingOrigin;
+      if (!extensionPageUrl && webContents && typeof webContents.getURL === 'function') extensionPageUrl = webContents.getURL() || '';
+    } catch (e) {}
+    const extensionPageMatch = /^chrome-extension:\/\/([a-p]{32})(?:[/?#]|$)/i.exec(String(extensionPageUrl || '').trim());
+    if (extensionPageMatch) {
+      let extensionInstalled = true;
+      try {
+        if (typeof extensionHost !== 'undefined' && extensionHost) {
+          if (typeof extensionHost.getDescriptor === 'function') extensionInstalled = Boolean(extensionHost.getDescriptor(extensionPageMatch[1]));
+          else if (typeof extensionHost.getPermissions === 'function') extensionInstalled = Boolean(extensionHost.getPermissions(extensionPageMatch[1]));
+        }
+      } catch (e) { extensionInstalled = false; }
+      if (extensionInstalled) {
+        if (permission === 'storage-access' || permission === 'top-level-storage-access') {
+          return getSetting('blockCookies', 'incognito') !== 'all';
+        }
+        const extensionAllowed = ['media', 'display-capture', 'notifications', 'fullscreen', 'pointerLock',
+          'clipboard-read', 'clipboard-write', 'clipboard-sanitized-write', 'idle-detection',
+          'window-management', 'bluetooth', 'mediaKeySystem', 'nfc'];
+        return extensionAllowed.indexOf(permission) !== -1;
+      }
+    }
 
     const { origin, host } = permissionPromptOrigin(permission, details, requestingOrigin);
     if (!origin || !host) return false;

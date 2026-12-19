@@ -120,6 +120,26 @@ module.exports = function registerExtensionIpc(deps) {
     return tabForAccess(access, openExtensionTab(props, event.sender));
   });
 
+  // chrome.runtime.openOptionsPage opens the options page declared in the
+  // manifest. Electron does not implement it, so extension popups and pages
+  // route it here and the page opens in a normal Napture tab.
+  ipcMain.handle('extensions:open-options-page', (event) => {
+    const access = tabAccessFor(event);
+    if (!access) return false;
+    const extensionId = extensionIdFromWebContents(event.sender, event.senderFrame);
+    if (!extensionId) return false;
+    let url = null;
+    try {
+      if (extensionHost && typeof extensionHost.getOptionsPageUrl === 'function') {
+        url = extensionHost.getOptionsPageUrl(extensionId);
+      }
+    } catch (e) {
+      url = null;
+    }
+    if (!url) return false;
+    return Boolean(openExtensionTab({ url }, event.sender));
+  });
+
   // chrome.windows.create is how extensions open a persistent popout: Bitwarden
   // routes its import page through one, so a missing method left the menu item
   // looking dead. Napture opens that page in a tab, the same mapping used for
