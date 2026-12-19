@@ -96,7 +96,7 @@ module.exports = function registerSettingsIpc(deps) {
       liveCaptions: false,
       caretBrowsing: false,
       highContrastOutline: false,
-      autoInstallUpdates: false
+      autoDownloadUpdates: true
     };
   }
 

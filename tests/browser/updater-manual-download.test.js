@@ -307,22 +307,20 @@ describe('settings Download button', () => {
     expect(statusText()).toContain('Restarting to finish the update...');
   });
 
-  test('the Update Channel section has an Automatically install updates toggle', () => {
+  test('the Update Channel section has an auto-download toggle', () => {
     const api = makeApi({
       saveSetting: jest.fn(() => Promise.resolve())
     });
     mountSettingsPage(api);
-    const toggle = document.getElementById('setting-autoInstallUpdates');
+    const toggle = document.getElementById('setting-autoDownloadUpdates');
 
     expect(toggle).toBeTruthy();
     expect(toggle.type).toBe('checkbox');
-    expect(toggle.checked).toBe(false);
-    const row = toggle.closest('.card-row');
-    expect(row.textContent).toContain('Automatically install updates');
-    expect(row.textContent).toContain('restart Napture');
+    expect(toggle.checked).toBe(true);
+    expect(document.getElementById('setting-autoInstallUpdates')).toBeNull();
 
-    toggle.checked = true;
+    toggle.checked = false;
     toggle.dispatchEvent(new window.Event('change', { bubbles: true }));
-    expect(api.saveSetting).toHaveBeenCalledWith('autoInstallUpdates', true);
+    expect(api.saveSetting).toHaveBeenCalledWith('autoDownloadUpdates', false);
   });
 });

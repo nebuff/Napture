@@ -436,7 +436,7 @@ PAGE_DATA.releaseNotesSource
       'setting-language': 'language',
       'setting-hardwareAcceleration': 'hardwareAcceleration',
       'setting-updateChannel': 'updateChannel',
-      'setting-autoInstallUpdates': 'autoInstallUpdates'
+      'setting-autoDownloadUpdates': 'autoDownloadUpdates'
     };
 
     Object.keys(settingMap).forEach(id => {
