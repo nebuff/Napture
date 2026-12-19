@@ -7846,6 +7846,51 @@ if (makeDefaultBtn) {
 setTimeout(checkDefaultBrowser, 2000); // Check shortly after startup
 
 // 2. Version Update Integration
+// The updater downloads an automatic update in the background after checking.
+// This keeps the sidebar card in step: disabled while bytes arrive, then a
+// one-click "Restart and Update" prompt once the verified package is ready.
+function applyUpdateBackgroundState(state) {
+  if (!latestUpdateCheck || !latestUpdateCheck.updateAvailable) return;
+  if (!state || typeof state !== 'object') return;
+  if (latestUpdateCheck.manual) return;
+  if (state.version && latestUpdateCheck.version && state.version !== latestUpdateCheck.version) return;
+  latestUpdateCheck.background_download = state;
+  const phase = state.state || 'idle';
+  const titleEl = document.getElementById('update-card-title');
+  const downloading = phase === 'downloading' || phase === 'preparing';
+  if (downloading) {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = true;
+      updateRestartBtn.textContent = t('update_downloading_background');
+    }
+    if (titleEl) titleEl.textContent = t('new_version_available');
+  } else if (phase === 'ready') {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = false;
+      updateRestartBtn.textContent = t('restart_and_update');
+    }
+    if (titleEl) titleEl.textContent = t('update_ready_title');
+    isUpdateAvailable = true;
+    if (updateCard) {
+      updateCard.classList.remove('hidden');
+      updateCard.classList.remove('dismissed');
+    }
+  } else if (phase === 'error') {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = false;
+      updateRestartBtn.textContent = t('update_retry_download');
+    }
+    if (titleEl) titleEl.textContent = t('new_version_available');
+  } else if (phase === 'cancelled' || phase === 'idle') {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = false;
+      updateRestartBtn.textContent = t('install_and_update');
+    }
+    if (titleEl) titleEl.textContent = t('new_version_available');
+  }
+  updateActivityCardsVisibility();
+}
+
 if (updateRestartBtn) {
   updateRestartBtn.addEventListener('click', () => {
     // rpm/deb installs and platforms without an in-place bundle can only be
@@ -7896,7 +7941,16 @@ function checkUpdates() {
       latestUpdateCheck = res || null;
       if (res && res.updateAvailable) {
         isUpdateAvailable = true;
-        if (updateRestartBtn) updateRestartBtn.textContent = res.manual ? 'Download Update' : 'Install and Update';
+        if (updateRestartBtn) {
+          updateRestartBtn.disabled = false;
+          updateRestartBtn.textContent = res.manual ? 'Download Update' : 'Install and Update';
+        }
+        if (res.manual) {
+          const titleEl = document.getElementById('update-card-title');
+          if (titleEl) titleEl.textContent = t('new_version_available');
+        } else if (res.background_download && res.background_download.state) {
+          applyUpdateBackgroundState(res.background_download);
+        }
         if (updateCard) updateCard.classList.remove('hidden');
       } else {
         isUpdateAvailable = false;
@@ -7909,6 +7963,13 @@ function checkUpdates() {
       updateActivityCardsVisibility();
     });
   }
+}
+
+if (window.naptureAPI && window.naptureAPI.onUpdateDownloadState) {
+  window.naptureAPI.onUpdateDownloadState((state) => {
+    if (!state || !latestUpdateCheck || !latestUpdateCheck.updateAvailable) return;
+    applyUpdateBackgroundState(state);
+  });
 }
 
 // Check for updates on startup and every 30 minutes

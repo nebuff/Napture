@@ -74,9 +74,19 @@ function cleanupStaleUpdatePartials(tempDir) {
     if (!name.startsWith(prefix)) continue;
     const fullPath = path.join(tempDir, name);
     try {
-      // Never follow links or descend into directories: only our regular temp
-      // files are safe to delete.
-      if (!fs.lstatSync(fullPath).isFile()) continue;
+      const stat = fs.lstatSync(fullPath);
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        // Background extraction stages files in a versioned directory. Older
+        // builds used one shared "napture-update-files" folder; leave that
+        // unknown directory alone, like any other non-versioned entry.
+        if (!/^napture-update-.+-files$/.test(name)) continue;
+        fs.rmSync(fullPath, { recursive: true, force: true });
+        removed += 1;
+        continue;
+      }
+      // Only our regular temp files are safe to delete.
+      if (!stat.isFile()) continue;
       fs.unlinkSync(fullPath);
       removed += 1;
     } catch (e) {

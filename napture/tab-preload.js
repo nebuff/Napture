@@ -1380,6 +1380,11 @@ if (isInternalPage()) {
         ipcRenderer.on('update-download-cancelled', subscription);
         return () => ipcRenderer.removeListener('update-download-cancelled', subscription);
       },
+      onUpdateDownloadState: (callback) => {
+        const subscription = (event, data) => callback(data);
+        ipcRenderer.on('update-download-state', subscription);
+        return () => ipcRenderer.removeListener('update-download-state', subscription);
+      },
       controlMedia: (action, value) => ipcRenderer.send('control-media', { action, value }),
       getActiveMediaInfo: () => ipcRenderer.invoke('get-active-media-info'),
       onMediaStateChanged: (callback) => {

@@ -7663,7 +7663,10 @@ require('./main/ipc/preferences')({
   ensureLinuxDesktopFile,
   registerWindowsBrowser,
   getSettingsWindow: () => settingsWindow,
-  getAdblockCustomFilterReloader: () => adblockCustomFilterReloader
+  getAdblockCustomFilterReloader: () => adblockCustomFilterReloader,
+  onAutoInstallSettingChanged: () => {
+    try { updater.triggerAutoInstallIfReady(); } catch (e) {}
+  }
 });
 
 // The first-run tour draws over the window it explains. It is created once for
@@ -9671,7 +9674,8 @@ const updater = require('./main/updater')({
   getSettingsWindow: () => settingsWindow,
   getIsImporting: () => isImporting,
   getAppLang: () => appLang,
-  getDevUpdateOverride: () => devConsoleState.fakeUpdateVersion
+  getDevUpdateOverride: () => devConsoleState.fakeUpdateVersion,
+  broadcastToAllRenderers
 });
 
 // Terminal dev console. Only unpackaged runs get it, and startDevConsole skips

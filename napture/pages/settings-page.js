@@ -435,7 +435,8 @@ PAGE_DATA.releaseNotesSource
       'setting-askSaveLocation': 'askSaveLocation',
       'setting-language': 'language',
       'setting-hardwareAcceleration': 'hardwareAcceleration',
-      'setting-updateChannel': 'updateChannel'
+      'setting-updateChannel': 'updateChannel',
+      'setting-autoInstallUpdates': 'autoInstallUpdates'
     };
 
     Object.keys(settingMap).forEach(id => {
@@ -446,6 +447,7 @@ PAGE_DATA.releaseNotesSource
         const value = el.type === 'checkbox' ? el.checked : el.value;
         if (key === 'updateChannel') {
           // Channel changes invalidate any update already found, so reset the card.
+          latestUpdateResult = null;
           const checkBtn = document.getElementById('btn-check-update');
           const checkBtnText = document.getElementById('btn-check-update-text');
           const statusEl = document.getElementById('update-card-status');
@@ -1020,6 +1022,7 @@ PAGE_DATA.releaseNotesSource
     const btnCheckUpdateText = document.getElementById('btn-check-update-text');
     const updateCardStatus = document.getElementById('update-card-status');
     const updateCardNotes = document.getElementById('update-card-notes');
+    let latestUpdateResult = null;
 
     function renderUpdateNotes(notes) {
       if (typeof renderReleaseNotesMarkdown === 'function') {
@@ -1078,6 +1081,64 @@ PAGE_DATA.releaseNotesSource
       const eta = formatUpdateEta(bytes, speed);
       const speedText = formatUpdateSpeed(speed);
       return size + (eta && speedText ? ' · ' + eta + ' at ' + speedText : '');
+    }
+
+    function applyBackgroundUpdateState(state) {
+      const res = latestUpdateResult;
+      if (!res || !res.updateAvailable || res.manual) return;
+      if (!state || typeof state !== 'object') return;
+      if (state.version && res.version && state.version !== res.version) return;
+      res.background_download = state;
+      const phase = state.state || 'idle';
+      const percent = Math.max(0, Math.min(100, Math.round(Number(state.percent) || 0)));
+      if (phase === 'downloading' || phase === 'preparing') {
+        btnCheckUpdate.dataset.action = 'install';
+        btnCheckUpdate.disabled = true;
+        btnCheckUpdate.classList.remove('btn-primary', 'nb-btn--primary');
+        btnCheckUpdate.classList.add('btn-success', 'nb-btn--success');
+        if (btnCheckUpdateText) {
+          btnCheckUpdateText.textContent = phase === 'preparing' ? 'Preparing...' : 'Downloading...';
+        }
+        if (updateCardStatus) {
+          const progressText = phase === 'downloading' && percent > 0 ? ' (' + percent + '%)' : '';
+          updateCardStatus.innerHTML = '<span class="update-status-badge info">Downloading version ' + escapeHtml(res.version) + ' in the background' + progressText + '. You can keep browsing.</span>';
+        }
+      } else if (phase === 'ready') {
+        btnCheckUpdate.dataset.action = 'install';
+        btnCheckUpdate.disabled = false;
+        btnCheckUpdate.classList.remove('btn-primary', 'nb-btn--primary');
+        btnCheckUpdate.classList.add('btn-success', 'nb-btn--success');
+        if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Restart and Update';
+        if (updateCardStatus) {
+          updateCardStatus.innerHTML = '<span class="update-status-badge success">Version ' + escapeHtml(res.version) + ' is downloaded and ready. Restart Napture to finish updating.</span>';
+        }
+      } else if (phase === 'error') {
+        btnCheckUpdate.dataset.action = 'install';
+        btnCheckUpdate.disabled = false;
+        btnCheckUpdate.classList.remove('btn-primary', 'nb-btn--primary');
+        btnCheckUpdate.classList.add('btn-success', 'nb-btn--success');
+        if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Retry Update';
+        if (updateCardStatus) {
+          const reason = state.error ? ': ' + escapeHtml(state.error) : '';
+          updateCardStatus.innerHTML = '<span class="update-status-badge error">Background download failed' + reason + '. Click to retry.</span>';
+        }
+      } else if (phase === 'cancelled') {
+        btnCheckUpdate.dataset.action = 'install';
+        btnCheckUpdate.disabled = false;
+        btnCheckUpdate.classList.remove('btn-primary', 'nb-btn--primary');
+        btnCheckUpdate.classList.add('btn-success', 'nb-btn--success');
+        if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Install and Update';
+        if (updateCardStatus) {
+          updateCardStatus.innerHTML = '<span class="update-status-badge info">Update download paused. Click to continue.</span>';
+        }
+      }
+    }
+
+    if (window.naptureAPI && typeof window.naptureAPI.onUpdateDownloadState === 'function') {
+      window.naptureAPI.onUpdateDownloadState((state) => {
+        if (!latestUpdateResult || !latestUpdateResult.updateAvailable || latestUpdateResult.manual) return;
+        applyBackgroundUpdateState(state);
+      });
     }
 
     if (btnCheckUpdate) {
@@ -1151,20 +1212,23 @@ PAGE_DATA.releaseNotesSource
           return;
         }
 
-        // If an update is already ready, download, install and restart in one go.
+        // If an update is already ready, install and restart. A verified
+        // background copy makes this a restart-only step; otherwise this
+        // falls back to downloading the package in the foreground.
         if (btnCheckUpdate.dataset.action === 'install') {
           const progressWrap = document.getElementById('update-card-progress');
           const progressBar = document.getElementById('update-progress-bar-inner');
           const progressPercent = document.getElementById('update-progress-percent');
           const progressStatus = document.getElementById('update-progress-status');
+          const backgroundReady = !!(latestUpdateResult && latestUpdateResult.background_download && latestUpdateResult.background_download.state === 'ready');
 
           btnCheckUpdate.disabled = true;
           if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Installing...';
-          if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge info">Downloading the update package...</span>';
+          if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge info">' + (backgroundReady ? 'Restarting to finish the update...' : 'Downloading the update package...') + '</span>';
           if (progressWrap) progressWrap.style.display = 'block';
-          if (progressBar) progressBar.style.width = '0%';
-          if (progressPercent) progressPercent.textContent = '0%';
-          if (progressStatus) progressStatus.textContent = 'Downloading update package...';
+          if (progressBar) progressBar.style.width = backgroundReady ? '100%' : '0%';
+          if (progressPercent) progressPercent.textContent = backgroundReady ? '100%' : '0%';
+          if (progressStatus) progressStatus.textContent = backgroundReady ? 'Installing the downloaded update...' : 'Downloading update package...';
 
           let unsubscribe = null;
           const stopProgress = () => {
@@ -1232,6 +1296,7 @@ PAGE_DATA.releaseNotesSource
           window.naptureAPI.checkForUpdates().then((res) => {
             btnCheckUpdate.classList.remove('checking');
             btnCheckUpdate.disabled = false;
+            latestUpdateResult = res || null;
             
             if (res.updateAvailable && res.manual) {
               const manualUrl = res.installer_url || res.release_url;
@@ -1270,10 +1335,14 @@ PAGE_DATA.releaseNotesSource
                 updateCardNotes.style.display = 'block';
                 updateCardNotes.innerHTML = '<strong>Release Notes:</strong>' + renderUpdateNotes(res.release_notes);
               }
+              if (res.background_download && res.background_download.state && res.background_download.state !== 'idle') {
+                applyBackgroundUpdateState(res.background_download);
+              }
             } else if (res.error) {
               if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Check Again';
               if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge error">Unable to check: ' + res.error + '</span>';
             } else {
+              latestUpdateResult = null;
               delete btnCheckUpdate.dataset.action;
               btnCheckUpdate.classList.remove('btn-success', 'nb-btn--success');
               btnCheckUpdate.classList.add('btn-primary', 'nb-btn--primary');

@@ -29,7 +29,8 @@ module.exports = function registerPreferencesIpc(deps) {
     ensureLinuxDesktopFile,
     registerWindowsBrowser,
     getSettingsWindow,
-    getAdblockCustomFilterReloader
+    getAdblockCustomFilterReloader,
+    onAutoInstallSettingChanged
   } = deps;
 
 ipcMain.handle('get-settings', () => {
@@ -255,6 +256,9 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   }
   const res = setSetting(key, value);
   setSetting('settings_last_modified', Date.now());
+  if (key === 'autoInstallUpdates' && typeof onAutoInstallSettingChanged === 'function') {
+    try { onAutoInstallSettingChanged(value); } catch (e) {}
+  }
   if (key === 'performanceMode') {
     setSetting('batterySaver', value === 'battery_saver');
     applyPerformanceMode(value);
