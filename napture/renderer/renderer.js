@@ -3281,14 +3281,14 @@ function refreshAdblockSiteState(force) {
 
 // The badge and the three-dot Permissions entry open the same hover menu, so
 // "Allow" or "Block" is never more than one click from the link bar.
-function openPermissionMenu(anchor) {
+function openPermissionMenu(anchor, anchorRect) {
   const items = window.NapturePageActions && typeof window.NapturePageActions.buildPermissionMenu === 'function'
     ? window.NapturePageActions.buildPermissionMenu(sitePermissionsState.list)
     : [];
-  if (!anchor || !items.length) return;
-  if (typeof closeAllPopups === 'function') closeAllPopups(anchor);
+  if ((!anchor && !anchorRect) || !items.length) return;
+  if (typeof closeAllPopups === 'function') closeAllPopups(anchor || 'linkbar-permission-menu', { keepOmnibarPopup: linkbarOverlayOpen });
   if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
-    const rect = anchor.getBoundingClientRect();
+    const rect = anchorRect || anchor.getBoundingClientRect();
     window.naptureAPI.showTabContextMenu(items, {
       x: Math.max(8, Math.round(rect.left)),
       y: Math.round(rect.bottom + 6)
@@ -3308,13 +3308,14 @@ function buildSecurityMenuItems() {
   });
 }
 
-function openSecurityMenu() {
-  if (!securityBadge || isToolbarCustomizing) return;
-  const rect = securityBadge.getBoundingClientRect();
+function openSecurityMenu(anchorRect) {
+  if (isToolbarCustomizing) return;
+  const rect = anchorRect || (securityBadge && securityBadge.getBoundingClientRect());
+  if (!rect) return;
   const showMenu = () => {
     const items = buildSecurityMenuItems();
     if (!items.length) return;
-    if (typeof closeAllPopups === 'function') closeAllPopups(securityBadge);
+    if (typeof closeAllPopups === 'function') closeAllPopups(securityBadge || 'linkbar-security-menu', { keepOmnibarPopup: linkbarOverlayOpen });
     if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
       window.naptureAPI.showTabContextMenu(items, {
         x: Math.max(8, Math.round(rect.left)),
@@ -3359,18 +3360,19 @@ function updateSitePermission(name, decision) {
     });
 }
 
-function openPageActionsMenu() {
-  if (!pageActionsBtn || isToolbarCustomizing) return;
+function openPageActionsMenu(anchorRect) {
+  if (isToolbarCustomizing) return;
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   if (!activeTab || isWelcomeUrl(activeTab.url) || isInternalUrl(activeTab.url)) return;
   // The cached list is kept current on every navigation and by the
   // site-data-changed broadcast, so the menu opens without a round trip.
   const items = buildPageActionsMenuItems();
   if (!items.length) return;
+  const rect = anchorRect || (pageActionsBtn && pageActionsBtn.getBoundingClientRect());
+  if (!rect) return;
 
-  if (typeof closeAllPopups === 'function') closeAllPopups(pageActionsBtn);
+  if (typeof closeAllPopups === 'function') closeAllPopups(pageActionsBtn || 'linkbar-page-actions-menu', { keepOmnibarPopup: linkbarOverlayOpen });
   if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
-    const rect = pageActionsBtn.getBoundingClientRect();
     window.naptureAPI.showTabContextMenu(items, {
       x: Math.max(8, Math.round(rect.right - 215)),
       y: Math.round(rect.bottom + 6)
@@ -4872,6 +4874,86 @@ if (addressDisplay) {
   });
 }
 
+// The link bar in a collapsed vertical panel shows only a search icon in the
+// chrome DOM. The expanded bar must sit above the page WebContentsView, so
+// hovering the icon opens it in the native omnibar overlay instead of trying
+// to expand inside the clipped chrome renderer.
+let lastCollapsedLinkbarOpenAt = 0;
+let linkbarOverlayOpen = false;
+
+function isCollapsedLinkbarWidget(widget) {
+  if (!widget || !widget.closest) return false;
+  if (widget.closest('#sidebar') && document.body.classList.contains('sidebar-collapsed')) return true;
+  return !!widget.closest('.chrome-panel--vertical.panel-collapsed');
+}
+
+// The overlay view sits above the page, so it cannot reuse the chrome DOM
+// directly. Send a snapshot of the real link-bar markup (same ids, classes,
+// lock/site-settings button, badges, zoom and page actions), then rebuild the
+// dropdown in the existing native suggestions view.
+function buildLinkbarPopupHtml(side) {
+  const activeTab = (typeof tabs !== 'undefined' && Array.isArray(tabs))
+    ? tabs.find((tab) => tab.id === activeTabId)
+    : null;
+  const url = (activeTab && activeTab.url) || (addressInput && addressInput.value) || '';
+  const translated = typeof t === 'function' ? t('search_or_type_url') : '';
+  const placeholder = escapeHtml(translated && translated !== 'search_or_type_url' ? translated : 'Search or type URL...');
+  const lockSvg = '<svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>';
+  const securityHtml = securityBadge
+    ? securityBadge.outerHTML
+    : '<button type="button" class="address-icon" id="security-badge" aria-haspopup="menu" title="Site information" aria-label="Site information">' + lockSvg + '</button>';
+  const containerBadgeHtml = containerBadgeEl ? containerBadgeEl.outerHTML : '';
+  let displayHtml = addressDisplay ? addressDisplay.innerHTML : '';
+  if (!displayHtml) {
+    const formatted = formatUrlDisplay(url, activeTab && activeTab.title);
+    displayHtml = '<span class="url-domain">' + escapeHtml(formatted.domain) + '</span>' +
+      '<span class="url-name">' + escapeHtml(formatted.name) + '</span>';
+  }
+  const permissionHtml = permissionBadgesEl ? permissionBadgesEl.outerHTML : '';
+  const zoomHtml = zoomControl ? zoomControl.outerHTML : '';
+  const loadingHtml = loadingIndicator
+    ? loadingIndicator.outerHTML
+    : '<div id="loading-indicator" class="loading-spinner hidden"></div>';
+  const pageActionsHtml = pageActionsBtn ? pageActionsBtn.outerHTML : '';
+  return '<div id="address-container" data-side="' + (side === 'right' ? 'right' : 'left') + '">' +
+    securityHtml +
+    containerBadgeHtml +
+    '<div id="address-display" class="address-display">' + displayHtml + '</div>' +
+    '<input type="text" id="address-input" class="hidden" placeholder="' + placeholder + '" autocomplete="off" value="' + escapeHtml(String(url)) + '">' +
+    permissionHtml +
+    zoomHtml +
+    loadingHtml +
+    pageActionsHtml +
+  '</div>';
+}
+
+function openCollapsedLinkbarPopup(widget) {
+  if (isToolbarCustomizing || document.body.classList.contains('panel-edit-mode')) return;
+  if (!window.naptureAPI || typeof window.naptureAPI.toggleOmnibarPopup !== 'function') return;
+  const now = Date.now();
+  if (now - lastCollapsedLinkbarOpenAt < 200) return;
+  const container = widget.querySelector('#address-container') || widget;
+  const rect = container.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return;
+  const panel = widget.closest('.chrome-panel');
+  const side = panel && panel.dataset.edge === 'right' ? 'right' : 'left';
+  lastCollapsedLinkbarOpenAt = now;
+  linkbarOverlayOpen = true;
+  window.naptureAPI.toggleOmnibarPopup({
+    type: 'linkbar',
+    rect: { top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+    data: { html: buildLinkbarPopupHtml(side), side }
+  });
+}
+
+document.addEventListener('mouseover', (event) => {
+  if (isToolbarCustomizing || document.body.classList.contains('panel-edit-mode')) return;
+  const target = event.target;
+  const widget = target && target.closest ? target.closest('.panel-widget--urlbar') : null;
+  if (!widget || !isCollapsedLinkbarWidget(widget)) return;
+  openCollapsedLinkbarPopup(widget);
+});
+
 if (zoomIndicator) {
   zoomIndicator.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -4898,6 +4980,18 @@ if (zoomControl) {
 }
 
 if (addressContainer) {
+  // Clicking the bar itself (including the search icon it shows in a
+  // collapsed vertical panel) opens the address input just like the display.
+  addressContainer.addEventListener('click', (e) => {
+    if (isToolbarCustomizing) return;
+    const urlbarWidget = addressContainer.closest ? addressContainer.closest('.panel-widget--urlbar') : null;
+    if (urlbarWidget && isCollapsedLinkbarWidget(urlbarWidget)) return;
+    if (e.target && e.target.closest && e.target.closest('button, #address-input, #address-suggestions')) return;
+    if (addressInput && !addressInput.classList.contains('hidden')) return;
+    e.stopPropagation();
+    showAddressInput();
+  });
+
   // Middle-click paste: load the clipboard straight from the address bar
   // instead of making the user paste, then press Enter.
   addressContainer.addEventListener('auxclick', (e) => {
@@ -5543,6 +5637,13 @@ if (window.naptureAPI && window.naptureAPI.onSuggestionSelected) {
     if (addressInput) {
       addressInput.value = sug;
       hideAddressSuggestions();
+      if (linkbarOverlayOpen) {
+        linkbarOverlayOpen = false;
+        if (window.naptureAPI.updateSuggestionsOverlay) {
+          window.naptureAPI.updateSuggestionsOverlay({ suggestions: [], bounds: { x: 0, y: 0, width: 0 } });
+        }
+        if (window.naptureAPI.hideOmnibarPopup) window.naptureAPI.hideOmnibarPopup();
+      }
       handleAddressSubmit();
     }
   });
@@ -6406,7 +6507,7 @@ function showPanel(panel) {
   }
 }
 
-function closeAllPopups(exceptPanel = null) {
+function closeAllPopups(exceptPanel = null, options = {}) {
   const naptureMainMenu = document.getElementById('napture-main-menu');
   const downloadsPanel = document.getElementById('downloads-panel');
   const quickMenuPanel = document.getElementById('quick-menu-panel');
@@ -6426,7 +6527,7 @@ function closeAllPopups(exceptPanel = null) {
   if (omnibarDownloadsPopup && omnibarDownloadsPopup !== exceptPanel) omnibarDownloadsPopup.classList.add('hidden');
   if (omnibarHistoryPopup && omnibarHistoryPopup !== exceptPanel) omnibarHistoryPopup.classList.add('hidden');
 
-  if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
+  if (!options.keepOmnibarPopup && window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
     window.naptureAPI.hideOmnibarPopup();
   }
   if (window.naptureAPI && window.naptureAPI.hideExtensionPopup) {
@@ -9387,6 +9488,20 @@ if (headerBarEl) {
 // Actions dispatched by the native context-menu overlay.
 if (window.naptureAPI && window.naptureAPI.onTabContextMenuAction) {
   window.naptureAPI.onTabContextMenuAction((action, payload) => {
+    if (action === 'linkbar-container-pick' && payload && payload.containerId) {
+      applyContainerChoice(payload.containerId, {
+        mode: 'reopen',
+        url: payload.url,
+        switchTo: true,
+        closeTabId: payload.closeTabId || null,
+        siteUrl: ''
+      });
+      return;
+    }
+    if (action === 'linkbar-container-manage') {
+      openContainerSettings();
+      return;
+    }
     if (typeof action === 'string' && action.indexOf('page-actions-') === 0) {
       handlePageAction(action, payload);
       return;
@@ -9768,6 +9883,81 @@ document.addEventListener('click', (e) => {
 // Handle actions dispatched from the native omnibar overlay popup
 if (window.naptureAPI && window.naptureAPI.onOmnibarPopupAction) {
   window.naptureAPI.onOmnibarPopupAction(({ action, data }) => {
+    if (action === 'linkbar-submit' && data && typeof data.value === 'string') {
+      const value = data.value.trim();
+      if (!value) return;
+      linkbarOverlayOpen = false;
+      navigateToQuery(value);
+      return;
+    }
+    if (action === 'linkbar-close') {
+      linkbarOverlayOpen = false;
+      lastCollapsedLinkbarOpenAt = Date.now();
+      return;
+    }
+    if (action === 'linkbar-security-menu') {
+      // The link bar stays open while its own menu is in use.
+      openSecurityMenu(data && data.anchor);
+      return;
+    }
+    if (action === 'linkbar-page-actions-menu') {
+      openPageActionsMenu(data && data.anchor);
+      return;
+    }
+    if (action === 'linkbar-permission-menu') {
+      openPermissionMenu(null, data && data.anchor);
+      return;
+    }
+    if (action === 'linkbar-container-menu') {
+      const activeTab = tabs.find((tab) => tab.id === activeTabId);
+      if (!activeTab || !getContainerForTab(activeTab)) return;
+      const anchorRect = data && data.anchor;
+      if (anchorRect && window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+        // Show the containers in the native menu view so the link bar stays
+        // open; the overlay picker would replace the bar in the same view.
+        const safeColor = (value) => {
+          const raw = String(value || '').trim();
+          return /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\))$/i.test(raw)
+            ? raw
+            : 'var(--accent, #7f8cff)';
+        };
+        const containerIcon = (color) => '<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + safeColor(color) + '"></span>';
+        const payload = (containerId) => ({ containerId, url: activeTab.url, closeTabId: activeTab.id });
+        const items = [
+          {
+            label: t('no_container'),
+            action: 'linkbar-container-pick',
+            payload: payload(DEFAULT_CONTAINER_ID),
+            icon: containerIcon(null)
+          },
+          ...containerList.map((container) => ({
+            label: container.name,
+            action: 'linkbar-container-pick',
+            payload: payload(String(container.id)),
+            icon: containerIcon(container.color)
+          })),
+          { type: 'separator' },
+          {
+            label: t('manage_containers'),
+            action: 'linkbar-container-manage'
+          }
+        ];
+        window.naptureAPI.showTabContextMenu(items, {
+          x: Math.max(8, Math.round(anchorRect.left)),
+          y: Math.round(anchorRect.bottom + 6)
+        });
+        return;
+      }
+      const anchor = anchorRect
+        ? { getBoundingClientRect: () => ({ left: anchorRect.left, right: anchorRect.right, top: anchorRect.top, bottom: anchorRect.bottom, width: anchorRect.width, height: anchorRect.height }) }
+        : containerBadgeEl;
+      openContainerPicker({ mode: 'reopen', url: activeTab.url, closeTabId: activeTab.id, anchor });
+      return;
+    }
+    if (action === 'linkbar-zoom-reset') {
+      if (window.naptureAPI && window.naptureAPI.zoomReset) window.naptureAPI.zoomReset();
+      return;
+    }
     if (action === 'container-pick' && data && data.containerId) {
       const state = { ...containerPickerState };
       containerPickerOverlayActive = false;

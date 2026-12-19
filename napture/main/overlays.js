@@ -97,6 +97,14 @@ function hideContextMenu(win) {
             win.webContents.send('context-menu-closed');
           }
         } catch (e) {}
+        // Let the open link bar know its menu is gone so it can close normally
+        // (or stay put while the pointer is still on the bar).
+        if (state.activeOmnibarPopupType === 'linkbar' && state.omnibarPopupView &&
+            state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) {
+          state.omnibarPopupView.webContents.executeJavaScript(
+            "if (window.setLinkbarContextMenuOpen) window.setLinkbarContextMenuOpen(false);"
+          ).catch(() => {});
+        }
       }
     } catch (e) {
       console.error('[ContextMenu] hideContextMenu error:', e);
@@ -113,6 +121,7 @@ function hideOmnibarPopup(win) {
   if (!state) return;
   const wasVisible = !!state.isOmnibarPopupVisible;
   const wasActiveWidgets = state.activeOmnibarPopupType === 'active-widgets';
+  const wasLinkbar = state.activeOmnibarPopupType === 'linkbar';
   state.isOmnibarPopupVisible = false;
   state.activeOmnibarPopupType = null;
   state.pendingOmnibarPopup = null;
@@ -120,6 +129,14 @@ function hideOmnibarPopup(win) {
   // this is what restores the compact icons after a failed native menu.
   if (wasVisible && wasActiveWidgets && win.webContents && !win.webContents.isDestroyed()) {
     win.webContents.send('active-widgets-overlay-closed');
+  }
+  // Let the chrome renderer reset its hover throttle so the bar does not
+  // immediately reopen under a stationary pointer after Escape or a tab switch.
+  if (wasVisible && wasLinkbar && win.webContents && !win.webContents.isDestroyed()) {
+    win.webContents.send('omnibar-popup-action', { action: 'linkbar-close', data: null });
+  }
+  if (wasLinkbar) {
+    hideSuggestionsView(win);
   }
   if (state.omnibarPopupView) {
     try {
@@ -551,6 +568,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
 
   const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
   const activeWidgets = type === 'active-widgets';
+  const linkbar = type === 'linkbar';
 
   // The Active Widgets menu is already open and the chrome sent a fresh
   // snapshot (a media control was used, artwork changed, ...). Patch the open
@@ -576,7 +594,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
   let menuItemCount = 0;
   let menuDividerCount = 0;
 
-  if (activeWidgets) {
+  if (activeWidgets || linkbar) {
     htmlItems = popupData && typeof popupData.html === 'string' ? popupData.html : '';
   } else if (type === 'downloads') {
     const downloadsMenu = buildDownloadsMenuContent();
@@ -698,8 +716,37 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
 
   let x = winContentBounds.width - menuWidth - 10;
   let y = 54;
+  let linkbarBounds = null;
+  let linkbarMeta = null;
 
-  if (activeWidgets) {
+  if (linkbar) {
+    // The collapsed rail icon is in the chrome renderer, behind the page view.
+    // Show the expanded bar as a fixed-size native view over the page: an
+    // inner 320x36 bar plus 8px of transparent shadow padding.
+    const pad = 8;
+    const barWidth = Math.min(320, Math.max(200, winContentBounds.width - 24));
+    const barHeight = 36;
+    const side = popupData && popupData.side === 'right' ? 'right' : 'left';
+    const iconRect = rect && Number.isFinite(rect.left)
+      ? rect
+      : { left: 8, right: 40, top: 52, bottom: 84 };
+    const iconRight = Number.isFinite(iconRect.right) ? iconRect.right : iconRect.left + 32;
+    const iconTop = Number.isFinite(iconRect.top) ? iconRect.top : 52;
+    const iconBottom = Number.isFinite(iconRect.bottom) ? iconRect.bottom : iconTop + 32;
+    const width = barWidth + pad * 2;
+    const height = barHeight + pad * 2;
+    let linkX = side === 'right' ? iconRight - barWidth - pad : iconRect.left - pad;
+    let linkY = Math.round(((iconTop + iconBottom) / 2) - barHeight / 2) - pad;
+    linkX = Math.max(0, Math.min(Math.round(linkX), Math.max(0, winContentBounds.width - width)));
+    linkY = Math.max(0, Math.min(Math.round(linkY), Math.max(0, winContentBounds.height - height)));
+    linkbarBounds = { x: linkX, y: linkY, width, height };
+    // Window coordinates of the inner address bar. The overlay uses them to
+    // place the suggestion dropdown and the site menus under the right control.
+    linkbarMeta = {
+      pad,
+      barRect: { x: linkX + pad, y: linkY + pad, width: barWidth, height: barHeight }
+    };
+  } else if (activeWidgets) {
     const placement = popupData && popupData.placement;
     const position = activeWidgetPopupPosition(winContentBounds, rect, menuWidth, menuHeight, placement);
     x = position.x;
@@ -730,14 +777,17 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
   // the popup reports its measured height. Opening at the item-count estimate
   // showed a menu that was too short (a download row is about twice as tall as
   // an item) and, near the screen edge, too low: its bottom was clipped.
-  omnibarPopupView.setBounds({ x, y, width: menuWidth, height: activeWidgets ? menuHeight : 1 });
+  omnibarPopupView.setBounds(linkbarBounds || { x, y, width: menuWidth, height: activeWidgets ? menuHeight : 1 });
   if (state.activeOmnibarPopupType === 'active-widgets' && type !== 'active-widgets' && win.webContents && !win.webContents.isDestroyed()) {
     win.webContents.send('active-widgets-overlay-closed');
+  }
+  if (state.activeOmnibarPopupType === 'linkbar' && type !== 'linkbar' && win.webContents && !win.webContents.isDestroyed()) {
+    win.webContents.send('omnibar-popup-action', { action: 'linkbar-close', data: null });
   }
   state.isOmnibarPopupVisible = true;
   state.activeOmnibarPopupType = type;
 
-  const argsArray = [htmlItems, isLight, paletteTokens, type];
+  const argsArray = [htmlItems, isLight, paletteTokens, type, linkbarMeta];
 
   const updateScript = `(function() {
     const args = ${JSON.stringify(argsArray)};
@@ -1362,6 +1412,14 @@ function showCustomContextMenu(template, x, y, webContentsTarget, options) {
     }
     contextMenuView.setBounds({ x: finalX, y: finalY, width: menuWidth, height: menuHeight });
     state.isContextMenuVisible = true;
+    // A menu opened from the link bar sits beside it: keep the bar open and
+    // stop its hover-close until the menu hides.
+    if (state.activeOmnibarPopupType === 'linkbar' && state.omnibarPopupView &&
+        state.omnibarPopupView.webContents && !state.omnibarPopupView.webContents.isDestroyed()) {
+      state.omnibarPopupView.webContents.executeJavaScript(
+        "if (window.setLinkbarContextMenuOpen) window.setLinkbarContextMenuOpen(true);"
+      ).catch(() => {});
+    }
     if (typeof contextMenuView.webContents.invalidate === 'function') {
       try { contextMenuView.webContents.invalidate(); } catch(e) {}
     }

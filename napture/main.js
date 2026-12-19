@@ -2492,6 +2492,13 @@ function initSuggestionsView(win, state) {
     if (!win || win.isDestroyed() || !win.isFocused()) return;
     const bounds = state.suggestionsView.getBounds();
     if (!bounds || !bounds.width || !bounds.height) return;
+    const linkbarOverlay = state.activeOmnibarPopupType === 'linkbar' &&
+      state.omnibarPopupView && state.omnibarPopupView.webContents &&
+      !state.omnibarPopupView.webContents.isDestroyed();
+    if (linkbarOverlay) {
+      try { state.omnibarPopupView.webContents.focus(); } catch (e) {}
+      return;
+    }
     try { win.webContents.focus(); } catch (e) {}
   });
 }

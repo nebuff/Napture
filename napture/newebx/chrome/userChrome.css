@@ -486,7 +486,7 @@ body.has-light-theme #address-container.is-editing {
   box-shadow: 0 0 0 3px rgba(127, 140, 255, 0.22), 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
-/* Address / Search Bar (Link Bar) Gradient Loading Bar */
+/* Address / Search Bar (Link Bar) Loading Bar: a flat accent line. */
 .address-loading-bar {
   position: absolute;
   bottom: 0;
@@ -507,30 +507,13 @@ body.has-light-theme #address-container.is-editing {
 #address-container.is-loading .address-loading-bar {
   opacity: 1;
   transform: scaleY(1);
-  background: linear-gradient(90deg, #6366f1 0%, #7f8cff 25%, #c084fc 50%, #f472b6 75%, #38bdf8 100%);
-  background-size: 200% 100%;
-  animation: naptureAddressLoading 1.6s ease-in-out infinite alternate;
-  box-shadow: 0 0 10px rgba(127, 140, 255, 0.6), 0 0 4px rgba(244, 114, 182, 0.4);
+  background: var(--accent);
 }
 
-@keyframes naptureAddressLoading {
-  0% {
-    background-position: 0% 50%;
-  }
-  100% {
-    background-position: 100% 50%;
-  }
-}
-
-/* Subtle glowing gradient aura on address container during loading/refreshing */
+/* Plain accent edge on the address container while a page loads. */
 #address-container.is-loading {
-  border-color: rgba(127, 140, 255, 0.45);
-  box-shadow: 0 0 14px rgba(127, 140, 255, 0.22), inset 0 0 8px rgba(168, 85, 247, 0.1);
-}
-
-body.has-light-theme #address-container.is-loading {
-  border-color: rgba(127, 140, 255, 0.6);
-  box-shadow: 0 0 14px rgba(127, 140, 255, 0.25), inset 0 0 8px rgba(168, 85, 247, 0.08);
+  border-color: var(--accent);
+  box-shadow: none;
 }
 
 /* Reload Icon Rotation on Loading/Refreshing */
@@ -9063,4 +9046,117 @@ body.is-auto-hide-layout-moving #main-container {
   left: 0;
   right: 0;
   height: var(--nb-autohide-peek);
+}
+
+/* --------------------------------------------------------------------------
+   Link bar in a collapsed vertical panel
+   --------------------------------------------------------------------------
+   When the address bar lives in a collapsed left/right panel it becomes a
+   search icon in the rail. Hovering the icon opens the expanded bar in a
+   native overlay above the page (see renderer.js), so the chrome DOM keeps
+   only the icon. */
+body.sidebar-collapsed #sidebar .panel-widget--urlbar,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar {
+  position: relative;
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  margin-left: auto;
+  margin-right: auto;
+  justify-content: center;
+  overflow: visible;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container {
+  position: relative;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  border-radius: var(--nb-radius-chrome);
+  cursor: pointer;
+  overflow: visible;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container:hover,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container:hover {
+  background-color: var(--bg-hover);
+  border-color: transparent;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container:active,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container:active {
+  transform: scale(0.92);
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container::before,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container::before {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  background-color: var(--text-secondary);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10.5' cy='10.5' r='7'/%3E%3Cline x1='21' y1='21' x2='16.2' y2='16.2'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10.5' cy='10.5' r='7'/%3E%3Cline x1='21' y1='21' x2='16.2' y2='16.2'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  pointer-events: none;
+  transition: background-color 0.15s ease;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container:hover::before,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container:hover::before {
+  background-color: var(--text-primary);
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container > *,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container > * {
+  display: none !important;
+}
+
+/* A collapsed extra vertical panel with the link bar widens just enough for
+   its search icon, so the icon has a real hit target. */
+.chrome-panel--vertical.panel-collapsed:has(> .panel-widgets > .panel-widget--urlbar),
+.chrome-panel--vertical.panel-collapsed:has(> .panel-actions > .panel-widget--urlbar) {
+  width: 36px !important;
+  min-width: 36px !important;
+  max-width: 36px !important;
+  overflow: visible;
+}
+
+.chrome-panel--vertical.panel-collapsed:has(> .panel-widgets > .panel-widget--urlbar) > .panel-widgets,
+.chrome-panel--vertical.panel-collapsed:has(> .panel-actions > .panel-widget--urlbar) > .panel-actions {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+  margin-left: 0;
+  margin-right: 0;
+  padding: 0;
+  overflow: visible !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+  flex: 0 0 auto;
+}
+
+.chrome-panel--vertical.panel-collapsed:has(> .panel-widgets > .panel-widget--urlbar) > .panel-widgets > :not(.panel-widget--urlbar),
+.chrome-panel--vertical.panel-collapsed:has(> .panel-actions > .panel-widget--urlbar) > .panel-actions > :not(.panel-widget--urlbar) {
+  display: none !important;
 }

@@ -115,25 +115,342 @@ document.addEventListener('click', (e) => {
   }
 });
 
+let linkbarCloseTimer = null;
+let linkbarCloseAnimationTimer = null;
+let linkbarClosing = false;
+let linkbarContextMenuOpen = false;
+let linkbarPointerInside = false;
+let linkbarInputFocused = false;
+let linkbarMeta = null;
+let linkbarEditing = false;
+let linkbarSuggestionList = [];
+let linkbarSuggestionIndex = -1;
+let linkbarSuggestionRequest = 0;
+let linkbarSuggestionDebounce = null;
+let linkbarSuggestionsVisible = false;
+
+function clearLinkbarCloseTimer() {
+  if (linkbarCloseTimer) {
+    clearTimeout(linkbarCloseTimer);
+    linkbarCloseTimer = null;
+  }
+}
+
+function clearLinkbarSuggestionTimer() {
+  if (linkbarSuggestionDebounce) {
+    clearTimeout(linkbarSuggestionDebounce);
+    linkbarSuggestionDebounce = null;
+  }
+}
+
+function scheduleLinkbarClose() {
+  if (document.body.dataset.overlayType !== 'linkbar') return;
+  if (linkbarContextMenuOpen) return;
+  clearLinkbarCloseTimer();
+  linkbarCloseTimer = setTimeout(() => {
+    linkbarCloseTimer = null;
+    if (document.body.dataset.overlayType !== 'linkbar') return;
+    if (linkbarInputFocused || linkbarPointerInside || linkbarContextMenuOpen) return;
+    closeLinkbarAnimated();
+  }, 180);
+}
+
+// Main reports the native context menu state. The bar's own menus sit beside
+// it, so the bar must stay open until the menu is gone; then it closes normally
+// if the pointer is no longer over it.
+window.setLinkbarContextMenuOpen = function(open) {
+  if (document.body.dataset.overlayType !== 'linkbar') {
+    linkbarContextMenuOpen = false;
+    return;
+  }
+  linkbarContextMenuOpen = !!open;
+  if (linkbarContextMenuOpen) {
+    clearLinkbarCloseTimer();
+    clearLinkbarCloseAnimation();
+    return;
+  }
+  if (!linkbarInputFocused && !linkbarPointerInside) scheduleLinkbarClose();
+};
+
+function clearLinkbarCloseAnimation() {
+  if (linkbarCloseAnimationTimer) {
+    clearTimeout(linkbarCloseAnimationTimer);
+    linkbarCloseAnimationTimer = null;
+  }
+  if (linkbarClosing) {
+    const container = document.getElementById('popup-container');
+    if (container) container.classList.remove('is-closing');
+  }
+  linkbarClosing = false;
+}
+
+// Play the bar shrinking back into the search icon before the native view
+// hides, so closing mirrors the expand animation.
+function closeLinkbarAnimated() {
+  if (document.body.dataset.overlayType !== 'linkbar') {
+    triggerAction('linkbar-close');
+    return;
+  }
+  if (linkbarClosing || linkbarContextMenuOpen) return;
+  const container = document.getElementById('popup-container');
+  const bar = container ? container.querySelector('#address-container') : null;
+  if (!container || !bar) {
+    triggerAction('linkbar-close');
+    return;
+  }
+  clearLinkbarCloseTimer();
+  hideLinkbarSuggestions();
+  linkbarClosing = true;
+  container.classList.add('is-closing');
+  const finish = () => {
+    if (!linkbarClosing) return;
+    if (linkbarCloseAnimationTimer) {
+      clearTimeout(linkbarCloseAnimationTimer);
+      linkbarCloseAnimationTimer = null;
+    }
+    linkbarClosing = false;
+    container.classList.remove('is-closing');
+    triggerAction('linkbar-close');
+  };
+  bar.addEventListener('animationend', (event) => {
+    if (event.animationName === 'linkbar-popup-collapse') finish();
+  }, { once: true });
+  linkbarCloseAnimationTimer = setTimeout(finish, 240);
+}
+
+// Convert an element rect inside the overlay document into window coordinates.
+// The native view places the 36px bar at meta.barRect, with meta.pad transparent
+// pixels around it for the shadow.
+function linkbarWindowRect(localRect) {
+  if (!linkbarMeta || !linkbarMeta.barRect || !localRect) return null;
+  const pad = Number(linkbarMeta.pad) || 8;
+  const b = linkbarMeta.barRect;
+  const left = Math.round(b.x + localRect.left - pad);
+  const top = Math.round(b.y + localRect.top - pad);
+  const right = Math.round(b.x + localRect.right - pad);
+  const bottom = Math.round(b.y + localRect.bottom - pad);
+  return { x: left, y: top, left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
+function linkbarPopupPalette() {
+  const tokens = (window.NaptureSitePalette && window.NaptureSitePalette.POPUP_TOKENS) || [];
+  const palette = {};
+  let any = false;
+  tokens.forEach((name) => {
+    const value = document.documentElement.style.getPropertyValue(name) || document.body.style.getPropertyValue(name);
+    if (value) {
+      palette[name] = value;
+      any = true;
+    }
+  });
+  return any ? palette : null;
+}
+
+function hideLinkbarSuggestions(notify) {
+  clearLinkbarSuggestionTimer();
+  linkbarSuggestionRequest++;
+  const wasVisible = linkbarSuggestionsVisible;
+  linkbarSuggestionList = [];
+  linkbarSuggestionIndex = -1;
+  linkbarSuggestionsVisible = false;
+  if (notify !== false && wasVisible && window.naptureAPI && typeof window.naptureAPI.updateSuggestionsOverlay === 'function') {
+    window.naptureAPI.updateSuggestionsOverlay({ suggestions: [], bounds: { x: 0, y: 0, width: 0 } });
+  }
+}
+
+function renderLinkbarSuggestions() {
+  if (!linkbarMeta || !linkbarMeta.barRect || linkbarSuggestionList.length === 0) {
+    hideLinkbarSuggestions();
+    return;
+  }
+  if (!window.naptureAPI || typeof window.naptureAPI.updateSuggestionsOverlay !== 'function') {
+    linkbarSuggestionsVisible = false;
+    return;
+  }
+  linkbarSuggestionsVisible = true;
+  const bar = linkbarMeta.barRect;
+  window.naptureAPI.updateSuggestionsOverlay({
+    suggestions: linkbarSuggestionList,
+    bounds: { x: bar.x, y: bar.y, width: bar.width, height: bar.height },
+    isLight: document.body.classList.contains('light-theme'),
+    selectedIndex: linkbarSuggestionIndex,
+    palette: linkbarPopupPalette()
+  });
+}
+
+function requestLinkbarSuggestions(typed, val) {
+  clearLinkbarSuggestionTimer();
+  linkbarSuggestionRequest++;
+  const requestId = linkbarSuggestionRequest;
+  if (!val || val.includes('://') || val.includes('/') || /^[a-z][a-z0-9+.-]*:/i.test(val) ||
+      /^(about|settings|keyboard|shortcuts|welcome|start|newtab|history)$/i.test(val)) {
+    hideLinkbarSuggestions();
+    return;
+  }
+  if (!window.naptureAPI || typeof window.naptureAPI.getSuggestions !== 'function') return;
+  linkbarSuggestionDebounce = setTimeout(() => {
+    linkbarSuggestionDebounce = null;
+    window.naptureAPI.getSuggestions(val).then((data) => {
+      if (requestId !== linkbarSuggestionRequest) return;
+      if (document.body.dataset.overlayType !== 'linkbar' || !linkbarEditing) return;
+      const input = document.getElementById('address-input');
+      if (!input || input.value !== typed) return;
+      const list = data && Array.isArray(data[1])
+        ? data[1].filter((item) => typeof item === 'string' && item.trim())
+        : [];
+      linkbarSuggestionList = list;
+      linkbarSuggestionIndex = -1;
+      if (list.length > 0) renderLinkbarSuggestions();
+      else hideLinkbarSuggestions();
+    }).catch(() => {});
+  }, 60);
+}
+
+function setupLinkbarOverlay(container, meta) {
+  const bar = container.querySelector('#address-container');
+  const input = container.querySelector('#address-input');
+  if (!bar || !input) return;
+  hideLinkbarSuggestions();
+  clearLinkbarCloseTimer();
+  clearLinkbarCloseAnimation();
+  linkbarContextMenuOpen = false;
+  linkbarMeta = meta || null;
+  linkbarEditing = false;
+  linkbarPointerInside = true;
+  linkbarInputFocused = false;
+
+  const display = bar.querySelector('#address-display');
+  const securityBtn = bar.querySelector('#security-badge');
+  const containerBtn = bar.querySelector('#container-badge');
+  const zoomBtn = bar.querySelector('#zoom-indicator');
+  const pageActions = bar.querySelector('#page-actions-btn');
+  const permissionBadges = bar.querySelector('#permission-badges');
+
+  const beginEditing = () => {
+    if (linkbarEditing) return;
+    linkbarEditing = true;
+    if (display) display.classList.add('hidden');
+    input.classList.remove('hidden');
+    bar.classList.add('is-editing');
+    linkbarInputFocused = true;
+    clearLinkbarCloseTimer();
+    try { window.focus(); } catch (e) {}
+    requestAnimationFrame(() => {
+      try { input.focus(); input.select(); } catch (e) {}
+    });
+  };
+
+  bar.addEventListener('mousedown', (e) => {
+    if (e.target === input) return;
+    if (e.target && e.target.closest && e.target.closest('button')) return;
+    e.preventDefault();
+    beginEditing();
+  });
+  if (display) {
+    display.addEventListener('click', (e) => {
+      e.stopPropagation();
+      beginEditing();
+    });
+  }
+
+  input.addEventListener('focus', () => {
+    linkbarInputFocused = true;
+    clearLinkbarCloseTimer();
+    bar.classList.add('is-editing');
+    try { window.focus(); } catch (e) {}
+  });
+  input.addEventListener('blur', () => {
+    linkbarInputFocused = false;
+    scheduleLinkbarClose();
+  });
+  input.addEventListener('input', () => {
+    const typed = input.value;
+    requestLinkbarSuggestions(typed, typed.trim());
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (linkbarSuggestionList.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        linkbarSuggestionIndex = (linkbarSuggestionIndex + step + linkbarSuggestionList.length) % linkbarSuggestionList.length;
+        input.value = linkbarSuggestionList[linkbarSuggestionIndex];
+        renderLinkbarSuggestions();
+        return;
+      }
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      const value = input.value.trim();
+      if (!value) return;
+      hideLinkbarSuggestions();
+      triggerAction('linkbar-submit', { value });
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (linkbarSuggestionsVisible || linkbarSuggestionList.length > 0) {
+        hideLinkbarSuggestions();
+        return;
+      }
+      closeLinkbarAnimated();
+    }
+  });
+
+  const sendMenuAction = (action, element) => (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const anchor = element ? linkbarWindowRect(element.getBoundingClientRect()) : null;
+    triggerAction(action, anchor ? { anchor } : null);
+  };
+  if (securityBtn) securityBtn.addEventListener('click', sendMenuAction('linkbar-security-menu', securityBtn));
+  if (containerBtn) containerBtn.addEventListener('click', sendMenuAction('linkbar-container-menu', containerBtn));
+  if (pageActions) pageActions.addEventListener('click', sendMenuAction('linkbar-page-actions-menu', pageActions));
+  if (zoomBtn) {
+    zoomBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerAction('linkbar-zoom-reset');
+    });
+  }
+  if (permissionBadges) {
+    permissionBadges.addEventListener('click', (e) => {
+      const badge = e.target && e.target.closest ? e.target.closest('.permission-badge') : null;
+      if (!badge) return;
+      sendMenuAction('linkbar-permission-menu', badge)(e);
+    });
+  }
+}
+
 /**
  * The design system owns the menu skin. This only swaps the content and tells
  * the document which theme to resolve its tokens against.
  */
 window.updateContent = function(html, isLight) {
   // Third argument carries the palette tokens derived from the page tone;
-  // the fourth identifies the overlay that owns this markup.
+  // the fourth identifies the overlay that owns this markup; the fifth carries
+  // the native view geometry for the collapsed link bar.
   const palette = arguments[2];
   const overlayType = arguments[3] || '';
+  const linkbarMetaArg = arguments[4] || null;
   const container = document.getElementById('popup-container');
   if (!container) return;
+  if (document.body.dataset.overlayType === 'linkbar' && overlayType !== 'linkbar') {
+    hideLinkbarSuggestions();
+  }
   const theme = isLight ? 'light-theme' : 'dark-theme';
   document.body.className = theme;
   document.body.dataset.overlayType = overlayType;
   document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
-  container.className = overlayType === 'active-widgets'
-    ? 'active-widgets-overlay animate'
-    : 'nb-menu animate';
-  container.setAttribute('role', overlayType === 'active-widgets' ? 'dialog' : 'menu');
+  const isLinkbar = overlayType === 'linkbar';
+  container.className = isLinkbar
+    ? 'linkbar-popup-overlay'
+    : overlayType === 'active-widgets'
+      ? 'active-widgets-overlay animate'
+      : 'nb-menu animate';
+  container.setAttribute('role', (isLinkbar || overlayType === 'active-widgets') ? 'dialog' : 'menu');
   lastOverlayHover = null;
 
   const popupTokens = (window.NaptureSitePalette && window.NaptureSitePalette.POPUP_TOKENS) || [];
@@ -146,6 +463,12 @@ window.updateContent = function(html, isLight) {
   });
 
   container.innerHTML = html;
+  if (isLinkbar) {
+    setupLinkbarOverlay(container, linkbarMetaArg);
+    return;
+  }
+  linkbarMeta = null;
+  linkbarEditing = false;
   applyMenuFaviconContrast(container);
   reportHeight(true);
 };
@@ -299,6 +622,7 @@ window.refreshActiveWidgetsContent = function(html, isLight, palette) {
 let lastReportedHeight = 0;
 
 function reportHeight(force) {
+  if (document.body.dataset.overlayType === 'linkbar') return;
   requestAnimationFrame(() => {
     const container = document.getElementById('popup-container');
     if (!container || !container.childElementCount) return;
@@ -328,7 +652,8 @@ if (typeof ResizeObserver === 'function') {
   const observedContainer = document.getElementById('popup-container');
   if (observedContainer) {
     new ResizeObserver(() => {
-      if (document.body.dataset.overlayType === 'active-widgets') return;
+      const overlayType = document.body.dataset.overlayType;
+      if (overlayType === 'active-widgets' || overlayType === 'linkbar') return;
       reportHeight();
     }).observe(observedContainer);
   }
@@ -705,6 +1030,16 @@ window.showPopup = function(type, isLight) {
 
 window.hidePopup = function() {
   currentPopupType = null;
+  const wasLinkbar = document.body.dataset.overlayType === 'linkbar' || !!linkbarMeta;
+  clearLinkbarCloseTimer();
+  clearLinkbarCloseAnimation();
+  linkbarContextMenuOpen = false;
+  if (wasLinkbar) hideLinkbarSuggestions();
+  else clearLinkbarSuggestionTimer();
+  linkbarPointerInside = false;
+  linkbarInputFocused = false;
+  linkbarMeta = null;
+  linkbarEditing = false;
   document.body.dataset.overlayType = '';
   lastOverlayHover = null;
   const container = document.getElementById('popup-container');
@@ -737,13 +1072,43 @@ function reportOverlayHover(hovered) {
     window.naptureAPI.activeWidgetsOverlayHover(next);
   }
 }
-document.documentElement.addEventListener('mouseenter', () => reportOverlayHover(true));
-document.documentElement.addEventListener('mouseleave', () => reportOverlayHover(false));
-document.addEventListener('mousemove', () => reportOverlayHover(true), { passive: true });
+document.documentElement.addEventListener('mouseenter', () => {
+  reportOverlayHover(true);
+  if (document.body.dataset.overlayType === 'linkbar') {
+    if (linkbarClosing) clearLinkbarCloseAnimation();
+    linkbarPointerInside = true;
+    clearLinkbarCloseTimer();
+  }
+});
+document.documentElement.addEventListener('mouseleave', () => {
+  reportOverlayHover(false);
+  if (document.body.dataset.overlayType === 'linkbar') {
+    linkbarPointerInside = false;
+    scheduleLinkbarClose();
+  }
+});
+document.addEventListener('mousemove', () => {
+  reportOverlayHover(true);
+  if (document.body.dataset.overlayType === 'linkbar') {
+    if (linkbarClosing) clearLinkbarCloseAnimation();
+    if (!linkbarPointerInside) {
+      linkbarPointerInside = true;
+      clearLinkbarCloseTimer();
+    }
+  }
+}, { passive: true });
 
 // Global escape key listener
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (document.body.dataset.overlayType === 'linkbar') {
+      if (linkbarSuggestionsVisible || linkbarSuggestionList.length > 0) {
+        hideLinkbarSuggestions();
+        return;
+      }
+      closeLinkbarAnimated();
+      return;
+    }
     if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
       window.naptureAPI.hideOmnibarPopup();
     }

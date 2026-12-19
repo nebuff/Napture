@@ -1047,11 +1047,20 @@ ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight,
   // The dropdown is display-only: its WebContentsView must never keep native
   // keyboard focus (attaching or resizing one can take it, notably on Wayland).
   // Losing focus mid-word is what made the address bar look dehighlighted, so
-  // hand the caret back to the chrome before the next keystroke lands.
+  // hand the caret back to the bar before the next keystroke lands. When the
+  // request came from the collapsed link bar overlay, that bar is the one
+  // holding the caret.
+  const senderIsLinkbarOverlay = !!(state.omnibarPopupView &&
+    state.omnibarPopupView.webContents &&
+    !state.omnibarPopupView.webContents.isDestroyed() &&
+    state.omnibarPopupView.webContents === event.sender);
   const keepChromeFocused = () => {
     if (!win || win.isDestroyed() || !win.isFocused()) return;
-    if (!win.webContents || win.webContents.isDestroyed() || win.webContents.isFocused()) return;
-    try { win.webContents.focus(); } catch (e) {}
+    const target = senderIsLinkbarOverlay && state.omnibarPopupView
+      ? state.omnibarPopupView.webContents
+      : win.webContents;
+    if (!target || target.isDestroyed() || target.isFocused()) return;
+    try { target.focus(); } catch (e) {}
   };
 
   if (!suggestions || suggestions.length === 0) {
