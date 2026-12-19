@@ -1,5 +1,7 @@
 // Ad blocker IPC: cosmetic filtering handlers plus the per-site allowlist that
 // lets ads and trackers pass through on chosen websites.
+const { parse: parseUrl } = require('tldts-experimental');
+
 module.exports = function registerAdblockerIpc(deps) {
   const {
     ipcMain,
@@ -36,13 +38,53 @@ module.exports = function registerAdblockerIpc(deps) {
     return siteData.isHostAllowlisted(host, readAdBlockAllowlist());
   }
 
+  // Inject only the bundled lists' CSS rules. Their scriptlets run in the
+  // page's main world and collide with each other and with site scripts:
+  // duplicate global declarations throw, and two copies of the proxy helper
+  // wrap Function.prototype.toString so it recurses infinitely. That breaks
+  // X's Castle SDK during sign-in (leaving no $castle_token) and YouTube's
+  // Shorts engine. Napture strips YouTube's ads itself in tab-preload.js, so
+  // the scriptlets are not needed.
+  function injectBlockerStyles(event, blocker, url, msg) {
+    if (!blocker || !event || !event.sender || event.sender.isDestroyed()) return { active: false };
+    try {
+      let hostname = '';
+      let domain = '';
+      try {
+        const parsed = new URL(url);
+        hostname = parsed.hostname || '';
+        domain = parseUrl(url).domain || hostname.replace(/^www\./, '');
+      } catch (e) {}
+      const isFirstRun = msg === undefined;
+      const { active, styles } = blocker.getCosmeticsFilters({
+        url,
+        hostname,
+        domain,
+        classes: msg && msg.classes,
+        hrefs: msg && msg.hrefs,
+        ids: msg && msg.ids,
+        getBaseRules: isFirstRun,
+        getInjectionRules: false,
+        getExtendedRules: false,
+        getRulesFromHostname: isFirstRun,
+        getRulesFromDOM: !isFirstRun
+      });
+      if (active !== false && styles) {
+        event.sender.insertCSS(styles, { cssOrigin: 'user' });
+      }
+      return { active: active !== false };
+    } catch (e) {
+      return { active: false };
+    }
+  }
+
   ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (event, url, msg) => {
     if (!getSetting('adBlock', true)) return { active: false };
     if (isPageAllowlisted(url, event)) return { active: false };
     const blocker = getAdBlocker();
     if (!blocker) return { active: false };
     injectCustomCosmeticFilters(event, url, msg);
-    return blocker.onInjectCosmeticFilters(event, url, msg);
+    return injectBlockerStyles(event, blocker, url, msg);
   });
   ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', (event) => {
     if (!getSetting('adBlock', true)) return false;
