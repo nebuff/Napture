@@ -23,7 +23,7 @@ npm run verify:engine
 npm start
 ```
 
-`npm ci` uses the committed lockfile and the settings in `.npmrc`. Do not switch to yarn or pnpm. `npm run verify:engine` must print an `[OK]` line. If it fails, run `npm ci` again. Do not edit version files to fix it.
+`npm ci` uses the committed lockfile. Do not switch to yarn or pnpm. `npm run verify:engine` must print an `[OK]` line. If it fails, run `npm ci` again. Do not edit version files to fix it.
 
 The first `npm start` opens Napture from source. Development builds use the app name `napture-dev` and a separate data folder, so they do not touch an installed copy of Napture.
 
@@ -38,27 +38,25 @@ Follow the code around you instead of adding a new style.
 * List Node built ins first, then project modules, then third party modules.
 * Write comments that explain why. Keep them current when you change the code.
 * Do not add a runtime dependency without an issue and agreement first.
-* Never edit Electron or Chromium versions by hand. `npm run verify:engine` checks the pins.
+* Never edit Electron or Chromium versions by hand. `npm run verify:engine` checks them.
 
 ### Main process and renderer
 
-* Put Electron APIs in the main process. This includes `app`, `BrowserWindow`, `WebContentsView`, `session` and `ipcMain`.
-* Give the renderer and pages only what `preload.js` exposes on `window.naptureAPI`.
-* Keep `contextIsolation`, `sandbox` and the current `webPreferences` in place. Do not enable `nodeIntegration`.
-* Validate IPC payloads in the main process before you act on them.
-* Do not add code that sends browsing data to a remote server.
+* Put Electron APIs in the main process.
+* The UI gets only what `preload.js` exposes on `window.naptureAPI`.
+* Keep `contextIsolation` and `sandbox` on. Do not enable `nodeIntegration`.
+* Check IPC input in the main process before you use it.
+* Do not send browsing data to a remote server.
 
 ### UI work
 
-Read the [Design System](../napture/styles/DESIGN.md) before you change the UI.
+Read the [Design System Guide](../napture/styles/DESIGN.md) before you change the UI.
 
-* Use the `--nb-*` tokens. Do not write raw colors, radii, shadows, durations or z indexes.
-* Compose existing components such as `.nb-btn`, `.nb-list-item` and `.nb-menu`. Do not restyle them in page CSS.
-* Put new shared components in `napture/styles/design-system.css`. Name them `nb-<component>`. Add them to `DESIGN.md` in the same change.
-* Add `aria-label` to icon buttons. Use proper menu and dialog roles. Keep focus outlines and hit targets.
+* Use the shared `--nb-*` tokens for colors, sizes, shadows, timings and layers.
+* Reuse shared components. Do not restyle them in page CSS.
+* Add `aria-label` to icon buttons. Use proper menu and dialog roles.
+* Keep focus outlines and click targets easy to use.
 * Respect `prefers-reduced-motion`.
-
-`tests/browser/design-system.test.js` checks token parity, component coverage and page loading. Run it when you change the design system.
 
 ## Branch and commit rules
 
@@ -78,7 +76,7 @@ Keep unrelated changes in their own branch and pull request. Do not mix formatti
 * Keep each commit buildable when you can.
 * Separate mechanical changes such as renames or formatting from behavior changes.
 * Keep public messages plain. Do not include keys, tokens or private security details in a commit, branch or pull request.
-* Do not force push over review history while a review is in progress. Add new commits to answer review comments.
+* Add new commits to answer review comments while a review is in progress.
 
 ## Run checks before you open a pull request
 
@@ -89,15 +87,13 @@ npm run verify:engine
 npm test
 ```
 
-`npm run verify:engine` checks the Electron and Chromium pins against the lockfile and both `versions.json` files. `npm test` runs the full Jest suite.
-
 For a faster loop, run one test file:
 
 ```bash
 npx jest tests/browser/memory-manager.test.js
 ```
 
-Run the relevant tests for your change. Add or update tests when you change behavior. Never weaken or remove an assertion to make a test pass. If you think a test is wrong, explain why in the pull request.
+Run the tests for your change. Add or update tests when you change behavior. Never weaken or remove an assertion to make a test pass. If you think a test is wrong, explain why in the pull request.
 
 If you change packaging, also check an unpacked build:
 
@@ -107,7 +103,7 @@ If you change packaging, also check an unpacked build:
 
 On Windows, run `build.bat --dir`.
 
-CI runs the full suite on every push and pull request. It also runs the updater tests on Windows and macOS. Wait for all checks to pass before you ask for review.
+CI runs the full test suite on every push and pull request. Wait for all checks to pass before you ask for review.
 
 ## Open a pull request
 
@@ -125,7 +121,7 @@ Keep the pull request focused. A maintainer reviews it after CI passes. Address 
 
 A useful bug report includes:
 
-* The Napture version and channel. You can find the version in Settings, then About, or in `versions.json`.
+* The Napture version and channel. You can find the version in Settings, then About.
 * Your operating system, desktop environment on Linux and CPU architecture.
 * Steps to reproduce the bug.
 * What you expected and what happened instead.
