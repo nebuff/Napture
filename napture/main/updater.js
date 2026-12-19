@@ -49,6 +49,8 @@ try {
 
 let latestUpdateInfo = null;
 let updaterWindow = null;
+let updatePromptWindow = null;
+let promptedUpdateKey = null;
 let isUpdating = false;
 let updateCancelRequested = false;
 let updateApplyStarted = false;
@@ -105,6 +107,14 @@ try {
 } catch (e) {
   console.warn('Failed to load updater-ui module, using built-in fallback:', e);
   getUpdaterHtml = (logoBase64) => `<!DOCTYPE html><html><body style="background:#0F0F14;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;font-family:sans-serif;"><h3>Updating Napture...</h3></body></html>`;
+}
+
+let getUpdatePromptHtml;
+try {
+  ({ getUpdatePromptHtml } = require('../update-prompt-ui'));
+} catch (e) {
+  console.warn('Failed to load update-prompt-ui module, using built-in fallback:', e);
+  getUpdatePromptHtml = () => '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Update available</title></head><body><h3>Update available</h3><p>A new version of Napture has been downloaded.</p></body></html>';
 }
 
 
@@ -308,10 +318,108 @@ function openUpdaterWindow() {
 // other script.
 function writeUpdaterPageFiles(dir, lang) {
   const pageDir = path.join(__dirname, '..', 'pages');
-  for (const name of ['updater-page.js', 'updater-fallback-page.js']) {
+  for (const name of ['updater-page.js', 'updater-fallback-page.js', 'update-prompt-page.js']) {
     fs.writeFileSync(path.join(dir, name), fs.readFileSync(path.join(pageDir, name), 'utf8'), 'utf8');
   }
   fs.writeFileSync(path.join(dir, 'locale.js'), require('../i18n').clientLocaleCode(lang), 'utf8');
+}
+
+function closeUpdatePromptWindow() {
+  const win = updatePromptWindow;
+  updatePromptWindow = null;
+  if (win && !win.isDestroyed()) {
+    try { win.close(); } catch (e) {}
+  }
+}
+
+// Shows the small "update available" card after the background download is
+// ready. It never starts the install by itself: the user picks Later or
+// Restart and Update. One prompt per release per app run keeps it from being
+// annoying; the sidebar and Settings cards stay as reminders.
+function openUpdatePromptWindow(info) {
+  if (updatePromptWindow && !updatePromptWindow.isDestroyed()) {
+    try {
+      updatePromptWindow.show();
+      updatePromptWindow.focus();
+    } catch (e) {}
+    return updatePromptWindow;
+  }
+
+  let logoBase64 = '';
+  try {
+    const logoPath = path.join(__dirname, '..', 'logo.png');
+    if (fs.existsSync(logoPath)) {
+      logoBase64 = fs.readFileSync(logoPath).toString('base64');
+    }
+  } catch (e) {
+    console.error('Failed to read logo.png for update prompt:', e);
+  }
+
+  const win = new BrowserWindow({
+    width: 460,
+    height: 280,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    center: true,
+    alwaysOnTop: true,
+    backgroundColor: '#00000000',
+    title: t('update_prompt_title'),
+    icon: path.join(__dirname, '..', 'logo.png'),
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'update-prompt-preload.js'),
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  lockNavigation(win.webContents);
+  updatePromptWindow = win;
+  win.on('closed', () => {
+    if (updatePromptWindow === win) updatePromptWindow = null;
+  });
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return;
+    win.show();
+    win.focus();
+  });
+
+  const promptHtmlPath = path.join(app.getPath('userData'), 'update-prompt.html');
+  try {
+    fs.writeFileSync(
+      promptHtmlPath,
+      getUpdatePromptHtml(logoBase64, info && info.version, getAppLang()),
+      'utf8'
+    );
+    writeUpdaterPageFiles(app.getPath('userData'), getAppLang());
+    win.loadFile(promptHtmlPath);
+  } catch (e) {
+    console.error('Failed to write/load update prompt HTML:', e);
+  }
+  return win;
+}
+
+function autoDownloadUpdatesEnabled() {
+  try {
+    const value = getSetting('autoDownloadUpdates', true);
+    return value !== false && value !== 0 && value !== '0' && value !== 'false';
+  } catch (e) {
+    return true;
+  }
+}
+
+function showUpdateAvailablePrompt(task) {
+  if (!task || backgroundUpdateTask !== task) return false;
+  if (task.state !== 'ready' || !isBackgroundTaskReady(task)) return false;
+  if (!latestUpdateInfo || updateDownloadKey(latestUpdateInfo) !== task.key) return false;
+  if (latestUpdateInfo.manual || latestUpdateInfo.dev || !latestUpdateInfo.download_url) return false;
+  if (!autoDownloadUpdatesEnabled()) return false;
+  if (isUpdating) return false;
+  if (promptedUpdateKey === task.key) return false;
+  promptedUpdateKey = task.key;
+  openUpdatePromptWindow(task.info);
+  return true;
 }
 
 // Remembers the average speed the downloader reports so the next update check
@@ -447,32 +555,6 @@ function settleBackgroundTask(task, state, error) {
     : { ok: false, state, cancelled: state === 'cancelled', error: task.error, task });
 }
 
-function autoInstallUpdatesEnabled() {
-  try {
-    const value = getSetting('autoInstallUpdates', false);
-    return value === true || value === 1 || value === '1' || value === 'true';
-  } catch (e) {
-    return false;
-  }
-}
-
-// Starts the normal install flow without a click when the user enabled
-// "Automatically install updates". The task flag prevents retry loops after a
-// failed install; the user can still click the ready card to try again.
-function maybeAutoInstallReadyUpdate(task) {
-  if (!task || backgroundUpdateTask !== task) return false;
-  if (!isBackgroundTaskReady(task)) return false;
-  if (!latestUpdateInfo || updateDownloadKey(latestUpdateInfo) !== task.key) return false;
-  if (latestUpdateInfo.manual || latestUpdateInfo.dev || !latestUpdateInfo.download_url) return false;
-  if (task.autoInstallAttempted || isUpdating) return false;
-  if (!autoInstallUpdatesEnabled()) return false;
-  task.autoInstallAttempted = true;
-  Promise.resolve(performInstallUpdate()).catch((err) => {
-    console.error('[Update] Automatic install failed:', err && err.message ? err.message : err);
-  });
-  return true;
-}
-
 function completeBackgroundTask(task) {
   if (!task || task.settled) return;
   if (backgroundUpdateTask !== task) {
@@ -485,7 +567,7 @@ function completeBackgroundTask(task) {
   flushDownloadSpeed();
   settleBackgroundTask(task, 'ready', null);
   emitBackgroundUpdateState(task, true);
-  maybeAutoInstallReadyUpdate(task);
+  showUpdateAvailablePrompt(task);
 }
 
 function failBackgroundTask(task, err) {
@@ -616,8 +698,7 @@ function startBackgroundUpdateTask(info) {
     speedBps: 0,
     remainingSeconds: 0,
     isExtracting: false,
-    error: null,
-    autoInstallAttempted: false
+    error: null
   };
   backgroundUpdateTask = task;
 
@@ -633,7 +714,7 @@ function startBackgroundUpdateTask(info) {
 }
 
 function ensureBackgroundUpdateDownload(info) {
-  if (!info || info.manual || info.dev || !info.download_url || !/^https?:\/\//i.test(info.download_url)) {
+  if (!info || info.manual || info.dev || !info.download_url || !/^https?:\/\//i.test(info.download_url) || !autoDownloadUpdatesEnabled()) {
     stopBackgroundUpdate();
     return null;
   }
@@ -644,7 +725,7 @@ function ensureBackgroundUpdateDownload(info) {
       return backgroundUpdateTask;
     }
     if (isBackgroundTaskReady(backgroundUpdateTask)) {
-      maybeAutoInstallReadyUpdate(backgroundUpdateTask);
+      showUpdateAvailablePrompt(backgroundUpdateTask);
       return backgroundUpdateTask;
     }
     backgroundUpdateTask = null;
@@ -652,6 +733,30 @@ function ensureBackgroundUpdateDownload(info) {
     stopBackgroundUpdate();
   }
   return startBackgroundUpdateTask(info);
+}
+
+// The Settings toggle controls only the background download and its ready
+// popup. Turning it off stops the transfer and closes the popup; it never
+// installs anything. Turning it on starts (or reuses) the background download.
+function applyAutoDownloadSetting() {
+  if (!autoDownloadUpdatesEnabled()) {
+    const hadTask = !!backgroundUpdateTask;
+    promptedUpdateKey = null;
+    stopBackgroundUpdate();
+    closeUpdatePromptWindow();
+    if (hadTask) {
+      broadcastBackgroundUpdateState({
+        state: 'cancelled',
+        version: latestUpdateInfo && latestUpdateInfo.version ? latestUpdateInfo.version : null
+      });
+    }
+    return false;
+  }
+  if (!latestUpdateInfo || latestUpdateInfo.manual || latestUpdateInfo.dev || !latestUpdateInfo.download_url) {
+    return false;
+  }
+  ensureBackgroundUpdateDownload(latestUpdateInfo);
+  return true;
 }
 
 function sendUpdaterProgress(payload) {
@@ -1116,6 +1221,11 @@ async function simulateDevInstall() {
   return { simulated: true, version };
 }
 
+ipcMain.handle('dismiss-update-prompt', () => {
+  closeUpdatePromptWindow();
+  return { dismissed: true };
+});
+
 ipcMain.handle('install-update', async () => performInstallUpdate());
 
 // The body stays below the handler registration so the source-inspection
@@ -1129,6 +1239,7 @@ async function performInstallUpdate() {
   }
 
   const action = latestUpdateInfo.install_action || 'extract';
+  closeUpdatePromptWindow();
   isUpdating = true;
   updateCancelRequested = false;
   updateApplyStarted = false;
@@ -1644,13 +1755,7 @@ ipcMain.handle('download-update-package', async () => {
     isUpdating: () => isUpdating,
     setIsUpdating: (value) => { isUpdating = value; },
     flushBrowserData,
-    // Called after the setting changes so a ready update installs right away.
-    triggerAutoInstallIfReady: () => {
-      const task = backgroundUpdateTask;
-      if (!task || task.state !== 'ready') return false;
-      task.autoInstallAttempted = false;
-      return maybeAutoInstallReadyUpdate(task);
-    },
+    applyAutoDownloadSetting,
     // Development console hooks: run the simulated installer, and drop fake
     // update info so a later install cannot simulate after the override cleared.
     simulateDevInstall,

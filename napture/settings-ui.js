@@ -292,7 +292,7 @@ function getDefaultSettings() {
 
     // 10. Software Updates
     updateChannel: 'stable',
-    autoInstallUpdates: false
+    autoDownloadUpdates: true
   };
 }
 
@@ -2654,10 +2654,10 @@ function buildSettingsPage(options = {}) {
             </div>
             <div class="card-row" style="border-top: 1px solid var(--border-color);">
               <div class="row-info">
-                <div class="row-label">${t('auto_install_updates')}</div>
-                <div class="row-desc">${t('auto_install_updates_desc')}</div>
+                <div class="row-label">${t('auto_download_updates')}</div>
+                <div class="row-desc">${t('auto_download_updates_desc')}</div>
               </div>
-              ${elements.switchControl({ id: 'setting-autoInstallUpdates', checked: settings.autoInstallUpdates === true })}
+              ${elements.switchControl({ id: 'setting-autoDownloadUpdates', checked: settings.autoDownloadUpdates !== false })}
             </div>
           </div>
 

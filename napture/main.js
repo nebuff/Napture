@@ -7785,8 +7785,8 @@ require('./main/ipc/preferences')({
   registerWindowsBrowser,
   getSettingsWindow: () => settingsWindow,
   getAdblockCustomFilterReloader: () => adblockCustomFilterReloader,
-  onAutoInstallSettingChanged: () => {
-    try { updater.triggerAutoInstallIfReady(); } catch (e) {}
+  onAutoDownloadSettingChanged: () => {
+    try { updater.applyAutoDownloadSetting(); } catch (e) {}
   }
 });
 

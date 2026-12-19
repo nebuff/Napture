@@ -166,6 +166,50 @@ describe('Updater UI (getUpdaterHtml)', () => {
   });
 });
 
+describe('Update available prompt (getUpdatePromptHtml)', () => {
+  const { getUpdatePromptHtml } = require('../../napture/update-prompt-ui');
+
+  it('renders an update-available card with Later and Restart and Update buttons', () => {
+    const html = getUpdatePromptHtml('', 'v0.24.0');
+
+    expect(html).toContain('<!DOCTYPE html>');
+    expect(html).toContain('Update available');
+    expect(html).toContain('id="update-later-btn"');
+    expect(html).toContain('id="update-install-btn"');
+    expect(html).toContain('Restart and Update');
+    expect(html).toContain('<span class="version-chip">v0.24.0</span>');
+    expect(html).not.toContain('{{LOGO_PLACEHOLDER}}');
+    expect(html).not.toContain('{{VERSION_PLACEHOLDER}}');
+    expect(html).toContain('--nb-accent:');
+  });
+
+  it('starts the install only when the user clicks Restart and Update', () => {
+    const pageScript = fs.readFileSync(nodePath.join(pageDir, 'update-prompt-page.js'), 'utf8');
+    const html = getUpdatePromptHtml('', 'v0.24.0').replace(
+      /<script src="update-prompt-page\.js"><\/script>/,
+      '<script>' + pageScript + '</script>'
+    );
+    const calls = [];
+    const dom = new JSDOM(html, {
+      runScripts: 'dangerously',
+      beforeParse(window) {
+        window.naptureAPI = {
+          installUpdate: async () => { calls.push('install'); return { cancelled: true }; },
+          dismissUpdatePrompt: async () => { calls.push('dismiss'); }
+        };
+      }
+    });
+
+    expect(calls).toEqual([]);
+    dom.window.document.getElementById('update-later-btn').click();
+    expect(calls).toEqual(['dismiss']);
+    dom.window.document.getElementById('update-install-btn').click();
+    expect(calls).toEqual(['dismiss', 'install']);
+    expect(dom.window.document.getElementById('update-install-btn').textContent).toBe('Installing...');
+    dom.window.close();
+  });
+});
+
 describe('Force Updater (buildForceUpdatePage & napture://update-force)', () => {
   const { buildForceUpdatePage } = require('../../napture/protocol-handler');
 
