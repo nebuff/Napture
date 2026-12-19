@@ -748,6 +748,14 @@ function resetAutoHideNormalPanelMotion() {
   }
 }
 
+function autoHideSidebarCutoffSpan(edge) {
+  const app = typeof document !== 'undefined' ? document.getElementById('app') : null;
+  if (!app || !app.style) return 0;
+  const active = Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-' + edge)) || 0;
+  const rest = Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-' + edge + '-rest')) || 0;
+  return Math.max(0, active - rest);
+}
+
 // Normal panels take the final flex layout as soon as an auto-hide panel
 // enters the flow. Move them with the same page frame so a non-auto-hide
 // vertical panel shifts and resizes with a horizontal panel, and so a normal
@@ -775,6 +783,8 @@ function syncAutoHideNormalPanelMotion(pageBounds) {
   }
   const hasNormalLeftRail = autoHideDockHasNormalPanel('left');
   const hasNormalRightRail = autoHideDockHasNormalPanel('right');
+  const topCutoffSpan = autoHideSidebarCutoffSpan('top');
+  const bottomCutoffSpan = autoHideSidebarCutoffSpan('bottom');
   const edgeState = {};
   ['left', 'right', 'top', 'bottom'].forEach((edge) => {
     const dock = document.getElementById('panel-dock-' + edge);
@@ -835,6 +845,15 @@ function syncAutoHideNormalPanelMotion(pageBounds) {
       dy = state.q * (AUTO_HIDE_LAYOUT_PEEK - autoBefore);
     } else {
       dy = state.q * (autoAfter - AUTO_HIDE_LAYOUT_PEEK);
+    }
+    if (edge === 'left' || edge === 'right') {
+      // The hidden cut-off bar already keeps the rail raised by the peek
+      // strip. Take out the full travel of the sliding auto-hide rows so a
+      // vertical panel stays full height instead of changing size with the bar.
+      const topCutShift = (edgeState.top ? edgeState.top.q : 0) * topCutoffSpan;
+      const bottomCutShift = (edgeState.bottom ? edgeState.bottom.q : 0) * bottomCutoffSpan;
+      dy += topCutShift;
+      heightExtra -= topCutShift + bottomCutShift;
     }
     // A cut-off horizontal bar expands around an auto-hide vertical rail. Give
     // it the same hidden-side width and shift as the page frame.

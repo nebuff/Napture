@@ -3290,21 +3290,24 @@
     return Math.round(panels.reduce((sum, panel) => sum + currentPanelSize(panel), 0));
   }
 
-  // How far the rail must grow to cover the cut-off block. For a top block
-  // that is the distance from its first row to the bottom of the dock, so the
-  // rail stops against the full-width bar above it. For a bottom block it is
-  // the distance from the top of the dock to its last row.
+  // How far the rail must grow to cover the cut-off block. The rows are
+  // contiguous against the page-facing edge of the dock, so the block height
+  // is their sum. Measuring the rows themselves keeps an auto-hide bar's
+  // translate out of the value and stops the rail from snapping by the full
+  // bar height while the bar slides.
   function cutoffExtent(dockId, panels, edge) {
-    const dock = document.getElementById(dockId);
-    const dockRect = dock && dock.getBoundingClientRect ? dock.getBoundingClientRect() : null;
-    if (dockRect && dockRect.height > 0 && panels.length) {
-      const anchor = getPanelElement(edge === 'top' ? panels[0] : panels[panels.length - 1]);
-      const rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
-      if (rect && rect.height > 0) {
-        return Math.round(edge === 'top' ? dockRect.bottom - rect.top : rect.bottom - dockRect.top);
+    return Math.round(panels.reduce((sum, panel) => {
+      const el = getPanelElement(panel);
+      let height = 0;
+      if (el) {
+        height = Number(el.offsetHeight) || 0;
+        if (!height && el.getBoundingClientRect) {
+          const rect = el.getBoundingClientRect();
+          height = rect ? Number(rect.height) || 0 : 0;
+        }
       }
-    }
-    return Math.round(panels.reduce((sum, panel) => sum + currentPanelSize(panel), 0));
+      return sum + (height > 0 ? height : currentPanelSize(panel));
+    }, 0));
   }
 
   // Publish the cut-off geometry as CSS variables on #app. Keeping this in one
@@ -3326,10 +3329,32 @@
     // The sidebar docks left or right and either dock is a rail. A bar between
     // two rails stops at both edges; the cut block is the same rows for each.
     const hasRail = leftWidth > 0 || rightWidth > 0;
-    const topOn = hasRail && topCut.length > 0;
-    const bottomOn = hasRail && bottomCut.length > 0;
-    const topHeight = topOn ? cutoffExtent('panel-dock-top', topCut, 'top') : 0;
-    const bottomHeight = bottomOn ? cutoffExtent('panel-dock-bottom', bottomCut, 'bottom') : 0;
+    // A cut-off bar that auto-hides still reserves its edge while it rests
+    // outside the window. Keep the rail at the same height as when the bar is
+    // open: the permanent cut-off rows plus the peek strip above them. Without
+    // this the rail changes height each time the bar slides in or out.
+    const topAutoCut = topPanels.filter((panel) =>
+      panel.sidebarCutoff === true && panel.autoHide === true && panelHasVisibleWidgets(panel));
+    const bottomAutoCut = bottomPanels.filter((panel) =>
+      panel.sidebarCutoff === true && panel.autoHide === true && panelHasVisibleWidgets(panel));
+    const topStaticCut = topCut.filter((panel) => panel.autoHide !== true);
+    const bottomStaticCut = bottomCut.filter((panel) => panel.autoHide !== true);
+    const topRestHeight = hasRail
+      ? cutoffExtent('panel-dock-top', topStaticCut, 'top') + (topAutoCut.length ? AUTO_HIDE_PEEK : 0)
+      : 0;
+    const bottomRestHeight = hasRail
+      ? cutoffExtent('panel-dock-bottom', bottomStaticCut, 'bottom') + (bottomAutoCut.length ? AUTO_HIDE_PEEK : 0)
+      : 0;
+    const topResting = !editing && topAutoCut.length > 0 &&
+      !(autoHideGroups.get('top') && autoHideGroups.get('top').inflow);
+    const bottomResting = !editing && bottomAutoCut.length > 0 &&
+      !(autoHideGroups.get('bottom') && autoHideGroups.get('bottom').inflow);
+    const topOn = hasRail && (topCut.length > 0 || topAutoCut.length > 0);
+    const bottomOn = hasRail && (bottomCut.length > 0 || bottomAutoCut.length > 0);
+    const topHeight = topResting ? topRestHeight
+      : (topCut.length ? cutoffExtent('panel-dock-top', topCut, 'top') : 0);
+    const bottomHeight = bottomResting ? bottomRestHeight
+      : (bottomCut.length ? cutoffExtent('panel-dock-bottom', bottomCut, 'bottom') : 0);
 
     layout.panels.forEach((panel) => {
       const el = getPanelElement(panel);
@@ -3347,6 +3372,8 @@
     app.style.setProperty('--sidebar-cutoff-right-width', rightWidth + 'px');
     app.style.setProperty('--sidebar-cutoff-top', topHeight + 'px');
     app.style.setProperty('--sidebar-cutoff-bottom', bottomHeight + 'px');
+    app.style.setProperty('--sidebar-cutoff-top-rest', topRestHeight + 'px');
+    app.style.setProperty('--sidebar-cutoff-bottom-rest', bottomRestHeight + 'px');
     if (topOn) app.dataset.sidebarCutoffTop = 'true';
     else delete app.dataset.sidebarCutoffTop;
     if (bottomOn) app.dataset.sidebarCutoffBottom = 'true';
