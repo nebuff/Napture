@@ -494,6 +494,32 @@ const isExtensionPage = () => {
   }
 };
 
+// Extension service workers cannot reach the tab bridge. Actions they queue in
+// extension storage (tabs.create, windows.create, openOptionsPage) are read
+// here while an extension page is open and forwarded to the main process.
+const OPEN_REQUESTS_KEY = '__napture_open_requests_v1';
+let openRequestsTimer = null;
+function consumeOpenRequests() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  const code = '(function(){try{var c=window.chrome;if(!c||!c.storage||!c.storage.local)return;' +
+    'var key=' + JSON.stringify(OPEN_REQUESTS_KEY) + ';' +
+    'c.storage.local.get(key,function(data){var list=data&&data[key];if(!Array.isArray(list)||!list.length)return;' +
+    'try{var clear={};clear[key]=[];c.storage.local.set(clear);}catch(e){}' +
+    'var b=window.__naptureExtensionTabs;if(!b)return;' +
+    'for(var i=0;i<list.length;i++){var req=list[i];try{' +
+    'if(!req)continue;' +
+    'if(req.kind==="options"&&typeof b.openOptionsPage==="function")b.openOptionsPage();' +
+    'else if(req.kind==="window"&&typeof b.createWindow==="function")b.createWindow(req.payload||{});' +
+    'else if(req.kind==="tab"&&typeof b.create==="function")b.create(req.payload||{});' +
+    '}catch(e){}}});}catch(e){}})();';
+  try { webFrame.executeJavaScript(code).catch(() => {}); } catch (e) {}
+}
+function startOpenRequestConsumer() {
+  if (openRequestsTimer) return;
+  consumeOpenRequests();
+  openRequestsTimer = setInterval(consumeOpenRequests, 300);
+}
+
 // Keep in sync with napture/extension-api-shim.js and
 // napture/extension-popup-preload.js. Extension pages (settings, dashboards)
 // read these APIs too, and Electron leaves several of them undefined.
@@ -558,6 +584,31 @@ function installNaptureExtensionApiShim() {
       return callbackThen(callback, false);
     }
   });
+  // Chrome opens the extension's options page through runtime.openOptionsPage.
+  // Electron leaves it missing, so Settings buttons in extension popups and
+  // pages called that throw and look dead. Route it to the main process, which
+  // reads the manifest and opens the page in a Napture tab.
+  const runtimeApi = api.runtime || null;
+  if (runtimeApi && (!runtimeApi.openOptionsPage || runtimeApi.openOptionsPage.__naptureShim !== true)) {
+    const openOptionsPage = function (callback) {
+      let pending;
+      try {
+        const bridge = typeof window !== 'undefined' ? window.__naptureExtensionTabs : null;
+        pending = bridge && typeof bridge.openOptionsPage === 'function'
+          ? Promise.resolve(bridge.openOptionsPage())
+          : Promise.reject(new Error('Napture extension bridge unavailable'));
+      } catch (e) {
+        pending = Promise.reject(e);
+      }
+      if (typeof callback === 'function') {
+        pending.then(() => { try { callback(); } catch (e) {} }, () => { try { callback(); } catch (e) {} });
+        return Promise.resolve();
+      }
+      return pending;
+    };
+    try { Object.defineProperty(openOptionsPage, '__naptureShim', { value: true }); } catch (e) {}
+    try { runtimeApi.openOptionsPage = openOptionsPage; } catch (e) {}
+  }
   ensure('commands', {
     getAll(callback) {
       return callbackThen(callback, []);
@@ -1132,6 +1183,26 @@ function installExtensionChromeShim() {
 
       stable.tabs = buildTabs(stable.tabs, previous && previous.tabs);
       stable.windows = buildWindows(stable.windows, previous && previous.windows);
+      const runtime = stable.runtime || (stable.runtime = {});
+      if (!runtime.openOptionsPage || runtime.openOptionsPage.__naptureShim !== true) {
+        const openOptionsPage = function (callback) {
+          let pending;
+          try {
+            pending = bridge && typeof bridge.openOptionsPage === 'function'
+              ? Promise.resolve(bridge.openOptionsPage())
+              : Promise.reject(new Error('Napture extension bridge unavailable'));
+          } catch (e) {
+            pending = Promise.reject(e);
+          }
+          if (typeof callback === 'function') {
+            pending.then(() => { try { callback(); } catch (e) {} }, () => { try { callback(); } catch (e) {} });
+            return Promise.resolve();
+          }
+          return pending;
+        };
+        try { Object.defineProperty(openOptionsPage, '__naptureShim', { value: true }); } catch (e) {}
+        try { runtime.openOptionsPage = openOptionsPage; } catch (e) {}
+      }
 
       try {
         Object.defineProperty(window, 'chrome', {
@@ -1181,7 +1252,8 @@ if (isExtensionPage()) {
       createWindow: (options) => ipcRenderer.invoke('extensions:windows-create', options || {}),
       getAllWindows: (options) => ipcRenderer.invoke('extensions:windows-get-all', options || {}),
       getWindow: (id, options) => ipcRenderer.invoke('extensions:windows-get', { id, options: options || {} }),
-      getLastFocusedWindow: (options) => ipcRenderer.invoke('extensions:windows-get-last-focused', options || {})
+      getLastFocusedWindow: (options) => ipcRenderer.invoke('extensions:windows-get-last-focused', options || {}),
+      openOptionsPage: () => ipcRenderer.invoke('extensions:open-options-page')
     });
   } catch (e) {
     console.error('Failed to expose extension tab bridge:', e && e.message);
@@ -1198,45 +1270,77 @@ if (isExtensionPage()) {
   function installEarlyExtensionTabs() {
     try {
       if (window.chrome && window.chrome.tabs) {
-        const callBridge = (method, args) => new Promise((resolve, reject) => {
-          let attempts = 0;
-          const run = () => {
-            const bridge = window.__naptureExtensionTabs;
-            if (bridge && typeof bridge[method] === 'function') {
-              try { Promise.resolve(bridge[method].apply(bridge, args)).then(resolve, reject); }
-              catch (e) { reject(e); }
-              return;
-            }
-            if (++attempts > 1000) { reject(new Error('Napture extension bridge unavailable')); return; }
-            setTimeout(run, 10);
-          };
-          run();
-        });
+        // Chrome's extension APIs take an optional callback. webextension-polyfill
+        // (used by Proton Pass and Bitwarden) always calls them callback-style and
+        // ignores the return value, so callbacks must fire or every awaited tabs
+        // and windows call hangs and looks like a dead button.
+        const callBridge = (method, args, callback) => {
+          const done = typeof callback === 'function' ? callback : null;
+          const promise = new Promise((resolve, reject) => {
+            let attempts = 0;
+            const run = () => {
+              const bridge = window.__naptureExtensionTabs;
+              if (bridge && typeof bridge[method] === 'function') {
+                try {
+                  Promise.resolve(bridge[method].apply(bridge, args)).then(
+                    (value) => {
+                      if (done) { try { done(value); } catch (e) {} }
+                      resolve(value);
+                    },
+                    (err) => {
+                      if (done) { try { done(undefined); } catch (e) {} }
+                      reject(err);
+                    }
+                  );
+                } catch (e) {
+                  if (done) { try { done(undefined); } catch (err) {} }
+                  reject(e);
+                }
+                return;
+              }
+              if (++attempts > 1000) {
+                if (done) { try { done(undefined); } catch (e) {} }
+                reject(new Error('Napture extension bridge unavailable'));
+                return;
+              }
+              setTimeout(run, 10);
+            };
+            run();
+          });
+          // Callback-only callers ignore the promise; keep them from throwing an
+          // unhandled rejection when a bridge call fails.
+          if (done) promise.catch(() => {});
+          return promise;
+        };
         const mark = (fn) => {
           try { Object.defineProperty(fn, '__naptureShim', { value: true }); } catch (e) {}
           return fn;
         };
         const tabs = window.chrome.tabs;
-        tabs.create = mark((props) => callBridge('create', [props || {}]));
-        tabs.query = mark((query) => callBridge('query', [query || {}]));
-        tabs.update = mark((id, props) => callBridge('update', [id, props || {}]));
-        tabs.get = mark((id) => callBridge('get', [id]));
-        tabs.reload = mark((id) => callBridge('reload', [id]));
+        tabs.create = mark((props, callback) => callBridge('create', [props || {}], callback));
+        tabs.query = mark((query, callback) => callBridge('query', [query || {}], callback));
+        tabs.update = mark((id, props, callback) => callBridge('update', [id, props || {}], callback));
+        tabs.get = mark((id, callback) => callBridge('get', [id], callback));
+        tabs.reload = mark((id, callback) => callBridge('reload', [id], callback));
         // Chrome returns undefined when the caller is not a tab (popup), which
         // extensions such as Bitwarden use to tell a popup apart from a tab.
-        tabs.getCurrent = mark(() => callBridge('getCurrent', []));
+        tabs.getCurrent = mark((callback) => callBridge('getCurrent', [], callback));
         const windows = window.chrome.windows || (window.chrome.windows = {});
         const windowOptions = (options) => (options && typeof options === 'object' ? options : {});
-        windows.update = mark((id, props) => callBridge('updateWindow', [id, props || {}]));
-        windows.create = mark((options) => callBridge('createWindow', [windowOptions(options)]));
-        windows.getAll = mark((options) => callBridge('getAllWindows', [windowOptions(options)]));
-        windows.get = mark((id, options) => callBridge('getWindow', [id, windowOptions(options)]));
-        windows.getCurrent = mark((options) => callBridge('getWindow', [-2, windowOptions(options)]));
-        windows.getLastFocused = mark((options) => callBridge('getLastFocusedWindow', [windowOptions(options)]));
+        windows.update = mark((id, props, callback) => callBridge('updateWindow', [id, props || {}], callback));
+        windows.create = mark((options, callback) => callBridge('createWindow', [windowOptions(options)], callback));
+        windows.getAll = mark((options, callback) => callBridge('getAllWindows', [windowOptions(options)], callback));
+        windows.get = mark((id, options, callback) => callBridge('getWindow', [id, windowOptions(options)], callback));
+        windows.getCurrent = mark((options, callback) => callBridge('getWindow', [-2, windowOptions(options)], callback));
+        windows.getLastFocused = mark((options, callback) => callBridge('getLastFocusedWindow', [windowOptions(options)], callback));
         windows.WINDOW_ID_NONE = -1;
         windows.WINDOW_ID_CURRENT = -2;
         for (const eventName of ['onFocusChanged', 'onCreated', 'onRemoved', 'onBoundsChanged']) {
           if (!windows[eventName]) windows[eventName] = { addListener() {}, removeListener() {}, hasListener() { return false; } };
+        }
+        const runtime = window.chrome.runtime || (window.chrome.runtime = {});
+        if (typeof runtime.openOptionsPage !== 'function' || !runtime.openOptionsPage.__naptureShim) {
+          runtime.openOptionsPage = mark((callback) => callBridge('openOptionsPage', [], callback));
         }
       }
     } catch (e) {}
@@ -1272,6 +1376,7 @@ if (isExtensionPage()) {
   };
   setTimeout(refreshPermissionsShim, 400);
   setInterval(refreshPermissionsShim, 2000);
+  try { startOpenRequestConsumer(); } catch (e) {}
 }
 
 const isInternalPage = () => {

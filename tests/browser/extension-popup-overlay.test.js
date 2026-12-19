@@ -135,8 +135,8 @@ describe('Extension popup in-window overlay', () => {
     expect(mainJsContent).toMatch(/ipcMain\.handle\('extensions:windows-create'[\s\S]*?openExtensionTab\(/);
     expect(popupPreloadJsContent).toContain('createWindow:');
     expect(tabPreload).toContain('createWindow:');
-    expect(popupPreloadJsContent).toContain("windows.create = mark((options) => callBridge('createWindow'");
-    expect(tabPreload).toContain("windows.create = mark((options) => callBridge('createWindow'");
+    expect(popupPreloadJsContent).toContain("windows.create = mark((options, callback) => callBridge('createWindow'");
+    expect(tabPreload).toContain("windows.create = mark((options, callback) => callBridge('createWindow'");
     expect(popupPreloadJsContent).toMatch(/create: mark\(\(options, callback\) => [\s\S]*?bridged\('createWindow'/);
     expect(tabPreload).toMatch(/create: mark\(\(options, callback\) => [\s\S]*?bridged\('createWindow'/);
   });

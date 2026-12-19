@@ -596,6 +596,25 @@ function getPopupUrl(id) {
   return 'chrome-extension://' + id + '/' + ext.popupPath;
 }
 
+// The options page comes from options_ui.page (Manifest V2 and V3) or the older
+// options_page field. Napture opens it in a normal tab like Chrome does on
+// desktop when open_in_tab is true, and because Electron's WebContentsViews
+// cannot host an embedded options view inside the extensions page.
+function getOptionsPageUrl(id) {
+  if (!isValidExtensionId(id)) return null;
+  const dir = extensionDirs.get(id);
+  if (!dir || !isInsideExtensionsRoot(dir)) return null;
+  const manifest = readManifest(dir);
+  if (!manifest) return null;
+  const optionsUi = manifest.options_ui && typeof manifest.options_ui === 'object' ? manifest.options_ui : null;
+  const rawPage = (optionsUi && typeof optionsUi.page === 'string' && optionsUi.page)
+    || (typeof manifest.options_page === 'string' ? manifest.options_page : null);
+  if (!rawPage) return null;
+  const page = rawPage.replace(/^[/\\]+/, '');
+  if (!page || page.split(/[/\\]+/).some((part) => part === '..')) return null;
+  return 'chrome-extension://' + id + '/' + page;
+}
+
 module.exports = {
   init,
   list,
@@ -603,6 +622,7 @@ module.exports = {
   remove,
   getDescriptor,
   getPopupUrl,
+  getOptionsPageUrl,
   normalizeStoreId,
   isValidExtensionId,
   resolveExtensionDir,
