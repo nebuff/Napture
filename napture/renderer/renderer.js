@@ -1249,7 +1249,8 @@ function openSidePage(options) {
     widgetId: options.widgetId || null,
     url: options.url,
     side: side,
-    title: options.title || ''
+    title: options.title || '',
+    requestMobileSite: options.requestMobileSite !== false
   };
   sidePageBounds = null;
   resetSidePageMotion(page);
@@ -1277,6 +1278,7 @@ function openSidePage(options) {
       side: side,
       widgetId: activeSidePage.widgetId,
       title: activeSidePage.title,
+      requestMobileSite: activeSidePage.requestMobileSite,
       bounds: initialBounds
     });
   }
@@ -1328,7 +1330,8 @@ function toggleSideLink(item) {
     widgetId: item.id,
     url: item.url,
     side: item.sidebarSide === 'left' ? 'left' : 'right',
-    title: item.name || item.url
+    title: item.name || item.url,
+    requestMobileSite: item.requestMobileSite !== false
   });
 }
 

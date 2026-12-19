@@ -2089,9 +2089,17 @@ const initScript = `
     const uaMatch = (navigator.userAgent || '').match(/Chrome\\/([0-9]+(?:\\.[0-9]+)*)/);
     const chromeVer = uaMatch ? uaMatch[1] : '131.0.6778.86';
     const chromeMaj = chromeVer.split('.')[0] || '131';
+    const isMobileUserAgent = /Mobile/i.test(navigator.userAgent || '');
 
     // 1. Sanitize navigator.userAgentData to remove Electron brands and supply Google Chrome
     if (typeof NavigatorUAData !== 'undefined' && NavigatorUAData.prototype) {
+      try {
+        Object.defineProperty(NavigatorUAData.prototype, 'mobile', {
+          get: function() { return isMobileUserAgent; },
+          configurable: true,
+          enumerable: true
+        });
+      } catch(e) {}
       const cleanBrands = [
         { brand: 'Chromium', version: chromeMaj },
         { brand: 'Not_A Brand', version: '24' },
