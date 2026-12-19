@@ -274,6 +274,13 @@ describe('glance or a real window', () => {
     expect(glanceTarget({ url: 'https://example.com/login', features: 'width=520,height=660' })).toBe('glance');
   });
 
+  it('keeps a real window for a blank popup the page navigates afterwards', () => {
+    expect(glanceTarget({ url: '', features: 'popup,width=640,height=760' })).toBe('window');
+    expect(glanceTarget({ url: 'about:blank', features: 'width=500,height=600' })).toBe('window');
+    expect(glanceTarget({ url: 'about:blank#blocked', features: '' })).toBe('window');
+    expect(glanceTarget({ url: 'blob:https://example.com/123', features: 'width=500,height=600' })).toBe('window');
+  });
+
   it('keeps a real window for sign-in hosts that need a real window handle', () => {
     expect(glanceTarget({
       url: 'https://accounts.google.com/gsi/select?client_id=123&ux_mode=popup',

@@ -305,6 +305,32 @@ describe('Redirect Handling & Window/Tab Routing Logic', () => {
       expect(mockWin.webContents.send).not.toHaveBeenCalled();
     });
 
+    it('keeps a real window for a blank popup the page fills in afterwards', () => {
+      const mockWin = liveWindow();
+      const details = {
+        url: '',
+        disposition: 'new-window',
+        frameName: '_blank',
+        features: 'popup,width=640,height=760'
+      };
+
+      const result = simulateWindowOpenHandler(details, mockWin);
+
+      expect(result.action).toBe('allow');
+      expect(result.isPopup).toBe(true);
+      expect(result.isGlance).toBe(false);
+      expect(mockWin.webContents.send).not.toHaveBeenCalled();
+
+      const blankResult = simulateWindowOpenHandler({
+        url: 'about:blank',
+        disposition: 'new-window',
+        frameName: '',
+        features: 'width=500,height=600'
+      }, mockWin);
+      expect(blankResult.action).toBe('allow');
+      expect(blankResult.isPopup).toBe(true);
+    });
+
     it('keeps a real window for a payment page that asks for window chrome', () => {
       const mockWin = liveWindow();
       const details = {
