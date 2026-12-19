@@ -4777,7 +4777,7 @@ function hideZoomBadge() {
 // The toolbar badge shows the active page's zoom whenever it is not 100%, so a
 // site left zoomed stays visible (and one click resets it). If the link bar is
 // too narrow to hold the badge it is hidden instead of spilling past the bar's
-// edge; the edge hotspot still handles wheel zoom.
+// edge; the hotspot in the badge's slot still handles wheel zoom.
 function applyZoomBadgeVisibility(geometry) {
   if (!zoomControl || !zoomIndicator) return;
   if (activeZoomPercent === 100) {
@@ -4798,11 +4798,14 @@ function applyZoomBadgeVisibility(geometry) {
   }
 }
 
-// Fit the trailing link-bar chips into the bar. The three-dot page menu gets
-// the first claim on the room, so the zoom badge never pushes it off the bar.
-// 1. Lay the bar out without the zoom badge and hide the menu if the bar is
+// Fit the trailing link-bar chips into the bar. The three-dot page menu has
+// the first claim on the room, then the zoom badge, then the zoom hotspot.
+// 1. Lay the bar out without the zoom control and hide the menu if the bar is
 //    too narrow to hold it.
-// 2. Show the zoom badge only if the visible menu still fits beside it.
+// 2. Put the zoom control back in its slot. The hotspot sits where the badge
+//    would display; the badge shows only if the visible menu still fits.
+// 3. Hide the whole zoom control (hotspot included) when the bar is too
+//    compact for it.
 // The class flips happen inside one frame, so nothing paints in between.
 function applyLinkbarFit() {
   const geometry = getLinkbarGeometry();
@@ -4813,6 +4816,7 @@ function applyLinkbarFit() {
     return;
   }
   hideZoomBadge();
+  if (zoomControl) zoomControl.classList.add('is-clipped');
   let pageActionsVisible = false;
   if (btn) {
     if (btn.classList.contains('hidden')) {
@@ -4828,15 +4832,34 @@ function applyLinkbarFit() {
       pageActionsVisible = !btn.classList.contains('is-clipped');
     }
   }
+  if (!zoomControl) return;
+  if (btn && btn.classList.contains('is-clipped')) {
+    // The bar cannot hold the page menu, so it is too compact for the zoom
+    // hotspot too. Leave the whole zoom control hidden.
+    return;
+  }
+  zoomControl.classList.remove('is-clipped');
   applyZoomBadgeVisibility(geometry);
-  if (pageActionsVisible && btn && zoomControl && zoomControl.classList.contains('has-zoom')) {
+  if (pageActionsVisible && btn && zoomControl.classList.contains('has-zoom')) {
     const btnRect = btn.getBoundingClientRect();
     if (btnRect && btnRect.width > 0 && btnRect.right > geometry.rightLimit + 0.5) {
-      // The zoom badge squeezed the menu off the bar. The menu already fit on
-      // its own, so drop the zoom badge and keep the menu.
+      // The badge would squeeze the menu off the bar. Drop the badge and keep
+      // the hotspot in the badge's slot.
       hideZoomBadge();
-      btn.classList.remove('is-clipped');
     }
+  }
+  if (pageActionsVisible && btn) {
+    // Re-check the menu without the badge. If even the hotspot pushes it off,
+    // hide the hotspot so the menu keeps its room.
+    const btnRect = btn.getBoundingClientRect();
+    if (btnRect && btnRect.width > 0 && btnRect.right > geometry.rightLimit + 0.5) {
+      zoomControl.classList.add('is-clipped');
+      return;
+    }
+  }
+  const controlRect = zoomControl.getBoundingClientRect();
+  if (controlRect && controlRect.width > 0 && controlRect.right > geometry.rightLimit + 0.5) {
+    zoomControl.classList.add('is-clipped');
   }
 }
 

@@ -104,21 +104,21 @@ describe('Toolbar zoom indicator', () => {
 });
 
 describe('Zoom hotspot layout', () => {
-  it('takes no empty slot in the address bar while the badge is hidden', () => {
+  it('keeps the wheel hotspot in the badge slot in the bar flow', () => {
     const base = CHROME_CSS.match(/\.zoom-control\s*\{([^}]*)\}/);
     expect(base).not.toBeNull();
-    expect(base[1]).not.toMatch(/\bwidth\s*:/);
-
-    const hidden = CHROME_CSS.match(/\.zoom-control:not\(\.has-zoom\)\s*\{([^}]*)\}/);
-    expect(hidden).not.toBeNull();
-    expect(hidden[1]).toMatch(/position:\s*absolute/);
-    expect(hidden[1]).toMatch(/right:\s*0/);
-    expect(hidden[1]).toMatch(/width:\s*\d+px/);
+    expect(base[1]).toMatch(/position:\s*relative/);
+    expect(base[1]).toMatch(/width:\s*\d+px/);
+    expect(base[1]).not.toMatch(/position:\s*absolute/);
+    expect(CHROME_CSS).not.toContain('.zoom-control:not(.has-zoom)');
 
     const shown = CHROME_CSS.match(/\.zoom-control\.has-zoom\s*\{([^}]*)\}/);
     expect(shown).not.toBeNull();
-    expect(shown[1]).toMatch(/position:\s*relative/);
     expect(shown[1]).toMatch(/width:\s*auto/);
+
+    const clipped = CHROME_CSS.match(/\.zoom-control\.is-clipped\s*\{([^}]*)\}/);
+    expect(clipped).not.toBeNull();
+    expect(clipped[1]).toMatch(/display:\s*none/);
   });
 });
 
@@ -153,6 +153,57 @@ describe('Zoom badge fit in the link bar', () => {
 
     delete bar.getBoundingClientRect;
     delete zoomIndicator.getBoundingClientRect;
+  });
+
+  it('hides the wheel hotspot when the link bar is too compact', () => {
+    const bar = document.getElementById('address-container');
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 40, left: 0, right: 60, width: 60, height: 40 });
+    zoomControl.getBoundingClientRect = () => ({ top: 6, bottom: 32, left: 70, right: 80, width: 10, height: 26 });
+
+    sendZoomChanged(100, 'tab-test');
+
+    expect(zoomControl.classList.contains('is-clipped')).toBe(true);
+
+    delete bar.getBoundingClientRect;
+    delete zoomControl.getBoundingClientRect;
+  });
+
+  it('shows the wheel hotspot again when the link bar has room', () => {
+    const bar = document.getElementById('address-container');
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 40, left: 0, right: 180, width: 180, height: 40 });
+    zoomControl.getBoundingClientRect = () => ({ top: 6, bottom: 32, left: 120, right: 130, width: 10, height: 26 });
+
+    sendZoomChanged(100, 'tab-test');
+
+    expect(zoomControl.classList.contains('is-clipped')).toBe(false);
+
+    delete bar.getBoundingClientRect;
+    delete zoomControl.getBoundingClientRect;
+  });
+
+  it('hides the hotspot when the bar cannot hold the three-dot menu', () => {
+    const bar = document.getElementById('address-container');
+    const actions = document.getElementById('page-actions-btn');
+    sendTabNavigated({
+      tabId: 'tab-test',
+      url: 'https://example.com',
+      title: 'Example',
+      canGoBack: false,
+      canGoForward: false,
+      zoomPercent: 100
+    });
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 40, left: 0, right: 100, width: 100, height: 40 });
+    actions.getBoundingClientRect = () => ({ top: 6, bottom: 30, left: 90, right: 114, width: 24, height: 24 });
+    zoomControl.getBoundingClientRect = () => ({ top: 6, bottom: 32, left: 64, right: 74, width: 10, height: 26 });
+
+    sendZoomChanged(100, 'tab-test');
+
+    expect(actions.classList.contains('is-clipped')).toBe(true);
+    expect(zoomControl.classList.contains('is-clipped')).toBe(true);
+
+    delete bar.getBoundingClientRect;
+    delete actions.getBoundingClientRect;
+    delete zoomControl.getBoundingClientRect;
   });
 
   it('hides the zoom badge instead of pushing the three-dot menu off the bar', () => {

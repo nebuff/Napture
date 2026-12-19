@@ -6977,30 +6977,27 @@ html.nb-alpha-blur .panel-widget-config {
   border: 1px dashed var(--nb-border-strong);
 }
 
-/* Zoom hotspot: scroll over this small strip to step the page zoom. When the
-   badge is hidden at 100% the hotspot sits as an invisible overlay on the
-   trailing edge of the bar, so it takes no blank slot in the row. */
+/* Zoom hotspot: scroll over this small strip to step the page zoom. The strip
+   keeps the slot where the zoom badge would display, between the address text
+   and the page actions, so the wheel area never covers the three-dot menu.
+   An overly compact bar hides the whole control with .is-clipped. */
 .zoom-control {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
+  width: 10px;
   height: 26px;
   -webkit-app-region: no-drag !important;
 }
 
-.zoom-control:not(.has-zoom) {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  width: 10px;
-  transform: translateY(-50%);
-  z-index: 2;
+.zoom-control.has-zoom {
+  width: auto;
 }
 
-.zoom-control.has-zoom {
-  position: relative;
-  width: auto;
+.zoom-control.is-clipped {
+  display: none;
 }
 
 /* Zoom badge: only visible while the active page is not at 100%. */
