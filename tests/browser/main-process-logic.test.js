@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const crypto = require('crypto');
+const errorPageHelpers = require('../../napture/main/error-pages');
 
 const mainJsPath = path.resolve(__dirname, '../../napture/main.js');
 
@@ -95,7 +96,7 @@ function extractFunction(source, name) {
 function loadFunctions(names, globals = {}) {
   const code = names.map((name) => extractFunction(getMainSource(), name)).join('\n\n');
   const context = vm.createContext(
-    Object.assign({ Buffer, Math, JSON, Date, console, require, process }, globals)
+    Object.assign({ Buffer, Math, JSON, Date, console, require, process }, errorPageHelpers, globals)
   );
   const members = names.map((name) => `${name}: ${name}`).join(', ');
   return vm.runInContext(`${code}\n;({ ${members} });`, context);

@@ -1072,7 +1072,11 @@ const handleContextMenu = (e, params, targetWebContents) => {
           accelerator: 'Ctrl+R',
           click: () => {
             if (targetWebContents && !targetWebContents.isDestroyed()) {
-              try { targetWebContents.reload(); } catch (err) {}
+              try {
+                const retryTarget = getErrorPageRetryTarget(targetWebContents.getURL());
+                if (retryTarget) targetWebContents.loadURL(retryTarget).catch(() => {});
+                else targetWebContents.reload();
+              } catch (err) {}
             }
           }
         },
@@ -2163,6 +2167,14 @@ if (!components || typeof components.whenReady !== 'function') {
 registerCustomProtocols();
 
 const { createCertificateExceptions } = require('./main/certificate-exceptions');
+const {
+  buildErrorPageUrl,
+  parseErrorPageUrl,
+  getDisplayUrl,
+  getWebContentsDisplayUrl,
+  getErrorPageRetryTarget,
+  securityStateForUrl
+} = require('./main/error-pages');
 const certificateExceptions = createCertificateExceptions();
 
 // A certificate error is denied unless the user pressed "Continue anyway" for
@@ -3514,7 +3526,7 @@ function setupTabView(view, tabId, win) {
       certificateExceptions.recordFailure(webContents.id, validatedURL);
     }
 
-    const errorUrl = `napture://error/network?url=${encodeURIComponent(validatedURL)}&code=${errorCode}&desc=${encodeURIComponent(errorDescription || '')}`;
+    const errorUrl = buildErrorPageUrl(validatedURL, errorCode, errorDescription || '');
     setImmediate(() => {
       if (!webContents.isDestroyed()) {
         webContents.loadURL(errorUrl).catch(() => {});
@@ -3545,7 +3557,7 @@ function setupTabView(view, tabId, win) {
       view._crashReloadTimes = crashHistory;
       if (crashHistory.length > 3) {
         try {
-          webContents.loadURL(`napture://error/network?url=${encodeURIComponent(webContents.getURL() || '')}&code=-1&desc=${encodeURIComponent(t('page_kept_crashing'))}`).catch(() => {});
+          webContents.loadURL(buildErrorPageUrl(getDisplayUrl(webContents.getURL() || ''), -1, t('page_kept_crashing'))).catch(() => {});
         } catch (e) {}
       } else {
         webContents.reload();
@@ -3961,10 +3973,13 @@ function setupTabView(view, tabId, win) {
       refreshReaderModeState(tabId, webContents);
     }, 500);
 
-    // Add history tracking
+    // Add history tracking. The internal error screen is not a visit: keep
+    // napture://error out of history and leave the failed URL to the UI.
     const url = webContents.getURL();
-    const title = webContents.getTitle();
-    addHistory(url, title, null);
+    if (!parseErrorPageUrl(url)) {
+      const title = webContents.getTitle();
+      addHistory(url, title, null);
+    }
 
     // A Chrome Web Store detail page offers to install its extension.
     maybePromptStoreExtensionInstall(webContents, tabId, url);
@@ -3973,10 +3988,12 @@ function setupTabView(view, tabId, win) {
   const sendNavUpdate = () => {
     const win = getWindowByTabId(tabId);
     if (win && !win.isDestroyed() && webContents && !webContents.isDestroyed()) {
+      const rawUrl = webContents.getURL();
       win.webContents.send('tab-navigated', {
         tabId,
-        url: webContents.getURL(),
+        url: getDisplayUrl(rawUrl),
         title: webContents.getTitle(),
+        securityState: securityStateForUrl(rawUrl),
         canGoBack: webContents.navigationHistory ? webContents.navigationHistory.canGoBack() : false,
         canGoForward: webContents.navigationHistory ? webContents.navigationHistory.canGoForward() : false,
         zoomPercent: zoomPercentFor(view)
@@ -4003,7 +4020,7 @@ function setupTabView(view, tabId, win) {
       targetWin.webContents.send('tab-title-updated', { tabId, title });
     }
     const url = webContents.getURL();
-    addHistory(url, title, null);
+    if (!parseErrorPageUrl(url)) addHistory(url, title, null);
   });
 
   webContents.on('page-favicon-updated', (event, favicons) => {
@@ -4014,8 +4031,10 @@ function setupTabView(view, tabId, win) {
     if (favicons && favicons.length > 0 && targetWin && !targetWin.isDestroyed()) {
       targetWin.webContents.send('tab-favicon-updated', { tabId, favicon: favicons[0] });
       const url = webContents.getURL();
-      const title = webContents.getTitle();
-      addHistory(url, title, favicons[0]);
+      if (!parseErrorPageUrl(url)) {
+        const title = webContents.getTitle();
+        addHistory(url, title, favicons[0]);
+      }
     }
   });
 
@@ -7291,7 +7310,8 @@ let nextExtensionTabId = 100000;
 // tabs (plus the synthetic tabs extensions created themselves).
 function getTabViewUrl(view) {
   try {
-    return view && view.webContents && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
+    if (!view || !view.webContents || view.webContents.isDestroyed()) return '';
+    return getWebContentsDisplayUrl(view.webContents);
   } catch (e) {
     return '';
   }
@@ -7321,7 +7341,7 @@ function getWindowTabsSnapshot(win) {
     } else if (state.sleptTabs && state.sleptTabs.has(tabId)) {
       const info = state.sleepingTabInfo && state.sleepingTabInfo.get(tabId);
       if (info) {
-        url = info.url || url;
+        url = getDisplayUrl(info.url) || url;
         title = info.title || title;
       }
       status = 'unloaded';
@@ -8319,10 +8339,11 @@ function saveCurrentSessionFromMain() {
           // Slept or lazily restored tabs have no live renderer. Preserve them
           // from the bookkeeping map so closing the window never drops them.
           const info = state.sleepingTabInfo && state.sleepingTabInfo.get(tabId);
-          if (info && info.url && !isWelcomeUrl(info.url)) {
+          const infoUrl = info && getDisplayUrl(info.url);
+          if (infoUrl && !isWelcomeUrl(infoUrl)) {
             tabsToSave.push({
               id: tabId,
-              url: info.url,
+              url: infoUrl,
               title: info.title || 'New Tab',
               // Mark pins so a restart does not restore them as regular tabs.
               isPinned: state.pinnedTabs && state.pinnedTabs.has(tabId) ? 1 : 0,
@@ -8331,12 +8352,12 @@ function saveCurrentSessionFromMain() {
           }
           continue;
         }
-        const rawUrl = view.webContents.getURL();
-        if (!rawUrl || isWelcomeUrl(rawUrl)) continue;
+        const sessionUrl = getWebContentsDisplayUrl(view.webContents);
+        if (!sessionUrl || isWelcomeUrl(sessionUrl)) continue;
         const title = view.webContents.getTitle() || 'New Tab';
         tabsToSave.push({
           id: tabId,
-          url: rawUrl,
+          url: sessionUrl,
           title: title,
           // Mark pins so a restart does not restore them as regular tabs.
           isPinned: state.pinnedTabs && state.pinnedTabs.has(tabId) ? 1 : 0,
@@ -9023,7 +9044,7 @@ function getTabSleeperRuntime() {
       if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
         win.webContents.send('tab-slept', {
           tabId,
-          url: info && info.url,
+          url: getDisplayUrl(info && info.url),
           title: info && info.title
         });
       }

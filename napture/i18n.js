@@ -950,8 +950,12 @@ const TRANSLATIONS = {
     error_connection_failed: 'The connection failed: {reason}',
     error_retry_connection: 'Retry Connection',
     error_continue_anyway: 'Continue anyway',
-    error_go_home: 'Go to Home',
     error_site_unreachable: 'Site Unreachable',
+    error_status_unreachable: 'Site unreachable',
+    error_status_insecure: 'Connection not secure',
+    error_details_label: 'Error details',
+    error_continue_warning: 'Only continue if you trust this site. This exception is used once.',
+    security_not_secure_certificate: 'Connection is not secure (certificate error)',
     welcome_search_placeholder: 'Search or type a URL...'
   },
 
@@ -1892,8 +1896,12 @@ const TRANSLATIONS = {
     error_connection_failed: 'The connection failed: {reason}',
     error_retry_connection: 'Retry Connection, eh?',
     error_continue_anyway: 'Continue anyway',
-    error_go_home: 'Go to Home',
     error_site_unreachable: 'Site Unreachable',
+    error_status_unreachable: 'Site unreachable, sorry.',
+    error_status_insecure: 'Connection not secure, eh?',
+    error_details_label: 'Error details, eh?',
+    error_continue_warning: 'Only continue if you trust this site, eh? This exception is used once.',
+    security_not_secure_certificate: 'Connection is not secure, eh? (certificate error)',
     welcome_search_placeholder: 'Search or type a URL...',
   },
 
@@ -2834,8 +2842,12 @@ const TRANSLATIONS = {
     error_connection_failed: 'The connection faiwed: {reason}',
     error_retry_connection: 'Wetwy Connection',
     error_continue_anyway: 'Continue anyway',
-    error_go_home: 'Go to Hyome',
     error_site_unreachable: 'Site Unweachabwe',
+    error_status_unreachable: 'Site unweachabwe',
+    error_status_insecure: 'Connection nyot secuwe',
+    error_details_label: 'Ewwow details',
+    error_continue_warning: 'Onwy continue if u twust this site. This exception is used once.',
+    security_not_secure_certificate: 'Connection is nyot secuwe (cewtificate ewwow)',
     welcome_search_placeholder: 'Seawch ow type a UWW...',
   }
 };

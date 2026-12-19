@@ -4,6 +4,11 @@
 // media bookkeeping values are reached through getter/setter pairs.
 const { computeSuggestionOverlayLayout } = require('../../suggestion-layout');
 const { getArchiveFilePath } = require('../../tab-sleeper');
+const {
+  getDisplayUrl,
+  getErrorPageRetryTarget,
+  securityStateForUrl
+} = require('../error-pages');
 
 module.exports = function registerTabIpc(deps) {
   const {
@@ -81,6 +86,7 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId, activa
   const state = getWindowState(win);
   if (!win || !state) return;
   if (!getMainWindow()) return;
+  if (url) url = getDisplayUrl(url);
 
   // If another window already owns this tab id (shared bookmark/pinned id),
   // do not create a duplicate WebContentsView. The requester should show the
@@ -294,10 +300,12 @@ ipcMain.on('toggle-mute-tab', (event, tabId) => {
   if (view && view.webContents) {
     const isMuted = view.webContents.isAudioMuted();
     view.webContents.setAudioMuted(!isMuted);
+    const rawUrl = view.webContents.getURL();
     browserWindow.webContents.send('tab-navigated', {
       tabId,
-      url: view.webContents.getURL(),
+      url: getDisplayUrl(rawUrl),
       title: view.webContents.getTitle(),
+      securityState: securityStateForUrl(rawUrl),
       isMuted: !isMuted
     });
   }
@@ -434,7 +442,7 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
     presentTabView(win, state, tabId, newActiveView);
     setupTabView(newActiveView, tabId, win);
 
-    const targetUrl = (url && url !== 'about:blank') ? url : 'napture://welcome';
+    const targetUrl = getDisplayUrl((url && url !== 'about:blank') ? url : 'napture://welcome');
     const archiveFile = getArchiveFilePath({ path, getArchivePath }, tabId);
     if (archiveFile && fs.existsSync(archiveFile)) {
       rehydrateArchivedTab(newActiveView, tabId, targetUrl);
@@ -452,7 +460,7 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
       const isCrashed = typeof newActiveView.webContents.isCrashed === 'function' ? newActiveView.webContents.isCrashed() : false;
       const currentUrl = newActiveView.webContents.getURL();
       if (isCrashed || !currentUrl || currentUrl === 'about:blank') {
-        const targetUrl = (url && url !== 'about:blank') ? url : 'napture://welcome';
+        const targetUrl = getDisplayUrl((url && url !== 'about:blank') ? url : 'napture://welcome');
         newActiveView.webContents.loadURL(targetUrl).catch(() => {});
       }
     } catch(e) {}
@@ -560,14 +568,17 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
     // recalc and accumulated duplicate CSS in long-lived pages.
     injectRoundingElements(newActiveView.webContents);
 
-    // Sync the switched view's URL/history state to the address bar
-    const viewUrl = newActiveView.webContents.getURL();
+    // Sync the switched view's URL/history state to the address bar. An error
+    // page reports the address that failed, never the internal napture:// route.
+    const rawViewUrl = newActiveView.webContents.getURL();
+    const viewUrl = getDisplayUrl(rawViewUrl);
     const effectiveNavUrl = (viewUrl && viewUrl !== 'about:blank') ? viewUrl : ((url && url !== 'about:blank') ? url : '');
     if (effectiveNavUrl) {
       win.webContents.send('tab-navigated', {
         tabId,
         url: effectiveNavUrl,
         title: newActiveView.webContents.getTitle() || 'New Tab',
+        securityState: securityStateForUrl(rawViewUrl),
         canGoBack: newActiveView.webContents.navigationHistory ? newActiveView.webContents.navigationHistory.canGoBack() : false,
         canGoForward: newActiveView.webContents.navigationHistory ? newActiveView.webContents.navigationHistory.canGoForward() : false,
         zoomPercent: zoomPercentFor(newActiveView)
@@ -848,6 +859,14 @@ ipcMain.on('reload', (event) => {
     const lastReload = activeView._lastReloadAt || 0;
     if (now - lastReload < 400) return;
     activeView._lastReloadAt = now;
+    // Reload on an error screen means retry the site that failed, not reload
+    // the internal error document. Ctrl+R, the toolbar button and the context
+    // menu all arrive here.
+    const retryTarget = getErrorPageRetryTarget(activeView.webContents.getURL());
+    if (retryTarget) {
+      activeView.webContents.loadURL(retryTarget).catch(() => {});
+      return;
+    }
     activeView.webContents.reload();
   }
 });
@@ -963,7 +982,7 @@ ipcMain.handle('get-tab-owner', (event, { tabId }) => {
   let url = null, title = null;
   try {
     if (view && view.webContents && !view.webContents.isDestroyed()) {
-      url = view.webContents.getURL();
+      url = getDisplayUrl(view.webContents.getURL());
       title = view.webContents.getTitle();
     }
   } catch (e) {}
@@ -990,7 +1009,7 @@ ipcMain.handle('get-tab-owner-by-url', (event, { url }) => {
         const v = tabViews.get(tid);
         if (!v || !v.webContents || v.webContents.isDestroyed()) continue;
         try {
-          const vu = String(v.webContents.getURL() || '').trim().toLowerCase().replace(/\/+$/, '');
+          const vu = String(getDisplayUrl(v.webContents.getURL()) || '').trim().toLowerCase().replace(/\/+$/, '');
           if (vu === cleanTarget) {
             return {
               found: true,
@@ -999,7 +1018,7 @@ ipcMain.handle('get-tab-owner-by-url', (event, { url }) => {
               tabId: tid,
               favicon: tabFavicons.get(tid) || null,
               title: (() => { try { return v.webContents.getTitle(); } catch (e) { return null; } })(),
-              url: (() => { try { return v.webContents.getURL(); } catch (e) { return url; } })()
+              url: (() => { try { return getDisplayUrl(v.webContents.getURL()); } catch (e) { return url; } })()
             };
           }
         } catch (e) {}
