@@ -7,7 +7,8 @@ const {
   loadRendererFixture,
   setRendererSetting,
   sendTabContextMenuAction,
-  sendPageColorPicked
+  sendPageColorPicked,
+  sendZoomChanged
 } = require('./helpers/renderer-fixture');
 const { readMainSource } = require('./helpers/main-source');
 
@@ -253,6 +254,38 @@ describe('link-bar page actions integration', () => {
     expect(button.classList.contains('hidden')).toBe(false);
   });
 
+  it('hides the three-dot button when the link bar is too narrow to hold it', () => {
+    const bar = document.getElementById('address-container');
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 36, left: 0, right: 120, width: 120, height: 36 });
+    button.getBoundingClientRect = () => ({ top: 6, bottom: 30, left: 112, right: 136, width: 24, height: 24 });
+
+    renderer.createTab('https://docs.example.com/guide', true);
+
+    expect(button.classList.contains('hidden')).toBe(false);
+    expect(button.classList.contains('is-clipped')).toBe(true);
+
+    delete bar.getBoundingClientRect;
+    delete button.getBoundingClientRect;
+  });
+
+  it('shows the three-dot button again when the link bar has room', () => {
+    const bar = document.getElementById('address-container');
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 36, left: 0, right: 120, width: 120, height: 36 });
+    button.getBoundingClientRect = () => ({ top: 6, bottom: 30, left: 112, right: 136, width: 24, height: 24 });
+    renderer.createTab('https://docs.example.com/guide', true);
+    expect(button.classList.contains('is-clipped')).toBe(true);
+
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 36, left: 0, right: 260, width: 260, height: 36 });
+    button.getBoundingClientRect = () => ({ top: 6, bottom: 30, left: 214, right: 238, width: 24, height: 24 });
+    sendZoomChanged(100, window.activeTabId);
+
+    expect(button.classList.contains('hidden')).toBe(false);
+    expect(button.classList.contains('is-clipped')).toBe(false);
+
+    delete bar.getBoundingClientRect;
+    delete button.getBoundingClientRect;
+  });
+
   it('opens the nested page actions menu from the button', () => {
     renderer.createTab('https://docs.example.com/guide', true);
     button.click();
@@ -379,6 +412,7 @@ describe('link-bar page actions wiring', () => {
     expect(shell).toContain('<script src="../page-actions.js"></script>');
     expect(shell).toContain('<script src="../custom-background-rules.js"></script>');
     expect(css).toContain('#page-actions-btn');
+    expect(css).toContain('#page-actions-btn.is-clipped');
   });
 
   it('builds and dispatches the menu from the renderer', () => {

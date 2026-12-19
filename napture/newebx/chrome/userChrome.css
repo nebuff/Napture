@@ -453,6 +453,8 @@ body.has-light-theme .brand-logo {
   padding: 0 12px;
   gap: 8px;
   position: relative;
+  container-type: inline-size;
+  container-name: linkbar;
   -webkit-app-region: no-drag !important;
   transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -6904,6 +6906,24 @@ body.has-light-theme .panel-palette-brand-logo {
   white-space: nowrap;
 }
 
+/* A small link bar cannot fit the container name next to its colour. Fold the
+   badge down to the coloured dot alone. The same button stays in place, so it
+   is still clickable and opens the container picker. */
+@container linkbar (max-width: 175px) {
+  #address-container .container-badge {
+    flex: 0 0 var(--nb-control-sm);
+    width: var(--nb-control-sm);
+    min-width: var(--nb-control-sm);
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+
+  #address-container .container-badge-label {
+    display: none;
+  }
+}
+
 .container-picker {
   position: fixed;
   z-index: var(--nb-z-modal);
@@ -6957,20 +6977,29 @@ html.nb-alpha-blur .panel-widget-config {
   border: 1px dashed var(--nb-border-strong);
 }
 
-/* Zoom hotspot: scroll over this small strip to step the page zoom. It is
-   always present so the wheel works even while the badge is hidden at 100%. */
+/* Zoom hotspot: scroll over this small strip to step the page zoom. When the
+   badge is hidden at 100% the hotspot sits as an invisible overlay on the
+   trailing edge of the bar, so it takes no blank slot in the row. */
 .zoom-control {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 16px;
   height: 26px;
   -webkit-app-region: no-drag !important;
 }
 
+.zoom-control:not(.has-zoom) {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: 10px;
+  transform: translateY(-50%);
+  z-index: 2;
+}
+
 .zoom-control.has-zoom {
+  position: relative;
   width: auto;
 }
 
@@ -7038,6 +7067,12 @@ html.nb-alpha-blur .panel-widget-config {
 }
 
 #page-actions-btn.hidden {
+  display: none;
+}
+
+/* The bar is too narrow to hold the three-dot menu, so the fit check hides it
+   instead of letting it spill past the right edge. */
+#page-actions-btn.is-clipped {
   display: none;
 }
 

@@ -1,11 +1,18 @@
 /**
  * @jest-environment jsdom
  */
+const fs = require('fs');
+const path = require('path');
 const {
   loadRendererFixture,
   sendZoomChanged,
   sendTabNavigated
 } = require('./helpers/renderer-fixture');
+
+const CHROME_CSS = fs.readFileSync(
+  path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'userChrome.css'),
+  'utf8'
+);
 
 let addressDisplay;
 let zoomControl;
@@ -93,6 +100,90 @@ describe('Toolbar zoom indicator', () => {
 
     expect(zoomIndicator.classList.contains('hidden')).toBe(false);
     expect(zoomIndicator.textContent).toBe('150%');
+  });
+});
+
+describe('Zoom hotspot layout', () => {
+  it('takes no empty slot in the address bar while the badge is hidden', () => {
+    const base = CHROME_CSS.match(/\.zoom-control\s*\{([^}]*)\}/);
+    expect(base).not.toBeNull();
+    expect(base[1]).not.toMatch(/\bwidth\s*:/);
+
+    const hidden = CHROME_CSS.match(/\.zoom-control:not\(\.has-zoom\)\s*\{([^}]*)\}/);
+    expect(hidden).not.toBeNull();
+    expect(hidden[1]).toMatch(/position:\s*absolute/);
+    expect(hidden[1]).toMatch(/right:\s*0/);
+    expect(hidden[1]).toMatch(/width:\s*\d+px/);
+
+    const shown = CHROME_CSS.match(/\.zoom-control\.has-zoom\s*\{([^}]*)\}/);
+    expect(shown).not.toBeNull();
+    expect(shown[1]).toMatch(/position:\s*relative/);
+    expect(shown[1]).toMatch(/width:\s*auto/);
+  });
+});
+
+describe('Zoom badge fit in the link bar', () => {
+  it('hides the badge when it would spill past the link bar edge', () => {
+    const bar = document.getElementById('address-container');
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 40, left: 0, right: 150, width: 150, height: 40 });
+    zoomIndicator.getBoundingClientRect = () => ({ top: 6, bottom: 30, left: 140, right: 180, width: 40, height: 24 });
+
+    sendZoomChanged(125, 'tab-test');
+
+    expect(zoomIndicator.classList.contains('hidden')).toBe(true);
+    expect(zoomControl.classList.contains('has-zoom')).toBe(false);
+    // The wheel hotspot still knows the page is zoomed beyond 100%.
+    wheel(-1);
+    expect(window.naptureAPI.zoomTo).toHaveBeenCalledWith(150);
+
+    delete bar.getBoundingClientRect;
+    delete zoomIndicator.getBoundingClientRect;
+  });
+
+  it('shows the badge when the link bar has room for it', () => {
+    const bar = document.getElementById('address-container');
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 40, left: 0, right: 220, width: 220, height: 40 });
+    zoomIndicator.getBoundingClientRect = () => ({ top: 6, bottom: 30, left: 140, right: 180, width: 40, height: 24 });
+
+    sendZoomChanged(125, 'tab-test');
+
+    expect(zoomIndicator.classList.contains('hidden')).toBe(false);
+    expect(zoomControl.classList.contains('has-zoom')).toBe(true);
+    expect(zoomIndicator.textContent).toBe('125%');
+
+    delete bar.getBoundingClientRect;
+    delete zoomIndicator.getBoundingClientRect;
+  });
+
+  it('hides the zoom badge instead of pushing the three-dot menu off the bar', () => {
+    const bar = document.getElementById('address-container');
+    const actions = document.getElementById('page-actions-btn');
+    sendTabNavigated({
+      tabId: 'tab-test',
+      url: 'https://example.com',
+      title: 'Example',
+      canGoBack: false,
+      canGoForward: false,
+      zoomPercent: 100
+    });
+    expect(actions.classList.contains('hidden')).toBe(false);
+
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 40, left: 0, right: 200, width: 200, height: 40 });
+    zoomIndicator.getBoundingClientRect = () => ({ top: 6, bottom: 30, left: 150, right: 190, width: 40, height: 24 });
+    actions.getBoundingClientRect = () => {
+      const right = zoomControl.classList.contains('has-zoom') ? 210 : 164;
+      return { top: 6, bottom: 30, left: right - 24, right, width: 24, height: 24 };
+    };
+
+    sendZoomChanged(125, 'tab-test');
+
+    expect(actions.classList.contains('is-clipped')).toBe(false);
+    expect(zoomIndicator.classList.contains('hidden')).toBe(true);
+    expect(zoomControl.classList.contains('has-zoom')).toBe(false);
+
+    delete bar.getBoundingClientRect;
+    delete zoomIndicator.getBoundingClientRect;
+    delete actions.getBoundingClientRect;
   });
 });
 
