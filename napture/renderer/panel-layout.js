@@ -1573,8 +1573,14 @@
     return Number(panel.thickness) <= PANEL_COMPACT_MAX;
   }
 
+  function notifyActiveWidgetLayoutChange() {
+    if (!ctx || typeof ctx.onActiveWidgetLayoutChange !== 'function') return;
+    try { ctx.onActiveWidgetLayoutChange(); } catch (e) {}
+  }
+
   function updateActiveWidgetMode(content, panel) {
     if (!content || !panel) return;
+    const wasCompact = content.classList.contains('is-compact');
     const compact = activeWidgetIsCompact(panel);
     const horizontal = isHorizontal(panel);
     content.classList.toggle('is-compact', compact);
@@ -1594,6 +1600,7 @@
       cards.setAttribute('aria-label', tOr('active_widgets', 'Active widgets'));
     }
     if (!compact) closeActiveWidgetMenu(content);
+    if (wasCompact !== compact) notifyActiveWidgetLayoutChange();
   }
 
   function activeCardsFor(content) {
@@ -2064,6 +2071,7 @@
       const panel = getPanel(content.dataset.panelId);
       if (panel) updateActiveWidgetMode(content, panel);
       refreshActiveWidget(content);
+      notifyActiveWidgetLayoutChange();
       return;
     }
     if (activeCardsElement.classList.contains('is-active-widget-menu')) {
@@ -2075,6 +2083,7 @@
     // until Active Widgets is placed somewhere.
     homeActiveCards();
     activeCardsElement.classList.add('is-active-widget-unplaced');
+    notifyActiveWidgetLayoutChange();
   }
 
   function activeWidgetInLayout() {
@@ -4097,6 +4106,7 @@
     });
     if (!skipSync) syncAutoHideChrome();
     else syncAutoHideMainTracking();
+    notifyActiveWidgetLayoutChange();
   }
 
   function openAutoHideEdge(edge) {
@@ -4123,6 +4133,7 @@
       updateSidebarCutoff();
       schedulePanelViewSync();
       startAutoHideViewTransition(edge, AUTO_HIDE_SHOW_MS);
+      notifyActiveWidgetLayoutChange();
       return;
     }
     const entries = [];
@@ -4197,6 +4208,7 @@
       group.revealing = false;
       updateSidebarCutoff();
       schedulePanelViewSync();
+      notifyActiveWidgetLayoutChange();
     };
     if (typeof requestAnimationFrame === 'function') {
       group.revealFrame = requestAnimationFrame(reveal);
@@ -4285,6 +4297,7 @@
       const el = getPanelElement(panel);
       if (el) el.classList.remove('panel-auto-hide-shown');
     });
+    notifyActiveWidgetLayoutChange();
     syncAutoHideMainTracking();
     // Keep the panel in flow while it slides out, then free its space and let
     // the page grow back.
@@ -4304,6 +4317,7 @@
       if (!el) return;
       el.classList.remove('panel-auto-hide-inflow', 'panel-auto-hide-shown', 'panel-auto-hide-measure');
     });
+    notifyActiveWidgetLayoutChange();
     syncAutoHideChrome();
     updateSidebarCutoff();
     // The dock left the flex layout while the bounds lock is still held for a

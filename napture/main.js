@@ -105,6 +105,7 @@ const tabPopups = createTabPopupRegistry();
 // Glance windows: the small window that shows a link or a login popup over the
 // tab that opened it.
 const { createGlanceController, glanceTarget } = require('./main/glance');
+const { createMediaWatermark } = require('./main/media-watermark');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
 const { lockNavigation } = require('./main/navigation-lock');
 const sitePalette = require('./site-palette');
@@ -1806,6 +1807,16 @@ const glance = createGlanceController({
 // window that hosts them.
 setViewWindowResolver((contents) => glance.hostForContents(contents));
 
+// Small click-through video preview shown when the Active Widgets area is in
+// compact icon form and cannot draw the multimedia video inline. The preview
+// is drawn inside the active tab's page by tab-preload.js, so it never blocks
+// clicks or wheel input.
+const mediaWatermark = createMediaWatermark({
+  screen,
+  getWindowState,
+  getActiveView
+});
+
 // Opens a link in a glance over the tab it came from. The source rect is the
 // clicked link in viewport coordinates and is where the panel grows from.
 function openGlanceForLink(url, openerContents, source) {
@@ -2684,6 +2695,7 @@ function claimWarmWindow(x, y, width, height) {
   });
   win.on('closed', () => {
     glance.closeForWindow(win);
+    try { mediaWatermark.destroyForWindow(win); } catch (e) {}
     destroySuspendedExtensionPopupsForWindow(win);
     browserWindows.delete(win);
     const state = getWindowState(win);
@@ -2983,6 +2995,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     }
     activeView.setBounds({ x: 0, y: 0, width: winW, height: winH });
     try { glance.layoutForWindow(win); } catch (e) {}
+    try { mediaWatermark.layout(win); } catch (e) {}
     try { grimoireLive.sync(win); } catch (e) {}
     return;
   }
@@ -2992,6 +3005,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
   if (state.isToolbarCustomizing) {
     activeView.setBounds({ x: -10000, y: -10000, width: Math.max(1, winW), height: Math.max(1, winH) });
     try { glance.layoutForWindow(win); } catch (e) {}
+    try { mediaWatermark.layout(win); } catch (e) {}
     try { grimoireLive.sync(win); } catch (e) {}
     return;
   }
@@ -3034,6 +3048,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
   // The glance overlay and its page view sit over the tab area, so they follow
   // the tab view when the window or chrome layout changes.
   try { glance.layoutForWindow(win); } catch (e) {}
+  try { mediaWatermark.layout(win); } catch (e) {}
   // The grimoire page's Live view pane sits on this view: it moved with it (or the tab showing is
   // another one, and its page goes out of sight).
   try { grimoireLive.sync(win); } catch (e) {}
@@ -5072,6 +5087,9 @@ ${PAGE_MEDIA_HELPERS}
       if (res && stillStreaming && !win.isDestroyed()) {
         if (res.frame) {
           win.webContents.send('media-video-frame', { tabId, frame: res.frame, width: res.width, height: res.height });
+          try {
+            mediaWatermark.sendFrame(win, tabId, { frame: res.frame, width: res.width, height: res.height });
+          } catch (e) {}
         } else if (res.useCapturePage && res.rect) {
           const image = await wc.capturePage(res.rect);
           if (image && !image.isEmpty() && getMediaState(win).activeStreamingTabId === tabId && !win.isDestroyed()) {
@@ -5083,12 +5101,16 @@ ${PAGE_MEDIA_HELPERS}
               height: Math.max(1, Math.round(sourceH * scale)),
               quality: 'good'
             });
+            const resizedFrame = resized.toDataURL();
             win.webContents.send('media-video-frame', {
               tabId,
-              frame: resized.toDataURL(),
+              frame: resizedFrame,
               width: sourceW,
               height: sourceH
             });
+            try {
+              mediaWatermark.sendFrame(win, tabId, { frame: resizedFrame, width: sourceW, height: sourceH });
+            } catch (e) {}
           }
         }
       }
@@ -9827,6 +9849,7 @@ require('./main/ipc/tabs')({
 require('./main/ipc/media')({
   ipcMain,
   BrowserWindow,
+  mediaWatermark,
   FAVICON_IMAGE_CACHE_LIMIT,
   PAGE_MEDIA_HELPERS,
   activeMediaDownloads,

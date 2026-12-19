@@ -187,6 +187,14 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   startMediaVideoStream: (tabId) => ipcRenderer.send('start-media-video-stream', { tabId }),
   stopMediaVideoStream: (tabId) => ipcRenderer.send('stop-media-video-stream', { tabId }),
+  setMediaWatermark: (payload) => {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    ipcRenderer.send('set-media-watermark', {
+      visible: !!data.visible,
+      tabId: data.tabId || null,
+      aspect: Number(data.aspect) || 0
+    });
+  },
   onMediaVideoFrame: (callback) => {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('media-video-frame', subscription);
