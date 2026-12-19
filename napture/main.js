@@ -7604,7 +7604,7 @@ require('./main/ipc/extensions')({
 });
 
 // Side page for Custom Links opened in sidebar mode.
-require('./main/ipc/side-page')({
+const sidePageIpc = require('./main/ipc/side-page')({
   ipcMain,
   BrowserWindow,
   getWindowFromWebContents,
@@ -7613,6 +7613,7 @@ require('./main/ipc/side-page')({
   replenishViewPool,
   rememberTabContainer,
   setupTabView,
+  desktopUserAgent: cleanUserAgent,
   setViewBackgroundThrottled,
   stopTabPlayback,
   stopMediaVideoStream,
@@ -9046,6 +9047,9 @@ app.whenReady().then(async () => {
   // default session only.
   function applyRequestHeaders(targetSession) {
     targetSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    const mobileAgent = sidePageIpc && typeof sidePageIpc.getUserAgentForRequest === 'function'
+      ? sidePageIpc.getUserAgentForRequest(details)
+      : '';
     const headers = { ...details.requestHeaders };
     if (getRequestSettings().doNotTrack) {
       headers['DNT'] = '1';
@@ -9061,11 +9065,15 @@ app.whenReady().then(async () => {
           delete headers[key];
         }
       } else if (lower === 'user-agent') {
-        headers[key] = cleanUserAgent;
+        headers[key] = mobileAgent || cleanUserAgent;
       } else if (lower.startsWith('sec-ch-')) {
-        // Sanitize Chromium Client Hints to replace Electron brand with Google Chrome.
-        // Google, Cloudflare, and GitHub require matching Chromium headers and User-Agent without Electron leaks.
-        if (typeof headers[key] === 'string') {
+        if (mobileAgent && lower === 'sec-ch-ua-mobile') {
+          headers[key] = '?1';
+        } else if (mobileAgent && lower === 'sec-ch-ua-platform') {
+          headers[key] = '"Android"';
+        } else if (typeof headers[key] === 'string') {
+          // Sanitize Chromium Client Hints to replace Electron brand with Google Chrome.
+          // Google, Cloudflare, and GitHub require matching Chromium headers and User-Agent without Electron leaks.
           if (lower === 'sec-ch-ua-full-version-list') {
             headers[key] = headers[key]
               .replace(/"Electron";v="[^"]*"/gi, `"Google Chrome";v="${chromeVersion}"`)
@@ -9077,6 +9085,12 @@ app.whenReady().then(async () => {
           }
         }
       }
+    }
+    if (mobileAgent) {
+      const hasHeader = (name) => Object.keys(headers).some((key) => key.toLowerCase() === name);
+      if (!hasHeader('user-agent')) headers['User-Agent'] = mobileAgent;
+      if (!hasHeader('sec-ch-ua-mobile')) headers['sec-ch-ua-mobile'] = '?1';
+      if (!hasHeader('sec-ch-ua-platform')) headers['sec-ch-ua-platform'] = '"Android"';
     }
       callback({ cancel: false, requestHeaders: headers });
     });

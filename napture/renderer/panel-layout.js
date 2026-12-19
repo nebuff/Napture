@@ -471,6 +471,7 @@
         favicon: raw.favicon || (ctx && ctx.getFaviconForUrl ? ctx.getFaviconForUrl(url) : null),
         openInSidebar: raw.openInSidebar === true || raw.sidebar === true || raw.openInSide === true,
         sidebarSide: (raw.sidebarSide || raw.sidebarPosition || raw.side) === 'left' ? 'left' : 'right',
+        requestMobileSite: raw.requestMobileSite !== false && raw.mobileSite !== false,
         enabled: raw.enabled !== false
       };
     }
@@ -2658,6 +2659,9 @@
       if (event.target.id === 'panel-widget-link-sidebar') {
         const sideSelect = document.getElementById('panel-widget-link-sidebar-side');
         if (sideSelect) sideSelect.classList.toggle('is-inactive', !event.target.checked);
+        const mobileInput = document.getElementById('panel-widget-link-mobile');
+        const mobileSwitch = mobileInput && mobileInput.closest ? mobileInput.closest('.panel-widget-config-switch') : null;
+        if (mobileSwitch) mobileSwitch.classList.toggle('is-inactive', !event.target.checked);
       }
     });
     config.addEventListener('submit', (event) => {
@@ -2723,6 +2727,7 @@
     if (item.type === 'link') {
       const sidebarOn = item.openInSidebar === true;
       const side = item.sidebarSide === 'left' ? 'left' : 'right';
+      const mobileOn = item.requestMobileSite !== false;
       return '<form class="panel-widget-config-link-form panel-widget-config-form" data-widget-link-form>' +
         '<label class="panel-widget-config-field">' +
           '<span>' + esc(tOr('panel_link_name', 'Name')) + '</span>' +
@@ -2748,6 +2753,14 @@
             '<option value="left"' + (side === 'left' ? ' selected' : '') + '>' + esc(tOr('left', 'Left')) + '</option>' +
             '<option value="right"' + (side === 'right' ? ' selected' : '') + '>' + esc(tOr('right', 'Right')) + '</option>' +
           '</select>' +
+        '</label>' +
+        '<label class="panel-widget-config-switch' + (sidebarOn ? '' : ' is-inactive') + '">' +
+          '<span class="panel-widget-config-switch-text">' +
+            '<span class="panel-widget-config-option-name">' + esc(tOr('panel_link_request_mobile', 'Request mobile site')) + '</span>' +
+            '<span class="panel-widget-config-option-desc">' + esc(tOr('panel_link_request_mobile_desc', 'Ask this site for its mobile version inside the sidebar.')) + '</span>' +
+          '</span>' +
+          '<input type="checkbox" id="panel-widget-link-mobile" name="requestMobileSite" data-widget-link-mobile data-widget-link-request-mobile' + (mobileOn ? ' checked' : '') + '>' +
+          '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
         '</label>' +
         '<div class="panel-widget-config-link-actions">' +
           '<button type="submit" class="panel-widget-config-link-save">' + esc(tOr('save', 'Save')) + '</button>' +
@@ -2937,6 +2950,7 @@
     }
     const sidebarInput = config && config.querySelector('#panel-widget-link-sidebar');
     const sideSelect = config && config.querySelector('#panel-widget-link-sidebar-side');
+    const mobileInput = config && config.querySelector('#panel-widget-link-mobile');
     let name = nameInput ? nameInput.value.trim() : '';
     if (!name) name = parsedUrl.hostname.replace(/^www\./, '') || 'Link';
     item.name = name;
@@ -2944,6 +2958,7 @@
     item.favicon = ctx && ctx.getFaviconForUrl ? ctx.getFaviconForUrl(url) : null;
     item.openInSidebar = !!(sidebarInput && sidebarInput.checked);
     item.sidebarSide = sideSelect && sideSelect.value === 'left' ? 'left' : 'right';
+    item.requestMobileSite = mobileInput ? !!mobileInput.checked : item.requestMobileSite !== false;
     pendingLinkDraft = null;
     closeWidgetConfig();
     persist();

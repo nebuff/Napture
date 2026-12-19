@@ -7433,6 +7433,10 @@ html.nb-alpha-blur .panel-widget-config {
   background: var(--nb-popup-hover);
 }
 
+.panel-widget-config-switch.is-inactive {
+  opacity: 0.55;
+}
+
 .panel-widget-config-switch-text {
   display: flex;
   flex-direction: column;
