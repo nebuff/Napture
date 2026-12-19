@@ -88,6 +88,8 @@ const { getWhatsNewHtml } = require('./whats-new-ui');
 const onboarding = require('./onboarding');
 const { buildTourThanksPage } = require('./tour-thanks');
 const createTourOverlay = require('./main/tour-overlay');
+const createStartupWindow = require('./main/startup-window');
+const startupWindow = createStartupWindow({ app, BrowserWindow });
 const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -2820,6 +2822,7 @@ function createBrowserWindow(options = {}) {
     win.setBackgroundColor(windowMaterialEnabled ? '#00000000' : '#171720');
     win.show();
     if (windowMaterialEnabled) applyLinuxWindowBlur(win);
+    startupWindow.close();
 
     // Only the first normal window checks for an unseen What's New page for the
     // running version; detached windows must not open it a second time.
@@ -6355,6 +6358,7 @@ function openOnboardingWindow() {
     if (isOnboardingOpen()) {
       onboardingWindow.show();
       onboardingWindow.focus();
+      try { startupWindow.close(); } catch (e) {}
     }
   });
   onboardingWindow.on('closed', () => {
@@ -8887,6 +8891,9 @@ app.on('memory-pressure', (event, level) => {
 });
 
 app.whenReady().then(async () => {
+  // Show the splash first so the browser window and its panels do not appear
+  // one by one while the session is still loading.
+  try { startupWindow.open(); } catch (e) {}
   // Start the component install immediately, but do not make the rest of the
   // startup wait for it until the first window is about to open.
   const widevineComponentsReady = startWidevineComponents(components);
@@ -9573,6 +9580,7 @@ app.whenReady().then(async () => {
   configureSession(session.defaultSession, true);
 
   // Load any installed Chrome extensions into the default session before tabs open
+  try { startupWindow.setStatus({ subtitle: t('startup_loading_extensions'), status: t('startup_status_loading') }); } catch (e) {}
   try {
     await extensionHost.init();
     // Container tabs render in their own session, so each one needs the same
@@ -9591,6 +9599,8 @@ app.whenReady().then(async () => {
   } catch (e) {
     console.error('Failed to initialize extension host:', e && e.message);
   }
+
+  try { startupWindow.setStatus({ subtitle: t('startup_preparing_interface'), status: t('startup_status_ready') }); } catch (e) {}
 
   // The helper resolves even when the CDM cannot be installed, so an offline
   // first launch still opens the browser.
@@ -9731,7 +9741,7 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !updater.isUpdating() && !isImporting) {
+  if (process.platform !== 'darwin' && !updater.isUpdating() && !isImporting && !startupWindow.isOpen()) {
     app.quit();
   }
 });
