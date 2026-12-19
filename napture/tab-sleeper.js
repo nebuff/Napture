@@ -5,6 +5,7 @@
 // production paths can be exercised in Jest without launching a browser.
 
 const { MIN_TAB_AGE_MS } = require('./memory-manager');
+const { getDisplayUrl } = require('./main/error-pages');
 
 const TAB_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -97,7 +98,7 @@ function getAppMemorySnapshot(app) {
 function rehydrateArchivedTab(context, view, tabId, url) {
   const { fs } = context;
   const file = getArchiveFilePath(context, tabId);
-  const fallbackUrl = (url && url !== 'about:blank') ? url : 'napture://welcome';
+  const fallbackUrl = getDisplayUrl((url && url !== 'about:blank') ? url : 'napture://welcome');
   let data = null;
 
   if (file) {
@@ -110,7 +111,7 @@ function rehydrateArchivedTab(context, view, tabId, url) {
   }
 
   const archivedUrl = data && typeof data.url === 'string' ? data.url : null;
-  const targetUrl = (archivedUrl && archivedUrl !== 'about:blank') ? archivedUrl : fallbackUrl;
+  const targetUrl = (archivedUrl && archivedUrl !== 'about:blank') ? getDisplayUrl(archivedUrl) : fallbackUrl;
   const archivedScrollX = Number(data && data.scrollX);
   const archivedScrollY = Number(data && data.scrollY);
   const scrollX = Number.isFinite(archivedScrollX) ? archivedScrollX : 0;
@@ -188,7 +189,7 @@ function sleepTabToDisk(context, win, state, tabId, view) {
   let url = '';
   let title = '';
   try {
-    url = wc.getURL();
+    url = getDisplayUrl(wc.getURL());
     title = wc.getTitle();
   } catch (e) {}
 

@@ -2876,6 +2876,7 @@ function displayTabTitle(title) {
 }
 
 function getInitialTabTitle(url) {
+  url = unwrapErrorPageUrl(url);
   if (!url || isWelcomeUrl(url)) return 'New Tab';
   try {
     if (url.startsWith('napture://')) {
@@ -2902,6 +2903,7 @@ function getInitialTabTitle(url) {
 // switchTo: if false, the tab is created in the background without switching focus.
 // Returns the new tabId.
 function createTab(url = 'napture://welcome', switchTo = true, customTabId = null, forceNew = false, deferLoad = false, containerId = null) {
+  url = unwrapErrorPageUrl(url);
   // Explicit container wins. Otherwise a site assignment selects its store;
   // with no assignment, keep browsing in the tab's current container.
   let targetContainerId;
@@ -2977,6 +2979,7 @@ function createTab(url = 'napture://welcome', switchTo = true, customTabId = nul
     canGoBack: false,
     canGoForward: false,
     themeColor: null,
+    securityState: '',
     containerId: targetContainerId,
     openerTabId: activeTabId || null,
     readerModeAvailable: false,
@@ -3047,9 +3050,10 @@ function openInternalPage(url, title) {
   if (activeTab && isWelcomeUrl(activeTab.url)) {
     activeTab.url = url;
     activeTab.title = pageTitle;
+    activeTab.securityState = '';
     window.naptureAPI.navigate(url);
     updateHeaderVisibility(url);
-    updateSecurityIcon(url);
+    updateSecurityIcon(url, '');
     renderTabs();
   } else {
     createTab(url, true);
@@ -3603,7 +3607,7 @@ function switchTab(tabId) {
     if (document.activeElement !== addressInput) {
       hideAddressInput();
     }
-    updateSecurityIcon(activeTab.url);
+    updateSecurityIcon(activeTab.url, activeTab.securityState);
     updateNavButtons(activeTab.canGoBack, activeTab.canGoForward);
     updateHeaderVisibility(activeTab.url);
     if (isWelcomeUrl(activeTab.url)) {
@@ -4367,9 +4371,46 @@ function isInternalUrl(url) {
   return false;
 }
 
-function updateSecurityIcon(url) {
+// An error page keeps the failed URL as the tab address, but old session data
+// or a stray event can still carry the internal error URL. Unwrap it before it
+// reaches the address bar or the security badge.
+function unwrapErrorPageUrl(url) {
+  if (!url || typeof url !== 'string' || !url.startsWith('napture://error')) return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'napture:' && (parsed.hostname || parsed.host || '').toLowerCase() === 'error') {
+      return parsed.searchParams.get('url') || url;
+    }
+  } catch (e) {}
+  return url;
+}
+
+function getErrorSecurityState(url) {
+  if (!url || typeof url !== 'string' || !url.startsWith('napture://error')) return '';
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'napture:' || (parsed.hostname || parsed.host || '').toLowerCase() !== 'error') return '';
+    const code = parsed.searchParams.get('code') || '';
+    const desc = parsed.searchParams.get('desc') || '';
+    const numeric = Number(code);
+    const isCertificate = (Number.isFinite(numeric) && numeric <= -200 && numeric > -300)
+      || desc.includes('CERT_') || desc.includes('SSL_');
+    return isCertificate ? 'certificate-error' : 'connection-error';
+  } catch (e) {
+    return '';
+  }
+}
+
+function updateSecurityIcon(url, securityState) {
   let label;
-  if (url.startsWith('https://')) {
+  const state = securityState || getErrorSecurityState(url);
+  if (state === 'certificate-error') {
+    securityBadge.style.color = '#f59e0b';
+    label = t('security_not_secure_certificate');
+  } else if (state === 'connection-error') {
+    securityBadge.style.color = '#f59e0b';
+    label = t('error_site_unreachable');
+  } else if (url.startsWith('https://')) {
     securityBadge.style.color = '#10b981';
     label = t('security_secure_https');
   } else if (url.startsWith('napture://')) {
@@ -4527,6 +4568,7 @@ function handleAddressSubmit() {
 
     activeTab.url = url;
     activeTab.isLoading = !isWelcomeUrl(url);
+    activeTab.securityState = '';
     updatePageLoadingState(activeTab.isLoading);
     if (!isWelcomeUrl(url)) {
       activeTab.title = getInitialTabTitle(url);
@@ -4534,13 +4576,14 @@ function handleAddressSubmit() {
     renderTabs();
     window.naptureAPI.navigate(url);
     updateHeaderVisibility(url);
-    updateSecurityIcon(url);
+    updateSecurityIcon(url, '');
     updateAddressBarDisplay(url, activeTab.title);
   }
   hideAddressInput();
 }
 
 function formatUrlDisplay(url, title) {
+  url = unwrapErrorPageUrl(url);
   if (!url || isExplicitWelcomeUrl(url)) {
     return {
       domain: 'napture://',
@@ -4588,7 +4631,8 @@ function formatUrlDisplay(url, title) {
 }
 
 function updateAddressBarDisplay(url, title) {
-  const fullUrl = isExplicitWelcomeUrl(url) ? 'napture://welcome' : (url || '');
+  const displayUrl = unwrapErrorPageUrl(url);
+  const fullUrl = isExplicitWelcomeUrl(displayUrl) ? 'napture://welcome' : (displayUrl || '');
   if (addressInput && document.activeElement !== addressInput) {
     addressInput.value = fullUrl;
   }
@@ -5243,13 +5287,14 @@ if (homeBtn) {
     const activeTab = tabs.find(t => t.id === activeTabId);
     if (activeTab) {
       activeTab.url = targetUrl;
+      activeTab.securityState = '';
       if (isWelcomeUrl(targetUrl)) {
         activeTab.favicon = null;
         activeTab.title = 'New Tab';
       }
       if (window.naptureAPI && window.naptureAPI.navigate) window.naptureAPI.navigate(targetUrl);
       updateHeaderVisibility(targetUrl);
-      updateSecurityIcon(targetUrl);
+      updateSecurityIcon(targetUrl, '');
       updateAddressBarDisplay(targetUrl, activeTab.title);
       renderTabs();
     }
@@ -5337,17 +5382,18 @@ window.naptureAPI.onTabLoadingState(({ tabId, isLoading }) => {
   }
 });
 
-window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, zoomPercent }) => {
+window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, zoomPercent, securityState }) => {
   const tab = tabs.find(t => t.id === tabId);
   const pinnedSite = tab ? (pinnedSites.find(p => p.tabId === tabId) || null) : null;
   // Drift is what shows the "return to pinned page" control. Capture it
   // before the URL update so an unchanged navigation can skip the rebuild.
   const wasPinnedSiteDrifted = pinnedSite ? isPinnedSiteDrifted(pinnedSite) : false;
+  const incomingUrl = unwrapErrorPageUrl(url);
   if (tab) {
-    if (url && url !== 'about:blank' && !isExplicitWelcomeUrl(url)) {
-      tab.url = url;
-    } else if (url && isExplicitWelcomeUrl(url)) {
-      tab.url = url;
+    if (incomingUrl && incomingUrl !== 'about:blank' && !isExplicitWelcomeUrl(incomingUrl)) {
+      tab.url = incomingUrl;
+    } else if (incomingUrl && isExplicitWelcomeUrl(incomingUrl)) {
+      tab.url = incomingUrl;
     } else if (!tab.url) {
       tab.url = 'napture://welcome';
     }
@@ -5362,6 +5408,7 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
     }
     if (canGoBack !== undefined) tab.canGoBack = canGoBack;
     if (canGoForward !== undefined) tab.canGoForward = canGoForward;
+    tab.securityState = securityState || getErrorSecurityState(url) || '';
 
     // Bolt: Surgical DOM update to avoid full re-render
     const tabEl = tabsContainer ? tabsContainer.querySelector(`.tab[data-tab-id="${tabId}"]`) : null;
@@ -5378,7 +5425,7 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
       if (document.activeElement !== addressInput) {
         updateAddressBarDisplay(tab.url, tab.title);
       }
-      updateSecurityIcon(tab.url);
+      updateSecurityIcon(tab.url, tab.securityState);
       updateNavButtons(tab.canGoBack, tab.canGoForward);
       if (typeof zoomPercent === 'number') updateZoomIndicator(zoomPercent);
       updateHeaderVisibility(tab.url);
@@ -5461,7 +5508,8 @@ window.naptureAPI.onTabSlept(({ tabId, url, title }) => {
   if (!tab || tabId === activeTabId) return;
 
   tab.isSleeping = true;
-  if (url && url !== 'about:blank') tab.url = url;
+  const sleepUrl = unwrapErrorPageUrl(url);
+  if (sleepUrl && sleepUrl !== 'about:blank') tab.url = sleepUrl;
   if (title) tab.title = title;
 
   if (!updateTabSleepState(tab)) {
