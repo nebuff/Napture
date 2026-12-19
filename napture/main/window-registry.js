@@ -54,6 +54,7 @@ function getWindowFromWebContents(webContents) {
       if (state.suggestionsView && !state.suggestionsView.webContents.isDestroyed() && state.suggestionsView.webContents === webContents) return w;
       if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === webContents) return w;
       if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === webContents) return w;
+      if (state.findBarView && !state.findBarView.webContents.isDestroyed() && state.findBarView.webContents === webContents) return w;
       if (state.pageColorPickerView && !state.pageColorPickerView.webContents.isDestroyed() && state.pageColorPickerView.webContents === webContents) return w;
       if (state.permissionPromptView && !state.permissionPromptView.webContents.isDestroyed() && state.permissionPromptView.webContents === webContents) return w;
       if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === webContents) return w;
