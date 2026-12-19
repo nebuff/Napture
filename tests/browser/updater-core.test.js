@@ -3,6 +3,8 @@ const path = require('path');
 const {
   GITHUB_RELEASES_URL,
   normalizeChannel,
+  channelForVersion,
+  resolveUpdateChannel,
   compareVersions,
   selectLatestRelease,
   selectUpdateAsset,
@@ -63,6 +65,55 @@ describe('updater-core version handling', () => {
       + fs.readFileSync(path.resolve(__dirname, '../../napture/main/updater.js'), 'utf8');
     expect(mainSource).not.toContain('updates.nebuff.xyz');
     expect(mainSource).toContain("require('../updater-core')");
+  });
+});
+
+describe('updater-core channel from installed version', () => {
+  test('plain versions are stable and prerelease versions are beta', () => {
+    expect(channelForVersion('1.2.3')).toBe('stable');
+    expect(channelForVersion('v1.2.3')).toBe('stable');
+    expect(channelForVersion('1.2.3-beta')).toBe('beta');
+    expect(channelForVersion('1.2.3-beta.2')).toBe('beta');
+    expect(channelForVersion('v0.24.0-beta.1')).toBe('beta');
+  });
+
+  test('a stable build is always on the stable channel', () => {
+    expect(resolveUpdateChannel({
+      version: '1.2.3',
+      savedChannel: 'beta',
+      savedVersion: '1.2.3'
+    })).toBe('stable');
+    expect(resolveUpdateChannel({
+      version: '1.2.3',
+      savedChannel: 'beta',
+      savedVersion: '1.2.2'
+    })).toBe('stable');
+  });
+
+  test('a fresh beta build uses beta even when the saved setting says stable', () => {
+    expect(resolveUpdateChannel({ version: '1.2.3-beta.2' })).toBe('beta');
+    expect(resolveUpdateChannel({
+      version: '1.2.3-beta.2',
+      savedChannel: 'stable'
+    })).toBe('beta');
+    expect(resolveUpdateChannel({
+      version: '1.2.3-beta.2',
+      savedChannel: 'stable',
+      savedVersion: '1.2.3-beta.1'
+    })).toBe('beta');
+  });
+
+  test('a deliberate choice on the same beta version is kept', () => {
+    expect(resolveUpdateChannel({
+      version: '1.2.3-beta.2',
+      savedChannel: 'stable',
+      savedVersion: '1.2.3-beta.2'
+    })).toBe('stable');
+    expect(resolveUpdateChannel({
+      version: '1.2.3-beta.2',
+      savedChannel: 'beta',
+      savedVersion: '1.2.3-beta.2'
+    })).toBe('beta');
   });
 });
 

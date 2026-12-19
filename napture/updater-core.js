@@ -20,6 +20,37 @@ function normalizeChannel(channel) {
   return String(channel || '').toLowerCase() === 'beta' ? 'beta' : 'stable';
 }
 
+// Beta builds carry a prerelease suffix (for example -beta or -beta.2).
+// A plain version is a stable build.
+function channelForVersion(version) {
+  const parsed = parseVersion(version);
+  return parsed && parsed.pre.length > 0 ? 'beta' : 'stable';
+}
+
+function versionKey(version) {
+  const parsed = parseVersion(version);
+  return parsed ? parsed.raw : '';
+}
+
+/**
+ * Returns the channel a build should use. A stable build always uses stable,
+ * even when the saved setting says beta. A beta build uses beta by default;
+ * a deliberate channel choice is kept only while it belongs to the same
+ * running version, so a new build starts on its own channel again.
+ */
+function resolveUpdateChannel(options = {}) {
+  const installedChannel = channelForVersion(options.version);
+  if (installedChannel === 'stable') return 'stable';
+
+  const saved = options.savedChannel;
+  const hasSaved = saved !== undefined && saved !== null && String(saved).trim() !== '';
+  const currentKey = versionKey(options.version);
+  if (hasSaved && currentKey && versionKey(options.savedVersion) === currentKey) {
+    return normalizeChannel(saved);
+  }
+  return installedChannel;
+}
+
 function parseVersion(input) {
   if (input == null) return null;
   const raw = String(input).trim().replace(/^[vV]/, '');
@@ -335,6 +366,8 @@ module.exports = {
   GITHUB_RELEASES_PAGE,
   CHANNELS,
   normalizeChannel,
+  channelForVersion,
+  resolveUpdateChannel,
   parseVersion,
   compareVersions,
   releaseVersion,

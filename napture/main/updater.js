@@ -66,7 +66,7 @@ let lastBackgroundStateEmitAt = 0;
 let pendingUpdaterProgress = null;
 const {
   GITHUB_RELEASES_URL,
-  normalizeChannel,
+  resolveUpdateChannel,
   buildUpdateCheckResult,
   sanitizeInstallerName
 } = require('../updater-core');
@@ -222,8 +222,31 @@ ipcMain.handle('consume-update-restart', () => {
   }
 });
 
+// Keeps the saved channel in line with the installed build: a first run, a
+// fresh profile or an update that switched between stable and beta resets the
+// setting to the channel of the running version. A deliberate choice on the
+// same beta version is kept; a stable build is always on stable.
+function syncUpdateChannel() {
+  const version = String(app.getVersion() || '');
+  let savedChannel = null;
+  let savedVersion = '';
+  try { savedChannel = getSetting('updateChannel', null); } catch (e) {}
+  try { savedVersion = getSetting('updateChannelVersion', ''); } catch (e) {}
+
+  const channel = resolveUpdateChannel({ version, savedChannel, savedVersion });
+  const hasSavedChannel = savedChannel !== null && savedChannel !== undefined && String(savedChannel).trim() !== '';
+  const savedChannelValue = typeof savedChannel === 'string' ? savedChannel : String(savedChannel || '');
+  if (!hasSavedChannel || savedChannelValue !== channel) {
+    try { setSetting('updateChannel', channel); } catch (e) {}
+  }
+  if (String(savedVersion || '') !== version) {
+    try { setSetting('updateChannelVersion', version); } catch (e) {}
+  }
+  return channel;
+}
+
 ipcMain.handle('check-for-updates', async () => {
-  const channel = normalizeChannel(getSetting('updateChannel', 'stable'));
+  const channel = syncUpdateChannel();
   const currentVersion = app.getVersion();
 
   // The dev console can arm a fake release. Returning it here keeps every check
@@ -1756,6 +1779,7 @@ ipcMain.handle('download-update-package', async () => {
     setIsUpdating: (value) => { isUpdating = value; },
     flushBrowserData,
     applyAutoDownloadSetting,
+    syncUpdateChannel,
     // Development console hooks: run the simulated installer, and drop fake
     // update info so a later install cannot simulate after the override cleared.
     simulateDevInstall,
