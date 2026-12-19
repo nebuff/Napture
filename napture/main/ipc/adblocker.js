@@ -39,12 +39,13 @@ module.exports = function registerAdblockerIpc(deps) {
   }
 
   // Inject only the bundled lists' CSS rules. Their scriptlets run in the
-  // page's main world and collide with each other and with YouTube: duplicate
-  // global declarations throw, and two copies of the proxy helper wrap
-  // Function.prototype.toString so it recurses infinitely. That breaks
-  // YouTube's Shorts engine, leaving its action bar one viewport below the
-  // video. Napture strips YouTube's ads itself in tab-preload.js, so the
-  // scriptlets are not needed.
+  // page's main world and collide with each other and with site scripts:
+  // duplicate global declarations throw, and two copies of the proxy helper
+  // wrap Function.prototype.toString so it recurses infinitely. That breaks
+  // X's Castle SDK during sign-in (leaving no $castle_token) and stops
+  // YouTube Shorts from building its feed (leaving its action bar one
+  // viewport below the video). Napture strips YouTube's ads itself in
+  // tab-preload.js, so the scriptlets are not needed.
   function injectBlockerStyles(event, blocker, url, msg) {
     if (!blocker || !event || !event.sender || event.sender.isDestroyed()) return { active: false };
     try {
