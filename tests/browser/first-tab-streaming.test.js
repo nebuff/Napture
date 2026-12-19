@@ -14,6 +14,8 @@ const vm = require('vm');
 const mainSource = fs.readFileSync(path.resolve(__dirname, '../../napture/main.js'), 'utf8')
   + fs.readFileSync(path.resolve(__dirname, '../../napture/main/ipc/tabs.js'), 'utf8');
 const rendererSource = fs.readFileSync(path.resolve(__dirname, '../../napture/renderer/renderer.js'), 'utf8');
+const preloadSource = fs.readFileSync(path.resolve(__dirname, '../../napture/preload.js'), 'utf8');
+const tabPreloadSource = fs.readFileSync(path.resolve(__dirname, '../../napture/tab-preload.js'), 'utf8');
 
 // Same brace-matching extractor used by media-stream-restore.test.js.
 function extractFunction(source, name) {
@@ -229,6 +231,14 @@ describe('Fresh tab starts its first document in a visible view (issue #60)', ()
       expect(rendererSource).toContain('window.naptureAPI.createTab(tabId, url, createOptions);');
       const sendOptions = rendererSource.indexOf('window.naptureAPI.createTab(tabId, url, createOptions);');
       expect(rendererSource.indexOf('createOptions.activate = true')).toBeLessThan(sendOptions);
+    });
+
+    it('keeps the activate hint in the create-tab payload sent by both preload bridges', () => {
+      for (const source of [preloadSource, tabPreloadSource]) {
+        const match = /createTab: \(tabId, url, options\) => ipcRenderer\.send\('create-tab', \{([\s\S]*?)\}\)/.exec(source);
+        expect(match).not.toBeNull();
+        expect(match[1]).toContain('activate: !!(options && options.activate)');
+      }
     });
   });
 });
