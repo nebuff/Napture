@@ -111,6 +111,34 @@ function unwrapRedirectUrl(rawUrl) {
   }
 }
 
+// The site domain a URL belongs to: the host with www removed and common
+// two-part suffixes (co.uk, com.au, ...) kept with the label before them.
+// Two URLs are the same domain when this value matches, so subdomains such as
+// mail.google.com and accounts.google.com stay in the same domain.
+function siteDomainOf(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
+    if (!host) return '';
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return host;
+    const parts = host.split('.').filter(Boolean);
+    if (parts.length <= 2) return host;
+    const suffix2 = parts.slice(-2).join('.');
+    if (/^(co|com|org|net|gov|edu|ac|ne|or|go)\.[a-z]{2}$/.test(suffix2)) {
+      return parts.slice(-3).join('.');
+    }
+    return suffix2;
+  } catch (e) {
+    return '';
+  }
+}
+
+function isSameSiteDomain(urlA, urlB) {
+  const a = siteDomainOf(urlA);
+  const b = siteDomainOf(urlB);
+  return !!a && a === b;
+}
+
 function isAuthOrSensitiveUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
   try {
@@ -297,6 +325,8 @@ module.exports = {
   getAppVersions,
   isBlurBackgroundEnabled,
   unwrapRedirectUrl,
+  siteDomainOf,
+  isSameSiteDomain,
   isAuthOrSensitiveUrl,
   parsePopupFeatures,
   isPopupWindowRequest,

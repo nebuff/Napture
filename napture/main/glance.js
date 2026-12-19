@@ -128,8 +128,16 @@ function needsSignInWindow(details) {
 
 // Which window a window.open() request belongs to. A glance is for links and
 // ordinary popups; a sign-in endpoint or a request that needs real window
-// chrome (a payment window) keeps the old real-window path.
-function glanceTarget(details) {
+// chrome (a payment window) keeps the old real-window path. A pinned or
+// bookmarked tab forces every request into a glance, even one that would
+// normally get its own window.
+function glanceTarget(details, options) {
+  const force = options === true || !!(
+    options && typeof options === 'object' &&
+    (options.force || options.forceGlance || options.pinned || options.bookmarked ||
+      options.pinnedOrBookmarked || options.isPinnedOrBookmarked)
+  );
+  if (force) return 'glance';
   const request = details && typeof details === 'object' ? details : {};
   if (needsOwnWindow(request.features)) return 'window';
   if (needsSignInWindow(request)) return 'window';
@@ -1115,6 +1123,23 @@ function createGlanceController(deps) {
     return false;
   }
 
+  // True when the opener tab is pinned or bookmarked. Such a tab sends links,
+  // popups and redirects to another domain into a glance.
+  function isPinnedOrBookmarkedContents(contents) {
+    if (typeof options.isPinnedOrBookmarkedContents === 'function') {
+      try { return !!options.isPinnedOrBookmarkedContents(contents); } catch (e) { return false; }
+    }
+    if (typeof options.isForcedGlanceContents === 'function') {
+      try { return !!options.isForcedGlanceContents(contents, null); } catch (e) { return false; }
+    }
+    return false;
+  }
+
+  function isForcedGlanceContents(contents, url) {
+    if (typeof options.isForcedGlanceContents !== 'function') return false;
+    try { return !!options.isForcedGlanceContents(contents, url); } catch (e) { return false; }
+  }
+
   function hostForContents(contents) {
     if (!contents) return null;
     for (const record of glances.values()) {
@@ -1155,7 +1180,10 @@ function createGlanceController(deps) {
 
   function open(openOptions) {
     const request = openOptions && typeof openOptions === 'object' ? openOptions : {};
-    const url = typeof request.url === 'string' ? request.url.trim() : '';
+    const rawUrl = typeof request.url === 'string' ? request.url.trim() : '';
+    // Search-engine redirect links show the destination page, not the wrapper.
+    const unwrappedUrl = unwrapRedirectUrl(rawUrl);
+    const url = typeof unwrappedUrl === 'string' ? unwrappedUrl.trim() : rawUrl;
     if (!/^https?:/i.test(url)) return null;
 
     const openerContents = request.openerContents || null;
@@ -1493,6 +1521,8 @@ function createGlanceController(deps) {
     raiseForWindow,
     updateSurfaceForWindow,
     isView,
+    isPinnedOrBookmarkedContents,
+    isForcedGlanceContents,
     hostForContents,
     boundsForContents,
     tabIdForContents,

@@ -7,15 +7,37 @@
 const { glanceTarget } = require('../glance');
 
 module.exports = function registerGlanceIpc(deps) {
-  const { ipcMain, glance } = deps;
+  const { ipcMain, glance, isForcedGlanceContents } = deps;
+
+  // A pinned or bookmarked tab sends links, popups and redirects to another
+  // domain to a glance, even one that would normally keep its own real window.
+  const forcedGlanceSender = (sender, url) => {
+    if (typeof isForcedGlanceContents === 'function') {
+      try { return !!isForcedGlanceContents(sender, url); } catch (e) { return false; }
+    }
+    if (glance && typeof glance.isForcedGlanceContents === 'function') {
+      try { return !!glance.isForcedGlanceContents(sender, url); } catch (e) { return false; }
+    }
+    return false;
+  };
+  const pinnedOrBookmarkedSender = (sender) => {
+    if (glance && typeof glance.isPinnedOrBookmarkedContents === 'function') {
+      try { return !!glance.isPinnedOrBookmarkedContents(sender); } catch (e) { return false; }
+    }
+    if (typeof isForcedGlanceContents === 'function') {
+      try { return !!isForcedGlanceContents(sender, null); } catch (e) { return false; }
+    }
+    return false;
+  };
 
   // Synchronous: the page's window.open() has to return a handle right away.
   ipcMain.on('glance:open', (event, payload) => {
     const request = payload && typeof payload === 'object' ? payload : {};
+    const forced = forcedGlanceSender(event.sender, request.url);
     // A sign-in endpoint needs a real window and window.opener. Answer null so
     // the page's own window.open() runs and the normal window-open handler
     // gives it a real popup window instead of a glance.
-    if (glanceTarget({ url: request.url, features: request.features }) === 'window') {
+    if (!forced && glanceTarget({ url: request.url, features: request.features }) === 'window') {
       event.returnValue = null;
       return;
     }
@@ -28,7 +50,15 @@ module.exports = function registerGlanceIpc(deps) {
     event.returnValue = record ? { id: record.id, url: record.url } : null;
   });
 
-  // shift+click in the page: the preload stopped the navigation already.
+  // The page preload asks once per document whether its links must open in a
+  // glance, and the main process pushes the same answer when a tab is pinned
+  // or bookmarked while it stays loaded.
+  ipcMain.on('glance:link-mode', (event) => {
+    event.returnValue = pinnedOrBookmarkedSender(event.sender);
+  });
+
+  // shift+click in the page, or any link in a pinned/bookmarked tab: the
+  // preload stopped the navigation already.
   ipcMain.on('glance:open-link', (event, payload) => {
     glance.open({
       url: payload && payload.url,
