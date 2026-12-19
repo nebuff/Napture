@@ -9331,6 +9331,10 @@ app.whenReady().then(async () => {
   // Initialize History Database (if not already init)
   initDB();
 
+  // The update channel follows the installed build on first run and after an
+  // update switches between stable and beta.
+  try { updater.syncUpdateChannel(); } catch (e) {}
+
   // Version migration: the 0.20 release force-disabled the old memory saver
   // because it discarded every idle tab at once. The rebuilt implementation
   // sleeps tabs LRU-style and restores history/scroll, so re-enable it once for

@@ -1,5 +1,7 @@
 // Preference IPC: raw settings read/write, default-browser registration and
 // the Widevine probe. Persistence and window fan-out stay in the main process.
+const { resolveUpdateChannel } = require('../../updater-core');
+
 module.exports = function registerPreferencesIpc(deps) {
   const {
     ipcMain,
@@ -36,6 +38,11 @@ module.exports = function registerPreferencesIpc(deps) {
 
 ipcMain.handle('get-settings', () => {
   const settings = getAllSettings();
+  settings.updateChannel = resolveUpdateChannel({
+    version: app.getVersion(),
+    savedChannel: settings.updateChannel,
+    savedVersion: settings.updateChannelVersion
+  });
   try {
     settings.containers = containerStore.getContainers();
     settings.containerSites = containerStore.readSites();
@@ -255,6 +262,10 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   if (key === 'customBackgroundRules') {
     value = customBackgroundRules.serializeRules(value);
   }
+  if (key === 'updateChannel') {
+    value = resolveUpdateChannel({ version: app.getVersion(), savedChannel: value, savedVersion: app.getVersion() });
+    setSetting('updateChannelVersion', app.getVersion());
+  }
   const res = setSetting(key, value);
   setSetting('settings_last_modified', Date.now());
   if (key === 'autoDownloadUpdates' && typeof onAutoDownloadSettingChanged === 'function') {
@@ -319,6 +330,13 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
 ipcMain.handle('save-all-settings', (event, settings) => {
   if (settings && settings.customBackgroundRules !== undefined) {
     settings = { ...settings, customBackgroundRules: customBackgroundRules.serializeRules(settings.customBackgroundRules) };
+  }
+  if (settings && settings.updateChannel !== undefined) {
+    settings = {
+      ...settings,
+      updateChannel: resolveUpdateChannel({ version: app.getVersion(), savedChannel: settings.updateChannel, savedVersion: app.getVersion() }),
+      updateChannelVersion: app.getVersion()
+    };
   }
   const res = saveAllSettings(settings);
   setSetting('settings_last_modified', Date.now());

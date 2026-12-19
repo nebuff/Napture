@@ -19,6 +19,7 @@ const { PANEL_LAYOUT_THEMES } = require('./panel-layout-themes');
 const elements = require('./src/components/elements');
 const versioning = require('./versioning');
 const blockAi = require('./block-ai');
+const { channelForVersion, resolveUpdateChannel } = require('./updater-core');
 
 // The single global design system (napture/styles/design-system.css). The
 // shared-ui module owns the cache; keep the local name for the template sites.
@@ -326,6 +327,14 @@ function buildSettingsPage(options = {}) {
   const savedPanelLayouts = sanitizeCustomPanelLayouts(settings.customPanelLayouts);
   const livePanelLayout = currentPanelLayout(settings);
   const { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion } = getAppVersions();
+  // The channel in the updater follows the installed build, not an old saved
+  // setting from another version.
+  const installedChannel = channelForVersion(naptureVersion);
+  settings.updateChannel = resolveUpdateChannel({
+    version: naptureVersion,
+    savedChannel: stored.updateChannel,
+    savedVersion: stored.updateChannelVersion
+  });
   const releaseInfo = versioning.getVersionInfo(naptureVersion);
   const plainVersion = naptureVersion.replace(/^v/, '');
   const aboutIcon = releaseInfo.iconDataUrl
@@ -2772,7 +2781,7 @@ function buildSettingsPage(options = {}) {
               </div>
               <select id="setting-updateChannel">
                 <option value="stable" ${settings.updateChannel === 'beta' ? '' : 'selected'}>${t('update_channel_stable')}</option>
-                <option value="beta" ${settings.updateChannel === 'beta' ? 'selected' : ''}>${t('update_channel_beta')}</option>
+                <option value="beta" ${settings.updateChannel === 'beta' ? 'selected' : ''} ${installedChannel === 'stable' ? 'disabled' : ''}>${t('update_channel_beta')}</option>
               </select>
             </div>
             <div class="card-row" style="border-top: 1px solid var(--border-color);">
