@@ -52,7 +52,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (detectedDownloadMeta) detectedDownloadMeta.textContent = `${releaseLabel} • pick your install type`;
 
         const latestDownloads = Site.releaseDownloads(release);
-        if (downloadCount && latestDownloads > 0) {
+        // Keep counts hidden until a release has at least six downloads.
+        if (downloadCount && latestDownloads >= 6) {
           downloadCount.textContent = `${latestDownloads.toLocaleString('en-US')} downloads already for ${releaseLabel}.`;
           downloadCount.hidden = false;
         }

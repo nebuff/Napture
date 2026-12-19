@@ -15,9 +15,8 @@
   const CACHE_TTL = 5 * 60 * 1000;
   const CACHE_LIMIT = 60;
 
-  // The top banner only advertises a release for its first three days.
-  // (Temporarily widened from 24h so the banner can be tested; use 24 * 60 * 60 * 1000 in production.)
-  const BANNER_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+  // The top banner only advertises a release for its first day.
+  const BANNER_WINDOW_MS = 24 * 60 * 60 * 1000;
   const QUESTIONNAIRE_URL = 'versions.html';
 
   const PLATFORM_LABELS = { win: 'Windows', mac: 'macOS', linux: 'Linux' };
