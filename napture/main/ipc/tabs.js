@@ -39,6 +39,7 @@ module.exports = function registerTabIpc(deps) {
     hideExtensionPopup,
     hideOmnibarPopup,
     hidePageColorPicker,
+    hideFindBar,
     hideSuggestionsView,
     initSuggestionsView,
     injectRoundingElements,
@@ -123,7 +124,10 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId, activa
   // Show the view before the first navigation. A deferred tab stays unloaded
   // until it is activated, so only a tab opened for the user right now is
   // presented up front.
-  if (activate) presentTabView(win, state, tabId, view);
+  if (activate) {
+    if (typeof hideFindBar === 'function') hideFindBar(win, { focusPage: false });
+    presentTabView(win, state, tabId, view);
+  }
 
   setupTabView(view, tabId, win);
   view._lastActiveAt = Date.now();
@@ -310,6 +314,7 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   }
   if (!win || !state) return;
   if (!getMainWindow()) return;
+  if (typeof hideFindBar === 'function') hideFindBar(win);
 
   // A glance belongs to the tab that opened it; switching tabs closes it
   // before the old tab is parked.
@@ -683,6 +688,7 @@ ipcMain.on('close-tab', (event, tabId) => {
   const state = getWindowState(win);
   if (!win || !state) return;
   if (!state.tabs.has(tabId)) return; // Security check to prevent race conditions across windows
+  if (state.activeTabId === tabId && typeof hideFindBar === 'function') hideFindBar(win, { focusPage: false });
 
   state.sleptTabs.delete(tabId);
   state.sleepingTabInfo.delete(tabId);
@@ -770,6 +776,7 @@ ipcMain.on('navigate', (event, url) => {
   }
   const state = getWindowState(win);
   if (!win || !state) return;
+  if (typeof hideFindBar === 'function') hideFindBar(win);
   let activeView = getActiveView(win);
   // Never mint a view for a remote placeholder: its id already belongs to the
   // owner window's live view, and overwriting `tabViews` would orphan that page
@@ -812,6 +819,7 @@ ipcMain.on('navigate', (event, url) => {
 ipcMain.on('go-back', (event) => {
   const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
   if (!win) return;
+  if (typeof hideFindBar === 'function') hideFindBar(win);
   const activeView = getActiveView(win);
   if (activeView && !activeView.webContents.isDestroyed() && activeView.webContents.navigationHistory.canGoBack()) {
     activeView.webContents.navigationHistory.goBack();
@@ -821,6 +829,7 @@ ipcMain.on('go-back', (event) => {
 ipcMain.on('go-forward', (event) => {
   const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
   if (!win) return;
+  if (typeof hideFindBar === 'function') hideFindBar(win);
   const activeView = getActiveView(win);
   if (activeView && !activeView.webContents.isDestroyed() && activeView.webContents.navigationHistory.canGoForward()) {
     activeView.webContents.navigationHistory.goForward();
@@ -830,6 +839,7 @@ ipcMain.on('go-forward', (event) => {
 ipcMain.on('reload', (event) => {
   const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
   if (!win) return;
+  if (typeof hideFindBar === 'function') hideFindBar(win);
   const activeView = getActiveView(win);
   if (activeView && !activeView.webContents.isDestroyed()) {
     // Swallow duplicate reload requests (double click, key repeat, shortcut and
@@ -915,6 +925,7 @@ ipcMain.on('adopt-tab-to-window', (event, { tabId }) => {
   if (sourceWin && sourceWin !== targetWin) {
     const sourceState = getWindowState(sourceWin);
     if (sourceState) {
+      if (sourceState.activeTabId === tabId && typeof hideFindBar === 'function') hideFindBar(sourceWin, { focusPage: false });
       sourceState.tabs.delete(tabId);
       const mruIndex = sourceState.mruTabs.indexOf(tabId);
       if (mruIndex > -1) sourceState.mruTabs.splice(mruIndex, 1);
@@ -1026,6 +1037,7 @@ ipcMain.on('detach-tab', (event, { tabId, url, title, x, y, width, height }) => 
 
   const state = getWindowState(sourceWin);
   if (state) {
+    if (state.activeTabId === tabId && typeof hideFindBar === 'function') hideFindBar(sourceWin, { focusPage: false });
     state.tabs.delete(tabId);
     const mruIndex = state.mruTabs.indexOf(tabId);
     if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);

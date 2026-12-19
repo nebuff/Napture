@@ -541,6 +541,21 @@ const {
   getPageActionTarget
 } = overlays;
 
+// In-page find bar overlay and its IPC channels.
+const findBar = require('./main/find-bar')({
+  WebContentsView,
+  ipcMain,
+  path,
+  lockNavigation,
+  getWindowFromWebContents,
+  getWindowState,
+  getActiveView,
+  nativeTheme,
+  sitePalette,
+  resolveStoredThemeColor,
+  getAppLang: () => appLang
+});
+
 // ---------------------------------------------------------------------------
 // Reader Mode (issue #107)
 // ---------------------------------------------------------------------------
@@ -2765,6 +2780,7 @@ function claimWarmWindow(x, y, width, height) {
     browserWindows.delete(win);
     const state = getWindowState(win);
     if (state) {
+      try { findBar.destroyForWindow(win); } catch (e) {}
       // The renderers destroyed below hold the tab's DOM storage and pending
       // cookies. Flush those sessions once every tab is gone so signing in and
       // closing the window never loses the login on the next start (issue #115).
@@ -2977,6 +2993,7 @@ function createBrowserWindow(options = {}) {
       browserWindows.delete(win);
       const state = getWindowState(win);
       if (state) {
+        try { findBar.destroyForWindow(win); } catch (e) {}
         stopSidebarResizeTracking(state);
         // Commit the tabs' pending cookies and DOM storage after their
         // renderers are gone, so a login the page just stored survives the
@@ -3062,6 +3079,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
       try { activeView.setBorderRadius(0); } catch (e) {}
     }
     activeView.setBounds({ x: 0, y: 0, width: winW, height: winH });
+    try { findBar.layout(win); } catch (e) {}
     try { glance.layoutForWindow(win); } catch (e) {}
     try { mediaWatermark.layout(win); } catch (e) {}
     try { grimoireLive.sync(win); } catch (e) {}
@@ -3071,6 +3089,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
   // The toolbar customizer lives in the renderer beneath the native
   // WebContentsView. Park the view so it is visible instead of being covered.
   if (state.isToolbarCustomizing) {
+    try { findBar.close(win, { focusPage: false }); } catch (e) {}
     activeView.setBounds({ x: -10000, y: -10000, width: Math.max(1, winW), height: Math.max(1, winH) });
     try { glance.layoutForWindow(win); } catch (e) {}
     try { mediaWatermark.layout(win); } catch (e) {}
@@ -3113,6 +3132,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     try { activeView.setBounds({ x, y, width: w - 1, height: h }); } catch (e) {}
   }
   activeView.setBounds({ x, y, width: w, height: h });
+  try { findBar.layout(win); } catch (e) {}
   // The glance overlay and its page view sit over the tab area, so they follow
   // the tab view when the window or chrome layout changes.
   try { glance.layoutForWindow(win); } catch (e) {}
@@ -5580,6 +5600,28 @@ function setupKeyboardShortcuts(targetWebContents) {
       targetWin.webContents.send('shortcut-action', action, data);
     };
 
+    // Ctrl+F / Cmd+F -> Find in Page
+    if (modifier && !input.shift && !input.alt && (key === 'f' || code === 'KeyF')) {
+      event.preventDefault();
+      findBar.open(targetWin);
+      return;
+    }
+
+    // Ctrl+G / Cmd+G -> Next / Previous Match in the find bar
+    if (modifier && !input.alt && (key === 'g' || code === 'KeyG') && findBar.isOpen(targetWin)) {
+      event.preventDefault();
+      findBar.findNext(targetWin, !input.shift);
+      return;
+    }
+
+    // F3 / Shift+F3 -> Next / Previous Match, or open the find bar
+    if (!modifier && !input.alt && (key === 'f3' || code === 'F3')) {
+      event.preventDefault();
+      if (findBar.isOpen(targetWin)) findBar.findNext(targetWin, !input.shift);
+      else findBar.open(targetWin);
+      return;
+    }
+
     // Ctrl+T / Cmd+T -> New Tab
     if (modifier && !input.shift && !input.alt && (key === 't' || code === 'KeyT')) {
       sendAction('new-tab');
@@ -5861,6 +5903,10 @@ function getShortcutsHtml() {
     <div class="category-title">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
       ${t('shortcuts_category_view')}
+    </div>
+    <div class="shortcut-row">
+      <span class="shortcut-label">${t('shortcuts_find_in_page')}</span>
+      <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>F</kbd></div>
     </div>
     <div class="shortcut-row">
       <span class="shortcut-label">${t('shortcuts_zoom_in_out')}</span>
@@ -8830,6 +8876,7 @@ app.on('web-contents-created', (event, contents) => {
         if (state.suggestionsView && !state.suggestionsView.webContents.isDestroyed() && state.suggestionsView.webContents === contents) return true;
         if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === contents) return true;
         if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === contents) return true;
+        if (state.findBarView && !state.findBarView.webContents.isDestroyed() && state.findBarView.webContents === contents) return true;
         if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === contents) return true;
       }
     }
@@ -8844,6 +8891,7 @@ app.on('web-contents-created', (event, contents) => {
         hideContextMenu(focusedWindow);
         hideOmnibarPopup(focusedWindow);
         hideExtensionPopup(focusedWindow);
+        try { findBar.close(focusedWindow); } catch (e) {}
         focusedWindow.webContents.send('close-all-popups');
       }
     }
@@ -9947,6 +9995,7 @@ require('./main/ipc/tabs')({
   hideExtensionPopup,
   hideOmnibarPopup,
   hidePageColorPicker,
+  hideFindBar: (w, options) => findBar.close(w, options),
   hideSuggestionsView,
   initSuggestionsView,
   injectRoundingElements,

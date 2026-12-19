@@ -678,6 +678,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   toggleOmnibarPopup: (payload) => ipcRenderer.send('toggle-omnibar-popup', payload),
   hideOmnibarPopup: () => ipcRenderer.send('hide-omnibar-popup'),
+  hideFindBar: () => ipcRenderer.send('find-bar:close'),
   // Compact Active Widgets menus are rendered in the native popup overlay above
   // the page. Returning true tells the renderer not to fall back to a DOM menu
   // (which the native page view would cover).

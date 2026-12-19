@@ -6560,6 +6560,7 @@ function closeAllPopups(exceptPanel = null, options = {}) {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (window.naptureAPI && window.naptureAPI.hideFindBar) window.naptureAPI.hideFindBar();
     closeAllPopups();
     return;
   }
