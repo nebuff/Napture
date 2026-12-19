@@ -495,6 +495,11 @@ const addressInput = document.getElementById('address-input');
 const addressDisplay = document.getElementById('address-display');
 const zoomControl = document.getElementById('zoom-control');
 const zoomIndicator = document.getElementById('zoom-indicator');
+// Current page zoom and the pending frame for the badge fit check. Declared
+// here because other chrome updates can request a fit check before the zoom
+// helpers further down the file are reached.
+let activeZoomPercent = 100;
+let zoomBadgeFitFrame = 0;
 const loadingIndicator = document.getElementById('loading-indicator');
 const addressLoadingBar = document.getElementById('address-loading-bar');
 const securityBadge = document.getElementById('security-badge');
@@ -599,6 +604,7 @@ function updatePageLoadingState(isLoading) {
     if (addressContainer) addressContainer.classList.remove('is-loading');
     if (addrBar) addrBar.classList.remove('active');
   }
+  scheduleZoomBadgeFit();
 }
 
 // Custom Window Controls
@@ -742,6 +748,14 @@ function resetAutoHideNormalPanelMotion() {
   }
 }
 
+function autoHideSidebarCutoffSpan(edge) {
+  const app = typeof document !== 'undefined' ? document.getElementById('app') : null;
+  if (!app || !app.style) return 0;
+  const active = Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-' + edge)) || 0;
+  const rest = Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-' + edge + '-rest')) || 0;
+  return Math.max(0, active - rest);
+}
+
 // Normal panels take the final flex layout as soon as an auto-hide panel
 // enters the flow. Move them with the same page frame so a non-auto-hide
 // vertical panel shifts and resizes with a horizontal panel, and so a normal
@@ -769,6 +783,8 @@ function syncAutoHideNormalPanelMotion(pageBounds) {
   }
   const hasNormalLeftRail = autoHideDockHasNormalPanel('left');
   const hasNormalRightRail = autoHideDockHasNormalPanel('right');
+  const topCutoffSpan = autoHideSidebarCutoffSpan('top');
+  const bottomCutoffSpan = autoHideSidebarCutoffSpan('bottom');
   const edgeState = {};
   ['left', 'right', 'top', 'bottom'].forEach((edge) => {
     const dock = document.getElementById('panel-dock-' + edge);
@@ -829,6 +845,15 @@ function syncAutoHideNormalPanelMotion(pageBounds) {
       dy = state.q * (AUTO_HIDE_LAYOUT_PEEK - autoBefore);
     } else {
       dy = state.q * (autoAfter - AUTO_HIDE_LAYOUT_PEEK);
+    }
+    if (edge === 'left' || edge === 'right') {
+      // The hidden cut-off bar already keeps the rail raised by the peek
+      // strip. Take out the full travel of the sliding auto-hide rows so a
+      // vertical panel stays full height instead of changing size with the bar.
+      const topCutShift = (edgeState.top ? edgeState.top.q : 0) * topCutoffSpan;
+      const bottomCutShift = (edgeState.bottom ? edgeState.bottom.q : 0) * bottomCutoffSpan;
+      dy += topCutShift;
+      heightExtra -= topCutShift + bottomCutShift;
     }
     // A cut-off horizontal bar expands around an auto-hide vertical rail. Give
     // it the same hidden-side width and shift as the page frame.
@@ -3117,6 +3142,7 @@ function updatePageActionsButton(url) {
   if (!btn) return;
   const canUse = !!url && !isWelcomeUrl(url) && !isInternalUrl(url);
   btn.classList.toggle('hidden', !canUse);
+  scheduleZoomBadgeFit();
 }
 
 function getActivePageRule() {
@@ -3177,7 +3203,8 @@ function renderPermissionBadges() {
   if (signature === permissionBadgeSignature) return;
   permissionBadgeSignature = signature;
   permissionBadgesEl.textContent = '';
-  permissionBadgesEl.classList.toggle('hidden', blocked.length === 0);
+      permissionBadgesEl.classList.toggle('hidden', blocked.length === 0);
+    scheduleZoomBadgeFit();
 
   blocked.forEach((permission, index) => {
     const label = String(permission.label || permission.name);
@@ -3221,8 +3248,10 @@ function renderPermissionBadges() {
       if (!badge.isConnected) return;
       badge.classList.remove('is-entering');
       badge.classList.add('is-collapsed');
+      scheduleZoomBadgeFit();
     }, reduceMotion ? 0 : 850 + index * 90);
   });
+  scheduleZoomBadgeFit();
 }
 
 function refreshSitePermissions(force) {
@@ -3724,6 +3753,7 @@ function updateContainerBadge() {
   if (!container) {
     badge.classList.add('nb-u-hidden');
     badge.removeAttribute('style');
+    scheduleZoomBadgeFit();
     return;
   }
   badge.classList.remove('nb-u-hidden');
@@ -3734,6 +3764,7 @@ function updateContainerBadge() {
   const label = document.getElementById('container-badge-label');
   if (dot) dot.style.background = container.color;
   if (label) label.textContent = container.name;
+  scheduleZoomBadgeFit();
 }
 
 function closeContainerPicker() {
@@ -4726,7 +4757,6 @@ let isAddressContextMenuOpen = false;
 // Stepped levels used by the wheel hotspot, matching the common browser zoom
 // ladder so one notch is always a readable step instead of a raw 10% nudge.
 const ZOOM_STEP_LEVELS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
-let activeZoomPercent = 100;
 
 function zoomStepIndex(percent) {
   const value = Number(percent);
@@ -4743,21 +4773,154 @@ function zoomStepIndex(percent) {
   return best;
 }
 
+// The right content edge of the link bar. A chip that ends past this line is
+// pushed off the bar and must be hidden.
+function getLinkbarGeometry() {
+  const anchor = zoomControl || pageActionsBtn;
+  if (!anchor) return null;
+  const bar = typeof anchor.closest === 'function' ? anchor.closest('#address-container') : null;
+  if (!bar) return null;
+  const barRect = bar.getBoundingClientRect();
+  if (!barRect || !(barRect.width > 0)) return null;
+  const style = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(bar) : null;
+  const borderRight = style ? parseFloat(style.borderRightWidth) || 0 : 0;
+  const paddingRight = style ? parseFloat(style.paddingRight) || 0 : 0;
+  return { rightLimit: barRect.right - borderRight - paddingRight };
+}
+
+function hideZoomBadge() {
+  if (zoomIndicator) zoomIndicator.classList.add('hidden');
+  if (zoomControl) zoomControl.classList.remove('has-zoom');
+}
+
 // The toolbar badge shows the active page's zoom whenever it is not 100%, so a
-// site left zoomed stays visible (and one click resets it).
+// site left zoomed stays visible (and one click resets it). If the link bar is
+// too narrow to hold the badge it is hidden instead of spilling past the bar's
+// edge; the hotspot in the badge's slot still handles wheel zoom.
+function applyZoomBadgeVisibility(geometry) {
+  if (!zoomControl || !zoomIndicator) return;
+  if (activeZoomPercent === 100) {
+    zoomIndicator.classList.add('hidden');
+    zoomIndicator.textContent = '';
+    zoomControl.classList.remove('has-zoom');
+    return;
+  }
+  zoomIndicator.textContent = activeZoomPercent + '%';
+  zoomIndicator.classList.remove('hidden');
+  zoomControl.classList.add('has-zoom');
+  const geo = geometry !== undefined ? geometry : getLinkbarGeometry();
+  if (!geo) return;
+  const badgeRect = zoomIndicator.getBoundingClientRect();
+  if (!badgeRect || !(badgeRect.width > 0)) return;
+  if (badgeRect.right > geo.rightLimit + 0.5) {
+    hideZoomBadge();
+  }
+}
+
+// Fit the trailing link-bar chips into the bar. The three-dot page menu has
+// the first claim on the room, then the zoom badge, then the zoom hotspot.
+// 1. Lay the bar out without the zoom control and hide the menu if the bar is
+//    too narrow to hold it.
+// 2. Put the zoom control back in its slot. The hotspot sits where the badge
+//    would display; the badge shows only if the visible menu still fits.
+// 3. Hide the whole zoom control (hotspot included) when the bar is too
+//    compact for it.
+// The class flips happen inside one frame, so nothing paints in between.
+function applyLinkbarFit() {
+  const geometry = getLinkbarGeometry();
+  const btn = pageActionsBtn || document.getElementById('page-actions-btn');
+  if (!geometry) {
+    applyZoomBadgeVisibility(null);
+    if (btn && btn.classList.contains('hidden')) btn.classList.remove('is-clipped');
+    return;
+  }
+  hideZoomBadge();
+  if (zoomControl) zoomControl.classList.add('is-clipped');
+  let pageActionsVisible = false;
+  if (btn) {
+    if (btn.classList.contains('hidden')) {
+      btn.classList.remove('is-clipped');
+    } else {
+      // Show the button to measure it, then hide it again if it ends past the
+      // bar's content edge.
+      btn.classList.remove('is-clipped');
+      const btnRect = btn.getBoundingClientRect();
+      if (btnRect && btnRect.width > 0 && btnRect.right > geometry.rightLimit + 0.5) {
+        btn.classList.add('is-clipped');
+      }
+      pageActionsVisible = !btn.classList.contains('is-clipped');
+    }
+  }
+  if (!zoomControl) return;
+  if (btn && btn.classList.contains('is-clipped')) {
+    // The bar cannot hold the page menu, so it is too compact for the zoom
+    // hotspot too. Leave the whole zoom control hidden.
+    return;
+  }
+  zoomControl.classList.remove('is-clipped');
+  applyZoomBadgeVisibility(geometry);
+  if (pageActionsVisible && btn && zoomControl.classList.contains('has-zoom')) {
+    const btnRect = btn.getBoundingClientRect();
+    if (btnRect && btnRect.width > 0 && btnRect.right > geometry.rightLimit + 0.5) {
+      // The badge would squeeze the menu off the bar. Drop the badge and keep
+      // the hotspot in the badge's slot.
+      hideZoomBadge();
+    }
+  }
+  if (pageActionsVisible && btn) {
+    // Re-check the menu without the badge. If even the hotspot pushes it off,
+    // hide the hotspot so the menu keeps its room.
+    const btnRect = btn.getBoundingClientRect();
+    if (btnRect && btnRect.width > 0 && btnRect.right > geometry.rightLimit + 0.5) {
+      zoomControl.classList.add('is-clipped');
+      return;
+    }
+  }
+  const controlRect = zoomControl.getBoundingClientRect();
+  if (controlRect && controlRect.width > 0 && controlRect.right > geometry.rightLimit + 0.5) {
+    zoomControl.classList.add('is-clipped');
+  }
+}
+
+function scheduleZoomBadgeFit() {
+  if (!zoomControl && !pageActionsBtn) return;
+  if (typeof requestAnimationFrame !== 'function') {
+    applyLinkbarFit();
+    return;
+  }
+  if (zoomBadgeFitFrame) return;
+  zoomBadgeFitFrame = requestAnimationFrame(() => {
+    zoomBadgeFitFrame = 0;
+    applyLinkbarFit();
+  });
+}
+
 function updateZoomIndicator(percent) {
   const value = Number(percent);
   const rounded = Number.isFinite(value) && value > 0 ? Math.round(value) : 100;
   activeZoomPercent = rounded;
-  if (zoomControl) zoomControl.classList.toggle('has-zoom', rounded !== 100);
-  if (!zoomIndicator) return;
-  if (rounded === 100) {
-    zoomIndicator.classList.add('hidden');
-    zoomIndicator.textContent = '';
-    return;
+  applyLinkbarFit();
+}
+
+// The bar changes width with the window, a panel or a widget resize, and its
+// fixed chips (container badge, permissions, loading, page actions) change the
+// room left for the trailing controls. Re-check the fit whenever one of those
+// boxes changes size. The flexible display and input are left out because the
+// badge itself changes their width, which would loop the check. The zoom
+// control and the page actions button are left out because the fit check
+// hides and shows them itself.
+if (typeof ResizeObserver === 'function' && (zoomControl || pageActionsBtn)) {
+  const fitAnchor = zoomControl || pageActionsBtn;
+  const fitBar = typeof fitAnchor.closest === 'function' ? fitAnchor.closest('#address-container') : null;
+  if (fitBar) {
+    const linkbarFitObserver = new ResizeObserver(() => scheduleZoomBadgeFit());
+    linkbarFitObserver.observe(fitBar);
+    Array.from(fitBar.children).forEach((child) => {
+      if (child === zoomControl || child === pageActionsBtn) return;
+      if (child.id === 'address-display' || child.id === 'address-input' || child.id === 'address-loading-bar') return;
+      linkbarFitObserver.observe(child);
+    });
   }
-  zoomIndicator.textContent = rounded + '%';
-  zoomIndicator.classList.remove('hidden');
 }
 
 // "Paste and Go": paste straight into the address bar and load it, the way

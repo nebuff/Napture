@@ -2449,6 +2449,83 @@ describe('KDE-style panel and widget chrome', () => {
     }
   });
 
+  it('keeps vertical panels still when a cut-off top bar auto-hides', () => {
+    const placeholder = document.getElementById('viewport-placeholder');
+    const header = document.getElementById('header-bar');
+    const topDock = document.getElementById('panel-dock-top');
+    const sidebar = document.getElementById('sidebar');
+    const app = document.getElementById('app');
+    const vw = window.innerWidth || 1200;
+    const vh = window.innerHeight || 800;
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancel = window.cancelAnimationFrame;
+    let frames = [];
+    const flushFrame = () => {
+      const pending = frames;
+      frames = [];
+      pending.forEach((cb) => cb(16));
+    };
+    let progress = 0;
+    try {
+      window.requestAnimationFrame = (cb) => { frames.push(cb); return frames.length; };
+      window.cancelAnimationFrame = () => {};
+      window.naptureAPI.resizeViewContents = jest.fn();
+
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.exitEditMode();
+      const layout = panelLayout.getLayout();
+      layout.panels[0].autoHide = true;
+      layout.panels[0].sidebarCutoff = true;
+      panelLayout.render();
+
+      placeholder.getBoundingClientRect = () => (topDock.dataset.autoHidePeek === 'true'
+        ? { left: 0, top: 4, right: vw, bottom: vh, width: vw, height: vh - 4 }
+        : { left: 0, top: 48, right: vw, bottom: vh, width: vw, height: vh - 48 });
+      topDock.getBoundingClientRect = () => ({ left: 0, top: 0, right: vw, bottom: 48, width: vw, height: 48 });
+      header.getBoundingClientRect = () => {
+        if (header.classList.contains('panel-auto-hide-measure') &&
+            !header.style.getPropertyValue('--nb-autohide-dy')) {
+          return { left: 0, top: 0, right: vw, bottom: 48, width: vw, height: 48 };
+        }
+        if (!header.classList.contains('panel-auto-hide-inflow')) {
+          return { left: 0, top: -44, right: vw, bottom: 4, width: vw, height: 48 };
+        }
+        const bottom = 4 + progress * 44;
+        return { left: 0, top: bottom - 48, right: vw, bottom: bottom, width: vw, height: 48 };
+      };
+
+      frames = [];
+      // The hidden bar still reserves the peek strip, so the rail stays full
+      // height before the pointer reaches it.
+      expect(app.dataset.sidebarCutoffTop).toBe('true');
+      expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('4px');
+      const trigger = document.querySelector('.panel-autohide-trigger[data-edge="top"]');
+      trigger.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(app.dataset.sidebarCutoffTop).toBe('true');
+      expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('48px');
+
+      flushFrame();
+      progress = 0.5;
+      flushFrame();
+      expect(sidebar.style.transform || '').toBe('');
+      expect(sidebar.style.height || '').toBe('');
+      expect(window.naptureAPI.resizeViewContents).toHaveBeenCalledWith({ x: 0, y: 26, width: vw, height: vh - 26 });
+    } finally {
+      document.getElementById('btn-customizer-restore-defaults').click();
+      panelLayout.exitEditMode();
+      window.requestAnimationFrame = originalRaf;
+      window.cancelAnimationFrame = originalCancel;
+      delete window.naptureAPI.resizeViewContents;
+      delete placeholder.getBoundingClientRect;
+      delete topDock.getBoundingClientRect;
+      delete header.getBoundingClientRect;
+      sidebar.style.removeProperty('transform');
+      sidebar.style.removeProperty('height');
+      sidebar.classList.remove('panel-auto-hide-layout-motion', 'panel-auto-hide-layout-size');
+      document.body.classList.remove('is-side-page-auto-hide-moving', 'is-auto-hide-layout-moving');
+    }
+  });
+
   it('shows Panel cut-off only for horizontal panels and moves the rail', () => {
     document.getElementById('btn-customizer-restore-defaults').click();
     panelLayout.enterEditMode();
