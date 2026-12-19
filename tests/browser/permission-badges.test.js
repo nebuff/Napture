@@ -180,8 +180,8 @@ describe('link-bar permission badge wiring', () => {
   it('renders badges from the main-process decisions and opens the shared menu', () => {
     expect(renderer).toContain('function renderPermissionBadges()');
     expect(renderer).toContain('function refreshSitePermissions(force)');
-    expect(renderer).toContain('function openPermissionMenu(anchor)');
-    expect(renderer).toContain('function openSecurityMenu()');
+    expect(renderer).toMatch(/function openPermissionMenu\(/);
+    expect(renderer).toMatch(/function openSecurityMenu\(/);
     expect(renderer).toContain('NapturePageActions.buildSecurityMenu');
     expect(renderer).toContain('buildPermissionMenu');
     expect(shell).toContain('id="security-badge"');

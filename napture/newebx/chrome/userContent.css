@@ -431,7 +431,7 @@ body.has-light-theme #address-container:focus-within {
   box-shadow: 0 0 0 3px rgba(127, 140, 255, 0.22), 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
-/* Address / Search Bar (Link Bar) Gradient Loading Bar */
+/* Address / Search Bar (Link Bar) Loading Bar: a flat accent line. */
 .address-loading-bar {
   position: absolute;
   bottom: 0;
@@ -452,30 +452,13 @@ body.has-light-theme #address-container:focus-within {
 #address-container.is-loading .address-loading-bar {
   opacity: 1;
   transform: scaleY(1);
-  background: linear-gradient(90deg, #6366f1 0%, #7f8cff 25%, #c084fc 50%, #f472b6 75%, #38bdf8 100%);
-  background-size: 200% 100%;
-  animation: naptureAddressLoading 1.6s ease-in-out infinite alternate;
-  box-shadow: 0 0 10px rgba(127, 140, 255, 0.6), 0 0 4px rgba(244, 114, 182, 0.4);
+  background: var(--accent);
 }
 
-@keyframes naptureAddressLoading {
-  0% {
-    background-position: 0% 50%;
-  }
-  100% {
-    background-position: 100% 50%;
-  }
-}
-
-/* Subtle glowing gradient aura on address container during loading/refreshing */
+/* Plain accent edge on the address container while a page loads. */
 #address-container.is-loading {
-  border-color: rgba(127, 140, 255, 0.45);
-  box-shadow: 0 0 14px rgba(127, 140, 255, 0.22), inset 0 0 8px rgba(168, 85, 247, 0.1);
-}
-
-body.has-light-theme #address-container.is-loading {
-  border-color: rgba(127, 140, 255, 0.6);
-  box-shadow: 0 0 14px rgba(127, 140, 255, 0.25), inset 0 0 8px rgba(168, 85, 247, 0.08);
+  border-color: var(--accent);
+  box-shadow: none;
 }
 
 /* Reload Icon Rotation on Loading/Refreshing */

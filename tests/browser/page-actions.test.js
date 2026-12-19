@@ -307,7 +307,7 @@ describe('link-bar page actions wiring', () => {
 
   it('builds and dispatches the menu from the renderer', () => {
     expect(renderer).toContain('function buildPageActionsMenuItems()');
-    expect(renderer).toContain('function openPageActionsMenu()');
+    expect(renderer).toMatch(/function openPageActionsMenu\(/);
     expect(renderer).toContain('function handlePageAction(action, payload)');
     expect(renderer).toContain("action.indexOf('page-actions-') === 0");
     expect(renderer).toContain('NapturePageActions.buildPageActionsMenu');

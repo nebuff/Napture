@@ -133,8 +133,8 @@ body.is-loading #popup-reload .popup-reload-icon {
 }
 
 body.is-loading .popup-address {
-  border-color: color-mix(in srgb, var(--popup-chrome-accent, #7f8cff) 45%, transparent);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--popup-chrome-accent, #7f8cff) 20%, transparent);
+  border-color: var(--popup-chrome-accent, #7f8cff);
+  box-shadow: none;
 }
 
 .popup-address-loading-bar {
@@ -147,21 +147,13 @@ body.is-loading .popup-address {
   opacity: 0;
   transform: scaleY(0);
   pointer-events: none;
-  background: linear-gradient(90deg, #6366f1 0%, #7f8cff 25%, #c084fc 50%, #f472b6 75%, #38bdf8 100%);
-  background-size: 200% 100%;
+  background: var(--popup-chrome-accent, #7f8cff);
   transition: opacity 0.25s ease, transform 0.25s ease;
 }
 
 body.is-loading .popup-address-loading-bar {
   opacity: 1;
   transform: scaleY(1);
-  animation: popupAddressLoading 1.6s ease-in-out infinite alternate;
-  box-shadow: 0 0 10px rgba(127, 140, 255, 0.55), 0 0 4px rgba(244, 114, 182, 0.35);
-}
-
-@keyframes popupAddressLoading {
-  0% { background-position: 0% 50%; }
-  100% { background-position: 100% 50%; }
 }
 
 .popup-security {

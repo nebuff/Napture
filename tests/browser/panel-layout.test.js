@@ -2898,9 +2898,11 @@ describe('KDE-style panel and widget chrome', () => {
     hoverToggle.checked = true;
     hoverToggle.dispatchEvent(new Event('change', { bubbles: true }));
     expect(window.currentSettings.folderHoverOpen).toBe(true);
+    expect(savedSidebarWidget('bookmarks').folderHoverOpen).toBe(true);
     menuToggle.checked = true;
     menuToggle.dispatchEvent(new Event('change', { bubbles: true }));
     expect(window.currentSettings.openFolderInMenu).toBe(true);
+    expect(savedSidebarWidget('bookmarks').openFolderInMenu).toBe(true);
     menuToggle.checked = false;
     menuToggle.dispatchEvent(new Event('change', { bubbles: true }));
     expect(window.currentSettings.openFolderInMenu).toBe(false);
@@ -2914,6 +2916,10 @@ describe('KDE-style panel and widget chrome', () => {
     fullUrlToggle.checked = true;
     fullUrlToggle.dispatchEvent(new Event('change', { bubbles: true }));
     expect(window.currentSettings.showFullUrl).toBe(true);
+    const savedUrlbar = JSON.parse(localStorage.getItem('napture-panel-layout')).panels
+      .flatMap((panel) => panel.widgets)
+      .find((widget) => widget.id === 'address-container');
+    expect(savedUrlbar.showFullUrl).toBe(true);
 
     // Escape closes the settings card before it closes the editor.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -2949,6 +2955,34 @@ describe('KDE-style panel and widget chrome', () => {
     // Floating chrome above every panel and the editor bar.
     expect(CHROME_CSS).toMatch(/\.panel-widget-tooltip\s*\{[^}]*z-index:\s*1000000/s);
     expect(CHROME_CSS).toMatch(/\.panel-widget-config\s*\{[^}]*z-index:\s*1000001/s);
+  });
+
+  it('restores per-widget settings saved in a layout preset', () => {
+    for (const presetId of ['chrome', 'napture']) {
+      setRendererSetting('showFullUrl', false);
+      setRendererSetting('folderHoverOpen', false);
+      setRendererSetting('openFolderInMenu', false);
+      const preset = PANEL_LAYOUT_THEMES.find((theme) => theme.id === presetId);
+      setRendererSetting('panelLayout', JSON.stringify(preset.layout));
+
+      expect(window.currentSettings.showFullUrl).toBe(true);
+      expect(window.currentSettings.folderHoverOpen).toBe(true);
+      expect(window.currentSettings.openFolderInMenu).toBe(true);
+      const widgets = panelLayout.getLayout().panels.flatMap((panel) => panel.widgets);
+      expect(widgets.find((widget) => widget.id === 'address-container'))
+        .toMatchObject({ showFullUrl: true });
+      expect(widgets.find((widget) => widget.id === 'bookmarks'))
+        .toMatchObject({ display: 'full', folderHoverOpen: true, openFolderInMenu: true });
+      if (presetId === 'chrome') {
+        expect(widgets.find((widget) => widget.id === 'address-container').width).toBe(692);
+        expect(widgets.find((widget) => widget.id === 'bookmarks').width).toBe(209);
+      }
+
+      panelLayout.reset();
+    }
+    setRendererSetting('showFullUrl', false);
+    setRendererSetting('folderHoverOpen', false);
+    setRendererSetting('openFolderInMenu', false);
   });
 
   it('resets to defaults and closes the editor', () => {

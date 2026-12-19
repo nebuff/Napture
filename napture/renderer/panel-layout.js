@@ -514,6 +514,13 @@
           normalized.width = clamp(Math.round(width), WIDGET_WIDTH_MIN, WIDGET_WIDTH_MAX);
         }
       }
+      if (normalized.type === 'urlbar' && typeof raw.showFullUrl === 'boolean') {
+        normalized.showFullUrl = raw.showFullUrl;
+      }
+      if (normalized.type === 'bookmarks') {
+        if (typeof raw.folderHoverOpen === 'boolean') normalized.folderHoverOpen = raw.folderHoverOpen;
+        if (typeof raw.openFolderInMenu === 'boolean') normalized.openFolderInMenu = raw.openFolderInMenu;
+      }
       const display = widgetDisplay({ type: normalized.type, display: raw.display });
       if (display) normalized.display = display;
       if (normalized.type === 'window-controls') {
@@ -750,6 +757,56 @@
     }
   }
 
+  // Widget settings cards for the link bar and bookmarks used to live only in
+  // top-level settings. Keep them on the widget too so a preset or saved layout
+  // carries the complete widget configuration, then sync them to the shared
+  // settings the address bar and bookmark rows read at render time.
+  function applyWidgetConfigFromLayout(targetLayout) {
+    if (!targetLayout) return;
+    const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
+    if (!settings) return;
+    let changed = false;
+    let folderChanged = false;
+    const saveSetting = (key, value) => {
+      if (!ctx || !ctx.saveSetting) return;
+      try {
+        const pending = ctx.saveSetting(key, value);
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch (e) {}
+    };
+    targetLayout.panels.forEach((panel) => {
+      panel.widgets.forEach((item) => {
+        if (!item) return;
+        if (item.type === 'urlbar' && typeof item.showFullUrl === 'boolean') {
+          const value = item.showFullUrl === true;
+          if (!!settings.showFullUrl !== value) {
+            settings.showFullUrl = value;
+            if (typeof window !== 'undefined' && window.currentSettings) window.currentSettings.showFullUrl = value;
+            if (ctx && ctx.setShowFullUrl) ctx.setShowFullUrl(value);
+            saveSetting('showFullUrl', value);
+            changed = true;
+          }
+        }
+        if (item.type === 'bookmarks') {
+          ['folderHoverOpen', 'openFolderInMenu'].forEach((key) => {
+            if (typeof item[key] !== 'boolean') return;
+            const value = item[key] === true;
+            if (!!settings[key] === value) return;
+            settings[key] = value;
+            if (typeof window !== 'undefined' && window.currentSettings) window.currentSettings[key] = value;
+            saveSetting(key, value);
+            changed = true;
+            folderChanged = true;
+          });
+        }
+      });
+    });
+    if (folderChanged && typeof window !== 'undefined' && typeof window.renderCustomBookmarks === 'function') {
+      window.renderCustomBookmarks();
+    }
+    return changed;
+  }
+
   function syncFromSettings() {
     if (!ctx) return;
     const settings = ctx.getSettings ? ctx.getSettings() : null;
@@ -772,6 +829,7 @@
     if (layout && JSON.stringify(layout) === JSON.stringify(next)) return;
     resetAutoHideRuntime(true);
     layout = next;
+    applyWidgetConfigFromLayout(layout);
     // Do not echo a layout that already came back in our own serialized form.
     // Saving it again would broadcast another setting-changed event and let two
     // quick layout updates bounce each other in a loop.
@@ -2700,13 +2758,15 @@
       // the global Settings page.
       if (item.type === 'bookmarks') {
         const settings = (ctx && ctx.getSettings ? ctx.getSettings() : null) || {};
+        const folderHover = typeof item.folderHoverOpen === 'boolean' ? item.folderHoverOpen : !!settings.folderHoverOpen;
+        const folderMenu = typeof item.openFolderInMenu === 'boolean' ? item.openFolderInMenu : !!settings.openFolderInMenu;
         markup += '<div class="panel-widget-config-label">' + esc(tOr('panel_widget_folders', 'Folders')) + '</div>' +
           '<label class="panel-widget-config-switch">' +
             '<span class="panel-widget-config-switch-text">' +
               '<span class="panel-widget-config-option-name">' + esc(tOr('folder_hover_label', 'Hover to Open Folders')) + '</span>' +
               '<span class="panel-widget-config-option-desc">' + esc(tOr('folder_hover_desc', 'Open or close a folder by hovering over it.')) + '</span>' +
             '</span>' +
-            '<input type="checkbox" id="panel-widget-config-folder-hover"' + (settings.folderHoverOpen ? ' checked' : '') + '>' +
+            '<input type="checkbox" id="panel-widget-config-folder-hover"' + (folderHover ? ' checked' : '') + '>' +
             '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
           '</label>' +
           '<label class="panel-widget-config-switch">' +
@@ -2714,7 +2774,7 @@
               '<span class="panel-widget-config-option-name">' + esc(tOr('folder_menu_label', 'Open Folders in a Menu')) + '</span>' +
               '<span class="panel-widget-config-option-desc">' + esc(tOr('folder_menu_desc', 'Open a folder and its bookmarks in a menu instead of expanding the list.')) + '</span>' +
             '</span>' +
-            '<input type="checkbox" id="panel-widget-config-folder-menu"' + (settings.openFolderInMenu ? ' checked' : '') + '>' +
+            '<input type="checkbox" id="panel-widget-config-folder-menu"' + (folderMenu ? ' checked' : '') + '>' +
             '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
           '</label>';
       }
@@ -2796,7 +2856,7 @@
     }
     if (item.type === 'urlbar') {
       const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
-      const checked = !!(settings && settings.showFullUrl);
+      const checked = typeof item.showFullUrl === 'boolean' ? item.showFullUrl : !!(settings && settings.showFullUrl);
       return '<label class="panel-widget-config-switch">' +
         '<span class="panel-widget-config-switch-text">' +
           '<span class="panel-widget-config-option-name">' + esc(tOr('panel_show_full_url', 'Show full URL')) + '</span>' +
@@ -2998,26 +3058,40 @@
     const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
     if (settings) settings.showFullUrl = next;
     if (ctx && ctx.setShowFullUrl) ctx.setShowFullUrl(next);
+    const item = widgetConfigTarget ? findConfigWidget('urlbar') : null;
+    if (item) {
+      item.showFullUrl = next;
+      persist();
+    }
     if (ctx && ctx.saveSetting) {
       try {
         const pending = ctx.saveSetting('showFullUrl', next);
         if (pending && typeof pending.catch === 'function') pending.catch(() => {});
       } catch (e) {}
     }
-    if (widgetConfigTarget) {
-      const panel = getPanel(widgetConfigTarget.panelId);
-      const item = panel && panel.widgets.find((widget) => widget.id === widgetConfigTarget.widgetId);
-      if (item) renderWidgetConfig(item);
-    }
+    if (item) renderWidgetConfig(item);
   }
 
-  // Folder options are shared by every bookmarks widget (one list is rendered),
-  // so they persist through the same settings bridge as the URL-bar options.
+  function findConfigWidget(type) {
+    if (!widgetConfigTarget) return null;
+    const panel = getPanel(widgetConfigTarget.panelId);
+    const item = panel && panel.widgets.find((widget) => widget.id === widgetConfigTarget.widgetId);
+    return item && item.type === type ? item : null;
+  }
+
+  // Folder options live on the bookmarks widget so layouts keep them, and are
+  // mirrored to the shared setting the bookmark rows read while rendering.
   function applyBookmarkFolderSetting(key, value) {
+    if (key !== 'folderHoverOpen' && key !== 'openFolderInMenu') return;
     const next = !!value;
     const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
     if (settings) settings[key] = next;
     if (typeof window !== 'undefined' && window.currentSettings) window.currentSettings[key] = next;
+    const item = findConfigWidget('bookmarks');
+    if (item) {
+      item[key] = next;
+      persist();
+    }
     if (ctx && ctx.saveSetting) {
       try {
         const pending = ctx.saveSetting(key, next);
@@ -5687,6 +5761,7 @@
     collectSources();
     stripLegacyChrome();
     layout = loadLayout();
+    applyWidgetConfigFromLayout(layout);
     ensureEditor();
     bindAutoHideGlobalEvents();
     render();

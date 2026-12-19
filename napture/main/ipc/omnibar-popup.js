@@ -33,9 +33,10 @@ module.exports = function registerOmnibarPopupIpc(deps) {
     const state = getWindowState(win);
     if (!state) return;
 
-    // The Active Widgets menu is a hover surface. Re-showing it refreshes the
-    // snapshot instead of dismissing it while the pointer is still on it.
-    if (state.isOmnibarPopupVisible && state.activeOmnibarPopupType === type && type !== 'active-widgets') {
+    // The Active Widgets menu and the collapsed link bar are hover surfaces.
+    // Re-showing them refreshes the content instead of dismissing it while the
+    // pointer is still on it.
+    if (state.isOmnibarPopupVisible && state.activeOmnibarPopupType === type && type !== 'active-widgets' && type !== 'linkbar') {
       hideOmnibarPopup(win);
       return;
     }
@@ -67,6 +68,9 @@ module.exports = function registerOmnibarPopupIpc(deps) {
     if (!win || win.isDestroyed()) return;
     const state = getWindowState(win);
     if (!state || !state.omnibarPopupView || !state.isOmnibarPopupVisible) return;
+
+    // The link bar overlay has a fixed view size; its inner bar animates in CSS.
+    if (state.activeOmnibarPopupType === 'linkbar') return;
 
     const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
     const currentBounds = state.omnibarPopupView.getBounds();
@@ -139,18 +143,36 @@ module.exports = function registerOmnibarPopupIpc(deps) {
   // Pause/resume/cancel act on the download the menu is showing, so the menu
   // stays open (and repaints itself from the resulting download update).
   // Active Widgets card controls (media pause/next, ...) also act in place:
-  // the menu stays up until the pointer leaves it.
+  // the menu stays up until the pointer leaves it. The link bar buttons keep
+  // the bar itself open while their menu or action runs.
   const KEEPS_MENU_OPEN = new Set([
     'pause-download',
     'resume-download',
     'cancel-download',
-    'active-widget-click'
+    'active-widget-click',
+    'linkbar-security-menu',
+    'linkbar-container-menu',
+    'linkbar-page-actions-menu',
+    'linkbar-permission-menu',
+    'linkbar-zoom-reset'
   ]);
 
   ipcMain.on('omnibar-popup-action', async (event, { action, data }) => {
     const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
     if (win && !win.isDestroyed()) {
-      if (!KEEPS_MENU_OPEN.has(action)) hideOmnibarPopup(win);
+      const state = getWindowState(win);
+      // The link bar closes when the pointer leaves it, but its menus live in a
+      // separate view: keep the bar up while one of those menus is open. Do not
+      // tell the chrome renderer it closed either, so its own state matches the
+      // bar that is still on screen.
+      const linkbarMenuOpen = action === 'linkbar-close' && state &&
+        state.activeOmnibarPopupType === 'linkbar' && state.isContextMenuVisible;
+      if (linkbarMenuOpen) return;
+      if (!KEEPS_MENU_OPEN.has(action)) {
+        hideOmnibarPopup(win);
+        // hideOmnibarPopup already sends linkbar-close to the chrome renderer.
+        if (action === 'linkbar-close') return;
+      }
       if (action === 'open-download') {
         let targetPath = data && data.path;
         if (!targetPath && data && data.name) {

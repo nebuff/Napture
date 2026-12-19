@@ -83,9 +83,9 @@ const expectedKeys = {
       'onPermissionPrompt', 'respondPermission', 'setPermissionPromptHeight', 'translate'
     ],
     'omnibar-popup-preload.js': [
-      'activeWidgetsOverlayHover', 'getHistory', 'getRecentDownloads', 'hideOmnibarPopup',
-      'loadFaviconImage', 'omnibarPopupAction', 'onDownloadUpdated', 'setOmnibarPopupHeight',
-      'startDragDownload'
+      'activeWidgetsOverlayHover', 'getHistory', 'getRecentDownloads', 'getSuggestions',
+      'hideOmnibarPopup', 'loadFaviconImage', 'omnibarPopupAction', 'onDownloadUpdated',
+      'setOmnibarPopupHeight', 'startDragDownload', 'updateSuggestionsOverlay'
     ],
     'context-menu-preload.js': [
       'bookmarkMenuDrag', 'contextMenuAction', 'loadFaviconImage', 'setContextMenuHovered'

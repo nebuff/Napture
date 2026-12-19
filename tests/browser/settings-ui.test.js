@@ -1241,6 +1241,10 @@ describe('Toolbar panel layouts', () => {
         expect(panels.filter((panel) => panel.edge === 'top')).toHaveLength(3);
         expect(ids).toContain('pinned');
         expect(ids).toContain('bookmarks');
+        expect(widgets.find((widget) => widget.id === 'address-container'))
+          .toMatchObject({ width: 692, showFullUrl: true });
+        expect(widgets.find((widget) => widget.id === 'bookmarks'))
+          .toMatchObject({ width: 209, display: 'full', folderHoverOpen: true, openFolderInMenu: true });
       } else {
         expect(panels.find((panel) => panel.id === 'panel-sidebar').edge).toBe('left');
       }
@@ -1253,8 +1257,8 @@ describe('Toolbar panel layouts', () => {
 
     const toolbar = chrome.layout.panels.find((panel) => panel.id === 'panel-top');
     expect(toolbar.widgets.map((widget) => widget.id)).toEqual([
-      'back-btn', 'forward-btn', 'reload-btn', 'home-btn', 'spacer-mxcnkqlx-94',
-      'address-container', 'chrome-toolbar-spacer', 'active-widgets', 'downloads-btn', 'history-btn'
+      'back-btn', 'forward-btn', 'reload-btn', 'spacer-mxcnkqlx-94', 'home-btn',
+      'address-container', 'extensions', 'chrome-toolbar-spacer', 'active-widgets', 'downloads-btn', 'history-btn'
     ]);
   });
 
@@ -1283,14 +1287,21 @@ describe('Toolbar panel layouts', () => {
     const sidebar = napture.layout.panels.find((panel) => panel.id === 'panel-sidebar');
     expect(top).toMatchObject({ edge: 'top', thickness: 48, border: false });
     expect(top.widgets.map((widget) => widget.id)).toEqual([
-      'brand-menu-btn', 'back-btn', 'forward-btn', 'reload-btn', 'home-btn',
-      'napture-nav-spacer', 'address-container', 'napture-top-spacer', 'window-controls'
+      'brand-menu-btn', 'collapse-mxtvrbvr-468', 'back-btn', 'forward-btn', 'reload-btn',
+      'napture-nav-spacer', 'home-btn', 'address-container', 'napture-top-spacer',
+      'extensions', 'sep-mxtvqr6h-467', 'window-controls'
     ]);
+    expect(top.widgets.find((widget) => widget.id === 'collapse-mxtvrbvr-468'))
+      .toMatchObject({ type: 'collapse', panelId: 'panel-sidebar' });
+    expect(top.widgets.find((widget) => widget.id === 'address-container'))
+      .toMatchObject({ showFullUrl: true });
     expect(sidebar).toMatchObject({ edge: 'left', thickness: 240, border: false });
     expect(sidebar.widgets.map((widget) => widget.id)).toEqual([
       'pinned', 'napture-sidebar-separator', 'bookmarks', 'tabs', 'active-widgets', 'newtab-btn',
       'napture-bottom-spacer-a', 'history-btn', 'napture-bottom-spacer-b', 'downloads-btn'
     ]);
+    expect(sidebar.widgets.find((widget) => widget.id === 'bookmarks'))
+      .toMatchObject({ display: 'full', folderHoverOpen: true, openFolderInMenu: true });
   });
 
 

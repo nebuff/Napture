@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   getRecentDownloads: () => ipcRenderer.invoke('get-recent-downloads'),
   onDownloadUpdated: (callback) => subscribe('download-updated', (data) => callback(data)),
   getHistory: (query, limit) => ipcRenderer.invoke('get-history', query, limit),
+  getSuggestions: (query) => ipcRenderer.invoke('get-suggestions', query),
+  updateSuggestionsOverlay: (payload) => ipcRenderer.send('update-suggestions-overlay', payload),
   hideOmnibarPopup: () => ipcRenderer.send('hide-omnibar-popup'),
   activeWidgetsOverlayHover: (hovered) => ipcRenderer.send('active-widgets-overlay-hover', !!hovered),
   setOmnibarPopupHeight: (height) => ipcRenderer.send('set-omnibar-popup-height', height),
