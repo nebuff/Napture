@@ -56,6 +56,7 @@ module.exports = function registerTabIpc(deps) {
     searchHistory,
     setViewBackgroundThrottled,
     setupTabView,
+    maybePromptStoreExtensionInstall,
     stopMediaVideoStream,
     stopSidebarResizeTracking,
     stopTabPlayback,
@@ -346,8 +347,13 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   state.sleptTabs.delete(tabId);
   state.sleepingTabInfo.delete(tabId);
 
-  // Stop video stream immediately when switching to the streaming tab to return video to the page
-  stopMediaVideoStream(tabId, win);
+  // Stop the preview stream only when switching INTO the tab that is streaming
+  // the video, so the page takes over. Switching between other tabs must keep
+  // the stream and floating watermark running without a blink.
+  const switchMediaState = getMediaState(win);
+  if (switchMediaState && switchMediaState.activeStreamingTabId === tabId) {
+    stopMediaVideoStream(tabId, win);
+  }
 
   // Track MRU
   const mruIndex = state.mruTabs.indexOf(tabId);
@@ -544,6 +550,14 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
       });
     }
   }
+  // A tab that finished loading a Chrome Web Store page in the background did
+  // not show its install prompt yet; offer it once the tab is visible.
+  try {
+    if (typeof maybePromptStoreExtensionInstall === 'function' && newActiveView && newActiveView.webContents && !newActiveView.webContents.isDestroyed()) {
+      maybePromptStoreExtensionInstall(newActiveView.webContents, tabId, newActiveView.webContents.getURL());
+    }
+  } catch (e) {}
+
   // Re-apply this tab's own dynamic-background tone. Without this, switching to
   // a tab that was moved here (or adding one) left the previous tab's tint in
   // place until the page happened to navigate again.

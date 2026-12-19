@@ -95,7 +95,8 @@ module.exports = function registerSettingsIpc(deps) {
       hardwareAcceleration: true,
       liveCaptions: false,
       caretBrowsing: false,
-      highContrastOutline: false
+      highContrastOutline: false,
+      autoInstallUpdates: false
     };
   }
 

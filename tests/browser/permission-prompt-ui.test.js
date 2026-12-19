@@ -189,6 +189,32 @@ describe('Permission prompt overlay', () => {
     expect(api.respondPermission).toHaveBeenCalledWith({ requestId: 13, choice: 'dismiss' });
   });
 
+  it('asks whether to install an extension and sends the install answer', () => {
+    showPrompt(basePayload({
+      requestId: 14,
+      host: 'Chrome Web Store',
+      kind: 'extension-install',
+      choices: ['cancel', 'install'],
+      label: 'Do you want to install "Ultimate Car Driving Game"?',
+      labels: Object.assign({}, basePayload().labels, {
+        wantsTo: 'wants to install an extension',
+        install: 'Install'
+      })
+    }));
+
+    expect(document.getElementById('permission-host').textContent).toBe('Chrome Web Store');
+    expect(document.getElementById('permission-wants-to').textContent).toBe('wants to install an extension');
+    expect(document.getElementById('permission-label').textContent).toBe('Do you want to install "Ultimate Car Driving Game"?');
+    const buttons = Array.from(document.querySelectorAll('#permission-actions .permission-btn'));
+    expect(buttons.map((button) => button.textContent)).toEqual(['Cancel', 'Install']);
+    expect(buttons.map((button) => button.dataset.choice)).toEqual(['cancel', 'install']);
+    expect(document.getElementById('permission-actions').classList.contains('is-stacked')).toBe(false);
+
+    buttons[1].click();
+    expect(api.respondPermission).toHaveBeenCalledWith({ requestId: 14, choice: 'install' });
+    expect(document.getElementById('permission-card').hidden).toBe(true);
+  });
+
   it('ignores answers for a request that is already settled', () => {
     showPrompt(basePayload({ requestId: 10 }));
     document.querySelector('#permission-actions [data-choice="block"]').click();

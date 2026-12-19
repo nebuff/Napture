@@ -20,7 +20,8 @@ module.exports = function registerUpdaterIpc(deps) {
     getSettingsWindow,
     getIsImporting,
     getAppLang,
-    getDevUpdateOverride
+    getDevUpdateOverride,
+    broadcastToAllRenderers
   } = deps;
 
 const http = require('http');
@@ -54,6 +55,13 @@ let updateApplyStarted = false;
 let cancelActiveUpdateDownload = null;
 let lastMeasuredDownloadSpeedBps = 0;
 let lastDownloadSpeedSavedAt = 0;
+// The package check-for-updates downloads in the background. install-update
+// waits for it or reuses its cached, verified file instead of downloading again.
+let backgroundUpdateTask = null;
+let lastBackgroundStateEmitAt = 0;
+// The last progress payload sent while an updater popup is opening. The popup
+// script may not have subscribed yet, so send it again once the page loads.
+let pendingUpdaterProgress = null;
 const {
   GITHUB_RELEASES_URL,
   normalizeChannel,
@@ -62,6 +70,13 @@ const {
 } = require('../updater-core');
 const { buildDevUpdateResult } = require('../dev-console');
 const { downloadUpdateToFile: downloadFile } = require('../update-download');
+const {
+  buildUpdateCachePaths,
+  updateDownloadKey,
+  writeUpdateReadyMarker,
+  removeUpdateReadyMarker,
+  isUpdateCacheReady
+} = require('../update-cache');
 const {
   buildLinuxPackagePlan,
   buildLinuxFallbackPlan,
@@ -205,9 +220,10 @@ ipcMain.handle('check-for-updates', async () => {
   // surface (Settings, the update card) on the same path as a real update.
   const devVersion = typeof getDevUpdateOverride === 'function' ? getDevUpdateOverride() : null;
   if (devVersion) {
+    stopBackgroundUpdate();
     const result = buildDevUpdateResult({ version: devVersion, currentVersion });
     latestUpdateInfo = { ...result, currentVersion };
-    return { ...result, currentVersion };
+    return { ...result, currentVersion, background_download: publicBackgroundDownloadState(latestUpdateInfo) };
   }
 
   try {
@@ -222,10 +238,18 @@ ipcMain.handle('check-for-updates', async () => {
       lastDownloadSpeedBps: getLastDownloadSpeedBps()
     });
 
-    latestUpdateInfo = result.updateAvailable ? { ...result, currentVersion } : null;
-    return { ...result, currentVersion };
+    const checked = { ...result, currentVersion };
+    latestUpdateInfo = result.updateAvailable ? checked : null;
+    if (latestUpdateInfo) ensureBackgroundUpdateDownload(latestUpdateInfo);
+    else stopBackgroundUpdate();
+    return { ...checked, background_download: publicBackgroundDownloadState(latestUpdateInfo) };
   } catch (err) {
-    return { error: err.message, channel, currentVersion };
+    return {
+      error: err.message,
+      channel,
+      currentVersion,
+      background_download: publicBackgroundDownloadState(latestUpdateInfo)
+    };
   }
 });
 
@@ -260,6 +284,12 @@ function openUpdaterWindow() {
     }
   });
   lockNavigation(win.webContents);
+  pendingUpdaterProgress = null;
+  win.webContents.once('did-finish-load', () => {
+    if (pendingUpdaterProgress && !win.isDestroyed()) {
+      try { win.webContents.send('update-download-progress', pendingUpdaterProgress); } catch (e) {}
+    }
+  });
 
   const updaterHtmlPath = path.join(app.getPath('userData'), 'updater.html');
   try {
@@ -319,8 +349,316 @@ function getLastDownloadSpeedBps() {
   return 0;
 }
 
+function broadcastBackgroundUpdateState(payload) {
+  if (typeof broadcastToAllRenderers !== 'function') return;
+  try { broadcastToAllRenderers('update-download-state', payload); } catch (e) {}
+}
+
+function publicBackgroundDownloadState(info) {
+  const task = info && backgroundUpdateTask && backgroundUpdateTask.key === updateDownloadKey(info)
+    ? backgroundUpdateTask
+    : null;
+  if (!task) return { state: 'idle', version: info && info.version ? info.version : null };
+  return {
+    state: task.state,
+    version: task.version || null,
+    percent: Math.max(0, Math.min(100, Math.round(Number(task.percent) || 0))),
+    receivedBytes: Number(task.receivedBytes) || 0,
+    totalBytes: Number(task.totalBytes) || 0,
+    speedBps: Number(task.speedBps) || 0,
+    remainingSeconds: Number(task.remainingSeconds) || 0,
+    isExtracting: !!task.isExtracting,
+    error: task.error || null
+  };
+}
+
+function emitBackgroundUpdateState(task, force = false) {
+  if (!task || backgroundUpdateTask !== task) return;
+  const now = Date.now();
+  if (!force && now - lastBackgroundStateEmitAt < 500) return;
+  lastBackgroundStateEmitAt = now;
+  broadcastBackgroundUpdateState(publicBackgroundDownloadState(task.info));
+}
+
+function currentBackgroundTask(info) {
+  if (!info || !backgroundUpdateTask) return null;
+  return backgroundUpdateTask.key === updateDownloadKey(info) ? backgroundUpdateTask : null;
+}
+
+function isBackgroundTaskReady(task) {
+  return !!(task && task.state === 'ready' &&
+    isUpdateCacheReady(task.paths, task.key, task.info && task.info.download_size));
+}
+
+function stopBackgroundUpdate() {
+  const task = backgroundUpdateTask;
+  if (!task) return;
+  backgroundUpdateTask = null;
+  if (!task.settled) {
+    try { task.controller.abort(); } catch (e) {}
+    // A task waiting on verification has no download callback to settle its
+    // promise, so settle it here to release any installer waiting on it.
+    settleBackgroundTask(task, 'cancelled', null);
+  }
+}
+
+function updateCachePathsFor(info) {
+  return buildUpdateCachePaths({
+    version: info.version,
+    installAction: info.install_action || 'extract',
+    installerName: info.installer_name,
+    tempDir: app.getPath('temp')
+  });
+}
+
+// A complete file left by an earlier run can be reused without downloading it
+// again, but only after its signature is checked. A smaller file is a partial
+// for the resumable downloader to continue, so it is left untouched here.
+async function reuseVerifiedUpdateFile(task, filePath) {
+  let stat;
+  try { stat = fs.statSync(filePath); } catch (e) { return false; }
+  if (!stat.isFile() || stat.size <= 0) return false;
+  const expected = Number(task.info.download_size);
+  if (!Number.isFinite(expected) || expected <= 0 || stat.size !== expected) return false;
+
+  let result;
+  try {
+    result = await verifyDownloadedUpdate(filePath, task.info.download_url, task.info.download_name);
+  } catch (e) {
+    result = { ok: false };
+  }
+  if (backgroundUpdateTask !== task) return false;
+  if (result && result.ok) return true;
+  try { fs.unlinkSync(filePath); } catch (e) {}
+  removeUpdateReadyMarker(task.paths);
+  return false;
+}
+
+function settleBackgroundTask(task, state, error) {
+  if (!task || task.settled) return;
+  task.settled = true;
+  task.state = state;
+  task.error = state === 'error'
+    ? (error && error.message ? error.message : 'Update download failed')
+    : null;
+  task.isExtracting = false;
+  task.resolve(state === 'ready'
+    ? { ok: true, state: 'ready', version: task.version, task }
+    : { ok: false, state, cancelled: state === 'cancelled', error: task.error, task });
+}
+
+function autoInstallUpdatesEnabled() {
+  try {
+    const value = getSetting('autoInstallUpdates', false);
+    return value === true || value === 1 || value === '1' || value === 'true';
+  } catch (e) {
+    return false;
+  }
+}
+
+// Starts the normal install flow without a click when the user enabled
+// "Automatically install updates". The task flag prevents retry loops after a
+// failed install; the user can still click the ready card to try again.
+function maybeAutoInstallReadyUpdate(task) {
+  if (!task || backgroundUpdateTask !== task) return false;
+  if (!isBackgroundTaskReady(task)) return false;
+  if (!latestUpdateInfo || updateDownloadKey(latestUpdateInfo) !== task.key) return false;
+  if (latestUpdateInfo.manual || latestUpdateInfo.dev || !latestUpdateInfo.download_url) return false;
+  if (task.autoInstallAttempted || isUpdating) return false;
+  if (!autoInstallUpdatesEnabled()) return false;
+  task.autoInstallAttempted = true;
+  Promise.resolve(performInstallUpdate()).catch((err) => {
+    console.error('[Update] Automatic install failed:', err && err.message ? err.message : err);
+  });
+  return true;
+}
+
+function completeBackgroundTask(task) {
+  if (!task || task.settled) return;
+  if (backgroundUpdateTask !== task) {
+    settleBackgroundTask(task, 'cancelled', null);
+    return;
+  }
+  task.percent = 100;
+  task.isExtracting = false;
+  task.error = null;
+  flushDownloadSpeed();
+  settleBackgroundTask(task, 'ready', null);
+  emitBackgroundUpdateState(task, true);
+  maybeAutoInstallReadyUpdate(task);
+}
+
+function failBackgroundTask(task, err) {
+  if (!task || task.settled) return;
+  const cancelled = !!(err && err.name === 'AbortError') ||
+    !!(task.controller && task.controller.signal && task.controller.signal.aborted);
+  if (backgroundUpdateTask === task) {
+    settleBackgroundTask(task, cancelled ? 'cancelled' : 'error', cancelled ? null : err);
+    emitBackgroundUpdateState(task, true);
+  } else {
+    settleBackgroundTask(task, 'cancelled', null);
+  }
+}
+
+function finishPackageBackgroundTask(task) {
+  if (!task || task.settled) return;
+  if (backgroundUpdateTask !== task) {
+    settleBackgroundTask(task, 'cancelled', null);
+    return;
+  }
+  writeUpdateReadyMarker(task.paths, task.info, task.key);
+  completeBackgroundTask(task);
+}
+
+// Unzips a verified update bundle while the user keeps browsing. AdmZip's
+// async extraction yields between files instead of blocking the main process.
+async function extractBackgroundTask(task) {
+  if (!task || task.settled) return;
+  if (backgroundUpdateTask !== task) {
+    settleBackgroundTask(task, 'cancelled', null);
+    return;
+  }
+
+  task.state = 'preparing';
+  task.isExtracting = true;
+  task.percent = 100;
+  task.error = null;
+  emitBackgroundUpdateState(task, true);
+
+  try {
+    fs.rmSync(task.paths.extractDir, { recursive: true, force: true });
+    fs.mkdirSync(task.paths.extractDir, { recursive: true });
+    const zip = new AdmZip(task.paths.zipPath);
+    await new Promise((resolve, reject) => {
+      zip.extractAllToAsync(task.paths.extractDir, true, false, (err) => {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+    if (backgroundUpdateTask !== task) {
+      try { fs.rmSync(task.paths.extractDir, { recursive: true, force: true }); } catch (e) {}
+      settleBackgroundTask(task, 'cancelled', null);
+      return;
+    }
+    writeUpdateReadyMarker(task.paths, task.info, task.key);
+    completeBackgroundTask(task);
+  } catch (err) {
+    try { fs.rmSync(task.paths.extractDir, { recursive: true, force: true }); } catch (e) {}
+    failBackgroundTask(task, new Error('Could not prepare the update: ' + ((err && err.message) || 'extraction failed')));
+  }
+}
+
+async function runBackgroundUpdateTask(task) {
+  const info = task.info;
+  if (isUpdateCacheReady(task.paths, task.key, info.download_size)) {
+    task.percent = 100;
+    completeBackgroundTask(task);
+    return;
+  }
+
+  if (task.action === 'extract') {
+    if (await reuseVerifiedUpdateFile(task, task.paths.zipPath)) {
+      await extractBackgroundTask(task);
+      return;
+    }
+  } else if (await reuseVerifiedUpdateFile(task, task.paths.filePath)) {
+    finishPackageBackgroundTask(task);
+    return;
+  }
+  if (task.settled || backgroundUpdateTask !== task) return;
+
+  downloadUpdateToFile(info.download_url, task.paths.downloadPath, () => {
+    if (backgroundUpdateTask !== task) {
+      settleBackgroundTask(task, 'cancelled', null);
+      return;
+    }
+    if (task.action === 'extract') extractBackgroundTask(task);
+    else finishPackageBackgroundTask(task);
+  }, (err) => {
+    if (backgroundUpdateTask === task) failBackgroundTask(task, err);
+    else settleBackgroundTask(task, 'cancelled', null);
+  }, {
+    resume: true,
+    signal: task.controller.signal,
+    assetName: info.download_name,
+    onProgress: (payload) => {
+      task.percent = Number(payload.percent) || 0;
+      task.receivedBytes = Number(payload.receivedBytes) || 0;
+      task.totalBytes = Number(payload.totalBytes) || 0;
+      task.speedBps = Number(payload.speedBps) || 0;
+      task.remainingSeconds = Number(payload.remainingSeconds) || 0;
+      task.isExtracting = false;
+      emitBackgroundUpdateState(task, false);
+    }
+  });
+}
+
+function startBackgroundUpdateTask(info) {
+  const paths = updateCachePathsFor(info);
+  const key = updateDownloadKey(info);
+  const controller = new AbortController();
+  let resolveTask;
+  const promise = new Promise((resolve) => { resolveTask = resolve; });
+  const task = {
+    key,
+    info,
+    version: info.version || null,
+    action: paths.action,
+    paths,
+    controller,
+    promise,
+    resolve: resolveTask,
+    settled: false,
+    state: 'downloading',
+    percent: 0,
+    receivedBytes: 0,
+    totalBytes: Number(info.download_size) || 0,
+    speedBps: 0,
+    remainingSeconds: 0,
+    isExtracting: false,
+    error: null,
+    autoInstallAttempted: false
+  };
+  backgroundUpdateTask = task;
+
+  if (isUpdateCacheReady(paths, key, info.download_size)) {
+    task.percent = 100;
+    completeBackgroundTask(task);
+    return task;
+  }
+
+  emitBackgroundUpdateState(task, true);
+  runBackgroundUpdateTask(task).catch((err) => failBackgroundTask(task, err));
+  return task;
+}
+
+function ensureBackgroundUpdateDownload(info) {
+  if (!info || info.manual || info.dev || !info.download_url || !/^https?:\/\//i.test(info.download_url)) {
+    stopBackgroundUpdate();
+    return null;
+  }
+
+  const key = updateDownloadKey(info);
+  if (backgroundUpdateTask && backgroundUpdateTask.key === key) {
+    if (backgroundUpdateTask.state === 'downloading' || backgroundUpdateTask.state === 'preparing') {
+      return backgroundUpdateTask;
+    }
+    if (isBackgroundTaskReady(backgroundUpdateTask)) {
+      maybeAutoInstallReadyUpdate(backgroundUpdateTask);
+      return backgroundUpdateTask;
+    }
+    backgroundUpdateTask = null;
+  } else if (backgroundUpdateTask) {
+    stopBackgroundUpdate();
+  }
+  return startBackgroundUpdateTask(info);
+}
+
 function sendUpdaterProgress(payload) {
-  if (payload) rememberDownloadSpeed(payload.speedBps);
+  if (payload) {
+    pendingUpdaterProgress = payload;
+    rememberDownloadSpeed(payload.speedBps);
+  }
   if (updaterWindow && !updaterWindow.isDestroyed()) {
     updaterWindow.webContents.send('update-download-progress', payload);
   }
@@ -448,10 +786,14 @@ async function verifyDownloadedUpdate(filePath, downloadUrl, assetName) {
 // through here, and the verifier below is always attached, so no download can
 // reach an installer or an extract step without a valid signature.
 function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
+  const customOnProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
   downloadFile(url, destPath, done, fail, {
     ...options,
     userAgent: `Napture/${app.getVersion()}`,
-    onProgress: sendUpdaterProgress,
+    onProgress: (payload) => {
+      sendUpdaterProgress(payload);
+      if (customOnProgress) customOnProgress(payload);
+    },
     verify: (filePath) => verifyDownloadedUpdate(filePath, url, options.assetName)
   });
 }
@@ -774,8 +1116,13 @@ async function simulateDevInstall() {
   return { simulated: true, version };
 }
 
-ipcMain.handle('install-update', async () => {
+ipcMain.handle('install-update', async () => performInstallUpdate());
+
+// The body stays below the handler registration so the source-inspection
+// safety tests can keep checking the whole install path in one slice.
+async function performInstallUpdate() {
   if (latestUpdateInfo && latestUpdateInfo.dev) return simulateDevInstall();
+  if (isUpdating) return { cancelled: true };
   if (!latestUpdateInfo) throw new Error("No update information available. Check for updates first.");
   if (!latestUpdateInfo.download_url) {
     throw new Error(`Version ${latestUpdateInfo.version} has no automatic update package for this platform. Download it from ${latestUpdateInfo.release_url || 'https://github.com/nebuff/Napture/releases'}.`);
@@ -858,19 +1205,12 @@ ipcMain.handle('install-update', async () => {
   // so they only need the download, not the zip extraction below.
   if (action !== 'extract') {
     return new Promise((resolve, reject) => {
-      const tempDir = app.getPath('temp');
-      const fileName = path.basename(latestUpdateInfo.installer_name || `napture-${latestUpdateInfo.version}-update`);
-      // Version-scoped file: a partial from one release must never be appended
-      // to a different release's package.
-      const versionKey = String(latestUpdateInfo.version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
-      const filePath = path.join(tempDir, `napture-update-${versionKey}-${fileName}`);
+      // Same version-scoped cache path as the background download, so a partial
+      // from one release is never appended to another and a ready file is reused.
+      const filePath = updateCachePathsFor(latestUpdateInfo).filePath;
       const controller = new AbortController();
 
-      // Cancel is only offered while bytes are arriving; once the installer is
-      // handed off, interrupting it would be unsafe.
-      cancelActiveUpdateDownload = () => controller.abort();
-
-      downloadUpdateToFile(latestUpdateInfo.download_url, filePath, () => {
+      const finishPackageUpdate = () => {
         cancelActiveUpdateDownload = null;
         updateApplyStarted = true;
         flushDownloadSpeed();
@@ -898,7 +1238,9 @@ ipcMain.handle('install-update', async () => {
           cleanupAndCloseUpdater(err.message || 'Could not apply the update');
           reject(err);
         }
-      }, (err) => {
+      };
+
+      const failPackageUpdate = (err) => {
         cancelActiveUpdateDownload = null;
         if (updateCancelRequested || (err && err.name === 'AbortError')) {
           // Keep the partial installer; the next click resumes it.
@@ -908,7 +1250,54 @@ ipcMain.handle('install-update', async () => {
         }
         cleanupAndCloseUpdater(err.message || 'Network download error');
         reject(err);
-      }, { resume: true, signal: controller.signal, assetName: latestUpdateInfo.download_name });
+      };
+
+      // The background check already fetched and verified the package: apply
+      // it now so the user only waits for the restart.
+      const readyTask = currentBackgroundTask(latestUpdateInfo);
+      if (isBackgroundTaskReady(readyTask)) {
+        finishPackageUpdate();
+        return;
+      }
+      if (readyTask && readyTask.state === 'ready' && backgroundUpdateTask === readyTask) {
+        backgroundUpdateTask = null;
+      }
+
+      // A download is still running in the background. Wait for that transfer
+      // instead of starting a second download for the same release.
+      const runningTask = currentBackgroundTask(latestUpdateInfo);
+      if (runningTask && (runningTask.state === 'downloading' || runningTask.state === 'preparing') && !runningTask.settled) {
+        // Cancel is only offered while bytes are arriving; once the installer is
+        // handed off, interrupting it would be unsafe.
+        cancelActiveUpdateDownload = () => {
+          try { controller.abort(); } catch (e) {}
+          try { runningTask.controller.abort(); } catch (e) {}
+        };
+        runningTask.promise.then((outcome) => {
+          if (outcome && outcome.cancelled) {
+            cancelActiveUpdateDownload = null;
+            markUpdateCancelled();
+            resolve({ cancelled: true });
+            return;
+          }
+          if (outcome && outcome.ok && isBackgroundTaskReady(runningTask)) {
+            finishPackageUpdate();
+            return;
+          }
+          failPackageUpdate(new Error((outcome && outcome.error) || 'Network download error'));
+        });
+        return;
+      }
+
+      // No background copy is available (for example it failed earlier): fetch
+      // through the resumable foreground path.
+      cancelActiveUpdateDownload = () => controller.abort();
+
+      downloadUpdateToFile(latestUpdateInfo.download_url, filePath, finishPackageUpdate, failPackageUpdate, {
+        resume: true,
+        signal: controller.signal,
+        assetName: latestUpdateInfo.download_name
+      });
     });
   }
 
@@ -918,45 +1307,38 @@ ipcMain.handle('install-update', async () => {
     const tempDir = app.getPath('temp');
     const versionKey = String(latestUpdateInfo.version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
     const zipPath = path.join(tempDir, `napture-update-${versionKey}.zip`);
-    const extractDir = path.join(tempDir, 'napture-update-files');
+    const extractDir = path.join(tempDir, `napture-update-${versionKey}-files`);
+    // One private folder for this run's helper script and log.
+    let workDir = null;
 
     let extractCancelled = false;
     const controller = new AbortController();
 
-    cancelActiveUpdateDownload = () => {
-      if (extractCancelled) return;
-      extractCancelled = true;
-      try { controller.abort(); } catch (e) {}
-      markUpdateCancelled();
-    };
-
-    // Fetch through the resumable downloader so a cancelled update can keep
-    // its partial zip and pick up with a Range request on the next try.
-    downloadUpdateToFile(url, zipPath, async () => {
+    const finishExtractedUpdate = async (alreadyExtracted = false) => {
       cancelActiveUpdateDownload = null;
       updateApplyStarted = true;
-      // One private folder for this run's helper script and log.
-      let workDir = null;
-          try {
-            if (updaterWindow && !updaterWindow.isDestroyed()) {
-              updaterWindow.webContents.send('update-download-progress', {
-                percent: 100,
-                receivedBytes: 0,
-                totalBytes: 0,
-                speedBps: 0,
-                remainingSeconds: 0,
-                isExtracting: true
-              });
-            }
+      try {
+        if (updaterWindow && !updaterWindow.isDestroyed()) {
+          updaterWindow.webContents.send('update-download-progress', {
+            percent: 100,
+            receivedBytes: 0,
+            totalBytes: 0,
+            speedBps: 0,
+            remainingSeconds: 0,
+            isExtracting: true
+          });
+        }
 
-            // Extract zip
-            if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
-            fs.mkdirSync(extractDir, { recursive: true });
-            
-            const zip = new AdmZip(zipPath);
-            zip.extractAllTo(extractDir, true);
+        if (!alreadyExtracted) {
+          // Extract zip
+          if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
+          fs.mkdirSync(extractDir, { recursive: true });
 
-            flushDownloadSpeed();
+          const zip = new AdmZip(zipPath);
+          zip.extractAllTo(extractDir, true);
+        }
+
+        flushDownloadSpeed();
             // The zip flow destroys the browser windows and exits through
             // app.exit(), so write cookies and DOM storage to the profile
             // before the tabs go away, then save the session to restore.
@@ -1130,12 +1512,14 @@ rm -rf "${extractDir}" "${zipPath}" "\$(dirname "\$0")"
               app.exit(0);
               resolve();
             }, 600);
-          } catch (e) {
-            removeUpdaterWorkFolder(workDir);
-            cleanupAndCloseUpdater("Extraction or script creation failed: " + e.message);
-            reject(new Error("Extraction or script creation failed: " + e.message));
-          }
-    }, (err) => {
+      } catch (e) {
+        removeUpdaterWorkFolder(workDir);
+        cleanupAndCloseUpdater("Extraction or script creation failed: " + e.message);
+        reject(new Error("Extraction or script creation failed: " + e.message));
+      }
+    };
+
+    const failExtractDownload = (err) => {
       cancelActiveUpdateDownload = null;
       if (updateCancelRequested || (err && err.name === 'AbortError')) {
         // The partial zip stays in temp so the next click resumes it.
@@ -1145,9 +1529,66 @@ rm -rf "${extractDir}" "${zipPath}" "\$(dirname "\$0")"
       }
       cleanupAndCloseUpdater(err.message || 'Network download error');
       reject(err);
-    }, { resume: true, signal: controller.signal, assetName: latestUpdateInfo.download_name });
+    };
+
+    // The background task already downloaded and extracted this release, so
+    // only the final swap and restart remain.
+    const readyTask = currentBackgroundTask(latestUpdateInfo);
+    if (isBackgroundTaskReady(readyTask)) {
+      finishExtractedUpdate(true);
+      return;
+    }
+    if (readyTask && readyTask.state === 'ready' && backgroundUpdateTask === readyTask) {
+      backgroundUpdateTask = null;
+    }
+
+    // A background download is still in flight: attach to it and keep the
+    // cancel control working while its bytes are arriving.
+    const runningTask = currentBackgroundTask(latestUpdateInfo);
+    if (runningTask && (runningTask.state === 'downloading' || runningTask.state === 'preparing') && !runningTask.settled) {
+      if (runningTask.state === 'preparing') {
+        // Extraction already started while browsing. Finishing the swap is the
+        // only safe path now, so show the preparing state and lock cancel.
+        updateApplyStarted = true;
+        sendUpdaterProgress({ percent: 100, receivedBytes: 0, totalBytes: 0, speedBps: 0, remainingSeconds: 0, isExtracting: true, status: 'Preparing update...' });
+      } else {
+        cancelActiveUpdateDownload = () => {
+          if (extractCancelled) return;
+          extractCancelled = true;
+          try { controller.abort(); } catch (e) {}
+          try { runningTask.controller.abort(); } catch (e) {}
+        };
+      }
+      runningTask.promise.then((outcome) => {
+        if (!outcome || outcome.cancelled) {
+          cancelActiveUpdateDownload = null;
+          markUpdateCancelled();
+          resolve({ cancelled: true });
+          return;
+        }
+        if (outcome.ok && isBackgroundTaskReady(runningTask)) {
+          finishExtractedUpdate(true);
+          return;
+        }
+        failExtractDownload(new Error((outcome && outcome.error) || 'Network download error'));
+      });
+      return;
+    }
+
+    cancelActiveUpdateDownload = () => {
+      if (extractCancelled) return;
+      extractCancelled = true;
+      try { controller.abort(); } catch (e) {}
+      markUpdateCancelled();
+    };
+
+    // Fetch through the resumable downloader so a cancelled update can keep
+    // its partial zip and pick up with a Range request on the next try.
+    downloadUpdateToFile(url, zipPath, () => {
+      finishExtractedUpdate(false);
+    }, failExtractDownload, { resume: true, signal: controller.signal, assetName: latestUpdateInfo.download_name });
   });
-});
+}
 
 // Only a download can be cancelled. Once the package is extracted or handed to
 // the platform installer, stopping halfway would leave the app in a partial
@@ -1203,6 +1644,13 @@ ipcMain.handle('download-update-package', async () => {
     isUpdating: () => isUpdating,
     setIsUpdating: (value) => { isUpdating = value; },
     flushBrowserData,
+    // Called after the setting changes so a ready update installs right away.
+    triggerAutoInstallIfReady: () => {
+      const task = backgroundUpdateTask;
+      if (!task || task.state !== 'ready') return false;
+      task.autoInstallAttempted = false;
+      return maybeAutoInstallReadyUpdate(task);
+    },
     // Development console hooks: run the simulated installer, and drop fake
     // update info so a later install cannot simulate after the override cleared.
     simulateDevInstall,

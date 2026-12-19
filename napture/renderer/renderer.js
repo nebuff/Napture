@@ -3617,7 +3617,10 @@ function switchTab(tabId) {
   _lastSentBounds = null;
   sendViewResize();
   setTimeout(sendViewResize, 20);
-  if (tabId === lastMediaSourceTabId || activeVideoStreamTabId) {
+  // Only stop the preview when switching INTO the tab that is playing the
+  // video. Switching between other tabs keeps the background stream and its
+  // floating watermark alive, so it does not blink off and back on.
+  if (tabId === lastMediaSourceTabId || tabId === activeVideoStreamTabId) {
     if (typeof stopVideoStream === 'function') stopVideoStream();
     const mCard = document.getElementById('media-card');
     const mVid = document.getElementById('media-video-container');
@@ -6360,6 +6363,10 @@ function showToast(message) {
   }, 4000);
 }
 
+if (window.naptureAPI && typeof window.naptureAPI.onShowToast === 'function') {
+  window.naptureAPI.onShowToast((message) => showToast(message));
+}
+
 if (window.naptureAPI && window.naptureAPI.onMediaDownloadError) {
   window.naptureAPI.onMediaDownloadError((data) => {
     const message = data && data.message ? data.message : t('media_download_failed');
@@ -7391,6 +7398,9 @@ let isMediaMuted = false;
 let volumePopupHideTimeout = null;
 
 let isMediaVideoMinimized = false;
+let isMediaWatermarkActive = false;
+let mediaWatermarkShownTabId = null;
+let mediaWatermarkRefreshTimer = null;
 // Focus-follow: only the focused Napture window shows the video popup.
 // Unfocused windows keep shared audio controls but hide the preview, unless
 // the whole app is in the background in which case playback must continue
@@ -7548,23 +7558,22 @@ function updateActivityCardsVisibility() {
   if (!container) return;
   const historyPanel = document.getElementById('history-panel');
   const downloadsPanel = document.getElementById('downloads-panel');
+  const previousHidden = container.classList.contains('hidden');
 
   const isAnyPanelOpen = (historyPanel && !historyPanel.classList.contains('hidden')) ||
                          (downloadsPanel && !downloadsPanel.classList.contains('hidden'));
 
+  let nextHidden;
   if (isAnyPanelOpen) {
-    container.classList.add('hidden');
-    return;
-  }
-
-  const hasVisibleCards = Array.from(container.querySelectorAll('.activity-card'))
-    .some(card => !card.classList.contains('hidden') && !card.classList.contains('dismissed'));
-
-  if (hasVisibleCards) {
-    container.classList.remove('hidden');
+    nextHidden = true;
   } else {
-    container.classList.add('hidden');
+    const hasVisibleCards = Array.from(container.querySelectorAll('.activity-card'))
+      .some(card => !card.classList.contains('hidden') && !card.classList.contains('dismissed'));
+    nextHidden = !hasVisibleCards;
   }
+
+  container.classList.toggle('hidden', nextHidden);
+  if (previousHidden !== nextHidden) scheduleMediaWatermarkRefresh();
 }
 
 // Widget Close Logic
@@ -7671,6 +7680,7 @@ function startVideoStream(tabId) {
 }
 
 function stopVideoStream() {
+  if (typeof hideMediaWatermark === 'function') hideMediaWatermark();
   // Only tell main to stop a preview stream that is actually running. Main runs
   // page-side recovery for every stop request, and refreshMediaInfo calls this
   // on each update, so a bare request flashed the player UI of a video that was
@@ -7703,12 +7713,68 @@ function returnVideoToPage() {
 if (window.naptureAPI && window.naptureAPI.onMediaVideoFrame) {
   window.naptureAPI.onMediaVideoFrame((data) => {
     if (data && activeVideoStreamTabId && data.tabId === activeVideoStreamTabId && data.frame) {
-      if (mediaVideoPlayer) {
+      if (mediaVideoPlayer && !isMediaWatermarkActive) {
         mediaVideoPlayer.src = data.frame;
       }
       setMediaVideoSize(data.width, data.height);
     }
   });
+}
+
+function sendMediaWatermarkRequest(payload) {
+  try {
+    if (window.naptureAPI && typeof window.naptureAPI.setMediaWatermark === 'function') {
+      window.naptureAPI.setMediaWatermark(payload);
+    }
+  } catch (e) {}
+}
+
+// True when the active widgets area is expanded and actually on screen, so the
+// media card can draw its own inline video. In compact icon form (horizontal
+// bar, collapsed rail, narrow panel) or when the widget is unplaced/hidden the
+// video moves to the click-through bottom-right watermark preview instead.
+function widgetCanDisplayInlineVideo() {
+  if (typeof document === 'undefined' || !document.getElementById) return true;
+  const container = document.getElementById('activity-cards-container');
+  if (!container) return false;
+  if (container.classList.contains('is-active-widget-unplaced')) return false;
+  if (container.classList.contains('hidden')) return false;
+  const content = typeof container.closest === 'function' ? container.closest('.active-widgets-content') : null;
+  if (!content) return false;
+  if (content.classList.contains('is-compact')) return false;
+  const panel = typeof content.closest === 'function' ? content.closest('.chrome-panel') : null;
+  if (panel) {
+    if (panel.classList.contains('panel-collapsed')) return false;
+    if (panel.dataset && panel.dataset.panelRemoved === 'true') return false;
+    if (panel.style && panel.style.display === 'none') return false;
+    if (panel.classList.contains('panel-auto-hide') && !panel.classList.contains('panel-auto-hide-shown')) return false;
+  }
+  return true;
+}
+
+function showMediaWatermark(tabId) {
+  if (!tabId) return;
+  isMediaWatermarkActive = true;
+  if (mediaVideoPlayer) mediaVideoPlayer.src = '';
+  if (mediaWatermarkShownTabId === tabId) return;
+  mediaWatermarkShownTabId = tabId;
+  sendMediaWatermarkRequest({ visible: true, tabId, aspect: currentMediaVideoAspect });
+}
+
+function hideMediaWatermark() {
+  const shouldHide = isMediaWatermarkActive || !!mediaWatermarkShownTabId;
+  isMediaWatermarkActive = false;
+  mediaWatermarkShownTabId = null;
+  if (!shouldHide) return;
+  sendMediaWatermarkRequest({ visible: false });
+}
+
+function scheduleMediaWatermarkRefresh() {
+  if (mediaWatermarkRefreshTimer) clearTimeout(mediaWatermarkRefreshTimer);
+  mediaWatermarkRefreshTimer = setTimeout(() => {
+    mediaWatermarkRefreshTimer = null;
+    if (typeof refreshMediaInfo === 'function') refreshMediaInfo();
+  }, 60);
 }
 
 if (mediaVideoReturnBtn) {
@@ -7780,6 +7846,51 @@ if (makeDefaultBtn) {
 setTimeout(checkDefaultBrowser, 2000); // Check shortly after startup
 
 // 2. Version Update Integration
+// The updater downloads an automatic update in the background after checking.
+// This keeps the sidebar card in step: disabled while bytes arrive, then a
+// one-click "Restart and Update" prompt once the verified package is ready.
+function applyUpdateBackgroundState(state) {
+  if (!latestUpdateCheck || !latestUpdateCheck.updateAvailable) return;
+  if (!state || typeof state !== 'object') return;
+  if (latestUpdateCheck.manual) return;
+  if (state.version && latestUpdateCheck.version && state.version !== latestUpdateCheck.version) return;
+  latestUpdateCheck.background_download = state;
+  const phase = state.state || 'idle';
+  const titleEl = document.getElementById('update-card-title');
+  const downloading = phase === 'downloading' || phase === 'preparing';
+  if (downloading) {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = true;
+      updateRestartBtn.textContent = t('update_downloading_background');
+    }
+    if (titleEl) titleEl.textContent = t('new_version_available');
+  } else if (phase === 'ready') {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = false;
+      updateRestartBtn.textContent = t('restart_and_update');
+    }
+    if (titleEl) titleEl.textContent = t('update_ready_title');
+    isUpdateAvailable = true;
+    if (updateCard) {
+      updateCard.classList.remove('hidden');
+      updateCard.classList.remove('dismissed');
+    }
+  } else if (phase === 'error') {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = false;
+      updateRestartBtn.textContent = t('update_retry_download');
+    }
+    if (titleEl) titleEl.textContent = t('new_version_available');
+  } else if (phase === 'cancelled' || phase === 'idle') {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = false;
+      updateRestartBtn.textContent = t('install_and_update');
+    }
+    if (titleEl) titleEl.textContent = t('new_version_available');
+  }
+  updateActivityCardsVisibility();
+}
+
 if (updateRestartBtn) {
   updateRestartBtn.addEventListener('click', () => {
     // rpm/deb installs and platforms without an in-place bundle can only be
@@ -7830,7 +7941,16 @@ function checkUpdates() {
       latestUpdateCheck = res || null;
       if (res && res.updateAvailable) {
         isUpdateAvailable = true;
-        if (updateRestartBtn) updateRestartBtn.textContent = res.manual ? 'Download Update' : 'Install and Update';
+        if (updateRestartBtn) {
+          updateRestartBtn.disabled = false;
+          updateRestartBtn.textContent = res.manual ? 'Download Update' : 'Install and Update';
+        }
+        if (res.manual) {
+          const titleEl = document.getElementById('update-card-title');
+          if (titleEl) titleEl.textContent = t('new_version_available');
+        } else if (res.background_download && res.background_download.state) {
+          applyUpdateBackgroundState(res.background_download);
+        }
         if (updateCard) updateCard.classList.remove('hidden');
       } else {
         isUpdateAvailable = false;
@@ -7843,6 +7963,13 @@ function checkUpdates() {
       updateActivityCardsVisibility();
     });
   }
+}
+
+if (window.naptureAPI && window.naptureAPI.onUpdateDownloadState) {
+  window.naptureAPI.onUpdateDownloadState((state) => {
+    if (!state || !latestUpdateCheck || !latestUpdateCheck.updateAvailable) return;
+    applyUpdateBackgroundState(state);
+  });
 }
 
 // Check for updates on startup and every 30 minutes
@@ -7962,6 +8089,9 @@ function refreshMediaInfo(infoOverride) {
       }
 
       currentMediaHasVideo = !!(info.hasVideo);
+      // The container may still be hidden from the previous idle state; sync it
+      // before deciding whether the widget can draw the video inline.
+      updateActivityCardsVisibility();
 
       // Check if currently viewing the tab where media is playing.
       // Remote tabs (owned by another window, shown as an overlay placeholder)
@@ -7987,14 +8117,24 @@ function refreshMediaInfo(infoOverride) {
       // A newer refresh started while this one awaited main; drop the result.
       if (requestSeq !== mediaInfoRequestSeq) return;
       const shouldShowVideo = preliminaryShow && !playingTabVisibleAnywhere;
+      const canDisplayInlineVideo = shouldShowVideo && widgetCanDisplayInlineVideo();
+      const shouldShowWatermark = shouldShowVideo && !canDisplayInlineVideo;
 
-      if (shouldShowVideo) {
+      if (canDisplayInlineVideo) {
+        hideMediaWatermark();
         if (mediaCard) mediaCard.classList.add('has-video');
         if (mediaVideoContainer) mediaVideoContainer.classList.remove('hidden');
         if (mediaExpandVideoBtn) mediaExpandVideoBtn.classList.add('hidden');
         scheduleMediaVideoFit();
         startVideoStream(info.tabId);
+      } else if (shouldShowWatermark) {
+        if (mediaCard) mediaCard.classList.remove('has-video');
+        if (mediaVideoContainer) mediaVideoContainer.classList.add('hidden');
+        if (mediaExpandVideoBtn) mediaExpandVideoBtn.classList.add('hidden');
+        showMediaWatermark(info.tabId);
+        startVideoStream(info.tabId);
       } else {
+        hideMediaWatermark();
         if (mediaCard) mediaCard.classList.remove('has-video');
         if (mediaVideoContainer) mediaVideoContainer.classList.add('hidden');
         stopVideoStream();
@@ -9765,7 +9905,8 @@ function initializePanelLayout() {
         return true;
       }
     },
-    toast: (message) => showToast(message)
+    toast: (message) => showToast(message),
+    onActiveWidgetLayoutChange: () => scheduleMediaWatermarkRefresh()
   });
 }
 

@@ -61,17 +61,24 @@ describe('stale update partial cleanup', () => {
   test('removes only versioned update files from temp', () => {
     const deb = path.join(userDataDir, 'napture-update-0.22.9-beta-napture.deb');
     const zip = path.join(userDataDir, 'napture-update-0.22.9-beta.zip');
+    const unlocked = path.join(userDataDir, 'napture-update-0.22.9-beta.ready.json');
+    const stagedDir = path.join(userDataDir, 'napture-update-0.22.9-beta-files');
     const unrelated = path.join(userDataDir, 'keep.zip');
     const extractDir = path.join(userDataDir, 'napture-update-files');
     fs.writeFileSync(deb, 'partial');
     fs.writeFileSync(zip, 'partial');
+    fs.writeFileSync(unlocked, '{}');
     fs.writeFileSync(unrelated, 'keep');
+    fs.mkdirSync(stagedDir);
+    fs.writeFileSync(path.join(stagedDir, 'staged.js'), 'old');
     fs.mkdirSync(extractDir);
 
-    expect(cleanupStaleUpdatePartials(userDataDir)).toBe(2);
+    expect(cleanupStaleUpdatePartials(userDataDir)).toBe(4);
 
     expect(fs.existsSync(deb)).toBe(false);
     expect(fs.existsSync(zip)).toBe(false);
+    expect(fs.existsSync(unlocked)).toBe(false);
+    expect(fs.existsSync(stagedDir)).toBe(false);
     expect(fs.existsSync(unrelated)).toBe(true);
     expect(fs.statSync(extractDir).isDirectory()).toBe(true);
   });

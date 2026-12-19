@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en" data-nb-surface="chrome">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'">
+  <title>Starting Napture</title>
+  <style>
+    /* Inlined by getStartupHtml(): this file is written to userData, so a
+       relative stylesheet link would silently resolve to nothing. */
+    {{TOKENS}}
+
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+
+    body {
+      padding: 10px;
+      background: transparent;
+      color: var(--nb-text-primary);
+      font-family: var(--nb-font-sans);
+      user-select: none;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      -webkit-app-region: drag;
+    }
+
+    .startup-shell {
+      position: relative;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background:
+        radial-gradient(130% 110% at 0% -30%, var(--nb-accent-soft) 0%, rgba(127, 140, 255, 0) 60%),
+        linear-gradient(180deg, var(--nb-bg-panel-solid) 0%, var(--nb-bg-app) 100%);
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-3xl);
+      box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    .startup-header {
+      display: flex;
+      align-items: center;
+      gap: var(--nb-space-5);
+      padding: 18px var(--nb-space-8) 16px;
+      border-bottom: 1px solid var(--nb-border-subtle);
+    }
+
+    .brand-logo {
+      width: 30px;
+      height: 30px;
+      flex: none;
+      object-fit: contain;
+      filter: drop-shadow(0 3px 8px var(--nb-accent-glow));
+    }
+
+    .brand-title {
+      font-family: var(--nb-font-display);
+      font-size: var(--nb-text-md);
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+      color: var(--nb-text-primary);
+    }
+
+    .version-chip {
+      margin-left: auto;
+      padding: 3px 8px;
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-bg-input-soft);
+      color: var(--nb-text-secondary);
+      font-size: var(--nb-text-2xs);
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+
+    .startup-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 16px var(--nb-space-8);
+    }
+
+    .status-title {
+      font-family: var(--nb-font-display);
+      font-size: var(--nb-text-lg);
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+      color: var(--nb-text-primary);
+    }
+
+    .status-subtitle {
+      margin-top: var(--nb-space-2);
+      min-height: 30px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--nb-text-secondary);
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .progress-track {
+      position: relative;
+      height: 6px;
+      margin-top: 14px;
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-bg-input);
+      box-shadow: inset 0 0 0 1px var(--nb-border-subtle);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0;
+      border-radius: inherit;
+      background: linear-gradient(
+        90deg,
+        var(--nb-accent-hover) 0%,
+        var(--nb-accent) 55%,
+        var(--nb-indigo-300) 100%
+      );
+      box-shadow: 0 0 10px var(--nb-accent-glow);
+      transition: width 200ms cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    .progress-fill.indeterminate {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 38% !important;
+      animation: sweep 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    .metrics-row {
+      display: flex;
+      justify-content: space-between;
+      gap: var(--nb-space-7);
+      margin-top: var(--nb-space-5);
+      min-height: 13px;
+      font-size: var(--nb-text-2xs);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+      color: var(--nb-text-muted);
+    }
+
+    .metrics-row span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    @keyframes sweep {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(330%); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .progress-fill { transition: none; }
+      .progress-fill.indeterminate {
+        animation: none;
+        left: 0;
+        width: 60% !important;
+        opacity: 0.7;
+      }
+    }
+  </style>
+  {{LOCALE_SCRIPT}}
+</head>
+<body>
+  <div class="startup-shell" id="startup-shell">
+    <header class="startup-header">
+      {{LOGO_PLACEHOLDER}}
+      <span class="brand-title">Napture</span>
+      {{VERSION_PLACEHOLDER}}
+    </header>
+
+    <main class="startup-body">
+      <div class="status-title" id="status-title" data-i18n="startup_title">Starting Napture</div>
+      <div class="status-subtitle" id="status-subtitle" data-i18n="startup_subtitle">Getting your browser ready...</div>
+
+      <div class="progress-track">
+        <div class="progress-fill indeterminate" id="progress-bar"></div>
+      </div>
+
+      <div class="metrics-row">
+        <span id="speed-val" data-i18n="startup_status_loading">Loading...</span>
+        <span id="time-val"></span>
+      </div>
+    </main>
+  </div>
+
+  <script src="startup-page.js"></script>
+</body>
+</html>

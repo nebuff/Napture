@@ -329,7 +329,7 @@
 
   function widgetCanConfigure(item) {
     if (!item) return false;
-    return !!WIDGET_DISPLAY_OPTIONS[item.type] || item.type === 'urlbar' || item.type === 'link' || item.type === 'collapse';
+    return !!WIDGET_DISPLAY_OPTIONS[item.type] || item.type === 'urlbar' || item.type === 'link' || item.type === 'collapse' || item.type === 'window-controls';
   }
 
   function defaultWidget(id, type) {
@@ -516,6 +516,10 @@
       }
       const display = widgetDisplay({ type: normalized.type, display: raw.display });
       if (display) normalized.display = display;
+      if (normalized.type === 'window-controls') {
+        if (raw.flipHorizontal === true) normalized.flipHorizontal = true;
+        if (raw.flipVertical === true) normalized.flipVertical = true;
+      }
       return normalized;
     }
     return null;
@@ -1569,8 +1573,14 @@
     return Number(panel.thickness) <= PANEL_COMPACT_MAX;
   }
 
+  function notifyActiveWidgetLayoutChange() {
+    if (!ctx || typeof ctx.onActiveWidgetLayoutChange !== 'function') return;
+    try { ctx.onActiveWidgetLayoutChange(); } catch (e) {}
+  }
+
   function updateActiveWidgetMode(content, panel) {
     if (!content || !panel) return;
+    const wasCompact = content.classList.contains('is-compact');
     const compact = activeWidgetIsCompact(panel);
     const horizontal = isHorizontal(panel);
     content.classList.toggle('is-compact', compact);
@@ -1590,6 +1600,7 @@
       cards.setAttribute('aria-label', tOr('active_widgets', 'Active widgets'));
     }
     if (!compact) closeActiveWidgetMenu(content);
+    if (wasCompact !== compact) notifyActiveWidgetLayoutChange();
   }
 
   function activeCardsFor(content) {
@@ -2060,6 +2071,7 @@
       const panel = getPanel(content.dataset.panelId);
       if (panel) updateActiveWidgetMode(content, panel);
       refreshActiveWidget(content);
+      notifyActiveWidgetLayoutChange();
       return;
     }
     if (activeCardsElement.classList.contains('is-active-widget-menu')) {
@@ -2071,6 +2083,7 @@
     // until Active Widgets is placed somewhere.
     homeActiveCards();
     activeCardsElement.classList.add('is-active-widget-unplaced');
+    notifyActiveWidgetLayoutChange();
   }
 
   function activeWidgetInLayout() {
@@ -2276,6 +2289,10 @@
         // Layout editing must never type into the address bar, activate window
         // buttons or navigate a bookmark. Keep the control visible but inert.
         if (typeof content.toggleAttribute === 'function') content.toggleAttribute('inert', editing);
+        if (item.type === 'window-controls') {
+          content.classList.toggle('window-controls--flip-horizontal', item.flipHorizontal === true);
+          content.classList.toggle('window-controls--flip-vertical', item.flipVertical === true);
+        }
         wrapper.appendChild(content);
       }
     }
@@ -2630,6 +2647,14 @@
         setCollapseTarget(event.target.value);
         return;
       }
+      if (event.target.id === 'panel-widget-config-flip-horizontal') {
+        applyWindowControlsFlip('flipHorizontal', !!event.target.checked);
+        return;
+      }
+      if (event.target.id === 'panel-widget-config-flip-vertical') {
+        applyWindowControlsFlip('flipVertical', !!event.target.checked);
+        return;
+      }
       if (event.target.id === 'panel-widget-link-sidebar') {
         const sideSelect = document.getElementById('panel-widget-link-sidebar-side');
         if (sideSelect) sideSelect.classList.toggle('is-inactive', !event.target.checked);
@@ -2643,7 +2668,18 @@
     return config;
   }
 
-  function widgetConfigMarkup(item) {
+  function widgetConfigSwitchMarkup(id, name, desc, checked) {
+    return '<label class="panel-widget-config-switch">' +
+      '<span class="panel-widget-config-switch-text">' +
+        '<span class="panel-widget-config-option-name">' + esc(name) + '</span>' +
+        '<span class="panel-widget-config-option-desc">' + esc(desc) + '</span>' +
+      '</span>' +
+      '<input type="checkbox" id="' + esc(id) + '"' + (checked ? ' checked' : '') + '>' +
+      '<span class="panel-widget-config-switch-track" aria-hidden="true"></span>' +
+    '</label>';
+  }
+
+  function widgetConfigMarkup(item, panel) {
     const options = WIDGET_DISPLAY_OPTIONS[item.type];
     if (options) {
       const current = widgetDisplay(item);
@@ -2737,6 +2773,27 @@
         '</label>' +
       '</div>';
     }
+    if (item.type === 'window-controls') {
+      const resolvedPanel = panel || (widgetConfigTarget ? getPanel(widgetConfigTarget.panelId) : null);
+      const horizontal = !resolvedPanel || isHorizontal(resolvedPanel);
+      const rowFlip = widgetConfigSwitchMarkup(
+        'panel-widget-config-flip-horizontal',
+        tOr(horizontal ? 'panel_window_flip' : 'panel_window_flip_open', horizontal ? 'Flip window controls' : 'Flip open panel'),
+        tOr(horizontal ? 'panel_window_flip_desc' : 'panel_window_flip_open_desc', horizontal
+          ? 'Put Close on the left and Minimize on the right.'
+          : 'Put Close on the left and Minimize on the right when the panel is open.'),
+        item.flipHorizontal === true
+      );
+      if (horizontal) return rowFlip;
+      const verticalFlip = widgetConfigSwitchMarkup(
+        'panel-widget-config-flip-vertical',
+        tOr('panel_window_flip_collapsed', 'Flip collapsed panel'),
+        tOr('panel_window_flip_collapsed_desc', 'Put Close at the top and Minimize at the bottom when the panel is collapsed.'),
+        item.flipVertical === true
+      );
+      return '<div class="panel-widget-config-label">' + esc(tOr('panel_window_order', 'Window button order')) + '</div>' +
+        rowFlip + verticalFlip;
+    }
     if (item.type === 'urlbar') {
       const settings = ctx && ctx.getSettings ? ctx.getSettings() : null;
       const checked = !!(settings && settings.showFullUrl);
@@ -2755,8 +2812,9 @@
   function renderWidgetConfig(item) {
     if (!item || !widgetCanConfigure(item)) return;
     const config = ensureWidgetConfig();
+    const panel = widgetConfigTarget ? getPanel(widgetConfigTarget.panelId) : null;
     config.querySelector('.panel-widget-config-title').textContent = widgetLabel(item);
-    config.querySelector('.panel-widget-config-body').innerHTML = widgetConfigMarkup(item);
+    config.querySelector('.panel-widget-config-body').innerHTML = widgetConfigMarkup(item, panel);
   }
 
   function positionWidgetConfig(anchor) {
@@ -2840,6 +2898,18 @@
     if (!options || !options.some((option) => option.value === value)) return;
     if (item.display === value) return;
     item.display = value;
+    persist();
+    render();
+  }
+
+  function applyWindowControlsFlip(key, value) {
+    if (!widgetConfigTarget) return;
+    if (key !== 'flipHorizontal' && key !== 'flipVertical') return;
+    const panel = getPanel(widgetConfigTarget.panelId);
+    const item = panel && panel.widgets.find((widget) => widget.id === widgetConfigTarget.widgetId);
+    if (!item || item.type !== 'window-controls') return;
+    if (value) item[key] = true;
+    else delete item[key];
     persist();
     render();
   }
@@ -3119,6 +3189,12 @@
   // collapsed empty panel must not reserve a phantom strip beside the page.
   function dockRailWidth(dockId, panels) {
     if (!panels.length) return 0;
+    // A collapsed rail visually shrinks to a slim strip, but it must not resize
+    // the cut-off horizontal bars. Keep using the panel's configured width so
+    // collapsing or expanding it leaves those bars at the same size.
+    if (panels.some(isPanelTargetCollapsed)) {
+      return Math.round(panels.reduce((sum, panel) => sum + currentPanelSize(panel), 0));
+    }
     const dock = document.getElementById(dockId);
     const rect = dock && dock.getBoundingClientRect ? dock.getBoundingClientRect() : null;
     if (rect && rect.width > 0) return Math.round(rect.width);
@@ -4030,6 +4106,7 @@
     });
     if (!skipSync) syncAutoHideChrome();
     else syncAutoHideMainTracking();
+    notifyActiveWidgetLayoutChange();
   }
 
   function openAutoHideEdge(edge) {
@@ -4056,6 +4133,7 @@
       updateSidebarCutoff();
       schedulePanelViewSync();
       startAutoHideViewTransition(edge, AUTO_HIDE_SHOW_MS);
+      notifyActiveWidgetLayoutChange();
       return;
     }
     const entries = [];
@@ -4130,6 +4208,7 @@
       group.revealing = false;
       updateSidebarCutoff();
       schedulePanelViewSync();
+      notifyActiveWidgetLayoutChange();
     };
     if (typeof requestAnimationFrame === 'function') {
       group.revealFrame = requestAnimationFrame(reveal);
@@ -4218,6 +4297,7 @@
       const el = getPanelElement(panel);
       if (el) el.classList.remove('panel-auto-hide-shown');
     });
+    notifyActiveWidgetLayoutChange();
     syncAutoHideMainTracking();
     // Keep the panel in flow while it slides out, then free its space and let
     // the page grow back.
@@ -4237,6 +4317,7 @@
       if (!el) return;
       el.classList.remove('panel-auto-hide-inflow', 'panel-auto-hide-shown', 'panel-auto-hide-measure');
     });
+    notifyActiveWidgetLayoutChange();
     syncAutoHideChrome();
     updateSidebarCutoff();
     // The dock left the flex layout while the bounds lock is still held for a

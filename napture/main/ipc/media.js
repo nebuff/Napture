@@ -39,7 +39,8 @@ module.exports = function registerMediaIpc(deps) {
     ytDlpBinary,
     getCachedMediaInfo,
     setCachedMediaInfo,
-    getDownloadHistory
+    getDownloadHistory,
+    mediaWatermark
   } = deps;
 
 ipcMain.handle('is-media-tab-visible', (event, { tabId }) => {
@@ -248,6 +249,22 @@ ipcMain.on('start-media-video-stream', (event, { tabId }) => {
 ipcMain.on('stop-media-video-stream', (event, { tabId }) => {
   const w = BrowserWindow.fromWebContents(event.sender);
   stopMediaVideoStream(tabId, w || undefined);
+});
+
+ipcMain.on('set-media-watermark', (event, payload) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || !mediaWatermark) return;
+  const data = payload && typeof payload === 'object' ? payload : {};
+  if (data.visible && data.tabId) {
+    mediaWatermark.show(win, {
+      tabId: data.tabId,
+      aspect: data.aspect,
+      width: data.width,
+      height: data.height
+    });
+  } else {
+    mediaWatermark.hide(win);
+  }
 });
 
 ipcMain.handle('start-media-download', (event, payload) => {

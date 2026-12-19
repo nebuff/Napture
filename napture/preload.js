@@ -151,6 +151,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     ipcRenderer.on('update-download-cancelled', subscription);
     return () => ipcRenderer.removeListener('update-download-cancelled', subscription);
   },
+  onUpdateDownloadState: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('update-download-state', subscription);
+    return () => ipcRenderer.removeListener('update-download-state', subscription);
+  },
   // Development console events (check now, force a widget state). Main only
   // sends these from an unpackaged build.
   onDevConsoleEvent: (callback) => {
@@ -187,6 +192,14 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   startMediaVideoStream: (tabId) => ipcRenderer.send('start-media-video-stream', { tabId }),
   stopMediaVideoStream: (tabId) => ipcRenderer.send('stop-media-video-stream', { tabId }),
+  setMediaWatermark: (payload) => {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    ipcRenderer.send('set-media-watermark', {
+      visible: !!data.visible,
+      tabId: data.tabId || null,
+      aspect: Number(data.aspect) || 0
+    });
+  },
   onMediaVideoFrame: (callback) => {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('media-video-frame', subscription);
@@ -382,6 +395,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('permission-prompt:show', subscription);
     return () => ipcRenderer.removeListener('permission-prompt:show', subscription);
+  },
+  onShowToast: (callback) => {
+    const subscription = (event, message) => callback(message);
+    ipcRenderer.on('show-toast', subscription);
+    return () => ipcRenderer.removeListener('show-toast', subscription);
   },
   respondPermission: (payload) => ipcRenderer.send('permission-prompt:respond', payload),
   setPermissionPromptHeight: (height) => ipcRenderer.send('permission-prompt:resize', height),

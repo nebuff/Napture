@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   installUpdate: () => ipcRenderer.invoke('install-update'),
   downloadUpdatePackage: () => ipcRenderer.invoke('download-update-package'),
   onUpdateDownloadProgress: (callback) => subscribe('update-download-progress', (data) => callback(data)),
+  onUpdateDownloadState: (callback) => subscribe('update-download-state', (data) => callback(data)),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),

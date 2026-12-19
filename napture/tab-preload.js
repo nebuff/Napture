@@ -1380,6 +1380,11 @@ if (isInternalPage()) {
         ipcRenderer.on('update-download-cancelled', subscription);
         return () => ipcRenderer.removeListener('update-download-cancelled', subscription);
       },
+      onUpdateDownloadState: (callback) => {
+        const subscription = (event, data) => callback(data);
+        ipcRenderer.on('update-download-state', subscription);
+        return () => ipcRenderer.removeListener('update-download-state', subscription);
+      },
       controlMedia: (action, value) => ipcRenderer.send('control-media', { action, value }),
       getActiveMediaInfo: () => ipcRenderer.invoke('get-active-media-info'),
       onMediaStateChanged: (callback) => {
@@ -1814,6 +1819,269 @@ document.addEventListener('napture-reader-mode-closed', () => {
 document.addEventListener('napture-reader-prefs', (event) => {
   try { ipcRenderer.send('reader-mode-prefs', event && event.detail ? event.detail : null); } catch (e) {}
 });
+
+// Floating video watermark: the main process sends frames while the Active
+// Widgets area cannot show its inline video. The preview is a fixed canvas
+// inside the page with `pointer-events: none`, so clicks and wheel input pass
+// straight through to the page. A closed shadow root keeps page CSS out.
+(() => {
+  if (!ipcRenderer || typeof ipcRenderer.on !== 'function') return;
+  const HOST_TAG = 'napture-media-watermark';
+  let visible = false;
+  let hovered = false;
+  let host = null;
+  let canvas = null;
+  let ctx = null;
+  let pendingSize = null;
+  let pendingFrame = null;
+  let decoding = false;
+  let frameToken = 0;
+
+  function setImportant(el, prop, value) {
+    if (!el || !el.style) return;
+    try { el.style.setProperty(prop, value, 'important'); } catch (e) {}
+  }
+
+  function closeBitmap(bitmap) {
+    if (bitmap && typeof bitmap.close === 'function') {
+      try { bitmap.close(); } catch (e) {}
+    }
+  }
+
+  function applyHostSize() {
+    if (!host || !canvas || !pendingSize) return;
+    setImportant(host, 'width', `${pendingSize.width}px`);
+    setImportant(host, 'height', `${pendingSize.height}px`);
+    const dpr = Math.max(1, Math.min(3, Number(window.devicePixelRatio) || 1));
+    const pixelWidth = Math.max(1, Math.round(pendingSize.width * dpr));
+    const pixelHeight = Math.max(1, Math.round(pendingSize.height * dpr));
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+    }
+  }
+
+  function applyHover() {
+    setImportant(host, 'opacity', hovered ? '0.5' : '1');
+  }
+
+  function clearCanvas() {
+    if (!ctx || !canvas) return;
+    try { ctx.clearRect(0, 0, canvas.width, canvas.height); } catch (e) {}
+  }
+
+  function showHost() {
+    if (!host) return;
+    setImportant(host, 'display', 'block');
+    try {
+      if (host.hasAttribute && host.hasAttribute('popover') &&
+          typeof host.showPopover === 'function' &&
+          !(host.matches && host.matches(':popover-open'))) {
+        host.showPopover();
+      }
+    } catch (e) {}
+  }
+
+  function hideHost() {
+    if (!host) return;
+    try {
+      if (typeof host.hidePopover === 'function' && host.matches && host.matches(':popover-open')) {
+        host.hidePopover();
+      }
+    } catch (e) {}
+    setImportant(host, 'display', 'none');
+  }
+
+  function ensureHost() {
+    if (!pendingSize) return false;
+    if (host && host.isConnected) return true;
+    host = null;
+    canvas = null;
+    ctx = null;
+    const parent = document.body || document.documentElement;
+    if (!parent || typeof document.createElement !== 'function') return false;
+    try {
+      const nextHost = document.createElement(HOST_TAG);
+      nextHost.setAttribute('aria-hidden', 'true');
+      setImportant(nextHost, 'position', 'fixed');
+      setImportant(nextHost, 'inset', 'auto 16px 16px auto');
+      setImportant(nextHost, 'top', 'auto');
+      setImportant(nextHost, 'left', 'auto');
+      setImportant(nextHost, 'right', '16px');
+      setImportant(nextHost, 'bottom', '16px');
+      setImportant(nextHost, 'box-sizing', 'border-box');
+      setImportant(nextHost, 'width', `${pendingSize.width}px`);
+      setImportant(nextHost, 'height', `${pendingSize.height}px`);
+      setImportant(nextHost, 'z-index', '2147483647');
+      setImportant(nextHost, 'pointer-events', 'none');
+      setImportant(nextHost, 'user-select', 'none');
+      setImportant(nextHost, 'display', 'block');
+      setImportant(nextHost, 'margin', '0');
+      setImportant(nextHost, 'padding', '0');
+      setImportant(nextHost, 'border', 'none');
+      setImportant(nextHost, 'background', 'transparent');
+      setImportant(nextHost, 'overflow', 'hidden');
+      setImportant(nextHost, 'border-radius', '10px');
+      setImportant(nextHost, 'box-shadow', '0 8px 24px rgba(0, 0, 0, 0.35)');
+      setImportant(nextHost, 'opacity', hovered ? '0.5' : '1');
+      setImportant(nextHost, 'transition', 'opacity 0.16s ease');
+
+      let mount = nextHost;
+      if (typeof nextHost.attachShadow === 'function') {
+        mount = nextHost.attachShadow({ mode: 'closed' });
+      }
+      const nextCanvas = document.createElement('canvas');
+      setImportant(nextCanvas, 'display', 'block');
+      setImportant(nextCanvas, 'width', '100%');
+      setImportant(nextCanvas, 'height', '100%');
+      setImportant(nextCanvas, 'pointer-events', 'none');
+      setImportant(nextCanvas, 'border-radius', '10px');
+      setImportant(nextCanvas, 'background', 'transparent');
+      mount.appendChild(nextCanvas);
+      // A manual popover lives in the top layer: site transforms, overflow,
+      // and modal dialogs cannot hide or move the preview. Older engines fall
+      // back to a normal fixed-position child.
+      try {
+        nextHost.setAttribute('popover', 'manual');
+        parent.appendChild(nextHost);
+      } catch (e) {
+        try { parent.appendChild(nextHost); } catch (e2) {}
+      }
+      host = nextHost;
+      canvas = nextCanvas;
+      ctx = typeof nextCanvas.getContext === 'function' ? nextCanvas.getContext('2d') : null;
+      applyHostSize();
+      showHost();
+      return true;
+    } catch (e) {
+      host = null;
+      canvas = null;
+      ctx = null;
+      return false;
+    }
+  }
+
+  function frameToBlob(dataUrl) {
+    const comma = dataUrl.indexOf(',');
+    const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+    const raw = atob(base64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return new Blob([bytes], { type: 'image/jpeg' });
+  }
+
+  function createBitmap(dataUrl) {
+    if (typeof createImageBitmap === 'function' && typeof Blob === 'function' && typeof atob === 'function') {
+      try {
+        return createImageBitmap(frameToBlob(dataUrl));
+      } catch (e) {}
+    }
+    return new Promise((resolve, reject) => {
+      if (typeof Image !== 'function') {
+        reject(new Error('No image decoder available'));
+        return;
+      }
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Frame decode failed'));
+      img.src = dataUrl;
+    });
+  }
+
+  function decodeNext() {
+    if (decoding) return;
+    if (!visible || !pendingFrame || !host || !ctx || !canvas) return;
+    decoding = true;
+    const token = frameToken;
+    const dataUrl = pendingFrame;
+    pendingFrame = null;
+    createBitmap(dataUrl).then((bitmap) => {
+      if (token !== frameToken || !visible || !host || !ctx || !canvas) {
+        closeBitmap(bitmap);
+        return;
+      }
+      try {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      } catch (e) {}
+      closeBitmap(bitmap);
+    }).catch(() => {}).finally(() => {
+      decoding = false;
+      if (visible && pendingFrame && host) decodeNext();
+    });
+  }
+
+  function rememberSize(size) {
+    if (!size || typeof size !== 'object') return;
+    const width = Math.round(Number(size.width));
+    const height = Math.round(Number(size.height));
+    if (width > 0 && height > 0) pendingSize = { width, height };
+  }
+
+  function show(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    visible = true;
+    hovered = !!payload.hovered;
+    rememberSize(payload.size);
+    frameToken++;
+    pendingFrame = null;
+    const hasFrame = typeof payload.frame === 'string' && !!payload.frame;
+    if (ensureHost()) {
+      applyHostSize();
+      applyHover();
+      showHost();
+      if (hasFrame) pendingFrame = payload.frame;
+      else clearCanvas();
+    } else if (hasFrame) {
+      pendingFrame = payload.frame;
+    }
+    if (pendingFrame && !decoding) decodeNext();
+  }
+
+  function receiveFrame(payload) {
+    if (!payload || typeof payload.frame !== 'string' || !payload.frame) return;
+    const wasVisible = visible;
+    visible = true;
+    rememberSize(payload.size);
+    pendingFrame = payload.frame;
+    if (ensureHost()) {
+      if (!wasVisible) showHost();
+      applyHostSize();
+      applyHover();
+      if (!decoding) decodeNext();
+    }
+  }
+
+  function hide() {
+    visible = false;
+    hovered = false;
+    pendingSize = null;
+    pendingFrame = null;
+    frameToken++;
+    // Keep the host and its last painted canvas alive but hidden. Switching
+    // back to this tab shows the existing frame at once while the next frame
+    // decodes, so the watermark does not blink.
+    hideHost();
+  }
+
+  try {
+    ipcRenderer.on('media-watermark-show', (event, payload) => show(payload));
+    ipcRenderer.on('media-watermark-frame', (event, payload) => receiveFrame(payload));
+    ipcRenderer.on('media-watermark-hover', (event, isHovered) => {
+      hovered = !!isHovered;
+      applyHover();
+    });
+    ipcRenderer.on('media-watermark-hide', () => hide());
+    document.addEventListener('DOMContentLoaded', () => {
+      if (!visible) return;
+      if (ensureHost()) {
+        applyHostSize();
+        applyHover();
+        if (pendingFrame && !decoding) decodeNext();
+      }
+    }, { once: true });
+  } catch (e) {}
+})();
 
 const initScript = `
 (function() {

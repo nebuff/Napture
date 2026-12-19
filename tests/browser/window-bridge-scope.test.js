@@ -70,7 +70,7 @@ const expectedKeys = {
       'grimoireUnlink', 'importBookmarksFile', 'importBrowserData', 'installUpdate',
       'isDefaultBrowser', 'makeDefaultBrowser', 'onBrowserDataImported', 'onContainersChanged',
       'onExtensionsChanged', 'onSettingChanged', 'onSettingsNavigate', 'onSiteDataChanged',
-      'onSystemPageThemeChanged', 'onUpdateDownloadProgress', 'openExternal',
+      'onSystemPageThemeChanged', 'onUpdateDownloadProgress', 'onUpdateDownloadState', 'openExternal',
       'openGrimoireShelf', 'replayTour', 'resetAllData', 'resetAllSettings',
       'saveBookmarksTree', 'saveSetting', 'selectDownloadDirectory', 'setContainerSite',
       'setSiteAdblockAllowlist', 'triggerToolbarCustomize', 'updateContainer'

@@ -88,6 +88,8 @@ const { getWhatsNewHtml } = require('./whats-new-ui');
 const onboarding = require('./onboarding');
 const { buildTourThanksPage } = require('./tour-thanks');
 const createTourOverlay = require('./main/tour-overlay');
+const createStartupWindow = require('./main/startup-window');
+const startupWindow = createStartupWindow({ app, BrowserWindow });
 const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -103,6 +105,7 @@ const tabPopups = createTabPopupRegistry();
 // Glance windows: the small window that shows a link or a login popup over the
 // tab that opened it.
 const { createGlanceController, glanceTarget } = require('./main/glance');
+const { createMediaWatermark } = require('./main/media-watermark');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
 const { lockNavigation } = require('./main/navigation-lock');
 const sitePalette = require('./site-palette');
@@ -532,6 +535,7 @@ const {
   isPermissionPromptWebContents,
   layoutPermissionPrompt,
   requestSitePermissionDecision,
+  requestExtensionInstallPrompt,
   cancelActivePermissionPrompt,
   getPageActionTarget
 } = overlays;
@@ -1803,6 +1807,16 @@ const glance = createGlanceController({
 // window that hosts them.
 setViewWindowResolver((contents) => glance.hostForContents(contents));
 
+// Small click-through video preview shown when the Active Widgets area is in
+// compact icon form and cannot draw the multimedia video inline. The preview
+// is drawn inside the active tab's page by tab-preload.js, so it never blocks
+// clicks or wheel input.
+const mediaWatermark = createMediaWatermark({
+  screen,
+  getWindowState,
+  getActiveView
+});
+
 // Opens a link in a glance over the tab it came from. The source rect is the
 // clicked link in viewport coordinates and is where the panel grows from.
 function openGlanceForLink(url, openerContents, source) {
@@ -2681,6 +2695,7 @@ function claimWarmWindow(x, y, width, height) {
   });
   win.on('closed', () => {
     glance.closeForWindow(win);
+    try { mediaWatermark.destroyForWindow(win); } catch (e) {}
     destroySuspendedExtensionPopupsForWindow(win);
     browserWindows.delete(win);
     const state = getWindowState(win);
@@ -2819,6 +2834,7 @@ function createBrowserWindow(options = {}) {
     win.setBackgroundColor(windowMaterialEnabled ? '#00000000' : '#171720');
     win.show();
     if (windowMaterialEnabled) applyLinuxWindowBlur(win);
+    startupWindow.close();
 
     // Only the first normal window checks for an unseen What's New page for the
     // running version; detached windows must not open it a second time.
@@ -2979,6 +2995,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     }
     activeView.setBounds({ x: 0, y: 0, width: winW, height: winH });
     try { glance.layoutForWindow(win); } catch (e) {}
+    try { mediaWatermark.layout(win); } catch (e) {}
     try { grimoireLive.sync(win); } catch (e) {}
     return;
   }
@@ -2988,6 +3005,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
   if (state.isToolbarCustomizing) {
     activeView.setBounds({ x: -10000, y: -10000, width: Math.max(1, winW), height: Math.max(1, winH) });
     try { glance.layoutForWindow(win); } catch (e) {}
+    try { mediaWatermark.layout(win); } catch (e) {}
     try { grimoireLive.sync(win); } catch (e) {}
     return;
   }
@@ -3030,6 +3048,7 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
   // The glance overlay and its page view sit over the tab area, so they follow
   // the tab view when the window or chrome layout changes.
   try { glance.layoutForWindow(win); } catch (e) {}
+  try { mediaWatermark.layout(win); } catch (e) {}
   // The grimoire page's Live view pane sits on this view: it moved with it (or the tab showing is
   // another one, and its page goes out of sight).
   try { grimoireLive.sync(win); } catch (e) {}
@@ -3454,6 +3473,7 @@ function setupTabView(view, tabId, win) {
   webContents.on('did-start-navigation', (event, url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
       injectedCssUrl = null;
+      view._naptureStorePromptDismissedId = '';
       const activeWin = getTargetWin();
       const lowerUrl = (url || '').toLowerCase();
       const isInternal = lowerUrl.startsWith('napture://') || lowerUrl.startsWith('about:');
@@ -3856,6 +3876,9 @@ function setupTabView(view, tabId, win) {
     const url = webContents.getURL();
     const title = webContents.getTitle();
     addHistory(url, title, null);
+
+    // A Chrome Web Store detail page offers to install its extension.
+    maybePromptStoreExtensionInstall(webContents, tabId, url);
   });
 
   const sendNavUpdate = () => {
@@ -3874,6 +3897,16 @@ function setupTabView(view, tabId, win) {
 
   webContents.on('did-navigate', sendNavUpdate);
   webContents.on('did-navigate-in-page', sendNavUpdate);
+
+  // The Chrome Web Store switches between extension pages without a full
+  // reload, so offer the install prompt for the new detail page too.
+  webContents.on('did-navigate-in-page', (event, url, isMainFrame) => {
+    if (isMainFrame === false) return;
+    setTimeout(() => {
+      if (webContents.isDestroyed()) return;
+      maybePromptStoreExtensionInstall(webContents, tabId, webContents.getURL());
+    }, 300);
+  });
 
   webContents.on('page-title-updated', (event, title) => {
     const targetWin = getTargetWin();
@@ -5054,6 +5087,9 @@ ${PAGE_MEDIA_HELPERS}
       if (res && stillStreaming && !win.isDestroyed()) {
         if (res.frame) {
           win.webContents.send('media-video-frame', { tabId, frame: res.frame, width: res.width, height: res.height });
+          try {
+            mediaWatermark.sendFrame(win, tabId, { frame: res.frame, width: res.width, height: res.height });
+          } catch (e) {}
         } else if (res.useCapturePage && res.rect) {
           const image = await wc.capturePage(res.rect);
           if (image && !image.isEmpty() && getMediaState(win).activeStreamingTabId === tabId && !win.isDestroyed()) {
@@ -5065,12 +5101,16 @@ ${PAGE_MEDIA_HELPERS}
               height: Math.max(1, Math.round(sourceH * scale)),
               quality: 'good'
             });
+            const resizedFrame = resized.toDataURL();
             win.webContents.send('media-video-frame', {
               tabId,
-              frame: resized.toDataURL(),
+              frame: resizedFrame,
               width: sourceW,
               height: sourceH
             });
+            try {
+              mediaWatermark.sendFrame(win, tabId, { frame: resizedFrame, width: sourceW, height: sourceH });
+            } catch (e) {}
           }
         }
       }
@@ -6340,6 +6380,7 @@ function openOnboardingWindow() {
     if (isOnboardingOpen()) {
       onboardingWindow.show();
       onboardingWindow.focus();
+      try { startupWindow.close(); } catch (e) {}
     }
   });
   onboardingWindow.on('closed', () => {
@@ -6487,6 +6528,73 @@ function addExtensionToolbarButton(ext) {
   const next = layout.filter((item) => item && item.id !== itemId);
   next.push({ id: itemId, type: 'extension', extensionId: ext.id, name: ext.name, enabled: true });
   writeToolbarLayoutSetting(next);
+}
+
+const pendingExtensionInstalls = new Set();
+
+function showBrowserToast(win, message) {
+  if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed() || !message) return;
+  try { win.webContents.send('show-toast', String(message)); } catch (e) {}
+}
+
+function storeExtensionPromptInfo(webContents, url) {
+  const parsed = extensionHost.parseStorePageUrl(url);
+  if (!parsed) return null;
+  let title = '';
+  try { title = webContents && !webContents.isDestroyed() ? String(webContents.getTitle() || '').trim() : ''; } catch (e) {}
+  const cleanedTitle = title.replace(/\s*[-–—|]\s*Chrome Web Store.*$/i, '').trim();
+  const name = parsed.name || (cleanedTitle && cleanedTitle.toLowerCase() !== 'chrome web store' ? cleanedTitle : '') || parsed.id;
+  return { id: parsed.id, name };
+}
+
+async function installExtensionFromStorePage(win, info) {
+  if (!info || !info.id || pendingExtensionInstalls.has(info.id)) return;
+  if (extensionHost.getDescriptor(info.id)) {
+    addExtensionToolbarButton(extensionHost.getDescriptor(info.id));
+    broadcastExtensionsChanged();
+    return;
+  }
+  pendingExtensionInstalls.add(info.id);
+  try {
+    const ext = await extensionHost.installFromStore(info.id);
+    addExtensionToolbarButton(ext);
+    broadcastExtensionsChanged();
+    refreshExtensionContextMenus(ext.id).catch(() => {});
+    showBrowserToast(win, (ext && ext.name ? ext.name : (info.name || 'Extension')) + ' ' + t('extension_installed_toast'));
+  } catch (err) {
+    console.error('[Extensions] Install from store page failed:', err && err.message);
+    const reason = String((err && err.message) || err || 'Unknown error')
+      .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    showBrowserToast(win, t('extension_install_failed', { reason }));
+  } finally {
+    pendingExtensionInstalls.delete(info.id);
+  }
+}
+
+// Visiting a Chrome Web Store detail page offers to install that extension,
+// using the same card as site permission prompts. A dismissed prompt stays
+// dismissed for that page until the tab navigates again.
+function maybePromptStoreExtensionInstall(webContents, tabId, url) {
+  if (!webContents || webContents.isDestroyed()) return;
+  const info = storeExtensionPromptInfo(webContents, url);
+  if (!info) return;
+  const view = tabViews.get(tabId);
+  if (!view || view.webContents !== webContents) return;
+  if (extensionHost.getDescriptor(info.id) || pendingExtensionInstalls.has(info.id)) return;
+  const win = getWindowByTabId(tabId);
+  if (!win || win.isDestroyed()) return;
+  const state = getWindowState(win);
+  if (!state || state.activeTabId !== tabId) return;
+  if (view._naptureStorePromptDismissedId === info.id) return;
+  requestExtensionInstallPrompt(win, webContents, info)
+    .then((answer) => {
+      if (answer === 'install') return installExtensionFromStorePage(win, info);
+      if ((answer === 'cancel' || answer === 'dismiss') && view.webContents === webContents) {
+        view._naptureStorePromptDismissedId = info.id;
+      }
+      return undefined;
+    })
+    .catch(() => {});
 }
 
 function removeExtensionToolbarButton(extensionId) {
@@ -7555,7 +7663,10 @@ require('./main/ipc/preferences')({
   ensureLinuxDesktopFile,
   registerWindowsBrowser,
   getSettingsWindow: () => settingsWindow,
-  getAdblockCustomFilterReloader: () => adblockCustomFilterReloader
+  getAdblockCustomFilterReloader: () => adblockCustomFilterReloader,
+  onAutoInstallSettingChanged: () => {
+    try { updater.triggerAutoInstallIfReady(); } catch (e) {}
+  }
 });
 
 // The first-run tour draws over the window it explains. It is created once for
@@ -8805,6 +8916,9 @@ app.on('memory-pressure', (event, level) => {
 });
 
 app.whenReady().then(async () => {
+  // Show the splash first so the browser window and its panels do not appear
+  // one by one while the session is still loading.
+  try { startupWindow.open(); } catch (e) {}
   // Start the component install immediately, but do not make the rest of the
   // startup wait for it until the first window is about to open.
   const widevineComponentsReady = startWidevineComponents(components);
@@ -9491,6 +9605,7 @@ app.whenReady().then(async () => {
   configureSession(session.defaultSession, true);
 
   // Load any installed Chrome extensions into the default session before tabs open
+  try { startupWindow.setStatus({ subtitle: t('startup_loading_extensions'), status: t('startup_status_loading') }); } catch (e) {}
   try {
     await extensionHost.init();
     // Container tabs render in their own session, so each one needs the same
@@ -9509,6 +9624,8 @@ app.whenReady().then(async () => {
   } catch (e) {
     console.error('Failed to initialize extension host:', e && e.message);
   }
+
+  try { startupWindow.setStatus({ subtitle: t('startup_preparing_interface'), status: t('startup_status_ready') }); } catch (e) {}
 
   // The helper resolves even when the CDM cannot be installed, so an offline
   // first launch still opens the browser.
@@ -9557,7 +9674,8 @@ const updater = require('./main/updater')({
   getSettingsWindow: () => settingsWindow,
   getIsImporting: () => isImporting,
   getAppLang: () => appLang,
-  getDevUpdateOverride: () => devConsoleState.fakeUpdateVersion
+  getDevUpdateOverride: () => devConsoleState.fakeUpdateVersion,
+  broadcastToAllRenderers
 });
 
 // Terminal dev console. Only unpackaged runs get it, and startDevConsole skips
@@ -9649,7 +9767,7 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !updater.isUpdating() && !isImporting) {
+  if (process.platform !== 'darwin' && !updater.isUpdating() && !isImporting && !startupWindow.isOpen()) {
     app.quit();
   }
 });
@@ -9712,6 +9830,7 @@ require('./main/ipc/tabs')({
   searchHistory,
   setViewBackgroundThrottled,
   setupTabView,
+  maybePromptStoreExtensionInstall,
   stopMediaVideoStream,
   stopSidebarResizeTracking,
   stopTabPlayback,
@@ -9734,6 +9853,7 @@ require('./main/ipc/tabs')({
 require('./main/ipc/media')({
   ipcMain,
   BrowserWindow,
+  mediaWatermark,
   FAVICON_IMAGE_CACHE_LIMIT,
   PAGE_MEDIA_HELPERS,
   activeMediaDownloads,

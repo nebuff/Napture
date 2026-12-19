@@ -291,7 +291,8 @@ function getDefaultSettings() {
     snippets: JSON.stringify([]),
 
     // 10. Software Updates
-    updateChannel: 'stable'
+    updateChannel: 'stable',
+    autoInstallUpdates: false
   };
 }
 
@@ -2650,6 +2651,13 @@ function buildSettingsPage(options = {}) {
                 <option value="stable" ${settings.updateChannel === 'beta' ? '' : 'selected'}>${t('update_channel_stable')}</option>
                 <option value="beta" ${settings.updateChannel === 'beta' ? 'selected' : ''}>${t('update_channel_beta')}</option>
               </select>
+            </div>
+            <div class="card-row" style="border-top: 1px solid var(--border-color);">
+              <div class="row-info">
+                <div class="row-label">${t('auto_install_updates')}</div>
+                <div class="row-desc">${t('auto_install_updates_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-autoInstallUpdates', checked: settings.autoInstallUpdates === true })}
             </div>
           </div>
 

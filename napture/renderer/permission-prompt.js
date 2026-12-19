@@ -43,7 +43,8 @@
     bluetooth: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 10 10-5 4V3l5 4L7 17"></path></svg>',
     'encrypted-media': '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="m10 9 5 3-5 3z"></path></svg>',
     nfc: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8.5a8 8 0 0 0 0 7"></path><path d="M9.5 6a12 12 0 0 0 0 12"></path><path d="M13 3.5a16 16 0 0 1 0 17"></path><path d="M16.5 2v2"></path></svg>',
-    screen: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>'
+    screen: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>',
+    'extension-install': '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11H19V7a2 2 0 0 0-2-2h-4V3.5a2.5 2.5 0 0 0-5 0V5H4a2 2 0 0 0-2 2v4h1.5a2.5 2.5 0 0 1 0 5H2v4a2 2 0 0 0 2 2h4v-1.5a2.5 2.5 0 0 1 5 0V22h4a2 2 0 0 0 2-2v-4h1.5a2.5 2.5 0 0 0 0-5z"></path></svg>'
   };
 
   let current = null;
@@ -236,7 +237,7 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.choice = choice;
-      const variant = choice === 'allow'
+      const variant = choice === 'allow' || choice === 'install'
         ? 'nb-btn nb-btn--primary'
         : choice === 'once'
           ? 'nb-btn nb-btn--secondary'
@@ -245,6 +246,8 @@
             : 'nb-btn nb-btn--secondary';
       button.className = `permission-btn ${variant}${stacked ? ' nb-btn--block' : ''}`;
       if (choice === 'allow') button.textContent = stacked ? payload.labels.allowWhileVisiting : payload.labels.allow;
+      else if (choice === 'install') button.textContent = payload.labels.install || 'Install';
+      else if (choice === 'cancel') button.textContent = payload.labels.cancel || 'Cancel';
       else if (choice === 'once') button.textContent = payload.labels.allowOnce;
       else if (choice === 'block') button.textContent = stacked ? payload.labels.neverAllow : payload.labels.block;
       button.addEventListener('click', () => respond(choice));

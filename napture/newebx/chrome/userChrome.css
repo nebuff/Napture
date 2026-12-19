@@ -328,6 +328,15 @@ body.sidebar-collapsed #napture-main-menu.is-context-menu {
   -webkit-app-region: no-drag !important;
 }
 
+/* The Napture mark is a light star, so it gets the same dark plate as a light
+   favicon while the dynamic background is light. */
+body.has-light-theme .brand-logo {
+  padding: 3px;
+  border-radius: 5px;
+  background-color: rgba(18, 19, 26, 0.85);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
 .brand-text-group {
   display: flex;
   align-items: center;
@@ -4211,19 +4220,20 @@ body.sidebar-collapsed .header-left {
 /* Keep the Napture mark visible in the rail; its label appears as a floating
    pill so revealing it never shifts the toolbar. The negative margin cancels
    the header's 16px inset so the mark centers over the 52px rail. */
-body.sidebar-collapsed .brand-menu-btn:where(#header-bar *, #sidebar *) {
+body.sidebar-collapsed .brand-menu-btn:where(#sidebar *) {
   margin-left: -5px;
   padding: 2px 4px;
 }
 
-body.sidebar-collapsed .brand-logo:where(#header-bar *, #sidebar *) {
+body.sidebar-collapsed .brand-logo:where(#sidebar *) {
   opacity: 1;
   transform: scale(1) rotate(0deg);
 }
 
 /* The rail mark never expands on hover; only the intro text is hidden. A
-   brand moved into an extra panel keeps its normal expanded appearance. */
-body.sidebar-collapsed .brand-badge .brand-text-group:where(#header-bar *, #sidebar *) {
+   brand in a horizontal panel keeps its normal expanded appearance so
+   collapsing the rail does not shift the icons beside it. */
+body.sidebar-collapsed .brand-badge .brand-text-group:where(#sidebar *) {
   max-width: 0;
   opacity: 0;
   transform: translateX(-14px);
@@ -5388,7 +5398,44 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
 
 .chrome-panel--vertical .window-controls {
   flex-direction: column;
+  align-items: stretch;
   width: 100%;
+}
+
+/* An open vertical panel keeps its window controls in one horizontal row,
+   like a title bar, with each button taking an equal share of the width.
+   The collapsed sidebar and narrow rails keep their stacked 32px tiles. */
+.chrome-panel--vertical:not(.panel-is-narrow) .window-controls {
+  flex-direction: row;
+}
+
+.chrome-panel--vertical:not(.panel-is-narrow) .panel-widget--window .win-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+body.sidebar-collapsed #sidebar .window-controls {
+  flex-direction: column;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--window .win-btn {
+  flex: 0 0 auto;
+  width: 32px;
+}
+
+/* Per-widget flip settings: reverse the row on horizontal panels and open
+   vertical panels, and reverse the column only when the vertical panel is
+   collapsed to a rail. */
+.chrome-panel--horizontal .window-controls.window-controls--flip-horizontal,
+.chrome-panel--vertical:not(.panel-is-narrow) .window-controls.window-controls--flip-horizontal {
+  flex-direction: row-reverse;
+}
+
+body.sidebar-collapsed #sidebar .window-controls.window-controls--flip-vertical,
+.chrome-panel--vertical.panel-is-narrow .window-controls.window-controls--flip-vertical,
+.chrome-panel--vertical.panel-collapsed .window-controls.window-controls--flip-vertical {
+  flex-direction: column-reverse;
 }
 
 .panel-brand-content {
