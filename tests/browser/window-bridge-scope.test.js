@@ -72,8 +72,8 @@ const expectedKeys = {
       'onExtensionsChanged', 'onSettingChanged', 'onSettingsNavigate', 'onSiteDataChanged',
       'onSystemPageThemeChanged', 'onUpdateDownloadProgress', 'onUpdateDownloadState', 'openExternal',
       'openGrimoireShelf', 'replayTour', 'resetAllData', 'resetAllSettings',
-      'saveBookmarksTree', 'saveSetting', 'selectDownloadDirectory', 'setContainerSite',
-      'setSiteAdblockAllowlist', 'triggerToolbarCustomize', 'updateContainer'
+      'saveBookmarksTree', 'saveSetting', 'selectDownloadDirectory', 'setBlockAiSiteRules',
+      'setContainerSite', 'setSiteAdblockAllowlist', 'triggerToolbarCustomize', 'updateContainer'
     ],
     'tour-thanks-preload.js': ['windowClose'],
     'updater-preload.js': [

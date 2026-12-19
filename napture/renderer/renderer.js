@@ -580,6 +580,7 @@ const PERMISSION_ICONS = {
 };
 let sitePermissionsState = { key: '', list: [], token: 0 };
 let adblockSiteState = { key: '', allowlisted: false, token: 0 };
+let blockAiSiteState = { key: '', supported: false, blocking: false, token: 0 };
 let permissionBadgeSignature = '';
 
 function updatePageLoadingState(isLoading) {
@@ -3106,6 +3107,7 @@ function updateHeaderVisibility(url) {
   updatePageActionsButton(url);
   refreshSitePermissions();
   refreshAdblockSiteState();
+  refreshBlockAiSiteState();
 }
 
 // The three-dot page menu only makes sense for a real page, not the new-tab
@@ -3151,7 +3153,9 @@ function buildPageActionsMenuItems() {
     readerModeAvailable: !!activeTab.readerModeAvailable,
     readerModeActive: !!activeTab.readerModeActive,
     permissions: sitePermissionsState.list,
-    adBlockAllowlisted: !!activeHost && adblockSiteState.key === activeHost && adblockSiteState.allowlisted
+    adBlockAllowlisted: !!activeHost && adblockSiteState.key === activeHost && adblockSiteState.allowlisted,
+    blockAiSupported: !!activeHost && blockAiSiteState.key === activeHost && blockAiSiteState.supported,
+    blockAiBlocking: !!activeHost && blockAiSiteState.key === activeHost && blockAiSiteState.blocking
   });
 }
 
@@ -3288,6 +3292,41 @@ function refreshAdblockSiteState(force) {
 
 // The badge and the three-dot Permissions entry open the same hover menu, so
 // "Allow" or "Block" is never more than one click from the link bar.
+function refreshBlockAiSiteState(force) {
+  const context = activePermissionContext();
+  if (!context.host) {
+    blockAiSiteState = { key: '', supported: false, blocking: false, token: blockAiSiteState.token };
+    return Promise.resolve(false);
+  }
+  const key = context.host;
+  if (!force && key === blockAiSiteState.key) return Promise.resolve(blockAiSiteState.blocking);
+
+  const api = window.naptureAPI || {};
+  if (typeof api.getBlockAiSiteState !== 'function') return Promise.resolve(blockAiSiteState.blocking);
+
+  const token = ++blockAiSiteState.token;
+  let request;
+  try {
+    request = api.getBlockAiSiteState();
+  } catch (e) {
+    return Promise.resolve(blockAiSiteState.blocking);
+  }
+  return Promise.resolve(request)
+    .then((result) => {
+      if (token !== blockAiSiteState.token) return blockAiSiteState.blocking;
+      if (!result || result.ok === false || !result.host) return blockAiSiteState.blocking;
+      if (context.host && result.host !== context.host) return blockAiSiteState.blocking;
+      blockAiSiteState = {
+        key,
+        supported: !!result.supported,
+        blocking: !!result.blocking,
+        token
+      };
+      return blockAiSiteState.blocking;
+    })
+    .catch(() => blockAiSiteState.blocking);
+}
+
 function openPermissionMenu(anchor, anchorRect) {
   const items = window.NapturePageActions && typeof window.NapturePageActions.buildPermissionMenu === 'function'
     ? window.NapturePageActions.buildPermissionMenu(sitePermissionsState.list)
@@ -3470,6 +3509,31 @@ function handlePageAction(action, payload) {
       });
       break;
     }
+    case 'page-actions-toggle-block-ai': {
+      if (!window.naptureAPI || typeof window.naptureAPI.setBlockAiSiteRules !== 'function') break;
+      const host = payload && payload.host
+        ? String(payload.host)
+        : (activeTab && window.NapturePageActions && typeof window.NapturePageActions.hostFromUrl === 'function'
+          ? window.NapturePageActions.hostFromUrl(activeTab.url)
+          : '');
+      if (!host) break;
+      if (!(blockAiSiteState.key === host && blockAiSiteState.supported)) break;
+      const next = !(blockAiSiteState.key === host && blockAiSiteState.blocking);
+      window.naptureAPI.setBlockAiSiteRules({ host, enabled: next }).then((result) => {
+        if (!result || result.ok === false) {
+          showToast((result && result.error) || t('block_ai_update_failed'));
+          return;
+        }
+        blockAiSiteState = { key: host, supported: true, blocking: next, token: blockAiSiteState.token };
+        refreshBlockAiSiteState(true);
+        showToast(next
+          ? t('block_ai_site_enabled', { host })
+          : t('block_ai_site_disabled', { host }));
+      }).catch(() => {
+        showToast(t('block_ai_update_failed'));
+      });
+      break;
+    }
     case 'page-actions-inspect':
       if (window.naptureAPI && window.naptureAPI.inspectActiveTab) window.naptureAPI.inspectActiveTab();
       break;
@@ -3581,6 +3645,7 @@ if (window.naptureAPI && typeof window.naptureAPI.onSiteDataChanged === 'functio
   window.naptureAPI.onSiteDataChanged(() => {
     refreshSitePermissions(true);
     refreshAdblockSiteState(true);
+    refreshBlockAiSiteState(true);
   });
 }
 

@@ -18,6 +18,7 @@ if (typeof require !== 'undefined') {
 const { PANEL_LAYOUT_THEMES } = require('./panel-layout-themes');
 const elements = require('./src/components/elements');
 const versioning = require('./versioning');
+const blockAi = require('./block-ai');
 
 // The single global design system (napture/styles/design-system.css). The
 // shared-ui module owns the cache; keep the local name for the template sites.
@@ -251,6 +252,9 @@ function getDefaultSettings() {
     adBlock: true,
     adBlockAllowlist: [],
     customFilters: '',
+    blockAi: false,
+    blockAiFeatures: blockAi.FEATURE_ORDER.slice(),
+    blockAiSites: {},
 
     // 3. Search Engine
     searchEngine: 'duckduckgo',
@@ -303,8 +307,22 @@ function buildSettingsPage(options = {}) {
   const stored = getAllSettings();
   const defaults = getDefaultSettings();
   const settings = { ...defaults, ...stored };
+  const storedHasBlockAiFeatures = Object.prototype.hasOwnProperty.call(stored, 'blockAiFeatures');
+  const activeBlockAiFeatures = new Set(blockAi.normalizeGlobalFeatures(
+    storedHasBlockAiFeatures
+      ? stored.blockAiFeatures
+      : (stored.blockAiGroup != null ? stored.blockAiGroup : defaults.blockAiFeatures)
+  ));
   const lang = settings.language || 'en-US';
   const t = (k) => (i18n ? i18n.t(k, lang) : k);
+  const blockAiFeatureGroups = blockAi.getFeatureGroups().map((group) => ({
+    label: t(group.key === 'shared' ? 'block_ai_all_sites' : 'block_ai_' + group.key),
+    options: group.features.map((key) => ({
+      key,
+      label: blockAi.FEATURES[key],
+      checked: activeBlockAiFeatures.has(key)
+    }))
+  }));
   const savedPanelLayouts = sanitizeCustomPanelLayouts(settings.customPanelLayouts);
   const livePanelLayout = currentPanelLayout(settings);
   const { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion } = getAppVersions();
@@ -606,6 +624,43 @@ function buildSettingsPage(options = {}) {
       flex-direction: column;
       gap: 10px;
       padding: 0 20px 16px;
+    }
+
+    .block-ai-options {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .block-ai-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .block-ai-group-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .block-ai-group-options {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 16px;
+    }
+
+    .block-ai-option {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .block-ai-option input {
+      accent-color: var(--accent);
     }
 
     .adblock-filters-textarea {
@@ -963,6 +1018,47 @@ function buildSettingsPage(options = {}) {
 
     .site-settings-detail-dropdown .site-permissions-dropdown .card-row {
       padding-left: 48px;
+    }
+
+    .site-blocker-section {
+      background-color: rgba(0, 0, 0, 0.10);
+    }
+
+    .site-blocker-section .card-row {
+      padding-left: 32px;
+    }
+
+    .site-block-ai-row {
+      align-items: flex-start;
+    }
+
+    .site-block-ai-controls {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      max-width: 420px;
+    }
+
+    .site-block-ai-options {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px 12px;
+    }
+
+    .site-block-ai-option {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .site-block-ai-option input {
+      accent-color: var(--accent);
     }
 
     #site-settings-list .card-row:last-child {
@@ -2225,6 +2321,33 @@ function buildSettingsPage(options = {}) {
                 <div class="adblock-filters-actions">
                   <span id="custom-filters-status" class="adblock-filters-status"></span>
                   <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-save-custom-filters">${t('adblock_custom_save')}</button>
+                </div>
+              </div>
+            </details>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('block_ai_label')}</div>
+                <div class="row-desc">${t('block_ai_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-blockAi', checked: settings.blockAi === true })}
+            </div>
+            <details class="adblock-filters-details block-ai-details">
+              <summary class="card-row adblock-filters-summary">
+                <div class="row-info">
+                  <div class="row-label">${t('block_ai_what_label')}</div>
+                  <div class="row-desc">${t('block_ai_what_desc')}</div>
+                </div>
+                <svg class="adblock-filters-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+              </summary>
+              <div class="adblock-filters-body block-ai-body">
+                <div class="block-ai-options" id="setting-blockAiFeatures">
+                  ${blockAiFeatureGroups.map((group) => `
+                  <div class="block-ai-group">
+                    <div class="block-ai-group-label">${escapeHtmlText(group.label)}</div>
+                    <div class="block-ai-group-options">
+                      ${group.options.map((option) => `<label class="block-ai-option"><input type="checkbox" value="${escapeHtmlText(option.key)}"${option.checked ? ' checked' : ''}><span>${escapeHtmlText(option.label)}</span></label>`).join('')}
+                    </div>
+                  </div>`).join('')}
                 </div>
               </div>
             </details>

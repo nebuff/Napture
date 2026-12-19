@@ -175,6 +175,8 @@
    * @param {boolean} context.readerModeAvailable Page has an extractable article.
    * @param {boolean} context.readerModeActive Reader view is showing for the tab.
    * @param {boolean} context.adBlockAllowlisted Ads and trackers pass through on this site.
+   * @param {boolean} context.blockAiSupported AI blocking is available on this page.
+   * @param {boolean} context.blockAiBlocking AI Blocker is on for this site.
    */
   function buildPageActionsMenu(context) {
     const ctx = context || {};
@@ -220,6 +222,8 @@
 
     if (host) {
       const allowlisted = !!ctx.adBlockAllowlisted;
+      const blockAiSupported = !!ctx.blockAiSupported;
+      const blockAiBlocking = blockAiSupported && !!ctx.blockAiBlocking;
       items.push({
         label: translate('adblock_menu'),
         icon: ICONS.shield,
@@ -230,6 +234,15 @@
             action: 'page-actions-toggle-adblock-allowlist',
             payload: { host },
             accelerator: allowlisted ? translate('on') : translate('off')
+          },
+          {
+            label: translate('block_ai_menu_label'),
+            action: 'page-actions-toggle-block-ai',
+            payload: { host },
+            enabled: blockAiSupported,
+            accelerator: blockAiSupported
+              ? (blockAiBlocking ? translate('on') : translate('off'))
+              : translate('block_ai_unavailable')
           }
         ]
       });

@@ -121,6 +121,7 @@ const {
 const { filePageCsp, cspMeta } = require('./internal-page-csp');
 const customBackgroundRules = require('./custom-background-rules');
 const siteData = require('./site-data');
+const blockAi = require('./block-ai');
 const permissionPrompts = require('./permission-prompts');
 const faviconContrast = require('./favicon-contrast');
 const mediaDownloader = require('./media-download-options');
@@ -265,6 +266,124 @@ function isAdBlockAllowlistedUrl(url) {
   const host = siteData.hostFromUrl(url);
   if (!host) return false;
   return siteData.isHostAllowlisted(host, getRequestSettings().adBlockAllowlist);
+}
+
+// ---- Built-in Block AI (Settings > Privacy & Security) ----
+// Global settings and per-site overrides are applied from the main process by
+// inserting the extension's CSS rules and running its Docs menu sweep.
+function readBlockAiSites() {
+  try {
+    return blockAi.normalizeSites(getSetting('blockAiSites', {}));
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeBlockAiSites(sites) {
+  const normalized = blockAi.normalizeSites(sites);
+  try {
+    if (setSetting('blockAiSites', normalized) === false) return null;
+    return normalized;
+  } catch (e) {
+    console.error('Error saving Block AI site rules:', e);
+    return null;
+  }
+}
+
+function readBlockAiSettings() {
+  const featureValue = getSetting('blockAiFeatures', null);
+  const legacyGroup = getSetting('blockAiGroup', 'all');
+  return {
+    blockAi: getSetting('blockAi', false) === true,
+    blockAiFeatures: blockAi.normalizeGlobalFeatures(featureValue != null ? featureValue : legacyGroup),
+    blockAiSites: readBlockAiSites()
+  };
+}
+
+const blockAiContentsState = new WeakMap();
+
+function resetBlockAiContentsState(contents) {
+  if (!contents) return;
+  let state = blockAiContentsState.get(contents);
+  if (!state) {
+    state = { url: '', css: '', cssKey: null, menusActive: false, menuUrl: '' };
+    blockAiContentsState.set(contents, state);
+    return;
+  }
+  state.url = '';
+  state.css = '';
+  state.cssKey = null;
+  state.menusActive = false;
+  state.menuUrl = '';
+}
+
+function removeBlockAiCss(contents, key) {
+  if (!contents || !key) return;
+  try {
+    const pending = contents.removeInsertedCSS(key);
+    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+  } catch (e) {}
+}
+
+function applyBlockAiToContents(contents) {
+  if (!contents || contents.isDestroyed()) return;
+  let url = '';
+  try { url = contents.getURL() || ''; } catch (e) { return; }
+  let state = blockAiContentsState.get(contents);
+  if (!state) {
+    state = { url: '', css: '', cssKey: null, menusActive: false, menuUrl: '' };
+    blockAiContentsState.set(contents, state);
+  }
+  let plan;
+  try { plan = blockAi.getPagePlan(url, readBlockAiSettings()); } catch (e) { return; }
+
+  if (state.css !== plan.css || state.url !== url) {
+    const oldKey = state.cssKey;
+    state.cssKey = null;
+    state.css = plan.css;
+    if (oldKey) removeBlockAiCss(contents, oldKey);
+    if (plan.css) {
+      const expectedCss = plan.css;
+      try {
+        const inserted = contents.insertCSS(expectedCss, { cssOrigin: 'user' });
+        if (inserted && typeof inserted.then === 'function') {
+          inserted.then((key) => {
+            if (!key) return;
+            if (state.css === expectedCss && !contents.isDestroyed()) state.cssKey = key;
+            else removeBlockAiCss(contents, key);
+          }).catch(() => {});
+        }
+      } catch (e) {}
+    }
+  }
+
+  if (plan.menuSweep) {
+    if (!state.menusActive || state.menuUrl !== url) {
+      state.menusActive = true;
+      state.menuUrl = url;
+      try {
+        const pending = contents.executeJavaScript(blockAi.buildMenuSweepScript(true));
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch (e) {}
+    }
+  } else if (state.menusActive) {
+    state.menusActive = false;
+    state.menuUrl = '';
+    try {
+      const pending = contents.executeJavaScript(blockAi.buildMenuSweepScript(false));
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch (e) {}
+  }
+  state.url = url;
+}
+
+function applyBlockAiToAllTabs() {
+  if (typeof tabViews === 'undefined' || !tabViews) return;
+  for (const view of tabViews.values()) {
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      applyBlockAiToContents(view.webContents);
+    }
+  }
 }
 
 // Permission checks run for every permission a page or frame asks for, and the
@@ -3574,6 +3693,7 @@ function setupTabView(view, tabId, win) {
   webContents.on('did-start-navigation', (event, url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
       injectedCssUrl = null;
+      resetBlockAiContentsState(webContents);
       view._naptureStorePromptDismissedId = '';
       const activeWin = getTargetWin();
       const lowerUrl = (url || '').toLowerCase();
@@ -3925,6 +4045,7 @@ function setupTabView(view, tabId, win) {
   webContents.on('dom-ready', () => {
     injectRoundingCSS();
     injectRoundingElements(webContents);
+    applyBlockAiToContents(webContents);
   });
   webContents.on('did-frame-finish-load', (event) => {
     if (!event.isMainFrame) return;
@@ -3950,10 +4071,10 @@ function setupTabView(view, tabId, win) {
     }
   });
   webContents.on('did-navigate', () => {
-    // Removed redundant injection
+    applyBlockAiToContents(webContents);
   });
   webContents.on('did-navigate-in-page', () => {
-    // Removed redundant injection
+    applyBlockAiToContents(webContents);
   });
   webContents.on('did-finish-load', () => {
     // The main frame is done; clear any stale spinner even if the stop event
@@ -3962,6 +4083,7 @@ function setupTabView(view, tabId, win) {
     sendTabLoadingState(false);
     injectRoundingCSS();
     injectRoundingElements(webContents);
+    applyBlockAiToContents(webContents);
     extractThemeColor();
     // Whether this page has an extractable article decides if the three-dot
     // menu offers Reader Mode. The probe injects the extractor and scans the
@@ -7853,7 +7975,8 @@ require('./main/ipc/preferences')({
   getAdblockCustomFilterReloader: () => adblockCustomFilterReloader,
   onAutoDownloadSettingChanged: () => {
     try { updater.applyAutoDownloadSetting(); } catch (e) {}
-  }
+  },
+  onBlockAiSettingsChanged: applyBlockAiToAllTabs
 });
 
 // The first-run tour draws over the window it explains. It is created once for
@@ -8405,9 +8528,24 @@ require('./main/ipc/site-data')({
   readSitePermissions,
   writeSitePermissions,
   readAdBlockAllowlist,
+  blockAi,
+  readBlockAiSettings,
   broadcastSiteDataChanged,
   getPageActionTarget,
   reloadTabsForSite
+});
+// Built-in Block AI per-site overrides (Settings > Site settings).
+require('./main/ipc/block-ai')({
+  ipcMain,
+  siteData,
+  blockAi,
+  readBlockAiSites,
+  writeBlockAiSites,
+  readBlockAiSettings,
+  reloadTabsForSite,
+  applyBlockAiToAllTabs,
+  broadcastSiteDataChanged,
+  getPageActionTarget
 });
 // Link-bar permission badges and the three-dot Permissions submenu.
 require('./main/ipc/permissions')({
@@ -8448,7 +8586,8 @@ require('./main/ipc/settings')({
   browserWindows,
   getWindowState,
   tabViews,
-  getSettingsWindow: () => settingsWindow
+  getSettingsWindow: () => settingsWindow,
+  onBlockAiSettingsChanged: applyBlockAiToAllTabs
 });
 
 // Development tooling for Settings > Developer. Registered only when the app is

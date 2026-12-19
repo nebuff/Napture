@@ -423,6 +423,7 @@ PAGE_DATA.releaseNotesSource
       'setting-doNotTrack': 'doNotTrack',
       'setting-httpsOnly': 'httpsOnly',
       'setting-adBlock': 'adBlock',
+      'setting-blockAi': 'blockAi',
       'setting-secureDns': 'secureDns',
       'setting-secureDnsEnabled': 'secureDnsEnabled',
       'setting-customDohUrl': 'customDohUrl',
@@ -535,6 +536,17 @@ PAGE_DATA.releaseNotesSource
     if (dohUrlInput) {
       dohUrlInput.addEventListener('change', () => {
         if (!isValidDohUrl(dohUrlInput.value)) showToast(PAGE_DATA.dns_invalid_doh_url);
+      });
+    }
+
+    // --- Block AI: global feature toggles ---
+    const blockAiFeaturesBox = document.getElementById('setting-blockAiFeatures');
+    if (blockAiFeaturesBox) {
+      blockAiFeaturesBox.addEventListener('change', () => {
+        const features = Array.prototype.slice.call(blockAiFeaturesBox.querySelectorAll('input[type="checkbox"]'))
+          .filter((box) => box.checked)
+          .map((box) => box.value);
+        persistSetting('blockAiFeatures', features);
       });
     }
 
@@ -2854,6 +2866,7 @@ PAGE_DATA.releaseNotesSource
         parts.push(site.permissions.length + (site.permissions.length === 1 ? ' permission' : ' permissions'));
       }
       if (site.adBlockAllowlisted) parts.push('Ads & trackers allowed');
+      if (site.blockAi && site.blockAi.override) parts.push('Block AI customized');
       if (site.lastUsed) {
         try { parts.push('Last used ' + new Date(site.lastUsed).toLocaleDateString()); } catch (e) {}
       }
@@ -2974,6 +2987,59 @@ PAGE_DATA.releaseNotesSource
         dropdown;
     }
 
+    function siteBlockAiHtml(site) {
+      const state = site.blockAi;
+      if (!state || !Array.isArray(state.features) || state.features.length === 0) return '';
+      const enabledNote = state.enabled === false && !state.override
+        ? ' Block AI is off in Privacy & Security; these choices apply when you turn it on.'
+        : '';
+      const desc = 'Choose which AI features to block on this site. Site choices override the global Block AI toggles.' + enabledNote;
+      const options = state.features.map(function (feature) {
+        return '<label class="site-block-ai-option">' +
+          '<input type="checkbox" data-site-block-ai="' + escapeHtml(site.host) + '" value="' + escapeHtml(feature.key) + '"' + (feature.checked ? ' checked' : '') + '>' +
+          '<span>' + escapeHtml(feature.label) + '</span>' +
+        '</label>';
+      }).join('');
+      return '<div class="card-row site-block-ai-row">' +
+        '<div class="row-info">' +
+          '<div class="row-label">AI Blocker</div>' +
+          '<div class="row-desc">' + escapeHtml(desc) + '</div>' +
+        '</div>' +
+        '<div class="site-block-ai-controls">' +
+          '<div class="site-block-ai-options">' + options + '</div>' +
+          (state.override
+            ? '<button class="btn nb-btn site-block-ai-reset" data-site-block-ai-reset="' + escapeHtml(site.host) + '">Use global setting</button>'
+            : '') +
+        '</div>' +
+      '</div>';
+    }
+
+    function siteBlockerHtml(site) {
+      const aiHtml = siteBlockAiHtml(site);
+      const allowDesc = site.adBlockAllowlisted
+        ? 'This website is on the allowlist. Ads and trackers can load on ' + escapeHtml(site.host) + '.'
+        : 'Ads and trackers are blocked on this website. Turn on to add it to the allowlist.';
+      return '<div class="card-row site-blocker-header">' +
+          '<div class="row-info">' +
+            '<div class="row-label">Site Blocker</div>' +
+            '<div class="row-desc">Choose what to block on this website.</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="site-blocker-section">' +
+          '<div class="card-row">' +
+            '<div class="row-info">' +
+              '<div class="row-label">Allow Ads and Trackers</div>' +
+              '<div class="row-desc">' + allowDesc + '</div>' +
+            '</div>' +
+            '<label class="nb-switch">' +
+              '<input type="checkbox" data-site-adblock-allowlist="' + escapeHtml(site.host) + '"' + (site.adBlockAllowlisted ? ' checked' : '') + ' aria-label="Allow ads and trackers on ' + escapeHtml(site.host) + '">' +
+              '<span class="nb-switch__track" aria-hidden="true"></span>' +
+            '</label>' +
+          '</div>' +
+          aiHtml +
+        '</div>';
+    }
+
     function siteDetailHtml(site) {
 
       const supportsCache = siteSettingsState.supported && siteSettingsState.supported.cache;
@@ -2989,18 +3055,7 @@ PAGE_DATA.releaseNotesSource
             '<div class="row-desc">Site data and permissions stored by Napture for this website in ' + escapeHtml(siteContainerLabel(siteSettingsState.containerId)) + '.</div>' +
           '</div>' +
         '</div>' +
-        '<div class="card-row">' +
-          '<div class="row-info">' +
-            '<div class="row-label">Ad & tracker blocker</div>' +
-            '<div class="row-desc">' + (site.adBlockAllowlisted
-              ? 'This website is on the allowlist. Ads and trackers can load on ' + escapeHtml(site.host) + '.'
-              : 'Ads and trackers are blocked on this website. Turn on to add it to the allowlist.') + '</div>' +
-          '</div>' +
-          '<label class="nb-switch">' +
-            '<input type="checkbox" data-site-adblock-allowlist="' + escapeHtml(site.host) + '"' + (site.adBlockAllowlisted ? ' checked' : '') + ' aria-label="Allow ads and trackers on ' + escapeHtml(site.host) + '">' +
-            '<span class="nb-switch__track" aria-hidden="true"></span>' +
-          '</label>' +
-        '</div>' +
+        siteBlockerHtml(site) +
         '<div class="card-row">' +
           '<div class="row-info">' +
             '<div class="row-label">Cookies & site data</div>' +
@@ -3122,6 +3177,31 @@ PAGE_DATA.releaseNotesSource
       });
     }
 
+    function setSiteBlockAiRules(host, features, reset) {
+      if (!window.naptureAPI || typeof window.naptureAPI.setBlockAiSiteRules !== 'function') {
+        showToast('Could not update Block AI settings. Restart Napture and try again.');
+        return Promise.resolve();
+      }
+      return window.naptureAPI.setBlockAiSiteRules({
+        host: host,
+        features: features,
+        reset: !!reset
+      }).then(function (result) {
+        if (!result || result.ok === false) {
+          showToast((result && result.error) || 'Could not update Block AI settings.');
+          return refreshSiteSettings();
+        }
+        return refreshSiteSettings().then(function () {
+          showToast(reset
+            ? 'Block AI now uses the global setting for ' + host + '.'
+            : 'Block AI settings updated for ' + host + '.');
+        });
+      }).catch(function (err) {
+        showToast(String(err && err.message ? err.message : err));
+        return refreshSiteSettings();
+      });
+    }
+
     function revokeSitePermission(host, permissionName, permissionLabel) {
       if (!window.naptureAPI || !window.naptureAPI.clearSiteData) return Promise.resolve();
       return window.naptureAPI.clearSiteData({
@@ -3168,6 +3248,11 @@ PAGE_DATA.releaseNotesSource
       const list = document.getElementById('site-settings-list');
       if (list) {
         list.addEventListener('click', function (event) {
+          const blockAiReset = event.target.closest('[data-site-block-ai-reset]');
+          if (blockAiReset) {
+            setSiteBlockAiRules(blockAiReset.getAttribute('data-site-block-ai-reset'), null, true);
+            return;
+          }
           const permissionToggle = event.target.closest('[data-site-permissions-toggle]');
           if (permissionToggle) {
             if (permissionToggle.disabled) return;
@@ -3204,6 +3289,18 @@ PAGE_DATA.releaseNotesSource
           if (detail && detail.scrollIntoView) detail.scrollIntoView({ block: 'nearest' });
         });
         list.addEventListener('change', function (event) {
+          const blockAiToggle = event.target.closest('[data-site-block-ai]');
+          if (blockAiToggle) {
+            const host = blockAiToggle.getAttribute('data-site-block-ai');
+            const detail = document.getElementById('site-settings-detail');
+            const features = detail
+              ? Array.prototype.slice.call(detail.querySelectorAll('[data-site-block-ai]'))
+                .filter(function (box) { return box.checked; })
+                .map(function (box) { return box.value; })
+              : [];
+            if (host) setSiteBlockAiRules(host, features, false);
+            return;
+          }
           const toggle = event.target.closest('[data-site-adblock-allowlist]');
           if (!toggle) return;
           const host = toggle.getAttribute('data-site-adblock-allowlist');
