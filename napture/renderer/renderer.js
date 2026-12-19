@@ -3617,7 +3617,10 @@ function switchTab(tabId) {
   _lastSentBounds = null;
   sendViewResize();
   setTimeout(sendViewResize, 20);
-  if (tabId === lastMediaSourceTabId || activeVideoStreamTabId) {
+  // Only stop the preview when switching INTO the tab that is playing the
+  // video. Switching between other tabs keeps the background stream and its
+  // floating watermark alive, so it does not blink off and back on.
+  if (tabId === lastMediaSourceTabId || tabId === activeVideoStreamTabId) {
     if (typeof stopVideoStream === 'function') stopVideoStream();
     const mCard = document.getElementById('media-card');
     const mVid = document.getElementById('media-video-container');

@@ -1865,6 +1865,28 @@ document.addEventListener('napture-reader-prefs', (event) => {
     try { ctx.clearRect(0, 0, canvas.width, canvas.height); } catch (e) {}
   }
 
+  function showHost() {
+    if (!host) return;
+    setImportant(host, 'display', 'block');
+    try {
+      if (host.hasAttribute && host.hasAttribute('popover') &&
+          typeof host.showPopover === 'function' &&
+          !(host.matches && host.matches(':popover-open'))) {
+        host.showPopover();
+      }
+    } catch (e) {}
+  }
+
+  function hideHost() {
+    if (!host) return;
+    try {
+      if (typeof host.hidePopover === 'function' && host.matches && host.matches(':popover-open')) {
+        host.hidePopover();
+      }
+    } catch (e) {}
+    setImportant(host, 'display', 'none');
+  }
+
   function ensureHost() {
     if (!pendingSize) return false;
     if (host && host.isConnected) return true;
@@ -1917,7 +1939,6 @@ document.addEventListener('napture-reader-prefs', (event) => {
       try {
         nextHost.setAttribute('popover', 'manual');
         parent.appendChild(nextHost);
-        if (typeof nextHost.showPopover === 'function') nextHost.showPopover();
       } catch (e) {
         try { parent.appendChild(nextHost); } catch (e2) {}
       }
@@ -1925,6 +1946,7 @@ document.addEventListener('napture-reader-prefs', (event) => {
       canvas = nextCanvas;
       ctx = typeof nextCanvas.getContext === 'function' ? nextCanvas.getContext('2d') : null;
       applyHostSize();
+      showHost();
       return true;
     } catch (e) {
       host = null;
@@ -1998,23 +2020,27 @@ document.addEventListener('napture-reader-prefs', (event) => {
     rememberSize(payload.size);
     frameToken++;
     pendingFrame = null;
+    const hasFrame = typeof payload.frame === 'string' && !!payload.frame;
     if (ensureHost()) {
       applyHostSize();
       applyHover();
-      clearCanvas();
-    }
-    if (typeof payload.frame === 'string' && payload.frame) {
+      showHost();
+      if (hasFrame) pendingFrame = payload.frame;
+      else clearCanvas();
+    } else if (hasFrame) {
       pendingFrame = payload.frame;
-      if (!decoding) decodeNext();
     }
+    if (pendingFrame && !decoding) decodeNext();
   }
 
   function receiveFrame(payload) {
     if (!payload || typeof payload.frame !== 'string' || !payload.frame) return;
+    const wasVisible = visible;
     visible = true;
     rememberSize(payload.size);
     pendingFrame = payload.frame;
     if (ensureHost()) {
+      if (!wasVisible) showHost();
       applyHostSize();
       applyHover();
       if (!decoding) decodeNext();
@@ -2027,23 +2053,10 @@ document.addEventListener('napture-reader-prefs', (event) => {
     pendingSize = null;
     pendingFrame = null;
     frameToken++;
-    if (canvas) {
-      try {
-        canvas.width = 0;
-        canvas.height = 0;
-      } catch (e) {}
-    }
-    if (host) {
-      try {
-        if (typeof host.hidePopover === 'function' && host.matches && host.matches(':popover-open')) {
-          host.hidePopover();
-        }
-      } catch (e) {}
-      try { host.remove(); } catch (e) {}
-    }
-    host = null;
-    canvas = null;
-    ctx = null;
+    // Keep the host and its last painted canvas alive but hidden. Switching
+    // back to this tab shows the existing frame at once while the next frame
+    // decodes, so the watermark does not blink.
+    hideHost();
   }
 
   try {

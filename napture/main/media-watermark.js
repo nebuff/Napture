@@ -148,7 +148,10 @@ function createMediaWatermark(deps) {
       clearTarget(record);
       record.targetContents = next;
       record.hovered = false;
-      if (record.targetContents) sendShow(record);
+      if (next) {
+        record.hovered = hoverStateAtCursor(win, record);
+        sendShow(record);
+      }
       record.needsShow = false;
       return;
     }
@@ -158,7 +161,7 @@ function createMediaWatermark(deps) {
       return;
     }
     if (record.needsShow) {
-      record.hovered = false;
+      record.hovered = hoverStateAtCursor(win, record);
       sendShow(record);
       record.needsShow = false;
     }
@@ -201,6 +204,28 @@ function createMediaWatermark(deps) {
     record.hoverTimer = null;
   }
 
+  function hoverStateAtCursor(win, record) {
+    if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) return false;
+    if (!screen || typeof screen.getCursorScreenPoint !== 'function') return false;
+    if (typeof win.isVisible === 'function' && !win.isVisible()) return false;
+    if (typeof win.isMinimized === 'function' && win.isMinimized()) return false;
+    const bounds = hoverBoundsFor(win, record);
+    if (!bounds) return false;
+    let point;
+    let contentBounds;
+    try {
+      point = screen.getCursorScreenPoint();
+      contentBounds = typeof win.getContentBounds === 'function' ? win.getContentBounds() : win.getBounds();
+    } catch (e) {
+      return false;
+    }
+    if (!point || !contentBounds) return false;
+    const relX = point.x - contentBounds.x;
+    const relY = point.y - contentBounds.y;
+    return relX >= bounds.x && relX < bounds.x + bounds.width &&
+      relY >= bounds.y && relY < bounds.y + bounds.height;
+  }
+
   function startHoverPoll(win, record) {
     if (!record || record.hoverTimer) return;
     if (!screen || typeof screen.getCursorScreenPoint !== 'function') return;
@@ -213,33 +238,12 @@ function createMediaWatermark(deps) {
         stopHoverPoll(record);
         return;
       }
-      if (typeof win.isVisible === 'function' && !win.isVisible()) {
-        setHovered(record, false);
-        return;
-      }
-      if (typeof win.isMinimized === 'function' && win.isMinimized()) {
-        setHovered(record, false);
-        return;
-      }
       const bounds = hoverBoundsFor(win, record);
       if (!bounds) {
         setHovered(record, false);
         return;
       }
-      let point;
-      let contentBounds;
-      try {
-        point = screen.getCursorScreenPoint();
-        contentBounds = typeof win.getContentBounds === 'function' ? win.getContentBounds() : win.getBounds();
-      } catch (e) {
-        return;
-      }
-      if (!point || !contentBounds) return;
-      const relX = point.x - contentBounds.x;
-      const relY = point.y - contentBounds.y;
-      const inside = relX >= bounds.x && relX < bounds.x + bounds.width &&
-        relY >= bounds.y && relY < bounds.y + bounds.height;
-      setHovered(record, inside);
+      setHovered(record, hoverStateAtCursor(win, record));
     };
     record.hoverTimer = setInterval(tick, HOVER_POLL_MS);
     if (record.hoverTimer && typeof record.hoverTimer.unref === 'function') record.hoverTimer.unref();

@@ -347,8 +347,13 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   state.sleptTabs.delete(tabId);
   state.sleepingTabInfo.delete(tabId);
 
-  // Stop video stream immediately when switching to the streaming tab to return video to the page
-  stopMediaVideoStream(tabId, win);
+  // Stop the preview stream only when switching INTO the tab that is streaming
+  // the video, so the page takes over. Switching between other tabs must keep
+  // the stream and floating watermark running without a blink.
+  const switchMediaState = getMediaState(win);
+  if (switchMediaState && switchMediaState.activeStreamingTabId === tabId) {
+    stopMediaVideoStream(tabId, win);
+  }
 
   // Track MRU
   const mruIndex = state.mruTabs.indexOf(tabId);
