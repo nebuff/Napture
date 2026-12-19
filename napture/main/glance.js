@@ -126,11 +126,24 @@ function needsSignInWindow(details) {
   return isAuthOrSensitiveUrl(target) || isAuthOrSensitiveUrl(url);
 }
 
+// A blank window (window.open('') or about:blank) is written into by the page
+// afterwards: OAuth and "connect account" flows open it synchronously in the
+// click handler, then navigate it once the request answers. A glance cannot
+// load a blank URL, and a denied open hands the page null, which makes the
+// site tell the user popups are blocked. Any URL a glance cannot show keeps a
+// real window too.
+function needsWindowUrl(details) {
+  const request = details && typeof details === 'object' ? details : {};
+  if (typeof request.url !== 'string') return false;
+  const url = request.url.trim();
+  return !url || !/^https?:/i.test(url);
+}
+
 // Which window a window.open() request belongs to. A glance is for links and
-// ordinary popups; a sign-in endpoint or a request that needs real window
-// chrome (a payment window) keeps the old real-window path. A pinned or
-// bookmarked tab forces every request into a glance, even one that would
-// normally get its own window.
+// ordinary popups; a sign-in endpoint, a blank window or a request that needs
+// real window chrome (a payment window) keeps the old real-window path. A
+// pinned or bookmarked tab forces every request into a glance, even one that
+// would normally get its own window.
 function glanceTarget(details, options) {
   const force = options === true || !!(
     options && typeof options === 'object' &&
@@ -141,6 +154,7 @@ function glanceTarget(details, options) {
   const request = details && typeof details === 'object' ? details : {};
   if (needsOwnWindow(request.features)) return 'window';
   if (needsSignInWindow(request)) return 'window';
+  if (needsWindowUrl(request)) return 'window';
   return 'glance';
 }
 
