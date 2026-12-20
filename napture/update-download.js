@@ -6,6 +6,10 @@ const http = require('http');
 const https = require('https');
 
 const { UPDATE_UNVERIFIED_MESSAGE } = require('./update-signature');
+const {
+  isOwnedByCurrentUser,
+  openUpdateFileForWrite
+} = require('./update-cache');
 
 const MAX_REDIRECTS = 5;
 
@@ -25,14 +29,22 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
     return;
   }
 
+  // Only write to a safe regular file for this process. The check runs before
+  // the request, and openUpdateFileForWrite checks again at open time without
+  // following links.
+  let existing = null;
+  try {
+    existing = fs.lstatSync(destPath);
+  } catch (e) {
+    existing = null;
+  }
+  if (existing && (existing.isSymbolicLink() || !existing.isFile() || !isOwnedByCurrentUser(existing))) {
+    fail(new Error('Refusing to write to an unsafe update file.'));
+    return;
+  }
   let startAt = 0;
-  if (options.resume) {
-    try {
-      const stat = fs.statSync(destPath);
-      if (stat.isFile() && stat.size > 0) startAt = stat.size;
-    } catch (e) {
-      // No partial file yet.
-    }
+  if (options.resume && existing && existing.isFile() && existing.size > 0) {
+    startAt = existing.size;
   }
 
   // A package is fetched once, so do not keep the socket alive afterwards.
@@ -106,7 +118,15 @@ function downloadUpdateToFile(url, destPath, done, fail, options = {}) {
       return;
     }
 
-    const file = fs.createWriteStream(destPath, { flags: appending ? 'a' : 'w' });
+    let outputFd;
+    try {
+      outputFd = openUpdateFileForWrite(destPath, { append: appending });
+    } catch (openError) {
+      res.resume();
+      failOnce(openError);
+      return;
+    }
+    const file = fs.createWriteStream(destPath, { fd: outputFd, autoClose: true });
     let settled = false;
     let failure = null;
 
