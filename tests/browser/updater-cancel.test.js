@@ -36,14 +36,17 @@ describe('update cancellation', () => {
     // downloader; a cancelled partial must not be deleted.
     expect(body).toContain('downloadUpdateToFile(url, zipPath');
     expect(body).not.toContain('downloadWithRedirects');
-    expect(body).not.toContain('fs.unlinkSync(filePath)');
+    // A cancelled update keeps its partial; an unverified file is removed.
+    expect(body).toContain('verifyDownloadedUpdate(');
   });
 
   test('partial downloads are scoped to the release version', () => {
     const body = slice("ipcMain.handle('install-update'", '// Manual updates');
+    const cache = read('napture/update-cache.js');
 
-    expect(body).toContain("napture-update-${versionKey}");
-    expect(body).toContain("napture-update-${versionKey}.zip");
+    expect(body).toContain('updateCachePathsFor(latestUpdateInfo)');
+    expect(cache).toContain("napture-update-${versionKey}");
+    expect(cache).toContain("napture-update-${versionKey}.zip");
   });
 
   test('preload exposes the cancel call and the cancelled event', () => {
