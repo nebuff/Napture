@@ -77,7 +77,13 @@ const {
   updateDownloadKey,
   writeUpdateReadyMarker,
   removeUpdateReadyMarker,
-  isUpdateCacheReady
+  isUpdateCacheReady,
+  ensurePrivateUpdateCacheDir,
+  verifyCachedUpdate,
+  readSafeUpdateFile,
+  lstatOwned,
+  isSafeRegularFile,
+  isSafeDirectory
 } = require('../update-cache');
 const {
   buildLinuxPackagePlan,
@@ -98,7 +104,8 @@ const { flushBrowserData } = require('../update-flush');
 const {
   verifyUpdateSignature,
   signatureUrlFor,
-  PINNED_UPDATE_PUBLIC_KEY_PEM
+  PINNED_UPDATE_PUBLIC_KEY_PEM,
+  UPDATE_UNVERIFIED_MESSAGE
 } = require('../update-signature');
 
 let getUpdaterHtml;
@@ -211,7 +218,7 @@ ipcMain.handle('consume-update-restart', () => {
       // was being installed) makes the leftover package files safe to delete.
       const runningVersion = String(app.getVersion() || '').replace(/^v/i, '').trim();
       if (restored && marker && marker.targetVersion === runningVersion) {
-        cleanupStaleUpdatePartials(app.getPath('temp'));
+        cleanupStaleUpdatePartials(updateCacheDirectory());
       }
     } catch (e) {
       // Cleanup must never prevent the post-update tab restore.
@@ -517,7 +524,7 @@ function currentBackgroundTask(info) {
 }
 
 function isBackgroundTaskReady(task) {
-  return !!(task && task.state === 'ready' &&
+  return !!(task && task.state === 'ready' && task.verified === true &&
     isUpdateCacheReady(task.paths, task.key, task.info && task.info.download_size));
 }
 
@@ -533,22 +540,26 @@ function stopBackgroundUpdate() {
   }
 }
 
+function updateCacheDirectory() {
+  return ensurePrivateUpdateCacheDir(path.join(app.getPath('userData'), 'update-cache'));
+}
+
 function updateCachePathsFor(info) {
   return buildUpdateCachePaths({
     version: info.version,
     installAction: info.install_action || 'extract',
     installerName: info.installer_name,
-    tempDir: app.getPath('temp')
+    cacheDir: updateCacheDirectory()
   });
 }
+
 
 // A complete file left by an earlier run can be reused without downloading it
 // again, but only after its signature is checked. A smaller file is a partial
 // for the resumable downloader to continue, so it is left untouched here.
 async function reuseVerifiedUpdateFile(task, filePath) {
-  let stat;
-  try { stat = fs.statSync(filePath); } catch (e) { return false; }
-  if (!stat.isFile() || stat.size <= 0) return false;
+  const stat = lstatOwned(filePath);
+  if (!stat || !stat.isFile() || stat.size <= 0) return false;
   const expected = Number(task.info.download_size);
   if (!Number.isFinite(expected) || expected <= 0 || stat.size !== expected) return false;
 
@@ -560,7 +571,12 @@ async function reuseVerifiedUpdateFile(task, filePath) {
   }
   if (backgroundUpdateTask !== task) return false;
   if (result && result.ok) return true;
-  try { fs.unlinkSync(filePath); } catch (e) {}
+  if (isSafeRegularFile(filePath)) {
+    try { fs.unlinkSync(filePath); } catch (e) {}
+  }
+  if (task.paths && task.paths.extractDir) {
+    try { fs.rmSync(task.paths.extractDir, { recursive: true, force: true }); } catch (e) {}
+  }
   removeUpdateReadyMarker(task.paths);
   return false;
 }
@@ -611,6 +627,7 @@ function finishPackageBackgroundTask(task) {
     settleBackgroundTask(task, 'cancelled', null);
     return;
   }
+  task.verified = true;
   writeUpdateReadyMarker(task.paths, task.info, task.key);
   completeBackgroundTask(task);
 }
@@ -631,8 +648,20 @@ async function extractBackgroundTask(task) {
   emitBackgroundUpdateState(task, true);
 
   try {
+    // Check the signed package again right before extraction.
+    const verified = await verifyDownloadedUpdate(
+      task.paths.zipPath,
+      task.info.download_url,
+      task.info.download_name
+    );
+    if (!verified || !verified.ok) {
+      removeUpdateReadyMarker(task.paths);
+      try { fs.unlinkSync(task.paths.zipPath); } catch (e) {}
+      failBackgroundTask(task, new Error(UPDATE_UNVERIFIED_MESSAGE));
+      return;
+    }
     fs.rmSync(task.paths.extractDir, { recursive: true, force: true });
-    fs.mkdirSync(task.paths.extractDir, { recursive: true });
+    fs.mkdirSync(task.paths.extractDir, { recursive: true, mode: 0o700 });
     const zip = new AdmZip(task.paths.zipPath);
     await new Promise((resolve, reject) => {
       zip.extractAllToAsync(task.paths.extractDir, true, false, (err) => {
@@ -645,6 +674,7 @@ async function extractBackgroundTask(task) {
       settleBackgroundTask(task, 'cancelled', null);
       return;
     }
+    task.verified = true;
     writeUpdateReadyMarker(task.paths, task.info, task.key);
     completeBackgroundTask(task);
   } catch (err) {
@@ -655,12 +685,6 @@ async function extractBackgroundTask(task) {
 
 async function runBackgroundUpdateTask(task) {
   const info = task.info;
-  if (isUpdateCacheReady(task.paths, task.key, info.download_size)) {
-    task.percent = 100;
-    completeBackgroundTask(task);
-    return;
-  }
-
   if (task.action === 'extract') {
     if (await reuseVerifiedUpdateFile(task, task.paths.zipPath)) {
       await extractBackgroundTask(task);
@@ -726,8 +750,22 @@ function startBackgroundUpdateTask(info) {
   backgroundUpdateTask = task;
 
   if (isUpdateCacheReady(paths, key, info.download_size)) {
-    task.percent = 100;
-    completeBackgroundTask(task);
+    // Re-check the signed package before a cached entry counts as ready.
+    verifyCachedUpdate(
+      paths,
+      key,
+      info.download_size,
+      (filePath) => verifyDownloadedUpdate(filePath, info.download_url, info.download_name)
+    ).then((ok) => {
+      if (backgroundUpdateTask !== task || task.settled) return;
+      if (ok) {
+        task.percent = 100;
+        task.verified = true;
+        completeBackgroundTask(task);
+        return;
+      }
+      runBackgroundUpdateTask(task).catch((err) => failBackgroundTask(task, err));
+    });
     return task;
   }
 
@@ -897,12 +935,8 @@ async function verifyDownloadedUpdate(filePath, downloadUrl, assetName) {
   } catch (e) {
     signatureText = '';
   }
-  let data;
-  try {
-    data = fs.readFileSync(filePath);
-  } catch (e) {
-    return { ok: false, reason: 'unreadable-file' };
-  }
+  const data = readSafeUpdateFile(filePath);
+  if (!data) return { ok: false, reason: 'unreadable-file', message: UPDATE_UNVERIFIED_MESSAGE };
   return verifyUpdateSignature(data, signatureText, PINNED_UPDATE_PUBLIC_KEY_PEM);
 }
 
@@ -1341,10 +1375,30 @@ async function performInstallUpdate() {
     return new Promise((resolve, reject) => {
       // Same version-scoped cache path as the background download, so a partial
       // from one release is never appended to another and a ready file is reused.
-      const filePath = updateCachePathsFor(latestUpdateInfo).filePath;
+      const cachePaths = updateCachePathsFor(latestUpdateInfo);
+      const filePath = cachePaths.filePath;
       const controller = new AbortController();
 
-      const finishPackageUpdate = () => {
+      const finishPackageUpdate = async () => {
+        // Check the signed package again right before install.
+        let verified = null;
+        try {
+          verified = await verifyDownloadedUpdate(
+            filePath,
+            latestUpdateInfo.download_url,
+            latestUpdateInfo.download_name
+          );
+        } catch (e) {
+          verified = { ok: false };
+        }
+        if (!verified || !verified.ok) {
+          removeUpdateReadyMarker(cachePaths);
+          if (isSafeRegularFile(filePath)) {
+            try { fs.unlinkSync(filePath); } catch (e) {}
+          }
+          failPackageUpdate(new Error(UPDATE_UNVERIFIED_MESSAGE));
+          return;
+        }
         cancelActiveUpdateDownload = null;
         updateApplyStarted = true;
         flushDownloadSpeed();
@@ -1438,20 +1492,44 @@ async function performInstallUpdate() {
   return new Promise((resolve, reject) => {
     const url = latestUpdateInfo.download_url;
     
-    const tempDir = app.getPath('temp');
-    const versionKey = String(latestUpdateInfo.version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
-    const zipPath = path.join(tempDir, `napture-update-${versionKey}.zip`);
-    const extractDir = path.join(tempDir, `napture-update-${versionKey}-files`);
+    const cachePaths = updateCachePathsFor(latestUpdateInfo);
+    const zipPath = cachePaths.zipPath;
+    const extractDir = cachePaths.extractDir;
     // One private folder for this run's helper script and log.
     let workDir = null;
 
     let extractCancelled = false;
     const controller = new AbortController();
 
+    const verifyBeforeUse = async () => {
+      let checked = null;
+      try {
+        checked = await verifyDownloadedUpdate(
+          zipPath,
+          latestUpdateInfo.download_url,
+          latestUpdateInfo.download_name
+        );
+      } catch (e) {
+        checked = { ok: false };
+      }
+      if (checked && checked.ok) return true;
+      removeUpdateReadyMarker(cachePaths);
+      try { fs.rmSync(extractDir, { recursive: true, force: true }); } catch (e) {}
+      if (isSafeRegularFile(zipPath)) {
+        try { fs.unlinkSync(zipPath); } catch (e) {}
+      }
+      return false;
+    };
+
     const finishExtractedUpdate = async (alreadyExtracted = false) => {
       cancelActiveUpdateDownload = null;
       updateApplyStarted = true;
       try {
+        // Check the signed package before extraction or reuse of a cached
+        // folder.
+        if (!(await verifyBeforeUse())) {
+          throw new Error(UPDATE_UNVERIFIED_MESSAGE);
+        }
         if (updaterWindow && !updaterWindow.isDestroyed()) {
           updaterWindow.webContents.send('update-download-progress', {
             percent: 100,
@@ -1463,13 +1541,19 @@ async function performInstallUpdate() {
           });
         }
 
-        if (!alreadyExtracted) {
+        const reuseExtracted = alreadyExtracted && isSafeDirectory(extractDir);
+        if (!reuseExtracted) {
           // Extract zip
           if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
-          fs.mkdirSync(extractDir, { recursive: true });
+          fs.mkdirSync(extractDir, { recursive: true, mode: 0o700 });
 
           const zip = new AdmZip(zipPath);
           zip.extractAllTo(extractDir, true);
+        }
+
+        // Check the signed package again right before install.
+        if (!(await verifyBeforeUse())) {
+          throw new Error(UPDATE_UNVERIFIED_MESSAGE);
         }
 
         flushDownloadSpeed();
@@ -1492,7 +1576,7 @@ async function performInstallUpdate() {
             const currentPid = process.pid;
             const isPackagedStr = app.isPackaged ? 'true' : 'false';
             
-            workDir = createUpdaterWorkFolder(tempDir);
+            workDir = createUpdaterWorkFolder(app.getPath('temp'));
             if (process.platform === 'win32') {
               const cmdPath = path.join(workDir, 'updater.cmd');
               const winExtractDir = extractDir.replace(/\//g, '\\');
@@ -1651,6 +1735,7 @@ rm -rf "${extractDir}" "${zipPath}" "\$(dirname "\$0")"
         cleanupAndCloseUpdater("Extraction or script creation failed: " + e.message);
         reject(new Error("Extraction or script creation failed: " + e.message));
       }
+      // The install helper removes the staged folder and zip after it finishes.
     };
 
     const failExtractDownload = (err) => {

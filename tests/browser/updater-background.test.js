@@ -196,7 +196,7 @@ describe('background update download and fast finalize', () => {
     await waitFor(() => events.some((event) => event.state === 'ready' && event.version === '0.24.0'));
 
     const stagedFile = path.join(
-      tempRoot, 'temp', 'napture-update-0.24.0-files', 'napture', 'marker.txt'
+      tempRoot, 'userData', 'update-cache', 'napture-update-0.24.0-files', 'napture', 'marker.txt'
     );
     expect(fs.readFileSync(stagedFile, 'utf8')).toBe('updated files');
     expect(server.counts.asset).toBe(1);
