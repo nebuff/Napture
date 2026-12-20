@@ -1884,7 +1884,7 @@ function requestSitePermissionDecision(win, webContents, origin, containerId, pr
       win,
       webContents,
       origin,
-      host: siteData.normalizeHost(origin),
+      host: (options && typeof options.host === 'string' && options.host) || siteData.normalizeHost(origin),
       containerId,
       prompt,
       tabs: Array.isArray(options && options.tabs) ? options.tabs : [],

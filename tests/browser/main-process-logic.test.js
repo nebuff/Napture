@@ -922,7 +922,8 @@ describe('main.js permission requests and checks', () => {
 
   function loadPermissionHandlers(overrides = {}) {
     return loadFunctions(
-      ['permissionPromptOrigin', 'handlePermissionRequest', 'handlePermissionCheck'],
+      ['permissionPromptOrigin', 'extensionPageDeclaredPermissions', 'extensionPagePermissionDecision',
+        'extensionPagePermissionPrompt', 'handlePermissionRequest', 'handlePermissionCheck'],
       {
         siteData,
         permissionPrompts,
@@ -1034,5 +1035,116 @@ describe('main.js permission requests and checks', () => {
     expect(requestPermission(handlers, 'notifications', details)).toHaveBeenCalledWith(false);
     expect(handlers.handlePermissionCheck({ session: {} }, 'media', 'file://', details)).toBe(true);
     expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', 'file://', details)).toBe(false);
+  });
+
+  describe('extension pages', () => {
+    const EXT_ID = 'a'.repeat(32);
+    const EXT_URL = 'chrome-extension://' + EXT_ID + '/popup.html';
+
+    function extensionHostWith(permissions, name = 'Test Extension') {
+      return {
+        getDescriptor: (id) => (id === EXT_ID ? { id: EXT_ID, name } : null),
+        getPermissions: (id) => (id === EXT_ID ? { id: EXT_ID, permissions, hostPermissions: [] } : null)
+      };
+    }
+
+    test('denies permissions the manifest does not declare', () => {
+      const handlers = loadPermissionHandlers({ extensionHost: extensionHostWith(['storage']) });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID };
+      const undeclared = [
+        'media', 'display-capture', 'notifications', 'clipboard-read', 'clipboard-write',
+        'clipboard-sanitized-write', 'bluetooth', 'mediaKeySystem', 'nfc', 'pointerLock',
+        'window-management', 'idle-detection', 'fullscreen'
+      ];
+
+      for (const permission of undeclared) {
+        expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(false);
+        expect(handlers.handlePermissionCheck({ session: {} }, permission, 'chrome-extension://' + EXT_ID, details)).toBe(false);
+      }
+    });
+
+    test('denies requests from an extension that is not installed', () => {
+      const handlers = loadPermissionHandlers({ extensionHost: extensionHostWith(['notifications']) });
+      const otherUrl = 'chrome-extension://' + 'b'.repeat(32) + '/page.html';
+      const details = { requestingUrl: otherUrl, securityOrigin: 'chrome-extension://' + 'b'.repeat(32) };
+
+      expect(requestPermission(handlers, 'notifications', details)).toHaveBeenCalledWith(false);
+      expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', 'chrome-extension://' + 'b'.repeat(32), details)).toBe(false);
+    });
+
+    test('allows declared non-sensitive permissions without a prompt', () => {
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['notifications', 'bluetooth', 'nfc', 'idle', 'fullscreen'])
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID };
+
+      for (const permission of ['notifications', 'bluetooth', 'nfc', 'idle-detection', 'fullscreen']) {
+        expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(true);
+        expect(handlers.handlePermissionCheck({ session: {} }, permission, 'chrome-extension://' + EXT_ID, details)).toBe(true);
+      }
+    });
+
+    test('prompts for declared camera and microphone access', async () => {
+      const decide = jest.fn(async () => true);
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['videoCapture', 'audioCapture']),
+        requestSitePermissionDecision: decide
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID, mediaTypes: ['video', 'audio'] };
+      const callback = requestPermission(handlers, 'media', details);
+
+      expect(callback).not.toHaveBeenCalled();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(decide).toHaveBeenCalledTimes(1);
+      expect(decide.mock.calls[0][4].kind).toBe('camera');
+      expect(decide.mock.calls[0][5]).toEqual({ host: 'Test Extension' });
+      expect(callback).toHaveBeenCalledWith(true);
+    });
+
+    test('denies camera access when the manifest only declares audio capture', () => {
+      const handlers = loadPermissionHandlers({ extensionHost: extensionHostWith(['audioCapture']) });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID, mediaTypes: ['video'] };
+
+      expect(requestPermission(handlers, 'media', details)).toHaveBeenCalledWith(false);
+    });
+
+    test('prompts for declared screen capture and clipboard access', async () => {
+      const decide = jest.fn(async (win, contents, origin, containerId, prompt) => (
+        prompt.kind === 'screen' ? { source: 'screen' } : true
+      ));
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['desktopCapture', 'clipboardRead', 'clipboardWrite']),
+        requestSitePermissionDecision: decide
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID };
+
+      for (const permission of ['display-capture', 'clipboard-read', 'clipboard-write']) {
+        const callback = requestPermission(handlers, permission, details);
+        expect(callback).not.toHaveBeenCalled();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(callback).toHaveBeenCalledWith(true);
+      }
+      expect(decide).toHaveBeenCalledTimes(3);
+      expect(decide.mock.calls[0][4].kind).toBe('screen');
+      expect(decide.mock.calls[1][4].kind).toBe('clipboard');
+      expect(decide.mock.calls[2][4].kind).toBe('clipboard');
+    });
+
+    test('denies sensitive access when the user blocks the prompt', async () => {
+      const decide = jest.fn(async () => false);
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['clipboardRead']),
+        requestSitePermissionDecision: decide
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID };
+      const callback = requestPermission(handlers, 'clipboard-read', details);
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(callback).toHaveBeenCalledWith(false);
+    });
   });
 });
