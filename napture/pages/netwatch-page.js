@@ -1,35 +1,16 @@
 // Napture NetWatch warning page script. Values arrive in the JSON block
-// #page-data and are never written as HTML.
+// #page-data and are only sent back to the main process, never written as HTML
+// or assigned to window.location.
 var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
 var target = PAGE_DATA.targetUrl;
-
-function isSafeNavigation(value) {
-  try {
-    var parsed = new URL(value, 'https://napture.invalid/');
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'napture:';
-  } catch (e) {
-    return false;
-  }
-}
 
 function goBackToSafety() {
   if (window.history.length > 1) {
     window.history.back();
     return;
   }
-  if (typeof window.location.replace === 'function') {
-    window.location.replace('napture://welcome');
-  } else {
-    window.location.href = 'napture://welcome';
-  }
-}
-
-function navigateToTarget() {
-  if (!target || !isSafeNavigation(target)) return;
-  if (typeof window.location.replace === 'function') {
-    window.location.replace(target);
-  } else {
-    window.location.href = target;
+  if (window.naptureAPI && typeof window.naptureAPI.navigate === 'function') {
+    window.naptureAPI.navigate('napture://welcome');
   }
 }
 
@@ -63,9 +44,9 @@ if (confirmYes) {
     confirmYes.disabled = true;
     if (window.naptureAPI && typeof window.naptureAPI.netwatchContinue === 'function') {
       try {
+        // The main process grants one navigation and loads the target itself.
         await window.naptureAPI.netwatchContinue(target);
       } catch (e) {}
     }
-    navigateToTarget();
   });
 }

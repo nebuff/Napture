@@ -295,6 +295,11 @@ function createNetWatch(deps = {}) {
       addAllowedPage(contents.id, targetKey);
       shownContentWarnings.delete(contents.id);
       blockedLoads.delete(contents.id);
+      // Load the target from the main process. The page never assigns a URL
+      // to window.location, and the one-time grant lets this single request pass.
+      if (typeof contents.loadURL === 'function') {
+        try { contents.loadURL(targetKey).catch(() => {}); } catch (e) {}
+      }
       return true;
     });
 

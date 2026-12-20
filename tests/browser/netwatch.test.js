@@ -369,11 +369,12 @@ describe('NetWatch main process guard', () => {
     try {
       const target = 'https://paypa1.com/';
       const warningUrl = netwatch.buildNetWatchPageUrl(target, { reason: 'blocklist', domain: 'paypa1.com' });
-      const contents = { id: 7, getURL: () => warningUrl, isDestroyed: () => false };
+      const contents = { id: 7, getURL: () => warningUrl, isDestroyed: () => false, loadURL: jest.fn(async () => {}) };
       const continueHandler = h.handlers.get('netwatch:continue');
 
       expect(await continueHandler({ sender: contents }, 'https://other.example/')).toBe(false);
       expect(await continueHandler({ sender: contents }, target)).toBe(true);
+      expect(contents.loadURL).toHaveBeenCalledWith(target);
 
       expect(h.netWatch.handleRequest({ url: target, resourceType: 'mainFrame', webContentsId: 7 })).toBeNull();
       const second = h.netWatch.handleRequest({ url: target, resourceType: 'mainFrame', webContentsId: 7 });
