@@ -3588,14 +3588,13 @@ function setupTabView(view, tabId, win) {
     // page's colour.
     const targetColor = isInternalPage ? 'transparent' : (colorHex || 'transparent');
 
-    // Fix: Only make the tab view transparent if it's an internal page to avoid massive lag
-    if (isInternalPage) {
-      view.setBackgroundColor('#00000000');
-    } else if (targetColor === 'transparent') {
-      view.setBackgroundColor('#171720');
-    } else {
-      view.setBackgroundColor(targetColor);
-    }
+    // A WebContentsView background color is also the page's base canvas color
+    // (Electron forwards it to WebContents::SetBackgroundColor). Web pages must
+    // keep the browser's default white canvas: painting the dynamic-background
+    // tone there hides any content that relies on the default background, such
+    // as dark text on a page whose CSS leaves html/body transparent. Only
+    // internal pages stay transparent so the chrome behind them shows.
+    applyTabBackgroundForUrl(view, url);
 
     // Remember the tone this window is showing so its system pages can paint
     // it, and update any that are already open.
