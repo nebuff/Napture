@@ -4471,10 +4471,12 @@ function isInternalUrl(url) {
 // or a stray event can still carry the internal error URL. Unwrap it before it
 // reaches the address bar or the security badge.
 function unwrapErrorPageUrl(url) {
-  if (!url || typeof url !== 'string' || !url.startsWith('napture://error')) return url;
+  if (!url || typeof url !== 'string') return url;
+  if (!url.startsWith('napture://error') && !url.startsWith('napture://netwatch')) return url;
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === 'napture:' && (parsed.hostname || parsed.host || '').toLowerCase() === 'error') {
+    const host = (parsed.hostname || parsed.host || '').toLowerCase();
+    if (parsed.protocol === 'napture:' && (host === 'error' || host === 'netwatch')) {
       return parsed.searchParams.get('url') || url;
     }
   } catch (e) {}

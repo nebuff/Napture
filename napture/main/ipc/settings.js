@@ -76,6 +76,7 @@ module.exports = function registerSettingsIpc(deps) {
       adBlock: true,
       adBlockAllowlist: [],
       customFilters: '',
+      netwatch: true,
       blockAi: false,
       blockAiFeatures: blockAi.FEATURE_ORDER.slice(),
       blockAiSites: {},

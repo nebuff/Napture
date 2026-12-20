@@ -422,6 +422,7 @@ PAGE_DATA.releaseNotesSource
       'setting-blockCookies': 'blockCookies',
       'setting-doNotTrack': 'doNotTrack',
       'setting-httpsOnly': 'httpsOnly',
+      'setting-netwatch': 'netwatch',
       'setting-adBlock': 'adBlock',
       'setting-blockAi': 'blockAi',
       'setting-secureDns': 'secureDns',
@@ -825,6 +826,15 @@ PAGE_DATA.releaseNotesSource
 
     bindRadioGrid('safeBrowsing-selection', 'safeBrowsing');
     bindRadioGrid('performanceMode-selection', 'performanceMode');
+
+    const btnOpenNetwatchBlocklist = document.getElementById('btn-open-netwatch-blocklist');
+    if (btnOpenNetwatchBlocklist) {
+      btnOpenNetwatchBlocklist.addEventListener('click', () => {
+        if (window.naptureAPI && window.naptureAPI.openNetWatchBlocklist) {
+          window.naptureAPI.openNetWatchBlocklist();
+        }
+      });
+    }
 
     // Import from File (HTML / JSON)
     const btnImportFile = document.getElementById('btn-import-file');

@@ -2296,6 +2296,12 @@ const {
 } = require('./main/error-pages');
 const certificateExceptions = createCertificateExceptions();
 
+// Napture NetWatch: offline phishing and scam warnings plus a local user
+// blocklist. Registers its IPC handlers and supplies session/contents guards.
+const netwatchLogic = require('./netwatch');
+const { createNetWatch } = require('./main/netwatch');
+const netWatch = createNetWatch({ ipcMain, app, shell, fs, path, getSetting });
+
 // A certificate error is denied unless the user pressed "Continue anyway" for
 // this tab. That grant covers exactly one navigation and is used up here.
 app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
@@ -3626,6 +3632,19 @@ function setupTabView(view, tabId, win) {
     if (isMainFrame === false) return;
     if (!validatedURL || validatedURL.startsWith('napture://error') || validatedURL.startsWith('about:blank')) return;
 
+    // NetWatch cancelled this navigation (a known bad, lookalike or user
+    // blocked domain). Show its warning page instead of the network error page.
+    const netwatchBlock = netWatch.consumeBlockedLoad(webContents.id, validatedURL);
+    if (netwatchBlock) {
+      if (netwatchBlock.first) {
+        const warningUrl = netwatchLogic.buildNetWatchPageUrl(validatedURL, netwatchBlock.decision);
+        setImmediate(() => {
+          if (!webContents.isDestroyed()) webContents.loadURL(warningUrl).catch(() => {});
+        });
+      }
+      return;
+    }
+
     // Some platforms report a URL that belongs to another application as a
     // failed load; hand it to the OS instead of showing an error page.
     const externalProtocol = externalProtocols.parseExternalProtocol(validatedURL);
@@ -4097,7 +4116,7 @@ function setupTabView(view, tabId, win) {
     // Add history tracking. The internal error screen is not a visit: keep
     // napture://error out of history and leave the failed URL to the UI.
     const url = webContents.getURL();
-    if (!parseErrorPageUrl(url)) {
+    if (!parseErrorPageUrl(url) && !netwatchLogic.parseNetWatchPageUrl(url)) {
       const title = webContents.getTitle();
       addHistory(url, title, null);
     }
@@ -4141,7 +4160,7 @@ function setupTabView(view, tabId, win) {
       targetWin.webContents.send('tab-title-updated', { tabId, title });
     }
     const url = webContents.getURL();
-    if (!parseErrorPageUrl(url)) addHistory(url, title, null);
+    if (!parseErrorPageUrl(url) && !netwatchLogic.parseNetWatchPageUrl(url)) addHistory(url, title, null);
   });
 
   webContents.on('page-favicon-updated', (event, favicons) => {
@@ -4152,7 +4171,7 @@ function setupTabView(view, tabId, win) {
     if (favicons && favicons.length > 0 && targetWin && !targetWin.isDestroyed()) {
       targetWin.webContents.send('tab-favicon-updated', { tabId, favicon: favicons[0] });
       const url = webContents.getURL();
-      if (!parseErrorPageUrl(url)) {
+      if (!parseErrorPageUrl(url) && !netwatchLogic.parseNetWatchPageUrl(url)) {
         const title = webContents.getTitle();
         addHistory(url, title, favicons[0]);
       }
@@ -9023,6 +9042,9 @@ app.on('web-contents-created', (event, contents) => {
     contents.setMaxListeners(0);
   }
 
+  // NetWatch guards every browsing surface, popup windows included.
+  try { netWatch.watchContents(contents); } catch (e) {}
+
   // Prevent main browser windows from triggering close-all-popups on themselves
   if (BrowserWindow.fromWebContents(contents)) return;
 
@@ -9608,6 +9630,15 @@ app.whenReady().then(async () => {
   }
 
   function handleBeforeRequest(details, callback) {
+    // NetWatch checks only top-level navigation and embedded frames, so normal
+    // subresources keep their fast path.
+    if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') {
+      try {
+        const netwatchResult = netWatch.handleRequest(details);
+        if (netwatchResult) return callback(netwatchResult);
+      } catch (e) {}
+    }
+
     const requestSettings = getRequestSettings();
     const adBlockEnabled = requestSettings.adBlock;
     let allowlisted = false;
