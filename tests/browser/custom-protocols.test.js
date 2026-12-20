@@ -85,6 +85,18 @@ describe('Custom Protocol Handlers & Route Resolution', () => {
       expect(main).toContain("const targetColor = isInternalPage ? 'transparent'");
       expect(main).toContain("view.setBackgroundColor('#00000000')");
     });
+
+    it('keeps the default white canvas for web pages when the dynamic background tone is applied', () => {
+      const main = fs.readFileSync(
+        path.join(__dirname, '../../napture/main.js'),
+        'utf8'
+      );
+      // The view background color also sets the page base canvas color, so the
+      // dynamic-background tone must not replace the default white canvas.
+      expect(main).toContain('applyTabBackgroundForUrl(view, url);');
+      expect(main).toContain("view.setBackgroundColor('#ffffff');");
+      expect(main).not.toContain('view.setBackgroundColor(targetColor);');
+    });
   });
 
   describe('Path Traversal Prevention in handleCustomProtocolRequest', () => {
