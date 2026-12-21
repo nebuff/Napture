@@ -81,6 +81,7 @@ const {
 const {
   detectWindowMaterial,
   getWindowMaterialOptions,
+  getWindowMaterialThemeSource,
   shouldAttemptX11Blur
 } = require('./window-material');
 const whatsNew = require('./whats-new');
@@ -9244,6 +9245,12 @@ app.on('memory-pressure', (event, level) => {
 });
 
 app.whenReady().then(async () => {
+  // macOS vibrancy follows the app appearance. Keep it dark while the window
+  // material is active so Light Mode shows the same blurred background that
+  // Dark Mode does.
+  if (windowMaterialEnabled) {
+    try { nativeTheme.themeSource = getWindowMaterialThemeSource(windowMaterialSupport); } catch (e) {}
+  }
   // Show the splash first so the browser window and its panels do not appear
   // one by one while the session is still loading.
   try { startupWindow.open(); } catch (e) {}
