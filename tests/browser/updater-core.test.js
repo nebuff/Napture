@@ -77,43 +77,52 @@ describe('updater-core channel from installed version', () => {
     expect(channelForVersion('v0.24.0-beta.1')).toBe('beta');
   });
 
-  test('a stable build is always on the stable channel', () => {
+  test('with no saved choice the installed build sets the default', () => {
+    expect(resolveUpdateChannel({ version: '1.2.3' })).toBe('stable');
+    expect(resolveUpdateChannel({ version: '1.2.3', savedChannel: '' })).toBe('stable');
+    expect(resolveUpdateChannel({ version: '1.2.3', savedChannel: null })).toBe('stable');
+    expect(resolveUpdateChannel({ version: '1.2.3-beta.2' })).toBe('beta');
+    expect(resolveUpdateChannel({ version: '1.2.3-beta.2', savedChannel: '  ' })).toBe('beta');
+  });
+
+  test('a saved choice wins on a stable build', () => {
     expect(resolveUpdateChannel({
       version: '1.2.3',
       savedChannel: 'beta',
       savedVersion: '1.2.3'
-    })).toBe('stable');
+    })).toBe('beta');
     expect(resolveUpdateChannel({
       version: '1.2.3',
       savedChannel: 'beta',
       savedVersion: '1.2.2'
-    })).toBe('stable');
+    })).toBe('beta');
+    expect(resolveUpdateChannel({ version: '1.2.3', savedChannel: 'stable' })).toBe('stable');
   });
 
-  test('a fresh beta build uses beta even when the saved setting says stable', () => {
-    expect(resolveUpdateChannel({ version: '1.2.3-beta.2' })).toBe('beta');
+  test('a saved choice wins on a beta build', () => {
     expect(resolveUpdateChannel({
       version: '1.2.3-beta.2',
       savedChannel: 'stable'
-    })).toBe('beta');
+    })).toBe('stable');
     expect(resolveUpdateChannel({
       version: '1.2.3-beta.2',
       savedChannel: 'stable',
       savedVersion: '1.2.3-beta.1'
-    })).toBe('beta');
+    })).toBe('stable');
+    expect(resolveUpdateChannel({ version: '1.2.3-beta.2', savedChannel: 'beta' })).toBe('beta');
   });
 
-  test('a deliberate choice on the same beta version is kept', () => {
+  test('an update to a new installed version does not overwrite a saved choice', () => {
     expect(resolveUpdateChannel({
-      version: '1.2.3-beta.2',
+      version: '1.2.4',
+      savedChannel: 'beta',
+      savedVersion: '1.2.3'
+    })).toBe('beta');
+    expect(resolveUpdateChannel({
+      version: '1.2.4',
       savedChannel: 'stable',
       savedVersion: '1.2.3-beta.2'
     })).toBe('stable');
-    expect(resolveUpdateChannel({
-      version: '1.2.3-beta.2',
-      savedChannel: 'beta',
-      savedVersion: '1.2.3-beta.2'
-    })).toBe('beta');
   });
 });
 

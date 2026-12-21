@@ -27,28 +27,17 @@ function channelForVersion(version) {
   return parsed && parsed.pre.length > 0 ? 'beta' : 'stable';
 }
 
-function versionKey(version) {
-  const parsed = parseVersion(version);
-  return parsed ? parsed.raw : '';
-}
-
 /**
- * Returns the channel a build should use. A stable build always uses stable,
- * even when the saved setting says beta. A beta build uses beta by default;
- * a deliberate channel choice is kept only while it belongs to the same
- * running version, so a new build starts on its own channel again.
+ * Returns the channel a build should use. A saved choice always wins, across
+ * updates and for either installed build. With no saved choice, the installed
+ * build decides the default: a prerelease build uses beta, a plain release
+ * uses stable.
  */
 function resolveUpdateChannel(options = {}) {
-  const installedChannel = channelForVersion(options.version);
-  if (installedChannel === 'stable') return 'stable';
-
   const saved = options.savedChannel;
   const hasSaved = saved !== undefined && saved !== null && String(saved).trim() !== '';
-  const currentKey = versionKey(options.version);
-  if (hasSaved && currentKey && versionKey(options.savedVersion) === currentKey) {
-    return normalizeChannel(saved);
-  }
-  return installedChannel;
+  if (hasSaved) return normalizeChannel(saved);
+  return channelForVersion(options.version);
 }
 
 function parseVersion(input) {
