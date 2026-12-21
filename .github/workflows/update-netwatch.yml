@@ -38,6 +38,10 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Report no changes
+        if: steps.changes.outputs.changed != 'true'
+        run: echo 'The HaGeZi snapshot is already up to date. No pull request was opened.' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Install dependencies
         if: steps.changes.outputs.changed == 'true'
         run: npm ci --no-audit --no-fund
