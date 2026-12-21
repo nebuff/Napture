@@ -220,11 +220,11 @@
       color: var(--nb-danger, #f7768e);
     }
 
-    /* Site settings popup: the three-dot popup layout built on the .nb-menu
-       glass shell. It scrolls inside a capped height so long permission lists
-       stay reachable without growing past the view. */
+    /* Site settings popup: a slim three-dot menu on the .nb-menu glass shell.
+       Rows use normal menu density: small leading icon, one label, and a
+       compact toggle, status pill or chevron at the right edge. */
     body[data-overlay-type="site-settings"] #popup-container.site-settings-menu {
-      max-height: 460px;
+      max-height: 420px;
       overflow-y: auto;
       overflow-x: hidden;
       overscroll-behavior: contain;
@@ -234,16 +234,20 @@
     .site-settings {
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      padding: 12px;
+      gap: 4px;
+      padding: 8px 6px;
       color: var(--nb-popup-text);
       font-family: 'Outfit', var(--nb-font-sans, system-ui, sans-serif);
       -webkit-app-region: no-drag;
     }
+    .site-settings svg {
+      flex: none;
+    }
     .site-settings-top {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
+      gap: 6px;
+      padding: 0 2px 2px;
     }
     .site-settings-round,
     .site-settings-tool,
@@ -259,19 +263,33 @@
       transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
     }
     .site-settings-round {
-      height: 44px;
-      border-radius: 13px;
+      width: 32px;
+      height: 32px;
+      margin: 0 auto;
+      border-radius: var(--nb-radius-full, 999px);
+    }
+    .site-settings-round svg {
+      width: 16px;
+      height: 16px;
     }
     .site-settings-tool {
-      width: 36px;
-      height: 36px;
-      border-radius: 11px;
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+    }
+    .site-settings-tool svg {
+      width: 14px;
+      height: 14px;
     }
     .site-settings-back {
-      width: 30px;
-      height: 30px;
-      border-radius: 10px;
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
       flex: none;
+    }
+    .site-settings-back svg {
+      width: 14px;
+      height: 14px;
     }
     .site-settings-round:hover,
     .site-settings-tool:hover,
@@ -308,34 +326,56 @@
     .site-settings-section {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 2px;
     }
     .site-settings-heading {
-      padding: 2px 4px 3px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 6px 1px;
       color: var(--nb-popup-text-muted);
-      font-size: var(--nb-text-xs, 11px);
-      font-weight: var(--nb-weight-semibold, 600);
-      letter-spacing: 0.02em;
-      text-transform: none;
+      font-size: var(--nb-text-2xs, 10px);
+      font-weight: var(--nb-weight-bold, 700);
+      letter-spacing: var(--nb-tracking-wide, 0.04em);
+      text-transform: uppercase;
+      line-height: 1.3;
+    }
+    .site-settings-heading-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 12px;
+      height: 12px;
+      flex: none;
+    }
+    .site-settings-heading-icon svg {
+      width: 12px;
+      height: 12px;
     }
     .site-settings-row {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       width: 100%;
-      min-height: 44px;
-      padding: 6px 8px;
+      min-height: 28px;
+      height: 28px;
+      padding: 0 6px;
       border: 0;
-      border-radius: var(--nb-radius-md, 10px);
+      border-radius: var(--nb-radius-sm, 6px);
       background: transparent;
       color: var(--nb-popup-text);
       font: inherit;
+      font-size: var(--nb-text-sm, 12px);
+      font-weight: var(--nb-weight-medium, 500);
       text-align: left;
       cursor: pointer;
       transition: background-color 0.15s ease;
     }
     button.site-settings-row:hover {
       background: var(--nb-popup-hover);
+    }
+    button.site-settings-row:hover .site-settings-row-icon {
+      color: var(--nb-popup-accent);
     }
     .site-settings-row.is-static {
       cursor: default;
@@ -344,16 +384,17 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 34px;
-      height: 34px;
+      width: 18px;
+      height: 18px;
       flex: none;
-      border-radius: 11px;
-      background: var(--nb-popup-hover);
+      border-radius: 0;
+      background: transparent;
       color: var(--nb-popup-icon);
       overflow: hidden;
     }
     .site-settings-row-icon svg {
-      flex: none;
+      width: 15px;
+      height: 15px;
     }
     .site-settings-row-icon[data-tone="secure"] { color: #10b981; }
     .site-settings-row-icon[data-tone="insecure"] { color: #f59e0b; }
@@ -361,64 +402,107 @@
     .site-settings-row-icon[data-tone="local"] { color: #3b82f6; }
     .site-settings-row-swatch {
       display: block;
-      width: 14px;
-      height: 14px;
+      width: 11px;
+      height: 11px;
       border-radius: var(--nb-radius-full, 999px);
       box-shadow: 0 0 0 1px var(--nb-popup-border);
     }
-    .site-settings-row-copy {
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-      min-width: 0;
-      flex: 1 1 auto;
-    }
     .site-settings-row-title {
+      flex: 1 1 auto;
       min-width: 0;
       color: var(--nb-popup-text);
-      font-size: var(--nb-text-base, 13px);
-      font-weight: var(--nb-weight-semibold, 600);
-      line-height: 1.3;
+      font-size: var(--nb-text-sm, 12px);
+      font-weight: var(--nb-weight-medium, 500);
+      line-height: 1.2;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .site-settings-row-status {
-      min-width: 0;
+    .site-settings-row-meta {
+      flex: none;
+      margin-left: auto;
+      max-width: 110px;
       color: var(--nb-popup-text-muted);
-      font-size: var(--nb-text-xs, 11px);
+      font-size: var(--nb-text-2xs, 10px);
       font-weight: var(--nb-weight-regular, 400);
-      line-height: 1.35;
+      line-height: 1.2;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .site-settings-pill {
+      flex: none;
+      margin-left: auto;
+      padding: 1px 6px;
+      border-radius: var(--nb-radius-full, 999px);
+      background: var(--nb-popup-hover);
+      color: var(--nb-popup-text-muted);
+      font-size: var(--nb-text-2xs, 10px);
+      font-weight: var(--nb-weight-medium, 500);
+      line-height: 1.5;
+      white-space: nowrap;
+    }
+    .site-settings-pill[data-tone="blocked"] { color: #f59e0b; }
+    .site-settings-pill[data-tone="allowed"] { color: #10b981; }
+    .site-settings-switch {
+      position: relative;
+      flex: none;
+      margin-left: auto;
+      width: 24px;
+      height: 14px;
+      border-radius: var(--nb-radius-full, 999px);
+      background: var(--nb-popup-border);
+      transition: background-color 0.15s ease;
+    }
+    .site-settings-switch::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--nb-popup-text);
+      opacity: 0.85;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .site-settings-switch[data-on="true"] {
+      background: var(--nb-popup-accent);
+    }
+    .site-settings-switch[data-on="true"]::after {
+      transform: translateX(10px);
+      opacity: 1;
     }
     .site-settings-row .nb-menu__chevron {
       flex: none;
-      margin-left: auto;
+      margin-left: 0;
       color: var(--nb-popup-text-muted);
+    }
+    .site-settings-row-meta + .nb-menu__chevron {
+      margin-left: 2px;
     }
     .site-settings-tools {
       display: grid;
-      grid-template-columns: repeat(4, 36px);
-      gap: 8px;
-      padding: 4px 4px 2px;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 3px;
+      padding: 3px 4px 1px;
+      justify-items: center;
     }
     .site-settings-subheader {
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 0 2px 2px;
+      gap: 6px;
+      padding: 2px 4px 4px;
     }
     .site-settings-subtitle {
       color: var(--nb-popup-text);
-      font-size: var(--nb-text-base, 13px);
+      font-size: var(--nb-text-sm, 12px);
       font-weight: var(--nb-weight-semibold, 600);
     }
     .site-settings-rows {
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 1px;
     }
 
     /* Collapsed link bar overlay: the real address bar markup (#address-container)

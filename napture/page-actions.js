@@ -40,7 +40,11 @@
     zoomReset: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>',
     code: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>',
     save: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>',
-    back: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>'
+    back: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>',
+    palette: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 0 0 0 20 2.5 2.5 0 0 0 2.5-2.5c0-.7-.3-1.3-.7-1.8-.4-.5-.7-1-.8-1.7a2.5 2.5 0 0 1 2.5-2.5H17a5 5 0 0 0 5-5c0-3.9-4.5-6.5-10-6.5z"></path><circle cx="7.5" cy="10.5" r="1"></circle><circle cx="12" cy="7.5" r="1"></circle><circle cx="16.5" cy="10.5" r="1"></circle></svg>',
+    link: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>',
+    key: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>',
+    page: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>'
   };
 
   const PERMISSION_ICONS = {
@@ -443,25 +447,29 @@
       },
       {
         key: 'reader',
+        iconKey: 'book',
         label: readerActive ? translate('exit_reader_mode') : translate('reader_mode'),
-        icon: ICONS.pen,
+        icon: ICONS.reader,
         action: 'page-actions-toggle-reader',
         pressed: readerActive,
         disabled: !readerAvailable
       },
       {
         key: 'color',
+        iconKey: 'palette',
         label: pickLabel,
-        icon: ICONS.camera,
+        icon: ICONS.palette,
         action: 'page-actions-pick-color'
       },
       {
         key: 'share',
+        iconKey: 'link',
         label: translate('copy_page_address'),
-        icon: ICONS.share,
+        icon: ICONS.link,
         action: 'page-actions-copy-url'
       }
     ];
+    quickActions[0].iconKey = 'bookmark';
 
     const sections = [];
 
@@ -469,28 +477,35 @@
     sections.push({
       id: 'security',
       title: translate('site_settings_security'),
+      icon: ICONS.shield,
       rows: [{
         key: 'connection',
         type: 'status',
         title: securityLabel,
         status: host || url,
-        icon: ICONS.lock,
+        icon: ICONS.shield,
         tone: securityTone
       }]
     });
 
-    // Permissions: one row per tracked permission with its current decision.
+    // Permissions: one compact row per tracked permission with its decision as
+    // a small pill on the right.
     if (permissions.length > 0) {
       sections.push({
         id: 'permissions',
         title: translate('permissions_menu'),
+        icon: ICONS.key,
         rows: permissions
           .filter((permission) => permission && permission.name)
           .map((permission) => ({
             key: 'permission-' + permission.name,
             title: permission.label || permission.name,
             status: permissionStateLabel(permission.decision),
-            icon: PERMISSION_ICONS[permission.name] || ICONS.permissions,
+            pill: true,
+            pillTone: permission.decision === 'block'
+              ? 'blocked'
+              : (permission.decision === 'allow' ? 'allowed' : 'ask'),
+            icon: PERMISSION_ICONS[permission.name] || ICONS.key,
             action: 'site-settings-cycle-permission',
             payload: { name: permission.name },
             current: permission.decision === 'allow' || permission.decision === 'block' ? permission.decision : 'ask'
@@ -499,14 +514,17 @@
     }
 
     // Cookies and trackers: the site blocker, AI blocker and per-site data.
+    const adblockOn = !ctx.adblockAllowlisted;
     sections.push({
       id: 'trackers',
       title: translate('site_settings_trackers'),
+      icon: ICONS.cookie,
       rows: [
         {
           key: 'adblock',
           title: translate('adblock_menu'),
-          status: ctx.adblockAllowlisted ? translate('adblock_state_allowlisted') : translate('adblock_state_blocking'),
+          status: adblockOn ? translate('on') : translate('off'),
+          toggle: adblockOn,
           icon: ICONS.shield,
           action: 'page-actions-toggle-adblock-allowlist',
           payload: { host }
@@ -520,7 +538,10 @@
           icon: ICONS.sparkles,
           action: 'page-actions-toggle-block-ai',
           payload: { host },
-          disabled: !ctx.blockAiSupported
+          disabled: !ctx.blockAiSupported,
+          toggle: ctx.blockAiSupported ? !!ctx.blockAiBlocking : undefined,
+          pill: !ctx.blockAiSupported,
+          pillTone: 'ask'
         },
         {
           key: 'clear-cache',
@@ -547,6 +568,7 @@
         title: translate('dynamic_background'),
         status: (dynamicEnabled ? translate('on') : translate('off')) +
           (savedRule ? ' · ' + translate('site_settings_custom_color') : ''),
+        toggle: dynamicEnabled,
         icon: ICONS.sparkles,
         action: 'page-actions-toggle-dynamic'
       },
@@ -575,6 +597,7 @@
     sections.push({
       id: 'page',
       title: translate('site_settings_page'),
+      icon: ICONS.page,
       rows: pageRows,
       tools: [
         { key: 'mute', label: translate('mute_unmute_tab'), icon: ICONS.volume, action: 'page-actions-mute' },
@@ -642,25 +665,35 @@
       : (row.icon || '');
     const iconHtml = '<span class="site-settings-row-icon"' +
       (row.tone ? ' data-tone="' + escapeHtml(row.tone) + '"' : '') + '>' + icon + '</span>';
-    const statusHtml = row.status
-      ? '<span class="site-settings-row-status">' + escapeHtml(row.status) + '</span>'
-      : '';
-    const copyHtml = '<span class="site-settings-row-copy"><span class="site-settings-row-title">' +
-      escapeHtml(row.title) + '</span>' + statusHtml + '</span>';
+    const titleHtml = '<span class="site-settings-row-title">' + escapeHtml(row.title) + '</span>';
+    let trailing = '';
+    if (row.toggle !== undefined) {
+      trailing = '<span class="site-settings-switch" data-on="' + (row.toggle ? 'true' : 'false') +
+        '" aria-hidden="true"></span>';
+    } else if (row.pill && row.status) {
+      trailing = '<span class="site-settings-pill"' +
+        (row.pillTone ? ' data-tone="' + escapeHtml(row.pillTone) + '"' : '') + '>' +
+        escapeHtml(row.status) + '</span>';
+    } else if (row.status) {
+      trailing = '<span class="site-settings-row-meta">' + escapeHtml(row.status) + '</span>';
+    }
+    if (row.chevron) trailing += '<span class="nb-menu__chevron" aria-hidden="true"></span>';
+    const body = iconHtml + titleHtml + trailing;
 
     if (row.type === 'status') {
       return '<div class="site-settings-row is-static" data-focus-key="row:' + escapeHtml(row.key) + '">' +
-        iconHtml + copyHtml + '</div>';
+        body + '</div>';
     }
 
     const disabled = row.disabled ? ' disabled aria-disabled="true"' : '';
-    const pressed = row.pressed !== undefined ? ' aria-pressed="' + (row.pressed ? 'true' : 'false') + '"' : '';
+    const pressed = row.toggle !== undefined
+      ? ' aria-pressed="' + (row.toggle ? 'true' : 'false') + '"'
+      : (row.pressed !== undefined ? ' aria-pressed="' + (row.pressed ? 'true' : 'false') + '"' : '');
     const ariaLabel = row.status && row.title ? row.title + ': ' + row.status : row.title;
     return '<button type="button" class="site-settings-row"' +
       settingsActionAttrs(row.action, row.payload, 'row:' + row.key) +
       ' title="' + escapeHtml(ariaLabel) + '" aria-label="' + escapeHtml(ariaLabel) + '"' +
-      disabled + pressed + '>' + iconHtml + copyHtml +
-      (row.chevron ? '<span class="nb-menu__chevron" aria-hidden="true"></span>' : '') + '</button>';
+      disabled + pressed + '>' + body + '</button>';
   }
 
   function renderSiteSettingsSubmenu(menu, rows) {
@@ -697,6 +730,7 @@
       const pressed = action.pressed !== undefined ? ' aria-pressed="' + (action.pressed ? 'true' : 'false') + '"' : '';
       return '<button type="button" class="site-settings-round"' +
         settingsActionAttrs(action.action, action.payload, 'quick:' + action.key) +
+        (action.iconKey ? ' data-icon="' + escapeHtml(action.iconKey) + '"' : '') +
         ' title="' + escapeHtml(action.label) + '" aria-label="' + escapeHtml(action.label) + '"' +
         disabled + pressed + '>' + action.icon + '</button>';
     }).join('');
@@ -714,7 +748,10 @@
         '</div>'
         : '';
       return '<section class="site-settings-section" aria-label="' + escapeHtml(section.title) + '">' +
-        '<div class="nb-menu__group site-settings-heading">' + escapeHtml(section.title) + '</div>' +
+        '<div class="nb-menu__group site-settings-heading">' +
+          (section.icon ? '<span class="site-settings-heading-icon" aria-hidden="true">' + section.icon + '</span>' : '') +
+          '<span>' + escapeHtml(section.title) + '</span>' +
+        '</div>' +
         rows + tools +
       '</section>';
     }).join('');

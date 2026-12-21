@@ -86,13 +86,21 @@ describe('site settings popup model and markup', () => {
     expect(quick[0].getAttribute('aria-pressed')).toBe('true');
     expect(decodePayload(quick[0])).toEqual({ action: 'site-settings-toggle-bookmark', payload: null });
     expect(decodePayload(quick[1]).action).toBe('page-actions-toggle-reader');
+    expect(decodePayload(quick[1]).payload).toBeNull();
     expect(quick[2].getAttribute('aria-label')).toBe('Pick a color for docs.example.com…');
     expect(decodePayload(quick[2]).action).toBe('page-actions-pick-color');
     expect(decodePayload(quick[3]).action).toBe('page-actions-copy-url');
 
+    // Each quick action uses a clear icon: bookmark, open book, palette, link.
+    expect(Array.from(quick).map((node) => node.getAttribute('data-icon'))).toEqual([
+      'bookmark', 'book', 'palette', 'link'
+    ]);
+    quick.forEach((node) => expect(node.querySelector('svg')).not.toBeNull());
+
     const headings = Array.from(root.querySelectorAll('.site-settings-heading'))
-      .map((node) => node.textContent);
+      .map((node) => node.querySelector('span:last-child').textContent);
     expect(headings).toEqual(['Security', 'Permissions', 'Cookies & Trackers', 'Page']);
+    expect(root.querySelectorAll('.site-settings-heading svg')).toHaveLength(4);
   });
 
   it('puts connection, permission and site-data security controls in the popup', () => {
@@ -108,12 +116,20 @@ describe('site settings popup model and markup', () => {
       .filter((row) => row.querySelector('.site-settings-row-title') &&
         (row.textContent.includes('Microphone') || row.textContent.includes('Camera')));
     expect(permissionRows).toHaveLength(2);
-    expect(permissionRows[0].textContent).toContain('Blocked');
-    expect(permissionRows[1].textContent).toContain('Ask');
+    expect(permissionRows[0].querySelector('.site-settings-pill').textContent).toBe('Blocked');
+    expect(permissionRows[1].querySelector('.site-settings-pill').textContent).toBe('Ask');
+    expect(permissionRows[0].querySelector('.site-settings-row-status')).toBeNull();
+    expect(permissionRows[0].querySelector('.site-settings-row-copy')).toBeNull();
     expect(decodePayload(permissionRows[0])).toEqual({
       action: 'site-settings-cycle-permission',
       payload: { name: 'microphone' }
     });
+
+    const adblockRow = root.querySelector('[aria-label="Site Blocker: On"]');
+    expect(adblockRow).not.toBeNull();
+    expect(adblockRow.querySelector('.site-settings-switch').getAttribute('data-on')).toBe('true');
+    const aiRow = root.querySelector('[aria-label="AI Blocker: Off"]');
+    expect(aiRow.querySelector('.site-settings-switch').getAttribute('data-on')).toBe('false');
 
     const actions = Array.from(root.querySelectorAll('[data-action="site-settings-action"]'))
       .map((node) => decodePayload(node));
@@ -126,7 +142,9 @@ describe('site settings popup model and markup', () => {
 
     const page = root.querySelector('section[aria-label="Page"]');
     expect(page.textContent).toContain('Dynamic Background');
-    expect(page.textContent).toContain('On');
+    const dynamicRow = page.querySelector('[aria-label="Dynamic Background: On"]');
+    expect(dynamicRow).not.toBeNull();
+    expect(dynamicRow.querySelector('.site-settings-switch').getAttribute('data-on')).toBe('true');
     expect(page.textContent).toContain('Move to Container');
     expect(page.textContent).toContain('Work');
     expect(page.textContent).toContain('Download Media');
@@ -202,6 +220,18 @@ describe('site settings popup wiring', () => {
     expect(popupHtml).toContain('.site-settings-round');
     expect(popupHtml).toContain('.site-settings-row');
     expect(popupHtml).toContain('body[data-overlay-type="site-settings"]');
+  });
+
+  it('keeps the popup and its rows compact, with toggles and pills instead of tile rows', () => {
+    expect(popupHtml).toContain('.site-settings-switch');
+    expect(popupHtml).toContain('.site-settings-pill');
+    expect(popupHtml).not.toContain('.site-settings-row-copy');
+    expect(popupHtml).not.toContain('.site-settings-row-status');
+    expect(popupHtml).toMatch(/\.site-settings-row \{[\s\S]*?min-height: 28px;[\s\S]*?height: 28px;/);
+    expect(popupHtml).toMatch(/\.site-settings-row-icon \{[\s\S]*?width: 18px;[\s\S]*?height: 18px;/);
+    expect(popupHtml).toMatch(/\.site-settings-round \{[\s\S]*?width: 32px;[\s\S]*?height: 32px;/);
+    expect(main).toContain('siteSettings ? 320');
+    expect(popupJs).toContain("document.body.dataset.overlayType === 'site-settings' ? 420 : 460");
   });
 
   it('refreshes the site settings overlay in main and keeps it open on actions', () => {

@@ -725,11 +725,11 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
 
   const menuWidth = activeWidgets
     ? Math.min(360, Math.max(240, Number(popupData && popupData.width) || 300))
-    : (siteSettings ? 344 : (type === 'containers' ? 260 : 300));
+    : (siteSettings ? 320 : (type === 'containers' ? 260 : 300));
   const requestedHeight = Math.max(120, Number(popupData && popupData.height) || 320);
   const menuHeight = activeWidgets
     ? Math.max(80, Math.min(requestedHeight, Math.max(80, winContentBounds.height - 16)))
-    : (siteSettings ? Math.min(460, Math.max(120, requestedHeight)) : menuOuterHeight(menuItemCount, menuDividerCount));
+    : (siteSettings ? Math.min(420, Math.max(120, requestedHeight)) : menuOuterHeight(menuItemCount, menuDividerCount));
 
   let x = winContentBounds.width - menuWidth - 10;
   let y = 54;

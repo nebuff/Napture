@@ -656,8 +656,8 @@ function reportHeight(force) {
     let height = Math.max(60, (container.scrollHeight || container.offsetHeight) + border);
     if (document.body.dataset.overlayType !== 'active-widgets') {
       // Activity cards are limited by the space available in the window, not by
-      // the smaller popup-menu cap.
-      height = Math.min(height, 460);
+      // the smaller popup-menu cap. Site settings is a slim menu.
+      height = Math.min(height, document.body.dataset.overlayType === 'site-settings' ? 420 : 460);
     }
     if (!force && height === lastReportedHeight) return;
     lastReportedHeight = height;
