@@ -727,6 +727,15 @@ function buildSettingsPage(options = {}) {
       display: none;
     }
 
+    .network-limiter-speed {
+      flex-shrink: 0;
+      color: var(--nb-text-secondary);
+      font-family: var(--nb-font-mono);
+      font-size: var(--nb-text-xs);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
     .row-info {
       flex: 1;
       display: flex;
@@ -2487,34 +2496,35 @@ function buildSettingsPage(options = {}) {
               </select>
             </div>
           </div>
-          <div class="card-group" id="network-limiter-card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px;">
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
-              <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent); flex-shrink: 0;" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
-                <span class="row-label" style="margin: 0; text-transform: uppercase; letter-spacing: 0.04em;">${t('network_limiter_label')}</span>
-                <span role="img" aria-label="${escapeHtmlText(t('network_limiter_desc'))}" title="${escapeHtmlText(t('network_limiter_desc'))}" style="display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--text-muted); color: var(--text-muted); font-size: 10px; font-weight: 600; cursor: help; flex-shrink: 0;">i</span>
+          <div class="card-group" id="network-limiter-card">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_label')}</div>
+                <div class="row-desc">${t('network_limiter_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-networkLimiterEnabled', checked: settings.networkLimiterEnabled === true })}
             </div>
-            <div style="display: flex; align-items: flex-start; gap: 24px;">
-              <div style="display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0;">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-secondary); flex-shrink: 0;" aria-hidden="true"><line x1="19" y1="5" x2="5" y2="19"></line><polyline points="19 19 5 19 5 5"></polyline></svg>
-                <div style="min-width: 0;">
-                  <div style="font-size: 12px; font-weight: 600; color: var(--text-primary);">${t('network_limiter_download')}</div>
-                  <div id="network-limiter-download-speed" style="font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums;">0.0 KB/s</div>
-                </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_cap_label')}</div>
+                <div class="row-desc">${t('network_limiter_cap_desc')}</div>
               </div>
-              <div style="display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0;">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-secondary); flex-shrink: 0;" aria-hidden="true"><line x1="5" y1="19" x2="19" y2="5"></line><polyline points="5 5 19 5 19 19"></polyline></svg>
-                <div style="min-width: 0;">
-                  <div style="font-size: 12px; font-weight: 600; color: var(--text-primary);">${t('network_limiter_upload')}</div>
-                  <div id="network-limiter-upload-speed" style="font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums;">0.0 KB/s</div>
-                </div>
-              </div>
+              <select id="setting-networkLimiterCap" aria-label="${escapeHtmlText(t('network_limiter_cap_label'))}">
+                ${networkLimiterCore.SPEED_CAPS.map((cap) => `<option value="${cap.id}" ${currentNetworkCap === cap.id ? 'selected' : ''}>${escapeHtmlText(t(cap.labelKey))}</option>`).join('\n                ')}
+              </select>
             </div>
-            <select id="setting-networkLimiterCap" aria-label="${escapeHtmlText(t('network_limiter_cap_label'))}" style="width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-input); color: var(--text-primary); font-size: 13px;">
-              ${networkLimiterCore.SPEED_CAPS.map((cap) => `<option value="${cap.id}" ${currentNetworkCap === cap.id ? 'selected' : ''}>${escapeHtmlText(t(cap.labelKey))}</option>`).join('\n              ')}
-            </select>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_download')}</div>
+              </div>
+              <div class="network-limiter-speed" id="network-limiter-download-speed">0.0 KB/s</div>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_upload')}</div>
+              </div>
+              <div class="network-limiter-speed" id="network-limiter-upload-speed">0.0 KB/s</div>
+            </div>
           </div>
           <div style="font-size: 12px; color: var(--text-secondary); margin-top: -8px;">
             ${t('dns_restart_note')}
