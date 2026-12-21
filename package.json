@@ -12,6 +12,7 @@
     "verify:engine": "node scripts/verify-engine.js",
     "update-engine": "node scripts/update-engine.js",
     "fetch:media-tools": "node scripts/fetch-media-tools.js",
+    "update:netwatch": "node scripts/update-netwatch-blocklist.js",
     "prepackage:win": "npm run verify:engine && npm run fetch:media-tools",
     "package:win": "node scripts/package-win.js",
     "prepackage:linux": "npm run verify:engine && npm run fetch:media-tools",

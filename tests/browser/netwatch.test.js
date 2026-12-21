@@ -42,6 +42,19 @@ describe('NetWatch domain matching', () => {
     });
   });
 
+  it('loads the bundled HaGeZi blocklist snapshot and blocks its entries', () => {
+    const hagezi = netwatch.loadKnownDomains(netwatch.HAGEZI_DOMAINS_FILE);
+    expect(hagezi.length).toBeGreaterThan(50000);
+    const sample = hagezi[0];
+    const active = netwatch.createCatalog({ knownDomains: hagezi, userDomains: [] });
+    expect(netwatch.checkUrl(`https://${sample}/`, active)).toMatchObject({
+      suspicious: true, reason: 'blocklist', domain: sample
+    });
+    expect(netwatch.checkUrl(`https://sub.${sample}/`, active)).toMatchObject({
+      suspicious: true, reason: 'blocklist', domain: `sub.${sample}`
+    });
+  });
+
   it('matches a user blocklist entry and its subdomains', () => {
     const active = catalog({ userDomains: ['my-scam.test'] });
     expect(netwatch.checkUrl('https://my-scam.test/', active)).toMatchObject({
@@ -109,6 +122,15 @@ describe('NetWatch brand lookalike check', () => {
     expect(netwatch.checkUrl('https://paypal.co.uk.example/', active).suspicious).toBe(true);
     expect(netwatch.checkUrl('https://google.co.uk/', active).suspicious).toBe(false);
     expect(netwatch.checkUrl('https://mail.google.com/', active).suspicious).toBe(false);
+  });
+
+  it('accepts GitHub Pages sites on github.io', () => {
+    const active = catalog();
+    expect(netwatch.checkUrl('https://oninross.github.io/', active).suspicious).toBe(false);
+    expect(netwatch.checkUrl('https://pages.github.io/docs', active).suspicious).toBe(false);
+    expect(netwatch.checkUrl('https://github.io.evil.example/', active)).toMatchObject({
+      suspicious: true, reason: 'lookalike', brand: 'github'
+    });
   });
 
   it('flags a user blocklist hit before the lookalike check', () => {

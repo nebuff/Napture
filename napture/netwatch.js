@@ -1,13 +1,14 @@
 // Napture NetWatch checks.
 //
 // Pure, offline checks used by the main process, the tab preload and the tests:
-// - a local list of known phishing, scam and typosquatted domains;
+// - a local list of known phishing, scam and typosquatted domains: a curated
+//   list plus a bundled snapshot of the HaGeZi DNS blocklists;
 // - the user's own local blocklist file;
 // - lookalike domains that use a brand name without belonging to the brand;
 // - pages that ask for a brand password on an unrelated domain;
 // - embedded frames that point to a bad domain.
 //
-// Nothing here uses the network. The data list ships in the app and the user
+// Nothing here uses the network. The data lists ship in the app and the user
 // blocklist is a plain text file on disk.
 
 'use strict';
@@ -16,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 
 const KNOWN_DOMAINS_FILE = path.join(__dirname, 'data', 'netwatch-domains.txt');
+const HAGEZI_DOMAINS_FILE = path.join(__dirname, 'data', 'netwatch-hagezi.txt');
 
 // Real domains for the brands people are most often tricked into trusting.
 // A brand name in a host is safe only on one of its own domains.
@@ -58,7 +60,7 @@ const PROTECTED_BRANDS = [
   { name: 'tiktok', display: 'TikTok', domains: ['tiktok.com', 'tiktokv.com', 'tiktokcdn.com', 'byteoversea.com'], keywords: ['tiktok'] },
   { name: 'snapchat', display: 'Snapchat', domains: ['snapchat.com'], keywords: ['snapchat'] },
   { name: 'twitter', display: 'Twitter', domains: ['twitter.com', 'x.com', 't.co', 'twimg.com'], keywords: ['twitter'] },
-  { name: 'github', display: 'GitHub', domains: ['github.com', 'githubusercontent.com', 'githubassets.com'], keywords: ['github'] },
+  { name: 'github', display: 'GitHub', domains: ['github.com', 'github.io', 'githubusercontent.com', 'githubassets.com'], keywords: ['github'] },
   { name: 'reddit', display: 'Reddit', domains: ['reddit.com', 'redd.it', 'redditmedia.com', 'redditstatic.com'], keywords: ['reddit'] },
   { name: 'linkedin', display: 'LinkedIn', domains: ['linkedin.com', 'licdn.com'], keywords: ['linkedin'] },
   { name: 'twitch', display: 'Twitch', domains: ['twitch.tv', 'ttvnw.net', 'jtvnw.net'], keywords: ['twitch'] },
@@ -129,18 +131,21 @@ function isWebUrl(rawUrl) {
 }
 
 // Plain text list format: one domain per line, optional "# comment".
+// A trailing note after whitespace is ignored, like "paypa1.com extra".
 function parseDomainList(text) {
   const domains = [];
   const seen = new Set();
-  for (const rawLine of String(text || '').split(/\r?\n/)) {
-    let line = rawLine;
+  const lines = String(text || '').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    let line = lines[i];
     const hash = line.indexOf('#');
     if (hash !== -1) line = line.slice(0, hash);
     line = line.trim();
     if (!line) continue;
-    const token = line.split(/\s+/)[0];
-    const domain = normalizeHost(token);
-    if (!domain || !domain.includes('.')) continue;
+    const space = line.search(/\s/);
+    if (space !== -1) line = line.slice(0, space);
+    const domain = normalizeHost(line);
+    if (!domain || domain.indexOf('.') === -1) continue;
     if (/[\/:*?\\]/.test(domain)) continue;
     if (seen.has(domain)) continue;
     seen.add(domain);
@@ -149,16 +154,29 @@ function parseDomainList(text) {
   return domains;
 }
 
-function loadKnownDomains(filePath = KNOWN_DOMAINS_FILE) {
-  if (filePath === KNOWN_DOMAINS_FILE && cachedKnownDomains) return cachedKnownDomains;
-  let text = '';
+function readDomainsFile(filePath) {
   try {
-    text = fs.readFileSync(filePath, 'utf8');
+    return fs.readFileSync(filePath, 'utf8');
   } catch (e) {
-    text = '';
+    return '';
   }
-  const domains = parseDomainList(text);
-  if (filePath === KNOWN_DOMAINS_FILE) cachedKnownDomains = domains;
+}
+
+// No path loads the full built-in catalog: the curated list plus the bundled
+// HaGeZi snapshot. A path reads only that plain text list file.
+function loadKnownDomains(filePath) {
+  if (filePath) return parseDomainList(readDomainsFile(filePath));
+  if (cachedKnownDomains) return cachedKnownDomains;
+  const domains = [];
+  const seen = new Set();
+  for (const file of [KNOWN_DOMAINS_FILE, HAGEZI_DOMAINS_FILE]) {
+    for (const domain of parseDomainList(readDomainsFile(file))) {
+      if (seen.has(domain)) continue;
+      seen.add(domain);
+      domains.push(domain);
+    }
+  }
+  cachedKnownDomains = domains;
   return domains;
 }
 
@@ -178,11 +196,19 @@ function getDefaultCatalog() {
   return defaultCatalog;
 }
 
+// A listed domain also blocks its subdomains. Check each parent suffix of the
+// host instead of walking the whole list, so a 100k+ domain list stays fast.
 function hostMatchesList(host, domains) {
   if (!host || !domains) return false;
-  if (domains.has(host)) return true;
-  for (const domain of domains) {
-    if (host.length > domain.length && host.endsWith('.' + domain)) return true;
+  const has = typeof domains.has === 'function'
+    ? (candidate) => domains.has(candidate)
+    : (candidate) => domains.includes(candidate);
+  let candidate = host;
+  while (candidate) {
+    if (has(candidate)) return true;
+    const dot = candidate.indexOf('.');
+    if (dot === -1) break;
+    candidate = candidate.slice(dot + 1);
   }
   return false;
 }
@@ -345,6 +371,7 @@ function getBrand(name) {
 module.exports = {
   PROTECTED_BRANDS,
   KNOWN_DOMAINS_FILE,
+  HAGEZI_DOMAINS_FILE,
   SAFE_DECISION,
   normalizeHost,
   normalizeWebUrl,
