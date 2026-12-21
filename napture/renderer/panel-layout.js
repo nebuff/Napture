@@ -275,8 +275,38 @@
     if (panel.autoHide === true) {
       const group = autoHideGroups.get(panel.edge);
       if (!group || !group.inflow) return false;
+      // An empty panel that auto-hides still takes its slot while it is open.
+      return true;
     }
     return panelHasVisibleWidgets(panel);
+  }
+
+  // A panel with no widgets rests in auto-hide instead of disappearing. Keep
+  // track of which panels auto-hid because they were empty, so placing a
+  // widget in one of them turns auto-hide back off and the panel stays open.
+  const autoHiddenEmptyPanels = new Set();
+
+  function syncEmptyPanelAutoHide() {
+    if (!layout) return false;
+    let changed = false;
+    const ids = new Set(layout.panels.map((panel) => panel.id));
+    autoHiddenEmptyPanels.forEach((id) => { if (!ids.has(id)) autoHiddenEmptyPanels.delete(id); });
+    layout.panels.forEach((panel) => {
+      if (!panelHasVisibleWidgets(panel)) {
+        autoHiddenEmptyPanels.add(panel.id);
+        if (panel.autoHide !== true) {
+          panel.autoHide = true;
+          changed = true;
+        }
+      } else if (autoHiddenEmptyPanels.has(panel.id)) {
+        autoHiddenEmptyPanels.delete(panel.id);
+        if (panel.autoHide === true) {
+          panel.autoHide = false;
+          changed = true;
+        }
+      }
+    });
+    return changed;
   }
 
   function isCorePanel(id) {
@@ -577,7 +607,7 @@
       seenPanels.add(id);
 
       let edge = EDGES.includes(rawPanel.edge) ? rawPanel.edge : 'top';
-      if (id === 'panel-top' && !HORIZONTAL_EDGES.has(edge)) edge = 'top';
+      if (id === 'panel-top') edge = 'top';
       if (id === 'panel-sidebar' && HORIZONTAL_EDGES.has(edge)) edge = 'left';
 
       const probe = { id: id, edge: edge };
@@ -3974,7 +4004,7 @@
 
   function autoHidePanelsForEdge(edge) {
     if (!layout || editing) return [];
-    return layout.panels.filter((panel) => panel && panel.edge === edge && panel.autoHide === true && panelHasVisibleWidgets(panel));
+    return layout.panels.filter((panel) => panel && panel.edge === edge && panel.autoHide === true);
   }
 
   function autoHideViewSupported() {
@@ -4128,7 +4158,7 @@
   }
 
   function autoHidePanelVisible(panel) {
-    return !!panel && panel.autoHide === true && !editing && panelHasVisibleWidgets(panel);
+    return !!panel && panel.autoHide === true && !editing;
   }
 
   function applyAutoHidePanelState(panel, targetEl) {
@@ -4799,7 +4829,9 @@
     }
 
     const isEmpty = visibleWidgets.length === 0;
-    el.style.display = isEmpty && !editing ? 'none' : '';
+    // Empty panels auto-hide, so they must stay rendered to show their edge
+    // peek. Only an empty panel that is not auto-hiding is hidden outright.
+    el.style.display = isEmpty && !editing && panel.autoHide !== true ? 'none' : '';
     el.dataset.empty = isEmpty ? 'true' : 'false';
 
     ensurePanelResizer(el, panel);
@@ -4907,6 +4939,7 @@
       }
     });
 
+    if (syncEmptyPanelAutoHide()) persist();
     layout.panels.forEach(renderPanel);
     // The old widget wrappers were just cleared. Re-home the real activity
     // cards into the new Active Widgets instance, or back to the sidebar when
@@ -5117,7 +5150,9 @@
   function moveSelectedPanel(edge) {
     const panel = getPanel(selectedPanelId);
     if (!panel || !EDGES.includes(edge) || panel.edge === edge) return;
-    if (panel.id === 'panel-top' && !HORIZONTAL_EDGES.has(edge)) return;
+    // The top bar stays on the top edge so the window always keeps its title
+    // bar; add a separate panel for the other edges.
+    if (panel.id === 'panel-top' && edge !== 'top') return;
     if (panel.id === 'panel-sidebar' && HORIZONTAL_EDGES.has(edge)) return;
 
     const wasHorizontal = isHorizontal(panel);
@@ -5747,13 +5782,13 @@
     document.querySelectorAll('#panel-edge-switch [data-panel-edge]').forEach((button) => {
       const edge = button.dataset.panelEdge;
       let allowed = true;
-      if (panel && panel.id === 'panel-top') allowed = HORIZONTAL_EDGES.has(edge);
+      if (panel && panel.id === 'panel-top') allowed = edge === 'top';
       if (panel && panel.id === 'panel-sidebar') allowed = !HORIZONTAL_EDGES.has(edge);
       button.disabled = !allowed || !panel;
       button.classList.toggle('is-active', !!panel && panel.edge === edge);
       if (!allowed) {
         button.title = panel.id === 'panel-top'
-          ? 'The top bar can dock to the top or bottom edge. Add a new panel for a side edge.'
+          ? 'The top bar stays on the top edge. Add a new panel for another edge.'
           : 'This panel can dock to the left or right edge. Add a new panel for a top or bottom edge.';
       } else {
         button.title = 'Move panel to the ' + edge;

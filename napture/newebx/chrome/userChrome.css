@@ -6111,6 +6111,13 @@ body.panel-edit-mode .panel-is-empty {
   z-index: 2;
 }
 
+/* The empty-panel prompt is an editor affordance. An empty panel auto-hides
+   outside the editor, so its hovered card stays blank instead of inviting a
+   widget drop that the normal view cannot accept. */
+body:not(.panel-edit-mode) .panel-empty-hint {
+  display: none;
+}
+
 /* Panel resize handles */
 .panel-resizer {
   position: absolute;
