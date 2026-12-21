@@ -249,6 +249,7 @@ function getDefaultSettings() {
     customPanelLayouts: '[]',
     safeBrowsing: 'standard',
     doNotTrack: false,
+    sendNaptureUserAgent: true,
     httpsOnly: false,
     adBlock: true,
     adBlockAllowlist: [],
@@ -2366,6 +2367,13 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc">${t('dnt_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-doNotTrack', checked: settings.doNotTrack })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('user_agent_napture_label')}</div>
+                <div class="row-desc">${t('user_agent_napture_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-sendNaptureUserAgent', checked: settings.sendNaptureUserAgent !== false })}
             </div>
             <div class="card-row">
               <div class="row-info">

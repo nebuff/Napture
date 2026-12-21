@@ -2255,11 +2255,6 @@ app.commandLine.appendSwitch('disable-crash-reporter');
 
 // Use a standard Chrome User-Agent instead of Firefox to prevent Cloudflare/WAF bot detection.
 // Cloudflare blocks requests with a 406 Not Acceptable and fails captchas if the User-Agent claims to be Firefox but the underlying engine behaves like Chromium.
-const getPlatformUA = () => {
-  if (process.platform === 'darwin') return 'Macintosh; Intel Mac OS X 10_15_7';
-  if (process.platform === 'linux') return 'X11; Linux x86_64';
-  return 'Windows NT 10.0; Win64; x64';
-};
 const getDeclaredVersion = (field) => {
   try {
     const vPath = fs.existsSync(path.join(__dirname, 'versions.json'))
@@ -2276,10 +2271,44 @@ const getDeclaredVersion = (field) => {
 // only a fallback: it is a single file shared by every platform, so a value
 // written from one platform's Chrome release made macOS/Windows claim a stale
 // Chromium version that also disagreed with the real sec-ch-ua client hints.
+const { buildUserAgent } = require('./user-agent');
 const activeChromiumVersion = process.versions.chrome || getDeclaredVersion('chromiumVersion') || '134.0.6998.35';
 const activeElectronVersion = process.versions.electron || getDeclaredVersion('electronVersion') || 'Unknown';
-const cleanUserAgent = `Mozilla/5.0 (${getPlatformUA()}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${activeChromiumVersion} Safari/537.36`;
+const activeNaptureVersion = getAppVersions().naptureVersion || app.getVersion();
+const standardUserAgent = buildUserAgent({
+  chromiumVersion: activeChromiumVersion,
+  includeNapture: false
+});
+const naptureUserAgent = buildUserAgent({
+  chromiumVersion: activeChromiumVersion,
+  version: activeNaptureVersion,
+  includeNapture: true
+});
+let cleanUserAgent = getSetting('sendNaptureUserAgent', true) !== false ? naptureUserAgent : standardUserAgent;
 app.userAgentFallback = cleanUserAgent;
+
+// Switches every session and open page between the standard Chromium agent and
+// the one with the Napture token, so the Settings switch applies without a
+// restart.
+function applyUserAgentSetting(sendNapture) {
+  cleanUserAgent = sendNapture !== false ? naptureUserAgent : standardUserAgent;
+  try { app.userAgentFallback = cleanUserAgent; } catch (e) {}
+  try {
+    for (const targetSession of getAllBrowserSessions()) {
+      try { targetSession.setUserAgent(cleanUserAgent); } catch (e) {}
+    }
+  } catch (e) {}
+  try {
+    for (const target of webContents.getAllWebContents()) {
+      if (!target || target.isDestroyed()) continue;
+      let current = '';
+      try { current = target.getUserAgent(); } catch (e) {}
+      // A side page showing the mobile version keeps its mobile agent.
+      if (/Mobile/i.test(current)) continue;
+      try { target.setUserAgent(cleanUserAgent); } catch (e) {}
+    }
+  } catch (e) {}
+}
 
 // Spotify and other DRM services need a Widevine CDM, which stock Electron
 // does not ship. Content Security builds install it through the component
@@ -7932,6 +7961,7 @@ const sidePageIpc = require('./main/ipc/side-page')({
   rememberTabContainer,
   setupTabView,
   desktopUserAgent: cleanUserAgent,
+  getDesktopUserAgent: () => cleanUserAgent,
   setViewBackgroundThrottled,
   stopTabPlayback,
   stopMediaVideoStream,
@@ -7986,6 +8016,7 @@ require('./main/ipc/preferences')({
   onAutoDownloadSettingChanged: () => {
     try { updater.applyAutoDownloadSetting(); } catch (e) {}
   },
+  onUserAgentSettingChanged: applyUserAgentSetting,
   onBlockAiSettingsChanged: applyBlockAiToAllTabs
 });
 
@@ -8597,7 +8628,8 @@ require('./main/ipc/settings')({
   getWindowState,
   tabViews,
   getSettingsWindow: () => settingsWindow,
-  onBlockAiSettingsChanged: applyBlockAiToAllTabs
+  onBlockAiSettingsChanged: applyBlockAiToAllTabs,
+  onUserAgentSettingChanged: applyUserAgentSetting
 });
 
 // Development tooling for Settings > Developer. Registered only when the app is

@@ -31,7 +31,8 @@ module.exports = function registerSettingsIpc(deps) {
     getWindowState,
     tabViews,
     getSettingsWindow,
-    onBlockAiSettingsChanged
+    onBlockAiSettingsChanged,
+    onUserAgentSettingChanged
   } = deps;
 
   function getDefaultSettings() {
@@ -75,6 +76,7 @@ module.exports = function registerSettingsIpc(deps) {
       safeBrowsing: 'standard',
       blockCookies: 'incognito',
       doNotTrack: false,
+      sendNaptureUserAgent: true,
       httpsOnly: false,
       adBlock: true,
       adBlockAllowlist: [],
@@ -124,6 +126,9 @@ module.exports = function registerSettingsIpc(deps) {
     if (typeof onBlockAiSettingsChanged === 'function') {
       try { onBlockAiSettingsChanged(); } catch (e) {}
     }
+    if (typeof onUserAgentSettingChanged === 'function') {
+      try { onUserAgentSettingChanged(defaults.sendNaptureUserAgent); } catch (e) {}
+    }
     const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
     if (focusedWindow && !focusedWindow.isDestroyed()) {
       getMainWindow().webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
@@ -137,6 +142,9 @@ module.exports = function registerSettingsIpc(deps) {
     resetAllData(defaults);
     if (typeof onBlockAiSettingsChanged === 'function') {
       try { onBlockAiSettingsChanged(); } catch (e) {}
+    }
+    if (typeof onUserAgentSettingChanged === 'function') {
+      try { onUserAgentSettingChanged(defaults.sendNaptureUserAgent); } catch (e) {}
     }
 
     // Sleep archives can contain page state; reset-all-data must remove them.
