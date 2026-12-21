@@ -1,6 +1,6 @@
 // Preference IPC: raw settings read/write, default-browser registration and
 // the Widevine probe. Persistence and window fan-out stay in the main process.
-const { resolveUpdateChannel } = require('../../updater-core');
+const { normalizeChannel, resolveUpdateChannel } = require('../../updater-core');
 
 module.exports = function registerPreferencesIpc(deps) {
   const {
@@ -41,8 +41,7 @@ ipcMain.handle('get-settings', () => {
   const settings = getAllSettings();
   settings.updateChannel = resolveUpdateChannel({
     version: app.getVersion(),
-    savedChannel: settings.updateChannel,
-    savedVersion: settings.updateChannelVersion
+    savedChannel: settings.updateChannel
   });
   try {
     settings.containers = containerStore.getContainers();
@@ -264,8 +263,7 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
     value = customBackgroundRules.serializeRules(value);
   }
   if (key === 'updateChannel') {
-    value = resolveUpdateChannel({ version: app.getVersion(), savedChannel: value, savedVersion: app.getVersion() });
-    setSetting('updateChannelVersion', app.getVersion());
+    value = normalizeChannel(value);
   }
   const res = setSetting(key, value);
   setSetting('settings_last_modified', Date.now());
@@ -338,8 +336,7 @@ ipcMain.handle('save-all-settings', (event, settings) => {
   if (settings && settings.updateChannel !== undefined) {
     settings = {
       ...settings,
-      updateChannel: resolveUpdateChannel({ version: app.getVersion(), savedChannel: settings.updateChannel, savedVersion: app.getVersion() }),
-      updateChannelVersion: app.getVersion()
+      updateChannel: normalizeChannel(settings.updateChannel)
     };
   }
   const res = saveAllSettings(settings);

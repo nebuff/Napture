@@ -25,7 +25,7 @@ function mockEmptyReleaseApi() {
   });
 }
 
-describe('updater channel follows the installed build', () => {
+describe('updater channel follows the saved choice and installed build', () => {
   let tempRoot;
   let httpsSpy;
   let handlers;
@@ -87,42 +87,54 @@ describe('updater channel follows the installed build', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
-  test('a fresh beta build starts on beta and saves that setting', async () => {
+  test('a fresh beta build starts on beta and saves that default', async () => {
     loadUpdater('1.2.3-beta.2');
     const checked = await handlers['check-for-updates']();
     expect(checked.channel).toBe('beta');
     expect(settings.updateChannel).toBe('beta');
-    expect(settings.updateChannelVersion).toBe('1.2.3-beta.2');
   });
 
-  test('a stable build ignores a saved beta channel and saves stable', async () => {
-    loadUpdater('1.2.3', { updateChannel: 'beta', updateChannelVersion: '1.2.3-beta.2' });
+  test('a fresh stable build starts on stable and saves that default', async () => {
+    loadUpdater('1.2.3');
     const checked = await handlers['check-for-updates']();
     expect(checked.channel).toBe('stable');
     expect(settings.updateChannel).toBe('stable');
-    expect(settings.updateChannelVersion).toBe('1.2.3');
   });
 
-  test('an update from stable to beta switches the saved channel to beta', async () => {
-    loadUpdater('1.2.3-beta.1', { updateChannel: 'stable', updateChannelVersion: '1.2.2' });
+  test('a stable build keeps a saved beta channel', async () => {
+    loadUpdater('1.2.3', { updateChannel: 'beta' });
     const checked = await handlers['check-for-updates']();
     expect(checked.channel).toBe('beta');
     expect(settings.updateChannel).toBe('beta');
-    expect(settings.updateChannelVersion).toBe('1.2.3-beta.1');
   });
 
-  test('a deliberate stable choice on the same beta build is kept', async () => {
-    loadUpdater('1.2.3-beta.1', { updateChannel: 'stable', updateChannelVersion: '1.2.3-beta.1' });
+  test('a beta build keeps a saved stable channel', async () => {
+    loadUpdater('1.2.3-beta.1', { updateChannel: 'stable' });
     const checked = await handlers['check-for-updates']();
     expect(checked.channel).toBe('stable');
     expect(settings.updateChannel).toBe('stable');
   });
 
-  test('startup sync sets the channel without a network check', () => {
-    const api = loadUpdater('1.2.3-beta.1', { updateChannel: 'stable', updateChannelVersion: '1.2.2' });
+  test('an update to a new installed version does not overwrite a saved choice', async () => {
+    loadUpdater('1.2.3', { updateChannel: 'stable' });
+    await handlers['check-for-updates']();
+    expect(settings.updateChannel).toBe('stable');
+    loadUpdater('1.2.4-beta.1', { updateChannel: 'stable' });
+    const checked = await handlers['check-for-updates']();
+    expect(checked.channel).toBe('stable');
+    expect(settings.updateChannel).toBe('stable');
+  });
+
+  test('startup sync keeps a saved channel without a network check', () => {
+    const api = loadUpdater('1.2.3-beta.1', { updateChannel: 'stable' });
+    expect(api.syncUpdateChannel()).toBe('stable');
+    expect(settings.updateChannel).toBe('stable');
+  });
+
+  test('startup sync uses the installed default when nothing is saved', () => {
+    const api = loadUpdater('1.2.3-beta.1');
     expect(api.syncUpdateChannel()).toBe('beta');
     expect(settings.updateChannel).toBe('beta');
-    expect(settings.updateChannelVersion).toBe('1.2.3-beta.1');
   });
 
   test('main startup runs the channel sync after the database opens', () => {

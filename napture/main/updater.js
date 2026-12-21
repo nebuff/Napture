@@ -229,25 +229,18 @@ ipcMain.handle('consume-update-restart', () => {
   }
 });
 
-// Keeps the saved channel in line with the installed build: a first run, a
-// fresh profile or an update that switched between stable and beta resets the
-// setting to the channel of the running version. A deliberate choice on the
-// same beta version is kept; a stable build is always on stable.
+// Returns the update channel. A saved choice is kept across updates and is
+// never rewritten here. Only when nothing is saved yet (first run or fresh
+// install) does the installed build set the default.
 function syncUpdateChannel() {
   const version = String(app.getVersion() || '');
   let savedChannel = null;
-  let savedVersion = '';
   try { savedChannel = getSetting('updateChannel', null); } catch (e) {}
-  try { savedVersion = getSetting('updateChannelVersion', ''); } catch (e) {}
 
-  const channel = resolveUpdateChannel({ version, savedChannel, savedVersion });
+  const channel = resolveUpdateChannel({ version, savedChannel });
   const hasSavedChannel = savedChannel !== null && savedChannel !== undefined && String(savedChannel).trim() !== '';
-  const savedChannelValue = typeof savedChannel === 'string' ? savedChannel : String(savedChannel || '');
-  if (!hasSavedChannel || savedChannelValue !== channel) {
+  if (!hasSavedChannel) {
     try { setSetting('updateChannel', channel); } catch (e) {}
-  }
-  if (String(savedVersion || '') !== version) {
-    try { setSetting('updateChannelVersion', version); } catch (e) {}
   }
   return channel;
 }

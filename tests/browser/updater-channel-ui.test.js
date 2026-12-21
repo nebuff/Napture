@@ -34,31 +34,49 @@ function selectedChannel(html) {
   return selected ? selected[1] : null;
 }
 
-describe('settings update channel follows the installed build', () => {
+function expectBothOptionsEnabled(html) {
+  const select = /<select id="setting-updateChannel">([\s\S]*?)<\/select>/.exec(html);
+  expect(select).not.toBeNull();
+  expect(select[1]).toMatch(/<option value="stable"[^>]*>/);
+  expect(select[1]).toMatch(/<option value="beta"[^>]*>/);
+  expect(select[1]).not.toMatch(/\bdisabled\b/);
+}
+
+describe('settings update channel follows the saved choice and installed build', () => {
   afterEach(() => {
     mockVersion = '1.0.0';
     mockStoredSettings = {};
   });
 
-  test('a beta build shows beta on a fresh profile', () => {
+  test('a fresh beta build defaults to beta and both options are enabled', () => {
     mockVersion = '1.2.3-beta.2';
     mockStoredSettings = {};
     const html = builtPage();
     expect(selectedChannel(html)).toBe('beta');
-    expect(html).not.toMatch(/<option value="beta"[^>]*disabled/);
+    expectBothOptionsEnabled(html);
   });
 
-  test('a beta build shows beta even when the saved setting says stable', () => {
-    mockVersion = '1.2.3-beta.2';
-    mockStoredSettings = { updateChannel: 'stable' };
-    expect(selectedChannel(builtPage())).toBe('beta');
-  });
-
-  test('a stable build shows stable even when the saved setting says beta', () => {
+  test('a fresh stable build defaults to stable and both options are enabled', () => {
     mockVersion = '1.2.3';
-    mockStoredSettings = { updateChannel: 'beta', updateChannelVersion: '1.2.3-beta.2' };
+    mockStoredSettings = {};
     const html = builtPage();
     expect(selectedChannel(html)).toBe('stable');
-    expect(html).toMatch(/<option value="beta"[^>]*disabled/);
+    expectBothOptionsEnabled(html);
+  });
+
+  test('a beta build keeps a saved stable choice and both options are enabled', () => {
+    mockVersion = '1.2.3-beta.2';
+    mockStoredSettings = { updateChannel: 'stable' };
+    const html = builtPage();
+    expect(selectedChannel(html)).toBe('stable');
+    expectBothOptionsEnabled(html);
+  });
+
+  test('a stable build keeps a saved beta choice and both options are enabled', () => {
+    mockVersion = '1.2.3';
+    mockStoredSettings = { updateChannel: 'beta' };
+    const html = builtPage();
+    expect(selectedChannel(html)).toBe('beta');
+    expectBothOptionsEnabled(html);
   });
 });
