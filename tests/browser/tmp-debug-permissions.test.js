@@ -26,6 +26,7 @@ describe('debug', () => {
     window.naptureAPI.switchTab = jest.fn();
     window.naptureAPI.saveSetting = jest.fn();
     window.naptureAPI.showTabContextMenu = jest.fn();
+    window.naptureAPI.toggleOmnibarPopup = jest.fn();
     window.naptureAPI.getSitePermissions = jest.fn(() => Promise.resolve({
       host: 'discord.com',
       permissions: [{ name: 'microphone', label: 'Microphone', decision: 'block' }]
@@ -37,7 +38,7 @@ describe('debug', () => {
     await Promise.resolve();
 
     try {
-      document.getElementById('security-badge').click();
+      document.getElementById('page-actions-btn').click();
     } catch (err) {
       console.log('CLICK THREW', err);
     }

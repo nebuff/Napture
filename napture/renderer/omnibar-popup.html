@@ -220,6 +220,207 @@
       color: var(--nb-danger, #f7768e);
     }
 
+    /* Site settings popup: the three-dot popup layout built on the .nb-menu
+       glass shell. It scrolls inside a capped height so long permission lists
+       stay reachable without growing past the view. */
+    body[data-overlay-type="site-settings"] #popup-container.site-settings-menu {
+      max-height: 460px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      padding: 0;
+      gap: 0;
+    }
+    .site-settings {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px;
+      color: var(--nb-popup-text);
+      font-family: 'Outfit', var(--nb-font-sans, system-ui, sans-serif);
+      -webkit-app-region: no-drag;
+    }
+    .site-settings-top {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .site-settings-round,
+    .site-settings-tool,
+    .site-settings-back {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: 1px solid var(--nb-popup-border);
+      background: var(--nb-popup-hover);
+      color: var(--nb-popup-text);
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+    }
+    .site-settings-round {
+      height: 44px;
+      border-radius: 13px;
+    }
+    .site-settings-tool {
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+    }
+    .site-settings-back {
+      width: 30px;
+      height: 30px;
+      border-radius: 10px;
+      flex: none;
+    }
+    .site-settings-round:hover,
+    .site-settings-tool:hover,
+    .site-settings-back:hover {
+      background: var(--nb-popup-active);
+      border-color: var(--nb-popup-accent);
+      color: var(--nb-popup-accent);
+    }
+    .site-settings-round:active,
+    .site-settings-tool:active,
+    .site-settings-back:active {
+      transform: scale(0.96);
+    }
+    .site-settings-round[aria-pressed="true"] {
+      color: var(--nb-popup-accent);
+      border-color: var(--nb-popup-accent);
+      background: var(--nb-popup-active);
+    }
+    .site-settings-round:disabled,
+    .site-settings-round[disabled],
+    .site-settings-tool:disabled,
+    .site-settings-row:disabled,
+    .site-settings-row[disabled] {
+      opacity: 0.42;
+      cursor: default;
+    }
+    .site-settings-round:focus-visible,
+    .site-settings-tool:focus-visible,
+    .site-settings-row:focus-visible,
+    .site-settings-back:focus-visible {
+      outline: 2px solid var(--nb-popup-accent);
+      outline-offset: -2px;
+    }
+    .site-settings-section {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .site-settings-heading {
+      padding: 2px 4px 3px;
+      color: var(--nb-popup-text-muted);
+      font-size: var(--nb-text-xs, 11px);
+      font-weight: var(--nb-weight-semibold, 600);
+      letter-spacing: 0.02em;
+      text-transform: none;
+    }
+    .site-settings-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 44px;
+      padding: 6px 8px;
+      border: 0;
+      border-radius: var(--nb-radius-md, 10px);
+      background: transparent;
+      color: var(--nb-popup-text);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+    button.site-settings-row:hover {
+      background: var(--nb-popup-hover);
+    }
+    .site-settings-row.is-static {
+      cursor: default;
+    }
+    .site-settings-row-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      flex: none;
+      border-radius: 11px;
+      background: var(--nb-popup-hover);
+      color: var(--nb-popup-icon);
+      overflow: hidden;
+    }
+    .site-settings-row-icon svg {
+      flex: none;
+    }
+    .site-settings-row-icon[data-tone="secure"] { color: #10b981; }
+    .site-settings-row-icon[data-tone="insecure"] { color: #f59e0b; }
+    .site-settings-row-icon[data-tone="system"] { color: #7f8cff; }
+    .site-settings-row-icon[data-tone="local"] { color: #3b82f6; }
+    .site-settings-row-swatch {
+      display: block;
+      width: 14px;
+      height: 14px;
+      border-radius: var(--nb-radius-full, 999px);
+      box-shadow: 0 0 0 1px var(--nb-popup-border);
+    }
+    .site-settings-row-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .site-settings-row-title {
+      min-width: 0;
+      color: var(--nb-popup-text);
+      font-size: var(--nb-text-base, 13px);
+      font-weight: var(--nb-weight-semibold, 600);
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .site-settings-row-status {
+      min-width: 0;
+      color: var(--nb-popup-text-muted);
+      font-size: var(--nb-text-xs, 11px);
+      font-weight: var(--nb-weight-regular, 400);
+      line-height: 1.35;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .site-settings-row .nb-menu__chevron {
+      flex: none;
+      margin-left: auto;
+      color: var(--nb-popup-text-muted);
+    }
+    .site-settings-tools {
+      display: grid;
+      grid-template-columns: repeat(4, 36px);
+      gap: 8px;
+      padding: 4px 4px 2px;
+    }
+    .site-settings-subheader {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 2px 2px;
+    }
+    .site-settings-subtitle {
+      color: var(--nb-popup-text);
+      font-size: var(--nb-text-base, 13px);
+      font-weight: var(--nb-weight-semibold, 600);
+    }
+    .site-settings-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
     /* Collapsed link bar overlay: the real address bar markup (#address-container)
        is shown in a native view above the page so it is never clipped by the
        page WebContentsView. The bar keeps its own userChrome.css skin; only the

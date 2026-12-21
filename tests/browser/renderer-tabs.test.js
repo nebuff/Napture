@@ -8,7 +8,6 @@ let tabsContainer;
 let backBtn;
 let forwardBtn;
 let addressInput;
-let securityBadge;
 let headerBar;
 
 beforeAll(async () => {
@@ -21,7 +20,6 @@ beforeAll(async () => {
   backBtn = document.getElementById('back-btn');
   forwardBtn = document.getElementById('forward-btn');
   addressInput = document.getElementById('address-input');
-  securityBadge = document.getElementById('security-badge');
   headerBar = document.getElementById('header-bar');
 });
 
@@ -130,7 +128,7 @@ describe('Renderer tab management', () => {
       expect(window.activeTabId).toBe(firstId);
       expect(addressInput.value).toBe('https://one.example');
       expect(document.querySelector('#address-display .url-domain').textContent).toBe('one.example/');
-      expect(securityBadge.title).toBe('Connection is secure (HTTPS)');
+      expect(renderer.getSecurityInfo('https://one.example').label).toBe('Connection is secure (HTTPS)');
       expect(window.naptureAPI.switchTab).toHaveBeenLastCalledWith({
         tabId: firstId,
         url: 'https://one.example'
@@ -255,7 +253,7 @@ describe('Renderer tab management', () => {
 
       expect(headerBar.classList.contains('is-welcome-tab')).toBe(true);
       expect(document.body.classList.contains('is-welcome-tab')).toBe(true);
-      expect(securityBadge.title).toBe('Napture System Page');
+      expect(renderer.getSecurityInfo('napture://welcome').label).toBe('Napture System Page');
       expect(addressInput.value).toBe('napture://welcome');
       expect(backBtn.disabled).toBe(true);
       expect(forwardBtn.disabled).toBe(true);
@@ -269,7 +267,7 @@ describe('Renderer tab management', () => {
 
       expect(headerBar.classList.contains('is-welcome-tab')).toBe(false);
       expect(document.body.classList.contains('is-welcome-tab')).toBe(false);
-      expect(securityBadge.title).toBe('Connection is secure (HTTPS)');
+      expect(renderer.getSecurityInfo('https://example.com').label).toBe('Connection is secure (HTTPS)');
     });
   });
 

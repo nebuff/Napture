@@ -233,16 +233,17 @@ describe('link bar Download Media action', () => {
     window.naptureAPI.switchTab = jest.fn();
   });
 
-  it('shows Download Media in the menu built from a YouTube tab', () => {
+  it('shows Download Media in the site settings popup built from a YouTube tab', async () => {
     renderer.createTab('https://www.youtube.com/watch?v=dQw4w9WgXcQ', true);
-    const showContextMenu = jest.fn();
-    window.naptureAPI.showTabContextMenu = showContextMenu;
+    const toggleOmnibarPopup = jest.fn();
+    window.naptureAPI.toggleOmnibarPopup = toggleOmnibarPopup;
 
     button.click();
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
 
-    const [items] = showContextMenu.mock.calls[0];
-    const download = items.find((item) => item && item.label === 'Download Media');
-    expect(download).toBeTruthy();
+    const [call] = toggleOmnibarPopup.mock.calls[0];
+    expect(call.type).toBe('site-settings');
+    expect(call.data.html).toContain('Download Media');
   });
 
   it('starts a download with the active tab URL and the chosen format', () => {

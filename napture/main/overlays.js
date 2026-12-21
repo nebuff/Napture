@@ -122,6 +122,7 @@ function hideOmnibarPopup(win) {
   const wasVisible = !!state.isOmnibarPopupVisible;
   const wasActiveWidgets = state.activeOmnibarPopupType === 'active-widgets';
   const wasLinkbar = state.activeOmnibarPopupType === 'linkbar';
+  const wasSiteSettings = state.activeOmnibarPopupType === 'site-settings';
   state.isOmnibarPopupVisible = false;
   state.activeOmnibarPopupType = null;
   state.pendingOmnibarPopup = null;
@@ -134,6 +135,11 @@ function hideOmnibarPopup(win) {
   // immediately reopen under a stationary pointer after Escape or a tab switch.
   if (wasVisible && wasLinkbar && win.webContents && !win.webContents.isDestroyed()) {
     win.webContents.send('omnibar-popup-action', { action: 'linkbar-close', data: null });
+  }
+  if (wasSiteSettings && win.webContents && !win.webContents.isDestroyed()) {
+    win.webContents.send('omnibar-popup-action', { action: 'site-settings-closed', data: null });
+    // Hand keyboard focus back to the chrome bar after Escape or an outside click.
+    try { win.webContents.focus(); } catch (e) {}
   }
   if (wasLinkbar) {
     hideSuggestionsView(win);
@@ -569,6 +575,7 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
   const winContentBounds = win.getContentBounds ? win.getContentBounds() : win.getBounds();
   const activeWidgets = type === 'active-widgets';
   const linkbar = type === 'linkbar';
+  const siteSettings = type === 'site-settings';
 
   // The Active Widgets menu is already open and the chrome sent a fresh
   // snapshot (a media control was used, artwork changed, ...). Patch the open
@@ -590,11 +597,21 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
     return;
   }
 
+  // Site settings state can change while the popup is open (a permission is
+  // cycled, a blocker is toggled, a submenu opens). Repaint the open popup in
+  // place so it keeps its position and does not replay the open animation.
+  if (siteSettings && state.isOmnibarPopupVisible && state.activeOmnibarPopupType === 'site-settings') {
+    const html = popupData && typeof popupData.html === 'string' ? popupData.html : '';
+    const refreshScript = 'if (window.refreshContent) window.refreshContent(' + JSON.stringify(html) + ');';
+    omnibarPopupView.webContents.executeJavaScript(refreshScript).catch(() => {});
+    return;
+  }
+
   let htmlItems = '';
   let menuItemCount = 0;
   let menuDividerCount = 0;
 
-  if (activeWidgets || linkbar) {
+  if (activeWidgets || linkbar || siteSettings) {
     htmlItems = popupData && typeof popupData.html === 'string' ? popupData.html : '';
   } else if (type === 'downloads') {
     const downloadsMenu = buildDownloadsMenuContent();
@@ -708,11 +725,11 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
 
   const menuWidth = activeWidgets
     ? Math.min(360, Math.max(240, Number(popupData && popupData.width) || 300))
-    : (type === 'containers' ? 260 : 300);
+    : (siteSettings ? 344 : (type === 'containers' ? 260 : 300));
   const requestedHeight = Math.max(120, Number(popupData && popupData.height) || 320);
   const menuHeight = activeWidgets
     ? Math.max(80, Math.min(requestedHeight, Math.max(80, winContentBounds.height - 16)))
-    : menuOuterHeight(menuItemCount, menuDividerCount);
+    : (siteSettings ? Math.min(460, Math.max(120, requestedHeight)) : menuOuterHeight(menuItemCount, menuDividerCount));
 
   let x = winContentBounds.width - menuWidth - 10;
   let y = 54;
@@ -808,11 +825,27 @@ function showOmnibarPopup(win, type, rect, isLight, paletteTokens = null, popupD
     }
   })();`;
 
-  omnibarPopupView.webContents.executeJavaScript(updateScript).catch((err) => {
-    console.error('[OmnibarPopup] executeJavaScript failed:', err);
-    state.omnibarPopupView = null;
-    hideOmnibarPopup(win);
-  });
+  const updatePromise = omnibarPopupView.webContents.executeJavaScript(updateScript);
+  if (siteSettings) {
+    // The popup is keyboard usable from the moment it opens: give the overlay
+    // focus so Tab, arrow keys and Escape reach its controls.
+    updatePromise.then(() => {
+      if (state.isOmnibarPopupVisible && state.activeOmnibarPopupType === 'site-settings' &&
+          omnibarPopupView.webContents && !omnibarPopupView.webContents.isDestroyed()) {
+        try { omnibarPopupView.webContents.focus(); } catch (e) {}
+      }
+    }).catch((err) => {
+      console.error('[OmnibarPopup] executeJavaScript failed:', err);
+      state.omnibarPopupView = null;
+      hideOmnibarPopup(win);
+    });
+  } else {
+    updatePromise.catch((err) => {
+      console.error('[OmnibarPopup] executeJavaScript failed:', err);
+      state.omnibarPopupView = null;
+      hideOmnibarPopup(win);
+    });
+  }
 }
 
 function initContextMenuOverlay(win, state) {

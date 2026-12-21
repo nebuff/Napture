@@ -620,6 +620,11 @@ const TRANSLATIONS = {
     menu_window: 'Window',
 
     // Page actions
+    site_settings: 'Site settings',
+    site_settings_security: 'Security',
+    site_settings_trackers: 'Cookies & Trackers',
+    site_settings_page: 'Page',
+    site_settings_custom_color: 'Custom color',
     this_page: 'this page',
     pick_color_for: 'Pick a color for {domain}…',
     dynamic_background: 'Dynamic Background',
@@ -1609,6 +1614,11 @@ const TRANSLATIONS = {
     menu_window: 'Window',
 
     // Page actions
+    site_settings: 'Site settings',
+    site_settings_security: 'Security',
+    site_settings_trackers: 'Cookies & Trackers',
+    site_settings_page: 'Page',
+    site_settings_custom_color: 'Custom colour',
     this_page: 'this page',
     pick_color_for: 'Pick a colour for {domain}…',
     dynamic_background: 'Dynamic Background',
@@ -2610,6 +2620,11 @@ const TRANSLATIONS = {
     menu_window: 'Window',
 
     // Page actions
+    site_settings: 'Site settingws',
+    site_settings_security: 'Secuwity',
+    site_settings_trackers: 'Cookies & Twackews',
+    site_settings_page: 'Page',
+    site_settings_custom_color: 'Custom cowow',
     this_page: 'this page',
     pick_color_for: 'Pick a cowow fow {domain}… (owo)',
     dynamic_background: 'Dynamic Backgwound',

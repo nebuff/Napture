@@ -8,7 +8,8 @@ const {
   setRendererSetting,
   sendTabContextMenuAction,
   sendPageColorPicked,
-  sendZoomChanged
+  sendZoomChanged,
+  sendOmnibarPopupAction
 } = require('./helpers/renderer-fixture');
 const { readMainSource } = require('./helpers/main-source');
 
@@ -34,6 +35,10 @@ function flattenLabels(items) {
 
 function findTopLevel(items, label) {
   return (items || []).find((item) => item && item.label === label);
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
 }
 
 describe('page-actions menu model', () => {
@@ -232,6 +237,7 @@ describe('link-bar page actions integration', () => {
   });
 
   beforeEach(() => {
+    sendOmnibarPopupAction({ action: 'site-settings-closed', data: null });
     window.tabs = [];
     window.activeTabId = null;
     setRendererSetting('switchToExistingTab', false);
@@ -244,6 +250,7 @@ describe('link-bar page actions integration', () => {
     window.naptureAPI.inspectActiveTab = jest.fn();
     showContextMenu = jest.fn();
     window.naptureAPI.showTabContextMenu = showContextMenu;
+    window.naptureAPI.toggleOmnibarPopup = jest.fn();
   });
 
   it('shows the three-dot button only for real pages', () => {
@@ -286,16 +293,20 @@ describe('link-bar page actions integration', () => {
     delete button.getBoundingClientRect;
   });
 
-  it('opens the nested page actions menu from the button', () => {
+  it('opens the site settings popup from the three-dot button', async () => {
     renderer.createTab('https://docs.example.com/guide', true);
     button.click();
+    await flushMicrotasks();
 
-    expect(showContextMenu).toHaveBeenCalledTimes(1);
-    const [items, coords] = showContextMenu.mock.calls[0];
-    expect(items.some((item) => item.label === 'Page Colors')).toBe(false);
-    const dynamic = items.find((item) => item.label === 'Dynamic Background');
-    expect(dynamic.submenu.some((item) => item.action === 'page-actions-pick-color')).toBe(true);
-    expect(coords).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+    expect(showContextMenu).not.toHaveBeenCalled();
+    expect(window.naptureAPI.toggleOmnibarPopup).toHaveBeenCalledTimes(1);
+    const [call] = window.naptureAPI.toggleOmnibarPopup.mock.calls[0];
+    expect(call.type).toBe('site-settings');
+    expect(call.rect).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+    const html = call.data.html;
+    expect(html).not.toContain('Page Colors');
+    expect(html).toContain('Dynamic Background');
+    expect(html).toContain('page-actions-pick-color');
   });
 
   it('toggles Dynamic Background from the nested menu', () => {
@@ -408,7 +419,7 @@ describe('link-bar page actions wiring', () => {
     expect(addressStart).toBeGreaterThan(-1);
     expect(buttonAt).toBeGreaterThan(addressStart);
     expect(buttonAt).toBeLessThan(addressEnd);
-    expect(shell).toContain('aria-label="Page actions"');
+    expect(shell).toContain('aria-label="Site settings"');
     expect(shell).toContain('<script src="../page-actions.js"></script>');
     expect(shell).toContain('<script src="../custom-background-rules.js"></script>');
     expect(css).toContain('#page-actions-btn');

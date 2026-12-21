@@ -320,7 +320,6 @@ function setupLinkbarOverlay(container, meta) {
   linkbarInputFocused = false;
 
   const display = bar.querySelector('#address-display');
-  const securityBtn = bar.querySelector('#security-badge');
   const containerBtn = bar.querySelector('#container-badge');
   const zoomBtn = bar.querySelector('#zoom-indicator');
   const pageActions = bar.querySelector('#page-actions-btn');
@@ -405,7 +404,6 @@ function setupLinkbarOverlay(container, meta) {
     const anchor = element ? linkbarWindowRect(element.getBoundingClientRect()) : null;
     triggerAction(action, anchor ? { anchor } : null);
   };
-  if (securityBtn) securityBtn.addEventListener('click', sendMenuAction('linkbar-security-menu', securityBtn));
   if (containerBtn) containerBtn.addEventListener('click', sendMenuAction('linkbar-container-menu', containerBtn));
   if (pageActions) pageActions.addEventListener('click', sendMenuAction('linkbar-page-actions-menu', pageActions));
   if (zoomBtn) {
@@ -445,12 +443,13 @@ window.updateContent = function(html, isLight) {
   document.body.dataset.overlayType = overlayType;
   document.documentElement.setAttribute('data-nb-theme', isLight ? 'light' : 'dark');
   const isLinkbar = overlayType === 'linkbar';
+  const isSiteSettings = overlayType === 'site-settings';
   container.className = isLinkbar
     ? 'linkbar-popup-overlay'
     : overlayType === 'active-widgets'
       ? 'active-widgets-overlay animate'
-      : 'nb-menu animate';
-  container.setAttribute('role', (isLinkbar || overlayType === 'active-widgets') ? 'dialog' : 'menu');
+      : (isSiteSettings ? 'nb-menu animate site-settings-menu' : 'nb-menu animate');
+  container.setAttribute('role', (isLinkbar || overlayType === 'active-widgets' || isSiteSettings) ? 'dialog' : 'menu');
   lastOverlayHover = null;
 
   const popupTokens = (window.NaptureSitePalette && window.NaptureSitePalette.POPUP_TOKENS) || [];
@@ -470,6 +469,12 @@ window.updateContent = function(html, isLight) {
   linkbarMeta = null;
   linkbarEditing = false;
   applyMenuFaviconContrast(container);
+  if (isSiteSettings) {
+    const first = container.querySelector('.site-settings button:not([disabled])');
+    if (first && typeof first.focus === 'function') {
+      try { first.focus({ preventScroll: true }); } catch (err) { first.focus(); }
+    }
+  }
   reportHeight(true);
 };
 
@@ -481,8 +486,26 @@ window.refreshContent = function(html) {
   if (isDraggingDownload) return;
   const container = document.getElementById('popup-container');
   if (!container) return;
-    container.innerHTML = html;
+  // Keep keyboard focus and scroll position across a state refresh so a
+  // toggled row or a submenu does not jump the user back to the top.
+  const active = document.activeElement;
+  const focusKey = active && active.getAttribute ? active.getAttribute('data-focus-key') : '';
+  const hadFocus = !!(focusKey && container.contains(active));
+  const scrollTop = container.scrollTop || 0;
+  container.innerHTML = html;
   applyMenuFaviconContrast(container);
+  container.scrollTop = scrollTop;
+  if (hadFocus) {
+    const buttons = container.querySelectorAll('[data-focus-key]');
+    let target = null;
+    buttons.forEach((node) => {
+      if (!target && node.getAttribute('data-focus-key') === focusKey && !node.disabled) target = node;
+    });
+    if (!target) target = container.querySelector('.site-settings button:not([disabled])');
+    if (target && typeof target.focus === 'function') {
+      try { target.focus({ preventScroll: true }); } catch (err) { target.focus(); }
+    }
+  }
   reportHeight(true);
 };
 
@@ -1097,6 +1120,32 @@ document.addEventListener('mousemove', () => {
     }
   }
 }, { passive: true });
+
+// Site settings keyboard navigation: Up/Down step through the popup buttons,
+// Home/End jump to the ends. Escape below closes the popup.
+function siteSettingsFocusables() {
+  const container = document.getElementById('popup-container');
+  if (!container) return [];
+  return Array.from(container.querySelectorAll('.site-settings button:not([disabled])'));
+}
+
+document.addEventListener('keydown', (e) => {
+  if (document.body.dataset.overlayType !== 'site-settings') return;
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+  const items = siteSettingsFocusables();
+  if (!items.length) return;
+  e.preventDefault();
+  const current = document.activeElement;
+  let index = items.indexOf(current);
+  if (e.key === 'Home') index = 0;
+  else if (e.key === 'End') index = items.length - 1;
+  else if (e.key === 'ArrowDown') index = index < 0 ? 0 : (index + 1) % items.length;
+  else index = index < 0 ? items.length - 1 : (index - 1 + items.length) % items.length;
+  const next = items[index];
+  if (next && typeof next.focus === 'function') {
+    try { next.focus({ preventScroll: false }); } catch (err) { next.focus(); }
+  }
+});
 
 // Global escape key listener
 document.addEventListener('keydown', (e) => {

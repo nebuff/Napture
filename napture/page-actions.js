@@ -26,7 +26,32 @@
     reader: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"></path></svg>',
     shield: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>',
     lock: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>',
-    permissions: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 6v6c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6z"></path><path d="m9 12 2 2 4-4"></path></svg>'
+    permissions: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 6v6c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6z"></path><path d="m9 12 2 2 4-4"></path></svg>',
+    bookmark: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"></path></svg>',
+    pen: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>',
+    camera: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>',
+    share: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg>',
+    cookie: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5z"></path><circle cx="8.5" cy="8.5" r="1"></circle><circle cx="12" cy="15" r="1"></circle><circle cx="16" cy="11" r="1"></circle></svg>',
+    download: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>',
+    reload: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>',
+    volume: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>',
+    zoomIn: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="11" y1="8" x2="11" y2="14"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>',
+    zoomOut: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>',
+    zoomReset: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>',
+    code: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>',
+    save: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>',
+    back: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>'
+  };
+
+  const PERMISSION_ICONS = {
+    camera: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"></rect><polygon points="16 10 22 7 22 17 16 14"></polygon></svg>',
+    microphone: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>',
+    location: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>',
+    notifications: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.7 21a2 2 0 0 1-3.4 0"></path></svg>',
+    clipboard: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1"></rect></svg>',
+    bluetooth: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 10 10-5 4V3l5 4L7 17"></path></svg>',
+    'encrypted-media': '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="m10 9 5 3-5 3z"></path></svg>',
+    nfc: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8.5a8 8 0 0 0 0 7"></path><path d="M9.5 6a12 12 0 0 0 0 12"></path><path d="M13 3.5a16 16 0 0 1 0 17"></path></svg>'
   };
 
   const DEFAULT_CONTAINER_ID = 'none';
@@ -339,14 +364,378 @@
     return items;
   }
 
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function safeColor(value) {
+    const raw = String(value || '').trim();
+    return /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\))$/i.test(raw)
+      ? raw
+      : '';
+  }
+
+  function containerLabelFor(containers, currentContainerId) {
+    const current = normalizeContainerId(currentContainerId);
+    if (current === DEFAULT_CONTAINER_ID) return translate('no_container');
+    const found = (Array.isArray(containers) ? containers : []).find((container) => (
+      container && normalizeContainerId(container.id) === current
+    ));
+    return found ? (found.name || found.id) : translate('no_container');
+  }
+
+  function flattenMediaRows(item, prefix, rows) {
+    if (!item) return;
+    const label = prefix ? prefix + ' / ' + (item.label || '') : (item.label || '');
+    if (Array.isArray(item.submenu) && item.submenu.length > 0) {
+      item.submenu.forEach((child) => flattenMediaRows(child, label, rows));
+      return;
+    }
+    if (item.action) {
+      rows.push({
+        key: 'media-' + rows.length,
+        title: label,
+        status: '',
+        icon: ICONS.download,
+        action: item.action,
+        payload: item.payload || null
+      });
+    }
+  }
+
+  /**
+   * Build the view model behind the three-dot site settings popup. The layout
+   * is the browser-popup layout: a row of round quick actions, then titled
+   * sections of round-icon rows. It carries every page action plus the
+   * connection, permission and site-data controls that used to sit behind the
+   * lock badge.
+   */
+  function buildSiteSettingsModel(context) {
+    const ctx = context || {};
+    const url = typeof ctx.url === 'string' ? ctx.url : '';
+    const host = hostFromUrl(url);
+    const domainLabel = host || translate('this_page');
+    const pickLabel = translate('pick_color_for', { domain: domainLabel });
+    const dynamicEnabled = ctx.dynamicBackground !== false;
+    const savedRule = ctx.savedRule && typeof ctx.savedRule === 'object' && ctx.savedRule.color
+      ? ctx.savedRule
+      : null;
+    const securityLabel = ctx.securityLabel || connectionLabel(url);
+    const securityTone = ctx.securityTone || 'unknown';
+    const permissions = Array.isArray(ctx.permissions) ? ctx.permissions : [];
+    const containers = Array.isArray(ctx.containers) ? ctx.containers : [];
+    const currentContainerId = normalizeContainerId(ctx.currentContainerId);
+    const readerActive = !!ctx.readerModeActive;
+    const readerAvailable = !!ctx.readerModeAvailable;
+
+    const quickActions = [
+      {
+        key: 'bookmark',
+        label: translate('bookmark'),
+        icon: ICONS.bookmark,
+        action: 'site-settings-toggle-bookmark',
+        pressed: !!ctx.booked
+      },
+      {
+        key: 'reader',
+        label: readerActive ? translate('exit_reader_mode') : translate('reader_mode'),
+        icon: ICONS.pen,
+        action: 'page-actions-toggle-reader',
+        pressed: readerActive,
+        disabled: !readerAvailable
+      },
+      {
+        key: 'color',
+        label: pickLabel,
+        icon: ICONS.camera,
+        action: 'page-actions-pick-color'
+      },
+      {
+        key: 'share',
+        label: translate('copy_page_address'),
+        icon: ICONS.share,
+        action: 'page-actions-copy-url'
+      }
+    ];
+
+    const sections = [];
+
+    // Security: the old lock-badge connection line, now a status row.
+    sections.push({
+      id: 'security',
+      title: translate('site_settings_security'),
+      rows: [{
+        key: 'connection',
+        type: 'status',
+        title: securityLabel,
+        status: host || url,
+        icon: ICONS.lock,
+        tone: securityTone
+      }]
+    });
+
+    // Permissions: one row per tracked permission with its current decision.
+    if (permissions.length > 0) {
+      sections.push({
+        id: 'permissions',
+        title: translate('permissions_menu'),
+        rows: permissions
+          .filter((permission) => permission && permission.name)
+          .map((permission) => ({
+            key: 'permission-' + permission.name,
+            title: permission.label || permission.name,
+            status: permissionStateLabel(permission.decision),
+            icon: PERMISSION_ICONS[permission.name] || ICONS.permissions,
+            action: 'site-settings-cycle-permission',
+            payload: { name: permission.name },
+            current: permission.decision === 'allow' || permission.decision === 'block' ? permission.decision : 'ask'
+          }))
+      });
+    }
+
+    // Cookies and trackers: the site blocker, AI blocker and per-site data.
+    sections.push({
+      id: 'trackers',
+      title: translate('site_settings_trackers'),
+      rows: [
+        {
+          key: 'adblock',
+          title: translate('adblock_menu'),
+          status: ctx.adblockAllowlisted ? translate('adblock_state_allowlisted') : translate('adblock_state_blocking'),
+          icon: ICONS.shield,
+          action: 'page-actions-toggle-adblock-allowlist',
+          payload: { host }
+        },
+        {
+          key: 'block-ai',
+          title: translate('block_ai_menu_label'),
+          status: ctx.blockAiSupported
+            ? (ctx.blockAiBlocking ? translate('on') : translate('off'))
+            : translate('block_ai_unavailable'),
+          icon: ICONS.sparkles,
+          action: 'page-actions-toggle-block-ai',
+          payload: { host },
+          disabled: !ctx.blockAiSupported
+        },
+        {
+          key: 'clear-cache',
+          title: translate('clear_site_cache'),
+          status: host,
+          icon: ICONS.database,
+          action: 'page-actions-clear-site-cache',
+          payload: { host }
+        },
+        {
+          key: 'clear-cookies',
+          title: translate('clear_site_cookies'),
+          status: host,
+          icon: ICONS.cookie,
+          action: 'page-actions-clear-site-cookies',
+          payload: { host }
+        }
+      ]
+    });
+
+    const pageRows = [
+      {
+        key: 'dynamic-background',
+        title: translate('dynamic_background'),
+        status: (dynamicEnabled ? translate('on') : translate('off')) +
+          (savedRule ? ' · ' + translate('site_settings_custom_color') : ''),
+        icon: ICONS.sparkles,
+        action: 'page-actions-toggle-dynamic'
+      },
+      {
+        key: 'container',
+        title: translate('move_to_container'),
+        status: containerLabelFor(containers, currentContainerId),
+        icon: ICONS.container,
+        action: 'site-settings-open-submenu',
+        payload: { menu: 'containers' },
+        chevron: true
+      }
+    ];
+    if (ctx.mediaDownload) {
+      pageRows.push({
+        key: 'download-media',
+        title: ctx.mediaDownload.label || translate('download_media'),
+        status: '',
+        icon: ICONS.download,
+        action: 'site-settings-open-submenu',
+        payload: { menu: 'media' },
+        chevron: true
+      });
+    }
+
+    sections.push({
+      id: 'page',
+      title: translate('site_settings_page'),
+      rows: pageRows,
+      tools: [
+        { key: 'mute', label: translate('mute_unmute_tab'), icon: ICONS.volume, action: 'page-actions-mute' },
+        { key: 'reload', label: translate('reload_page'), icon: ICONS.reload, action: 'page-actions-reload' },
+        { key: 'zoom-out', label: translate('zoom_out'), icon: ICONS.zoomOut, action: 'page-actions-zoom-out' },
+        { key: 'zoom-in', label: translate('zoom_in'), icon: ICONS.zoomIn, action: 'page-actions-zoom-in' },
+        {
+          key: 'zoom-reset',
+          label: translate('reset_zoom') + ' (' + Math.round(Number(ctx.zoomPercent) || 100) + '%)',
+          icon: ICONS.zoomReset,
+          action: 'page-actions-zoom-reset'
+        },
+        { key: 'inspect', label: translate('inspect_element'), icon: ICONS.inspect, action: 'page-actions-inspect' },
+        { key: 'view-source', label: translate('view_page_source_title'), icon: ICONS.code, action: 'page-actions-view-source' },
+        { key: 'save-as', label: translate('save_page_as'), icon: ICONS.save, action: 'page-actions-save-as' }
+      ]
+    });
+
+    const containerMenu = {
+      title: translate('move_to_container'),
+      rows: [{ id: DEFAULT_CONTAINER_ID, name: translate('no_container'), color: null }]
+        .concat(containers.filter((container) => container && container.id &&
+          normalizeContainerId(container.id) !== DEFAULT_CONTAINER_ID))
+        .map((container) => {
+          const id = normalizeContainerId(container.id);
+          return {
+            key: 'container-' + id,
+            title: container.name || (id === DEFAULT_CONTAINER_ID ? translate('no_container') : id),
+            status: id === currentContainerId ? translate('current') : '',
+            icon: ICONS.container,
+            swatch: safeColor(container.color),
+            action: 'page-actions-move-container',
+            payload: { containerId: id }
+          };
+        })
+    };
+
+    const mediaRows = [];
+    if (ctx.mediaDownload) flattenMediaRows(ctx.mediaDownload, '', mediaRows);
+    const mediaMenu = ctx.mediaDownload ? {
+      title: ctx.mediaDownload.label || translate('download_media'),
+      rows: mediaRows
+    } : null;
+
+    return {
+      url,
+      host,
+      submenu: ctx.submenu || null,
+      quickActions,
+      sections,
+      containerMenu,
+      mediaMenu
+    };
+  }
+
+  function settingsActionAttrs(action, payload, focusKey) {
+    const raw = encodeURIComponent(JSON.stringify({ action, payload: payload || null }));
+    return ' data-action="site-settings-action" data-payload="' + escapeHtml(raw) + '"' +
+      (focusKey ? ' data-focus-key="' + escapeHtml(focusKey) + '"' : '');
+  }
+
+  function renderSiteSettingsRow(row) {
+    const icon = row.swatch
+      ? '<span class="site-settings-row-swatch" style="background:' + escapeHtml(row.swatch) + '"></span>'
+      : (row.icon || '');
+    const iconHtml = '<span class="site-settings-row-icon"' +
+      (row.tone ? ' data-tone="' + escapeHtml(row.tone) + '"' : '') + '>' + icon + '</span>';
+    const statusHtml = row.status
+      ? '<span class="site-settings-row-status">' + escapeHtml(row.status) + '</span>'
+      : '';
+    const copyHtml = '<span class="site-settings-row-copy"><span class="site-settings-row-title">' +
+      escapeHtml(row.title) + '</span>' + statusHtml + '</span>';
+
+    if (row.type === 'status') {
+      return '<div class="site-settings-row is-static" data-focus-key="row:' + escapeHtml(row.key) + '">' +
+        iconHtml + copyHtml + '</div>';
+    }
+
+    const disabled = row.disabled ? ' disabled aria-disabled="true"' : '';
+    const pressed = row.pressed !== undefined ? ' aria-pressed="' + (row.pressed ? 'true' : 'false') + '"' : '';
+    const ariaLabel = row.status && row.title ? row.title + ': ' + row.status : row.title;
+    return '<button type="button" class="site-settings-row"' +
+      settingsActionAttrs(row.action, row.payload, 'row:' + row.key) +
+      ' title="' + escapeHtml(ariaLabel) + '" aria-label="' + escapeHtml(ariaLabel) + '"' +
+      disabled + pressed + '>' + iconHtml + copyHtml +
+      (row.chevron ? '<span class="nb-menu__chevron" aria-hidden="true"></span>' : '') + '</button>';
+  }
+
+  function renderSiteSettingsSubmenu(menu, rows) {
+    if (!menu) return '';
+    const backLabel = translate('go_back');
+    const rowsHtml = rows.map((row) => renderSiteSettingsRow(row)).join('');
+    return '<div class="site-settings" data-site-settings="1">' +
+      '<div class="site-settings-subheader">' +
+        '<button type="button" class="site-settings-back"' +
+          settingsActionAttrs('site-settings-close-submenu', null, 'submenu-back') +
+          ' title="' + escapeHtml(backLabel) + '" aria-label="' + escapeHtml(backLabel) + '">' +
+          ICONS.back + '</button>' +
+        '<span class="site-settings-subtitle">' + escapeHtml(menu.title) + '</span>' +
+      '</div>' +
+      '<div class="site-settings-rows">' + rowsHtml + '</div>' +
+    '</div>';
+  }
+
+  /**
+   * Render the site settings popup markup. The overlay supplies the .nb-menu
+   * glass shell; this fills it with the popup layout and design-system rows.
+   */
+  function renderSiteSettingsHtml(model) {
+    const data = model || {};
+    if (data.submenu === 'containers' && data.containerMenu) {
+      return renderSiteSettingsSubmenu(data.containerMenu, data.containerMenu.rows || []);
+    }
+    if (data.submenu === 'media' && data.mediaMenu) {
+      return renderSiteSettingsSubmenu(data.mediaMenu, data.mediaMenu.rows || []);
+    }
+
+    const quick = (data.quickActions || []).map((action) => {
+      const disabled = action.disabled ? ' disabled aria-disabled="true"' : '';
+      const pressed = action.pressed !== undefined ? ' aria-pressed="' + (action.pressed ? 'true' : 'false') + '"' : '';
+      return '<button type="button" class="site-settings-round"' +
+        settingsActionAttrs(action.action, action.payload, 'quick:' + action.key) +
+        ' title="' + escapeHtml(action.label) + '" aria-label="' + escapeHtml(action.label) + '"' +
+        disabled + pressed + '>' + action.icon + '</button>';
+    }).join('');
+
+    const sections = (data.sections || []).map((section) => {
+      const rows = (section.rows || []).map((row) => renderSiteSettingsRow(row)).join('');
+      const tools = (section.tools || []).length > 0
+        ? '<div class="site-settings-tools" role="group" aria-label="' + escapeHtml(section.title) + '">' +
+          section.tools.map((tool) => (
+            '<button type="button" class="site-settings-tool"' +
+              settingsActionAttrs(tool.action, tool.payload, 'tool:' + tool.key) +
+              ' title="' + escapeHtml(tool.label) + '" aria-label="' + escapeHtml(tool.label) + '">' +
+              tool.icon + '</button>'
+          )).join('') +
+        '</div>'
+        : '';
+      return '<section class="site-settings-section" aria-label="' + escapeHtml(section.title) + '">' +
+        '<div class="nb-menu__group site-settings-heading">' + escapeHtml(section.title) + '</div>' +
+        rows + tools +
+      '</section>';
+    }).join('');
+
+    return '<div class="site-settings" data-site-settings="1">' +
+      '<div class="site-settings-top" role="group" aria-label="' + escapeHtml(translate('site_settings')) + '">' + quick + '</div>' +
+      sections +
+    '</div>';
+  }
+
   return {
     ICONS,
     hostFromUrl,
     normalizeContainerId,
     connectionLabel,
+    permissionStateLabel,
     buildPermissionSubmenu,
     buildPermissionMenu: buildPermissionSubmenu,
     buildPageActionsMenu,
-    buildSecurityMenu
+    buildSecurityMenu,
+    buildSiteSettingsModel,
+    renderSiteSettingsHtml
   };
 });

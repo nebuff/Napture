@@ -7,6 +7,7 @@ const {
   loadRendererFixture,
   setRendererSetting,
   sendTabContextMenuAction,
+  sendOmnibarPopupAction,
   sendReaderModeState
 } = require('./helpers/renderer-fixture');
 const { readMainSource } = require('./helpers/main-source');
@@ -510,6 +511,7 @@ describe('reader mode in the link-bar menu', () => {
   });
 
   beforeEach(() => {
+    sendOmnibarPopupAction({ action: 'site-settings-closed', data: null });
     setRendererSetting('switchToExistingTab', false);
     setRendererSetting('customBackgroundRules', '[]');
     setRendererSetting('dynamicBackground', true);
@@ -517,17 +519,20 @@ describe('reader mode in the link-bar menu', () => {
     window.naptureAPI.switchTab = jest.fn();
     window.naptureAPI.toggleReaderMode = jest.fn(() => Promise.resolve({ ok: true, active: true, available: true }));
     window.naptureAPI.showTabContextMenu = jest.fn();
+    window.naptureAPI.toggleOmnibarPopup = jest.fn();
   });
 
-  it('shows Reader Mode once the page reports an article', () => {
+  it('shows Reader Mode once the page reports an article', async () => {
     const tabId = createTab('https://docs.example.com/guide', true);
     sendReaderModeState({ tabId, available: true, active: false });
 
     button.click();
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
 
-    const [items] = window.naptureAPI.showTabContextMenu.mock.calls[0];
-    expect(items.some((item) => item.action === 'page-actions-toggle-reader')).toBe(true);
-    expect(items.find((item) => item.action === 'page-actions-toggle-reader').label).toBe('Reader Mode');
+    const [call] = window.naptureAPI.toggleOmnibarPopup.mock.calls[0];
+    const html = call.data.html;
+    expect(html).toContain('page-actions-toggle-reader');
+    expect(html).toContain('title="Reader Mode"');
   });
 
   it('opens reader mode from the menu action', () => {
@@ -538,13 +543,14 @@ describe('reader mode in the link-bar menu', () => {
     expect(window.naptureAPI.toggleReaderMode).toHaveBeenCalledTimes(1);
   });
 
-  it('labels the entry Exit Reader Mode while the view is open', () => {
+  it('labels the entry Exit Reader Mode while the view is open', async () => {
     const tabId = createTab('https://docs.example.com/guide', true);
     sendReaderModeState({ tabId, available: true, active: true });
 
     button.click();
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
 
-    const [items] = window.naptureAPI.showTabContextMenu.mock.calls[0];
-    expect(items.find((item) => item.action === 'page-actions-toggle-reader').label).toBe('Exit Reader Mode');
+    const [call] = window.naptureAPI.toggleOmnibarPopup.mock.calls[0];
+    expect(call.data.html).toContain('title="Exit Reader Mode"');
   });
 });

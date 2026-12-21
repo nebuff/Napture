@@ -34,9 +34,10 @@ module.exports = function registerOmnibarPopupIpc(deps) {
     if (!state) return;
 
     // The Active Widgets menu and the collapsed link bar are hover surfaces.
-    // Re-showing them refreshes the content instead of dismissing it while the
-    // pointer is still on it.
-    if (state.isOmnibarPopupVisible && state.activeOmnibarPopupType === type && type !== 'active-widgets' && type !== 'linkbar') {
+    // The site settings popup refreshes in place when its state changes. For
+    // all three, re-showing refreshes the content instead of dismissing it.
+    const refreshesInPlace = type === 'active-widgets' || type === 'linkbar' || type === 'site-settings';
+    if (state.isOmnibarPopupVisible && state.activeOmnibarPopupType === type && !refreshesInPlace) {
       hideOmnibarPopup(win);
       return;
     }
@@ -150,7 +151,7 @@ module.exports = function registerOmnibarPopupIpc(deps) {
     'resume-download',
     'cancel-download',
     'active-widget-click',
-    'linkbar-security-menu',
+    'site-settings-action',
     'linkbar-container-menu',
     'linkbar-page-actions-menu',
     'linkbar-permission-menu',

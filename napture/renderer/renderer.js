@@ -132,6 +132,7 @@ if (window.naptureAPI && typeof window.naptureAPI.onLanguageChanged === 'functio
       uiI18n.setActiveLanguage(uiLang);
     }
     applyTranslations(document);
+    refreshSiteSettingsPopup();
     if (typeof refreshTabTooltips === 'function') refreshTabTooltips();
     if (typeof updateContainerBadge === 'function') updateContainerBadge();
     if (typeof renderSidebarBottom === 'function') renderSidebarBottom();
@@ -244,6 +245,7 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.getS
         }
         window.currentSettings = currentSettings;
         applySettingsToUI();
+        if (typeof refreshSiteSettingsPopup === 'function') refreshSiteSettingsPopup();
         if (currentSettings.inlineAutocomplete === false) {
           clearInlineCompletion();
         }
@@ -3287,6 +3289,7 @@ function refreshSitePermissions(force) {
       if (result.host && context.host && result.host !== context.host) return sitePermissionsState.list;
       sitePermissionsState = { key, list: result.permissions, token };
       renderPermissionBadges();
+      refreshSiteSettingsPopup();
       return result.permissions;
     })
     .catch(() => sitePermissionsState.list);
@@ -3317,6 +3320,7 @@ function refreshAdblockSiteState(force) {
       if (!result || result.ok === false || !result.host) return adblockSiteState.allowlisted;
       if (context.host && result.host !== context.host) return adblockSiteState.allowlisted;
       adblockSiteState = { key, allowlisted: !!result.allowlisted, token };
+      refreshSiteSettingsPopup();
       return adblockSiteState.allowlisted;
     })
     .catch(() => adblockSiteState.allowlisted);
@@ -3354,6 +3358,7 @@ function refreshBlockAiSiteState(force) {
         blocking: !!result.blocking,
         token
       };
+      refreshSiteSettingsPopup();
       return blockAiSiteState.blocking;
     })
     .catch(() => blockAiSiteState.blocking);
@@ -3374,45 +3379,179 @@ function openPermissionMenu(anchor, anchorRect) {
   }
 }
 
-// The lock badge owns the connection state plus the permission and per-site
-// data rows, so the three-dot menu can stay about the page itself.
-// Both menus dispatch the same page-actions-* actions.
-function buildSecurityMenuItems() {
+// The three-dot button opens one site settings popup for the current site.
+// The old lock badge is gone; its connection, permissions and site-data rows
+// now live in the same popup as the page actions.
+let siteSettingsOpen = false;
+let siteSettingsSubmenu = null;
+let siteSettingsLastRect = null;
+
+function isActivePageBookmarked() {
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
-  if (!window.NapturePageActions || typeof window.NapturePageActions.buildSecurityMenu !== 'function') return [];
-  return window.NapturePageActions.buildSecurityMenu({
-    url: activeTab ? activeTab.url : '',
-    permissions: sitePermissionsState.list
-  });
-}
-
-function openSecurityMenu(anchorRect) {
-  if (isToolbarCustomizing) return;
-  const rect = anchorRect || (securityBadge && securityBadge.getBoundingClientRect());
-  if (!rect) return;
-  const showMenu = () => {
-    const items = buildSecurityMenuItems();
-    if (!items.length) return;
-    if (typeof closeAllPopups === 'function') closeAllPopups(securityBadge || 'linkbar-security-menu', { keepOmnibarPopup: linkbarOverlayOpen });
-    if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
-      window.naptureAPI.showTabContextMenu(items, {
-        x: Math.max(8, Math.round(rect.left)),
-        y: Math.round(rect.bottom + 6)
-      });
-    }
+  if (!activeTab || !activeTab.url) return false;
+  const list = (typeof window !== 'undefined' && Array.isArray(window.customBookmarks)) ? window.customBookmarks : [];
+  if (typeof window.findBookmarkByUrl === 'function') {
+    const found = window.findBookmarkByUrl(list, activeTab.url);
+    return !!(found && found.item);
+  }
+  let found = false;
+  const walk = (nodes) => {
+    (Array.isArray(nodes) ? nodes : []).forEach((item) => {
+      if (!item || found) return;
+      if (item.url === activeTab.url) found = true;
+      else if (Array.isArray(item.children)) walk(item.children);
+    });
   };
-  // The Permissions rows come from the cached per-site list. Re-ask before
-  // building the menu so a site whose first refresh landed before the window
-  // had an active tab still gets its Permissions submenu.
-  refreshSitePermissions(true).then(showMenu, showMenu);
+  walk(list);
+  return found;
 }
 
-if (securityBadge) {
-  securityBadge.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openSecurityMenu();
+function removeBookmarkByUrl(nodes, targetUrl) {
+  if (!Array.isArray(nodes)) return false;
+  for (let i = nodes.length - 1; i >= 0; i -= 1) {
+    const item = nodes[i];
+    if (!item) continue;
+    if (item.url === targetUrl) {
+      nodes.splice(i, 1);
+      return true;
+    }
+    if (Array.isArray(item.children) && removeBookmarkByUrl(item.children, targetUrl)) return true;
+  }
+  return false;
+}
+
+function toggleActivePageBookmark() {
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  if (!activeTab || !activeTab.url) return;
+  let list = (typeof window !== 'undefined' && Array.isArray(window.customBookmarks)) ? window.customBookmarks : null;
+  if (!list) {
+    list = [];
+    if (typeof window !== 'undefined') window.customBookmarks = list;
+  }
+  let removed = false;
+  if (typeof window.findBookmarkByUrl === 'function' && window.findBookmarkByUrl(list, activeTab.url)) {
+    removed = removeBookmarkByUrl(list, activeTab.url);
+  } else {
+    removed = removeBookmarkByUrl(list, activeTab.url);
+  }
+  if (!removed) {
+    list.push({
+      id: 'b-' + Date.now(),
+      type: 'link',
+      title: activeTab.title || activeTab.url,
+      url: activeTab.url,
+      favicon: activeTab.favicon || null,
+      tabId: activeTab.id,
+      containerId: resolveStoredContainerId(activeTab.containerId, activeTab.url)
+    });
+  }
+  if (typeof window.saveBookmarks === 'function') window.saveBookmarks();
+  if (typeof window.renderCustomBookmarks === 'function') window.renderCustomBookmarks();
+  if (typeof window.updateActiveBookmark === 'function') window.updateActiveBookmark();
+  if (activeTab && activeTab.id === activeTabId && typeof renderTabs === 'function') renderTabs();
+}
+
+function cycleSitePermission(name) {
+  const current = (sitePermissionsState.list || []).find((permission) => permission && permission.name === name);
+  const decision = current && current.decision === 'block'
+    ? 'allow'
+    : (current && current.decision === 'allow' ? 'ask' : 'block');
+  updateSitePermission(name, decision).then(() => refreshSiteSettingsPopup());
+}
+
+function buildActiveSiteSettingsHtml() {
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  if (!activeTab || !window.NapturePageActions) return '';
+  const url = activeTab.url || '';
+  const security = getSecurityInfo(url, activeTab.securityState);
+  const host = window.NapturePageActions.hostFromUrl(url);
+  const rules = readCustomBackgroundRules();
+  const ruleApi = window.NaptureCustomBackgroundRules;
+  const savedRule = ruleApi && typeof ruleApi.findRuleForUrl === 'function' ? ruleApi.findRuleForUrl(rules, url) : null;
+  const mediaOptions = window.NaptureMediaDownloadOptions;
+  const mediaDownload = mediaOptions && typeof mediaOptions.buildDownloadMediaMenu === 'function'
+    ? mediaOptions.buildDownloadMediaMenu(url)
+    : null;
+  const model = window.NapturePageActions.buildSiteSettingsModel({
+    url,
+    securityLabel: security.label,
+    securityTone: security.tone,
+    permissions: sitePermissionsState.list,
+    adBlockAllowlisted: !!host && adblockSiteState.key === host && adblockSiteState.allowlisted,
+    blockAiSupported: !!host && blockAiSiteState.key === host && blockAiSiteState.supported,
+    blockAiBlocking: !!host && blockAiSiteState.key === host && blockAiSiteState.blocking,
+    dynamicBackground: currentSettings.dynamicBackground !== false,
+    savedRule,
+    containers: containerList,
+    currentContainerId: normalizeContainerId(activeTab.containerId),
+    readerModeAvailable: !!activeTab.readerModeAvailable,
+    readerModeActive: !!activeTab.readerModeActive,
+    booked: isActivePageBookmarked(),
+    zoomPercent: activeZoomPercent,
+    mediaDownload,
+    submenu: siteSettingsSubmenu
   });
+  return typeof window.NapturePageActions.renderSiteSettingsHtml === 'function'
+    ? window.NapturePageActions.renderSiteSettingsHtml(model)
+    : '';
+}
+
+function refreshSiteSettingsPopup() {
+  if (!siteSettingsOpen) return;
+  const html = buildActiveSiteSettingsHtml();
+  if (!html) return;
+  if (window.naptureAPI && typeof window.naptureAPI.toggleOmnibarPopup === 'function') {
+    window.naptureAPI.toggleOmnibarPopup({
+      type: 'site-settings',
+      rect: siteSettingsLastRect,
+      data: { html }
+    });
+  }
+}
+
+function hideSiteSettingsPopup() {
+  siteSettingsOpen = false;
+  siteSettingsSubmenu = null;
+  if (window.naptureAPI && typeof window.naptureAPI.hideOmnibarPopup === 'function') {
+    window.naptureAPI.hideOmnibarPopup();
+  }
+}
+
+function handleSiteSettingsAction(action, payload) {
+  if (!action) return;
+  if (action === 'site-settings-toggle-bookmark') {
+    toggleActivePageBookmark();
+    refreshSiteSettingsPopup();
+    return;
+  }
+  if (action === 'site-settings-cycle-permission') {
+    cycleSitePermission(payload && payload.name);
+    return;
+  }
+  if (action === 'site-settings-open-submenu') {
+    siteSettingsSubmenu = (payload && payload.menu) || null;
+    refreshSiteSettingsPopup();
+    return;
+  }
+  if (action === 'site-settings-close-submenu') {
+    siteSettingsSubmenu = null;
+    refreshSiteSettingsPopup();
+    return;
+  }
+  if (action.indexOf('page-actions-') === 0) {
+    handlePageAction(action, payload);
+    if (action === 'page-actions-inspect' || action === 'page-actions-view-source' ||
+        action === 'page-actions-save-as' || action === 'page-actions-manage-containers' ||
+        action === 'page-actions-pick-color' || action === 'page-actions-toggle-reader') {
+      hideSiteSettingsPopup();
+      return;
+    }
+    if (action === 'page-actions-move-container') {
+      hideSiteSettingsPopup();
+      return;
+    }
+    refreshSiteSettingsPopup();
+  }
 }
 
 function updateSitePermission(name, decision) {
@@ -3429,6 +3568,7 @@ function updateSitePermission(name, decision) {
         renderPermissionBadges();
       }
       refreshSitePermissions(true);
+      refreshSiteSettingsPopup();
       showToast(t('permission_updated'));
       return result;
     })
@@ -3442,20 +3582,54 @@ function openPageActionsMenu(anchorRect) {
   if (isToolbarCustomizing) return;
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   if (!activeTab || isWelcomeUrl(activeTab.url) || isInternalUrl(activeTab.url)) return;
-  // The cached list is kept current on every navigation and by the
-  // site-data-changed broadcast, so the menu opens without a round trip.
-  const items = buildPageActionsMenuItems();
-  if (!items.length) return;
-  const rect = anchorRect || (pageActionsBtn && pageActionsBtn.getBoundingClientRect());
-  if (!rect) return;
-
-  if (typeof closeAllPopups === 'function') closeAllPopups(pageActionsBtn || 'linkbar-page-actions-menu', { keepOmnibarPopup: linkbarOverlayOpen });
-  if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
-    window.naptureAPI.showTabContextMenu(items, {
-      x: Math.max(8, Math.round(rect.right - 215)),
-      y: Math.round(rect.bottom + 6)
-    });
+  if (siteSettingsOpen) {
+    hideSiteSettingsPopup();
+    return;
   }
+  const rawRect = anchorRect || (pageActionsBtn && pageActionsBtn.getBoundingClientRect());
+  if (!rawRect) return;
+  const rect = {
+    x: rawRect.left,
+    y: rawRect.top,
+    top: rawRect.top,
+    bottom: rawRect.bottom,
+    left: rawRect.left,
+    right: rawRect.right,
+    width: rawRect.width != null ? rawRect.width : Math.max(0, rawRect.right - rawRect.left),
+    height: rawRect.height != null ? rawRect.height : Math.max(0, rawRect.bottom - rawRect.top)
+  };
+  siteSettingsSubmenu = null;
+  siteSettingsLastRect = rect;
+
+  const showPopup = () => {
+    const html = buildActiveSiteSettingsHtml();
+    if (!html) return;
+    if (window.naptureAPI && typeof window.naptureAPI.toggleOmnibarPopup === 'function') {
+      siteSettingsOpen = true;
+      window.naptureAPI.toggleOmnibarPopup({
+        type: 'site-settings',
+        rect,
+        data: { html }
+      });
+      return;
+    }
+    const items = buildPageActionsMenuItems();
+    if (!items.length) return;
+    if (typeof closeAllPopups === 'function') closeAllPopups(pageActionsBtn || 'linkbar-page-actions-menu', { keepOmnibarPopup: linkbarOverlayOpen });
+    if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+      window.naptureAPI.showTabContextMenu(items, {
+        x: Math.max(8, Math.round(rect.right - 215)),
+        y: Math.round(rect.bottom + 6)
+      });
+    }
+  };
+  // Re-ask for live permission, blocker and AI-blocker state before the menu
+  // paints so a first refresh that landed before the active tab is not stale.
+  Promise.all([
+    refreshSitePermissions(true),
+    refreshAdblockSiteState(true),
+    refreshBlockAiSiteState(true)
+  ]).then(showPopup, showPopup);
 }
 
 function setCustomBackgroundRules(rules) {
@@ -3488,6 +3662,7 @@ function handlePageAction(action, payload) {
         window.naptureAPI.saveSetting('dynamicBackground', next);
       }
       applySettingsToUI();
+      refreshSiteSettingsPopup();
       break;
     }
     case 'page-actions-pick-color':
@@ -3512,6 +3687,7 @@ function handlePageAction(action, payload) {
       }
       if (!ruleId) break;
       setCustomBackgroundRules(api.removeRule(readCustomBackgroundRules(), ruleId));
+      refreshSiteSettingsPopup();
       break;
     }
     case 'page-actions-set-permission':
@@ -3533,6 +3709,7 @@ function handlePageAction(action, payload) {
         }
         adblockSiteState = { key: host, allowlisted: next, token: adblockSiteState.token };
         refreshAdblockSiteState(true);
+        refreshSiteSettingsPopup();
         showToast(next
           ? t('adblock_allowlist_added', { host })
           : t('adblock_allowlist_removed', { host }));
@@ -3558,6 +3735,7 @@ function handlePageAction(action, payload) {
         }
         blockAiSiteState = { key: host, supported: true, blocking: next, token: blockAiSiteState.token };
         refreshBlockAiSiteState(true);
+        refreshSiteSettingsPopup();
         showToast(next
           ? t('block_ai_site_enabled', { host })
           : t('block_ai_site_disabled', { host }));
@@ -3655,6 +3833,7 @@ function handlePageAction(action, payload) {
           activeTab.readerModeAvailable = result.available !== false;
           activeTab.readerModeActive = !!result.active;
         }
+        refreshSiteSettingsPopup();
       }).catch(() => {
         showToast(t('reader_mode_failed'));
       });
@@ -3675,9 +3854,11 @@ if (pageActionsBtn) {
 // the new state in the badge row immediately.
 if (window.naptureAPI && typeof window.naptureAPI.onSiteDataChanged === 'function') {
   window.naptureAPI.onSiteDataChanged(() => {
-    refreshSitePermissions(true);
-    refreshAdblockSiteState(true);
-    refreshBlockAiSiteState(true);
+    Promise.all([
+      refreshSitePermissions(true),
+      refreshAdblockSiteState(true),
+      refreshBlockAiSiteState(true)
+    ]).then(refreshSiteSettingsPopup, refreshSiteSettingsPopup);
   });
 }
 
@@ -4502,30 +4683,35 @@ function getErrorSecurityState(url) {
   }
 }
 
-function updateSecurityIcon(url, securityState) {
-  let label;
-  const state = securityState || getErrorSecurityState(url);
+function getSecurityInfo(url, securityState) {
+  const value = typeof url === 'string' ? url : '';
+  const state = securityState || getErrorSecurityState(value);
   if (state === 'certificate-error') {
-    securityBadge.style.color = '#f59e0b';
-    label = t('security_not_secure_certificate');
-  } else if (state === 'connection-error') {
-    securityBadge.style.color = '#f59e0b';
-    label = t('error_site_unreachable');
-  } else if (url.startsWith('https://')) {
-    securityBadge.style.color = '#10b981';
-    label = t('security_secure_https');
-  } else if (url.startsWith('napture://')) {
-    securityBadge.style.color = '#7f8cff';
-    label = t('security_system_page');
-  } else if (url.startsWith('file://')) {
-    securityBadge.style.color = '#3b82f6';
-    label = t('security_local_file');
-  } else {
-    securityBadge.style.color = '#f59e0b';
-    label = t('security_not_secure_http');
+    return { label: t('security_not_secure_certificate'), tone: 'insecure', color: '#f59e0b' };
   }
-  securityBadge.title = label;
-  securityBadge.setAttribute('aria-label', label);
+  if (state === 'connection-error') {
+    return { label: t('error_site_unreachable'), tone: 'insecure', color: '#f59e0b' };
+  }
+  if (value.startsWith('https://')) {
+    return { label: t('security_secure_https'), tone: 'secure', color: '#10b981' };
+  }
+  if (value.startsWith('napture://')) {
+    return { label: t('security_system_page'), tone: 'system', color: '#7f8cff' };
+  }
+  if (value.startsWith('file://')) {
+    return { label: t('security_local_file'), tone: 'local', color: '#3b82f6' };
+  }
+  return { label: t('security_not_secure_http'), tone: 'insecure', color: '#f59e0b' };
+}
+
+function updateSecurityIcon(url, securityState) {
+  const info = getSecurityInfo(url, securityState);
+  if (securityBadge) {
+    securityBadge.style.color = info.color;
+    securityBadge.title = info.label;
+    securityBadge.setAttribute('aria-label', info.label);
+  }
+  return info;
 }
 
 function updateNavButtons(canGoBack, canGoForward) {
@@ -4904,6 +5090,7 @@ function updateZoomIndicator(percent) {
   const value = Number(percent);
   const rounded = Number.isFinite(value) && value > 0 ? Math.round(value) : 100;
   activeZoomPercent = rounded;
+  refreshSiteSettingsPopup();
   applyLinkbarFit();
 }
 
@@ -5178,10 +5365,6 @@ function buildLinkbarPopupHtml(side) {
   const url = (activeTab && activeTab.url) || (addressInput && addressInput.value) || '';
   const translated = typeof t === 'function' ? t('search_or_type_url') : '';
   const placeholder = escapeHtml(translated && translated !== 'search_or_type_url' ? translated : 'Search or type URL...');
-  const lockSvg = '<svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>';
-  const securityHtml = securityBadge
-    ? securityBadge.outerHTML
-    : '<button type="button" class="address-icon" id="security-badge" aria-haspopup="menu" title="Site information" aria-label="Site information">' + lockSvg + '</button>';
   const containerBadgeHtml = containerBadgeEl ? containerBadgeEl.outerHTML : '';
   let displayHtml = addressDisplay ? addressDisplay.innerHTML : '';
   if (!displayHtml) {
@@ -5196,7 +5379,6 @@ function buildLinkbarPopupHtml(side) {
     : '<div id="loading-indicator" class="loading-spinner hidden"></div>';
   const pageActionsHtml = pageActionsBtn ? pageActionsBtn.outerHTML : '';
   return '<div id="address-container" data-side="' + (side === 'right' ? 'right' : 'left') + '">' +
-    securityHtml +
     containerBadgeHtml +
     '<div id="address-display" class="address-display">' + displayHtml + '</div>' +
     '<input type="text" id="address-input" class="hidden" placeholder="' + placeholder + '" autocomplete="off" value="' + escapeHtml(String(url)) + '">' +
@@ -6811,8 +6993,12 @@ function closeAllPopups(exceptPanel = null, options = {}) {
   if (omnibarDownloadsPopup && omnibarDownloadsPopup !== exceptPanel) omnibarDownloadsPopup.classList.add('hidden');
   if (omnibarHistoryPopup && omnibarHistoryPopup !== exceptPanel) omnibarHistoryPopup.classList.add('hidden');
 
-  if (!options.keepOmnibarPopup && window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
-    window.naptureAPI.hideOmnibarPopup();
+  if (!options.keepOmnibarPopup) {
+    siteSettingsOpen = false;
+    siteSettingsSubmenu = null;
+    if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
+      window.naptureAPI.hideOmnibarPopup();
+    }
   }
   if (window.naptureAPI && window.naptureAPI.hideExtensionPopup) {
     window.naptureAPI.hideExtensionPopup();
@@ -10136,7 +10322,9 @@ document.addEventListener('click', (e) => {
   // dismiss the very overlay the user is still hovering.
   const forwardedActiveWidgetClick = !!window.__naptureActiveWidgetClick;
   if (!forwardedActiveWidgetClick && window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
-    if (!e.target.closest('#toolbar-downloads-btn') && !e.target.closest('#downloads-btn') && !e.target.closest('#toolbar-history-btn') && !e.target.closest('#history-btn')) {
+    if (!e.target.closest('#page-actions-btn') && !e.target.closest('#toolbar-downloads-btn') && !e.target.closest('#downloads-btn') && !e.target.closest('#toolbar-history-btn') && !e.target.closest('#history-btn')) {
+      siteSettingsOpen = false;
+      siteSettingsSubmenu = null;
       window.naptureAPI.hideOmnibarPopup();
     }
   }
@@ -10180,9 +10368,13 @@ if (window.naptureAPI && window.naptureAPI.onOmnibarPopupAction) {
       lastCollapsedLinkbarOpenAt = Date.now();
       return;
     }
-    if (action === 'linkbar-security-menu') {
-      // The link bar stays open while its own menu is in use.
-      openSecurityMenu(data && data.anchor);
+    if (action === 'site-settings-action' && data && data.action) {
+      handleSiteSettingsAction(data.action, data.payload);
+      return;
+    }
+    if (action === 'site-settings-closed') {
+      siteSettingsOpen = false;
+      siteSettingsSubmenu = null;
       return;
     }
     if (action === 'linkbar-page-actions-menu') {
@@ -10429,6 +10621,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     formatUrlDisplay,
     updateAddressBarDisplay,
+    getSecurityInfo,
     updateSecurityIcon,
     isInternalUrl,
     handleAddressSubmit,

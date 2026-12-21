@@ -6,14 +6,12 @@ const { loadRendererFixture, setRendererSetting } = require('./helpers/renderer-
 let renderer;
 let addressInput;
 let addressDisplay;
-let securityBadge;
 
 beforeAll(() => {
   jest.useFakeTimers();
   renderer = loadRendererFixture();
   addressInput = document.getElementById('address-input');
   addressDisplay = document.getElementById('address-display');
-  securityBadge = document.getElementById('security-badge');
 });
 
 afterAll(() => {
@@ -25,8 +23,6 @@ beforeEach(() => {
   addressInput.value = '';
   addressInput.blur();
   addressDisplay.innerHTML = '';
-  securityBadge.style.color = '';
-  securityBadge.title = '';
 });
 
 describe('Renderer address display', () => {
@@ -124,24 +120,27 @@ describe('Renderer address display', () => {
     });
   });
 
-  describe('security badge', () => {
+  describe('security info', () => {
     it('describes https connections as secure', () => {
-      renderer.updateSecurityIcon('https://example.com/');
-
-      expect(securityBadge.title).toBe('Connection is secure (HTTPS)');
-      expect(securityBadge.style.color).toBe('rgb(16, 185, 129)');
+      expect(renderer.getSecurityInfo('https://example.com/')).toEqual({
+        label: 'Connection is secure (HTTPS)',
+        tone: 'secure',
+        color: '#10b981'
+      });
     });
 
     it.each([
-      ['napture://settings', 'Napture System Page', 'rgb(127, 140, 255)'],
-      ['file:///tmp/notes.txt', 'Local System File', 'rgb(59, 130, 246)'],
-      ['http://example.com/', 'Connection is not secure (HTTP)', 'rgb(245, 158, 11)'],
-      ['ftp://example.com/', 'Connection is not secure (HTTP)', 'rgb(245, 158, 11)']
-    ])('describes %s with the right badge', (url, title, color) => {
-      renderer.updateSecurityIcon(url);
+      ['napture://settings', 'Napture System Page', 'system', '#7f8cff'],
+      ['file:///tmp/notes.txt', 'Local System File', 'local', '#3b82f6'],
+      ['http://example.com/', 'Connection is not secure (HTTP)', 'insecure', '#f59e0b'],
+      ['ftp://example.com/', 'Connection is not secure (HTTP)', 'insecure', '#f59e0b']
+    ])('describes %s with the right security info', (url, label, tone, color) => {
+      expect(renderer.getSecurityInfo(url)).toEqual({ label, tone, color });
+    });
 
-      expect(securityBadge.title).toBe(title);
-      expect(securityBadge.style.color).toBe(color);
+    it('uses error states before the URL scheme', () => {
+      expect(renderer.getSecurityInfo('https://example.com/', 'certificate-error').tone).toBe('insecure');
+      expect(renderer.getSecurityInfo('https://example.com/', 'connection-error').label).toBe('Site Unreachable');
     });
   });
 

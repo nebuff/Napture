@@ -3,7 +3,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { loadRendererFixture, setRendererSetting } = require('./helpers/renderer-fixture');
+const { loadRendererFixture, setRendererSetting, sendOmnibarPopupAction } = require('./helpers/renderer-fixture');
 
 const root = path.join(__dirname, '..', '..');
 const siteData = require(path.join(root, 'napture', 'site-data'));
@@ -181,10 +181,13 @@ describe('link-bar permission badge wiring', () => {
     expect(renderer).toContain('function renderPermissionBadges()');
     expect(renderer).toContain('function refreshSitePermissions(force)');
     expect(renderer).toMatch(/function openPermissionMenu\(/);
-    expect(renderer).toMatch(/function openSecurityMenu\(/);
-    expect(renderer).toContain('NapturePageActions.buildSecurityMenu');
+    expect(renderer).toMatch(/function buildActiveSiteSettingsHtml\(/);
+    expect(renderer).toContain('NapturePageActions.buildSiteSettingsModel');
     expect(renderer).toContain('buildPermissionMenu');
-    expect(shell).toContain('id="security-badge"');
+    // The old lock badge is gone; its rows live in the three-dot popup.
+    expect(shell).not.toContain('id="security-badge"');
+    expect(renderer).not.toContain('function openSecurityMenu');
+    expect(shell).toContain('data-i18n-aria-label="site_settings"');
     expect(shell).toContain('aria-haspopup="menu"');
     expect(renderer).toContain('updateSitePermission');
     expect(renderer).toContain("case 'page-actions-set-permission'");
@@ -205,7 +208,7 @@ describe('permission badges in the chrome renderer', () => {
   // Opening the lock menu re-asks the main process first, which chains a few
   // promise hops on top of the IPC result.
   async function flushMicrotasks() {
-    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
   }
 
   beforeAll(async () => {
@@ -220,6 +223,7 @@ describe('permission badges in the chrome renderer', () => {
   });
 
   beforeEach(() => {
+    sendOmnibarPopupAction({ action: 'site-settings-closed', data: null });
     window.tabs = [];
     window.activeTabId = null;
     setRendererSetting('switchToExistingTab', false);
@@ -227,6 +231,7 @@ describe('permission badges in the chrome renderer', () => {
     window.naptureAPI.switchTab = jest.fn();
     window.naptureAPI.saveSetting = jest.fn();
     window.naptureAPI.showTabContextMenu = jest.fn();
+    window.naptureAPI.toggleOmnibarPopup = jest.fn();
     window.naptureAPI.setSitePermission = jest.fn(() => Promise.resolve({ ok: true, permissions: [] }));
     window.naptureAPI.getSitePermissions = jest.fn(() => Promise.resolve({
       host: 'discord.com',
@@ -250,25 +255,32 @@ describe('permission badges in the chrome renderer', () => {
     expect(rows[0].classList.contains('is-entering')).toBe(true);
   });
 
-  it('opens the connection, permissions and site-data menu from the lock badge', async () => {
+  it('opens the connection, permissions and site-data rows from the three-dot popup', async () => {
     renderer.createTab('https://discord.com/channels/1', true);
     await Promise.resolve();
     await Promise.resolve();
 
-    document.getElementById('security-badge').click();
+    document.getElementById('page-actions-btn').click();
     await flushMicrotasks();
 
-    const [items, coords] = window.naptureAPI.showTabContextMenu.mock.calls[0];
-    expect(items[0]).toEqual(expect.objectContaining({ label: 'Connection is secure (HTTPS)' }));
-    expect(items.some((item) => item.label === 'Permissions')).toBe(true);
-    expect(items.some((item) => item.label === 'Site Data')).toBe(true);
-    expect(coords).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+    expect(window.naptureAPI.toggleOmnibarPopup).toHaveBeenCalledTimes(1);
+    const [call] = window.naptureAPI.toggleOmnibarPopup.mock.calls[0];
+    expect(call.type).toBe('site-settings');
+    expect(call.rect).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+    const html = call.data.html;
+    expect(html).toContain('Connection is secure (HTTPS)');
+    expect(html).toContain('Permissions');
+    expect(html).toContain('Microphone');
+    expect(html).toContain('Blocked');
+    expect(html).toContain('Cookies &amp; Trackers');
+    expect(html).toContain('Clear Cookies &amp; Site Data for This Site');
+    expect(window.naptureAPI.showTabContextMenu).not.toHaveBeenCalled();
   });
 
-  it('re-asks for site permissions before opening the lock menu', async () => {
+  it('re-asks for site permissions before opening the site settings popup', async () => {
     // The refresh that runs while the tab is opening can land before the window
-    // has an active tab, leaving an empty cache. Opening the menu must ask
-    // again instead of dropping the Permissions submenu.
+    // has an active tab, leaving an empty cache. Opening the popup must ask
+    // again instead of dropping the Permission rows.
     window.naptureAPI.getSitePermissions = jest.fn(() => Promise.resolve({
       host: 'example.com',
       permissions: []
@@ -281,13 +293,12 @@ describe('permission badges in the chrome renderer', () => {
       host: 'example.com',
       permissions: [{ name: 'camera', label: 'Camera', decision: 'ask' }]
     }));
-    document.getElementById('security-badge').click();
+    document.getElementById('page-actions-btn').click();
     await flushMicrotasks();
 
-    const [items] = window.naptureAPI.showTabContextMenu.mock.calls[0];
-    const permissions = items.find((item) => item.label === 'Permissions');
-    expect(permissions).toBeTruthy();
-    expect(permissions.submenu[0]).toEqual(expect.objectContaining({ label: 'Camera' }));
+    const [call] = window.naptureAPI.toggleOmnibarPopup.mock.calls[0];
+    expect(call.data.html).toContain('Camera');
+    expect(call.data.html).toContain('site-settings-cycle-permission');
   });
 
   it('opens the permission menu from the badge and dispatches the decision', async () => {
