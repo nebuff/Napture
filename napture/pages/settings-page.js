@@ -421,6 +421,7 @@ PAGE_DATA.releaseNotesSource
       'setting-inlineAutocomplete': 'inlineAutocomplete',
       'setting-blockCookies': 'blockCookies',
       'setting-doNotTrack': 'doNotTrack',
+      'setting-sendNaptureUserAgent': 'sendNaptureUserAgent',
       'setting-httpsOnly': 'httpsOnly',
       'setting-adBlock': 'adBlock',
       'setting-blockAi': 'blockAi',

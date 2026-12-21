@@ -503,6 +503,7 @@ function getChangedUserSettings() {
     safeBrowsing: 'standard',
     blockCookies: 'incognito',
     doNotTrack: false,
+    sendNaptureUserAgent: true,
     httpsOnly: false,
     adBlock: true,
     adBlockAllowlist: [],

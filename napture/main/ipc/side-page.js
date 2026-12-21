@@ -14,6 +14,7 @@ module.exports = function registerSidePageIpc(deps) {
     rememberTabContainer,
     setupTabView,
     desktopUserAgent,
+    getDesktopUserAgent,
     mobileUserAgent,
     setViewBackgroundThrottled,
     stopTabPlayback,
@@ -42,9 +43,16 @@ module.exports = function registerSidePageIpc(deps) {
   // WebContents ids for side pages that ask for mobile sites. The session header
   // hook reads this set so the mobile User-Agent and client hints reach the site.
   const mobileRequestContents = new Set();
-  const resolvedDesktopUserAgent = typeof desktopUserAgent === 'string' && desktopUserAgent
-    ? desktopUserAgent
-    : '';
+  function currentDesktopUserAgent() {
+    if (typeof getDesktopUserAgent === 'function') {
+      try {
+        const value = getDesktopUserAgent();
+        if (typeof value === 'string' && value) return value;
+      } catch (e) {}
+    }
+    return typeof desktopUserAgent === 'string' && desktopUserAgent ? desktopUserAgent : '';
+  }
+  const resolvedDesktopUserAgent = currentDesktopUserAgent();
   const resolvedMobileUserAgent = (() => {
     if (typeof mobileUserAgent === 'string' && mobileUserAgent) return mobileUserAgent;
     const match = resolvedDesktopUserAgent.match(/Chrome\/([\d.]+)/);
@@ -73,8 +81,9 @@ module.exports = function registerSidePageIpc(deps) {
       try { wc.setUserAgent(resolvedMobileUserAgent); } catch (e) {}
     } else {
       if (id !== null) mobileRequestContents.delete(id);
-      if (resolvedDesktopUserAgent) {
-        try { wc.setUserAgent(resolvedDesktopUserAgent); } catch (e) {}
+      const desktop = currentDesktopUserAgent();
+      if (desktop) {
+        try { wc.setUserAgent(desktop); } catch (e) {}
       }
     }
   }

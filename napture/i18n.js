@@ -236,6 +236,8 @@ const TRANSLATIONS = {
     block_ai_search: 'Google Search',
     dnt_label: 'Send "Do Not Track" Request',
     dnt_desc: 'Send a DNT header with outgoing HTTP/HTTPS web requests',
+    user_agent_napture_label: 'Send Napture in user agent',
+    user_agent_napture_desc: 'Add Napture and your OS name and version to the end of the browser User-Agent string',
     https_only_label: 'Always Use Secure Connections (HTTPS-Only)',
     https_only_desc: 'Automatically upgrade all HTTP site requests to secure HTTPS encryption',
 
@@ -1196,6 +1198,8 @@ const TRANSLATIONS = {
     block_ai_search: 'Google Search',
     dnt_label: 'Send "Do Not Track" Request',
     dnt_desc: 'Send a DNT header with outgoing HTTP/HTTPS web requests',
+    user_agent_napture_label: 'Send Napture in user agent',
+    user_agent_napture_desc: 'Add Napture and your OS name and version to the end of the browser User-Agent string',
     https_only_label: 'Always Use Secure Connections (HTTPS-Only)',
     https_only_desc: 'Automatically upgrade all HTTP site requests to secure HTTPS encryption',
 
@@ -2168,6 +2172,8 @@ const TRANSLATIONS = {
     block_ai_update_failed: 'Couwd not update AI Bwockew. Twy again.',
     dnt_label: 'Send "Do Nyot Twack" Wequest',
     dnt_desc: 'Send a DNT headew with outgoing HTTP/HTTPS web wequests',
+    user_agent_napture_label: 'Send Naptwwe in usew agent',
+    user_agent_napture_desc: 'Add Naptwwe and youw OS nyame and vewsion to the end of the bwowsew Usew-Agent stwing',
     https_only_label: 'Awwways Use Secwwe Connections (HTTPS-Onwy)',
     https_only_desc: 'Automaticawwy upgwade aww HTTP site wequests to secwwe HTTPS encwyption',
 

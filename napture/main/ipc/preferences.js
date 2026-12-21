@@ -33,7 +33,8 @@ module.exports = function registerPreferencesIpc(deps) {
     getSettingsWindow,
     getAdblockCustomFilterReloader,
     onAutoDownloadSettingChanged,
-    onBlockAiSettingsChanged
+    onBlockAiSettingsChanged,
+    onUserAgentSettingChanged
   } = deps;
 
 ipcMain.handle('get-settings', () => {
@@ -271,6 +272,9 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   if (key === 'autoDownloadUpdates' && typeof onAutoDownloadSettingChanged === 'function') {
     try { onAutoDownloadSettingChanged(value); } catch (e) {}
   }
+  if (key === 'sendNaptureUserAgent' && typeof onUserAgentSettingChanged === 'function') {
+    try { onUserAgentSettingChanged(value); } catch (e) {}
+  }
   if (key === 'performanceMode') {
     setSetting('batterySaver', value === 'battery_saver');
     applyPerformanceMode(value);
@@ -350,6 +354,9 @@ ipcMain.handle('save-all-settings', (event, settings) => {
       for (const targetSession of getAllBrowserSessions()) {
         try { targetSession.setSpellCheckerEnabled(Boolean(settings.spellCheck)); } catch (e) {}
       }
+    }
+    if (settings.sendNaptureUserAgent !== undefined && typeof onUserAgentSettingChanged === 'function') {
+      try { onUserAgentSettingChanged(settings.sendNaptureUserAgent); } catch (e) {}
     }
   }
   if (settings && (settings.blockAi !== undefined || settings.blockAiFeatures !== undefined || settings.blockAiGroup !== undefined || settings.blockAiSites !== undefined)) {
