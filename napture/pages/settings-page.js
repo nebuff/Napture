@@ -420,6 +420,7 @@ PAGE_DATA.releaseNotesSource
       'setting-addressSuggestions': 'addressSuggestions',
       'setting-inlineAutocomplete': 'inlineAutocomplete',
       'setting-blockCookies': 'blockCookies',
+      'setting-cookiePopups': 'cookiePopups',
       'setting-doNotTrack': 'doNotTrack',
       'setting-sendNaptureUserAgent': 'sendNaptureUserAgent',
       'setting-httpsOnly': 'httpsOnly',

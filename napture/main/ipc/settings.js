@@ -75,6 +75,7 @@ module.exports = function registerSettingsIpc(deps) {
       showFullUrl: false,
       safeBrowsing: 'standard',
       blockCookies: 'incognito',
+      cookiePopups: 'reject_all',
       doNotTrack: false,
       sendNaptureUserAgent: true,
       httpsOnly: false,

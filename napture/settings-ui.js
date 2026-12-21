@@ -248,6 +248,7 @@ function getDefaultSettings() {
     toolbarLayout: JSON.stringify(DEFAULT_TOOLBAR_LAYOUT),
     customPanelLayouts: '[]',
     safeBrowsing: 'standard',
+    cookiePopups: 'reject_all',
     doNotTrack: false,
     sendNaptureUserAgent: true,
     httpsOnly: false,
@@ -2308,6 +2309,17 @@ function buildSettingsPage(options = {}) {
                 <option value="incognito" ${settings.blockCookies === 'incognito' ? 'selected' : ''}>${t('cookies_incognito')}</option>
                 <option value="all" ${settings.blockCookies === 'all' ? 'selected' : ''}>${t('cookies_block_all')}</option>
                 <option value="allow" ${settings.blockCookies === 'allow' ? 'selected' : ''}>${t('cookies_allow_all')}</option>
+              </select>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('cookie_popups_label')}</div>
+                <div class="row-desc">${t('cookie_popups_desc')}</div>
+              </div>
+              <select id="setting-cookiePopups">
+                <option value="off" ${settings.cookiePopups === 'off' ? 'selected' : ''}>${t('cookie_popups_off')}</option>
+                <option value="reject_all" ${settings.cookiePopups === 'reject_all' ? 'selected' : ''}>${t('cookie_popups_reject_all')}</option>
+                <option value="allow_all" ${settings.cookiePopups === 'allow_all' ? 'selected' : ''}>${t('cookie_popups_allow_all')}</option>
               </select>
             </div>
             <div class="card-row">
