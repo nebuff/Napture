@@ -862,7 +862,7 @@ body.is-resizing-sidebar .header-left {
   flex-direction: column;
   height: auto;
   opacity: 1;
-  margin-bottom: 8px;
+  margin-bottom: 0;
   overflow: visible;
   flex-shrink: 0;
   transition: opacity 0.2s ease, margin 0.2s ease;
@@ -894,7 +894,7 @@ body.dragging-bookmark .pinned-shortcuts {
   display: flex !important;
   height: auto !important;
   min-height: 44px !important;
-  margin-bottom: 8px !important;
+  margin-bottom: 0 !important;
   opacity: 1 !important;
   overflow: visible !important;
   pointer-events: auto !important;
@@ -904,7 +904,7 @@ body.dragging-bookmark .pinned-shortcuts {
 .pinned-divider {
   height: 1px;
   background-color: var(--popup-divider);
-  margin: 0 8px 8px 8px;
+  margin: 0 8px;
   flex-shrink: 0;
   transition: opacity 0.2s ease, margin 0.2s ease, height 0.2s ease;
 }
@@ -923,7 +923,7 @@ body.dragging-bookmark .pinned-shortcuts {
   min-height: 44px;
   border: 1.5px dashed transparent;
   border-radius: var(--nb-radius-chrome);
-  padding: 4px;
+  padding: 4px 4px 0;
   transition: border-color 0.2s, background-color 0.2s, min-height 0.2s;
 }
 
@@ -1872,7 +1872,7 @@ body:not(.is-welcome-tab) .welcome-search-wrapper {
   min-height: 20px;
   border: 1.5px dashed transparent;
   border-radius: var(--nb-radius-chrome);
-  padding: 4px;
+  padding: 4px 4px 0;
   transition: border-color 0.2s, background-color 0.2s;
 }
 
@@ -2143,7 +2143,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
 .bookmarks-divider {
   height: 1px;
   background-color: var(--popup-divider);
-  margin: 8px 8px 8px 8px;
+  margin: 8px 8px 0 8px;
   flex-shrink: 0;
   transition: opacity 0.2s ease, margin 0.2s ease, height 0.2s ease;
 }
@@ -3786,7 +3786,7 @@ body.panel-edit-mode .panel-widget,
   align-items: center;
   justify-content: flex-start;
   gap: 4px;
-  padding: 8px 0 0;
+  padding: 0;
   min-height: 0;
   flex: 0 0 auto;
   box-sizing: border-box;
@@ -3850,7 +3850,7 @@ body.panel-edit-mode .panel-widget,
   width: 100%;
   min-height: 0;
   flex: 0 0 auto;
-  padding: 8px 0 0;
+  padding: 0;
   box-sizing: border-box;
 }
 
@@ -4232,7 +4232,7 @@ body.sidebar-collapsed #sidebar .pinned-divider,
 body.sidebar-collapsed #sidebar .bookmarks-divider {
   display: block;
   height: 1px;
-  margin: 4px;
+  margin: 4px 4px 0 4px;
   flex-shrink: 0;
 }
 
@@ -4394,7 +4394,7 @@ body.sidebar-collapsed .sidebar-bottom {
   width: 100%;
   min-height: 0;
   margin: 0;
-  padding: 4px 0 0;
+  padding: 0;
   box-sizing: border-box;
 }
 
@@ -4883,6 +4883,13 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
   justify-content: center;
 }
 
+/* Pinned sites and bookmarks end flush against the next widget: cancel the
+   vertical host's 4px flex gap below them so no extra bottom margin remains. */
+.chrome-panel--vertical .panel-widgets--vertical > .panel-widget--pinned,
+.chrome-panel--vertical .panel-widgets--vertical > .panel-widget--bookmarks {
+  margin-bottom: -4px;
+}
+
 body.sidebar-collapsed #sidebar .panel-widget-row--nav {
   justify-content: center;
 }
@@ -5201,7 +5208,7 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
     width: auto;
     margin-left: -9px;
     margin-right: -9px;
-    padding-top: 4px;
+    padding-top: 0;
   }
 
   .panel-actions.panel-widgets-host > .panel-widget {
@@ -8323,9 +8330,11 @@ body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-item.folder-m
 }
 
 /* Vertical panel gutter and rail geometry: the first entry starts on the
-   panel's normal top padding. The drop/scroller containers keep their inset
-   only between sections, and rail containers drop the side frame so their
-   32px tiles sit on the same centre line as the rest of the column. */
+   panel's normal top padding and pinned sites, bookmarks and tabs end flush
+   at the bottom with no extra margin or padding. The drop/scroller
+   containers keep their inset only between sections, and rail containers
+   drop the side frame so their 32px tiles sit on the same centre line as
+   the rest of the column. */
 body.sidebar-collapsed #sidebar .shortcuts-grid,
 body.sidebar-collapsed #sidebar #tabs-container,
 body.sidebar-collapsed #sidebar #bookmarks-container,
@@ -8347,6 +8356,7 @@ body.sidebar-collapsed #sidebar .shortcuts-grid,
 .chrome-panel--vertical .panel-widget--tabs #tabs-container,
 .chrome-panel--vertical .panel-widget--bookmarks #bookmarks-container {
   padding-top: 0;
+  padding-bottom: 0 !important;
   border-top: none;
 }
 

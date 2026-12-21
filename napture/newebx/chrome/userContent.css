@@ -731,7 +731,7 @@ body.has-light-theme #address-container:focus-within {
   flex-direction: column;
   height: auto;
   opacity: 1;
-  margin-bottom: 8px;
+  margin-bottom: 0;
   overflow: visible;
   flex-shrink: 0;
   transition: opacity 0.2s ease, margin 0.2s ease;
@@ -763,7 +763,7 @@ body.dragging-bookmark .pinned-shortcuts {
   display: flex !important;
   height: auto !important;
   min-height: 60px !important;
-  margin-bottom: 8px !important;
+  margin-bottom: 0 !important;
   opacity: 1 !important;
   overflow: visible !important;
   pointer-events: auto !important;
@@ -773,7 +773,7 @@ body.dragging-bookmark .pinned-shortcuts {
 .pinned-divider {
   height: 1px;
   background-color: var(--popup-divider);
-  margin: 0 8px 8px 8px;
+  margin: 0 8px;
   flex-shrink: 0;
   transition: opacity 0.2s ease, margin 0.2s ease, height 0.2s ease;
 }
@@ -792,7 +792,7 @@ body.dragging-bookmark .pinned-shortcuts {
   min-height: 44px;
   border: 1.5px dashed transparent;
   border-radius: 10px;
-  padding: 4px;
+  padding: 4px 4px 0;
   transition: border-color 0.2s, background-color 0.2s, min-height 0.2s;
 }
 
@@ -947,8 +947,7 @@ body.dragging-tab .shortcuts-grid {
   min-height: 100px;
   border: 1.5px dashed transparent;
   border-radius: 8px;
-  padding: 4px;
-  padding-bottom: 24px;
+  padding: 4px 4px 0;
   transition: border-color 0.2s, background-color 0.2s;
 }
 
@@ -2069,7 +2068,7 @@ body:not(.is-welcome-tab) .welcome-search-wrapper {
   min-height: 20px;
   border: 1.5px dashed transparent;
   border-radius: 8px;
-  padding: 4px;
+  padding: 4px 4px 0;
   transition: border-color 0.2s, background-color 0.2s;
 }
 
@@ -2320,7 +2319,7 @@ body.dragging-pinned-site .bookmarks-section {
 .bookmarks-divider {
   height: 1px;
   background-color: var(--popup-divider);
-  margin: 8px 8px 8px 8px;
+  margin: 8px 8px 0 8px;
   flex-shrink: 0;
   transition: opacity 0.2s ease, margin 0.2s ease, height 0.2s ease;
 }
