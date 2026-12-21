@@ -1989,6 +1989,19 @@ function normalizePinnedUrl(url) {
   return String(url || '').trim().toLowerCase().replace(/\/+$/, '');
 }
 
+// What counts as a changed page, copied from Zen's pinned tabs: ignore the
+// #fragment, compare the canonical URL (host case, default ports and dot
+// segments normalise; path, query and scheme changes count as a new page).
+function normalizeDriftUrl(url) {
+  const raw = String(url || '').split('#')[0].trim();
+  if (!raw) return '';
+  try {
+    return new URL(raw).href.replace(/\/+$/, '');
+  } catch (e) {
+    return raw.toLowerCase().replace(/\/+$/, '');
+  }
+}
+
 function getPinnedSiteLiveTab(pinnedSite) {
   if (!pinnedSite || pinnedSite.tabId == null) return null;
   return tabs.find(tab => tab.id === pinnedSite.tabId) || null;
@@ -1999,7 +2012,7 @@ function getPinnedSiteLiveTab(pinnedSite) {
 function isPinnedSiteDrifted(pinnedSite) {
   const liveTab = getPinnedSiteLiveTab(pinnedSite);
   if (!liveTab || !liveTab.url) return false;
-  return normalizePinnedUrl(liveTab.url) !== normalizePinnedUrl(pinnedSite.url);
+  return normalizeDriftUrl(liveTab.url) !== normalizeDriftUrl(pinnedSite.url);
 }
 
 function returnPinnedSiteToPinnedPage(pinnedSite) {
@@ -5671,6 +5684,9 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
     // the pinned area flash (issue #129): only rebuild on a real change.
     if (pinnedSite && isPinnedSiteDrifted(pinnedSite) !== wasPinnedSiteDrifted) {
       renderPinnedSites();
+    }
+    if (typeof window.updateBookmarkDriftButtons === 'function') {
+      window.updateBookmarkDriftButtons();
     }
 
     scheduleSessionSave();

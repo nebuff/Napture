@@ -87,6 +87,11 @@ body.dragging-pinned-site #tabs-container {
 
 .tab:hover {
   background-color: var(--bg-hover);
+}
+
+/* Bookmarked rows share the .tab class but never have a close button, so they
+   keep their full width on hover instead of truncating as if one were there. */
+.tab:not(.bookmark-item):hover {
   /* Make room for the close button only while it is visible. */
   padding-right: 36px;
 }
