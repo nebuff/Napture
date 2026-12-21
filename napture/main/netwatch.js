@@ -12,6 +12,8 @@ const netwatch = require('../netwatch');
 const USER_BLOCKLIST_FILE = 'netwatch-blocklist.txt';
 const GRANT_TTL_MS = 2 * 60 * 1000;
 const BLOCKED_LOAD_TTL_MS = 15 * 1000;
+// How long Continue anyway keeps NetWatch quiet for the same domain.
+const DOMAIN_ALLOW_TTL_MS = 5 * 60 * 1000;
 const USER_BLOCKLIST_HEADER = [
   '# Napture NetWatch local blocklist',
   '# Add one domain per line. A domain here also blocks its subdomains.',
@@ -32,6 +34,9 @@ function createNetWatch(deps = {}) {
   const grants = new Map();
   // webContents id -> Set of normalised URLs the user chose to continue to.
   const allowedPages = new Map();
+  // host -> expiresAt (ms): domains the user chose to continue to. NetWatch
+  // stays quiet for the host and its subdomains until the time runs out.
+  const temporarilyAllowedDomains = new Map();
   // webContents id -> normalised URL we already redirected for a content warning.
   const shownContentWarnings = new Map();
   // webContents id -> { url, decision, at, handled }: a main-frame request we
@@ -105,6 +110,9 @@ function createNetWatch(deps = {}) {
     for (const [id, entry] of blockedLoads) {
       if (current - entry.at > BLOCKED_LOAD_TTL_MS) blockedLoads.delete(id);
     }
+    for (const [domain, expiresAt] of temporarilyAllowedDomains) {
+      if (expiresAt <= current) temporarilyAllowedDomains.delete(domain);
+    }
   }
 
   function addAllowedPage(contentsId, urlKey) {
@@ -121,6 +129,32 @@ function createNetWatch(deps = {}) {
   function isAllowedPage(contentsId, urlKey) {
     const set = allowedPages.get(contentsId);
     return !!(set && urlKey && set.has(urlKey));
+  }
+
+  function hostMatchesAllowedDomain(host, domain) {
+    return host === domain || host.endsWith('.' + domain);
+  }
+
+  function isDomainTemporarilyAllowed(rawUrl) {
+    const host = netwatch.hostFromUrl(rawUrl);
+    if (!host) return false;
+    const current = now();
+    let allowed = false;
+    for (const [domain, expiresAt] of temporarilyAllowedDomains) {
+      if (expiresAt <= current) {
+        temporarilyAllowedDomains.delete(domain);
+        continue;
+      }
+      if (hostMatchesAllowedDomain(host, domain)) allowed = true;
+    }
+    return allowed;
+  }
+
+  function allowDomainTemporarily(rawUrl) {
+    const host = netwatch.hostFromUrl(rawUrl);
+    if (!host) return false;
+    temporarilyAllowedDomains.set(host, now() + DOMAIN_ALLOW_TTL_MS);
+    return true;
   }
 
   function peekGrant(contentsId, urlKey) {
@@ -173,6 +207,7 @@ function createNetWatch(deps = {}) {
       : (details.webContents && details.webContents.id);
     const urlKey = netwatch.normalizeWebUrl(url);
 
+    if (isDomainTemporarilyAllowed(url)) return null;
     if (type === 'mainFrame' && consumeGrant(contentsId, urlKey)) return null;
 
     const decision = netwatch.checkUrl(url, getCatalog());
@@ -202,6 +237,7 @@ function createNetWatch(deps = {}) {
       if (!isEnabled()) return;
       if (!netwatch.isWebUrl(url)) return;
       const urlKey = netwatch.normalizeWebUrl(url);
+      if (isDomainTemporarilyAllowed(url)) return;
       if (peekGrant(contents.id, urlKey)) return;
       const decision = netwatch.checkUrl(url, getCatalog());
       if (!decision.suspicious) return;
@@ -222,7 +258,11 @@ function createNetWatch(deps = {}) {
     ipcMain.on('netwatch:check-url-sync', (event, url) => {
       let result = { suspicious: false };
       try {
-        if (isEnabled()) result = netwatch.checkUrl(url, getCatalog());
+        if (isEnabled()) {
+          result = isDomainTemporarilyAllowed(url)
+            ? { suspicious: false }
+            : netwatch.checkUrl(url, getCatalog());
+        }
       } catch (e) {
         result = { suspicious: false };
       }
@@ -235,6 +275,7 @@ function createNetWatch(deps = {}) {
       if (!isEnabled()) return;
       const url = payload && payload.url;
       if (!netwatch.isWebUrl(url)) return;
+      if (isDomainTemporarilyAllowed(url)) return;
       const contents = event && event.sender;
       if (!contents || (typeof contents.isDestroyed === 'function' && contents.isDestroyed())) return;
       const decision = netwatch.checkUrl(url, getCatalog());
@@ -260,6 +301,7 @@ function createNetWatch(deps = {}) {
       if (!netwatch.isWebUrl(url)) return;
       const urlKey = netwatch.normalizeWebUrl(url);
       if (isAllowedPage(contents.id, urlKey)) return;
+      if (isDomainTemporarilyAllowed(url)) return;
       if (shownContentWarnings.get(contents.id) === urlKey) return;
 
       const decision = netwatch.evaluatePage({
@@ -291,6 +333,9 @@ function createNetWatch(deps = {}) {
       const warningKey = netwatch.normalizeWebUrl(warning.targetUrl);
       if (!targetKey || !warningKey || targetKey !== warningKey) return false;
       prune();
+      // Keep NetWatch quiet for this domain and its subdomains for a while, so
+      // links, reloads and later pages on the same site do not warn again.
+      allowDomainTemporarily(targetKey);
       grants.set(contents.id, { url: targetKey, at: now() });
       addAllowedPage(contents.id, targetKey);
       shownContentWarnings.delete(contents.id);
@@ -326,8 +371,16 @@ function createNetWatch(deps = {}) {
     clearContentsState,
     // Exposed for tests.
     _grants: grants,
-    _allowedPages: allowedPages
+    _allowedPages: allowedPages,
+    _temporarilyAllowedDomains: temporarilyAllowedDomains
   };
 }
 
-module.exports = { createNetWatch, USER_BLOCKLIST_FILE, USER_BLOCKLIST_HEADER, GRANT_TTL_MS, BLOCKED_LOAD_TTL_MS };
+module.exports = {
+  createNetWatch,
+  USER_BLOCKLIST_FILE,
+  USER_BLOCKLIST_HEADER,
+  GRANT_TTL_MS,
+  BLOCKED_LOAD_TTL_MS,
+  DOMAIN_ALLOW_TTL_MS
+};
