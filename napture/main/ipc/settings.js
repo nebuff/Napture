@@ -2,6 +2,7 @@
 // session and open window, so those helpers are injected from the main process
 // rather than reimplemented here.
 const blockAi = require('../../block-ai');
+const { getPanelLayoutTheme } = require('../../panel-layout-themes');
 
 module.exports = function registerSettingsIpc(deps) {
   const {
@@ -34,8 +35,10 @@ module.exports = function registerSettingsIpc(deps) {
   } = deps;
 
   function getDefaultSettings() {
+    const defaultLayoutPreset = getPanelLayoutTheme('chrome');
     return {
       profileName: 'Default User',
+      panelLayout: defaultLayoutPreset ? JSON.stringify(defaultLayoutPreset.layout) : undefined,
       theme: 'dark',
       dynamicBackground: true,
       customBackgroundRules: '[]',

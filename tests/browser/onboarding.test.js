@@ -89,6 +89,7 @@ describe('onboarding experience settings', () => {
     });
 
     expect(experience.adBlock).toBe(false);
+    expect(experience.blockAi).toBe(false);
     expect(experience.httpsOnly).toBe(true);
     expect(experience.blockCookies).toBe(EXPERIENCE_DEFAULTS.blockCookies);
     expect(experience.searchEngine).toBe(EXPERIENCE_DEFAULTS.searchEngine);
@@ -98,10 +99,11 @@ describe('onboarding experience settings', () => {
     const settings = buildOnboardingSettings({
       layout: 'arc',
       widgets: allWidgets({ downloads: false }),
-      experience: { adBlock: true, httpsOnly: true, doNotTrack: true, blockCookies: 'all', searchEngine: 'brave' }
+      experience: { adBlock: true, blockAi: true, httpsOnly: true, doNotTrack: true, blockCookies: 'all', searchEngine: 'brave' }
     });
 
     expect(settings.onboardingComplete).toBe(true);
+    expect(settings.blockAi).toBe(true);
     expect(settings.blockCookies).toBe('all');
     expect(settings.searchEngine).toBe('brave');
     // Memory saver is not offered anywhere, so the wizard never writes it.
@@ -115,7 +117,7 @@ describe('onboarding experience settings', () => {
   it('falls back to the default layout for an unknown preset', () => {
     const settings = buildOnboardingSettings({ layout: 'nope', widgets: allWidgets() });
     const layout = JSON.parse(settings.panelLayout);
-    expect(layout).toEqual(getPanelLayoutTheme('napture').layout);
+    expect(layout).toEqual(getPanelLayoutTheme('chrome').layout);
   });
 
   it('only marks the profile complete when setup is skipped', () => {
@@ -176,8 +178,9 @@ describe('onboarding page', () => {
     expect(html).not.toContain('ob-preview');
   });
 
-  it('starts on sidebar tabs with the top link bar and the Balanced preset', () => {
-    expect(html).toContain('data-layout="napture" aria-pressed="true"');
+  it('starts on the tab strip with toolbar and bookmarks and the Balanced preset', () => {
+    expect(html).toContain('data-layout="chrome" aria-pressed="true"');
+    expect(html).toContain('data-layout="napture" aria-pressed="false"');
     expect(html).toContain('data-experience="balanced" aria-pressed="true"');
     // The highlighted segment must describe the values the wizard starts with,
     // otherwise Balanced looks selected while its switches say otherwise.
@@ -370,7 +373,13 @@ describe('onboarding page', () => {
     });
     const doc = dom.window.document;
     doc.getElementById('start').click();
-    for (let step = 0; step < 4; step += 1) doc.getElementById('next').click();
+    for (let step = 0; step < 2; step += 1) doc.getElementById('next').click();
+    const blockAi = doc.querySelector('[data-setting="blockAi"]');
+    expect(blockAi).not.toBeNull();
+    expect(blockAi.checked).toBe(false);
+    blockAi.checked = true;
+    blockAi.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    for (let step = 0; step < 2; step += 1) doc.getElementById('next').click();
 
     const titles = Array.from(doc.querySelectorAll('#summary .nb-list-item__title')).map((el) => el.textContent);
     expect(titles).toEqual([
@@ -378,6 +387,7 @@ describe('onboarding page', () => {
       'Widgets',
       'Search engine',
       'Ad & tracker blocker',
+      'Block AI',
       'HTTPS-only mode',
       'Do Not Track',
       'Third-party cookies',
@@ -389,6 +399,9 @@ describe('onboarding page', () => {
     expect(summary).toContain('Block in private windows only');
     expect(summary).toContain('DuckDuckGo');
     expect(summary).toContain('Start fresh');
+    const blockAiRow = Array.from(doc.querySelectorAll('#summary .nb-list-item'))
+      .find((row) => row.querySelector('.nb-list-item__title').textContent === 'Block AI');
+    expect(blockAiRow.querySelector('.nb-list-item__trailing').textContent).toBe('On');
   });
 });
 
@@ -416,9 +429,10 @@ describe('onboarding window IPC', () => {
 
   it('saves every choice before handing the screen to the browser', async () => {
     const { handlers, saved, finished, broadcast } = harness();
-    await handlers.get('onboarding:finish')({}, { layout: 'arc', widgets: allWidgets(), experience: { blockCookies: 'all', searchEngine: 'brave' } });
+    await handlers.get('onboarding:finish')({}, { layout: 'arc', widgets: allWidgets(), experience: { blockAi: true, blockCookies: 'all', searchEngine: 'brave' } });
 
     expect(saved.onboardingComplete).toBe(true);
+    expect(saved.blockAi).toBe(true);
     expect(saved.blockCookies).toBe('all');
     expect(saved.searchEngine).toBe('brave');
     expect(typeof saved.panelLayout).toBe('string');

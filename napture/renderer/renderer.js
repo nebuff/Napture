@@ -263,7 +263,10 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.getS
           if (typeof syncPanelLayoutFromSettings === 'function') syncPanelLayoutFromSettings();
         }
         if (data.key === 'ALL_RESET' && panelLayoutReady && rendererPanelLayout && rendererPanelLayout.reset) {
-          rendererPanelLayout.reset();
+          // The reset defaults already include the chrome panel layout, which
+          // syncPanelLayoutFromSettings applied above. Only fall back to the
+          // legacy default when no layout came with the reset.
+          if (!currentSettings.panelLayout) rendererPanelLayout.reset();
         }
       }
     });

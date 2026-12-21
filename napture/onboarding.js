@@ -98,13 +98,14 @@ function searchEngineIcon(id) {
   return `<svg class="ob-choice__logo" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="${spec.color}" d="${spec.path}"></path></svg>`;
 }
 
-// The wizard starts from these: tabs in the left sidebar with the link bar on
-// top, and the Balanced privacy preset.
-const DEFAULT_LAYOUT_ID = 'napture';
+// The wizard starts from these: the tab strip with the toolbar and bookmarks
+// below it, and the Balanced privacy preset.
+const DEFAULT_LAYOUT_ID = 'chrome';
 const DEFAULT_EXPERIENCE_PRESET = 'balanced';
 
 const EXPERIENCE_DEFAULTS = {
   adBlock: true,
+  blockAi: false,
   httpsOnly: true,
   doNotTrack: true,
   blockCookies: 'incognito',
@@ -227,7 +228,7 @@ function applyWidgetChoices(layout, choices) {
 function normalizeExperience(input) {
   const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const out = { ...EXPERIENCE_DEFAULTS };
-  for (const key of ['adBlock', 'httpsOnly', 'doNotTrack']) {
+  for (const key of ['adBlock', 'blockAi', 'httpsOnly', 'doNotTrack']) {
     if (source[key] !== undefined) out[key] = source[key] !== false;
   }
   if (COOKIE_CHOICES.includes(source.blockCookies)) out.blockCookies = source.blockCookies;
@@ -250,6 +251,7 @@ function buildOnboardingSettings(choices) {
     onboardingComplete: true,
     panelLayout: JSON.stringify(layout),
     adBlock: experience.adBlock,
+    blockAi: experience.blockAi,
     httpsOnly: experience.httpsOnly,
     doNotTrack: experience.doNotTrack,
     blockCookies: experience.blockCookies,
@@ -858,6 +860,13 @@ function buildOnboardingPage() {
                   <span class="nb-list-item__desc">Blocks ads and common trackers with filter lists, including YouTube video ads.</span>
                 </span>
                 ${elements.switchControl({ wrapper: 'span', checked: true, attrs: { 'data-setting': 'adBlock' } })}
+              </label>
+              <label class="nb-list-item ob-setting">
+                <span class="nb-list-item__body">
+                  <span class="nb-list-item__title">Block AI</span>
+                  <span class="nb-list-item__desc">Hides Gemini and other AI features on Google Docs, Sheets, Slides, Drive, Gmail and Google Search.</span>
+                </span>
+                ${elements.switchControl({ wrapper: 'span', checked: false, attrs: { 'data-setting': 'blockAi' } })}
               </label>
               <label class="nb-list-item ob-setting">
                 <span class="nb-list-item__body">
