@@ -2188,6 +2188,16 @@ try {
 // opens the setup wizard; existing profiles are marked onboarded and start
 // normally. Runs before any window is created.
 try { onboarding.ensureOnboardingState({ getSetting, setSetting }); } catch (e) {}
+// A brand-new profile starts on the "Tab strip with toolbar and bookmarks"
+// layout, the same preset the setup wizard offers first. Finishing setup
+// replaces this with the layout the user picked there.
+try {
+  if (getSetting('onboardingComplete', true) === false && getSetting('panelLayout', null) === null) {
+    const { getPanelLayoutTheme } = require('./panel-layout-themes');
+    const defaultPreset = getPanelLayoutTheme('chrome');
+    if (defaultPreset && defaultPreset.layout) setSetting('panelLayout', JSON.stringify(defaultPreset.layout));
+  }
+} catch (e) {}
 const appLang = getSetting('language', 'en-US');
 i18n.setActiveLanguage(appLang);
 app.commandLine.appendSwitch('lang', appLang);

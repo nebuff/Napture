@@ -4702,8 +4702,11 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
   position: relative;
 }
 
+/* Panels stay transparent so they all share the single dynamic/material
+   background painted on <body>; an extra layer of --bg-darkest made only
+   extra panels opaque in a stack. */
 .chrome-panel.panel-extra {
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   flex-shrink: 0;
   min-width: 0;
   min-height: 0;
@@ -4733,7 +4736,7 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
   width: var(--panel-thickness, 220px);
   height: 100%;
   padding: 12px;
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   border-left: 1px solid var(--border-subtle);
   -webkit-app-region: no-drag;
   container-type: inline-size;

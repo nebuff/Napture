@@ -43,7 +43,7 @@ const PANEL_LAYOUT_THEMES = [
           thickness: 40,
           collapsed: false,
           autoHide: false,
-          border: true,
+          border: false,
           sidebarCutoff: false,
           name: 'Tab strip',
           widgets: [
@@ -62,7 +62,7 @@ const PANEL_LAYOUT_THEMES = [
           thickness: 48,
           collapsed: false,
           autoHide: false,
-          border: true,
+          border: false,
           sidebarCutoff: false,
           widgets: NAV_WIDGETS.concat([
             spacer('spacer-mxcnkqlx-94'),
@@ -81,7 +81,7 @@ const PANEL_LAYOUT_THEMES = [
           thickness: 38,
           collapsed: false,
           autoHide: false,
-          border: true,
+          border: false,
           sidebarCutoff: false,
           name: 'Panel 2',
           widgets: [

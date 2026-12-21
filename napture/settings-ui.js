@@ -225,7 +225,7 @@ function currentPanelLayout(settings) {
     try { stored = JSON.parse(stored); } catch (e) { stored = null; }
   }
   if (stored && typeof stored === 'object' && Array.isArray(stored.panels) && stored.panels.length) return stored;
-  const fallback = PANEL_LAYOUT_THEMES.find((preset) => preset.id === 'napture') || PANEL_LAYOUT_THEMES[0];
+  const fallback = PANEL_LAYOUT_THEMES.find((preset) => preset.id === 'chrome') || PANEL_LAYOUT_THEMES[0];
   return fallback ? fallback.layout : null;
 }
 
