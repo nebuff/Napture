@@ -1542,11 +1542,11 @@ body.dragging-tab .shortcuts-grid {
 #viewport-container {
   flex: 1;
   height: 100%;
-  /* A vertical panel ends where the page begins: the page keeps only the same
-     4px gutter used under a horizontal bar, so the panel's divider and its
-     resize line still fit in the gap. Window edges and the bottom keep their
-     12px inset as the floating-card gutter. */
-  padding: 4px 12px 12px 4px;
+  /* A panel ends where the page begins: the page keeps a 4px gutter beside
+     any docked panel so its divider and resize line still fit in the gap. An
+     edge without a panel keeps the 12px window inset as the floating-card
+     gutter. All four gutter values come from panel-layout.js. */
+  padding: var(--viewport-gutter-top, 4px) var(--viewport-gutter-right, 12px) var(--viewport-gutter-bottom, 12px) var(--viewport-gutter-left, 4px);
   background-color: transparent;
   display: flex;
   border-radius: 12px;
@@ -4330,6 +4330,8 @@ body.sidebar-collapsed #sidebar .bookmark-item .bookmark-revert-btn {
   position: absolute;
   top: 0;
   right: 0;
+  left: auto;
+  bottom: auto;
   width: 12px;
   height: 12px;
   margin: 0;
@@ -4339,6 +4341,7 @@ body.sidebar-collapsed #sidebar .bookmark-item .bookmark-revert-btn {
   line-height: 1;
   background-color: var(--bg-active);
   opacity: 0;
+  transform: none;
   z-index: 2;
 }
 
@@ -4737,7 +4740,9 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
   height: 100%;
   padding: 12px;
   background-color: transparent;
-  border-left: 1px solid var(--border-subtle);
+  /* The divider is the ::after hairline. A layout border on the page-facing
+     side would make the left and right content margins unequal. */
+  border: none;
   -webkit-app-region: no-drag;
   container-type: inline-size;
   container-name: narrow-vertical-panel;
@@ -4745,7 +4750,7 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
 
 #panel-dock-left .chrome-panel.panel-extra {
   border-left: none;
-  border-right: 1px solid var(--border-subtle);
+  border-right: none;
 }
 
 /* The last visible left panel ends flush with the page. Interior panels keep
@@ -4755,8 +4760,30 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
 }
 
 #panel-dock-right .chrome-panel.panel-extra {
-  border-left: 1px solid var(--border-subtle);
+  border-left: none;
   border-right: none;
+}
+
+/* The page card keeps a 4px gutter beside a vertical panel. Take that gutter
+   out of the page-facing padding of the panel that touches the page, so its
+   content gets the same 12px gap to the page edge and to the window edge on
+   both sides. Narrow and collapsed rails keep their own centred geometry. */
+#panel-dock-left > .chrome-panel.panel-dock-edge:not(.panel-is-narrow):not(.panel-collapsed):not(.is-collapsed) {
+  padding-right: 8px;
+}
+
+#panel-dock-right > .chrome-panel.panel-dock-edge:not(.panel-is-narrow):not(.panel-collapsed):not(.is-collapsed) {
+  padding-left: 8px;
+}
+
+/* Expanded vertical panels keep the same small 4px inset at the top and
+   bottom as the top bar controls, so the first and last widgets have
+   breathing room without a large empty band at either end. Collapsed and
+   narrow rails keep their own vertical padding. */
+#sidebar:not(.is-collapsed),
+.chrome-panel.panel-extra.chrome-panel--vertical:not(.panel-is-narrow):not(.panel-collapsed) {
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 .chrome-panel.panel-extra.chrome-panel--horizontal > .panel-widgets {
@@ -5129,6 +5156,8 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
     position: absolute;
     top: 0;
     right: 0;
+    left: auto;
+    bottom: auto;
     width: 12px;
     height: 12px;
     margin: 0;
@@ -5138,6 +5167,7 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
     line-height: 1;
     background-color: var(--bg-active);
     opacity: 0;
+    transform: none;
     z-index: 2;
   }
 
@@ -5534,8 +5564,16 @@ body.sidebar-collapsed #sidebar .window-controls.window-controls--flip-vertical,
   flex-shrink: 0;
 }
 
-.chrome-panel--horizontal .panel-widget--tabs .tab .tab-close {
-  margin-left: auto;
+/* Full-width horizontal tabs reserve room for the close button on hover only,
+   like the vertical rows. Icon-only tiles keep their corner chip untouched. */
+.chrome-panel--horizontal .panel-widget--tabs:not([data-display="icons"]) .tab .tab-close,
+#header-bar .panel-widget--tabs:not([data-display="icons"]) .tab .tab-close {
+  right: calc(8px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--tabs:not([data-display="icons"]) .tab:hover,
+#header-bar .panel-widget--tabs:not([data-display="icons"]) .tab:hover {
+  padding-right: calc(14px * var(--panel-scale, 1) + 18px);
 }
 
 /* Horizontal tabs need horizontal insertion markers. */
@@ -6215,7 +6253,7 @@ body.is-resizing-panel .chrome-panel {
 
 #sidebar[data-edge="right"] {
   border-right: none;
-  border-left: 1px solid var(--border-subtle);
+  border-left: none;
 }
 
 /* A bottom-docked header flips its divider to the top edge. */
@@ -7759,6 +7797,8 @@ html.nb-alpha-blur .panel-widget-config {
   position: absolute;
   top: 0;
   right: 0;
+  left: auto;
+  bottom: auto;
   width: 12px;
   height: 12px;
   margin: 0;
@@ -7768,6 +7808,7 @@ html.nb-alpha-blur .panel-widget-config {
   line-height: 1;
   background-color: var(--bg-active);
   opacity: 0;
+  transform: none;
   z-index: 2;
 }
 

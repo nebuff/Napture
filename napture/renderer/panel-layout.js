@@ -3370,6 +3370,18 @@
     // can be the rail, and a bar between two rails stops at both edges.
     app.style.setProperty('--sidebar-cutoff-left-width', leftWidth + 'px');
     app.style.setProperty('--sidebar-cutoff-right-width', rightWidth + 'px');
+    // A vertical panel on either side gets the same 4px page gap; a side
+    // without a panel keeps the 12px window inset. Moving a panel between the
+    // left and right docks mirrors the page margins instead of keeping the
+    // old left-panel padding.
+    app.style.setProperty('--viewport-gutter-left', (leftPanels.length ? 4 : 12) + 'px');
+    app.style.setProperty('--viewport-gutter-right', (rightPanels.length ? 4 : 12) + 'px');
+    // A horizontal panel docked at the top or bottom neighbours the page just
+    // like a vertical panel on a side: the page keeps the same 4px gutter
+    // beside it. An edge without a panel keeps the 12px window inset as the
+    // floating-card gutter.
+    app.style.setProperty('--viewport-gutter-top', (topPanels.some((panel) => panelOccupiesSpace(panel)) ? 4 : 12) + 'px');
+    app.style.setProperty('--viewport-gutter-bottom', (bottomPanels.some((panel) => panelOccupiesSpace(panel)) ? 4 : 12) + 'px');
     app.style.setProperty('--sidebar-cutoff-top', topHeight + 'px');
     app.style.setProperty('--sidebar-cutoff-bottom', bottomHeight + 'px');
     app.style.setProperty('--sidebar-cutoff-top-rest', topRestHeight + 'px');
@@ -3910,15 +3922,22 @@
     };
   }
 
-  // Only the final visible panel on a left dock should be flush with the
-  // page; hidden panel elements and interior stacks must not affect the edge.
+  // Only the panel facing the page on each side dock owns the page edge: the
+  // last visible left panel and the first visible right panel. Interior panels
+  // in a stack, hidden panels and auto-hidden panels must not affect the edge.
   function markDockEdges() {
-    const dock = document.getElementById('panel-dock-left');
-    if (!dock) return;
-    const panels = Array.from(dock.children).filter((el) => el.classList && el.classList.contains('chrome-panel'));
-    panels.forEach((el) => el.classList.remove('panel-dock-edge'));
-    const visible = panels.filter((el) => getComputedStyle(el).display !== 'none' && !panelElementHiddenByAutoHide(el));
-    if (visible.length) visible[visible.length - 1].classList.add('panel-dock-edge');
+    document.querySelectorAll('.chrome-panel.panel-dock-edge').forEach((el) => el.classList.remove('panel-dock-edge'));
+    const mark = (dockId, pickLast) => {
+      const dock = document.getElementById(dockId);
+      if (!dock) return;
+      const panels = Array.from(dock.children).filter((el) => el.classList && el.classList.contains('chrome-panel'));
+      const visible = panels.filter((el) => getComputedStyle(el).display !== 'none' && !panelElementHiddenByAutoHide(el));
+      if (!visible.length) return;
+      const target = pickLast ? visible[visible.length - 1] : visible[0];
+      target.classList.add('panel-dock-edge');
+    };
+    mark('panel-dock-left', true);
+    mark('panel-dock-right', false);
   }
 
   // Only the first visible panel on the top edge is the window titlebar. The
