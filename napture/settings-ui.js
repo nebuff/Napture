@@ -234,6 +234,7 @@ function getDefaultSettings() {
     // 1. Appearance & Features
     dynamicBackground: true,
     customBackgroundRules: '[]',
+    forceDarkMode: false,
     defaultZoom: '100',
     folderHoverOpen: false,
     openFolderInMenu: false,
@@ -1798,6 +1799,20 @@ function buildSettingsPage(options = {}) {
       letter-spacing: 0.5px;
     }
 
+    .beta-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 8px;
+      border-radius: 20px;
+      background: rgba(127, 140, 255, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(127, 140, 255, 0.25);
+      margin-left: 6px;
+      display: inline-block;
+      vertical-align: middle;
+      letter-spacing: 0.3px;
+    }
+
     .update-icon {
       width: 14px;
       height: 14px;
@@ -2074,6 +2089,13 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc">${t('switch_to_existing_tab_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-switchToExistingTab', checked: settings.switchToExistingTab !== false })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('force_dark_mode_label')} <span class="beta-badge">Beta</span></div>
+                <div class="row-desc">${t('force_dark_mode_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-forceDarkMode', checked: settings.forceDarkMode === true })}
             </div>
           </div>
         </div>
