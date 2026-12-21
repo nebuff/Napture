@@ -2738,15 +2738,18 @@ describe('KDE-style panel and widget chrome', () => {
     toggle.dispatchEvent(new Event('change', { bubbles: true }));
     expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('92px');
 
-    // Closing the editor collapses the empty row: only the Top bar is drawn,
-    // so the rail may only rise by that bar's height.
+    // Closing the editor auto-hides the empty row: it leaves the layout, so
+    // only the Top bar is drawn and the rail may only rise by that bar's height.
     panelLayout.exitEditMode();
     const extraEl = document.getElementById('napture-panel-' + extra.id);
-    expect(extraEl.style.display).toBe('none');
+    expect(extraEl.classList.contains('panel-auto-hide')).toBe(true);
+    expect(extraEl.classList.contains('panel-auto-hide-inflow')).toBe(false);
+    expect(extraEl.style.display).toBe('');
     expect(app.dataset.sidebarCutoffTop).toBe('true');
     expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('48px');
 
     panelLayout.enterEditMode();
+    expect(extraEl.classList.contains('panel-auto-hide')).toBe(false);
     expect(extraEl.style.display).toBe('');
     expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('92px');
 

@@ -275,8 +275,38 @@
     if (panel.autoHide === true) {
       const group = autoHideGroups.get(panel.edge);
       if (!group || !group.inflow) return false;
+      // An empty panel that auto-hides still takes its slot while it is open.
+      return true;
     }
     return panelHasVisibleWidgets(panel);
+  }
+
+  // A panel with no widgets rests in auto-hide instead of disappearing. Keep
+  // track of which panels auto-hid because they were empty, so placing a
+  // widget in one of them turns auto-hide back off and the panel stays open.
+  const autoHiddenEmptyPanels = new Set();
+
+  function syncEmptyPanelAutoHide() {
+    if (!layout) return false;
+    let changed = false;
+    const ids = new Set(layout.panels.map((panel) => panel.id));
+    autoHiddenEmptyPanels.forEach((id) => { if (!ids.has(id)) autoHiddenEmptyPanels.delete(id); });
+    layout.panels.forEach((panel) => {
+      if (!panelHasVisibleWidgets(panel)) {
+        autoHiddenEmptyPanels.add(panel.id);
+        if (panel.autoHide !== true) {
+          panel.autoHide = true;
+          changed = true;
+        }
+      } else if (autoHiddenEmptyPanels.has(panel.id)) {
+        autoHiddenEmptyPanels.delete(panel.id);
+        if (panel.autoHide === true) {
+          panel.autoHide = false;
+          changed = true;
+        }
+      }
+    });
+    return changed;
   }
 
   function isCorePanel(id) {
@@ -577,7 +607,7 @@
       seenPanels.add(id);
 
       let edge = EDGES.includes(rawPanel.edge) ? rawPanel.edge : 'top';
-      if (id === 'panel-top' && !HORIZONTAL_EDGES.has(edge)) edge = 'top';
+      if (id === 'panel-top') edge = 'top';
       if (id === 'panel-sidebar' && HORIZONTAL_EDGES.has(edge)) edge = 'left';
 
       const probe = { id: id, edge: edge };
@@ -3370,6 +3400,18 @@
     // can be the rail, and a bar between two rails stops at both edges.
     app.style.setProperty('--sidebar-cutoff-left-width', leftWidth + 'px');
     app.style.setProperty('--sidebar-cutoff-right-width', rightWidth + 'px');
+    // A vertical panel on either side gets the same 4px page gap; a side
+    // without a panel keeps the 12px window inset. Moving a panel between the
+    // left and right docks mirrors the page margins instead of keeping the
+    // old left-panel padding.
+    app.style.setProperty('--viewport-gutter-left', (leftPanels.length ? 4 : 12) + 'px');
+    app.style.setProperty('--viewport-gutter-right', (rightPanels.length ? 4 : 12) + 'px');
+    // A horizontal panel docked at the top or bottom neighbours the page just
+    // like a vertical panel on a side: the page keeps the same 4px gutter
+    // beside it. An edge without a panel keeps the 12px window inset as the
+    // floating-card gutter.
+    app.style.setProperty('--viewport-gutter-top', (topPanels.some((panel) => panelOccupiesSpace(panel)) ? 4 : 12) + 'px');
+    app.style.setProperty('--viewport-gutter-bottom', (bottomPanels.some((panel) => panelOccupiesSpace(panel)) ? 4 : 12) + 'px');
     app.style.setProperty('--sidebar-cutoff-top', topHeight + 'px');
     app.style.setProperty('--sidebar-cutoff-bottom', bottomHeight + 'px');
     app.style.setProperty('--sidebar-cutoff-top-rest', topRestHeight + 'px');
@@ -3910,15 +3952,22 @@
     };
   }
 
-  // Only the final visible panel on a left dock should be flush with the
-  // page; hidden panel elements and interior stacks must not affect the edge.
+  // Only the panel facing the page on each side dock owns the page edge: the
+  // last visible left panel and the first visible right panel. Interior panels
+  // in a stack, hidden panels and auto-hidden panels must not affect the edge.
   function markDockEdges() {
-    const dock = document.getElementById('panel-dock-left');
-    if (!dock) return;
-    const panels = Array.from(dock.children).filter((el) => el.classList && el.classList.contains('chrome-panel'));
-    panels.forEach((el) => el.classList.remove('panel-dock-edge'));
-    const visible = panels.filter((el) => getComputedStyle(el).display !== 'none' && !panelElementHiddenByAutoHide(el));
-    if (visible.length) visible[visible.length - 1].classList.add('panel-dock-edge');
+    document.querySelectorAll('.chrome-panel.panel-dock-edge').forEach((el) => el.classList.remove('panel-dock-edge'));
+    const mark = (dockId, pickLast) => {
+      const dock = document.getElementById(dockId);
+      if (!dock) return;
+      const panels = Array.from(dock.children).filter((el) => el.classList && el.classList.contains('chrome-panel'));
+      const visible = panels.filter((el) => getComputedStyle(el).display !== 'none' && !panelElementHiddenByAutoHide(el));
+      if (!visible.length) return;
+      const target = pickLast ? visible[visible.length - 1] : visible[0];
+      target.classList.add('panel-dock-edge');
+    };
+    mark('panel-dock-left', true);
+    mark('panel-dock-right', false);
   }
 
   // Only the first visible panel on the top edge is the window titlebar. The
@@ -3955,7 +4004,7 @@
 
   function autoHidePanelsForEdge(edge) {
     if (!layout || editing) return [];
-    return layout.panels.filter((panel) => panel && panel.edge === edge && panel.autoHide === true && panelHasVisibleWidgets(panel));
+    return layout.panels.filter((panel) => panel && panel.edge === edge && panel.autoHide === true);
   }
 
   function autoHideViewSupported() {
@@ -4109,7 +4158,7 @@
   }
 
   function autoHidePanelVisible(panel) {
-    return !!panel && panel.autoHide === true && !editing && panelHasVisibleWidgets(panel);
+    return !!panel && panel.autoHide === true && !editing;
   }
 
   function applyAutoHidePanelState(panel, targetEl) {
@@ -4780,7 +4829,9 @@
     }
 
     const isEmpty = visibleWidgets.length === 0;
-    el.style.display = isEmpty && !editing ? 'none' : '';
+    // Empty panels auto-hide, so they must stay rendered to show their edge
+    // peek. Only an empty panel that is not auto-hiding is hidden outright.
+    el.style.display = isEmpty && !editing && panel.autoHide !== true ? 'none' : '';
     el.dataset.empty = isEmpty ? 'true' : 'false';
 
     ensurePanelResizer(el, panel);
@@ -4888,6 +4939,7 @@
       }
     });
 
+    if (syncEmptyPanelAutoHide()) persist();
     layout.panels.forEach(renderPanel);
     // The old widget wrappers were just cleared. Re-home the real activity
     // cards into the new Active Widgets instance, or back to the sidebar when
@@ -5098,7 +5150,9 @@
   function moveSelectedPanel(edge) {
     const panel = getPanel(selectedPanelId);
     if (!panel || !EDGES.includes(edge) || panel.edge === edge) return;
-    if (panel.id === 'panel-top' && !HORIZONTAL_EDGES.has(edge)) return;
+    // The top bar stays on the top edge so the window always keeps its title
+    // bar; add a separate panel for the other edges.
+    if (panel.id === 'panel-top' && edge !== 'top') return;
     if (panel.id === 'panel-sidebar' && HORIZONTAL_EDGES.has(edge)) return;
 
     const wasHorizontal = isHorizontal(panel);
@@ -5728,13 +5782,13 @@
     document.querySelectorAll('#panel-edge-switch [data-panel-edge]').forEach((button) => {
       const edge = button.dataset.panelEdge;
       let allowed = true;
-      if (panel && panel.id === 'panel-top') allowed = HORIZONTAL_EDGES.has(edge);
+      if (panel && panel.id === 'panel-top') allowed = edge === 'top';
       if (panel && panel.id === 'panel-sidebar') allowed = !HORIZONTAL_EDGES.has(edge);
       button.disabled = !allowed || !panel;
       button.classList.toggle('is-active', !!panel && panel.edge === edge);
       if (!allowed) {
         button.title = panel.id === 'panel-top'
-          ? 'The top bar can dock to the top or bottom edge. Add a new panel for a side edge.'
+          ? 'The top bar stays on the top edge. Add a new panel for another edge.'
           : 'This panel can dock to the left or right edge. Add a new panel for a top or bottom edge.';
       } else {
         button.title = 'Move panel to the ' + edge;
