@@ -416,6 +416,7 @@ PAGE_DATA.releaseNotesSource
       'setting-homeUrl': 'homeUrl',
       'setting-defaultZoom': 'defaultZoom',
       'setting-switchToExistingTab': 'switchToExistingTab',
+      'setting-forceDarkMode': 'forceDarkMode',
       'setting-searchEngine': 'searchEngine',
       'setting-addressSuggestions': 'addressSuggestions',
       'setting-inlineAutocomplete': 'inlineAutocomplete',
