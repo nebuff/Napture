@@ -520,6 +520,8 @@ function getChangedUserSettings() {
     dnsProvider: 'system',
     customDnsPrimary: '',
     customDnsSecondary: '',
+    networkLimiterEnabled: false,
+    networkLimiterCap: '1mb',
     startupMode: 'restore_all',
     customStartupUrl: '',
     askSaveLocation: false,

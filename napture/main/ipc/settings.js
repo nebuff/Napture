@@ -32,7 +32,8 @@ module.exports = function registerSettingsIpc(deps) {
     tabViews,
     getSettingsWindow,
     onBlockAiSettingsChanged,
-    onUserAgentSettingChanged
+    onUserAgentSettingChanged,
+    onNetworkLimiterSettingsChanged
   } = deps;
 
   function getDefaultSettings() {
@@ -93,6 +94,8 @@ module.exports = function registerSettingsIpc(deps) {
       secureDnsEnabled: false,
       customDohUrl: '',
       dnsOverHttpsMode: 'secure',
+      networkLimiterEnabled: false,
+      networkLimiterCap: '1mb',
       startupMode: 'restore_all',
       customStartupUrl: '',
       downloadPath: app.getPath('downloads'),
@@ -130,6 +133,9 @@ module.exports = function registerSettingsIpc(deps) {
     }
     if (typeof onUserAgentSettingChanged === 'function') {
       try { onUserAgentSettingChanged(defaults.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (typeof onNetworkLimiterSettingsChanged === 'function') {
+      try { onNetworkLimiterSettingsChanged(); } catch (e) {}
     }
     const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
     if (focusedWindow && !focusedWindow.isDestroyed()) {
