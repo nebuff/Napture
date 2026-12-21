@@ -431,7 +431,7 @@ describe('Collapsed rail tab affordances', () => {
 
   it('keeps the rail action row at the bottom without a CSS-only divider', () => {
     expect(cssContent).not.toContain('.sidebar-bottom-container::before');
-    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom\s*\{[^}]*padding:\s*4px 0 0/s);
+    expect(cssContent).toMatch(/body\.sidebar-collapsed \.sidebar-bottom\s*\{[^}]*padding:\s*0/s);
   });
 
   it('keeps dividers between pinned, bookmarks, and regular tabs in the rail', () => {

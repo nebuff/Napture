@@ -14,8 +14,7 @@
   min-height: 100px;
   border: 1.5px dashed transparent;
   border-radius: var(--nb-radius-chrome);
-  padding: 4px;
-  padding-bottom: 24px;
+  padding: 4px 4px 0;
   transition: border-color 0.2s, background-color 0.2s;
 }
 
