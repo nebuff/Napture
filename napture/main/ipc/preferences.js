@@ -1,6 +1,7 @@
 // Preference IPC: raw settings read/write, default-browser registration and
 // the Widevine probe. Persistence and window fan-out stay in the main process.
 const { normalizeChannel, resolveUpdateChannel } = require('../../updater-core');
+const networkLimiterCore = require('../../network-limiter');
 
 module.exports = function registerPreferencesIpc(deps) {
   const {
@@ -35,6 +36,7 @@ module.exports = function registerPreferencesIpc(deps) {
     onAutoDownloadSettingChanged,
     onBlockAiSettingsChanged,
     onUserAgentSettingChanged,
+    onNetworkLimiterSettingsChanged,
     onForceDarkModeSettingChanged
   } = deps;
 
@@ -266,6 +268,12 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   if (key === 'updateChannel') {
     value = normalizeChannel(value);
   }
+  if (key === 'networkLimiterEnabled') {
+    value = value === true || value === 'true';
+  }
+  if (key === 'networkLimiterCap') {
+    value = networkLimiterCore.normalizeCap(value);
+  }
   const res = setSetting(key, value);
   setSetting('settings_last_modified', Date.now());
   if (key === 'autoDownloadUpdates' && typeof onAutoDownloadSettingChanged === 'function') {
@@ -294,6 +302,9 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
     if (typeof onBlockAiSettingsChanged === 'function') {
       try { onBlockAiSettingsChanged(); } catch (e) {}
     }
+  }
+  if ((key === 'networkLimiterEnabled' || key === 'networkLimiterCap') && typeof onNetworkLimiterSettingsChanged === 'function') {
+    try { onNetworkLimiterSettingsChanged(key); } catch (e) {}
   }
   if (key === 'spellCheck') {
     for (const targetSession of getAllBrowserSessions()) {

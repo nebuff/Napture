@@ -1902,6 +1902,7 @@ if (isInternalPage()) {
       allowCertificateError: (targetUrl) => ipcRenderer.invoke('allow-certificate-error', targetUrl),
       netwatchContinue: (targetUrl) => ipcRenderer.invoke('netwatch:continue', targetUrl),
       openNetWatchBlocklist: () => ipcRenderer.invoke('netwatch:open-blocklist'),
+      getNetworkSpeed: () => ipcRenderer.invoke('network-limiter:get-speed'),
       onClosePopups: (callback) => {
         const subscription = () => callback();
         ipcRenderer.on('close-popups', subscription);

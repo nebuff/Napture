@@ -33,6 +33,7 @@ module.exports = function registerSettingsIpc(deps) {
     getSettingsWindow,
     onBlockAiSettingsChanged,
     onUserAgentSettingChanged,
+    onNetworkLimiterSettingsChanged,
     onForceDarkModeSettingChanged
   } = deps;
 
@@ -95,6 +96,8 @@ module.exports = function registerSettingsIpc(deps) {
       secureDnsEnabled: false,
       customDohUrl: '',
       dnsOverHttpsMode: 'secure',
+      networkLimiterEnabled: false,
+      networkLimiterCap: '1mb',
       startupMode: 'restore_all',
       customStartupUrl: '',
       downloadPath: app.getPath('downloads'),
@@ -132,6 +135,9 @@ module.exports = function registerSettingsIpc(deps) {
     }
     if (typeof onUserAgentSettingChanged === 'function') {
       try { onUserAgentSettingChanged(defaults.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (typeof onNetworkLimiterSettingsChanged === 'function') {
+      try { onNetworkLimiterSettingsChanged(); } catch (e) {}
     }
     if (typeof onForceDarkModeSettingChanged === 'function') {
       try { onForceDarkModeSettingChanged(defaults.forceDarkMode); } catch (e) {}

@@ -435,6 +435,8 @@ PAGE_DATA.releaseNotesSource
       'setting-customDnsPrimary': 'customDnsPrimary',
       'setting-customDnsSecondary': 'customDnsSecondary',
       'setting-dnsOverHttpsMode': 'dnsOverHttpsMode',
+      'setting-networkLimiterEnabled': 'networkLimiterEnabled',
+      'setting-networkLimiterCap': 'networkLimiterCap',
       'setting-startupMode': 'startupMode',
       'setting-showDownloadsOverlay': 'showDownloadsOverlay',
       'setting-askSaveLocation': 'askSaveLocation',
@@ -838,6 +840,53 @@ PAGE_DATA.releaseNotesSource
         }
       });
     }
+
+    // --- Network limiter: live speed readouts and default cap on enable ---
+    (function initNetworkLimiterCard() {
+      var downloadEl = document.getElementById('network-limiter-download-speed');
+      var uploadEl = document.getElementById('network-limiter-upload-speed');
+      var card = document.getElementById('network-limiter-card');
+      var toggle = document.getElementById('setting-networkLimiterEnabled');
+      var capSelect = document.getElementById('setting-networkLimiterCap');
+      if (!downloadEl || !uploadEl) return;
+
+      var setSpeeds = function (download, upload) {
+        downloadEl.textContent = download || '0.0 KB/s';
+        uploadEl.textContent = upload || '0.0 KB/s';
+      };
+      var isCardVisible = function () {
+        if (!card || document.hidden) return false;
+        if (typeof card.offsetParent === 'undefined') return true;
+        return card.offsetParent !== null;
+      };
+      var refreshSpeeds = function () {
+        if (!window.naptureAPI || typeof window.naptureAPI.getNetworkSpeed !== 'function') return;
+        if (!isCardVisible()) {
+          setSpeeds('0.0 KB/s', '0.0 KB/s');
+          return;
+        }
+        Promise.resolve(window.naptureAPI.getNetworkSpeed()).then(function (speed) {
+          if (!speed) return;
+          setSpeeds(speed.downloadText, speed.uploadText);
+        }).catch(function () {});
+      };
+      refreshSpeeds();
+      setInterval(refreshSpeeds, 1000);
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) setSpeeds('0.0 KB/s', '0.0 KB/s');
+        else refreshSpeeds();
+      });
+
+      // Turning the limiter on from Unlimited picks the sensible 1 MB/s default.
+      if (toggle && capSelect) {
+        toggle.addEventListener('change', function () {
+          if (toggle.checked && capSelect.value === 'unlimited') {
+            capSelect.value = '1mb';
+            persistSetting('networkLimiterCap', '1mb');
+          }
+        });
+      }
+    })();
 
     // Import from File (HTML / JSON)
     const btnImportFile = document.getElementById('btn-import-file');

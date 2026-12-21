@@ -66,7 +66,7 @@ const expectedKeys = {
       'devClearTestData', 'devGetState', 'devOpenPath', 'devReloadChrome',
       'devRunMemorySaver', 'devSeedTestData', 'devToggleDevTools', 'downloadUpdatePackage',
       'extensionsInstall', 'extensionsList', 'extensionsRemove', 'getContainers',
-      'getDrmStatus', 'getSettings', 'getSiteData', 'getSystemPageTheme', 'grimoireStatus',
+      'getDrmStatus', 'getNetworkSpeed', 'getSettings', 'getSiteData', 'getSystemPageTheme', 'grimoireStatus',
       'grimoireUnlink', 'importBookmarksFile', 'importBrowserData', 'installUpdate',
       'isDefaultBrowser', 'makeDefaultBrowser', 'onBrowserDataImported', 'onContainersChanged',
       'onExtensionsChanged', 'onSettingChanged', 'onSettingsNavigate', 'onSiteDataChanged',

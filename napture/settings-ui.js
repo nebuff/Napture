@@ -20,6 +20,7 @@ const elements = require('./src/components/elements');
 const versioning = require('./versioning');
 const blockAi = require('./block-ai');
 const { resolveUpdateChannel } = require('./updater-core');
+const networkLimiterCore = require('./network-limiter');
 
 // The single global design system (napture/styles/design-system.css). The
 // shared-ui module owns the cache; keep the local name for the template sites.
@@ -281,6 +282,8 @@ function getDefaultSettings() {
     secureDnsEnabled: false,
     customDohUrl: '',
     dnsOverHttpsMode: 'secure',
+    networkLimiterEnabled: false,
+    networkLimiterCap: '1mb',
     clearOnExit: false,
     blockPopups: true,
     blockLocationAccess: true,
@@ -312,6 +315,7 @@ function buildSettingsPage(options = {}) {
   const stored = getAllSettings();
   const defaults = getDefaultSettings();
   const settings = { ...defaults, ...stored };
+  const currentNetworkCap = networkLimiterCore.normalizeCap(settings.networkLimiterCap);
   const storedHasBlockAiFeatures = Object.prototype.hasOwnProperty.call(stored, 'blockAiFeatures');
   const activeBlockAiFeatures = new Set(blockAi.normalizeGlobalFeatures(
     storedHasBlockAiFeatures
@@ -722,6 +726,15 @@ function buildSettingsPage(options = {}) {
 
     .card-row[hidden] {
       display: none;
+    }
+
+    .network-limiter-speed {
+      flex-shrink: 0;
+      color: var(--nb-text-secondary);
+      font-family: var(--nb-font-mono);
+      font-size: var(--nb-text-xs);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
 
     .row-info {
@@ -2503,6 +2516,36 @@ function buildSettingsPage(options = {}) {
                 <option value="secure" ${(settings.dnsOverHttpsMode || 'secure') !== 'automatic' ? 'selected' : ''}>${t('dns_doh_mode_secure')}</option>
                 <option value="automatic" ${settings.dnsOverHttpsMode === 'automatic' ? 'selected' : ''}>${t('dns_doh_mode_automatic')}</option>
               </select>
+            </div>
+          </div>
+          <div class="card-group" id="network-limiter-card">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_label')}</div>
+                <div class="row-desc">${t('network_limiter_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-networkLimiterEnabled', checked: settings.networkLimiterEnabled === true })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_cap_label')}</div>
+                <div class="row-desc">${t('network_limiter_cap_desc')}</div>
+              </div>
+              <select id="setting-networkLimiterCap" aria-label="${escapeHtmlText(t('network_limiter_cap_label'))}">
+                ${networkLimiterCore.SPEED_CAPS.map((cap) => `<option value="${cap.id}" ${currentNetworkCap === cap.id ? 'selected' : ''}>${escapeHtmlText(t(cap.labelKey))}</option>`).join('\n                ')}
+              </select>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_download')}</div>
+              </div>
+              <div class="network-limiter-speed" id="network-limiter-download-speed">0.0 KB/s</div>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_upload')}</div>
+              </div>
+              <div class="network-limiter-speed" id="network-limiter-upload-speed">0.0 KB/s</div>
             </div>
           </div>
           <div style="font-size: 12px; color: var(--text-secondary); margin-top: -8px;">

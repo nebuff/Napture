@@ -2361,6 +2361,15 @@ const netwatchLogic = require('./netwatch');
 const { createNetWatch } = require('./main/netwatch');
 const netWatch = createNetWatch({ ipcMain, app, shell, fs, path, getSetting });
 
+// Optional Network limiter: caps download and upload speed across every browser
+// session with Chromium's network emulation and measures local traffic speed.
+const { createNetworkLimiter } = require('./main/network-limiter');
+const networkLimiter = createNetworkLimiter({
+  ipcMain,
+  getSetting,
+  getAllBrowserSessions
+});
+
 // A certificate error is denied unless the user pressed "Continue anyway" for
 // this tab. That grant covers exactly one navigation and is used up here.
 app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
@@ -8058,6 +8067,7 @@ require('./main/ipc/preferences')({
   },
   onUserAgentSettingChanged: applyUserAgentSetting,
   onBlockAiSettingsChanged: applyBlockAiToAllTabs,
+  onNetworkLimiterSettingsChanged: () => networkLimiter.apply(),
   onForceDarkModeSettingChanged: applyForceDarkModeToAllTabs
 });
 
@@ -8671,6 +8681,7 @@ require('./main/ipc/settings')({
   getSettingsWindow: () => settingsWindow,
   onBlockAiSettingsChanged: applyBlockAiToAllTabs,
   onUserAgentSettingChanged: applyUserAgentSetting,
+  onNetworkLimiterSettingsChanged: () => networkLimiter.apply(),
   onForceDarkModeSettingChanged: applyForceDarkModeToAllTabs
 });
 
@@ -10192,6 +10203,7 @@ app.whenReady().then(async () => {
     targetSession.on('will-download', handleWillDownload);
     if (adBlocker) registerAdblockPreload(targetSession);
     registerCookieConsentPreload(targetSession);
+    networkLimiter.attachSession(targetSession);
 
     // Cookie sync follows the browser's main profile; container cookie jars are
     // intentionally local to this device, just like Firefox containers.
