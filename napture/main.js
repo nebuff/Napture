@@ -207,6 +207,7 @@ const requestSettingsCache = {
   adBlock: true,
   adBlockAllowlist: [],
   httpsOnly: false,
+  cookiePopups: 'reject_all',
   doNotTrack: false,
   defaultZoom: '100'
 };
@@ -217,6 +218,7 @@ function getRequestSettings() {
     requestSettingsCache.adBlock = getSetting('adBlock', true);
     requestSettingsCache.adBlockAllowlist = siteData.normalizeAdBlockAllowlist(getSetting('adBlockAllowlist', []));
     requestSettingsCache.httpsOnly = getSetting('httpsOnly', false);
+    requestSettingsCache.cookiePopups = getSetting('cookiePopups', 'reject_all');
     requestSettingsCache.doNotTrack = getSetting('doNotTrack', false);
     requestSettingsCache.defaultZoom = getSetting('defaultZoom', '100');
     requestSettingsCache.version = version;
@@ -9605,6 +9607,16 @@ app.whenReady().then(async () => {
     } catch (e) {}
   }
 
+  const cookieConsentPreloadSessions = new WeakSet();
+  function registerCookieConsentPreload(targetSession) {
+    if (!targetSession || cookieConsentPreloadSessions.has(targetSession)) return;
+    try {
+      const preloadPath = path.join(__dirname, 'cookie-consent-preload.js');
+      targetSession.registerPreloadScript({ type: 'frame', filePath: preloadPath });
+      cookieConsentPreloadSessions.add(targetSession);
+    } catch (e) {}
+  }
+
   try {
     adblockerLib = require('@ghostery/adblocker-electron');
     electronDetailsToRequest = adblockerLib.fromElectronDetails;
@@ -9656,6 +9668,12 @@ app.whenReady().then(async () => {
       return;
     }
     event.returnValue = Boolean(getRequestSettings().adBlock);
+  });
+
+  // The cookie consent preload asks once per frame which action to take. The
+  // answer comes from the cached settings, so this stays off SQLite's path.
+  ipcMain.on('napture:cookie-popups-mode', (event) => {
+    event.returnValue = getRequestSettings().cookiePopups || 'reject_all';
   });
 
   // The website in the tab owns the request, including requests made by its
@@ -10152,6 +10170,7 @@ app.whenReady().then(async () => {
     targetSession.setDisplayMediaRequestHandler(handleDisplayMediaRequest);
     targetSession.on('will-download', handleWillDownload);
     if (adBlocker) registerAdblockPreload(targetSession);
+    registerCookieConsentPreload(targetSession);
 
     // Cookie sync follows the browser's main profile; container cookie jars are
     // intentionally local to this device, just like Firefox containers.

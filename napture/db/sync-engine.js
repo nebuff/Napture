@@ -502,6 +502,7 @@ function getChangedUserSettings() {
     searchEngine: 'duckduckgo',
     safeBrowsing: 'standard',
     blockCookies: 'incognito',
+    cookiePopups: 'reject_all',
     doNotTrack: false,
     sendNaptureUserAgent: true,
     httpsOnly: false,
