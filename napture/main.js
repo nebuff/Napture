@@ -123,6 +123,7 @@ const { filePageCsp, cspMeta } = require('./internal-page-csp');
 const customBackgroundRules = require('./custom-background-rules');
 const siteData = require('./site-data');
 const blockAi = require('./block-ai');
+const forceDarkMode = require('./force-dark-mode');
 const permissionPrompts = require('./permission-prompts');
 const faviconContrast = require('./favicon-contrast');
 const mediaDownloader = require('./media-download-options');
@@ -385,6 +386,22 @@ function applyBlockAiToAllTabs() {
   for (const view of tabViews.values()) {
     if (view && view.webContents && !view.webContents.isDestroyed()) {
       applyBlockAiToContents(view.webContents);
+    }
+  }
+}
+
+// ---- Force Dark Mode (Settings > Appearance) ----
+// Applied per external tab from the main process: prefers-color-scheme is
+// emulated for that tab and a dark stylesheet is inserted only on web pages.
+const forceDarkModeController = forceDarkMode.createForceDarkController({
+  getEnabled: () => getSetting('forceDarkMode', false) === true
+});
+
+function applyForceDarkModeToAllTabs() {
+  if (typeof tabViews === 'undefined' || !tabViews) return;
+  for (const view of tabViews.values()) {
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      forceDarkModeController.applyToContents(view.webContents);
     }
   }
 }
@@ -3570,6 +3587,8 @@ function setupTabView(view, tabId, win) {
   sendGlanceLinkModeForView(view, tabId);
   if (webContents._naptureSetup) return;
   webContents._naptureSetup = true;
+  forceDarkModeController.wireTab(webContents);
+  forceDarkModeController.applyToContents(webContents);
   let injectedCssUrl = null;
 
   try {
@@ -8048,7 +8067,8 @@ require('./main/ipc/preferences')({
   },
   onUserAgentSettingChanged: applyUserAgentSetting,
   onBlockAiSettingsChanged: applyBlockAiToAllTabs,
-  onNetworkLimiterSettingsChanged: () => networkLimiter.apply()
+  onNetworkLimiterSettingsChanged: () => networkLimiter.apply(),
+  onForceDarkModeSettingChanged: applyForceDarkModeToAllTabs
 });
 
 // The first-run tour draws over the window it explains. It is created once for
@@ -8661,7 +8681,8 @@ require('./main/ipc/settings')({
   getSettingsWindow: () => settingsWindow,
   onBlockAiSettingsChanged: applyBlockAiToAllTabs,
   onUserAgentSettingChanged: applyUserAgentSetting,
-  onNetworkLimiterSettingsChanged: () => networkLimiter.apply()
+  onNetworkLimiterSettingsChanged: () => networkLimiter.apply(),
+  onForceDarkModeSettingChanged: applyForceDarkModeToAllTabs
 });
 
 // Development tooling for Settings > Developer. Registered only when the app is

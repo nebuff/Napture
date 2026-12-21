@@ -33,7 +33,8 @@ module.exports = function registerSettingsIpc(deps) {
     getSettingsWindow,
     onBlockAiSettingsChanged,
     onUserAgentSettingChanged,
-    onNetworkLimiterSettingsChanged
+    onNetworkLimiterSettingsChanged,
+    onForceDarkModeSettingChanged
   } = deps;
 
   function getDefaultSettings() {
@@ -44,6 +45,7 @@ module.exports = function registerSettingsIpc(deps) {
       theme: 'dark',
       dynamicBackground: true,
       customBackgroundRules: '[]',
+      forceDarkMode: false,
       roundedCorners: true,
       enableAnimations: true,
       showHomeBtn: true,
@@ -137,6 +139,9 @@ module.exports = function registerSettingsIpc(deps) {
     if (typeof onNetworkLimiterSettingsChanged === 'function') {
       try { onNetworkLimiterSettingsChanged(); } catch (e) {}
     }
+    if (typeof onForceDarkModeSettingChanged === 'function') {
+      try { onForceDarkModeSettingChanged(defaults.forceDarkMode); } catch (e) {}
+    }
     const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
     if (focusedWindow && !focusedWindow.isDestroyed()) {
       getMainWindow().webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
@@ -153,6 +158,9 @@ module.exports = function registerSettingsIpc(deps) {
     }
     if (typeof onUserAgentSettingChanged === 'function') {
       try { onUserAgentSettingChanged(defaults.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (typeof onForceDarkModeSettingChanged === 'function') {
+      try { onForceDarkModeSettingChanged(defaults.forceDarkMode); } catch (e) {}
     }
 
     // Sleep archives can contain page state; reset-all-data must remove them.

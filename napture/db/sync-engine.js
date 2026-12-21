@@ -481,6 +481,7 @@ function getChangedUserSettings() {
   const defaults = {
     dynamicBackground: true,
     customBackgroundRules: '[]',
+    forceDarkMode: false,
     defaultZoom: '100',
     folderHoverOpen: false,
     openFolderInMenu: false,

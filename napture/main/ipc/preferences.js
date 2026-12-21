@@ -36,7 +36,8 @@ module.exports = function registerPreferencesIpc(deps) {
     onAutoDownloadSettingChanged,
     onBlockAiSettingsChanged,
     onUserAgentSettingChanged,
-    onNetworkLimiterSettingsChanged
+    onNetworkLimiterSettingsChanged,
+    onForceDarkModeSettingChanged
   } = deps;
 
 ipcMain.handle('get-settings', () => {
@@ -281,6 +282,9 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   if (key === 'sendNaptureUserAgent' && typeof onUserAgentSettingChanged === 'function') {
     try { onUserAgentSettingChanged(value); } catch (e) {}
   }
+  if (key === 'forceDarkMode' && typeof onForceDarkModeSettingChanged === 'function') {
+    try { onForceDarkModeSettingChanged(value); } catch (e) {}
+  }
   if (key === 'performanceMode') {
     setSetting('batterySaver', value === 'battery_saver');
     applyPerformanceMode(value);
@@ -365,6 +369,9 @@ ipcMain.handle('save-all-settings', (event, settings) => {
     }
     if (settings.sendNaptureUserAgent !== undefined && typeof onUserAgentSettingChanged === 'function') {
       try { onUserAgentSettingChanged(settings.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (settings.forceDarkMode !== undefined && typeof onForceDarkModeSettingChanged === 'function') {
+      try { onForceDarkModeSettingChanged(settings.forceDarkMode); } catch (e) {}
     }
   }
   if (settings && (settings.blockAi !== undefined || settings.blockAiFeatures !== undefined || settings.blockAiGroup !== undefined || settings.blockAiSites !== undefined)) {
