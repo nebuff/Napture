@@ -71,7 +71,7 @@ const expectedKeys = {
       'isDefaultBrowser', 'makeDefaultBrowser', 'onBrowserDataImported', 'onContainersChanged',
       'onExtensionsChanged', 'onSettingChanged', 'onSettingsNavigate', 'onSiteDataChanged',
       'onSystemPageThemeChanged', 'onUpdateDownloadProgress', 'onUpdateDownloadState', 'openExternal',
-      'openGrimoireShelf', 'replayTour', 'resetAllData', 'resetAllSettings',
+      'openGrimoireShelf', 'openNetWatchBlocklist', 'replayTour', 'resetAllData', 'resetAllSettings',
       'saveBookmarksTree', 'saveSetting', 'selectDownloadDirectory', 'setBlockAiSiteRules',
       'setContainerSite', 'setSiteAdblockAllowlist', 'triggerToolbarCustomize', 'updateContainer'
     ],

@@ -254,6 +254,7 @@ function getDefaultSettings() {
     adBlock: true,
     adBlockAllowlist: [],
     customFilters: '',
+    netwatch: true,
     blockAi: false,
     blockAiFeatures: blockAi.FEATURE_ORDER.slice(),
     blockAiSites: {},
@@ -2381,6 +2382,20 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc">${t('https_only_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-httpsOnly', checked: settings.httpsOnly })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('netwatch_settings_label')}</div>
+                <div class="row-desc">${t('netwatch_settings_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-netwatch', checked: settings.netwatch !== false })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('netwatch_blocklist_label')}</div>
+                <div class="row-desc">${t('netwatch_blocklist_desc')}</div>
+              </div>
+              <button class="btn nb-btn" id="btn-open-netwatch-blocklist">${t('netwatch_blocklist_btn')}</button>
             </div>
           </div>
         </div>

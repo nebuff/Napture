@@ -629,6 +629,8 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   syncNow: () => ipcRenderer.invoke('sync:sync-now'),
   setSyncOption: (options) => ipcRenderer.invoke('sync:set-option', options),
   allowCertificateError: (targetUrl) => ipcRenderer.invoke('allow-certificate-error', targetUrl),
+  netwatchContinue: (targetUrl) => ipcRenderer.invoke('netwatch:continue', targetUrl),
+  openNetWatchBlocklist: () => ipcRenderer.invoke('netwatch:open-blocklist'),
   onClosePopups: (callback) => {
     const subscription = () => callback();
     ipcRenderer.on('close-popups', subscription);

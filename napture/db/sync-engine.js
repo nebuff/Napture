@@ -508,6 +508,7 @@ function getChangedUserSettings() {
     adBlock: true,
     adBlockAllowlist: [],
     customFilters: '',
+    netwatch: true,
     blockAi: false,
     blockAiFeatures: require('../block-ai').FEATURE_ORDER.slice(),
     blockAiSites: {},

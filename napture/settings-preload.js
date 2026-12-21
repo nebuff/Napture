@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
+  openNetWatchBlocklist: () => ipcRenderer.invoke('netwatch:open-blocklist'),
   onSettingChanged: (callback) => subscribe('setting-changed', (data) => callback(data)),
   onSettingsNavigate: (callback) => subscribe('settings-navigate', (data) => callback(data)),
   getDrmStatus: async () => {
