@@ -11,7 +11,7 @@ const os = require('os');
 const path = require('path');
 
 const netwatch = require('../../napture/netwatch');
-const { createNetWatch, USER_BLOCKLIST_FILE } = require('../../napture/main/netwatch');
+const { createNetWatch, USER_BLOCKLIST_FILE, DOMAIN_ALLOW_TTL_MS } = require('../../napture/main/netwatch');
 const { buildNetWatchPage, getRouteFromUrl } = require('../../napture/protocol-handler');
 
 function catalog(extra = {}) {
@@ -307,7 +307,7 @@ describe('NetWatch warning page builder', () => {
 describe('NetWatch main process guard', () => {
   const originalConsoleError = console.error;
 
-  function createHarness(settings = {}) {
+  function createHarness(settings = {}, options = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-netwatch-'));
     const handlers = new Map();
     const listeners = new Map();
@@ -323,7 +323,8 @@ describe('NetWatch main process guard', () => {
       shell,
       fs,
       path,
-      getSetting
+      getSetting,
+      ...(options.now ? { now: options.now } : {})
     });
     return {
       dir,
@@ -386,8 +387,9 @@ describe('NetWatch main process guard', () => {
     }
   });
 
-  it('allows exactly one navigation after Continue anyway', async () => {
-    const h = createHarness();
+  it('temporarily allows the whole domain after Continue anyway', async () => {
+    let time = 1000;
+    const h = createHarness({}, { now: () => time });
     try {
       const target = 'https://paypa1.com/';
       const warningUrl = netwatch.buildNetWatchPageUrl(target, { reason: 'blocklist', domain: 'paypa1.com' });
@@ -398,10 +400,45 @@ describe('NetWatch main process guard', () => {
       expect(await continueHandler({ sender: contents }, target)).toBe(true);
       expect(contents.loadURL).toHaveBeenCalledWith(target);
 
+      // The domain and its subdomains stay quiet for a while, in any tab and frame.
       expect(h.netWatch.handleRequest({ url: target, resourceType: 'mainFrame', webContentsId: 7 })).toBeNull();
-      const second = h.netWatch.handleRequest({ url: target, resourceType: 'mainFrame', webContentsId: 7 });
-      expect(second).toEqual({ cancel: true });
+      expect(h.netWatch.handleRequest({ url: 'https://login.paypa1.com/next', resourceType: 'mainFrame', webContentsId: 8 })).toBeNull();
+      expect(h.netWatch.handleRequest({ url: 'https://paypa1.com/frame', resourceType: 'subFrame', webContentsId: 9 })).toBeNull();
+
+      // Other bad domains still warn.
+      expect(h.netWatch.handleRequest({ url: 'https://roblox.com.ag/', resourceType: 'mainFrame', webContentsId: 7 })).toEqual({ cancel: true });
+
+      // After the temporary window ends, the domain warns again.
+      time += DOMAIN_ALLOW_TTL_MS + 1;
+      expect(h.netWatch.handleRequest({ url: target, resourceType: 'mainFrame', webContentsId: 7 })).toEqual({ cancel: true });
       expect(h.netWatch.consumeBlockedLoad(7, target).decision.reason).toBe('blocklist');
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('keeps the preload checks quiet for a temporarily allowed domain', async () => {
+    let time = 1000;
+    const h = createHarness({}, { now: () => time });
+    try {
+      const target = 'https://paypa1.com/';
+      const warningUrl = netwatch.buildNetWatchPageUrl(target, { reason: 'blocklist', domain: 'paypa1.com' });
+      const contents = { id: 7, getURL: () => warningUrl, isDestroyed: () => false, loadURL: jest.fn(async () => {}) };
+      const checkSync = h.listeners.get('netwatch:check-url-sync');
+      const check = (url) => {
+        const event = {};
+        checkSync(event, url);
+        return event.returnValue;
+      };
+
+      expect(check('https://paypa1.com/other')).toMatchObject({ suspicious: true });
+      expect(await h.handlers.get('netwatch:continue')({ sender: contents }, target)).toBe(true);
+      expect(check('https://paypa1.com/other')).toMatchObject({ suspicious: false });
+      expect(check('https://login.paypa1.com/other')).toMatchObject({ suspicious: false });
+      expect(check('https://roblox.com.ag/')).toMatchObject({ suspicious: true });
+
+      time += DOMAIN_ALLOW_TTL_MS + 1;
+      expect(check('https://paypa1.com/other')).toMatchObject({ suspicious: true });
     } finally {
       h.cleanup();
     }
