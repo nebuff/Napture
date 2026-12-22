@@ -290,9 +290,11 @@ describe('omnibar download popup uses the danger check', () => {
     const shell = { openPath: jest.fn(async () => '') };
     const dialog = { showMessageBox: jest.fn(async () => dialogResult) };
     const win = { isDestroyed: () => false, webContents: { send: jest.fn() } };
+    const sender = { isDestroyed: () => false, send: jest.fn() };
+    const state = { omnibarPopupView: { webContents: sender } };
     registerOmnibarPopupIpc({
       ipcMain: { on: (name, fn) => listeners.set(name, fn) },
-      app: { getPath: () => os.tmpdir() },
+      app: { getPath: () => tempDir },
       fs,
       path,
       shell,
@@ -301,7 +303,10 @@ describe('omnibar download popup uses the danger check', () => {
       BrowserWindow: { getFocusedWindow: () => null },
       browserWindows: [],
       getWindowFromWebContents: () => win,
-      getWindowState: () => ({}),
+      getWindowState: () => state,
+      getSetting: (key, fallback) => (key === 'downloadPath' ? tempDir : fallback),
+      getDownloadHistory: () => [],
+      activeDownloadItems: new Map(),
       showOmnibarPopup: jest.fn(),
       activeWidgetPopupPosition: jest.fn(),
       hideOmnibarPopup: jest.fn(),
@@ -312,7 +317,7 @@ describe('omnibar download popup uses the danger check', () => {
       saveDownloadHistory: jest.fn(),
       clearAllHistory: jest.fn()
     });
-    return { listeners, shell, dialog };
+    return { listeners, shell, dialog, sender };
   }
 
   let tempDir;
@@ -327,10 +332,10 @@ describe('omnibar download popup uses the danger check', () => {
   it('does not open a risky download when the warning is cancelled', async () => {
     const filePath = path.join(tempDir, 'setup.exe');
     fs.writeFileSync(filePath, 'MZ');
-    const { listeners, shell, dialog } = createOmnibarHarness({ response: 1 });
+    const { listeners, shell, dialog, sender } = createOmnibarHarness({ response: 1 });
 
     await listeners.get('omnibar-popup-action')(
-      { sender: {} },
+      { sender },
       { action: 'open-download', data: { path: filePath, name: 'setup.exe' } }
     );
 
@@ -341,10 +346,10 @@ describe('omnibar download popup uses the danger check', () => {
   it('opens a risky download after the user confirms', async () => {
     const filePath = path.join(tempDir, 'setup.exe');
     fs.writeFileSync(filePath, 'MZ');
-    const { listeners, shell } = createOmnibarHarness({ response: 0 });
+    const { listeners, shell, sender } = createOmnibarHarness({ response: 0 });
 
     await listeners.get('omnibar-popup-action')(
-      { sender: {} },
+      { sender },
       { action: 'open-download', data: { path: filePath, name: 'setup.exe' } }
     );
 
@@ -354,15 +359,118 @@ describe('omnibar download popup uses the danger check', () => {
   it('warns when the renderer hides a risky download behind a safe name and type', async () => {
     const filePath = path.join(tempDir, 'setup.exe');
     fs.writeFileSync(filePath, 'MZ');
-    const { listeners, shell, dialog } = createOmnibarHarness({ response: 1 });
+    const { listeners, shell, dialog, sender } = createOmnibarHarness({ response: 1 });
 
     await listeners.get('omnibar-popup-action')(
-      { sender: {} },
+      { sender },
       { action: 'open-download', data: { path: filePath, name: 'notes.pdf', mimeType: 'application/pdf' } }
     );
 
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
     expect(dialog.showMessageBox.mock.calls[0][1].detail).toContain('setup.exe');
     expect(shell.openPath).not.toHaveBeenCalled();
+  });
+
+  it('opens a file inside the download folder', async () => {
+    const filePath = path.join(tempDir, 'notes.pdf');
+    fs.writeFileSync(filePath, '%PDF');
+    const { listeners, shell, sender } = createOmnibarHarness({ response: 1 });
+
+    await listeners.get('omnibar-popup-action')(
+      { sender },
+      { action: 'open-download', data: { path: filePath, name: 'notes.pdf' } }
+    );
+
+    expect(shell.openPath).toHaveBeenCalledWith(filePath);
+  });
+
+  it('refuses a path outside the download folder', async () => {
+    const outsidePath = path.join(os.tmpdir(), `napture-outside-${process.pid}-${Date.now()}.pdf`);
+    fs.writeFileSync(outsidePath, '%PDF');
+    try {
+      const { listeners, shell, dialog, sender } = createOmnibarHarness({ response: 0 });
+
+      await listeners.get('omnibar-popup-action')(
+        { sender },
+        { action: 'open-download', data: { path: outsidePath, name: 'secret.pdf' } }
+      );
+
+      expect(dialog.showMessageBox).not.toHaveBeenCalled();
+      expect(shell.openPath).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(outsidePath, { force: true });
+    }
+  });
+
+  it('refuses a path that climbs out of the download folder with ..', async () => {
+    const outsideName = `napture-traversal-${process.pid}-${Date.now()}.pdf`;
+    const outsidePath = path.join(os.tmpdir(), outsideName);
+    fs.writeFileSync(outsidePath, '%PDF');
+    try {
+      const { listeners, shell, dialog, sender } = createOmnibarHarness({ response: 0 });
+
+      await listeners.get('omnibar-popup-action')(
+        { sender },
+        { action: 'open-download', data: { path: path.join(tempDir, '..', outsideName), name: outsideName } }
+      );
+      await listeners.get('omnibar-popup-action')(
+        { sender },
+        { action: 'open-download', data: { name: `../${outsideName}` } }
+      );
+
+      expect(dialog.showMessageBox).not.toHaveBeenCalled();
+      expect(shell.openPath).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(outsidePath, { force: true });
+    }
+  });
+
+  it('refuses an absolute path and a missing file', async () => {
+    const absolutePath = path.join(os.tmpdir(), `napture-abs-${process.pid}-${Date.now()}.pdf`);
+    fs.writeFileSync(absolutePath, '%PDF');
+    try {
+      const { listeners, shell, dialog, sender } = createOmnibarHarness({ response: 0 });
+
+      await listeners.get('omnibar-popup-action')(
+        { sender },
+        { action: 'open-download', data: { path: absolutePath } }
+      );
+      await listeners.get('omnibar-popup-action')(
+        { sender },
+        { action: 'open-download', data: { path: path.join(tempDir, 'gone.pdf') } }
+      );
+
+      expect(dialog.showMessageBox).not.toHaveBeenCalled();
+      expect(shell.openPath).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(absolutePath, { force: true });
+    }
+  });
+
+  it('refuses an open-download action from a web page sender', async () => {
+    const filePath = path.join(tempDir, 'notes.pdf');
+    fs.writeFileSync(filePath, '%PDF');
+    const { listeners, shell, sender } = createOmnibarHarness({ response: 0 });
+    const pageSender = {
+      isDestroyed: () => false,
+      send: jest.fn(),
+      getURL: () => 'https://example.test/'
+    };
+
+    await listeners.get('omnibar-popup-action')(
+      { sender: pageSender, senderFrame: { url: 'https://example.test/' } },
+      { action: 'open-download', data: { path: filePath, name: 'notes.pdf' } }
+    );
+    await listeners.get('omnibar-popup-action')(
+      { sender: pageSender },
+      { action: 'open-download', data: { path: filePath, name: 'notes.pdf' } }
+    );
+    await listeners.get('omnibar-popup-action')(
+      { sender },
+      { action: 'open-download', data: { path: filePath, name: 'notes.pdf' } }
+    );
+
+    expect(shell.openPath).toHaveBeenCalledTimes(1);
+    expect(shell.openPath).toHaveBeenCalledWith(filePath);
   });
 });

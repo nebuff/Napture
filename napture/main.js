@@ -9065,7 +9065,10 @@ require('./main/ipc/omnibar-popup')({
   sitePalette,
   setDownloadHistory: (history) => { downloadHistory = history; },
   saveDownloadHistory,
-  clearAllHistory
+  clearAllHistory,
+  getSetting,
+  getDownloadHistory: () => downloadHistory,
+  activeDownloadItems
 });
 
 // Broadcast close-all-popups when user clicks inside any WebContentsView page
