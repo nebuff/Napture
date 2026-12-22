@@ -110,6 +110,8 @@ describe('Delete Napture IPC handler registration and order', () => {
     fs.mkdirSync(path.join(tempDir, 'other-app'), { recursive: true });
     fs.mkdirSync(path.join(homeDir, '.config', 'Napture'), { recursive: true });
     fs.writeFileSync(path.join(homeDir, '.config', 'Napture', 'settings.json'), '{}');
+    fs.mkdirSync(path.join(homeDir, '.local', 'share', 'applications'), { recursive: true });
+    fs.writeFileSync(path.join(homeDir, '.local', 'share', 'applications', 'napture.desktop'), '[Desktop Entry]');
 
     const events = [];
     const handlers = new Map();
@@ -162,6 +164,7 @@ describe('Delete Napture IPC handler registration and order', () => {
       browserWindows: new Set([browserWin]),
       getSettingsWindow: () => settingsWin,
       getAllBrowserSessions: () => [sessionStub],
+      setDeleting: (value) => events.push(`deleting:${value}`),
       sleep: () => Promise.resolve()
     };
 
@@ -206,6 +209,44 @@ describe('Delete Napture IPC handler registration and order', () => {
     }
   });
 
+  it('accepts the in-tab napture://settings page as the caller', async () => {
+    const harness = buildHarness();
+    try {
+      const handler = harness.handlers.get('delete-napture');
+      const tabSender = { id: 'settings-tab', getURL: () => 'napture://settings/#reset' };
+      const result = await handler({
+        sender: tabSender,
+        senderFrame: { url: 'napture://settings/#reset' }
+      }, 'DELETE');
+      expect(result.ok).toBe(true);
+      expect(result.data.failed).toEqual([]);
+      expect(fs.existsSync(harness.userData)).toBe(false);
+      expect(harness.events[0]).toBe('deleting:true');
+      expect(harness.events[harness.events.length - 1]).toBe('quit:0');
+    } finally {
+      fs.rmSync(harness.root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects non-settings pages as the caller', async () => {
+    const harness = buildHarness();
+    try {
+      const handler = harness.handlers.get('delete-napture');
+      await expect(handler({
+        sender: { getURL: () => 'napture://about/' },
+        senderFrame: { url: 'napture://about/' }
+      }, 'DELETE')).rejects.toThrow(/Settings/);
+      await expect(handler({
+        sender: { getURL: () => 'https://example.com/' },
+        senderFrame: { url: 'https://example.com/' }
+      }, 'DELETE')).rejects.toThrow(/Settings/);
+      expect(harness.events).toEqual([]);
+      expect(fs.existsSync(harness.userData)).toBe(true);
+    } finally {
+      fs.rmSync(harness.root, { recursive: true, force: true });
+    }
+  });
+
   it('closes windows, removes Napture data, runs install step, then quits', async () => {
     const harness = buildHarness();
     try {
@@ -221,17 +262,26 @@ describe('Delete Napture IPC handler registration and order', () => {
       expect(removedBases).not.toContain('other-app');
       expect(fs.existsSync(harness.userData)).toBe(false);
       expect(fs.existsSync(path.join(harness.homeDir, '.config', 'Napture'))).toBe(false);
+      expect(fs.existsSync(path.join(harness.homeDir, '.local', 'share', 'applications', 'napture.desktop'))).toBe(false);
       expect(fs.existsSync(path.join(harness.tempDir, 'napture-updater-123'))).toBe(false);
       expect(fs.existsSync(path.join(harness.tempDir, 'other-app'))).toBe(true);
       expect(fs.existsSync(harness.tempDir)).toBe(true);
 
       const indexOf = (prefix) => harness.events.findIndex((event) => event.startsWith(prefix));
+      expect(harness.events[0]).toBe('deleting:true');
+      expect(indexOf('deleting:true')).toBeLessThan(indexOf('close:browser'));
       expect(indexOf('close:browser')).toBeGreaterThanOrEqual(0);
       expect(indexOf('close:settings')).toBeGreaterThanOrEqual(0);
       expect(indexOf('session:flush')).toBeGreaterThanOrEqual(0);
       expect(indexOf('close:browser')).toBeLessThan(indexOf('rm:Napture'));
       expect(indexOf('rm:Napture')).toBeLessThan(indexOf('quit:'));
       expect(harness.events[harness.events.length - 1]).toBe('quit:0');
+      // A detached helper removes any cache folder Chromium recreates on exit.
+      expect(harness.deps.childProcess.spawn).toHaveBeenCalledWith(
+        '/bin/sh',
+        expect.arrayContaining(['4321', harness.userData]),
+        expect.objectContaining({ detached: true })
+      );
     } finally {
       fs.rmSync(harness.root, { recursive: true, force: true });
     }
@@ -363,7 +413,15 @@ describe('Delete Napture platform uninstall plans', () => {
     expect(plan.appImagePath).toBe('/home/me/Applications/Napture.AppImage');
   });
 
-  it('removes the package install directory on Linux only when writable', () => {
+  it('recognises only the in-tab settings page as a delete caller', () => {
+    expect(deleteNapture.isSettingsPageUrl('napture://settings')).toBe(true);
+    expect(deleteNapture.isSettingsPageUrl('napture://settings/#reset')).toBe(true);
+    expect(deleteNapture.isSettingsPageUrl('napture://about/')).toBe(false);
+    expect(deleteNapture.isSettingsPageUrl('https://example.com/settings')).toBe(false);
+    expect(deleteNapture.isSettingsPageUrl('file:///home/me/settings.html')).toBe(false);
+  });
+
+  it('removes a writable Linux install directory directly', () => {
     const writable = deleteNapture.buildUninstallPlan({
       platform: 'linux',
       isPackaged: true,
@@ -374,19 +432,223 @@ describe('Delete Napture platform uninstall plans', () => {
     });
     expect(writable.action).toBe('linux-remove-dir');
     expect(writable.installDir).toBe('/opt/Napture');
+  });
 
+  it('removes a read-only rpm package with the package manager through pkexec', () => {
     const readOnly = deleteNapture.buildUninstallPlan({
       platform: 'linux',
       isPackaged: true,
       execPath: '/opt/Napture/napture',
       env: {},
       pathImpl: path.posix,
-      isWritableDir: () => false
+      isWritableDir: () => false,
+      isRoot: false,
+      pid: 4321,
+      readFileSync: (file) => {
+        if (file === '/opt/Napture/resources/package-type') return 'rpm';
+        throw new Error('missing ' + file);
+      },
+      existsSync: (file) => file === '/opt/Napture/resources/package-type',
+      resolveExecutable: (name) => ({
+        pkexec: '/usr/bin/pkexec',
+        'systemd-run': '/usr/bin/systemd-run',
+        dnf: '/usr/bin/dnf',
+        rm: '/usr/bin/rm'
+      }[name] || null)
+    });
+    expect(readOnly.action).toBe('linux-package-remove');
+    expect(readOnly.manager).toBe('dnf');
+    expect(readOnly.elevation).toBe('pkexec');
+    expect(readOnly.command).toBe('/usr/bin/pkexec');
+    expect(readOnly.args).toEqual(['/usr/bin/dnf', 'remove', '-y', 'napture']);
+    expect(readOnly.fallback.command).toBe('/usr/bin/systemd-run');
+    expect(readOnly.dirFallback.args).toContain('/opt/Napture');
+  });
+
+  it('shows the sudo command when Linux needs admin rights and no elevation tool exists', () => {
+    const readOnly = deleteNapture.buildUninstallPlan({
+      platform: 'linux',
+      isPackaged: true,
+      execPath: '/opt/Napture/napture',
+      env: {},
+      pathImpl: path.posix,
+      isWritableDir: () => false,
+      isRoot: false,
+      resolveExecutable: () => null
     });
     expect(readOnly.action).toBe('manual');
     expect(readOnly.manualRemoval).toBe(true);
     expect(readOnly.installDir).toBe('/opt/Napture');
-    expect(readOnly.message).toMatch(/apt remove napture|dnf remove napture/);
+    expect(readOnly.message).toMatch(/sudo.*\/bin\/rm.*\/opt\/Napture/);
+  });
+
+  it('removes an extracted tar.gz install folder', () => {
+    const dir = '/home/me/napture-0.28.14-x64-linux';
+    const existsSync = (file) => file === path.posix.join(dir, 'resources', 'app.asar')
+      || file === path.posix.join(dir, 'resources', 'package-type');
+    expect(deleteNapture.findLinuxAppDir({
+      execPath: `${dir}/napture`,
+      pathImpl: path.posix,
+      existsSync
+    })).toBe(dir);
+    const plan = deleteNapture.buildUninstallPlan({
+      platform: 'linux',
+      isPackaged: true,
+      execPath: `${dir}/napture`,
+      env: {},
+      pathImpl: path.posix,
+      existsSync,
+      homeDir: '/home/me',
+      isWritableDir: () => true
+    });
+    expect(plan.action).toBe('linux-remove-dir');
+    expect(plan.installDir).toBe(dir);
+  });
+
+  it('refuses root, home and non-Napture folders as Linux install folders', () => {
+    expect(deleteNapture.isSafeLinuxInstallDir('/', path.posix)).toBe(false);
+    expect(deleteNapture.isSafeLinuxInstallDir('/opt', path.posix)).toBe(false);
+    expect(deleteNapture.isSafeLinuxInstallDir('/home/napture', path.posix, '/home/napture')).toBe(false);
+    expect(deleteNapture.isSafeLinuxInstallDir('/home/me/Other', path.posix)).toBe(false);
+    expect(deleteNapture.isSafeLinuxInstallDir('/home/me/napture-0.28.14', path.posix, '/home/me')).toBe(true);
+  });
+
+  it('runs the elevated rpm removal and falls back to systemd-run when pkexec is blocked', () => {
+    const calls = [];
+    const childProcess = {
+      spawnSync: (command, args) => {
+        calls.push({ command, args });
+        if (command === '/usr/bin/pkexec') {
+          return { status: 1, stdout: '', stderr: 'pkexec must be setuid root' };
+        }
+        return { status: 0, stdout: '', stderr: '' };
+      }
+    };
+    const plan = deleteNapture.buildUninstallPlan({
+      platform: 'linux',
+      isPackaged: true,
+      execPath: '/opt/Napture/napture',
+      env: {},
+      pathImpl: path.posix,
+      isWritableDir: () => false,
+      isRoot: false,
+      pid: 99,
+      readFileSync: (file) => (file.endsWith('package-type') ? 'rpm' : ''),
+      existsSync: (file) => file.endsWith('package-type'),
+      resolveExecutable: (name) => ({
+        pkexec: '/usr/bin/pkexec',
+        'systemd-run': '/usr/bin/systemd-run',
+        dnf: '/usr/bin/dnf',
+        rm: '/usr/bin/rm'
+      }[name] || null)
+    });
+
+    const result = deleteNapture.executeUninstallPlan(plan, {
+      childProcess,
+      runtimeProcess: { platform: 'linux', env: {}, pid: 99 }
+    });
+    expect(result.failed).toBe(false);
+    expect(result.elevation).toBe('systemd-run');
+    expect(calls[0].command).toBe('/usr/bin/pkexec');
+    expect(calls[0].args).toEqual(['/usr/bin/dnf', 'remove', '-y', 'napture']);
+    expect(calls[1].command).toBe('/usr/bin/systemd-run');
+    expect(calls[1].args).toContain('--wait');
+    expect(calls[1].args).toContain('/usr/bin/dnf');
+  });
+
+  it('falls back to rm when package removal fails, but not when the user cancels', () => {
+    const makePlan = () => deleteNapture.buildUninstallPlan({
+      platform: 'linux',
+      isPackaged: true,
+      execPath: '/opt/Napture/napture',
+      env: {},
+      pathImpl: path.posix,
+      isWritableDir: () => false,
+      isRoot: false,
+      pid: 99,
+      readFileSync: (file) => (file.endsWith('package-type') ? 'rpm' : ''),
+      existsSync: (file) => file.endsWith('package-type'),
+      resolveExecutable: (name) => ({
+        pkexec: '/usr/bin/pkexec',
+        'systemd-run': '/usr/bin/systemd-run',
+        dnf: '/usr/bin/dnf',
+        rm: '/usr/bin/rm'
+      }[name] || null)
+    });
+
+    const calls = [];
+    const childProcess = {
+      spawnSync: (command, args) => {
+        calls.push({ command, args });
+        if (command === '/usr/bin/pkexec' && args[0] === '/usr/bin/dnf') {
+          return { status: 1, stdout: '', stderr: 'package is not installed' };
+        }
+        return { status: 0, stdout: '', stderr: '' };
+      }
+    };
+    const result = deleteNapture.executeUninstallPlan(makePlan(), {
+      childProcess,
+      runtimeProcess: { platform: 'linux', env: {}, pid: 99 }
+    });
+    expect(result.failed).toBe(false);
+    expect(result.method).toBe('remove-dir');
+    expect(calls[1].command).toBe('/usr/bin/pkexec');
+    expect(calls[1].args).toEqual(['/usr/bin/rm', '-rf', '--', '/opt/Napture']);
+
+    const cancelledCalls = [];
+    const cancelProcess = {
+      spawnSync: (command, args) => {
+        cancelledCalls.push({ command, args });
+        return { status: 126, stdout: '', stderr: 'Error executing command as another user: Request dismissed' };
+      }
+    };
+    const cancelled = deleteNapture.executeUninstallPlan(makePlan(), {
+      childProcess: cancelProcess,
+      runtimeProcess: { platform: 'linux', env: {}, pid: 99 }
+    });
+    expect(cancelled.failed).toBe(true);
+    expect(cancelled.manualRemoval).toBe(true);
+    expect(cancelledCalls).toHaveLength(1);
+    expect(cancelled.message).toContain('Request dismissed');
+  });
+
+  it('deletes the portable Windows executable named by PORTABLE_EXECUTABLE_FILE', () => {
+    const plan = deleteNapture.buildUninstallPlan({
+      platform: 'win32',
+      isPackaged: true,
+      execPath: 'C:\\Users\\me\\AppData\\Local\\Temp\\napture-portable\\Napture.exe',
+      env: { PORTABLE_EXECUTABLE_FILE: 'D:\\Apps\\Napture.exe' },
+      pathImpl: path.win32
+    });
+    expect(plan.action).toBe('windows-self-delete');
+    expect(plan.targets).toEqual(['D:\\Apps\\Napture.exe']);
+    expect(plan.folderTargets).toEqual([]);
+    const script = deleteNapture.buildWindowsSelfDeleteScript({
+      targets: plan.targets,
+      folderTargets: plan.folderTargets,
+      dataTargets: ['C:\\Users\\me\\AppData\\Roaming\\Napture'],
+      pid: 77
+    });
+    expect(script).toContain('del /f /q "D:\\Apps\\Napture.exe"');
+    expect(script).toContain('rmdir /s /q "C:\\Users\\me\\AppData\\Roaming\\Napture"');
+    expect(script).toContain('taskkill /F /PID 77');
+  });
+
+  it('removes a packaged Windows folder without an uninstaller', () => {
+    const root = 'C:\\Users\\me\\AppData\\Local\\Programs\\Napture';
+    const plan = deleteNapture.buildUninstallPlan({
+      platform: 'win32',
+      isPackaged: true,
+      execPath: `${root}\\Napture.exe`,
+      env: {},
+      pathImpl: path.win32,
+      existsSync: (file) => file === `${root}\\resources\\app.asar`,
+      readdirSync: () => [],
+      readRegistryUninstaller: () => null
+    });
+    expect(plan.action).toBe('windows-self-delete');
+    expect(plan.folderTargets).toEqual([root]);
+    expect(plan.targets).toEqual([]);
   });
 
   it('builds the Windows helper with silent flags that remove app data', () => {
@@ -495,6 +757,13 @@ describe('Delete Napture settings UI', () => {
       expect(deleteNaptureMock).toHaveBeenCalledWith('DELETE');
     } finally {
       dom.window.close();
+    }
+  });
+
+  it('exposes deleteNapture in both the settings and in-tab preloads', () => {
+    for (const file of ['settings-preload.js', 'tab-preload.js']) {
+      const source = fs.readFileSync(path.resolve(__dirname, '../../napture', file), 'utf8');
+      expect(source).toContain("deleteNapture: (confirmation) => ipcRenderer.invoke('delete-napture', confirmation)");
     }
   });
 

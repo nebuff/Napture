@@ -1105,16 +1105,21 @@ PAGE_DATA.releaseNotesSource
     if (btnConfirmDeleteNapture) {
       btnConfirmDeleteNapture.addEventListener('click', () => {
         if (!inputDeleteNapture || !isDeleteNaptureConfirmed(inputDeleteNapture.value)) return;
+        const api = window.naptureAPI;
+        if (!api || typeof api.deleteNapture !== 'function') {
+          showToast('Could not delete Napture from this page. Open Settings again and try.');
+          resetDeleteNaptureModal();
+          return;
+        }
         btnConfirmDeleteNapture.disabled = true;
         const deletingText = btnConfirmDeleteNapture.getAttribute('data-deleting-text');
         if (deletingText) btnConfirmDeleteNapture.textContent = deletingText;
-        if (window.naptureAPI && window.naptureAPI.deleteNapture) {
-          window.naptureAPI.deleteNapture(DELETE_CONFIRM_TEXT).catch((err) => {
-            const message = String((err && err.message) || err || 'Could not delete Napture.');
-            showToast(message);
-            resetDeleteNaptureModal();
-          });
-        }
+        api.deleteNapture(DELETE_CONFIRM_TEXT).catch((err) => {
+          const message = String((err && err.message) || err || 'Could not delete Napture.')
+            .replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '');
+          showToast(message || 'Could not delete Napture.');
+          resetDeleteNaptureModal();
+        });
       });
     }
 
