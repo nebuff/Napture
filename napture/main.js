@@ -8685,6 +8685,23 @@ require('./main/ipc/settings')({
   onForceDarkModeSettingChanged: applyForceDarkModeToAllTabs
 });
 
+// Delete Napture: removes all Napture data and uninstalls the app. Only the
+// Settings window can call it and it needs the typed DELETE confirmation.
+require('./main/ipc/delete-napture')({
+  ipcMain,
+  app,
+  BrowserWindow,
+  dialog,
+  fs,
+  path,
+  os: require('os'),
+  process,
+  childProcess: require('child_process'),
+  browserWindows,
+  getSettingsWindow: () => settingsWindow,
+  getAllBrowserSessions
+});
+
 // Development tooling for Settings > Developer. Registered only when the app is
 // unpackaged: packaged production and beta builds have no IPC surface for it,
 // so the buttons cannot run even if a stale settings page calls the channels.
