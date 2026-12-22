@@ -19,8 +19,7 @@ describe('ReportPage config', () => {
       turnstileSecretKey: null,
       rateLimitMax: 5,
       rateLimitWindowMs: 600000,
-      securityUrl: 'https://github.com/nebuff/Napture/security/advisories/new',
-      maxScreenshotBytes: 5 * 1024 * 1024
+      securityUrl: 'https://github.com/nebuff/Napture/security/advisories/new'
     });
   });
 

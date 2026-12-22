@@ -24,11 +24,6 @@ function makeFetch(handlers = {}) {
     if (href.includes('challenges.cloudflare.com/turnstile')) {
       return handlers.turnstile ? handlers.turnstile(href, init) : jsonResponse(200, { success: true });
     }
-    if (href.includes('/user-attachments/assets')) {
-      return handlers.upload
-        ? handlers.upload(href, init)
-        : jsonResponse(201, { url: 'https://github.com/user-attachments/assets/abc-123' });
-    }
     if (href.endsWith('/installation')) {
       return handlers.installation ? handlers.installation(href, init) : jsonResponse(200, { id: 777 });
     }
@@ -45,9 +40,6 @@ function makeFetch(handlers = {}) {
         ? handlers.issue(href, init)
         : jsonResponse(201, { html_url: 'https://github.com/nebuff/Napture/issues/101', number: 101 });
     }
-    if (href.includes('/repos/')) {
-      return handlers.repo ? handlers.repo(href, init) : jsonResponse(200, { id: 555 });
-    }
     return jsonResponse(404, { message: `Unexpected request in test: ${href}` });
   });
   return { fetchImpl, calls };
@@ -58,7 +50,6 @@ async function startServer(options = {}) {
     GITHUB_TOKEN: 'secret-token',
     GITHUB_REPO: 'nebuff/Napture',
     GITHUB_API_URL: 'https://api.github.test',
-    GITHUB_UPLOADS_URL: 'https://uploads.github.test',
     ...(options.env || {})
   };
   const config = loadConfig(env);

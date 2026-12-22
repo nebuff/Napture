@@ -47,9 +47,8 @@ function buildIssueLabels(report) {
   return [report.kind === 'feature' ? 'enhancement' : 'bug', 'reported-by-web'];
 }
 
-function buildIssueBody(report, options = {}) {
+function buildIssueBody(report) {
   assertNotSecurity(report);
-  const { screenshotUrl = null, screenshotUnavailable = false } = options;
   const lines = [];
 
   lines.push(REPORT_MARKER);
@@ -102,18 +101,6 @@ function buildIssueBody(report, options = {}) {
   lines.push(`- **Operating system:** ${escapeInline(report.os)}`);
   lines.push('');
 
-  if (screenshotUrl) {
-    lines.push('## Screenshot');
-    lines.push('');
-    lines.push(`![Screenshot of the issue](${screenshotUrl})`);
-    lines.push('');
-  } else if (screenshotUnavailable) {
-    lines.push('## Screenshot');
-    lines.push('');
-    lines.push('A screenshot was included with the report, but it could not be attached automatically. GitHub did not accept the attachment upload (GitHub App installation tokens cannot upload attachments). Please add the screenshot manually if you still have it.');
-    lines.push('');
-  }
-
   if (report.name || report.contact) {
     lines.push('## Reporter');
     lines.push('');
@@ -130,11 +117,11 @@ function buildIssueBody(report, options = {}) {
   return lines.join('\n');
 }
 
-function buildIssuePayload(report, options = {}) {
+function buildIssuePayload(report) {
   assertNotSecurity(report);
   return {
     title: buildIssueTitle(report),
-    body: buildIssueBody(report, options),
+    body: buildIssueBody(report),
     labels: buildIssueLabels(report)
   };
 }

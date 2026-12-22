@@ -10,9 +10,7 @@ const {
   buildIssuePayload
 } = require('../../ReportPage/lib/payload');
 const { createGitHubIssue, GitHubError } = require('../../ReportPage/lib/github');
-const { normalizedBugReport, normalizedFeatureReport, pngScreenshot } = require('./fixtures');
-
-const ASSET_URL = 'https://github.com/user-attachments/assets/abc-123';
+const { normalizedBugReport, normalizedFeatureReport } = require('./fixtures');
 
 describe('ReportPage issue payload', () => {
   test('builds a bug issue with labels, marker and the report.napture.xyz note', () => {
@@ -60,21 +58,9 @@ describe('ReportPage issue payload', () => {
     expect(payload.body).toContain('- **Napture version:** Not sure');
   });
 
-  test('omits the screenshot section when there is no screenshot', () => {
+  test('never adds a screenshot section', () => {
     const body = buildIssueBody(normalizedBugReport());
     expect(body).not.toContain('## Screenshot');
-    expect(body).not.toContain('![');
-  });
-
-  test('embeds an uploaded screenshot as markdown', () => {
-    const body = buildIssueBody(normalizedBugReport(), { screenshotUrl: ASSET_URL });
-    expect(body).toContain(`## Screenshot\n\n![Screenshot of the issue](${ASSET_URL})`);
-  });
-
-  test('explains a screenshot that could not be uploaded, without embedding anything', () => {
-    const body = buildIssueBody(normalizedBugReport(), { screenshotUnavailable: true });
-    expect(body).toContain('## Screenshot');
-    expect(body).toContain('could not be attached automatically');
     expect(body).not.toContain('![');
   });
 
@@ -116,7 +102,7 @@ describe('ReportPage issue payload', () => {
 
   test('never calls GitHub for a security report', async () => {
     const fetchMock = jest.fn();
-    const report = normalizedBugReport({ isSecurity: true, screenshot: pngScreenshot() });
+    const report = normalizedBugReport({ isSecurity: true });
 
     await expect(createGitHubIssue({
       token: 'secret-token',

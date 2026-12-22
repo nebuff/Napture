@@ -3,8 +3,6 @@
 // Helpers that turn untrusted report text into safe Markdown / plain text.
 // Every user value in an issue body goes through one of these functions.
 
-const MAX_FILENAME_LENGTH = 80;
-
 // Markdown punctuation that could change the structure or styling of the issue.
 const MARKDOWN_SPECIAL = /([\\`*_{}\[\]()#+\-.!|~])/g;
 
@@ -56,28 +54,10 @@ function escapeTitle(value) {
   return singleLine(value);
 }
 
-// A bare file name for the GitHub upload query. The extension always comes
-// from the detected image type, never from the uploaded file name.
-function sanitizeFilename(name, extension) {
-  const ext = String(extension || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
-  let base = typeof name === 'string' ? name : '';
-  base = base.replace(/\\/g, '/').split('/').pop() || '';
-  base = base.replace(/\.[^.]*$/, '');
-  base = stripControlChars(base).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '');
-  if (!base) base = 'screenshot';
-  const room = MAX_FILENAME_LENGTH - ext.length - 1;
-  if (base.length > room) {
-    base = base.slice(0, room).replace(/[-.]+$/g, '') || 'screenshot';
-  }
-  return `${base}.${ext}`;
-}
-
 module.exports = {
-  MAX_FILENAME_LENGTH,
   singleLine,
   multiline,
   escapeMarkdown,
   escapeInline,
-  escapeTitle,
-  sanitizeFilename
+  escapeTitle
 };
