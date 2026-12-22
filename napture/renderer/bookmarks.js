@@ -688,11 +688,10 @@ function renderCustomBookmarks() {
   const folderMenuOnly = isFolderMenuEnabled() || horizontalFolders;
   const section = container.closest ? container.closest('.bookmarks-section') : null;
   if (section) {
-    if ((currentList || []).length === 0) {
-      section.classList.add('is-empty');
-    } else {
-      section.classList.remove('is-empty');
-    }
+    const bookmarksIsEmpty = (currentList || []).length === 0;
+    section.classList.toggle('is-empty', bookmarksIsEmpty);
+    const bookmarksWidget = section.closest ? section.closest('.panel-widget--bookmarks') : null;
+    if (bookmarksWidget) bookmarksWidget.classList.toggle('is-empty', bookmarksIsEmpty);
   }
 
   function renderList(list, parentEl, level = 0, isParentMinimizedWithActiveDescendant = false) {

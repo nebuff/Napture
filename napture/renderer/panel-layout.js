@@ -2386,6 +2386,13 @@
       }
     }
 
+    // Keep the empty state on the wrapper too, so separator rules can tell
+    // which neighbours gave their slot back without a nested `:has()`.
+    if (item.type === 'tabs' || item.type === 'pinned' || item.type === 'bookmarks' || item.type === 'active') {
+      const section = wrapper.querySelector('.tabs-section, .bookmarks-section, .pinned-shortcuts, .active-widgets-content');
+      wrapper.classList.toggle('is-empty', !!(section && section.classList.contains('is-empty')));
+    }
+
     if (editing) {
       // KDE-style hover affordance: the remove/configure controls live in a
       // floating chip so a wide widget never has a badge clipped by its panel.

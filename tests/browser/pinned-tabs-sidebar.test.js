@@ -424,16 +424,12 @@ describe('Empty pinned section leaves no space', () => {
     expect(css).toMatch(/\.panel-widget--pinned:has\(\.pinned-shortcuts\.is-empty:not\(\.is-dragging\)\),\s*\nbody:not\(\.panel-edit-mode\):not\(\.dragging-tab\):not\(\.dragging-bookmark\):not\(\.dragging-pinned-site\)\s*\n\s*\.panel-widget--bookmarks:has\(\.bookmarks-section\.is-empty\)\s*\{[^}]*display:\s*none\s*!important/s);
   });
 
-  it('hides a separator next to an empty pinned, bookmarks or active section on either side', () => {
-    const start = css.indexOf('/* A divider touching an empty section on either side');
+  it('hides a separator next to an empty section and keeps one between visible neighbours', () => {
+    const start = css.indexOf('/* A divider follows an empty section');
     expect(start).toBeGreaterThan(-1);
     const block = css.slice(start, css.indexOf('.chrome-panel--horizontal .panel-widget--bookmarks {', start));
-    expect(block).toMatch(/\.panel-widget--pinned:has\(\.pinned-shortcuts\.is-empty:not\(\.is-dragging\)\) \+ \.panel-widget--separator/);
-    expect(block).toMatch(/\.panel-widget--bookmarks:has\(\.bookmarks-section\.is-empty\) \+ \.panel-widget--separator/);
-    expect(block).toMatch(/\.panel-widget--active\.is-empty \+ \.panel-widget--separator/);
-    expect(block).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget--pinned \.pinned-shortcuts\.is-empty:not\(\.is-dragging\)\)/);
-    expect(block).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget--bookmarks \.bookmarks-section\.is-empty\)/);
-    expect(block).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget--active\.is-empty\)/);
+    expect(block).toMatch(/\.panel-widget\.is-empty \+ \.panel-widget--separator/);
+    expect(block).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget\.is-empty\):not\(:has\(~ \.panel-widget:not\(\.is-empty\):not\(\.panel-widget--separator\)\)\)/);
     expect(block).toMatch(/display:\s*none\s*!important/);
   });
 
@@ -453,6 +449,7 @@ describe('Empty pinned section leaves no space', () => {
     expect(document.getElementById('shortcuts-grid').children).toHaveLength(0);
     expect(separator).not.toBeNull();
     expect(separator.dataset.widgetType).toBe('separator');
-    expect(css).toContain('.panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging)) + .panel-widget--separator');
+    expect(widget.classList.contains('is-empty')).toBe(true);
+    expect(css).toContain('.panel-widget.is-empty + .panel-widget--separator');
   });
 });

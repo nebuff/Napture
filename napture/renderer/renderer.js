@@ -2112,11 +2112,10 @@ function renderPinnedSites() {
   const isDraggingTab = document.body.classList.contains('dragging-tab') || document.body.classList.contains('dragging-bookmark');
 
   if (pinnedContainer) {
-    if (pinnedSites.length === 0) {
-      pinnedContainer.classList.add('is-empty');
-    } else {
-      pinnedContainer.classList.remove('is-empty');
-    }
+    const pinnedIsEmpty = pinnedSites.length === 0;
+    pinnedContainer.classList.toggle('is-empty', pinnedIsEmpty);
+    const pinnedWidget = pinnedContainer.closest ? pinnedContainer.closest('.panel-widget--pinned') : null;
+    if (pinnedWidget) pinnedWidget.classList.toggle('is-empty', pinnedIsEmpty);
 
     if (isDraggingTab) {
       pinnedContainer.classList.add('is-dragging');
@@ -4234,6 +4233,13 @@ function renderTabs() {
   const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
 
   const regularTabs = tabs.filter(tab => !pinnedTabIds.has(tab.id) && !bookmarkTabIds.has(tab.id) && !isWelcomeUrl(tab.url));
+  const tabsSection = tabsContainer.closest ? tabsContainer.closest('.tabs-section') : null;
+  if (tabsSection) {
+    const tabsIsEmpty = regularTabs.length === 0;
+    tabsSection.classList.toggle('is-empty', tabsIsEmpty);
+    const tabsWidget = tabsSection.closest ? tabsSection.closest('.panel-widget--tabs') : null;
+    if (tabsWidget) tabsWidget.classList.toggle('is-empty', tabsIsEmpty);
+  }
   const fragment = document.createDocumentFragment();
 
   // With no regular tabs the strip simply stays empty: the old "+" card
