@@ -2,6 +2,7 @@
 // and it is placed again from the height the popup measured so a tall menu is
 // not cut off at the bottom of the window.
 jest.mock('../../napture/download-safety', () => ({
+  ...jest.requireActual('../../napture/download-safety'),
   openDownloadedFileSafely: jest.fn()
 }));
 

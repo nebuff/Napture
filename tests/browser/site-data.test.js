@@ -13,6 +13,11 @@ describe('Per-site data helpers', () => {
     expect(siteData.normalizePermissionOrigin('http://example.com:8080/a')).toBe('http://example.com:8080');
     expect(siteData.normalizePermissionOrigin('example.com')).toBe('');
     expect(siteData.normalizePermissionOrigin('https://example.com/path')).toBe('https://example.com');
+    const extensionId = 'a'.repeat(32);
+    expect(siteData.normalizeHost('chrome-extension://' + extensionId + '/page.html')).toBe(extensionId);
+    expect(siteData.normalizeOrigin('chrome-extension://' + extensionId + '/page.html')).toBe('chrome-extension://' + extensionId);
+    expect(siteData.normalizePermissionOrigin('chrome-extension://' + extensionId + '/page.html')).toBe('chrome-extension://' + extensionId);
+    expect(siteData.normalizePermissionOrigin('chrome-extension://short')).toBe('');
   });
 
   it('ignores non-http origins in history', () => {
@@ -148,6 +153,18 @@ describe('Per-site data helpers', () => {
     expect(sites[0].permissions).toEqual([
       { name: 'microphone', label: 'Microphone', decision: 'allow', updatedAt: 2, origin: 'https://example.com' }
     ]);
+  });
+
+  it('keeps stored extension permissions keyed by extension origin', () => {
+    const extensionId = 'a'.repeat(32);
+    const origin = 'chrome-extension://' + extensionId;
+    const store = { [origin]: { notifications: { decision: 'allow', updatedAt: 1 } } };
+
+    expect(siteData.permissionStoreKey('none', origin)).toBe(origin);
+    expect(siteData.permissionsForContainer(store, 'none')).toEqual(store);
+    const removed = siteData.removePermissionForOrigin(store, origin, 'notifications');
+    expect(removed.removed).toBe(true);
+    expect(removed.permissions).toEqual({});
   });
 
   it('revokes one permission from one origin only', () => {

@@ -33,6 +33,10 @@ function normalizeHost(input) {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
     try {
       const parsed = new URL(value);
+      if (parsed.protocol === 'chrome-extension:') {
+        const extensionId = parsed.hostname.toLowerCase();
+        return /^[a-p]{32}$/.test(extensionId) ? extensionId : '';
+      }
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
       value = parsed.hostname;
     } catch (e) {
@@ -68,6 +72,10 @@ function normalizeOrigin(input) {
   const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
   try {
     const parsed = new URL(withScheme);
+    if (parsed.protocol === 'chrome-extension:') {
+      const extensionId = parsed.hostname.toLowerCase();
+      return /^[a-p]{32}$/.test(extensionId) ? 'chrome-extension://' + extensionId : '';
+    }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
     if (!parsed.hostname) return '';
     return parsed.origin.toLowerCase();
@@ -76,14 +84,19 @@ function normalizeOrigin(input) {
   }
 }
 
-// Permission records must name a full web origin. A bare hostname (the old
+// Permission records must name a full origin. A bare hostname (the old
 // storage format) has no scheme or port, so it cannot safely match any origin.
+// Extension pages use their chrome-extension:// origin for stored decisions.
 function normalizePermissionOrigin(input) {
   if (typeof input !== 'string') return '';
   const value = input.trim();
-  if (!/^https?:\/\//i.test(value)) return '';
+  if (!/^(?:https?|chrome-extension):\/\//i.test(value)) return '';
   try {
     const parsed = new URL(value);
+    if (parsed.protocol === 'chrome-extension:') {
+      const extensionId = parsed.hostname.toLowerCase();
+      return /^[a-p]{32}$/.test(extensionId) ? 'chrome-extension://' + extensionId : '';
+    }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
     if (!parsed.hostname) return '';
     return parsed.origin.toLowerCase();
