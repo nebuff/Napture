@@ -1055,10 +1055,11 @@ describe('KDE-style panel and widget chrome', () => {
     expect(CHROME_CSS).toMatch(/\.panel-widget--bookmarks:has\(\.bookmarks-section\.is-empty\)\s*\{[^}]*display:\s*none/s);
     expect(CHROME_CSS).not.toMatch(/\.bookmarks-empty-hint/);
     expect(CHROME_CSS).toMatch(/body\.dragging-tab \.bookmarks-section\.is-empty/);
-    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\([\s\S]{0,200}\+ \.panel-widget--bookmarks \.bookmarks-section\.is-empty/);
-    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\([\s\S]{0,200}\+ \.panel-widget--pinned \.pinned-shortcuts\.is-empty/);
-    // The same divider rule collapses between any two hidden widgets.
-    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\([\s\S]{0,200}\+ \.panel-widget--active\.is-empty/);
+    // The divider after an empty widget collapses. The divider before it
+    // stays as the single line between the two visible neighbours, unless no
+    // visible widget follows it.
+    expect(CHROME_CSS).toMatch(/\.panel-widget\.is-empty \+ \.panel-widget--separator/);
+    expect(CHROME_CSS).toMatch(/\.panel-widget--separator:has\(\+ \.panel-widget\.is-empty\):not\(:has\(~ \.panel-widget:not\(\.is-empty\):not\(\.panel-widget--separator\)\)\)/);
     // Chromium rejects a `:has()` inside another `:has()` and drops the rule,
     // which left the divider floating between two hidden widgets.
     expect(CHROME_CSS).not.toMatch(/\.panel-widget--separator:has\([^)]*:has\(/);
@@ -2738,15 +2739,18 @@ describe('KDE-style panel and widget chrome', () => {
     toggle.dispatchEvent(new Event('change', { bubbles: true }));
     expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('92px');
 
-    // Closing the editor collapses the empty row: only the Top bar is drawn,
-    // so the rail may only rise by that bar's height.
+    // Closing the editor auto-hides the empty row: it leaves the layout, so
+    // only the Top bar is drawn and the rail may only rise by that bar's height.
     panelLayout.exitEditMode();
     const extraEl = document.getElementById('napture-panel-' + extra.id);
-    expect(extraEl.style.display).toBe('none');
+    expect(extraEl.classList.contains('panel-auto-hide')).toBe(true);
+    expect(extraEl.classList.contains('panel-auto-hide-inflow')).toBe(false);
+    expect(extraEl.style.display).toBe('');
     expect(app.dataset.sidebarCutoffTop).toBe('true');
     expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('48px');
 
     panelLayout.enterEditMode();
+    expect(extraEl.classList.contains('panel-auto-hide')).toBe(false);
     expect(extraEl.style.display).toBe('');
     expect(app.style.getPropertyValue('--sidebar-cutoff-top')).toBe('92px');
 

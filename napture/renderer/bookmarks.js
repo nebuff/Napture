@@ -608,6 +608,74 @@ function scheduleFolderRenameGrace(targetId) {
   }, 450);
 }
 
+// Same rule as the pinned controls: the #fragment is ignored and the
+// canonical URL decides when a tab counts as showing a different page.
+function bookmarkUrlsDiffer(savedUrl, currentUrl) {
+  const normalize = (url) => {
+    if (typeof normalizeDriftUrl === 'function') return normalizeDriftUrl(url);
+    const raw = String(url || '').split('#')[0].trim();
+    if (!raw) return '';
+    try {
+      return new URL(raw).href.replace(/\/+$/, '');
+    } catch (e) {
+      return raw.toLowerCase().replace(/\/+$/, '');
+    }
+  };
+  return normalize(savedUrl) !== normalize(currentUrl);
+}
+
+function isBookmarkTabDrifted(item) {
+  if (!item || item.type === 'folder' || !item.tabId || !window.tabs) return false;
+  const tabObj = window.tabs.find(t => t.id === item.tabId);
+  if (!tabObj || !tabObj.url) return false;
+  return bookmarkUrlsDiffer(item.url, tabObj.url);
+}
+
+function createBookmarkRevertButton(item) {
+  const revertBtn = document.createElement('div');
+  revertBtn.className = 'bookmark-revert-btn';
+  revertBtn.innerHTML = '—';
+  revertBtn.title = t('revert_to_bookmarked_page');
+  revertBtn.setAttribute('role', 'button');
+  revertBtn.setAttribute('aria-label', t('revert_to_bookmarked_page'));
+  revertBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (window.activeTabId !== item.tabId && typeof switchTab === 'function') {
+      switchTab(item.tabId);
+    }
+    setTimeout(() => {
+      if (window.naptureAPI && window.naptureAPI.navigate) {
+        window.naptureAPI.navigate(item.url);
+      }
+    }, 50);
+  });
+  return revertBtn;
+}
+
+// Add or remove the revert control in place on every URL change, so the
+// button shows up as soon as the tab leaves its bookmarked page.
+function updateBookmarkDriftButtons() {
+  if (typeof document === 'undefined') return;
+  const container = (typeof bookmarksContainer !== 'undefined' && bookmarksContainer) || document.getElementById('bookmarks-container');
+  if (!container || !window.tabs) return;
+  const currentList = (typeof window !== 'undefined' && Array.isArray(window.customBookmarks)) ? window.customBookmarks : customBookmarks;
+  const rows = container.querySelectorAll ? container.querySelectorAll('.bookmark-item') : [];
+  rows.forEach((btn) => {
+    if (!btn || !btn.dataset || btn.dataset.type === 'folder' || !btn.dataset.id) return;
+    const item = findBookmark(currentList, btn.dataset.id)?.item;
+    if (!item) return;
+    const existing = btn.querySelector('.bookmark-revert-btn');
+    if (isBookmarkTabDrifted(item)) {
+      if (!existing) btn.appendChild(createBookmarkRevertButton(item));
+    } else if (existing) {
+      existing.remove();
+    }
+  });
+}
+if (typeof window !== 'undefined') {
+  window.updateBookmarkDriftButtons = updateBookmarkDriftButtons;
+}
+
 // Render Bookmarks
 function renderCustomBookmarks() {
   if (typeof document === 'undefined') return;
@@ -620,11 +688,10 @@ function renderCustomBookmarks() {
   const folderMenuOnly = isFolderMenuEnabled() || horizontalFolders;
   const section = container.closest ? container.closest('.bookmarks-section') : null;
   if (section) {
-    if ((currentList || []).length === 0) {
-      section.classList.add('is-empty');
-    } else {
-      section.classList.remove('is-empty');
-    }
+    const bookmarksIsEmpty = (currentList || []).length === 0;
+    section.classList.toggle('is-empty', bookmarksIsEmpty);
+    const bookmarksWidget = section.closest ? section.closest('.panel-widget--bookmarks') : null;
+    if (bookmarksWidget) bookmarksWidget.classList.toggle('is-empty', bookmarksIsEmpty);
   }
 
   function renderList(list, parentEl, level = 0, isParentMinimizedWithActiveDescendant = false) {
@@ -1060,30 +1127,8 @@ function renderCustomBookmarks() {
         }
         
         // Check for URL drift (Revert logic)
-        if (item.tabId && window.tabs) {
-          const tabObj = window.tabs.find(t => t.id === item.tabId);
-          if (tabObj && tabObj.url) {
-            const cleanSaved = (item.url || '').trim().toLowerCase().replace(/\/+$/, '');
-            const cleanCurrent = (tabObj.url || '').trim().toLowerCase().replace(/\/+$/, '');
-            if (cleanSaved !== cleanCurrent) {
-              const revertBtn = document.createElement('div');
-              revertBtn.className = 'bookmark-revert-btn';
-              revertBtn.innerHTML = '—';
-              revertBtn.title = t('revert_to_bookmarked_page');
-              revertBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                if (window.activeTabId !== item.tabId && typeof switchTab === 'function') {
-                  switchTab(item.tabId);
-                }
-                setTimeout(() => {
-                  if (window.naptureAPI && window.naptureAPI.navigate) {
-                    window.naptureAPI.navigate(item.url);
-                  }
-                }, 50);
-              });
-              btn.appendChild(revertBtn);
-            }
-          }
+        if (isBookmarkTabDrifted(item)) {
+          btn.appendChild(createBookmarkRevertButton(item));
         }
         
         btn.setAttribute('role', 'button');

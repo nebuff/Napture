@@ -19,7 +19,8 @@ const { PANEL_LAYOUT_THEMES } = require('./panel-layout-themes');
 const elements = require('./src/components/elements');
 const versioning = require('./versioning');
 const blockAi = require('./block-ai');
-const { channelForVersion, resolveUpdateChannel } = require('./updater-core');
+const { resolveUpdateChannel } = require('./updater-core');
+const networkLimiterCore = require('./network-limiter');
 
 // The single global design system (napture/styles/design-system.css). The
 // shared-ui module owns the cache; keep the local name for the template sites.
@@ -225,7 +226,7 @@ function currentPanelLayout(settings) {
     try { stored = JSON.parse(stored); } catch (e) { stored = null; }
   }
   if (stored && typeof stored === 'object' && Array.isArray(stored.panels) && stored.panels.length) return stored;
-  const fallback = PANEL_LAYOUT_THEMES.find((preset) => preset.id === 'napture') || PANEL_LAYOUT_THEMES[0];
+  const fallback = PANEL_LAYOUT_THEMES.find((preset) => preset.id === 'chrome') || PANEL_LAYOUT_THEMES[0];
   return fallback ? fallback.layout : null;
 }
 
@@ -234,6 +235,7 @@ function getDefaultSettings() {
     // 1. Appearance & Features
     dynamicBackground: true,
     customBackgroundRules: '[]',
+    forceDarkMode: false,
     defaultZoom: '100',
     folderHoverOpen: false,
     openFolderInMenu: false,
@@ -248,11 +250,14 @@ function getDefaultSettings() {
     toolbarLayout: JSON.stringify(DEFAULT_TOOLBAR_LAYOUT),
     customPanelLayouts: '[]',
     safeBrowsing: 'standard',
+    cookiePopups: 'reject_all',
     doNotTrack: false,
+    sendNaptureUserAgent: true,
     httpsOnly: false,
     adBlock: true,
     adBlockAllowlist: [],
     customFilters: '',
+    netwatch: true,
     blockAi: false,
     blockAiFeatures: blockAi.FEATURE_ORDER.slice(),
     blockAiSites: {},
@@ -277,6 +282,8 @@ function getDefaultSettings() {
     secureDnsEnabled: false,
     customDohUrl: '',
     dnsOverHttpsMode: 'secure',
+    networkLimiterEnabled: false,
+    networkLimiterCap: '1mb',
     clearOnExit: false,
     blockPopups: true,
     blockLocationAccess: true,
@@ -308,6 +315,7 @@ function buildSettingsPage(options = {}) {
   const stored = getAllSettings();
   const defaults = getDefaultSettings();
   const settings = { ...defaults, ...stored };
+  const currentNetworkCap = networkLimiterCore.normalizeCap(settings.networkLimiterCap);
   const storedHasBlockAiFeatures = Object.prototype.hasOwnProperty.call(stored, 'blockAiFeatures');
   const activeBlockAiFeatures = new Set(blockAi.normalizeGlobalFeatures(
     storedHasBlockAiFeatures
@@ -327,13 +335,11 @@ function buildSettingsPage(options = {}) {
   const savedPanelLayouts = sanitizeCustomPanelLayouts(settings.customPanelLayouts);
   const livePanelLayout = currentPanelLayout(settings);
   const { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion } = getAppVersions();
-  // The channel in the updater follows the installed build, not an old saved
-  // setting from another version.
-  const installedChannel = channelForVersion(naptureVersion);
+  // A saved channel choice is kept. With no saved choice, the installed build
+  // sets the default channel.
   settings.updateChannel = resolveUpdateChannel({
     version: naptureVersion,
-    savedChannel: stored.updateChannel,
-    savedVersion: stored.updateChannelVersion
+    savedChannel: stored.updateChannel
   });
   const releaseInfo = versioning.getVersionInfo(naptureVersion);
   const plainVersion = naptureVersion.replace(/^v/, '');
@@ -720,6 +726,15 @@ function buildSettingsPage(options = {}) {
 
     .card-row[hidden] {
       display: none;
+    }
+
+    .network-limiter-speed {
+      flex-shrink: 0;
+      color: var(--nb-text-secondary);
+      font-family: var(--nb-font-mono);
+      font-size: var(--nb-text-xs);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
 
     .row-info {
@@ -1311,6 +1326,49 @@ function buildSettingsPage(options = {}) {
       margin-top: 24px;
     }
 
+    .delete-napture-list {
+      margin: 0 0 14px 0;
+      padding-left: 20px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.7;
+    }
+
+    .delete-napture-warning {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--danger, #ff4d4f);
+      margin-bottom: 14px;
+    }
+
+    .delete-napture-confirm-label {
+      display: block;
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+
+    .delete-napture-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-input);
+      color: var(--text-primary);
+      font-size: 13px;
+      outline: none;
+    }
+
+    .delete-napture-input:focus {
+      border-color: var(--danger, #ff4d4f);
+    }
+
+    #btn-confirm-delete-napture:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
     /* Toolbar Customizer Visual Builder Suite */
     .toolbar-customizer-modal-box {
       max-width: 860px !important;
@@ -1797,6 +1855,20 @@ function buildSettingsPage(options = {}) {
       letter-spacing: 0.5px;
     }
 
+    .beta-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 8px;
+      border-radius: 20px;
+      background: rgba(127, 140, 255, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(127, 140, 255, 0.25);
+      margin-left: 6px;
+      display: inline-block;
+      vertical-align: middle;
+      letter-spacing: 0.3px;
+    }
+
     .update-icon {
       width: 14px;
       height: 14px;
@@ -2074,6 +2146,13 @@ function buildSettingsPage(options = {}) {
               </div>
               ${elements.switchControl({ id: 'setting-switchToExistingTab', checked: settings.switchToExistingTab !== false })}
             </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('force_dark_mode_label')} <span class="beta-badge">Beta</span></div>
+                <div class="row-desc">${t('force_dark_mode_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-forceDarkMode', checked: settings.forceDarkMode === true })}
+            </div>
           </div>
         </div>
 
@@ -2312,6 +2391,17 @@ function buildSettingsPage(options = {}) {
             </div>
             <div class="card-row">
               <div class="row-info">
+                <div class="row-label">${t('cookie_popups_label')}</div>
+                <div class="row-desc">${t('cookie_popups_desc')}</div>
+              </div>
+              <select id="setting-cookiePopups">
+                <option value="off" ${settings.cookiePopups === 'off' ? 'selected' : ''}>${t('cookie_popups_off')}</option>
+                <option value="reject_all" ${settings.cookiePopups === 'reject_all' ? 'selected' : ''}>${t('cookie_popups_reject_all')}</option>
+                <option value="allow_all" ${settings.cookiePopups === 'allow_all' ? 'selected' : ''}>${t('cookie_popups_allow_all')}</option>
+              </select>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
                 <div class="row-label">${t('adblock_label')}</div>
                 <div class="row-desc">${t('adblock_desc')}</div>
               </div>
@@ -2369,10 +2459,31 @@ function buildSettingsPage(options = {}) {
             </div>
             <div class="card-row">
               <div class="row-info">
+                <div class="row-label">${t('user_agent_napture_label')}</div>
+                <div class="row-desc">${t('user_agent_napture_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-sendNaptureUserAgent', checked: settings.sendNaptureUserAgent !== false })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
                 <div class="row-label">${t('https_only_label')}</div>
                 <div class="row-desc">${t('https_only_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-httpsOnly', checked: settings.httpsOnly })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('netwatch_settings_label')}</div>
+                <div class="row-desc">${t('netwatch_settings_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-netwatch', checked: settings.netwatch !== false })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('netwatch_blocklist_label')}</div>
+                <div class="row-desc">${t('netwatch_blocklist_desc')}</div>
+              </div>
+              <button class="btn nb-btn" id="btn-open-netwatch-blocklist">${t('netwatch_blocklist_btn')}</button>
             </div>
           </div>
         </div>
@@ -2448,6 +2559,36 @@ function buildSettingsPage(options = {}) {
                 <option value="secure" ${(settings.dnsOverHttpsMode || 'secure') !== 'automatic' ? 'selected' : ''}>${t('dns_doh_mode_secure')}</option>
                 <option value="automatic" ${settings.dnsOverHttpsMode === 'automatic' ? 'selected' : ''}>${t('dns_doh_mode_automatic')}</option>
               </select>
+            </div>
+          </div>
+          <div class="card-group" id="network-limiter-card">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_label')}</div>
+                <div class="row-desc">${t('network_limiter_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-networkLimiterEnabled', checked: settings.networkLimiterEnabled === true })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_cap_label')}</div>
+                <div class="row-desc">${t('network_limiter_cap_desc')}</div>
+              </div>
+              <select id="setting-networkLimiterCap" aria-label="${escapeHtmlText(t('network_limiter_cap_label'))}">
+                ${networkLimiterCore.SPEED_CAPS.map((cap) => `<option value="${cap.id}" ${currentNetworkCap === cap.id ? 'selected' : ''}>${escapeHtmlText(t(cap.labelKey))}</option>`).join('\n                ')}
+              </select>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_download')}</div>
+              </div>
+              <div class="network-limiter-speed" id="network-limiter-download-speed">0.0 KB/s</div>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_upload')}</div>
+              </div>
+              <div class="network-limiter-speed" id="network-limiter-upload-speed">0.0 KB/s</div>
             </div>
           </div>
           <div style="font-size: 12px; color: var(--text-secondary); margin-top: -8px;">
@@ -2740,6 +2881,15 @@ function buildSettingsPage(options = {}) {
               <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-reset-all" style="background: #e53935; border-color: #d32f2f;">${t('reset_all_btn')}</button>
             </div>
           </div>
+          <div class="card-group" id="delete-napture-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label" style="color: var(--danger, #ff4d4f); font-weight: 600;">${t('delete_napture_label')}</div>
+                <div class="row-desc">${t('delete_napture_desc')}</div>
+              </div>
+              <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-delete-napture" style="background: #e53935; border-color: #d32f2f;">${t('delete_napture_btn')}</button>
+            </div>
+          </div>
         </div>
 
         <!-- SECTION 12: About Napture -->
@@ -2781,7 +2931,7 @@ function buildSettingsPage(options = {}) {
               </div>
               <select id="setting-updateChannel">
                 <option value="stable" ${settings.updateChannel === 'beta' ? '' : 'selected'}>${t('update_channel_stable')}</option>
-                <option value="beta" ${settings.updateChannel === 'beta' ? 'selected' : ''} ${installedChannel === 'stable' ? 'disabled' : ''}>${t('update_channel_beta')}</option>
+                <option value="beta" ${settings.updateChannel === 'beta' ? 'selected' : ''}>${t('update_channel_beta')}</option>
               </select>
             </div>
             <div class="card-row" style="border-top: 1px solid var(--border-color);">
@@ -2841,6 +2991,32 @@ function buildSettingsPage(options = {}) {
       <div class="modal-actions">
         <button class="btn nb-btn" id="btn-close-modal">${t('cancel')}</button>
         <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Napture confirmation Modal -->
+  <div class="modal-overlay" id="modal-delete-napture" role="dialog" aria-modal="true" aria-labelledby="delete-napture-title">
+    <div class="modal-box">
+      <h3 class="modal-title" id="delete-napture-title">${t('delete_napture_modal_title')}</h3>
+      <p class="modal-desc">${t('delete_napture_modal_desc')}</p>
+      <ul class="delete-napture-list">
+        <li>${t('delete_napture_item_settings')}</li>
+        <li>${t('delete_napture_item_history')}</li>
+        <li>${t('delete_napture_item_bookmarks')}</li>
+        <li>${t('delete_napture_item_cookies')}</li>
+        <li>${t('delete_napture_item_logins')}</li>
+        <li>${t('delete_napture_item_extensions')}</li>
+        <li>${t('delete_napture_item_downloads')}</li>
+        <li>${t('delete_napture_item_cache')}</li>
+        <li>${t('delete_napture_item_app')}</li>
+      </ul>
+      <p class="delete-napture-warning">${t('delete_napture_warning')}</p>
+      <label class="delete-napture-confirm-label" for="delete-napture-input">${t('delete_napture_confirm_prompt')}</label>
+      <input type="text" id="delete-napture-input" class="delete-napture-input" autocomplete="off" spellcheck="false" placeholder="${t('delete_napture_confirm_placeholder')}">
+      <div class="modal-actions">
+        <button class="btn nb-btn" id="btn-cancel-delete-napture">${t('cancel')}</button>
+        <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-delete-napture" disabled data-deleting-text="${t('delete_napture_deleting')}">${t('delete_napture_confirm_btn')}</button>
       </div>
     </div>
   </div>

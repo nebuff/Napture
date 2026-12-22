@@ -1,6 +1,7 @@
 // Preference IPC: raw settings read/write, default-browser registration and
 // the Widevine probe. Persistence and window fan-out stay in the main process.
-const { resolveUpdateChannel } = require('../../updater-core');
+const { normalizeChannel, resolveUpdateChannel } = require('../../updater-core');
+const networkLimiterCore = require('../../network-limiter');
 
 module.exports = function registerPreferencesIpc(deps) {
   const {
@@ -33,15 +34,17 @@ module.exports = function registerPreferencesIpc(deps) {
     getSettingsWindow,
     getAdblockCustomFilterReloader,
     onAutoDownloadSettingChanged,
-    onBlockAiSettingsChanged
+    onBlockAiSettingsChanged,
+    onUserAgentSettingChanged,
+    onNetworkLimiterSettingsChanged,
+    onForceDarkModeSettingChanged
   } = deps;
 
 ipcMain.handle('get-settings', () => {
   const settings = getAllSettings();
   settings.updateChannel = resolveUpdateChannel({
     version: app.getVersion(),
-    savedChannel: settings.updateChannel,
-    savedVersion: settings.updateChannelVersion
+    savedChannel: settings.updateChannel
   });
   try {
     settings.containers = containerStore.getContainers();
@@ -263,13 +266,24 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
     value = customBackgroundRules.serializeRules(value);
   }
   if (key === 'updateChannel') {
-    value = resolveUpdateChannel({ version: app.getVersion(), savedChannel: value, savedVersion: app.getVersion() });
-    setSetting('updateChannelVersion', app.getVersion());
+    value = normalizeChannel(value);
+  }
+  if (key === 'networkLimiterEnabled') {
+    value = value === true || value === 'true';
+  }
+  if (key === 'networkLimiterCap') {
+    value = networkLimiterCore.normalizeCap(value);
   }
   const res = setSetting(key, value);
   setSetting('settings_last_modified', Date.now());
   if (key === 'autoDownloadUpdates' && typeof onAutoDownloadSettingChanged === 'function') {
     try { onAutoDownloadSettingChanged(value); } catch (e) {}
+  }
+  if (key === 'sendNaptureUserAgent' && typeof onUserAgentSettingChanged === 'function') {
+    try { onUserAgentSettingChanged(value); } catch (e) {}
+  }
+  if (key === 'forceDarkMode' && typeof onForceDarkModeSettingChanged === 'function') {
+    try { onForceDarkModeSettingChanged(value); } catch (e) {}
   }
   if (key === 'performanceMode') {
     setSetting('batterySaver', value === 'battery_saver');
@@ -288,6 +302,9 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
     if (typeof onBlockAiSettingsChanged === 'function') {
       try { onBlockAiSettingsChanged(); } catch (e) {}
     }
+  }
+  if ((key === 'networkLimiterEnabled' || key === 'networkLimiterCap') && typeof onNetworkLimiterSettingsChanged === 'function') {
+    try { onNetworkLimiterSettingsChanged(key); } catch (e) {}
   }
   if (key === 'spellCheck') {
     for (const targetSession of getAllBrowserSessions()) {
@@ -334,8 +351,7 @@ ipcMain.handle('save-all-settings', (event, settings) => {
   if (settings && settings.updateChannel !== undefined) {
     settings = {
       ...settings,
-      updateChannel: resolveUpdateChannel({ version: app.getVersion(), savedChannel: settings.updateChannel, savedVersion: app.getVersion() }),
-      updateChannelVersion: app.getVersion()
+      updateChannel: normalizeChannel(settings.updateChannel)
     };
   }
   const res = saveAllSettings(settings);
@@ -350,6 +366,12 @@ ipcMain.handle('save-all-settings', (event, settings) => {
       for (const targetSession of getAllBrowserSessions()) {
         try { targetSession.setSpellCheckerEnabled(Boolean(settings.spellCheck)); } catch (e) {}
       }
+    }
+    if (settings.sendNaptureUserAgent !== undefined && typeof onUserAgentSettingChanged === 'function') {
+      try { onUserAgentSettingChanged(settings.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (settings.forceDarkMode !== undefined && typeof onForceDarkModeSettingChanged === 'function') {
+      try { onForceDarkModeSettingChanged(settings.forceDarkMode); } catch (e) {}
     }
   }
   if (settings && (settings.blockAi !== undefined || settings.blockAiFeatures !== undefined || settings.blockAiGroup !== undefined || settings.blockAiSites !== undefined)) {

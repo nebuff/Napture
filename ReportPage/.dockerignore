@@ -1,0 +1,13 @@
+# Secrets and local files never go into the image.
+.env
+.env.*
+!.env.example
+README.md
+Dockerfile
+docker-compose.yml
+.dockerignore
+node_modules
+*.log
+.git
+keys
+*.pem

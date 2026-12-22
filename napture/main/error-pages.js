@@ -4,6 +4,8 @@
 // session save all read through these helpers instead of exposing the internal
 // napture:// error route.
 
+const { parseNetWatchPageUrl } = require('../netwatch');
+
 function isCertificateErrorCode(code, desc) {
   const text = String(desc || '');
   const numeric = Number(code);
@@ -38,10 +40,13 @@ function parseErrorPageUrl(rawUrl) {
   };
 }
 
-// The visible address of a tab. An error page keeps the URL that failed.
+// The visible address of a tab. An error or NetWatch page keeps the URL that
+// was blocked or failed.
 function getDisplayUrl(rawUrl) {
   const errorPage = parseErrorPageUrl(rawUrl);
   if (errorPage && errorPage.targetUrl) return errorPage.targetUrl;
+  const netwatchPage = parseNetWatchPageUrl(rawUrl);
+  if (netwatchPage && netwatchPage.targetUrl) return netwatchPage.targetUrl;
   return rawUrl || '';
 }
 

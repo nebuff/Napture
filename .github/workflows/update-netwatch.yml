@@ -1,0 +1,90 @@
+name: Update NetWatch blocklist
+
+# Refreshes the bundled HaGeZi snapshot that NetWatch ships offline. It runs
+# daily and on demand, then opens (or refreshes) a pull request so the new list
+# can be reviewed before a release picks it up. The app itself never fetches the
+# list at runtime.
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-netwatch-blocklist
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Update the HaGeZi snapshot
+        run: node scripts/update-netwatch-blocklist.js
+
+      - name: Check for changes
+        id: changes
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report no changes
+        if: steps.changes.outputs.changed != 'true'
+        run: echo 'The HaGeZi snapshot is already up to date. No pull request was opened.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install dependencies
+        if: steps.changes.outputs.changed == 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Test NetWatch
+        if: steps.changes.outputs.changed == 'true'
+        run: npx jest tests/browser/netwatch.test.js --runInBand
+
+      - name: Open or refresh the update pull request
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          branch="automation/netwatch-blocklist"
+          list_count="$(awk -F': ' '/^# Number of entries:/ { print $2 }' napture/data/netwatch-hagezi.txt)"
+          source_versions="$(grep '^#   HaGeZi' napture/data/netwatch-hagezi.txt || true)"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add napture/data/netwatch-hagezi.txt
+          git commit -m "Update the NetWatch blocklist (${list_count} domains)"
+          git push --force origin "$branch"
+
+          {
+            echo "Automated refresh of the bundled HaGeZi DNS blocklist snapshot used by NetWatch."
+            echo
+            echo "The snapshot contains ${list_count} domains."
+            echo
+            echo "$source_versions"
+            echo
+            echo "NetWatch tests passed before this pull request was opened."
+          } > /tmp/pr-body.md
+
+          pr_number="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ -z "$pr_number" ]; then
+            gh pr create \
+              --base "$DEFAULT_BRANCH" \
+              --head "$branch" \
+              --title "Update the NetWatch blocklist" \
+              --body-file /tmp/pr-body.md
+          else
+            gh pr edit "$pr_number" --body-file /tmp/pr-body.md
+          fi

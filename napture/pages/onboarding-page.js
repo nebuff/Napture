@@ -123,6 +123,7 @@ var PAGE_DATA = JSON.parse(document.getElementById('page-data').textContent);
       ['Widgets', enabledWidgetNames()],
       ['Search engine', engine ? engine.name : state.experience.searchEngine],
       ['Ad & tracker blocker', onOff(state.experience.adBlock)],
+      ['Block AI', onOff(state.experience.blockAi)],
       ['HTTPS-only mode', onOff(state.experience.httpsOnly)],
       ['Do Not Track', onOff(state.experience.doNotTrack)],
       ['Third-party cookies', cookieLabel()],

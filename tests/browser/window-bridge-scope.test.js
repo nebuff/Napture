@@ -62,16 +62,16 @@ function loadBridge(file) {
 const expectedKeys = {
     'settings-preload.js': [
       'checkForUpdates', 'clearAllSiteData', 'clearBrowsingData', 'clearContainerData',
-      'clearSiteData', 'createContainer', 'deleteContainer', 'devClearSwapArchive',
+      'clearSiteData', 'createContainer', 'deleteContainer', 'deleteNapture', 'devClearSwapArchive',
       'devClearTestData', 'devGetState', 'devOpenPath', 'devReloadChrome',
       'devRunMemorySaver', 'devSeedTestData', 'devToggleDevTools', 'downloadUpdatePackage',
       'extensionsInstall', 'extensionsList', 'extensionsRemove', 'getContainers',
-      'getDrmStatus', 'getSettings', 'getSiteData', 'getSystemPageTheme', 'grimoireStatus',
+      'getDrmStatus', 'getNetworkSpeed', 'getSettings', 'getSiteData', 'getSystemPageTheme', 'grimoireStatus',
       'grimoireUnlink', 'importBookmarksFile', 'importBrowserData', 'installUpdate',
       'isDefaultBrowser', 'makeDefaultBrowser', 'onBrowserDataImported', 'onContainersChanged',
       'onExtensionsChanged', 'onSettingChanged', 'onSettingsNavigate', 'onSiteDataChanged',
       'onSystemPageThemeChanged', 'onUpdateDownloadProgress', 'onUpdateDownloadState', 'openExternal',
-      'openGrimoireShelf', 'replayTour', 'resetAllData', 'resetAllSettings',
+      'openGrimoireShelf', 'openNetWatchBlocklist', 'replayTour', 'resetAllData', 'resetAllSettings',
       'saveBookmarksTree', 'saveSetting', 'selectDownloadDirectory', 'setBlockAiSiteRules',
       'setContainerSite', 'setSiteAdblockAllowlist', 'triggerToolbarCustomize', 'updateContainer'
     ],

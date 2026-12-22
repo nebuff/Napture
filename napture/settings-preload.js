@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSetting: (key, value) => ipcRenderer.invoke('save-setting', { key, value }),
+  openNetWatchBlocklist: () => ipcRenderer.invoke('netwatch:open-blocklist'),
+  getNetworkSpeed: () => ipcRenderer.invoke('network-limiter:get-speed'),
   onSettingChanged: (callback) => subscribe('setting-changed', (data) => callback(data)),
   onSettingsNavigate: (callback) => subscribe('settings-navigate', (data) => callback(data)),
   getDrmStatus: async () => {
@@ -60,6 +62,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   selectDownloadDirectory: () => ipcRenderer.invoke('select-download-directory'),
   resetAllSettings: () => ipcRenderer.invoke('reset-all-settings'),
   resetAllData: () => ipcRenderer.invoke('reset-all-data'),
+  deleteNapture: (confirmation) => ipcRenderer.invoke('delete-napture', confirmation),
   clearBrowsingData: (options) => ipcRenderer.invoke('clear-browsing-data', options),
   isDefaultBrowser: () => ipcRenderer.invoke('is-default-browser'),
   makeDefaultBrowser: () => ipcRenderer.invoke('make-default-browser'),

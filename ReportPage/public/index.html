@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en" data-nb-surface="page">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data: https://api.producthunt.com; font-src 'self'; connect-src 'self'; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Report an issue — Napture</title>
+  <meta name="description" content="Report a bug or share a feature idea for Napture. A short step by step form sends your report to the Napture GitHub issue tracker.">
+  <meta name="theme-color" content="#12131a">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://report.napture.xyz/" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://report.napture.xyz/" />
+  <meta property="og:site_name" content="Napture" />
+  <meta property="og:title" content="Report an issue — Napture" />
+  <meta property="og:description" content="Report a bug or share a feature idea for Napture in a short step by step form." />
+
+  <!-- Fonts: same stack as Napture. No web font request is made. -->
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="48x48" href="assets/favicon-48x48.png">
+  <link rel="icon" type="image/png" sizes="96x96" href="assets/favicon-96x96.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-192x192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+
+  <!-- The Napture design system (napture/styles/design-system.css), copied here
+       so the page stays a plain static site with no server dependency. -->
+  <link rel="stylesheet" href="design-system.css">
+  <link rel="stylesheet" href="styles.css?v=2">
+</head>
+<body class="report-page">
+
+  <!-- Header: Napture app shell style -->
+  <header id="site-header">
+    <div class="header-container">
+      <a class="brand-link" href="https://napture.xyz/" aria-label="Napture home">
+        <div class="brand">
+          <img src="assets/logo.png" alt="Napture Logo" class="brand-logo" width="32" height="32">
+          <span class="brand-title">Napture</span>
+        </div>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a class="nav-link" href="https://napture.xyz/">napture.xyz</a>
+        <a class="nav-link github-link nb-icon-btn" href="https://github.com/nebuff/Napture" target="_blank" rel="noopener" aria-label="Napture on GitHub" title="GitHub">
+          <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="report-main">
+    <div class="report-container">
+      <div class="report-head">
+        <span class="nb-badge nb-badge--accent report-eyebrow">Napture support</span>
+        <h1 class="page-title">Report an issue</h1>
+        <p class="report-lead">Tell us what went wrong or what you want to see next. It takes about two minutes, one question at a time. Your report becomes a public issue on GitHub.</p>
+      </div>
+
+      <noscript>
+        <div class="nb-card report-card report-noscript">
+          <h2 class="report-question">JavaScript is needed for this form</h2>
+          <p class="report-help">This step by step form needs JavaScript. You can also open an issue directly on <a href="https://github.com/nebuff/Napture/issues/new/choose">GitHub</a>. For security issues, use <a href="https://github.com/nebuff/Napture/security/advisories/new">private vulnerability reporting</a> instead.</p>
+        </div>
+      </noscript>
+
+      <section class="nb-card report-card" id="report-card" aria-label="Issue report form">
+        <div class="report-progress" id="report-progress">
+          <div class="progress-head">
+            <span class="nb-badge nb-badge--accent step-label" id="progress-label">Step 1 of 6</span>
+            <div class="progress-dots" id="progress-dots" aria-hidden="true">
+              <span class="progress-dot"></span>
+              <span class="progress-dot"></span>
+              <span class="progress-dot"></span>
+              <span class="progress-dot"></span>
+              <span class="progress-dot"></span>
+              <span class="progress-dot"></span>
+            </div>
+          </div>
+          <div class="nb-progress progress-track" aria-hidden="true"><div class="nb-progress__bar progress-fill" id="progress-fill"></div></div>
+        </div>
+
+        <form id="report-form" novalidate autocomplete="off">
+          <!-- Step 1: What's affected? -->
+          <section class="report-step" data-step="affected" aria-labelledby="step-affected-title">
+            <h2 class="report-question" id="step-affected-title" tabindex="-1">What is this report about?</h2>
+            <p class="report-help">Choose the part of Napture that the report is for.</p>
+
+            <div class="option-grid" role="radiogroup" aria-labelledby="step-affected-title" data-group="affected">
+              <button type="button" class="option-btn nb-card nb-card--interactive" role="radio" aria-checked="false" data-field="affected" data-value="browser">
+                <span class="option-main">
+                  <span class="option-name">Napture browser</span>
+                  <span class="option-check" aria-hidden="true"></span>
+                </span>
+                <span class="option-hint nb-card__desc">The app itself: tabs, settings, updates and built-in tools.</span>
+              </button>
+              <button type="button" class="option-btn nb-card nb-card--interactive" role="radio" aria-checked="false" data-field="affected" data-value="website">
+                <span class="option-main">
+                  <span class="option-name">Napture website</span>
+                  <span class="option-check" aria-hidden="true"></span>
+                </span>
+                <span class="option-hint nb-card__desc">napture.xyz, the download page or the release notes.</span>
+              </button>
+              <button type="button" class="option-btn nb-card nb-card--interactive" role="radio" aria-checked="false" data-field="affected" data-value="extension">
+                <span class="option-main">
+                  <span class="option-name">An extension</span>
+                  <span class="option-check" aria-hidden="true"></span>
+                </span>
+                <span class="option-hint nb-card__desc">Adding, removing or using an extension.</span>
+              </button>
+              <button type="button" class="option-btn nb-card nb-card--interactive" role="radio" aria-checked="false" data-field="affected" data-value="other">
+                <span class="option-main">
+                  <span class="option-name">Something else</span>
+                  <span class="option-check" aria-hidden="true"></span>
+                </span>
+                <span class="option-hint nb-card__desc">Anything that does not fit the choices above.</span>
+              </button>
+            </div>
+
+            <div class="report-subfield" id="affected-other-wrap" hidden>
+              <div class="nb-field">
+                <label class="nb-label field-label" for="affected-other">What is it about?</label>
+                <input class="nb-input text-input" id="affected-other" name="affectedOther" type="text" maxlength="120" placeholder="For example: the install script" aria-describedby="affected-other-hint">
+                <p class="nb-hint field-hint" id="affected-other-hint">A few words are enough.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- Step 2: Security question -->
+          <section class="report-step" data-step="security" aria-labelledby="step-security-title" hidden>
+            <h2 class="report-question" id="step-security-title" tabindex="-1">Is this a security issue?</h2>
+            <p class="report-help">A security issue can let a website or attacker break out of Napture's sandbox, steal your data or a password, or run code on your computer. If that is what you found, report it privately. Do not post it here.</p>
+
+            <div class="option-grid option-grid-two" role="radiogroup" aria-labelledby="step-security-title" data-group="isSecurity">
+              <button type="button" class="option-btn nb-card nb-card--interactive" role="radio" aria-checked="false" data-field="isSecurity" data-value="no">
+                <span class="option-main">
+                  <span class="option-name">No, it is a normal bug or idea</span>
+                  <span class="option-check" aria-hidden="true"></span>
+                </span>
+                <span class="option-hint nb-card__desc">Crashes, broken pages, wrong text, feature requests and other everyday issues.</span>
+              </button>
+              <button type="button" class="option-btn nb-card nb-card--interactive" role="radio" aria-checked="false" data-field="isSecurity" data-value="yes">
+                <span class="option-main">
+                  <span class="option-name">Yes, it is a security issue</span>
+                  <span class="option-check" aria-hidden="true"></span>
+                </span>
+                <span class="option-hint nb-card__desc">Sandbox escape, stolen data or passwords, or code running on your computer.</span>
+              </button>
+            </div>
+
+            <div class="security-note" id="security-note" role="note" hidden>
+              <strong>Please report this privately.</strong>
+              <p>Security reports do not go through this form and are never posted publicly here. Use GitHub private vulnerability reporting so only the maintainers can see it.</p>
+              <a class="nb-btn nb-btn--primary security-link" data-security-link href="https://github.com/nebuff/Napture/security/advisories/new" target="_blank" rel="noopener noreferrer">Open private security report →</a>
+              <p class="report-fineprint">You can also read the <a href="https://github.com/nebuff/Napture/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">security policy</a> for other ways to get in touch.</p>
+            </div>
+          </section>
+
+          <!-- Step 3: Bug or feature -->
+          <section class="report-step" data-step="kind" aria-labelledby="step-kind-title" hidden>
+            <h2 class="report-question" id="step-kind-title" tabindex="-1">What kind of report is this?</h2>
+            <p class="report-help">This sets the issue label and the questions that follow.</p>
+
+            <div class="option-grid option-grid-two" role="radiogroup" aria-labelledby="step-kind-title" data-group="kind">
+              <button type="button" class="option-btn nb-card nb-card--interactive" role="radio" aria-checked="false" data-field="kind" data-value="bug">
+                <span class="option-main">
+                  <span class="option-name">Bug</span>
+                  <span class="option-check" aria-hidden="true"></span>
+                </span>
+                <span class="option-hint nb-card__desc">Something is broken or does not work as expected.</span>
+              </button>
+              <button type="button" class="option-btn nb-card nb-card--interactive" role="radio" aria-checked="false" data-field="kind" data-value="feature">
+                <span class="option-main">
+                  <span class="option-name">Feature idea</span>
+                  <span class="option-check" aria-hidden="true"></span>
+                </span>
+                <span class="option-hint nb-card__desc">Something new or better you would like Napture to do.</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Step 4: Title and details -->
+          <section class="report-step" data-step="details" aria-labelledby="step-details-title" hidden>
+            <h2 class="report-question" id="step-details-title" tabindex="-1">What happened?</h2>
+            <p class="report-help" id="step-details-help">Start with a short title. Then tell us what you did, what you expected and what happened instead.</p>
+
+            <div class="nb-field">
+              <label class="nb-label field-label" for="title">Short title</label>
+              <input class="nb-input text-input" id="title" name="title" type="text" maxlength="120" placeholder="Tabs freeze after opening a video" aria-describedby="title-hint">
+              <p class="nb-hint field-hint" id="title-hint"><span id="title-count">0</span> / 120 characters. A few words that sum up the issue.</p>
+            </div>
+
+            <div id="bug-fields">
+              <div class="nb-field">
+                <label class="nb-label field-label" for="steps">What did you do?</label>
+                <textarea class="nb-textarea text-area" id="steps" name="steps" rows="3" maxlength="4000" placeholder="Open a new tab, load a page with a video and press play."></textarea>
+              </div>
+              <div class="nb-field">
+                <label class="nb-label field-label" for="expected">What did you expect?</label>
+                <textarea class="nb-textarea text-area" id="expected" name="expected" rows="3" maxlength="4000" placeholder="The video plays normally."></textarea>
+              </div>
+              <div class="nb-field">
+                <label class="nb-label field-label" for="actual">What happened instead?</label>
+                <textarea class="nb-textarea text-area" id="actual" name="actual" rows="3" maxlength="4000" placeholder="The tab freezes and I have to close Napture."></textarea>
+              </div>
+            </div>
+
+            <div id="feature-fields" hidden>
+              <div class="nb-field">
+                <label class="nb-label field-label" for="want">What do you want?</label>
+                <textarea class="nb-textarea text-area" id="want" name="want" rows="3" maxlength="4000" placeholder="A keyboard shortcut to mute the current tab."></textarea>
+              </div>
+              <div class="nb-field">
+                <label class="nb-label field-label" for="why">Why do you want it?</label>
+                <textarea class="nb-textarea text-area" id="why" name="why" rows="3" maxlength="4000" placeholder="I join calls often and need to mute a noisy tab quickly."></textarea>
+              </div>
+            </div>
+          </section>
+
+          <!-- Step 5: Version and OS -->
+          <section class="report-step" data-step="environment" aria-labelledby="step-environment-title" hidden>
+            <h2 class="report-question" id="step-environment-title" tabindex="-1">Which version and system do you use?</h2>
+            <p class="report-help">This helps us reproduce the issue on the same setup.</p>
+
+            <div class="hint-box">
+              <span class="nb-badge nb-badge--accent hint-title">Copy from Napture</span>
+              <p>Open a new tab in Napture and go to <code>napture://about/</code>. Copy the number next to <strong>Napture Version</strong>, then paste it here.</p>
+            </div>
+
+            <div class="nb-field">
+              <label class="nb-label field-label" for="version">Napture version</label>
+              <input class="nb-input text-input" id="version" name="version" type="text" maxlength="40" placeholder="For example: 0.28.0" aria-describedby="version-hint">
+              <label class="nb-checkbox check-row" for="version-unsure">
+                <input type="checkbox" id="version-unsure" name="versionUnsure">
+                <span>I'm not sure which version I have</span>
+              </label>
+              <p class="nb-hint field-hint" id="version-hint">Look for the number next to <strong>Napture Version</strong> at <code>napture://about/</code>.</p>
+            </div>
+
+            <div class="nb-field">
+              <label class="nb-label field-label" for="os">Operating system</label>
+              <input class="nb-input text-input" id="os" name="os" type="text" maxlength="80" placeholder="For example: Fedora 45, Windows 11, macOS 15" aria-describedby="os-hint">
+              <p class="nb-hint field-hint" id="os-hint">Include the version number if you know it.</p>
+            </div>
+          </section>
+
+          <!-- Step 6: Optional contact and spam check -->
+          <section class="report-step" data-step="contact" aria-labelledby="step-contact-title" hidden>
+            <h2 class="report-question" id="step-contact-title" tabindex="-1">Want to add your name or contact?</h2>
+            <p class="report-help">This is optional. Add it only if you are happy for it to appear on the public GitHub issue. We never show your email address anywhere else.</p>
+
+            <div class="nb-field">
+              <label class="nb-label field-label" for="name">Name or handle <span class="field-optional">(optional)</span></label>
+              <input class="nb-input text-input" id="name" name="name" type="text" maxlength="80" placeholder="For example: Neru or @yourhandle">
+            </div>
+
+            <div class="nb-field">
+              <label class="nb-label field-label" for="contact">Contact <span class="field-optional">(optional)</span></label>
+              <input class="nb-input text-input" id="contact" name="contact" type="text" maxlength="160" placeholder="Email address or GitHub handle, for follow-up questions">
+            </div>
+
+            <div class="turnstile-wrap" id="turnstile-wrap" hidden>
+              <div id="turnstile-widget"></div>
+              <p class="nb-hint field-hint" id="turnstile-note">Protected by Cloudflare Turnstile to keep spam out.</p>
+              <p class="nb-error field-error" id="turnstile-error" role="alert" hidden></p>
+            </div>
+
+            <p class="report-fineprint policy-note">No analytics and no tracking. We send only what you type here. Nothing else leaves your browser.</p>
+          </section>
+
+          <!-- Step 7: Review -->
+          <section class="report-step" data-step="review" aria-labelledby="step-review-title" hidden>
+            <h2 class="report-question" id="step-review-title" tabindex="-1">Does this look right?</h2>
+            <p class="report-help">Your report will be public on GitHub. Do not include passwords, tokens or private data in the text.</p>
+
+            <div class="review-list" id="review-summary"></div>
+
+            <div class="review-link-row">
+              <a class="nb-btn nb-btn--secondary security-link" data-security-link href="https://github.com/nebuff/Napture/security/advisories/new" target="_blank" rel="noopener noreferrer">Report a security issue privately</a>
+            </div>
+            <p class="nb-hint field-hint review-link-hint">Found something that could let a site break out of the sandbox or steal data? Use the private link instead of this form.</p>
+          </section>
+
+          <!-- Final: success -->
+          <section class="report-step report-done" data-step="done" aria-labelledby="done-title" hidden>
+            <div class="done-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
+            </div>
+            <h2 class="report-question" id="done-title" tabindex="-1">Report sent</h2>
+            <p class="report-help" id="done-text">Thank you. Your report is now a public issue on GitHub.</p>
+            <a class="nb-btn nb-btn--primary issue-link" id="issue-link" href="https://github.com/nebuff/Napture/issues" target="_blank" rel="noopener noreferrer">View the issue on GitHub →</a>
+            <div class="done-actions">
+              <button type="button" class="nb-btn nb-btn--secondary" id="done-again-btn">Send another report</button>
+              <a class="nb-btn nb-btn--secondary security-link" data-security-link href="https://github.com/nebuff/Napture/security/advisories/new" target="_blank" rel="noopener noreferrer">Report a security issue privately</a>
+            </div>
+          </section>
+
+          <p class="form-status" id="form-status" role="alert" aria-live="polite" hidden></p>
+
+          <div class="report-actions" id="report-actions">
+            <button type="button" class="nb-btn nb-btn--secondary report-btn" id="back-btn">Back</button>
+            <button type="submit" class="nb-btn nb-btn--primary report-btn" id="next-btn">Next</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer id="site-footer">
+    <div class="footer-inner">
+      <div class="footer-content reveal">
+        <div class="footer-col footer-col-brand">
+          <a class="footer-brand" href="https://napture.xyz/" aria-label="Napture home">
+            <img src="assets/logo.png" alt="Napture Logo" class="footer-logo" width="26" height="26">
+            <span class="brand-title">Napture</span>
+          </a>
+          <p class="footer-desc">Napture is built for you to be silly on the internet, Fast.</p>
+          <p class="copyright">&copy; 2026 Nebuff, Asumi Hoshino. All Rights Reserved.</p>
+          <div class="footer-product-hunt">
+            <a href="https://www.producthunt.com/products/napture?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-napture" target="_blank" rel="noopener noreferrer"><img alt="Napture - Lightweight Browser for Linux, Windows &amp; macOS | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1358347&amp;theme=dark&amp;t=1797121867903"></a>
+          </div>
+        </div>
+        <nav class="footer-col footer-col-links" aria-label="Nebuff">
+          <a href="https://nebuff.xyz/">Nebuff's Site</a>
+          <a href="https://bsky.app/profile/nebuff.bsky.social" target="_blank" rel="noopener">@nebuff.bsky.social</a>
+          <a href="https://en.pronouns.page/@nebuff" target="_blank" rel="noopener">Pronouns page</a>
+          <a href="https://github.com/nebuff" target="_blank" rel="noopener">Nebuff's GitHub</a>
+        </nav>
+        <nav class="footer-col footer-col-links" aria-label="Napture">
+          <a href="https://napture.xyz/versions.html">Download Napture</a>
+          <a href="https://napture.xyz/releases.html">Release notes</a>
+          <a href="https://report.napture.xyz/">Report an issue</a>
+          <a href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">Napture Source Code</a>
+          <a href="https://github.com/nebuff/Napture/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+          <a href="https://napture.xyz/legal.html">Privacy Policy</a>
+          <button type="button" class="footer-consent-link" data-consent-settings>Cookie settings</button>
+        </nav>
+      </div>
+      <div class="footer-wordmark reveal" aria-hidden="true">Napture</div>
+    </div>
+  </footer>
+
+  <script src="app.js?v=2"></script>
+  <script src="footer.js"></script>
+</body>
+</html>

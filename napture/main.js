@@ -81,6 +81,7 @@ const {
 const {
   detectWindowMaterial,
   getWindowMaterialOptions,
+  getWindowMaterialThemeSource,
   shouldAttemptX11Blur
 } = require('./window-material');
 const whatsNew = require('./whats-new');
@@ -122,6 +123,7 @@ const { filePageCsp, cspMeta } = require('./internal-page-csp');
 const customBackgroundRules = require('./custom-background-rules');
 const siteData = require('./site-data');
 const blockAi = require('./block-ai');
+const forceDarkMode = require('./force-dark-mode');
 const permissionPrompts = require('./permission-prompts');
 const faviconContrast = require('./favicon-contrast');
 const mediaDownloader = require('./media-download-options');
@@ -206,6 +208,7 @@ const requestSettingsCache = {
   adBlock: true,
   adBlockAllowlist: [],
   httpsOnly: false,
+  cookiePopups: 'reject_all',
   doNotTrack: false,
   defaultZoom: '100'
 };
@@ -216,6 +219,7 @@ function getRequestSettings() {
     requestSettingsCache.adBlock = getSetting('adBlock', true);
     requestSettingsCache.adBlockAllowlist = siteData.normalizeAdBlockAllowlist(getSetting('adBlockAllowlist', []));
     requestSettingsCache.httpsOnly = getSetting('httpsOnly', false);
+    requestSettingsCache.cookiePopups = getSetting('cookiePopups', 'reject_all');
     requestSettingsCache.doNotTrack = getSetting('doNotTrack', false);
     requestSettingsCache.defaultZoom = getSetting('defaultZoom', '100');
     requestSettingsCache.version = version;
@@ -382,6 +386,22 @@ function applyBlockAiToAllTabs() {
   for (const view of tabViews.values()) {
     if (view && view.webContents && !view.webContents.isDestroyed()) {
       applyBlockAiToContents(view.webContents);
+    }
+  }
+}
+
+// ---- Force Dark Mode (Settings > Appearance) ----
+// Applied per external tab from the main process: prefers-color-scheme is
+// emulated for that tab and a dark stylesheet is inserted only on web pages.
+const forceDarkModeController = forceDarkMode.createForceDarkController({
+  getEnabled: () => getSetting('forceDarkMode', false) === true
+});
+
+function applyForceDarkModeToAllTabs() {
+  if (typeof tabViews === 'undefined' || !tabViews) return;
+  for (const view of tabViews.values()) {
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      forceDarkModeController.applyToContents(view.webContents);
     }
   }
 }
@@ -2187,6 +2207,16 @@ try {
 // opens the setup wizard; existing profiles are marked onboarded and start
 // normally. Runs before any window is created.
 try { onboarding.ensureOnboardingState({ getSetting, setSetting }); } catch (e) {}
+// A brand-new profile starts on the "Tab strip with toolbar and bookmarks"
+// layout, the same preset the setup wizard offers first. Finishing setup
+// replaces this with the layout the user picked there.
+try {
+  if (getSetting('onboardingComplete', true) === false && getSetting('panelLayout', null) === null) {
+    const { getPanelLayoutTheme } = require('./panel-layout-themes');
+    const defaultPreset = getPanelLayoutTheme('chrome');
+    if (defaultPreset && defaultPreset.layout) setSetting('panelLayout', JSON.stringify(defaultPreset.layout));
+  }
+} catch (e) {}
 const appLang = getSetting('language', 'en-US');
 i18n.setActiveLanguage(appLang);
 app.commandLine.appendSwitch('lang', appLang);
@@ -2244,11 +2274,6 @@ app.commandLine.appendSwitch('disable-crash-reporter');
 
 // Use a standard Chrome User-Agent instead of Firefox to prevent Cloudflare/WAF bot detection.
 // Cloudflare blocks requests with a 406 Not Acceptable and fails captchas if the User-Agent claims to be Firefox but the underlying engine behaves like Chromium.
-const getPlatformUA = () => {
-  if (process.platform === 'darwin') return 'Macintosh; Intel Mac OS X 10_15_7';
-  if (process.platform === 'linux') return 'X11; Linux x86_64';
-  return 'Windows NT 10.0; Win64; x64';
-};
 const getDeclaredVersion = (field) => {
   try {
     const vPath = fs.existsSync(path.join(__dirname, 'versions.json'))
@@ -2265,10 +2290,44 @@ const getDeclaredVersion = (field) => {
 // only a fallback: it is a single file shared by every platform, so a value
 // written from one platform's Chrome release made macOS/Windows claim a stale
 // Chromium version that also disagreed with the real sec-ch-ua client hints.
+const { buildUserAgent } = require('./user-agent');
 const activeChromiumVersion = process.versions.chrome || getDeclaredVersion('chromiumVersion') || '134.0.6998.35';
 const activeElectronVersion = process.versions.electron || getDeclaredVersion('electronVersion') || 'Unknown';
-const cleanUserAgent = `Mozilla/5.0 (${getPlatformUA()}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${activeChromiumVersion} Safari/537.36`;
+const activeNaptureVersion = getAppVersions().naptureVersion || app.getVersion();
+const standardUserAgent = buildUserAgent({
+  chromiumVersion: activeChromiumVersion,
+  includeNapture: false
+});
+const naptureUserAgent = buildUserAgent({
+  chromiumVersion: activeChromiumVersion,
+  version: activeNaptureVersion,
+  includeNapture: true
+});
+let cleanUserAgent = getSetting('sendNaptureUserAgent', true) !== false ? naptureUserAgent : standardUserAgent;
 app.userAgentFallback = cleanUserAgent;
+
+// Switches every session and open page between the standard Chromium agent and
+// the one with the Napture token, so the Settings switch applies without a
+// restart.
+function applyUserAgentSetting(sendNapture) {
+  cleanUserAgent = sendNapture !== false ? naptureUserAgent : standardUserAgent;
+  try { app.userAgentFallback = cleanUserAgent; } catch (e) {}
+  try {
+    for (const targetSession of getAllBrowserSessions()) {
+      try { targetSession.setUserAgent(cleanUserAgent); } catch (e) {}
+    }
+  } catch (e) {}
+  try {
+    for (const target of webContents.getAllWebContents()) {
+      if (!target || target.isDestroyed()) continue;
+      let current = '';
+      try { current = target.getUserAgent(); } catch (e) {}
+      // A side page showing the mobile version keeps its mobile agent.
+      if (/Mobile/i.test(current)) continue;
+      try { target.setUserAgent(cleanUserAgent); } catch (e) {}
+    }
+  } catch (e) {}
+}
 
 // Spotify and other DRM services need a Widevine CDM, which stock Electron
 // does not ship. Content Security builds install it through the component
@@ -2295,6 +2354,21 @@ const {
   securityStateForUrl
 } = require('./main/error-pages');
 const certificateExceptions = createCertificateExceptions();
+
+// Napture NetWatch: offline phishing and scam warnings plus a local user
+// blocklist. Registers its IPC handlers and supplies session/contents guards.
+const netwatchLogic = require('./netwatch');
+const { createNetWatch } = require('./main/netwatch');
+const netWatch = createNetWatch({ ipcMain, app, shell, fs, path, getSetting });
+
+// Optional Network limiter: caps download and upload speed across every browser
+// session with Chromium's network emulation and measures local traffic speed.
+const { createNetworkLimiter } = require('./main/network-limiter');
+const networkLimiter = createNetworkLimiter({
+  ipcMain,
+  getSetting,
+  getAllBrowserSessions
+});
 
 // A certificate error is denied unless the user pressed "Continue anyway" for
 // this tab. That grant covers exactly one navigation and is used up here.
@@ -3513,6 +3587,8 @@ function setupTabView(view, tabId, win) {
   sendGlanceLinkModeForView(view, tabId);
   if (webContents._naptureSetup) return;
   webContents._naptureSetup = true;
+  forceDarkModeController.wireTab(webContents);
+  forceDarkModeController.applyToContents(webContents);
   let injectedCssUrl = null;
 
   try {
@@ -3625,6 +3701,19 @@ function setupTabView(view, tabId, win) {
     if (view._isWarmingUp) return;
     if (isMainFrame === false) return;
     if (!validatedURL || validatedURL.startsWith('napture://error') || validatedURL.startsWith('about:blank')) return;
+
+    // NetWatch cancelled this navigation (a known bad, lookalike or user
+    // blocked domain). Show its warning page instead of the network error page.
+    const netwatchBlock = netWatch.consumeBlockedLoad(webContents.id, validatedURL);
+    if (netwatchBlock) {
+      if (netwatchBlock.first) {
+        const warningUrl = netwatchLogic.buildNetWatchPageUrl(validatedURL, netwatchBlock.decision);
+        setImmediate(() => {
+          if (!webContents.isDestroyed()) webContents.loadURL(warningUrl).catch(() => {});
+        });
+      }
+      return;
+    }
 
     // Some platforms report a URL that belongs to another application as a
     // failed load; hand it to the OS instead of showing an error page.
@@ -4097,7 +4186,7 @@ function setupTabView(view, tabId, win) {
     // Add history tracking. The internal error screen is not a visit: keep
     // napture://error out of history and leave the failed URL to the UI.
     const url = webContents.getURL();
-    if (!parseErrorPageUrl(url)) {
+    if (!parseErrorPageUrl(url) && !netwatchLogic.parseNetWatchPageUrl(url)) {
       const title = webContents.getTitle();
       addHistory(url, title, null);
     }
@@ -4141,7 +4230,7 @@ function setupTabView(view, tabId, win) {
       targetWin.webContents.send('tab-title-updated', { tabId, title });
     }
     const url = webContents.getURL();
-    if (!parseErrorPageUrl(url)) addHistory(url, title, null);
+    if (!parseErrorPageUrl(url) && !netwatchLogic.parseNetWatchPageUrl(url)) addHistory(url, title, null);
   });
 
   webContents.on('page-favicon-updated', (event, favicons) => {
@@ -4152,7 +4241,7 @@ function setupTabView(view, tabId, win) {
     if (favicons && favicons.length > 0 && targetWin && !targetWin.isDestroyed()) {
       targetWin.webContents.send('tab-favicon-updated', { tabId, favicon: favicons[0] });
       const url = webContents.getURL();
-      if (!parseErrorPageUrl(url)) {
+      if (!parseErrorPageUrl(url) && !netwatchLogic.parseNetWatchPageUrl(url)) {
         const title = webContents.getTitle();
         addHistory(url, title, favicons[0]);
       }
@@ -6382,6 +6471,9 @@ let whatsNewOwner = null;
 let whatsNewPromptScheduled = false;
 let whatsNewAcknowledged = false;
 let appIsQuitting = false;
+// Set while Settings > Delete Napture is closing windows and removing data.
+// The normal window-all-closed/quit path must not run during that removal.
+let deleteNaptureInProgress = false;
 
 function getWhatsNewVersion() {
   try {
@@ -7921,6 +8013,7 @@ const sidePageIpc = require('./main/ipc/side-page')({
   rememberTabContainer,
   setupTabView,
   desktopUserAgent: cleanUserAgent,
+  getDesktopUserAgent: () => cleanUserAgent,
   setViewBackgroundThrottled,
   stopTabPlayback,
   stopMediaVideoStream,
@@ -7975,7 +8068,10 @@ require('./main/ipc/preferences')({
   onAutoDownloadSettingChanged: () => {
     try { updater.applyAutoDownloadSetting(); } catch (e) {}
   },
-  onBlockAiSettingsChanged: applyBlockAiToAllTabs
+  onUserAgentSettingChanged: applyUserAgentSetting,
+  onBlockAiSettingsChanged: applyBlockAiToAllTabs,
+  onNetworkLimiterSettingsChanged: () => networkLimiter.apply(),
+  onForceDarkModeSettingChanged: applyForceDarkModeToAllTabs
 });
 
 // The first-run tour draws over the window it explains. It is created once for
@@ -8586,7 +8682,28 @@ require('./main/ipc/settings')({
   getWindowState,
   tabViews,
   getSettingsWindow: () => settingsWindow,
-  onBlockAiSettingsChanged: applyBlockAiToAllTabs
+  onBlockAiSettingsChanged: applyBlockAiToAllTabs,
+  onUserAgentSettingChanged: applyUserAgentSetting,
+  onNetworkLimiterSettingsChanged: () => networkLimiter.apply(),
+  onForceDarkModeSettingChanged: applyForceDarkModeToAllTabs
+});
+
+// Delete Napture: removes all Napture data and uninstalls the app. Only the
+// Settings window can call it and it needs the typed DELETE confirmation.
+require('./main/ipc/delete-napture')({
+  ipcMain,
+  app,
+  BrowserWindow,
+  dialog,
+  fs,
+  path,
+  os: require('os'),
+  process,
+  childProcess: require('child_process'),
+  browserWindows,
+  getSettingsWindow: () => settingsWindow,
+  getAllBrowserSessions,
+  setDeleting: (value) => { deleteNaptureInProgress = !!value; }
 });
 
 // Development tooling for Settings > Developer. Registered only when the app is
@@ -9023,6 +9140,9 @@ app.on('web-contents-created', (event, contents) => {
     contents.setMaxListeners(0);
   }
 
+  // NetWatch guards every browsing surface, popup windows included.
+  try { netWatch.watchContents(contents); } catch (e) {}
+
   // Prevent main browser windows from triggering close-all-popups on themselves
   if (BrowserWindow.fromWebContents(contents)) return;
 
@@ -9244,6 +9364,12 @@ app.on('memory-pressure', (event, level) => {
 });
 
 app.whenReady().then(async () => {
+  // macOS vibrancy follows the app appearance. Keep it dark while the window
+  // material is active so Light Mode shows the same blurred background that
+  // Dark Mode does.
+  if (windowMaterialEnabled) {
+    try { nativeTheme.themeSource = getWindowMaterialThemeSource(windowMaterialSupport); } catch (e) {}
+  }
   // Show the splash first so the browser window and its panels do not appear
   // one by one while the session is still loading.
   try { startupWindow.open(); } catch (e) {}
@@ -9534,6 +9660,16 @@ app.whenReady().then(async () => {
     } catch (e) {}
   }
 
+  const cookieConsentPreloadSessions = new WeakSet();
+  function registerCookieConsentPreload(targetSession) {
+    if (!targetSession || cookieConsentPreloadSessions.has(targetSession)) return;
+    try {
+      const preloadPath = path.join(__dirname, 'cookie-consent-preload.js');
+      targetSession.registerPreloadScript({ type: 'frame', filePath: preloadPath });
+      cookieConsentPreloadSessions.add(targetSession);
+    } catch (e) {}
+  }
+
   try {
     adblockerLib = require('@ghostery/adblocker-electron');
     electronDetailsToRequest = adblockerLib.fromElectronDetails;
@@ -9587,6 +9723,12 @@ app.whenReady().then(async () => {
     event.returnValue = Boolean(getRequestSettings().adBlock);
   });
 
+  // The cookie consent preload asks once per frame which action to take. The
+  // answer comes from the cached settings, so this stays off SQLite's path.
+  ipcMain.on('napture:cookie-popups-mode', (event) => {
+    event.returnValue = getRequestSettings().cookiePopups || 'reject_all';
+  });
+
   // The website in the tab owns the request, including requests made by its
   // frames, so an allowlisted site lets its ads and trackers through.
   function requestSiteHost(details) {
@@ -9608,6 +9750,15 @@ app.whenReady().then(async () => {
   }
 
   function handleBeforeRequest(details, callback) {
+    // NetWatch checks only top-level navigation and embedded frames, so normal
+    // subresources keep their fast path.
+    if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') {
+      try {
+        const netwatchResult = netWatch.handleRequest(details);
+        if (netwatchResult) return callback(netwatchResult);
+      } catch (e) {}
+    }
+
     const requestSettings = getRequestSettings();
     const adBlockEnabled = requestSettings.adBlock;
     let allowlisted = false;
@@ -9745,6 +9896,27 @@ app.whenReady().then(async () => {
     return null;
   }
 
+  // Napture's own pages (the browser chrome, History, Downloads) are trusted
+  // UI, not web content. Their copy buttons can write to the clipboard without
+  // a site prompt. A local file:// page in a tab is still untrusted content.
+  function isNaptureOwnPage(targetWebContents, requestingUrl) {
+    try {
+      const url = String(requestingUrl || '').trim();
+      if (/^napture:\/\//i.test(url)) return true;
+      if (!targetWebContents) return false;
+      if (typeof targetWebContents.getURL === 'function') {
+        const currentUrl = String(targetWebContents.getURL() || '');
+        if (/^napture:\/\//i.test(currentUrl)) return true;
+      }
+      for (const win of browserWindows) {
+        if (!win) continue;
+        if (typeof win.isDestroyed === 'function' && win.isDestroyed()) continue;
+        if (win.webContents === targetWebContents) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function handlePermissionRequest(webContents, permission, callback, details) {
     if (isPermissionPromptWebContents(webContents)) {
       return callback(permission === 'media');
@@ -9808,8 +9980,25 @@ app.whenReady().then(async () => {
       return;
     }
 
+    const isClipboardWrite = permission === 'clipboard-write' || permission === 'clipboard-sanitized-write';
+    let requestingUrl = '';
+    try {
+      if (details && typeof details.requestingUrl === 'string') requestingUrl = details.requestingUrl;
+      if (!requestingUrl && details && typeof details.securityOrigin === 'string') requestingUrl = details.securityOrigin;
+    } catch (e) {}
+    if (isClipboardWrite && isNaptureOwnPage(webContents, requestingUrl)) return callback(true);
+
     const { origin, host } = permissionPromptOrigin(permission, details);
     if (!origin || !host) return callback(false);
+
+    // Copy buttons on web pages ask for clipboard-write (writeText asks for
+    // clipboard-sanitized-write). Chromium already checks user activation, so
+    // allow the write without a prompt unless the user blocked clipboard
+    // access for this site.
+    if (isClipboardWrite) {
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      return callback(storedPermissionDecision(origin, ['clipboard'], permissionContainerId) !== 'block');
+    }
 
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
@@ -9931,8 +10120,22 @@ app.whenReady().then(async () => {
       return false;
     }
 
+    const isClipboardWrite = permission === 'clipboard-write' || permission === 'clipboard-sanitized-write';
+    let requestingUrl = '';
+    try {
+      if (details && typeof details.requestingUrl === 'string') requestingUrl = details.requestingUrl;
+      if (!requestingUrl && details && typeof details.securityOrigin === 'string') requestingUrl = details.securityOrigin;
+      if (!requestingUrl && typeof requestingOrigin === 'string') requestingUrl = requestingOrigin;
+    } catch (e) {}
+    if (isClipboardWrite && isNaptureOwnPage(webContents, requestingUrl)) return true;
+
     const { origin, host } = permissionPromptOrigin(permission, details, requestingOrigin);
     if (!origin || !host) return false;
+
+    if (isClipboardWrite) {
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      return storedPermissionDecision(origin, ['clipboard'], permissionContainerId) !== 'block';
+    }
 
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
@@ -10097,6 +10300,8 @@ app.whenReady().then(async () => {
     targetSession.setDisplayMediaRequestHandler(handleDisplayMediaRequest);
     targetSession.on('will-download', handleWillDownload);
     if (adBlocker) registerAdblockPreload(targetSession);
+    registerCookieConsentPreload(targetSession);
+    networkLimiter.attachSession(targetSession);
 
     // Cookie sync follows the browser's main profile; container cookie jars are
     // intentionally local to this device, just like Firefox containers.
@@ -10231,6 +10436,7 @@ app.on('child-process-gone', (event, details) => {
 // Hold the quit open until every session - containers included - has flushed.
 let quitProfileFlushStarted = false;
 app.on('will-quit', (event) => {
+  if (deleteNaptureInProgress) return;
   if (quitProfileFlushStarted) return;
   quitProfileFlushStarted = true;
   event.preventDefault();
@@ -10248,7 +10454,14 @@ app.on('will-quit', (event) => {
   });
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  // Destroying every window during Delete Napture fires window-closed handlers
+  // that call app.quit(). Cancel those quits; the delete handler exits itself
+  // with app.exit(0) after it has removed the data and the app.
+  if (deleteNaptureInProgress) {
+    event.preventDefault();
+    return;
+  }
   appIsQuitting = true;
   saveCurrentSessionFromMain();
   grimoireLink.stop();
@@ -10274,6 +10487,7 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
+  if (deleteNaptureInProgress) return;
   if (process.platform !== 'darwin' && !updater.isUpdating() && !isImporting && !startupWindow.isOpen()) {
     app.quit();
   }

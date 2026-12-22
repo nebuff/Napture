@@ -93,7 +93,7 @@ describe('stale update partial cleanup', () => {
 
     expect(body).toContain('readUpdateRestart(');
     expect(body).toContain('consumeUpdateRestart(');
-    expect(body).toContain("cleanupStaleUpdatePartials(app.getPath('temp'))");
+    expect(body).toContain('cleanupStaleUpdatePartials(updateCacheDirectory())');
     expect(body).toContain('marker.targetVersion === runningVersion');
     expect(body).toContain('app.getVersion()');
   });

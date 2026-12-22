@@ -2,6 +2,7 @@
 // session and open window, so those helpers are injected from the main process
 // rather than reimplemented here.
 const blockAi = require('../../block-ai');
+const { getPanelLayoutTheme } = require('../../panel-layout-themes');
 
 module.exports = function registerSettingsIpc(deps) {
   const {
@@ -30,15 +31,21 @@ module.exports = function registerSettingsIpc(deps) {
     getWindowState,
     tabViews,
     getSettingsWindow,
-    onBlockAiSettingsChanged
+    onBlockAiSettingsChanged,
+    onUserAgentSettingChanged,
+    onNetworkLimiterSettingsChanged,
+    onForceDarkModeSettingChanged
   } = deps;
 
   function getDefaultSettings() {
+    const defaultLayoutPreset = getPanelLayoutTheme('chrome');
     return {
       profileName: 'Default User',
+      panelLayout: defaultLayoutPreset ? JSON.stringify(defaultLayoutPreset.layout) : undefined,
       theme: 'dark',
       dynamicBackground: true,
       customBackgroundRules: '[]',
+      forceDarkMode: false,
       roundedCorners: true,
       enableAnimations: true,
       showHomeBtn: true,
@@ -71,11 +78,14 @@ module.exports = function registerSettingsIpc(deps) {
       showFullUrl: false,
       safeBrowsing: 'standard',
       blockCookies: 'incognito',
+      cookiePopups: 'reject_all',
       doNotTrack: false,
+      sendNaptureUserAgent: true,
       httpsOnly: false,
       adBlock: true,
       adBlockAllowlist: [],
       customFilters: '',
+      netwatch: true,
       blockAi: false,
       blockAiFeatures: blockAi.FEATURE_ORDER.slice(),
       blockAiSites: {},
@@ -86,6 +96,8 @@ module.exports = function registerSettingsIpc(deps) {
       secureDnsEnabled: false,
       customDohUrl: '',
       dnsOverHttpsMode: 'secure',
+      networkLimiterEnabled: false,
+      networkLimiterCap: '1mb',
       startupMode: 'restore_all',
       customStartupUrl: '',
       downloadPath: app.getPath('downloads'),
@@ -121,6 +133,15 @@ module.exports = function registerSettingsIpc(deps) {
     if (typeof onBlockAiSettingsChanged === 'function') {
       try { onBlockAiSettingsChanged(); } catch (e) {}
     }
+    if (typeof onUserAgentSettingChanged === 'function') {
+      try { onUserAgentSettingChanged(defaults.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (typeof onNetworkLimiterSettingsChanged === 'function') {
+      try { onNetworkLimiterSettingsChanged(); } catch (e) {}
+    }
+    if (typeof onForceDarkModeSettingChanged === 'function') {
+      try { onForceDarkModeSettingChanged(defaults.forceDarkMode); } catch (e) {}
+    }
     const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
     if (focusedWindow && !focusedWindow.isDestroyed()) {
       getMainWindow().webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
@@ -134,6 +155,12 @@ module.exports = function registerSettingsIpc(deps) {
     resetAllData(defaults);
     if (typeof onBlockAiSettingsChanged === 'function') {
       try { onBlockAiSettingsChanged(); } catch (e) {}
+    }
+    if (typeof onUserAgentSettingChanged === 'function') {
+      try { onUserAgentSettingChanged(defaults.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (typeof onForceDarkModeSettingChanged === 'function') {
+      try { onForceDarkModeSettingChanged(defaults.forceDarkMode); } catch (e) {}
     }
 
     // Sleep archives can contain page state; reset-all-data must remove them.

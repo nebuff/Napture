@@ -263,7 +263,10 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.getS
           if (typeof syncPanelLayoutFromSettings === 'function') syncPanelLayoutFromSettings();
         }
         if (data.key === 'ALL_RESET' && panelLayoutReady && rendererPanelLayout && rendererPanelLayout.reset) {
-          rendererPanelLayout.reset();
+          // The reset defaults already include the chrome panel layout, which
+          // syncPanelLayoutFromSettings applied above. Only fall back to the
+          // legacy default when no layout came with the reset.
+          if (!currentSettings.panelLayout) rendererPanelLayout.reset();
         }
       }
     });
@@ -1986,6 +1989,19 @@ function normalizePinnedUrl(url) {
   return String(url || '').trim().toLowerCase().replace(/\/+$/, '');
 }
 
+// What counts as a changed page, copied from Zen's pinned tabs: ignore the
+// #fragment, compare the canonical URL (host case, default ports and dot
+// segments normalise; path, query and scheme changes count as a new page).
+function normalizeDriftUrl(url) {
+  const raw = String(url || '').split('#')[0].trim();
+  if (!raw) return '';
+  try {
+    return new URL(raw).href.replace(/\/+$/, '');
+  } catch (e) {
+    return raw.toLowerCase().replace(/\/+$/, '');
+  }
+}
+
 function getPinnedSiteLiveTab(pinnedSite) {
   if (!pinnedSite || pinnedSite.tabId == null) return null;
   return tabs.find(tab => tab.id === pinnedSite.tabId) || null;
@@ -1996,7 +2012,7 @@ function getPinnedSiteLiveTab(pinnedSite) {
 function isPinnedSiteDrifted(pinnedSite) {
   const liveTab = getPinnedSiteLiveTab(pinnedSite);
   if (!liveTab || !liveTab.url) return false;
-  return normalizePinnedUrl(liveTab.url) !== normalizePinnedUrl(pinnedSite.url);
+  return normalizeDriftUrl(liveTab.url) !== normalizeDriftUrl(pinnedSite.url);
 }
 
 function returnPinnedSiteToPinnedPage(pinnedSite) {
@@ -2096,11 +2112,10 @@ function renderPinnedSites() {
   const isDraggingTab = document.body.classList.contains('dragging-tab') || document.body.classList.contains('dragging-bookmark');
 
   if (pinnedContainer) {
-    if (pinnedSites.length === 0) {
-      pinnedContainer.classList.add('is-empty');
-    } else {
-      pinnedContainer.classList.remove('is-empty');
-    }
+    const pinnedIsEmpty = pinnedSites.length === 0;
+    pinnedContainer.classList.toggle('is-empty', pinnedIsEmpty);
+    const pinnedWidget = pinnedContainer.closest ? pinnedContainer.closest('.panel-widget--pinned') : null;
+    if (pinnedWidget) pinnedWidget.classList.toggle('is-empty', pinnedIsEmpty);
 
     if (isDraggingTab) {
       pinnedContainer.classList.add('is-dragging');
@@ -4218,6 +4233,13 @@ function renderTabs() {
   const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
 
   const regularTabs = tabs.filter(tab => !pinnedTabIds.has(tab.id) && !bookmarkTabIds.has(tab.id) && !isWelcomeUrl(tab.url));
+  const tabsSection = tabsContainer.closest ? tabsContainer.closest('.tabs-section') : null;
+  if (tabsSection) {
+    const tabsIsEmpty = regularTabs.length === 0;
+    tabsSection.classList.toggle('is-empty', tabsIsEmpty);
+    const tabsWidget = tabsSection.closest ? tabsSection.closest('.panel-widget--tabs') : null;
+    if (tabsWidget) tabsWidget.classList.toggle('is-empty', tabsIsEmpty);
+  }
   const fragment = document.createDocumentFragment();
 
   // With no regular tabs the strip simply stays empty: the old "+" card
@@ -4471,10 +4493,12 @@ function isInternalUrl(url) {
 // or a stray event can still carry the internal error URL. Unwrap it before it
 // reaches the address bar or the security badge.
 function unwrapErrorPageUrl(url) {
-  if (!url || typeof url !== 'string' || !url.startsWith('napture://error')) return url;
+  if (!url || typeof url !== 'string') return url;
+  if (!url.startsWith('napture://error') && !url.startsWith('napture://netwatch')) return url;
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === 'napture:' && (parsed.hostname || parsed.host || '').toLowerCase() === 'error') {
+    const host = (parsed.hostname || parsed.host || '').toLowerCase();
+    if (parsed.protocol === 'napture:' && (host === 'error' || host === 'netwatch')) {
       return parsed.searchParams.get('url') || url;
     }
   } catch (e) {}
@@ -5666,6 +5690,9 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
     // the pinned area flash (issue #129): only rebuild on a real change.
     if (pinnedSite && isPinnedSiteDrifted(pinnedSite) !== wasPinnedSiteDrifted) {
       renderPinnedSites();
+    }
+    if (typeof window.updateBookmarkDriftButtons === 'function') {
+      window.updateBookmarkDriftButtons();
     }
 
     scheduleSessionSave();

@@ -416,12 +416,16 @@ PAGE_DATA.releaseNotesSource
       'setting-homeUrl': 'homeUrl',
       'setting-defaultZoom': 'defaultZoom',
       'setting-switchToExistingTab': 'switchToExistingTab',
+      'setting-forceDarkMode': 'forceDarkMode',
       'setting-searchEngine': 'searchEngine',
       'setting-addressSuggestions': 'addressSuggestions',
       'setting-inlineAutocomplete': 'inlineAutocomplete',
       'setting-blockCookies': 'blockCookies',
+      'setting-cookiePopups': 'cookiePopups',
       'setting-doNotTrack': 'doNotTrack',
+      'setting-sendNaptureUserAgent': 'sendNaptureUserAgent',
       'setting-httpsOnly': 'httpsOnly',
+      'setting-netwatch': 'netwatch',
       'setting-adBlock': 'adBlock',
       'setting-blockAi': 'blockAi',
       'setting-secureDns': 'secureDns',
@@ -431,6 +435,8 @@ PAGE_DATA.releaseNotesSource
       'setting-customDnsPrimary': 'customDnsPrimary',
       'setting-customDnsSecondary': 'customDnsSecondary',
       'setting-dnsOverHttpsMode': 'dnsOverHttpsMode',
+      'setting-networkLimiterEnabled': 'networkLimiterEnabled',
+      'setting-networkLimiterCap': 'networkLimiterCap',
       'setting-startupMode': 'startupMode',
       'setting-showDownloadsOverlay': 'showDownloadsOverlay',
       'setting-askSaveLocation': 'askSaveLocation',
@@ -826,6 +832,62 @@ PAGE_DATA.releaseNotesSource
     bindRadioGrid('safeBrowsing-selection', 'safeBrowsing');
     bindRadioGrid('performanceMode-selection', 'performanceMode');
 
+    const btnOpenNetwatchBlocklist = document.getElementById('btn-open-netwatch-blocklist');
+    if (btnOpenNetwatchBlocklist) {
+      btnOpenNetwatchBlocklist.addEventListener('click', () => {
+        if (window.naptureAPI && window.naptureAPI.openNetWatchBlocklist) {
+          window.naptureAPI.openNetWatchBlocklist();
+        }
+      });
+    }
+
+    // --- Network limiter: live speed readouts and default cap on enable ---
+    (function initNetworkLimiterCard() {
+      var downloadEl = document.getElementById('network-limiter-download-speed');
+      var uploadEl = document.getElementById('network-limiter-upload-speed');
+      var card = document.getElementById('network-limiter-card');
+      var toggle = document.getElementById('setting-networkLimiterEnabled');
+      var capSelect = document.getElementById('setting-networkLimiterCap');
+      if (!downloadEl || !uploadEl) return;
+
+      var setSpeeds = function (download, upload) {
+        downloadEl.textContent = download || '0.0 KB/s';
+        uploadEl.textContent = upload || '0.0 KB/s';
+      };
+      var isCardVisible = function () {
+        if (!card || document.hidden) return false;
+        if (typeof card.offsetParent === 'undefined') return true;
+        return card.offsetParent !== null;
+      };
+      var refreshSpeeds = function () {
+        if (!window.naptureAPI || typeof window.naptureAPI.getNetworkSpeed !== 'function') return;
+        if (!isCardVisible()) {
+          setSpeeds('0.0 KB/s', '0.0 KB/s');
+          return;
+        }
+        Promise.resolve(window.naptureAPI.getNetworkSpeed()).then(function (speed) {
+          if (!speed) return;
+          setSpeeds(speed.downloadText, speed.uploadText);
+        }).catch(function () {});
+      };
+      refreshSpeeds();
+      setInterval(refreshSpeeds, 1000);
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) setSpeeds('0.0 KB/s', '0.0 KB/s');
+        else refreshSpeeds();
+      });
+
+      // Turning the limiter on from Unlimited picks the sensible 1 MB/s default.
+      if (toggle && capSelect) {
+        toggle.addEventListener('change', function () {
+          if (toggle.checked && capSelect.value === 'unlimited') {
+            capSelect.value = '1mb';
+            persistSetting('networkLimiterCap', '1mb');
+          }
+        });
+      }
+    })();
+
     // Import from File (HTML / JSON)
     const btnImportFile = document.getElementById('btn-import-file');
     if (btnImportFile) {
@@ -1003,6 +1065,61 @@ PAGE_DATA.releaseNotesSource
             });
           }
         }
+      });
+    }
+
+    // Delete Napture: typing DELETE is required before the confirm button works.
+    const DELETE_CONFIRM_TEXT = 'DELETE';
+    function isDeleteNaptureConfirmed(value) {
+      return typeof value === 'string' && value.trim() === DELETE_CONFIRM_TEXT;
+    }
+    const btnDeleteNapture = document.getElementById('btn-delete-napture');
+    const modalDeleteNapture = document.getElementById('modal-delete-napture');
+    const inputDeleteNapture = document.getElementById('delete-napture-input');
+    const btnConfirmDeleteNapture = document.getElementById('btn-confirm-delete-napture');
+    const btnCancelDeleteNapture = document.getElementById('btn-cancel-delete-napture');
+    const deleteConfirmDefaultText = btnConfirmDeleteNapture ? btnConfirmDeleteNapture.textContent : '';
+    function resetDeleteNaptureModal() {
+      if (inputDeleteNapture) inputDeleteNapture.value = '';
+      if (btnConfirmDeleteNapture) {
+        btnConfirmDeleteNapture.disabled = true;
+        btnConfirmDeleteNapture.textContent = deleteConfirmDefaultText;
+      }
+      if (modalDeleteNapture) modalDeleteNapture.style.display = 'none';
+    }
+    if (btnDeleteNapture && modalDeleteNapture) {
+      btnDeleteNapture.addEventListener('click', () => {
+        resetDeleteNaptureModal();
+        modalDeleteNapture.style.display = 'flex';
+        if (inputDeleteNapture) inputDeleteNapture.focus();
+      });
+    }
+    if (inputDeleteNapture && btnConfirmDeleteNapture) {
+      inputDeleteNapture.addEventListener('input', () => {
+        btnConfirmDeleteNapture.disabled = !isDeleteNaptureConfirmed(inputDeleteNapture.value);
+      });
+    }
+    if (btnCancelDeleteNapture) {
+      btnCancelDeleteNapture.addEventListener('click', resetDeleteNaptureModal);
+    }
+    if (btnConfirmDeleteNapture) {
+      btnConfirmDeleteNapture.addEventListener('click', () => {
+        if (!inputDeleteNapture || !isDeleteNaptureConfirmed(inputDeleteNapture.value)) return;
+        const api = window.naptureAPI;
+        if (!api || typeof api.deleteNapture !== 'function') {
+          showToast('Could not delete Napture from this page. Open Settings again and try.');
+          resetDeleteNaptureModal();
+          return;
+        }
+        btnConfirmDeleteNapture.disabled = true;
+        const deletingText = btnConfirmDeleteNapture.getAttribute('data-deleting-text');
+        if (deletingText) btnConfirmDeleteNapture.textContent = deletingText;
+        api.deleteNapture(DELETE_CONFIRM_TEXT).catch((err) => {
+          const message = String((err && err.message) || err || 'Could not delete Napture.')
+            .replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '');
+          showToast(message || 'Could not delete Napture.');
+          resetDeleteNaptureModal();
+        });
       });
     }
 

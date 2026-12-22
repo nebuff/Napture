@@ -200,6 +200,16 @@ function getWindowMaterialOptions(support) {
   }
 }
 
+/**
+ * macOS vibrancy follows the system appearance, so a Mac in Light Mode paints
+ * a pale material behind the window instead of the dark glass Dark Mode shows.
+ * Force the native appearance dark while vibrancy is active so both system
+ * modes render the same material.
+ */
+function getWindowMaterialThemeSource(support) {
+  return support && support.enabled === true && support.mode === 'vibrancy' ? 'dark' : 'system';
+}
+
 /** KWin's blur-behind property only exists on X11/XWayland windows. */
 function shouldAttemptX11Blur(support, env = process.env) {
   if (!support || support.enabled !== true || support.mode !== 'kwin') return false;
@@ -210,6 +220,7 @@ function shouldAttemptX11Blur(support, env = process.env) {
 module.exports = {
   detectWindowMaterial,
   getWindowMaterialOptions,
+  getWindowMaterialThemeSource,
   shouldAttemptX11Blur,
   parseWindowsBuild,
   WINDOWS_11_BUILD

@@ -441,8 +441,12 @@ if (glanceId) {
     } catch (e) {}
   });
 
+  // Register NetWatch before glance links so a click on a bad link is caught
+  // first and shows the warning page instead of opening a glance.
+  try { installNetWatchGuard(); } catch (e) {}
   installGlanceLinks(contextBridge);
 }
+try { installNetWatchGuard(); } catch (e) {}
 
 // ---- YouTube video ads (issue #161) ----
 // YouTube plays pre-rolls and mid-rolls from the same host and the same player
@@ -1813,6 +1817,7 @@ if (isInternalPage()) {
       clearBrowsingData: (options) => ipcRenderer.invoke('clear-browsing-data', options),
       resetAllSettings: () => ipcRenderer.invoke('reset-all-settings'),
       resetAllData: () => ipcRenderer.invoke('reset-all-data'),
+      deleteNapture: (confirmation) => ipcRenderer.invoke('delete-napture', confirmation),
       onResetAllCompleted: (callback) => {
         const subscription = (event, data) => callback(data);
         ipcRenderer.on('reset-all-completed', subscription);
@@ -1896,6 +1901,9 @@ if (isInternalPage()) {
       syncNow: () => ipcRenderer.invoke('sync:sync-now'),
       setSyncOption: (options) => ipcRenderer.invoke('sync:set-option', options),
       allowCertificateError: (targetUrl) => ipcRenderer.invoke('allow-certificate-error', targetUrl),
+      netwatchContinue: (targetUrl) => ipcRenderer.invoke('netwatch:continue', targetUrl),
+      openNetWatchBlocklist: () => ipcRenderer.invoke('netwatch:open-blocklist'),
+      getNetworkSpeed: () => ipcRenderer.invoke('network-limiter:get-speed'),
       onClosePopups: (callback) => {
         const subscription = () => callback();
         ipcRenderer.on('close-popups', subscription);
@@ -1946,6 +1954,250 @@ if (isInternalPage()) {
       }
     });
   } catch (e) {}
+}
+
+// Napture NetWatch page guard for web pages. It stops clicks on links to a bad
+// or lookalike domain, hides embedded frames from those domains and shows a
+// small notice bar, and reports a visible password form that claims a brand on
+// another domain so the main process can show the warning page. Normal pages
+// are not changed: the click check is a fast in-memory lookup.
+// var so the early call above can reach it before this line runs.
+var netwatchGuardInstalled = false;
+function installNetWatchGuard() {
+  if (netwatchGuardInstalled) return;
+  let protocol = '';
+  try { protocol = window.location.protocol; } catch (e) { return; }
+  if (protocol !== 'http:' && protocol !== 'https:') return;
+  if (typeof document === 'undefined') return;
+  netwatchGuardInstalled = true;
+
+  const checkUrl = (url) => {
+    try {
+      const result = ipcRenderer.sendSync('netwatch:check-url-sync', url);
+      return result && result.suspicious ? result : null;
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const resolveHref = (raw) => {
+    try {
+      const parsed = new URL(raw, window.location.href);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.href;
+    } catch (e) {
+      return '';
+    }
+  };
+
+  // Stop a link click on a bad target before the page navigates.
+  document.addEventListener('click', (event) => {
+    if (!event || event.defaultPrevented) return;
+    if (typeof event.button === 'number' && event.button !== 0) return;
+    let anchor = null;
+    try {
+      const target = event.target;
+      anchor = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
+    } catch (e) {
+      anchor = null;
+    }
+    if (!anchor) return;
+    const targetAttr = String(anchor.getAttribute('target') || '').toLowerCase();
+    if (targetAttr && targetAttr !== '_self' && targetAttr !== '_top' && targetAttr !== '_parent') return;
+    const href = resolveHref(anchor.getAttribute('href') || anchor.href || '');
+    if (!href) return;
+    const result = checkUrl(href);
+    if (!result) return;
+    if (typeof event.preventDefault === 'function') event.preventDefault();
+    if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+    else if (typeof event.stopPropagation === 'function') event.stopPropagation();
+    try { ipcRenderer.send('netwatch:show-warning', { url: href, reason: result.reason }); } catch (e) {}
+  }, true);
+
+  // Embedded frames from a bad or lookalike domain are hidden and noted in a
+  // small bar drawn in a closed shadow root so page CSS cannot touch it.
+  const blockedFrameDomains = new Set();
+  let bannerHost = null;
+  let bannerMessage = null;
+
+  const showBanner = () => {
+    try {
+      const root = document.documentElement || document.body;
+      if (!root) return;
+      if (!bannerHost || !bannerHost.isConnected) {
+        bannerHost = document.createElement('div');
+        bannerHost.id = 'napture-netwatch-banner';
+        bannerHost.style.cssText = 'all: initial; position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;';
+        const shadow = typeof bannerHost.attachShadow === 'function'
+          ? bannerHost.attachShadow({ mode: 'closed' })
+          : bannerHost;
+        const bar = document.createElement('div');
+        bar.style.cssText = 'display:flex;align-items:center;gap:12px;padding:10px 14px;background:#2a1618;color:#ffe9e9;font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;border-bottom:1px solid #6b2b31;box-shadow:0 2px 12px rgba(0,0,0,.35);';
+        const text = document.createElement('div');
+        text.style.cssText = 'flex:1;min-width:0;overflow-wrap:anywhere;';
+        const title = document.createElement('strong');
+        title.textContent = 'Napture NetWatch';
+        bannerMessage = document.createElement('span');
+        bannerMessage.style.cssText = 'margin-left:6px;color:#ffc9c9;';
+        text.appendChild(title);
+        text.appendChild(bannerMessage);
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.textContent = 'Go back to safety';
+        back.style.cssText = 'flex-shrink:0;padding:5px 10px;border:1px solid #8a3a42;border-radius:8px;background:#4a2227;color:#fff;font:inherit;cursor:pointer;';
+        back.addEventListener('click', () => {
+          try {
+            if (window.history.length > 1) window.history.back();
+            else window.location.replace('napture://welcome');
+          } catch (e) {}
+        });
+        const dismiss = document.createElement('button');
+        dismiss.type = 'button';
+        dismiss.textContent = 'Dismiss';
+        dismiss.style.cssText = 'flex-shrink:0;padding:5px 10px;border:1px solid transparent;border-radius:8px;background:transparent;color:#ffc9c9;font:inherit;cursor:pointer;';
+        dismiss.addEventListener('click', () => { try { bannerHost.remove(); } catch (e) {} });
+        bar.appendChild(text);
+        bar.appendChild(back);
+        bar.appendChild(dismiss);
+        shadow.appendChild(bar);
+        root.appendChild(bannerHost);
+      }
+      if (bannerMessage) {
+        const list = Array.from(blockedFrameDomains);
+        bannerMessage.textContent = 'Blocked a dangerous embedded frame' + (list.length ? ' from ' + list.join(', ') : '') + '. This page may be a scam.';
+      }
+    } catch (e) {}
+  };
+
+  const hideFrame = (frame) => {
+    try {
+      frame.setAttribute('data-napture-netwatch-blocked', '1');
+      frame.style.setProperty('display', 'none', 'important');
+      frame.style.setProperty('visibility', 'hidden', 'important');
+    } catch (e) {}
+  };
+
+  const scanIframes = () => {
+    let frames;
+    try { frames = document.querySelectorAll('iframe[src], frame[src]'); } catch (e) { return; }
+    if (!frames || !frames.length) return;
+    let changed = false;
+    for (let i = 0; i < frames.length; i += 1) {
+      const frame = frames[i];
+      if (!frame || frame.getAttribute('data-napture-netwatch-blocked') === '1') continue;
+      const href = resolveHref(frame.getAttribute('src') || '');
+      if (!href) continue;
+      const result = checkUrl(href);
+      if (!result) continue;
+      hideFrame(frame);
+      const label = result.domain || href;
+      if (label && !blockedFrameDomains.has(label)) {
+        blockedFrameDomains.add(label);
+        changed = true;
+      }
+    }
+    if (changed) showBanner();
+  };
+
+  // A visible password input whose form or title names a brand is reported to
+  // the main process, which decides whether to show the warning page.
+  let lastReportSig = '';
+  const collectFormText = (input) => {
+    const parts = [];
+    try {
+      if (input.getAttribute) {
+        for (const attr of ['placeholder', 'aria-label', 'name', 'id', 'title', 'autocomplete']) {
+          const value = input.getAttribute(attr);
+          if (value) parts.push(value);
+        }
+      }
+      let form = null;
+      try { form = input.closest ? input.closest('form') : null; } catch (e) { form = null; }
+      if (form) {
+        const text = String(form.innerText || form.textContent || '').trim();
+        if (text) parts.push(text.slice(0, 2000));
+      } else {
+        let ancestor = input.parentElement;
+        let depth = 0;
+        while (ancestor && depth < 3) {
+          const text = String(ancestor.innerText || ancestor.textContent || '').trim();
+          if (text) parts.push(text.slice(0, 600));
+          ancestor = ancestor.parentElement;
+          depth += 1;
+        }
+      }
+    } catch (e) {}
+    return parts.join(' ').slice(0, 4000);
+  };
+
+  const scanPasswordClaims = () => {
+    let inputs;
+    try { inputs = document.querySelectorAll('input[type="password"]'); } catch (e) { return; }
+    if (!inputs || !inputs.length) return;
+    let text = '';
+    for (let i = 0; i < inputs.length; i += 1) {
+      const input = inputs[i];
+      if (!input || input.disabled) continue;
+      try {
+        const rects = input.getClientRects ? input.getClientRects() : [];
+        if (rects && rects.length === 0) continue;
+      } catch (e) {}
+      const part = collectFormText(input);
+      if (part) text += ' ' + part;
+    }
+    text = text.trim();
+    if (!text) return;
+    const title = document.title || '';
+    const sig = (window.location.href || '') + '|' + title + '|' + text;
+    if (sig === lastReportSig) return;
+    lastReportSig = sig;
+    try {
+      ipcRenderer.send('netwatch:report-page', {
+        title,
+        text: text.slice(0, 4000),
+        hasPassword: true,
+        hasBadIframe: blockedFrameDomains.size > 0
+      });
+    } catch (e) {}
+  };
+
+  let iframeTimer = 0;
+  let claimTimer = 0;
+  const scheduleScans = () => {
+    if (!iframeTimer) iframeTimer = setTimeout(() => { iframeTimer = 0; scanIframes(); }, 150);
+    if (!claimTimer) claimTimer = setTimeout(() => { claimTimer = 0; scanPasswordClaims(); }, 500);
+  };
+
+  const start = () => {
+    scanIframes();
+    scanPasswordClaims();
+    try {
+      if (typeof MutationObserver === 'function' && document.documentElement) {
+        const observer = new MutationObserver((mutations) => {
+          for (let i = 0; i < mutations.length; i += 1) {
+            const mutation = mutations[i];
+            if (mutation.type === 'attributes' || (mutation.addedNodes && mutation.addedNodes.length)) {
+              scheduleScans();
+              return;
+            }
+          }
+        });
+        observer.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['src', 'type', 'placeholder', 'aria-label']
+        });
+      }
+    } catch (e) {}
+    try { window.addEventListener('load', scheduleScans, { once: true }); } catch (e) {}
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
 }
 
 // Intercept page clicks to auto-dismiss open browser popups/menus (throttled).

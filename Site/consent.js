@@ -126,8 +126,9 @@
     const decision = readDecision();
 
     // A rejection is a decision too: keep ads off and stay quiet on later visits.
+    // The report site sends visitors here with #cookie-settings to change it.
     if (decision === 'granted') activateAds();
-    if (decision === null) showNotice();
+    if (decision === null || window.location.hash === '#cookie-settings') showNotice();
 
     document.querySelectorAll('[data-consent-settings]').forEach((trigger) => {
       trigger.addEventListener('click', showNotice);
