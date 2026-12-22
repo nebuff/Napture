@@ -96,6 +96,69 @@ describe('Delete Napture userData path safety', () => {
   });
 });
 
+describe('Delete Napture derived path validation', () => {
+  const base = '/opt/Napture';
+
+  it('accepts normalized absolute paths inside the expected folder', () => {
+    expect(deleteNapture.isSafeDerivedPath('/opt/Napture/Napture', base)).toBe(true);
+    expect(deleteNapture.isSafeDerivedPath('/opt/Napture/resources/app.asar', base)).toBe(true);
+    expect(deleteNapture.isSafeAppImagePath('/home/me/Applications/Napture.AppImage')).toBe(true);
+  });
+
+  it('rejects quotes, spaces, semicolons, traversal and control characters', () => {
+    const badPaths = [
+      `/opt/Napture/"bad"`,
+      "/opt/Napture/bad'",
+      '/opt/Napture/bad name',
+      '/opt/Napture/bad;rm -rf /',
+      '/opt/Napture/../etc/passwd',
+      '/opt/Napture/a/../../etc',
+      '/opt/Napture/bad\npath',
+      '/opt/Napture/bad\0path',
+      '/opt/Napture/bad&echo',
+      '/opt/Napture/bad|echo'
+    ];
+    for (const bad of badPaths) {
+      expect(deleteNapture.isSafeDerivedPath(bad, base)).toBe(false);
+    }
+  });
+
+  it('rejects relative paths and paths outside the expected folder', () => {
+    expect(deleteNapture.isSafeDerivedPath('Napture', base)).toBe(false);
+    expect(deleteNapture.isSafeDerivedPath('/opt/Napture2/Napture', base)).toBe(false);
+    expect(deleteNapture.isSafeDerivedPath('/opt/Other/Napture', base)).toBe(false);
+    expect(deleteNapture.isSafeDerivedPath('/etc/passwd', base)).toBe(false);
+    expect(deleteNapture.isSafeDerivedPath('/opt/Napture', base)).toBe(false);
+    expect(deleteNapture.isSafeDerivedPath('/opt/./Napture/x', base)).toBe(false);
+  });
+
+  it('applies the same checks to Windows paths', () => {
+    const winBase = 'C:\\Program Files\\Napture';
+    const opts = { path: path.win32, platform: 'win32', allowBaseSpaces: true };
+    expect(deleteNapture.isSafeDerivedPath('C:\\Program Files\\Napture\\Napture.exe', winBase, opts)).toBe(true);
+    expect(deleteNapture.isSafeDerivedPath('C:\\Program Files\\Napture\\bad name', winBase, opts)).toBe(false);
+    expect(deleteNapture.isSafeDerivedPath('C:\\Program Files\\Napture\\..\\Other', winBase, opts)).toBe(false);
+    expect(deleteNapture.isSafeDerivedPath('C:\\Program Files\\Napture2\\Napture.exe', winBase, opts)).toBe(false);
+    expect(deleteNapture.isSafeDerivedPath('C:\\Program Files\\Napture\\bad;semi', winBase, opts)).toBe(false);
+    expect(deleteNapture.isSafeDerivedPath('C:\\Program Files\\Napture\\"bad"', winBase, opts)).toBe(false);
+    expect(deleteNapture.isSafeWindowsUninstallerPath(
+      'C:\\Program Files\\Napture\\Uninstall Napture.exe',
+      winBase,
+      path.win32
+    )).toBe(true);
+  });
+
+  it('rejects unsafe AppImage and Windows executable paths', () => {
+    expect(deleteNapture.isSafeAppImagePath('/home/me/Applications/Napture bad.AppImage')).toBe(false);
+    expect(deleteNapture.isSafeAppImagePath('/home/me/Applications/Napture;AppImage')).toBe(false);
+    expect(deleteNapture.isSafeAppImagePath('/home/me/Applications/../Napture.AppImage')).toBe(false);
+    expect(deleteNapture.isSafeWindowsExecutablePath('D:\\Apps\\Napture bad.exe', path.win32)).toBe(false);
+    expect(deleteNapture.isSafeWindowsExecutablePath('D:\\Apps\\Napture".exe', path.win32)).toBe(false);
+    expect(deleteNapture.isSafeWindowsExecutablePath('D:\\Apps\\Napture.exe', path.win32)).toBe(true);
+    expect(deleteNapture.isSafeWindowsExecutablePath('D:\\Apps\\Other.exe', path.win32)).toBe(false);
+  });
+});
+
 describe('Delete Napture IPC handler registration and order', () => {
   function buildHarness() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-delete-ipc-'));
@@ -359,9 +422,11 @@ describe('Delete Napture platform uninstall plans', () => {
     expect(plan.action).toBe('mac-trash-bundle');
     expect(plan.bundlePath).toBe('/Applications/Napture.app');
     expect(plan.trashCommand.file).toBe('/usr/bin/osascript');
-    expect(plan.trashCommand.args.join(' ')).toContain('delete POSIX file "/Applications/Napture.app"');
+    expect(plan.trashCommand.args.join(' ')).toContain('delete POSIX file');
+    expect(plan.trashCommand.args[plan.trashCommand.args.length - 1]).toBe('/Applications/Napture.app');
+    expect(plan.adminFallback.file).toBe('/usr/bin/osascript');
     expect(plan.adminFallback.args.join(' ')).toContain('with administrator privileges');
-    expect(plan.adminFallback.args.join(' ')).toContain('/Applications/Napture.app');
+    expect(plan.adminFallback.args[plan.adminFallback.args.length - 1]).toBe('/Applications/Napture.app');
   });
 
   it('does not trash a non-Napture bundle on macOS', () => {
