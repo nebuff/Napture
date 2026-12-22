@@ -2,6 +2,129 @@
 // hook. The popup view lives on the window state owned by the main process.
 const { openDownloadedFileSafely, fileNameFromPath, mimeTypeFromFileName } = require('../../download-safety');
 
+// Same target rules as the downloads IPC: a recorded id wins, and any path the
+// page names must be an absolute file inside a download folder.
+function createDownloadTargetResolver({ app, fs, path, getSetting, getDownloadHistory, activeDownloadItems }) {
+  const readSetting = typeof getSetting === 'function' ? getSetting : () => '';
+  const readHistory = typeof getDownloadHistory === 'function' ? getDownloadHistory : () => [];
+  const items = activeDownloadItems instanceof Map ? activeDownloadItems : new Map();
+
+  function getDownloadRoots() {
+    const roots = [];
+    const configuredDir = readSetting('downloadPath', '');
+    if (configuredDir && typeof configuredDir === 'string') roots.push(configuredDir);
+    try {
+      roots.push(app.getPath('downloads'));
+    } catch (e) {}
+    return Array.from(new Set(roots.map((dir) => path.resolve(dir))));
+  }
+
+  function isInsideDownloadFolder(candidate) {
+    return getDownloadRoots().some((root) => candidate === root || candidate.startsWith(root + path.sep));
+  }
+
+  function isFileOnDisk(filePath) {
+    try {
+      if (typeof fs.statSync === 'function') return fs.statSync(filePath).isFile();
+      return typeof fs.existsSync === 'function' && fs.existsSync(filePath);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function findRecordedDownload(id) {
+    if (!id || typeof id !== 'string') return null;
+    const record = (readHistory() || []).find((entry) => entry && entry.id === id);
+    if (record && typeof record.path === 'string' && record.path) return record;
+    const item = items.get(id);
+    if (item) {
+      let recordedPath = null;
+      try {
+        recordedPath = typeof item.getSavePath === 'function' ? item.getSavePath() : null;
+      } catch (e) {}
+      if (recordedPath) {
+        let recordedName = path.basename(recordedPath);
+        try {
+          if (typeof item.getFilename === 'function') recordedName = item.getFilename() || recordedName;
+        } catch (e) {}
+        return { id, path: recordedPath, name: recordedName };
+      }
+    }
+    return null;
+  }
+
+  return function resolveDownloadTarget(itemData) {
+    const sent = typeof itemData === 'string'
+      ? itemData
+      : itemData && typeof itemData === 'object'
+        ? itemData
+        : null;
+
+    const record = findRecordedDownload(sent && typeof sent === 'object' ? sent.id : sent);
+    if (record) {
+      const recorded = path.resolve(record.path);
+      if (!isFileOnDisk(recorded)) {
+        return { ok: false, error: 'The downloaded file is no longer on disk.' };
+      }
+      const recordedName = fileNameFromPath(recorded);
+      return {
+        ok: true,
+        filePath: recorded,
+        fileName: recordedName,
+        mimeType: mimeTypeFromFileName(recordedName)
+      };
+    }
+
+    const claimed = typeof sent === 'string' ? sent : sent && sent.path;
+    if (!claimed || typeof claimed !== 'string') {
+      return { ok: false, error: 'No download was named.' };
+    }
+    if (!path.isAbsolute(claimed)) {
+      return { ok: false, error: 'The download path must be absolute.' };
+    }
+    const resolved = path.resolve(claimed);
+    if (!isInsideDownloadFolder(resolved)) {
+      return { ok: false, error: 'The download path is outside the download folder.' };
+    }
+    if (!isFileOnDisk(resolved)) {
+      return { ok: false, error: 'The downloaded file is not on disk.' };
+    }
+    const resolvedName = fileNameFromPath(resolved);
+    return {
+      ok: true,
+      filePath: resolved,
+      fileName: resolvedName,
+      mimeType: mimeTypeFromFileName(resolvedName)
+    };
+  };
+}
+
+// The downloads row belongs to the omnibar popup view (or the window chrome).
+// A web page that reaches this channel is refused.
+function isTrustedOpenDownloadSender(event, win, state) {
+  const sender = event && event.sender;
+  if (!sender) return false;
+  const frameUrl = event.senderFrame && typeof event.senderFrame.url === 'string'
+    ? event.senderFrame.url
+    : '';
+  if (/^(https?|ftp):/i.test(frameUrl)) return false;
+  let senderUrl = '';
+  try {
+    senderUrl = typeof sender.getURL === 'function' ? (sender.getURL() || '') : '';
+  } catch (e) {
+    senderUrl = '';
+  }
+  if (/^(https?|ftp):/i.test(senderUrl)) return false;
+
+  const popupView = state && state.omnibarPopupView;
+  const popupContents = popupView && popupView.webContents;
+  if (popupContents) {
+    return popupContents === sender || !!(win && win.webContents && win.webContents === sender);
+  }
+  if (win && win.webContents && win.webContents === sender) return true;
+  return !frameUrl || /^file:/i.test(frameUrl);
+}
+
 module.exports = function registerOmnibarPopupIpc(deps) {
   const {
     ipcMain,
@@ -24,8 +147,20 @@ module.exports = function registerOmnibarPopupIpc(deps) {
     sitePalette,
     setDownloadHistory,
     saveDownloadHistory,
-    clearAllHistory
+    clearAllHistory,
+    getSetting,
+    getDownloadHistory,
+    activeDownloadItems
   } = deps;
+
+  const resolveDownloadTarget = createDownloadTargetResolver({
+    app,
+    fs,
+    path,
+    getSetting,
+    getDownloadHistory,
+    activeDownloadItems
+  });
 
   ipcMain.on('toggle-omnibar-popup', (event, { type, rect, data } = {}) => {
     const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
@@ -157,7 +292,7 @@ module.exports = function registerOmnibarPopupIpc(deps) {
     'linkbar-zoom-reset'
   ]);
 
-  ipcMain.on('omnibar-popup-action', async (event, { action, data }) => {
+  ipcMain.on('omnibar-popup-action', async (event, { action, data } = {}) => {
     const win = getWindowFromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
     if (win && !win.isDestroyed()) {
       const state = getWindowState(win);
@@ -174,23 +309,36 @@ module.exports = function registerOmnibarPopupIpc(deps) {
         if (action === 'linkbar-close') return;
       }
       if (action === 'open-download') {
-        let targetPath = data && data.path;
-        if (!targetPath && data && data.name) {
-          targetPath = path.join(app.getPath('downloads'), data.name);
+        if (!isTrustedOpenDownloadSender(event, win, state)) return;
+        const payload = data && typeof data === 'object' ? data : {};
+        let claimed = typeof payload.path === 'string' ? payload.path : '';
+        if (!claimed && typeof payload.name === 'string' && payload.name) {
+          try {
+            claimed = path.join(app.getPath('downloads'), payload.name);
+          } catch (e) {
+            claimed = '';
+          }
         }
-        if (targetPath && fs.existsSync(targetPath)) {
-          const targetName = fileNameFromPath(targetPath);
-          await openDownloadedFileSafely({
-            filePath: targetPath,
-            fileName: targetName,
-            mimeType: mimeTypeFromFileName(targetName),
-            shell,
-            dialog,
-            parent: win
-          });
-        } else {
-          shell.openPath(app.getPath('downloads'));
+        const target = resolveDownloadTarget({
+          id: typeof payload.id === 'string' ? payload.id : undefined,
+          path: claimed
+        });
+        if (!target.ok) {
+          if (!claimed) {
+            try {
+              shell.openPath(app.getPath('downloads'));
+            } catch (e) {}
+          }
+          return;
         }
+        await openDownloadedFileSafely({
+          filePath: target.filePath,
+          fileName: target.fileName,
+          mimeType: target.mimeType,
+          shell,
+          dialog,
+          parent: win
+        });
       } else if (action === 'clear-downloads') {
         setDownloadHistory([]);
         saveDownloadHistory();
