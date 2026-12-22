@@ -29,6 +29,17 @@ function makeFetch(handlers = {}) {
         ? handlers.upload(href, init)
         : jsonResponse(201, { url: 'https://github.com/user-attachments/assets/abc-123' });
     }
+    if (href.endsWith('/installation')) {
+      return handlers.installation ? handlers.installation(href, init) : jsonResponse(200, { id: 777 });
+    }
+    if (href.includes('/app/installations/') && href.endsWith('/access_tokens')) {
+      return handlers.token
+        ? handlers.token(href, init)
+        : jsonResponse(201, {
+          token: 'installation-token-abc',
+          expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString()
+        });
+    }
     if (href.endsWith('/issues')) {
       return handlers.issue
         ? handlers.issue(href, init)

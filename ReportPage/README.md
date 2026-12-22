@@ -36,11 +36,16 @@ marker line (`<!-- napture-report-site:v1 -->`).
 If a screenshot is attached, the server first uploads it to GitHub's attachment
 store (`POST https://uploads.github.com/user-attachments/assets`) and puts the
 returned image URL in the issue body. That endpoint is not part of the
-documented REST API and it needs a token with **write** access to the
-repository. With a read-only `Contents` permission, or with a GitHub App
-installation token, the upload is refused; the issue is still created and says
-that a screenshot was included but could not be attached. A fine-grained
-personal access token with `Contents: read and write` makes screenshots work.
+documented REST API. GitHub rejects its use with a GitHub App installation
+token. The server never fails a report because of that: the issue is still
+created, the visitor still gets the new issue link, and the body has a clear
+note that a screenshot was included but could not be attached. Contributors
+can then drag the image into the issue by hand. The same note appears when a
+token is missing the `Contents: read and write` permission.
+
+Issues are created by a GitHub App bot, so GitHub shows the bot badge next to
+the author. A fine-grained personal access token is still supported as a
+fallback when `GITHUB_APP_ID` is not set.
 
 ## Files
 
@@ -51,12 +56,13 @@ personal access token with `Contents: read and write` makes screenshots work.
 | `lib/markdown.js` | Markdown / plain-text escaping and filename cleanup. |
 | `lib/payload.js` | Issue title, labels and body builder. |
 | `lib/github.js` | GitHub REST calls: issue creation and screenshot upload. |
+| `lib/github-app.js` | GitHub App auth: RS256 JWT signing, installation token exchange, in-memory cache. |
 | `lib/turnstile.js` | Server-side Turnstile verification (skipped when keys are empty). |
 | `lib/rate-limit.js` | In-memory per-IP rate limiter. |
 | `lib/config.js` | Environment variables and the tiny `.env` reader. |
 | `public/` | The page: `index.html`, `styles.css`, `app.js`, and brand assets. |
-| `Dockerfile`, `docker-compose.yml` | Container setup for the iMac server. |
-| `.env.example` | Copy to `.env` and fill in. `.env` is git-ignored. |
+| `Dockerfile`, `docker-compose.yml` | Container setup for the iMac server. The Compose file mounts `keys/napture-report.pem` read-only. |
+| `.env.example` | Copy to `.env` and fill in. `.env` and key files are git-ignored. |
 
 Unit tests live in `tests/report-page/` and run with the rest of the repository
 suite from the repository root:
@@ -87,7 +93,11 @@ npm test
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `GITHUB_TOKEN` | (none) | Required to submit reports. Without it the page loads but submits return "not available". |
+| `GITHUB_APP_ID` | (empty) | GitHub App id. When set with a private key, issues are created as the App bot. |
+| `GITHUB_APP_PRIVATE_KEY_PATH` | (empty) | Path to the App `.pem` file. Compose mounts `./keys/napture-report.pem` at `/run/secrets/app.pem` and sets this to `/run/secrets/app.pem`. |
+| `GITHUB_APP_PRIVATE_KEY` | (empty) | Inline App private key, as an alternative to the path. Use `\n` for newlines. |
+| `GITHUB_INSTALLATION_ID` | (empty) | Optional. When empty, the server looks up the installation for `GITHUB_REPO` once. |
+| `GITHUB_TOKEN` | (empty) | Fallback token, used only when `GITHUB_APP_ID` is not set. The issue author is then the token owner, not a bot. |
 | `GITHUB_REPO` | `nebuff/Napture` | Repository that receives the issues. |
 | `TURNSTILE_SITE_KEY` | (empty) | Public widget key. Turnstile is enabled only when both keys are set. |
 | `TURNSTILE_SECRET_KEY` | (empty) | Secret key, server only. |
@@ -99,9 +109,58 @@ For local runs outside Docker, `PORT` (default `8787`) and `HOST` (default
 `0.0.0.0`) are also read. `server.js` loads `ReportPage/.env` if it exists, and
 real environment variables win over the file.
 
-## Create the bot token
+## Create the GitHub App (recommended)
 
-Use a fine-grained personal access token:
+Reports are posted by a GitHub App, so the issues show the bot badge.
+
+1. Open <https://github.com/settings/apps/new> (or, for the `nebuff`
+   organization, <https://github.com/organizations/nebuff/settings/apps/new>).
+2. **GitHub App name:** `Napture Report Bot`.
+   **Homepage URL:** `https://report.napture.xyz`.
+3. **Webhook:** clear **Active**. No webhook is needed.
+4. **Callback URL / Request user authorization:** leave empty. No redirect is
+   needed.
+5. **Repository permissions:**
+   - **Issues:** Read and write (creates the issue).
+   - **Contents:** Read and write.
+   - **Metadata:** Read (selected automatically).
+6. Click **Create GitHub App**. On the App's **General** page, copy the
+   **App ID**.
+7. Open **Install App** → **Install** next to `nebuff` → choose **Only select
+   repositories** → `nebuff/Napture` → **Install**.
+8. On the App's **General** page, scroll to **Private keys** and click
+   **Generate a private key**. GitHub downloads a `.private-key.pem` file.
+   Put it on the server as `ReportPage/keys/napture-report.pem`.
+9. In `ReportPage/.env`, set `GITHUB_APP_ID=<app id>`. Leave
+   `GITHUB_APP_PRIVATE_KEY_PATH` empty (Docker Compose sets it) and leave
+   `GITHUB_TOKEN` empty.
+
+The server signs a short-lived JWT with the key, exchanges it for an
+installation token, and caches the token in memory until shortly before it
+expires. If GitHub answers `401`, the server gets a new token once and retries
+once. `GITHUB_INSTALLATION_ID` is optional: when it is empty, the server finds
+the installation for `GITHUB_REPO` through
+`GET /repos/{owner}/{repo}/installation`.
+
+Do not commit the key or `.env`. Both are in `.gitignore`, and `.dockerignore`
+keeps the `keys` folder out of the image. The Compose file mounts the key
+read-only. The container runs as the unprivileged `node` user, so the key file
+must be readable by that user:
+
+```bash
+mkdir -p keys
+cp ~/Downloads/napture-report-bot.*.private-key.pem keys/napture-report.pem
+chmod 644 keys/napture-report.pem   # read-only mount; only the container reads it
+```
+
+If `GITHUB_APP_ID` is not set, the server falls back to `GITHUB_TOKEN`.
+The Compose file expects the key file to exist. If you use only the token
+fallback, delete the `volumes:` block from `docker-compose.yml`.
+
+### Fallback: fine-grained personal access token
+
+Use this only if you do not want a GitHub App. Issues will be created by the
+token owner, without the bot badge.
 
 1. Open <https://github.com/settings/personal-access-tokens/new>.
 2. **Token name:** `napture-report-page`.
@@ -111,22 +170,10 @@ Use a fine-grained personal access token:
    - **Issues:** Read and write (creates the issue).
    - **Contents:** Read and write (needed only to attach screenshots; read-only still works for text-only issues).
    - **Metadata:** Read (selected automatically).
-6. Generate the token and copy it once.
-
-Put the token in `ReportPage/.env` on the server:
-
-```bash
-cd ReportPage
-cp .env.example .env
-chmod 600 .env
-# Edit .env and set GITHUB_TOKEN=github_pat_...
-```
+6. Generate the token and copy it once into `GITHUB_TOKEN=github_pat_...` in
+   `ReportPage/.env`.
 
 Never commit `.env`. It is already covered by the repository `.gitignore`.
-
-**GitHub App option:** an App installation token with Issues read/write can
-create issues, but GitHub's attachment upload endpoint rejects App tokens. Use
-a fine-grained token if screenshots should be attached automatically.
 
 **Turnstile (optional):** create a Turnstile widget for `report.napture.xyz` in
 the Cloudflare dashboard, then set `TURNSTILE_SITE_KEY` and
@@ -144,10 +191,13 @@ git clone https://github.com/nebuff/Napture.git
 cd Napture/ReportPage
 # If you already have the repository: git pull && cd ReportPage
 
-# 2. Create the env file and add the bot token.
+# 2. Put the GitHub App private key in place, create the env file.
+mkdir -p keys
+cp ~/Downloads/napture-report-bot.*.private-key.pem keys/napture-report.pem
+chmod 644 keys/napture-report.pem
 cp .env.example .env
 chmod 600 .env
-nano .env            # set GITHUB_TOKEN=... ; GITHUB_REPO stays nebuff/Napture
+nano .env            # set GITHUB_APP_ID=... ; leave GITHUB_TOKEN empty
 
 # 3. Build and start.
 docker compose up -d --build

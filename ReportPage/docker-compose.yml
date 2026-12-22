@@ -9,8 +9,19 @@ services:
     environment:
       # Default repository when .env does not set GITHUB_REPO.
       GITHUB_REPO: ${GITHUB_REPO:-nebuff/Napture}
+      # Private key inside the container. The file is mounted read-only below.
+      GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/app.pem
       HOST: 0.0.0.0
       PORT: 8787
+    volumes:
+      # GitHub App private key, read-only. Replace the file on disk and run
+      # `docker compose up -d` to use a new key. Never commit this file.
+      - type: bind
+        source: ./keys/napture-report.pem
+        target: /run/secrets/app.pem
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       # Publish on the iMac loopback only. cloudflared connects to localhost:8787.
       - "127.0.0.1:${HOST_PORT:-8787}:8787"

@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const { clientIp, normalizeIp, resolveStaticPath } = require('../../ReportPage/server');
 const {
   validBugReport,
@@ -345,6 +346,80 @@ describe('ReportPage server', () => {
         expect(tooBig.json.code).toBe('PAYLOAD_TOO_LARGE');
 
         expect(ctx.calls).toHaveLength(0);
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    test('creates issues as the GitHub App bot when an App key is configured', async () => {
+      const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const env = {
+        GITHUB_TOKEN: '',
+        GITHUB_APP_ID: '12345',
+        GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' })
+      };
+      const ctx = await startServer({ env });
+      try {
+        const configRes = await request(ctx.port, { path: '/api/config' });
+        expect(configRes.json.reportEnabled).toBe(true);
+
+        const res = await request(ctx.port, {
+          method: 'POST',
+          path: '/api/report',
+          headers: { 'CF-Connecting-IP': '198.51.100.90' },
+          body: validBugReport()
+        });
+
+        expect(res.status).toBe(201);
+        expect(res.json.issueUrl).toBe('https://github.com/nebuff/Napture/issues/101');
+        expect(ctx.calls.map((call) => call.url)).toEqual([
+          'https://api.github.test/repos/nebuff/Napture/installation',
+          'https://api.github.test/app/installations/777/access_tokens',
+          'https://api.github.test/repos/nebuff/Napture/issues'
+        ]);
+        expect(ctx.calls[0].init.headers.Authorization).toMatch(/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+        expect(ctx.calls[2].init.headers.Authorization).toBe('Bearer installation-token-abc');
+        expect(res.text).not.toContain('installation-token-abc');
+        const logged = [...ctx.logger.log.mock.calls, ...ctx.logger.error.mock.calls].flat().join(' ');
+        expect(logged).not.toContain('installation-token-abc');
+        expect(logged).not.toContain('PRIVATE KEY');
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    test('keeps the report when an App token screenshot upload is refused', async () => {
+      const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const env = {
+        GITHUB_TOKEN: '',
+        GITHUB_APP_ID: '12345',
+        GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' })
+      };
+      const ctx = await startServer({
+        env,
+        handlers: { upload: () => jsonResponse(403, { message: 'Resource not accessible by integration' }) }
+      });
+      try {
+        const res = await request(ctx.port, {
+          method: 'POST',
+          path: '/api/report',
+          headers: { 'CF-Connecting-IP': '198.51.100.91' },
+          body: validBugReport({ screenshot: screenshotPayload() })
+        });
+
+        expect(res.status).toBe(201);
+        expect(res.json).toEqual({
+          ok: true,
+          issueUrl: 'https://github.com/nebuff/Napture/issues/101',
+          issueNumber: 101,
+          screenshotUploaded: false
+        });
+        const issueCall = ctx.calls.find((call) => call.url.endsWith('/issues'));
+        expect(issueCall.init.headers.Authorization).toBe('Bearer installation-token-abc');
+        const issue = issueBodyFromCall(issueCall);
+        expect(issue.body).toContain('## Screenshot');
+        expect(issue.body).toContain('could not be attached automatically');
+        expect(issue.body).not.toContain('![');
       } finally {
         await ctx.close();
       }

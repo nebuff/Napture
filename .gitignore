@@ -43,6 +43,13 @@ yarn-error.log*
 .env.local
 .env.*.local
 
+# Report page secrets: GitHub App private keys and local key folder
+ReportPage/keys/
+ReportPage/.env
+ReportPage/.env.local
+ReportPage/*.pem
+ReportPage/**/*.pem
+
 # Operating System files
 .DS_Store
 .DS_Store?

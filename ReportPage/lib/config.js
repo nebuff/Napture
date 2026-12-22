@@ -31,6 +31,24 @@ function trimTrailingSlash(value, fallback) {
   return text.replace(/\/+$/, '');
 }
 
+// Reads the GitHub App private key from an inline variable (with literal \n
+// escapes turned into real newlines) or from a mounted key file.
+function readAppPrivateKey(env) {
+  const inline = typeof env.GITHUB_APP_PRIVATE_KEY === 'string' ? env.GITHUB_APP_PRIVATE_KEY.trim() : '';
+  if (inline) return inline.replace(/\\n/g, '\n');
+
+  const filePath = typeof env.GITHUB_APP_PRIVATE_KEY_PATH === 'string'
+    ? env.GITHUB_APP_PRIVATE_KEY_PATH.trim()
+    : '';
+  if (!filePath) return null;
+  try {
+    const key = fs.readFileSync(filePath, 'utf8').trim();
+    return key || null;
+  } catch (error) {
+    return null;
+  }
+}
+
 function loadConfig(env = process.env) {
   const repo = typeof env.GITHUB_REPO === 'string' && REPO_PATTERN.test(env.GITHUB_REPO.trim())
     ? env.GITHUB_REPO.trim()
@@ -42,11 +60,28 @@ function loadConfig(env = process.env) {
 
   const githubToken = typeof env.GITHUB_TOKEN === 'string' ? env.GITHUB_TOKEN.trim() : '';
 
+  const appIdRaw = typeof env.GITHUB_APP_ID === 'string' ? env.GITHUB_APP_ID.trim() : '';
+  const githubAppId = /^\d+$/.test(appIdRaw) ? appIdRaw : null;
+  const githubAppPrivateKeyPath = typeof env.GITHUB_APP_PRIVATE_KEY_PATH === 'string'
+    ? env.GITHUB_APP_PRIVATE_KEY_PATH.trim()
+    : '';
+  const githubAppPrivateKey = githubAppId ? readAppPrivateKey(env) : null;
+  const githubAppEnabled = Boolean(githubAppId && githubAppPrivateKey);
+
+  const installationRaw = typeof env.GITHUB_INSTALLATION_ID === 'string' ? env.GITHUB_INSTALLATION_ID.trim() : '';
+  const githubInstallationId = /^\d+$/.test(installationRaw) ? installationRaw : null;
+
   return {
     host: typeof env.HOST === 'string' && env.HOST.trim() ? env.HOST.trim() : DEFAULTS.host,
     port: parsePositiveInt(env.PORT, DEFAULTS.port, 65535),
     repo,
     githubToken: githubToken || null,
+    githubAppId,
+    githubAppPrivateKey,
+    githubAppPrivateKeyPath: githubAppPrivateKeyPath || null,
+    githubInstallationId,
+    githubAppEnabled,
+    githubEnabled: githubAppEnabled || Boolean(githubToken),
     apiUrl: trimTrailingSlash(env.GITHUB_API_URL, DEFAULTS.apiUrl),
     uploadsUrl: trimTrailingSlash(env.GITHUB_UPLOADS_URL, DEFAULTS.uploadsUrl),
     turnstileSiteKey: turnstileEnabled ? turnstileSiteKey : null,
@@ -102,5 +137,6 @@ module.exports = {
   REPO_PATTERN,
   loadConfig,
   parseEnvFile,
-  loadEnvFile
+  loadEnvFile,
+  readAppPrivateKey
 };

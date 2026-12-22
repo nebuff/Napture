@@ -64,7 +64,8 @@ async function githubRequest(fetchImpl, url, init, label) {
 
 // Uploads a PNG/JPG to GitHub's user-attachments store and returns the asset
 // URL. This endpoint needs write access to the repository; a read-only token
-// gets a 404. GitHub App installation tokens are not accepted by it.
+// gets a 404. GitHub App installation tokens are not accepted by it; callers
+// treat every upload failure as non-fatal and create the issue anyway.
 async function uploadScreenshot(options) {
   const { token, repo, screenshot, fetchImpl, apiUrl, uploadsUrl } = options;
 
@@ -108,7 +109,8 @@ async function uploadScreenshot(options) {
 
 async function createGitHubIssue(options = {}) {
   const {
-    token,
+    token: fixedToken,
+    tokenProvider,
     repo,
     report,
     fetchImpl,
@@ -117,6 +119,14 @@ async function createGitHubIssue(options = {}) {
   } = options;
   const doFetch = fetchImpl || globalThis.fetch;
 
+  // A GitHub App token provider takes priority. A plain token is the fallback
+  // when no App is configured.
+  let token = null;
+  if (tokenProvider && typeof tokenProvider.getToken === 'function') {
+    token = await tokenProvider.getToken();
+  } else {
+    token = fixedToken;
+  }
   if (!token) throw new GitHubError('Missing GitHub token.', 0);
 
   // Throws SecurityReportError before any network call.
@@ -136,21 +146,43 @@ async function createGitHubIssue(options = {}) {
       });
     } catch (error) {
       // A refused upload must not lose the report. The issue notes it instead.
+      // GitHub also rejects attachment uploads from App installation tokens.
       screenshotUnavailable = true;
     }
   }
 
   const payload = buildIssuePayload(report, { screenshotUrl, screenshotUnavailable });
-  const data = await githubRequest(
+  const postIssue = (accessToken) => githubRequest(
     doFetch,
     `${apiUrl}/repos/${repo}/issues`,
     {
       method: 'POST',
-      headers: baseHeaders(token, { 'Content-Type': 'application/json' }),
+      headers: baseHeaders(accessToken, { 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
     },
     'issue creation'
   );
+
+  let data;
+  try {
+    data = await postIssue(token);
+  } catch (error) {
+    // An expired or revoked installation token gets one refresh and one retry.
+    if (
+      error instanceof GitHubError &&
+      error.upstreamStatus === 401 &&
+      tokenProvider &&
+      typeof tokenProvider.invalidate === 'function' &&
+      typeof tokenProvider.getToken === 'function'
+    ) {
+      tokenProvider.invalidate(token);
+      token = await tokenProvider.getToken();
+      if (!token) throw new GitHubError('Missing GitHub token.', 0);
+      data = await postIssue(token);
+    } else {
+      throw error;
+    }
+  }
 
   const issueUrl = data && data.html_url;
   if (typeof issueUrl !== 'string' || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(issueUrl)) {
@@ -168,6 +200,8 @@ module.exports = {
   GitHubError,
   SecurityReportError,
   ASSET_URL_PATTERN,
+  baseHeaders,
+  githubRequest,
   uploadScreenshot,
   createGitHubIssue
 };
