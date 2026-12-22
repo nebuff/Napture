@@ -445,7 +445,7 @@ describe('Collapsed rail tab affordances', () => {
     const pinnedDivider = htmlContent.indexOf('class="pinned-divider"');
     const bookmarks = htmlContent.indexOf('class="bookmarks-section');
     const bookmarksDivider = htmlContent.indexOf('class="bookmarks-divider"');
-    const tabs = htmlContent.indexOf('class="tabs-section"');
+    const tabs = htmlContent.indexOf('class="tabs-section');
 
     expect(pinned).toBeGreaterThan(-1);
     expect(pinnedDivider).toBeGreaterThan(pinned);
