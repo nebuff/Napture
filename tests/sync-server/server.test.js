@@ -80,9 +80,15 @@ describe('SyncServer', () => {
   test('answers health checks and validates bad requests', async () => {
     const ctx = await startServer();
     try {
-      const health = await request(ctx.port, 'GET', '/healthz');
+      const health = await request(ctx.port, 'GET', '/api/healthz');
       expect(health.status).toBe(200);
       expect(health.json).toEqual({ ok: true });
+
+      // No API route lives at the bare root.
+      const oldHealth = await request(ctx.port, 'GET', '/healthz');
+      expect(oldHealth.status).toBe(404);
+      const bareCreate = await request(ctx.port, 'POST', '/pair/create', { pairId: 'nope' });
+      expect(bareCreate.status).toBe(404);
 
       const bad = await request(ctx.port, 'POST', '/api/pair/create', { pairId: 'nope' });
       expect(bad.status).toBe(400);
@@ -90,6 +96,34 @@ describe('SyncServer', () => {
       const missing = await request(ctx.port, 'GET', '/api/pair/abcdef0123456789abcdef0123456789/status?deviceId=' + DEVICE_A);
       expect(missing.status).toBe(404);
       expect(missing.json.error).toBe('unlinked');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('serves the static front page at the root without forms or scripts', async () => {
+    const ctx = await startServer();
+    try {
+      const page = await request(ctx.port, 'GET', '/');
+      expect(page.status).toBe(200);
+      expect(page.headers['content-type']).toBe('text/html; charset=utf-8');
+      expect(page.headers['content-security-policy']).toContain("script-src 'none'");
+      expect(page.headers['content-security-policy']).toContain("form-action 'none'");
+      expect(page.text).toContain('Napture Sync');
+      expect(page.text).toContain('No accounts');
+      expect(page.text).toContain('Encrypted on your computers');
+      expect(page.text).toContain('How to link two computers');
+      expect(page.text).toContain('https://napture.xyz');
+      expect(page.text).not.toContain('<form');
+      expect(page.text).not.toContain('<script');
+
+      const css = await request(ctx.port, 'GET', '/styles.css');
+      expect(css.status).toBe(200);
+      expect(css.headers['content-type']).toBe('text/css; charset=utf-8');
+
+      const head = await request(ctx.port, 'HEAD', '/');
+      expect(head.status).toBe(200);
+      expect(head.text).toBe('');
     } finally {
       await ctx.close();
     }

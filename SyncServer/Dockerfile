@@ -11,6 +11,7 @@ WORKDIR /app
 # Only the files the server needs at runtime.
 COPY package.json server.js ./
 COPY lib ./lib
+COPY public ./public
 
 RUN mkdir -p /data && chown node:node /data
 
@@ -21,6 +22,6 @@ VOLUME ["/data"]
 EXPOSE 8790
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget -q -O /dev/null http://127.0.0.1:8790/healthz || exit 1
+  CMD wget -q -O /dev/null http://127.0.0.1:8790/api/healthz || exit 1
 
 CMD ["node", "server.js"]

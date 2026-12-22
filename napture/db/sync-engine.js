@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const os = require('os');
 const syncCrypto = require('./sync-crypto');
 
-const DEFAULT_SERVER_URL = 'https://sync.napture.xyz';
+const DEFAULT_SERVER_URL = 'https://sync.napture.xyz/api';
 
 const KEYS = {
   pairId: 'sync_pair_id',
@@ -497,7 +497,7 @@ function createSyncEngine(deps = {}) {
   async function pairRequest(method, suffix, body) {
     const pairId = get(KEYS.pairId, null);
     if (!pairId) return { unlinked: true };
-    const res = await request(method, `/api/pair/${encodeURIComponent(pairId)}${suffix}`, body);
+    const res = await request(method, `/pair/${encodeURIComponent(pairId)}${suffix}`, body);
     if (res.status === 404 || res.status === 410) {
       markUnlinked();
       return { unlinked: true, status: res.status };
@@ -868,7 +868,7 @@ function createSyncEngine(deps = {}) {
     const codeHash = syncCrypto.hashLinkCode(code);
     const pairId = crypto.randomBytes(16).toString('hex');
     const key = syncCrypto.deriveKey(code, pairId);
-    const res = await request('POST', '/api/pair/create', { pairId, codeHash, deviceId, deviceName });
+    const res = await request('POST', '/pair/create', { pairId, codeHash, deviceId, deviceName });
     const json = await readJson(res);
     if (!res.ok) {
       throw new Error((json && json.error) || `Could not create link code (${res.status})`);
@@ -909,7 +909,7 @@ function createSyncEngine(deps = {}) {
       set(KEYS.pendingLink, null);
       return { linked: false, pending: false, expired: true };
     }
-    const res = await request('GET', `/api/pair/${encodeURIComponent(pending.pairId)}/status?deviceId=${encodeURIComponent(pending.deviceId)}`);
+    const res = await request('GET', `/pair/${encodeURIComponent(pending.pairId)}/status?deviceId=${encodeURIComponent(pending.deviceId)}`);
     if (res.status === 404 || res.status === 410) {
       set(KEYS.pendingLink, null);
       return { linked: false, pending: false, expired: true };
@@ -932,7 +932,7 @@ function createSyncEngine(deps = {}) {
     const codeHash = syncCrypto.hashLinkCode(normalized);
     const deviceId = getDeviceId();
     const deviceName = getDeviceName();
-    const res = await request('POST', '/api/pair/claim', { codeHash, deviceId, deviceName });
+    const res = await request('POST', '/pair/claim', { codeHash, deviceId, deviceName });
     const json = await readJson(res);
     if (!res.ok) {
       throw new Error((json && json.error === 'invalid_code') ? 'Invalid or expired link code' : ((json && json.error) || `Could not link (${res.status})`));
@@ -977,7 +977,7 @@ function createSyncEngine(deps = {}) {
     const deviceId = getDeviceId();
     if (pairId) {
       try {
-        await request('POST', `/api/pair/${encodeURIComponent(pairId)}/unlink`, { deviceId });
+        await request('POST', `/pair/${encodeURIComponent(pairId)}/unlink`, { deviceId });
       } catch (e) {}
     }
     markUnlinked();

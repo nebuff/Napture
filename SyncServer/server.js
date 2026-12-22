@@ -1,19 +1,28 @@
 'use strict';
 
 // Napture Sync server. Plain Node.js, no npm dependencies.
-// It is a small encrypted locker: one pair row per linked pair and the
+// Serves the small static front page at / and the sync API under /api.
+// The API is a small encrypted locker: one pair row per linked pair and the
 // encrypted change pieces waiting to be picked up. It never receives keys or
 // plaintext.
 
+const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
 const { loadConfig } = require('./lib/config');
 const { SyncStore } = require('./lib/store');
 
+const PUBLIC_DIR = path.join(__dirname, 'public');
 const PAIR_ID_PATTERN = /^[a-f0-9]{16,64}$/i;
 const CODE_HASH_PATTERN = /^[a-f0-9]{32,128}$/i;
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
+
+const STATIC_PAGES = {
+  '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
+  '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8' },
+  '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8' }
+};
 
 function sendJson(res, status, body) {
   const payload = JSON.stringify(body);
@@ -22,6 +31,26 @@ function sendJson(res, status, body) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Length', Buffer.byteLength(payload));
   res.end(payload);
+}
+
+function serveStaticPage(req, res, page) {
+  const filePath = path.join(PUBLIC_DIR, page.file);
+  let contents;
+  try {
+    contents = fs.readFileSync(filePath);
+  } catch (e) {
+    return sendJson(res, 404, { error: 'not_found' });
+  }
+  res.statusCode = 200;
+  res.setHeader('Content-Type', page.type);
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Content-Length', contents.length);
+  res.end(req.method === 'HEAD' ? undefined : contents);
 }
 
 function readJsonBody(req, limit) {
@@ -108,7 +137,13 @@ function createSyncServer(options = {}) {
       const url = new URL(req.url, 'http://localhost');
       const pathname = url.pathname;
 
-      if (pathname === '/healthz' && req.method === 'GET') {
+      // Static front page. No API route lives at the bare root.
+      const page = STATIC_PAGES[pathname];
+      if (page && (req.method === 'GET' || req.method === 'HEAD')) {
+        return serveStaticPage(req, res, page);
+      }
+
+      if (pathname === '/api/healthz' && req.method === 'GET') {
         return sendJson(res, 200, { ok: true });
       }
 
@@ -242,4 +277,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createSyncServer, sendJson, readJsonBody };
+module.exports = { createSyncServer, sendJson, readJsonBody, STATIC_PAGES };

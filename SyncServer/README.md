@@ -1,11 +1,14 @@
 # Napture Sync server
 
-Small encrypted locker for Napture Sync v1. Plain Node.js, no npm dependencies.
+Small encrypted locker and front page for Napture Sync v1. Plain Node.js, no
+npm dependencies.
 
-It keeps one pair row per linked pair (pair id, two device names, last entry
-number, last used time) and the encrypted change pieces waiting to be picked
-up. It never receives the encryption key or plaintext. Pieces are dropped once
-both computers confirm them. Pairs expire after 8 months without a sync.
+The same container serves a small static page at `/` and the whole sync API
+under `/api`. No API route lives at the bare root. The API keeps one pair row
+per linked pair (pair id, two device names, last entry number, last used time)
+and the encrypted change pieces waiting to be picked up. It never receives the
+encryption key or plaintext. Pieces are dropped once both computers confirm
+them. Pairs expire after 8 months without a sync.
 
 ## Run on the iMac with Docker
 
@@ -14,11 +17,13 @@ cd SyncServer
 docker compose up -d --build
 ```
 
-The server listens on `127.0.0.1:8790` on the host. Its data lives in the
-`sync-data` Docker volume (JSON file `sync.json`). Check the health endpoint:
+The server listens on `127.0.0.1:8790` on the host. The front page is at
+`http://127.0.0.1:8790/`. The API is under `http://127.0.0.1:8790/api`. Its data
+lives in the `sync-data` Docker volume (JSON file `sync.json`). Check the health
+endpoint:
 
 ```sh
-curl http://127.0.0.1:8790/healthz
+curl http://127.0.0.1:8790/api/healthz
 ```
 
 Stop it with:
@@ -29,7 +34,7 @@ docker compose down
 
 ## cloudflared rule for sync.napture.xyz
 
-Add a public hostname in the Cloudflare Zero Trust tunnel for this iMac:
+Add one public hostname in the Cloudflare Zero Trust tunnel for this iMac:
 
 - Subdomain: `sync`
 - Domain: `napture.xyz`
@@ -43,8 +48,11 @@ ingress:
     service: http://127.0.0.1:8790
 ```
 
-Then restart cloudflared. The browser's default sync server is
-`https://sync.napture.xyz`; users can change it in Settings.
+One rule covers both the front page and the API, because they share the host:
+`https://sync.napture.xyz/` serves the page and `https://sync.napture.xyz/api/...`
+serves the sync API. Restart cloudflared after the change. The browser's
+default sync server is `https://sync.napture.xyz/api`; users can change it in
+Settings.
 
 ## Environment variables
 

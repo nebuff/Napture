@@ -208,6 +208,12 @@ describe('Napture Sync engine and conflicts', () => {
     expect(statusB.peerName).toBe('Computer A');
     expect(statusA.needsFirstSyncChoice).toBe(true);
     expect(statusB.needsFirstSyncChoice).toBe(true);
+    // The client default base URL ends in /api and every request goes under /api.
+    expect(statusA.serverUrl).toBe('https://sync.napture.xyz/api');
+    expect(server.requests[0].url).toBe('https://sync.napture.xyz/api/pair/create');
+    for (const req of server.requests) {
+      expect(new URL(req.url).pathname.startsWith('/api/')).toBe(true);
+    }
   });
 
   test('first sync copies the chosen computer data to the other and protects local settings', async () => {
@@ -226,7 +232,7 @@ describe('Napture Sync engine and conflicts', () => {
 
     // Protected local values on B must survive the snapshot.
     b.settings.sitePermissions = { 'https://bank.example': { camera: false } };
-    b.settings.sync_server_url = 'http://127.0.0.1:9999';
+    b.settings.sync_server_url = 'http://127.0.0.1:9999/api';
     b.settings.dnsProvider = 'custom';
     b.settings.doNotTrack = true;
 
@@ -243,7 +249,7 @@ describe('Napture Sync engine and conflicts', () => {
     expect(b.engine.getSyncStatus().firstSyncDone).toBe(true);
 
     expect(b.settings.sitePermissions).toEqual({ 'https://bank.example': { camera: false } });
-    expect(b.settings.sync_server_url).toBe('http://127.0.0.1:9999');
+    expect(b.settings.sync_server_url).toBe('http://127.0.0.1:9999/api');
     expect(b.settings.dnsProvider).toBe('custom');
     expect(b.settings.doNotTrack).toBe(true);
   });
@@ -350,7 +356,7 @@ describe('Napture Sync engine and conflicts', () => {
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');
     b.settings.sitePermissions = { 'https://bank.example': { camera: false } };
-    b.settings.sync_server_url = 'https://my-own-server.example';
+    b.settings.sync_server_url = 'https://my-own-server.example/api';
     b.settings.dnsProvider = 'custom';
     b.settings.blockAi = true;
     b.settings.doNotTrack = true;
@@ -376,7 +382,7 @@ describe('Napture Sync engine and conflicts', () => {
     }, 1000);
 
     expect(b.settings.sitePermissions).toEqual({ 'https://bank.example': { camera: false } });
-    expect(b.settings.sync_server_url).toBe('https://my-own-server.example');
+    expect(b.settings.sync_server_url).toBe('https://my-own-server.example/api');
     expect(b.settings.dnsProvider).toBe('custom');
     expect(b.settings.blockAi).toBe(true);
     expect(b.settings.doNotTrack).toBe(true);
