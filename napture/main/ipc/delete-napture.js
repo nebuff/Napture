@@ -859,6 +859,17 @@ function buildWindowsSelfDeleteScript(options) {
   return lines.join('\r\n');
 }
 
+// Remove a path after Napture has exited. The target is passed as a positional
+// parameter, so it is never parsed as shell code.
+function buildDeferredRemoveScript() {
+  return [
+    'sleep 2',
+    'rm -rf -- "$1" 2>/dev/null || true',
+    'rm -f -- "$0" 2>/dev/null || true',
+    ''
+  ].join('\n');
+}
+
 // Chromium can recreate a cache folder just as the app exits, so Linux and
 // macOS run this helper after the process is gone and remove the data folders
 // once more. It never removes anything outside the paths Napture passed in.
@@ -977,12 +988,10 @@ function removePathWithHelper(context, target, isDirectory) {
     fsImpl.rmSync(target, { recursive: !!isDirectory, force: true, maxRetries: 2, retryDelay: 50 });
     return { removed: true, failed: false };
   } catch (e) {
-    // Use a fixed shell command and pass the target as a positional parameter,
+    // Run a fixed helper script and pass the target as a positional parameter,
     // so the target path is never parsed as shell code.
-    const script = isDirectory
-      ? 'sleep 2; rm -rf -- "$1"'
-      : 'sleep 2; rm -f -- "$1"';
-    if (spawnDetached(context, '/bin/sh', ['-c', script, 'napture-delete', target])) {
+    const helperPath = writeDetachedHelper(context, '.sh', buildDeferredRemoveScript(), true);
+    if (helperPath && spawnDetached(context, '/bin/sh', [helperPath, target])) {
       return { removed: true, helper: true, failed: false };
     }
     return { removed: false, failed: true, error: (e && e.message) || String(e) };
