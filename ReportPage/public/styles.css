@@ -656,6 +656,18 @@ a.nb-btn:hover {
   color: var(--nb-text-muted);
 }
 
+/* Product Hunt badge, under the tagline and copyright. */
+.footer-product-hunt {
+  margin-top: var(--nb-space-7);
+  line-height: 0;
+}
+
+.footer-product-hunt img {
+  display: block;
+  width: 250px;
+  height: 54px;
+}
+
 .footer-col-links a {
   font-size: var(--nb-text-sm);
   color: var(--nb-text-muted);
@@ -666,6 +678,23 @@ a.nb-btn:hover {
 .footer-col-links a:hover {
   color: var(--nb-text-primary);
   text-decoration: none;
+}
+
+/* Footer "Cookie settings" trigger, styled like the footer links beside it. */
+.footer-consent-link {
+  font-family: var(--nb-font-sans);
+  font-size: var(--nb-text-sm);
+  color: var(--nb-text-muted);
+  background: none !important;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  transition: var(--nb-transition-colors) !important;
+}
+
+.footer-consent-link:hover {
+  color: var(--nb-text-primary);
 }
 
 .footer-wordmark {

@@ -52,7 +52,7 @@ function contentSecurityPolicy(config) {
     `script-src 'self'${turnstileScript}`,
     `frame-src ${turnstileFrame}`,
     "style-src 'self'",
-    "img-src 'self' data:",
+    "img-src 'self' data: https://api.producthunt.com",
     "font-src 'self'",
     "connect-src 'self'",
     "object-src 'none'",

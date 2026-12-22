@@ -2,7 +2,7 @@
 <html lang="en" data-nb-surface="page">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data: https://api.producthunt.com; font-src 'self'; connect-src 'self'; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Report an issue — Napture</title>
   <meta name="description" content="Report a bug or share a feature idea for Napture. A short step by step form sends your report to the Napture GitHub issue tracker.">
@@ -305,10 +305,10 @@
     </div>
   </main>
 
-  <!-- Footer: Napture app shell style -->
+  <!-- Footer -->
   <footer id="site-footer">
     <div class="footer-inner">
-      <div class="footer-content">
+      <div class="footer-content reveal">
         <div class="footer-col footer-col-brand">
           <a class="footer-brand" href="https://napture.xyz/" aria-label="Napture home">
             <img src="assets/logo.png" alt="Napture Logo" class="footer-logo" width="26" height="26">
@@ -316,26 +316,31 @@
           </a>
           <p class="footer-desc">Napture is built for you to be silly on the internet, Fast.</p>
           <p class="copyright">&copy; 2026 Nebuff, Asumi Hoshino. All Rights Reserved.</p>
+          <div class="footer-product-hunt">
+            <a href="https://www.producthunt.com/products/napture?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-napture" target="_blank" rel="noopener noreferrer"><img alt="Napture - Lightweight Browser for Linux, Windows &amp; macOS | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1358347&amp;theme=dark&amp;t=1797121867903"></a>
+          </div>
         </div>
+        <nav class="footer-col footer-col-links" aria-label="Nebuff">
+          <a href="https://nebuff.xyz/">Nebuff's Site</a>
+          <a href="https://bsky.app/profile/nebuff.bsky.social" target="_blank" rel="noopener">@nebuff.bsky.social</a>
+          <a href="https://en.pronouns.page/@nebuff" target="_blank" rel="noopener">Pronouns page</a>
+          <a href="https://github.com/nebuff" target="_blank" rel="noopener">Nebuff's GitHub</a>
+        </nav>
         <nav class="footer-col footer-col-links" aria-label="Napture">
-          <a href="https://napture.xyz/">Napture website</a>
           <a href="https://napture.xyz/versions.html">Download Napture</a>
           <a href="https://napture.xyz/releases.html">Release notes</a>
+          <a href="https://report.napture.xyz/">Report an issue</a>
           <a href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">Napture Source Code</a>
-          <a href="https://napture.xyz/legal.html">Privacy Policy</a>
-        </nav>
-        <nav class="footer-col footer-col-links" aria-label="Report page">
-          <a href="./">Report an issue</a>
-          <a href="https://github.com/nebuff/Napture/issues" target="_blank" rel="noopener">GitHub issues</a>
-          <a data-security-link href="https://github.com/nebuff/Napture/security/advisories/new" target="_blank" rel="noopener">Private security report</a>
-          <a href="https://github.com/nebuff/Napture/blob/main/SECURITY.md" target="_blank" rel="noopener">Security policy</a>
           <a href="https://github.com/nebuff/Napture/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+          <a href="https://napture.xyz/legal.html">Privacy Policy</a>
+          <button type="button" class="footer-consent-link" data-consent-settings>Cookie settings</button>
         </nav>
       </div>
-      <div class="footer-wordmark" aria-hidden="true">Napture</div>
+      <div class="footer-wordmark reveal" aria-hidden="true">Napture</div>
     </div>
   </footer>
 
   <script src="app.js?v=2"></script>
+  <script src="footer.js"></script>
 </body>
 </html>

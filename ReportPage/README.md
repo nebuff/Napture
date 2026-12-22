@@ -50,7 +50,7 @@ fallback when `GITHUB_APP_ID` is not set.
 | `lib/turnstile.js` | Server-side Turnstile verification (skipped when keys are empty). |
 | `lib/rate-limit.js` | In-memory per-IP rate limiter. |
 | `lib/config.js` | Environment variables and the tiny `.env` reader. |
-| `public/` | The page: `index.html`, `design-system.css` (a copy of Napture's design system), `styles.css`, `app.js`, and brand assets. |
+| `public/` | The page: `index.html`, `design-system.css` (a copy of Napture's design system), `styles.css`, `app.js`, `footer.js`, and brand assets. The footer matches napture.xyz. |
 | `Dockerfile`, `docker-compose.yml` | Container setup for the iMac server. The Compose file mounts `keys/napture-report.pem` read-only. |
 | `.env.example` | Copy to `.env` and fill in. `.env` and key files are git-ignored. |
 
@@ -75,8 +75,9 @@ npm test
 - The token stays on the server. It is never sent to the browser, never put in
   a URL, and never written to the logs. The server logs only method, path,
   status and time.
-- No telemetry, no analytics, no cookies. The only third-party request is the
-  Turnstile script, and only when Turnstile is enabled.
+- No telemetry, no analytics, no cookies. The only third-party requests are
+  the Turnstile script, only when Turnstile is enabled, and the Product Hunt
+  badge image in the footer.
 
 ## Environment variables
 
