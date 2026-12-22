@@ -1,0 +1,24 @@
+services:
+  report-page:
+    build: .
+    image: napture-report-page:latest
+    container_name: napture-report-page
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Default repository when .env does not set GITHUB_REPO.
+      GITHUB_REPO: ${GITHUB_REPO:-nebuff/Napture}
+      HOST: 0.0.0.0
+      PORT: 8787
+    ports:
+      # Publish on the iMac loopback only. cloudflared connects to localhost:8787.
+      - "127.0.0.1:${HOST_PORT:-8787}:8787"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 192m
