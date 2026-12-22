@@ -92,6 +92,150 @@ PAGE_DATA.releaseNotesSource
         });
       }
     })();
+    // Napture Sync v1 settings. Link with a short code, choose the starting
+    // copy once, then sync or unlink. The server never sees the key.
+    (function initSyncSettings() {
+      const api = window.naptureAPI;
+      if (!api || !api.syncGetStatus) return;
+      const unlinkedView = document.getElementById('sync-unlinked-view');
+      const linkedView = document.getElementById('sync-linked-view');
+      const notice = document.getElementById('sync-unlinked-notice');
+      const codeRow = document.getElementById('sync-code-row');
+      const codeValue = document.getElementById('sync-code-value');
+      const codeInput = document.getElementById('sync-code-input');
+      const showCodeBtn = document.getElementById('btn-sync-show-code');
+      const enterCodeBtn = document.getElementById('btn-sync-enter-code');
+      const statusLabel = document.getElementById('sync-status-label');
+      const statusDesc = document.getElementById('sync-status-desc');
+      const firstChoiceGroup = document.getElementById('sync-first-choice-group');
+      const syncNowBtn = document.getElementById('btn-sync-now');
+      const firstThisBtn = document.getElementById('btn-sync-first-this');
+      const firstOtherBtn = document.getElementById('btn-sync-first-other');
+      const unlinkBtn = document.getElementById('btn-sync-unlink');
+      const messageEl = document.getElementById('sync-message');
+      if (!unlinkedView || !linkedView) return;
+      let pollTimer = null;
+
+      function setMessage(text) {
+        if (messageEl) messageEl.textContent = text || '';
+      }
+
+      function formatTime(ts) {
+        if (!ts) return '';
+        try { return new Date(ts).toLocaleString(); } catch (e) { return String(ts); }
+      }
+
+      function schedulePolling(status) {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = null;
+        if (status && (status.pendingLink || status.waitingForOther)) {
+          pollTimer = setInterval(() => { refreshStatus().catch(() => {}); }, 2500);
+        }
+      }
+
+      function renderStatus(status) {
+        const linked = !!(status && status.linked);
+        unlinkedView.hidden = linked;
+        linkedView.hidden = !linked;
+        if (notice) notice.hidden = !(status && status.unlinked && !linked);
+        const pending = !linked && !!(status && status.pendingLink && status.code);
+        if (codeRow) codeRow.hidden = !pending;
+        if (codeValue) codeValue.textContent = pending ? status.code : '';
+        if (showCodeBtn) showCodeBtn.disabled = pending;
+        if (linked) {
+          if (statusLabel) statusLabel.textContent = 'Linked with ' + (status.peerName || 'other computer');
+          const parts = [];
+          parts.push(status.lastSyncedAt ? 'Last sync: ' + formatTime(status.lastSyncedAt) : 'Not synced yet');
+          if (status.needsFirstSyncChoice) parts.push('Choose the starting copy below.');
+          if (status.waitingForOther) parts.push('Waiting for the other computer to send its starting copy.');
+          if (statusDesc) statusDesc.textContent = parts.join(' · ');
+          if (firstChoiceGroup) firstChoiceGroup.hidden = !status.needsFirstSyncChoice;
+        } else {
+          if (firstChoiceGroup) firstChoiceGroup.hidden = true;
+        }
+        schedulePolling(status);
+      }
+
+      async function refreshStatus() {
+        let status = await api.syncGetStatus();
+        if (status && status.pendingLink) {
+          const checked = await api.syncCheckLink();
+          if (checked && checked.linked) status = checked;
+          else if (checked) status = { ...status, ...checked };
+        }
+        renderStatus(status);
+        return status;
+      }
+
+      if (showCodeBtn) showCodeBtn.addEventListener('click', async () => {
+        setMessage('');
+        try {
+          const result = await api.syncCreateLinkCode();
+          setMessage('Code ready. Type ' + result.code + ' on the other computer.');
+          await refreshStatus();
+        } catch (e) {
+          setMessage(String((e && e.message) || e || 'Could not create a link code'));
+        }
+      });
+
+      if (enterCodeBtn) enterCodeBtn.addEventListener('click', async () => {
+        const code = codeInput ? codeInput.value.trim() : '';
+        if (!code) { setMessage('Enter a link code first.'); return; }
+        setMessage('');
+        try {
+          const status = await api.syncJoinLinkCode(code);
+          renderStatus(status);
+        } catch (e) {
+          setMessage(String((e && e.message) || e || 'Could not link'));
+        }
+      });
+
+      if (syncNowBtn) syncNowBtn.addEventListener('click', async () => {
+        setMessage('Syncing…');
+        try {
+          const result = await api.syncNow();
+          if (result && result.unlinked) setMessage('This computer was unlinked.');
+          else if (result && result.waitingForOther) setMessage('Waiting for the other computer.');
+          else if (result && result.ok === false && result.needsFirstSyncChoice) setMessage('Choose the starting copy first.');
+          else if (result && result.ok === false && result.error) setMessage(result.error);
+          else setMessage('Synced.');
+          await refreshStatus();
+        } catch (e) {
+          setMessage(String((e && e.message) || e || 'Sync failed'));
+        }
+      });
+
+      async function chooseFirst(choice) {
+        setMessage('');
+        try {
+          const status = api.syncChooseFirstSync(choice);
+          if (status) renderStatus(status);
+          const result = await api.syncNow();
+          if (result && result.waitingForOther) setMessage('Waiting for the other computer to send its starting copy.');
+          else if (result && result.error) setMessage(result.error);
+          else setMessage('Starting copy saved.');
+          await refreshStatus();
+        } catch (e) {
+          setMessage(String((e && e.message) || e || 'Could not choose the starting copy'));
+        }
+      }
+      if (firstThisBtn) firstThisBtn.addEventListener('click', () => chooseFirst('this'));
+      if (firstOtherBtn) firstOtherBtn.addEventListener('click', () => chooseFirst('other'));
+
+      if (unlinkBtn) unlinkBtn.addEventListener('click', async () => {
+        if (!window.confirm('Unlink this computer? The other computer will be refused on its next sync.')) return;
+        try {
+          await api.syncUnlink();
+          setMessage('This computer was unlinked. Local data stays here.');
+          await refreshStatus();
+        } catch (e) {
+          setMessage(String((e && e.message) || e || 'Could not unlink'));
+        }
+      });
+
+      refreshStatus().catch((e) => setMessage(String((e && e.message) || e || 'Could not read sync status')));
+    })();
+
     function showToast(msg) {
       if (!toast) return;
       toast.textContent = msg;

@@ -1,0 +1,280 @@
+'use strict';
+
+// Napture Sync server. Plain Node.js, no npm dependencies.
+// Serves the small static front page at / and the sync API under /api.
+// The API is a small encrypted locker: one pair row per linked pair and the
+// encrypted change pieces waiting to be picked up. It never receives keys or
+// plaintext.
+
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+
+const { loadConfig } = require('./lib/config');
+const { SyncStore } = require('./lib/store');
+
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const PAIR_ID_PATTERN = /^[a-f0-9]{16,64}$/i;
+const CODE_HASH_PATTERN = /^[a-f0-9]{32,128}$/i;
+const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
+
+const STATIC_PAGES = {
+  '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
+  '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8' },
+  '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8' }
+};
+
+function sendJson(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Length', Buffer.byteLength(payload));
+  res.end(payload);
+}
+
+function serveStaticPage(req, res, page) {
+  const filePath = path.join(PUBLIC_DIR, page.file);
+  let contents;
+  try {
+    contents = fs.readFileSync(filePath);
+  } catch (e) {
+    return sendJson(res, 404, { error: 'not_found' });
+  }
+  res.statusCode = 200;
+  res.setHeader('Content-Type', page.type);
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Content-Length', contents.length);
+  res.end(req.method === 'HEAD' ? undefined : contents);
+}
+
+function readJsonBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    req.on('data', (chunk) => {
+      if (done) return;
+      size += chunk.length;
+      if (size > limit) {
+        done = true;
+        const error = new Error('Body too large');
+        error.status = 413;
+        reject(error);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      if (chunks.length === 0) return resolve({});
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        resolve(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null);
+      } catch (e) {
+        const error = new Error('Invalid JSON');
+        error.status = 400;
+        reject(error);
+      }
+    });
+    req.on('error', (error) => {
+      if (done) return;
+      done = true;
+      reject(error);
+    });
+  });
+}
+
+function cleanName(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 100) return '';
+  return trimmed;
+}
+
+function cleanDeviceId(value) {
+  if (typeof value !== 'string' || !DEVICE_ID_PATTERN.test(value)) return '';
+  return value;
+}
+
+function createSyncServer(options = {}) {
+  const config = options.config || loadConfig(options.env || process.env);
+  const now = options.now || (() => Date.now());
+  const logger = options.logger || console;
+  const store = options.store || new SyncStore({
+    file: options.file || path.join(config.dataDir, 'sync.json'),
+    now,
+    pairTtlMs: config.pairTtlMs,
+    linkTtlMs: config.linkTtlMs
+  });
+  const maxBodyBytes = config.maxBodyBytes;
+
+  let cleanupTimer = null;
+  if (config.cleanupIntervalMs > 0) {
+    cleanupTimer = setInterval(() => {
+      try {
+        const removed = store.cleanupExpired();
+        if (removed > 0) logger.log(`[sync-server] Removed ${removed} expired pair(s).`);
+      } catch (e) {
+        logger.error('[sync-server] Cleanup failed:', e.message);
+      }
+    }, config.cleanupIntervalMs);
+    if (cleanupTimer.unref) cleanupTimer.unref();
+  }
+
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      const pathname = url.pathname;
+
+      // Static front page. No API route lives at the bare root.
+      const page = STATIC_PAGES[pathname];
+      if (page && (req.method === 'GET' || req.method === 'HEAD')) {
+        return serveStaticPage(req, res, page);
+      }
+
+      if (pathname === '/api/healthz' && req.method === 'GET') {
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname === '/api/pair/create' && req.method === 'POST') {
+        const body = await readJsonBody(req, maxBodyBytes);
+        if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        const pairId = typeof body.pairId === 'string' && PAIR_ID_PATTERN.test(body.pairId) ? body.pairId.toLowerCase() : '';
+        const codeHash = typeof body.codeHash === 'string' && CODE_HASH_PATTERN.test(body.codeHash) ? body.codeHash.toLowerCase() : '';
+        const deviceId = cleanDeviceId(body.deviceId);
+        const deviceName = cleanName(body.deviceName);
+        if (!pairId || !codeHash || !deviceId || !deviceName) {
+          return sendJson(res, 400, { error: 'bad_request' });
+        }
+        try {
+          store.createPair({ pairId, codeHash, deviceId, deviceName });
+        } catch (e) {
+          if (e && e.code === 'PAIR_EXISTS') return sendJson(res, 409, { error: 'pair_exists' });
+          throw e;
+        }
+        return sendJson(res, 201, { pairId, expiresAt: now() + config.linkTtlMs });
+      }
+
+      if (pathname === '/api/pair/claim' && req.method === 'POST') {
+        const body = await readJsonBody(req, maxBodyBytes);
+        if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        const codeHash = typeof body.codeHash === 'string' && CODE_HASH_PATTERN.test(body.codeHash) ? body.codeHash.toLowerCase() : '';
+        const deviceId = cleanDeviceId(body.deviceId);
+        const deviceName = cleanName(body.deviceName);
+        if (!codeHash || !deviceId || !deviceName) return sendJson(res, 400, { error: 'bad_request' });
+        const pair = store.claimPair({ codeHash, deviceId, deviceName });
+        if (!pair) return sendJson(res, 404, { error: 'invalid_code' });
+        return sendJson(res, 200, {
+          pairId: pair.pairId,
+          devices: pair.devices.map((device) => ({ id: device.id, name: device.name }))
+        });
+      }
+
+      const pairMatch = pathname.match(/^\/api\/pair\/([^/]+)(?:\/(status|entries|confirm|unlink))?$/);
+      if (pairMatch) {
+        const pairId = decodeURIComponent(pairMatch[1]);
+        const action = pairMatch[2] || '';
+        if (!PAIR_ID_PATTERN.test(pairId)) return sendJson(res, 404, { error: 'unlinked' });
+        const normalizedPairId = pairId.toLowerCase();
+
+        if (action === 'status' && req.method === 'GET') {
+          const deviceId = cleanDeviceId(url.searchParams.get('deviceId'));
+          if (!deviceId) return sendJson(res, 400, { error: 'bad_request' });
+          const status = store.getPairStatus(normalizedPairId, deviceId);
+          if (!status) return sendJson(res, 404, { error: 'unlinked' });
+          return sendJson(res, 200, status);
+        }
+
+        if (action === 'entries' && req.method === 'POST') {
+          const body = await readJsonBody(req, maxBodyBytes);
+          if (!body) return sendJson(res, 400, { error: 'bad_request' });
+          const deviceId = cleanDeviceId(body.deviceId);
+          const entries = body.entries;
+          if (!deviceId || !Array.isArray(entries) || entries.length === 0 || entries.length > 500) {
+            return sendJson(res, 400, { error: 'bad_request' });
+          }
+          const dataList = [];
+          for (const entry of entries) {
+            if (typeof entry !== 'string' || !entry || entry.length > maxBodyBytes) {
+              return sendJson(res, 400, { error: 'bad_request' });
+            }
+            dataList.push(entry);
+          }
+          const result = store.addEntries(normalizedPairId, deviceId, dataList);
+          if (!result) return sendJson(res, 404, { error: 'unlinked' });
+          if (result.error) return sendJson(res, 409, { error: result.error });
+          return sendJson(res, 200, result);
+        }
+
+        if (action === 'entries' && req.method === 'GET') {
+          const deviceId = cleanDeviceId(url.searchParams.get('deviceId'));
+          if (!deviceId) return sendJson(res, 400, { error: 'bad_request' });
+          const since = Number.parseInt(url.searchParams.get('since') || '0', 10);
+          const result = store.getEntries(normalizedPairId, deviceId, Number.isFinite(since) ? since : 0);
+          if (!result) return sendJson(res, 404, { error: 'unlinked' });
+          if (result.error) return sendJson(res, 409, { error: result.error });
+          return sendJson(res, 200, result);
+        }
+
+        if (action === 'confirm' && req.method === 'POST') {
+          const body = await readJsonBody(req, maxBodyBytes);
+          if (!body) return sendJson(res, 400, { error: 'bad_request' });
+          const deviceId = cleanDeviceId(body.deviceId);
+          if (!deviceId) return sendJson(res, 400, { error: 'bad_request' });
+          const upTo = Number.parseInt(body.upTo, 10);
+          const result = store.confirm(normalizedPairId, deviceId, Number.isFinite(upTo) ? upTo : 0);
+          if (!result) return sendJson(res, 404, { error: 'unlinked' });
+          if (result.error) return sendJson(res, 409, { error: result.error });
+          return sendJson(res, 200, result);
+        }
+
+        if (action === 'unlink' && req.method === 'POST') {
+          const body = await readJsonBody(req, maxBodyBytes);
+          if (!body) return sendJson(res, 400, { error: 'bad_request' });
+          const deviceId = cleanDeviceId(body.deviceId);
+          if (!deviceId) return sendJson(res, 400, { error: 'bad_request' });
+          const ok = store.unlink(normalizedPairId, deviceId);
+          if (!ok) return sendJson(res, 404, { error: 'unlinked' });
+          return sendJson(res, 200, { ok: true });
+        }
+
+        return sendJson(res, 405, { error: 'method_not_allowed' });
+      }
+
+      return sendJson(res, 404, { error: 'not_found' });
+    } catch (e) {
+      if (e && e.status) return sendJson(res, e.status, { error: e.message });
+      logger.error('[sync-server] Request failed:', e && e.message);
+      return sendJson(res, 500, { error: 'server_error' });
+    }
+  });
+
+  server.on('close', () => {
+    if (cleanupTimer) clearInterval(cleanupTimer);
+  });
+
+  server.store = store;
+  server.cleanup = () => store.cleanupExpired();
+  return server;
+}
+
+if (require.main === module) {
+  const config = loadConfig(process.env);
+  const server = createSyncServer({ config });
+  server.listen(config.port, config.host, () => {
+    console.log(`[sync-server] Listening on http://${config.host}:${config.port}`);
+  });
+}
+
+module.exports = { createSyncServer, sendJson, readJsonBody, STATIC_PAGES };

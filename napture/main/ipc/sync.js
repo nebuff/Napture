@@ -1,41 +1,33 @@
-// Napture Zero-Knowledge Sync IPC. The sync engine owns the protocol; this
-// module only forwards the channel calls.
+// Napture Sync v1 IPC. The sync engine owns the protocol; this module only
+// forwards the channel calls.
 module.exports = function registerSyncIpc(deps) {
-  const { ipcMain, syncEngine, getCookiesForSync } = deps;
+  const { ipcMain, syncEngine } = deps;
 
   ipcMain.handle('sync:get-status', async () => {
-    return await syncEngine.getSyncStatus();
+    return syncEngine.getSyncStatus();
   });
 
-  ipcMain.handle('sync:init-group', async (event, name) => {
-    return await syncEngine.initSyncGroup(name);
+  ipcMain.handle('sync:create-link-code', async (event, name) => {
+    return await syncEngine.createLinkCode(name);
   });
 
-  ipcMain.handle('sync:generate-code', async () => {
-    return await syncEngine.generatePairingCode();
+  ipcMain.handle('sync:check-link', async () => {
+    return await syncEngine.checkLink();
   });
 
-  ipcMain.handle('sync:join-group', async (event, { code, name }) => {
-    return await syncEngine.joinWithPairingCode(code, name);
+  ipcMain.handle('sync:join-link-code', async (event, { code, name } = {}) => {
+    return await syncEngine.joinLinkCode(code, name);
   });
 
-  ipcMain.handle('sync:unlink-device', async (event, deviceId) => {
-    return await syncEngine.unlinkDevice(deviceId);
-  });
-
-  ipcMain.handle('sync:rename-device', async (event, { deviceId, name }) => {
-    return await syncEngine.renameDevice(deviceId, name);
-  });
-
-  ipcMain.handle('sync:leave-group', () => {
-    return syncEngine.leaveSyncGroup();
+  ipcMain.handle('sync:choose-first-sync', (event, choice) => {
+    return syncEngine.chooseFirstSync(choice);
   });
 
   ipcMain.handle('sync:sync-now', async () => {
-    return await syncEngine.syncData(getCookiesForSync);
+    return await syncEngine.syncNow();
   });
 
-  ipcMain.handle('sync:set-option', (event, options) => {
-    return syncEngine.setSyncOptions(options);
+  ipcMain.handle('sync:unlink', async () => {
+    return await syncEngine.unlink();
   });
 };

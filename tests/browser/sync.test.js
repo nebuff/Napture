@@ -1,288 +1,462 @@
-const path = require('path');
+'use strict';
+
+const fs = require('fs');
 const os = require('os');
-let mockUserDataPath = path.join(os.tmpdir(), 'napture-sync-test-' + process.pid);
-jest.mock('electron', () => ({
-  app: {
-    getPath: jest.fn((name) => name === 'userData' ? mockUserDataPath : '')
+const path = require('path');
+
+const syncCrypto = require('../../napture/db/sync-crypto');
+const {
+  createSyncEngine,
+  sanitizeBookmarksTree,
+  deduplicateBookmarksTree,
+  isProtectedSettingKey
+} = require('../../napture/db/sync-engine');
+const { SyncStore } = require('../../SyncServer/lib/store');
+
+function makeFakeServer(options = {}) {
+  let clock = options.now || 1000000;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-sync-test-'));
+  const file = path.join(dir, 'sync.json');
+  const store = new SyncStore({
+    file,
+    now: () => clock,
+    pairTtlMs: options.pairTtlMs || 60 * 60 * 1000,
+    linkTtlMs: options.linkTtlMs || 10 * 60 * 1000
+  });
+  const requests = [];
+
+  function jsonResponse(status, body) {
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+      text: async () => JSON.stringify(body)
+    };
   }
-}));
-const { encryptPayload, decryptPayload } = require('../../napture/db/sync-engine');
-const crypto = require('crypto');
 
-describe('Napture Zero-Knowledge Sync Engine (E2EE)', () => {
-  const testKey = crypto.randomBytes(32).toString('hex');
+  async function fetchImpl(url, init = {}) {
+    const method = init.method || 'GET';
+    const body = init.body ? JSON.parse(init.body) : {};
+    requests.push({ url: String(url), method, body });
+    const pathname = new URL(String(url)).pathname;
+    const query = new URL(String(url)).searchParams;
 
-  test('encrypts and decrypts bookmarks data with folder hierarchies and positions', () => {
-    const sampleBookmarks = [
-      { id: 1, title: 'Napture Browser', url: 'https://napture.nebuff.xyz', parent_id: 0, is_folder: 0, date_added: 1700000000 },
-      { id: 2, title: 'Dev Tools', url: '', parent_id: 0, is_folder: 1, date_added: 1700000100 },
-      { id: 3, title: 'GitHub Repo', url: 'https://github.com/nebuff/NaptureDEV', parent_id: 2, is_folder: 0, date_added: 1700000200 }
-    ];
-
-    const encrypted = encryptPayload(sampleBookmarks, testKey);
-
-    expect(encrypted).toHaveProperty('iv');
-    expect(encrypted).toHaveProperty('ciphertext');
-    expect(encrypted).toHaveProperty('tag');
-    expect(typeof encrypted.ciphertext).toBe('string');
-    expect(encrypted.ciphertext).not.toContain('Napture Browser');
-
-    const decrypted = decryptPayload(encrypted, testKey);
-    expect(decrypted).toEqual(sampleBookmarks);
-    expect(decrypted[0].title).toBe('Napture Browser');
-    expect(decrypted[2].parent_id).toBe(2);
-  });
-
-  test('encrypts and decrypts browsing history and session cookies', () => {
-    const sampleHistory = [
-      { url: 'https://news.ycombinator.com', title: 'Hacker News', favicon_url: '', visit_count: 5, last_visited_timestamp: Date.now() }
-    ];
-    const sampleCookies = [
-      { name: 'session_token', value: 'secret_abc123', domain: 'example.com', path: '/', secure: true }
-    ];
-
-    const encHistory = encryptPayload(sampleHistory, testKey);
-    const decHistory = decryptPayload(encHistory, testKey);
-    expect(decHistory).toEqual(sampleHistory);
-
-    const encCookies = encryptPayload(sampleCookies, testKey);
-    const decCookies = decryptPayload(encCookies, testKey);
-    expect(decCookies).toEqual(sampleCookies);
-  });
-
-  test('encrypts and decrypts browser settings prioritizing changed preferences', () => {
-    const { getChangedUserSettings } = require('../../napture/db/sync-engine');
-    const sampleSettings = {
-      searchEngine: 'duckduckgo',
-      defaultZoom: '125',
-      httpsOnly: true,
-      customTheme: 'nord'
-    };
-
-    const encSettings = encryptPayload(sampleSettings, testKey);
-    expect(encSettings).toHaveProperty('ciphertext');
-    expect(encSettings.ciphertext).not.toContain('duckduckgo');
-
-    const decSettings = decryptPayload(encSettings, testKey);
-    expect(decSettings).toEqual(sampleSettings);
-    expect(decSettings.searchEngine).toBe('duckduckgo');
-    expect(decSettings.httpsOnly).toBe(true);
-  });
-
-  test('fails gracefully when decrypting with incorrect key or tampered ciphertext', () => {
-    const wrongKey = crypto.randomBytes(32).toString('hex');
-    const encrypted = encryptPayload({ secret: 'data' }, testKey);
-
-    // Both failure modes are logged on purpose; capture those expected stack
-    // traces instead of printing them, and assert they are actually reported.
-    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-
-    try {
-      // Wrong key returns null (no crash)
-      const resultWithWrongKey = decryptPayload(encrypted, wrongKey);
-      expect(resultWithWrongKey).toBeNull();
-
-      // Tampered ciphertext returns null
-      const tampered = { ...encrypted, ciphertext: 'AAAA' + encrypted.ciphertext.slice(4) };
-      const resultWithTampered = decryptPayload(tampered, testKey);
-      expect(resultWithTampered).toBeNull();
-
-      expect(errorSpy).toHaveBeenCalledTimes(2);
-      for (const call of errorSpy.mock.calls) {
-        expect(call[0]).toBe('Decryption error (possibly wrong key or corrupted payload):');
-        // Native crypto errors come from outside Jest's VM context, so avoid
-        // expect.any(Error) here and just require the underlying error argument.
-        expect(call).toHaveLength(2);
-        expect(call[1]).toBeTruthy();
+    if (pathname === '/api/pair/create' && method === 'POST') {
+      try {
+        store.createPair(body);
+      } catch (e) {
+        return jsonResponse(409, { error: 'pair_exists' });
       }
-    } finally {
-      errorSpy.mockRestore();
+      return jsonResponse(201, { pairId: body.pairId, expiresAt: clock + store.linkTtlMs });
+    }
+    if (pathname === '/api/pair/claim' && method === 'POST') {
+      const pair = store.claimPair(body);
+      if (!pair) return jsonResponse(404, { error: 'invalid_code' });
+      return jsonResponse(200, { pairId: pair.pairId, devices: pair.devices });
+    }
+    const match = pathname.match(/^\/api\/pair\/([^/]+)(?:\/(status|entries|confirm|unlink))?$/);
+    if (match) {
+      const pairId = decodeURIComponent(match[1]);
+      const action = match[2] || '';
+      if (action === 'status' && method === 'GET') {
+        const status = store.getPairStatus(pairId, query.get('deviceId'));
+        return status ? jsonResponse(200, status) : jsonResponse(404, { error: 'unlinked' });
+      }
+      if (action === 'entries' && method === 'POST') {
+        const result = store.addEntries(pairId, body.deviceId, body.entries);
+        if (!result) return jsonResponse(404, { error: 'unlinked' });
+        if (result.error) return jsonResponse(409, { error: result.error });
+        return jsonResponse(200, result);
+      }
+      if (action === 'entries' && method === 'GET') {
+        const since = Number.parseInt(query.get('since') || '0', 10);
+        const result = store.getEntries(pairId, query.get('deviceId'), since);
+        if (!result) return jsonResponse(404, { error: 'unlinked' });
+        if (result.error) return jsonResponse(409, { error: result.error });
+        return jsonResponse(200, result);
+      }
+      if (action === 'confirm' && method === 'POST') {
+        const result = store.confirm(pairId, body.deviceId, Number.parseInt(body.upTo, 10));
+        if (!result) return jsonResponse(404, { error: 'unlinked' });
+        if (result.error) return jsonResponse(409, { error: result.error });
+        return jsonResponse(200, result);
+      }
+      if (action === 'unlink' && method === 'POST') {
+        const ok = store.unlink(pairId, body.deviceId);
+        return ok ? jsonResponse(200, { ok: true }) : jsonResponse(404, { error: 'unlinked' });
+      }
+    }
+    return jsonResponse(404, { error: 'not_found' });
+  }
+
+  return {
+    file,
+    store,
+    requests,
+    fetch: fetchImpl,
+    advance(ms) { clock += ms; },
+    now() { return clock; },
+    cleanup() { fs.rmSync(dir, { recursive: true, force: true }); }
+  };
+}
+
+function makeClient(server, name) {
+  const settings = {};
+  let history = [];
+  let extensions = [];
+  let timestamp = 1000000;
+  const deps = {
+    getSetting: (key, fallback) => (Object.prototype.hasOwnProperty.call(settings, key) && settings[key] !== undefined ? settings[key] : fallback),
+    setSetting: (key, value) => { settings[key] = value === undefined ? null : JSON.parse(JSON.stringify(value)); return true; },
+    getAllSettings: () => JSON.parse(JSON.stringify(settings)),
+    listHistory: () => history.map((row) => ({ ...row })),
+    replaceHistory: (rows) => { history = rows.map((row) => ({ ...row })); },
+    replaceBookmarks: (tree) => { settings.bookmarks_tree = JSON.parse(JSON.stringify(tree)); },
+    replacePinned: (pins) => { settings.pinned_sites_sync = JSON.parse(JSON.stringify(pins)); },
+    listExtensions: () => extensions.map((ext) => ({ ...ext })),
+    applyExtensionsList: (list) => { extensions = list.map((ext) => ({ ...ext })); },
+    fetch: server.fetch,
+    now: () => server.now(),
+    notify: () => {}
+  };
+  const engine = createSyncEngine(deps);
+  return {
+    engine,
+    settings,
+    deps,
+    getHistory: () => history,
+    setHistory: (rows) => { history = rows; },
+    getExtensions: () => extensions,
+    setExtensions: (list) => { extensions = list; },
+    setDeviceName: (deviceName) => settings.sync_device_name = deviceName
+  };
+}
+
+async function linkPair(a, b, server) {
+  const created = await a.engine.createLinkCode('Computer A');
+  const joined = await b.engine.joinLinkCode(created.code, 'Computer B');
+  const checked = await a.engine.checkLink();
+  return { code: created.code, joined, checked };
+}
+
+async function firstSync(a, b, server) {
+  await linkPair(a, b, server);
+  a.engine.chooseFirstSync('this');
+  await a.engine.syncNow();
+  b.engine.chooseFirstSync('other');
+  await b.engine.syncNow();
+}
+
+describe('Napture Sync client encryption', () => {
+  test('derives the same key on both computers from code and pair id, without sending it', () => {
+    const code = syncCrypto.generateLinkCode();
+    expect(syncCrypto.normalizeLinkCode(code)).toBe(code);
+    const keyA = syncCrypto.deriveKey(code, 'pair-123');
+    const keyB = syncCrypto.deriveKey(code.toLowerCase().replace('-', ' '), 'pair-123');
+    const otherPair = syncCrypto.deriveKey(code, 'pair-456');
+    expect(keyA).toBe(keyB);
+    expect(keyA).not.toBe(otherPair);
+    expect(keyA).toMatch(/^[a-f0-9]{64}$/);
+    expect(syncCrypto.hashLinkCode(code)).not.toContain(code);
+    expect(syncCrypto.hashLinkCode(code)).not.toBe(keyA);
+  });
+
+  test('encrypts entries so plaintext and the key are not visible in the wire string', () => {
+    const code = syncCrypto.generateLinkCode();
+    const key = syncCrypto.deriveKey(code, 'pair-abc');
+    const entry = {
+      kind: 'bookmarks',
+      itemId: 'b-1',
+      value: { id: 'b-1', type: 'link', title: 'Secret Title', url: 'https://private.example' }
+    };
+    const encrypted = syncCrypto.encryptEntry(entry, key);
+    expect(typeof encrypted).toBe('string');
+    expect(encrypted).not.toContain('Secret Title');
+    expect(encrypted).not.toContain('private.example');
+    expect(encrypted).not.toContain(key);
+    expect(syncCrypto.decryptEntry(encrypted, key)).toEqual(entry);
+    expect(syncCrypto.decryptEntry(encrypted, syncCrypto.deriveKey(code, 'other-pair'))).toBeNull();
+  });
+
+  test('returns null for tampered ciphertext', () => {
+    const key = syncCrypto.deriveKey('ABCD-EFGH', 'pair-abc');
+    const encrypted = syncCrypto.encryptEntry({ hello: 'world' }, key);
+    const parsed = JSON.parse(encrypted);
+    parsed.ciphertext = 'AAAA' + parsed.ciphertext.slice(4);
+    expect(syncCrypto.decryptEntry(JSON.stringify(parsed), key)).toBeNull();
+  });
+});
+
+describe('Napture Sync engine and conflicts', () => {
+  let server;
+  beforeEach(() => {
+    server = makeFakeServer();
+  });
+  afterEach(() => {
+    server.cleanup();
+  });
+
+  test('links two computers with a short code and shows the other device name', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    const { code } = await linkPair(a, b, server);
+    expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    const statusA = a.engine.getSyncStatus();
+    const statusB = b.engine.getSyncStatus();
+    expect(statusA.linked).toBe(true);
+    expect(statusA.peerName).toBe('Computer B');
+    expect(statusB.peerName).toBe('Computer A');
+    expect(statusA.needsFirstSyncChoice).toBe(true);
+    expect(statusB.needsFirstSyncChoice).toBe(true);
+    // The client default base URL ends in /api and every request goes under /api.
+    expect(statusA.serverUrl).toBe('https://sync.napture.xyz/api');
+    expect(server.requests[0].url).toBe('https://sync.napture.xyz/api/pair/create');
+    for (const req of server.requests) {
+      expect(new URL(req.url).pathname.startsWith('/api/')).toBe(true);
     }
   });
 
-  test('sanitizes bookmarks tree by stripping runtime/transient fields', () => {
-    const { sanitizeBookmarksTree } = require('../../napture/db/sync-engine');
-    const dirtyTree = [
-      {
-        id: 'b-1',
-        type: 'folder',
-        title: 'Work',
-        isOpen: true,
-        _pendingRename: true,
-        children: [
-          {
-            id: 'b-2',
-            type: 'link',
-            title: 'Docs',
-            url: 'https://docs.google.com',
-            favicon: 'https://docs.google.com/favicon.ico',
-            tabId: 'tab-12345',
-            _pendingRename: true
-          }
-        ]
-      }
+  test('first sync copies the chosen computer data to the other and protects local settings', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    a.settings.searchEngine = 'duckduckgo';
+    a.settings.bookmarks_tree = [
+      { id: 'f-1', type: 'folder', title: 'Work', children: [
+        { id: 'b-1', type: 'link', title: 'Docs', url: 'https://docs.example' }
+      ] }
     ];
+    a.settings.pinned_sites_sync = [{ title: 'News', url: 'https://news.example' }];
+    a.setHistory([{ url: 'https://news.example', title: 'News', favicon_url: '', visit_count: 2, last_visited_timestamp: 500 }]);
+    a.setExtensions([{ id: 'ext-one', name: 'One', version: '1.0' }]);
 
-    const cleanTree = sanitizeBookmarksTree(dirtyTree);
-    expect(cleanTree).toEqual([
-      {
-        id: 'b-1',
-        type: 'folder',
-        title: 'Work',
-        children: [
-          {
-            id: 'b-2',
-            type: 'link',
-            title: 'Docs',
-            url: 'https://docs.google.com',
-            favicon: 'https://docs.google.com/favicon.ico'
-          }
-        ]
-      }
-    ]);
-    expect(cleanTree[0].isOpen).toBeUndefined();
-    expect(cleanTree[0]._pendingRename).toBeUndefined();
-    expect(cleanTree[0].children[0].tabId).toBeUndefined();
-    expect(cleanTree[0].children[0]._pendingRename).toBeUndefined();
+    // Protected local values on B must survive the snapshot.
+    b.settings.sitePermissions = { 'https://bank.example': { camera: false } };
+    b.settings.sync_server_url = 'http://127.0.0.1:9999/api';
+    b.settings.dnsProvider = 'custom';
+    b.settings.doNotTrack = true;
+
+    await firstSync(a, b, server);
+
+    expect(b.settings.theme).toBe('dark');
+    expect(b.settings.searchEngine).toBe('duckduckgo');
+    expect(b.settings.bookmarks_tree).toHaveLength(1);
+    expect(b.settings.bookmarks_tree[0].title).toBe('Work');
+    expect(b.settings.bookmarks_tree[0].children[0].url).toBe('https://docs.example');
+    expect(b.settings.pinned_sites_sync[0].url).toBe('https://news.example');
+    expect(b.getHistory()[0].url).toBe('https://news.example');
+    expect(b.getExtensions()).toEqual([{ id: 'ext-one', name: 'One', version: '1.0' }]);
+    expect(b.engine.getSyncStatus().firstSyncDone).toBe(true);
+
+    expect(b.settings.sitePermissions).toEqual({ 'https://bank.example': { camera: false } });
+    expect(b.settings.sync_server_url).toBe('http://127.0.0.1:9999/api');
+    expect(b.settings.dnsProvider).toBe('custom');
+    expect(b.settings.doNotTrack).toBe(true);
   });
 
-  test('deduplicates bookmark links by clean URL while preserving distinct folders', () => {
-    const { deduplicateBookmarksTree } = require('../../napture/db/sync-engine');
-    const inputTree = [
+  test('sends only encrypted pieces and never sends the key or plaintext to the server', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.bookmarks_tree = [{ id: 'b-1', type: 'link', title: 'Secret Title', url: 'https://private.example' }];
+    const { code } = await linkPair(a, b, server);
+    const key = a.settings.sync_key;
+    expect(key).toMatch(/^[a-f0-9]{64}$/);
+    a.engine.chooseFirstSync('this');
+    await a.engine.syncNow();
+
+    const wire = JSON.stringify(server.requests);
+    expect(wire).not.toContain(key);
+    expect(wire).not.toContain('Secret Title');
+    expect(wire).not.toContain('private.example');
+    expect(wire).not.toContain(code);
+
+    const stored = fs.readFileSync(server.file, 'utf8');
+    expect(stored).not.toContain(key);
+    expect(stored).not.toContain('Secret Title');
+    expect(stored).not.toContain('private.example');
+  });
+
+  test('syncs local changes, deletes, history and pinned items', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    a.settings.bookmarks_tree = [
+      { id: 'b-1', type: 'link', title: 'One', url: 'https://one.example' },
+      { id: 'b-2', type: 'link', title: 'Two', url: 'https://two.example' }
+    ];
+    await firstSync(a, b, server);
+
+    // A renames One, deletes Two, adds a pin and a history row.
+    a.settings.bookmarks_tree = [
+      { id: 'b-1', type: 'link', title: 'One renamed', url: 'https://one.example' }
+    ];
+    a.settings.pinned_sites_sync = [{ title: 'Pin', url: 'https://pin.example' }];
+    a.setHistory([{ url: 'https://pin.example', title: 'Pin', favicon_url: '', visit_count: 1, last_visited_timestamp: 900 }]);
+    const resA = await a.engine.syncNow();
+    expect(resA.ok).toBe(true);
+    await b.engine.syncNow();
+
+    expect(b.settings.bookmarks_tree.map((n) => n.id)).toEqual(['b-1']);
+    expect(b.settings.bookmarks_tree[0].title).toBe('One renamed');
+    expect(b.settings.pinned_sites_sync.map((p) => p.url)).toEqual(['https://pin.example']);
+    expect(b.getHistory().map((h) => h.url)).toEqual(['https://pin.example']);
+
+    // B deletes the pin; A gets the deletion.
+    b.settings.pinned_sites_sync = [];
+    await b.engine.syncNow();
+    await a.engine.syncNow();
+    expect(a.settings.pinned_sites_sync).toEqual([]);
+  });
+
+  test('higher entry number wins when both computers edit the same item offline', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    a.settings.bookmarks_tree = [{ id: 'b-1', type: 'link', title: 'Start', url: 'https://same.example' }];
+    await firstSync(a, b, server);
+
+    // Both edit the same bookmark while offline.
+    a.settings.bookmarks_tree = [{ id: 'b-1', type: 'link', title: 'From A', url: 'https://same.example' }];
+    a.engine.captureLocalChanges();
+    b.settings.bookmarks_tree = [{ id: 'b-1', type: 'link', title: 'From B', url: 'https://same.example' }];
+    b.engine.captureLocalChanges();
+
+    // A pushes first (entry 2), B pushes second (entry 3).
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    // B sees A's entry 2 but it is older, so B keeps its own title.
+    expect(b.settings.bookmarks_tree[0].title).toBe('From B');
+
+    // A pulls B's higher entry 3 and takes it.
+    await a.engine.syncNow();
+    expect(a.settings.bookmarks_tree[0].title).toBe('From B');
+    expect(b.settings.bookmarks_tree[0].title).toBe('From B');
+  });
+
+  test('edits to different items offline both apply', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    a.settings.homeUrl = 'https://start.example';
+    await firstSync(a, b, server);
+
+    a.settings.theme = 'light';
+    b.settings.homeUrl = 'https://other.example';
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    await a.engine.syncNow();
+
+    expect(a.settings.theme).toBe('light');
+    expect(b.settings.theme).toBe('light');
+    expect(a.settings.homeUrl).toBe('https://other.example');
+    expect(b.settings.homeUrl).toBe('https://other.example');
+  });
+
+  test('remote entries never change security-sensitive settings', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    b.settings.sitePermissions = { 'https://bank.example': { camera: false } };
+    b.settings.sync_server_url = 'https://my-own-server.example/api';
+    b.settings.dnsProvider = 'custom';
+    b.settings.blockAi = true;
+    b.settings.doNotTrack = true;
+    await firstSync(a, b, server);
+
+    for (const key of ['sitePermissions', 'sync_server_url', 'dnsProvider', 'blockAi', 'doNotTrack', 'extensionPrefs']) {
+      const result = await b.engine.applyEntry({ kind: 'settings', itemId: key, value: 'CHANGED' }, 999, { fromRemote: true });
+      expect(result.applied).toBe(false);
+    }
+    // Also try through a snapshot from the other computer.
+    await b.engine.applySnapshot({
+      settings: {
+        sitePermissions: {},
+        sync_server_url: 'https://evil.example',
+        dnsProvider: 'system',
+        blockAi: false,
+        doNotTrack: false
+      },
+      bookmarks: [],
+      pinned: [],
+      history: [],
+      extensions: []
+    }, 1000);
+
+    expect(b.settings.sitePermissions).toEqual({ 'https://bank.example': { camera: false } });
+    expect(b.settings.sync_server_url).toBe('https://my-own-server.example/api');
+    expect(b.settings.dnsProvider).toBe('custom');
+    expect(b.settings.blockAi).toBe(true);
+    expect(b.settings.doNotTrack).toBe(true);
+    expect(isProtectedSettingKey('sync_server_url')).toBe(true);
+    expect(isProtectedSettingKey('sitePermissions')).toBe(true);
+  });
+
+  test('unlink on one computer makes the other show this computer was unlinked and keeps local data', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    // A local edit on B that never reached the server must stay after unlink.
+    b.settings.bookmarks_tree = [{ id: 'b-local', type: 'link', title: 'Local', url: 'https://local.example' }];
+
+    await a.engine.unlink();
+    expect(a.engine.getSyncStatus().linked).toBe(false);
+    expect(a.engine.getSyncStatus().unlinked).toBe(true);
+    expect(a.settings.theme).toBe('dark');
+
+    const res = await b.engine.syncNow();
+    expect(res.unlinked).toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(false);
+    expect(b.engine.getSyncStatus().unlinked).toBe(true);
+    expect(b.settings.bookmarks_tree[0].url).toBe('https://local.example');
+  });
+
+  test('an unused link expires after the TTL and keeps local data', async () => {
+    server = makeFakeServer({ pairTtlMs: 1000 });
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+
+    // Sync before the deadline resets the clock.
+    server.advance(600);
+    await b.engine.syncNow();
+    server.advance(600);
+    await b.engine.syncNow();
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+
+    // Let it idle past the deadline.
+    server.advance(1500);
+    const res = await b.engine.syncNow();
+    expect(res.unlinked).toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(false);
+    expect(b.engine.getSyncStatus().unlinked).toBe(true);
+    expect(b.settings.theme).toBe('dark');
+    expect(Object.keys(server.store.data.pairs)).toHaveLength(0);
+  });
+});
+
+describe('Napture Sync bookmark helpers', () => {
+  test('sanitizes runtime fields from bookmark trees', () => {
+    const dirty = [{
+      id: 'f-1', type: 'folder', title: 'Work', isOpen: true, _pendingRename: true,
+      children: [{ id: 'b-1', type: 'link', title: 'Docs', url: 'https://docs.example', tabId: 'tab-1', _pendingRename: true }]
+    }];
+    const clean = sanitizeBookmarksTree(dirty);
+    expect(clean).toEqual([{
+      id: 'f-1', type: 'folder', title: 'Work',
+      children: [{ id: 'b-1', type: 'link', title: 'Docs', url: 'https://docs.example', favicon: null }]
+    }]);
+  });
+
+  test('deduplicates links by clean URL while keeping distinct folders', () => {
+    const input = [
       { id: 'f-1', type: 'folder', title: 'Work', children: [] },
-      { id: 'f-2', type: 'folder', title: 'Work', children: [] }, // Distinct folder id
+      { id: 'f-2', type: 'folder', title: 'Work', children: [] },
       { id: 'b-1', type: 'link', title: 'Google', url: 'https://google.com/' },
-      { id: 'b-2', type: 'link', title: 'Google Duplicate', url: 'https://google.com' } // Duplicate clean URL
+      { id: 'b-2', type: 'link', title: 'Duplicate', url: 'https://google.com' }
     ];
-
-    const deduplicated = deduplicateBookmarksTree(inputTree);
-    expect(deduplicated.length).toBe(3); // 2 distinct folders + 1 unique link
-    expect(deduplicated[0].id).toBe('f-1');
-    expect(deduplicated[1].id).toBe('f-2');
-    expect(deduplicated[2].url).toBe('https://google.com/');
-  });
-
-  test("keeps this computer's Grimoire keys and pairings out of sync, both ways", () => {
-    const { getChangedUserSettings, applyRemoteDelta } = require('../../napture/db/sync-engine');
-    const historyDb = require('../../napture/db/history');
-    const grimoire = {
-      grimoire_device_private_key: 'safe:c2VhbGVkIGhlcmU=',
-      grimoire_device_id: '0123456789abcdef0123456789abcdef',
-      grimoire_device_name: 'Desk',
-      grimoire_links: [{ id: 'kindle', key: 'safe:a2V5' }],
-      // (version 2: each pairing record sealed with this computer's key store, and the re-pair notice)
-      grimoire_link2: [{ id: 'ab'.repeat(16), name: 'Study Kindle', host: '192.168.1.30', port: 8765, sealed: 'safe:cmVjb3Jk' }],
-      grimoire_link2_notice: true
-    };
-    const storedSettings = { customTheme: 'nord', settings_last_modified: 1000, ...grimoire };
-
-    const orig = {
-      getAllSettings: historyDb.getAllSettings,
-      getSetting: historyDb.getSetting,
-      setSetting: historyDb.setSetting
-    };
-    historyDb.getAllSettings = jest.fn(() => ({ ...storedSettings }));
-    historyDb.getSetting = jest.fn((key, def) => storedSettings[key] !== undefined ? storedSettings[key] : def);
-    historyDb.setSetting = jest.fn((key, val) => { storedSettings[key] = val; return true; });
-
-    try {
-      const pushed = getChangedUserSettings();
-      expect(pushed.customTheme).toBe('nord');
-      for (const key of Object.keys(grimoire)) expect(pushed).not.toHaveProperty(key);
-
-      // Another computer's (sealed with its own key store) never replaces this computer's.
-      const remote = encryptPayload({
-        customTheme: 'solar',
-        grimoire_device_private_key: 'safe:b3RoZXI=',
-        grimoire_device_id: 'fedcba9876543210',
-        grimoire_device_name: 'Laptop',
-        grimoire_links: [],
-        grimoire_link2: [{ id: 'cd'.repeat(16), name: 'Other', host: '192.168.1.31', port: 8765, sealed: 'safe:b3RoZXI=' }],
-        grimoire_link2_notice: false
-      }, testKey);
-      expect(applyRemoteDelta({ dataType: 'settings', payload: remote, timestamp: 2000 }, testKey)).toBe(true);
-      expect(storedSettings.customTheme).toBe('solar');
-      for (const [key, value] of Object.entries(grimoire)) expect(storedSettings[key]).toEqual(value);
-    } finally {
-      Object.assign(historyDb, orig);
-    }
-  });
-
-  test('enforces Last-Write-Wins conflict resolution: ignores stale remote deltas and applies newer ones', () => {
-    const { applyRemoteDelta } = require('../../napture/db/sync-engine');
-    const historyDb = require('../../napture/db/history');
-
-    // Mock historyDb getSetting and setSetting for isolated test
-    const storedSettings = {
-      bookmarks_last_modified: 1000,
-      pinned_sites_last_modified: 1000,
-      settings_last_modified: 1000
-    };
-
-    const origGetSetting = historyDb.getSetting;
-    const origSetSetting = historyDb.setSetting;
-    const origClearAllBookmarks = historyDb.clearAllBookmarks;
-    const origAddBookmarksBatch = historyDb.addBookmarksBatch;
-
-    historyDb.getSetting = jest.fn((key, def) => storedSettings[key] !== undefined ? storedSettings[key] : def);
-    historyDb.setSetting = jest.fn((key, val) => { storedSettings[key] = val; return true; });
-    historyDb.clearAllBookmarks = jest.fn();
-    historyDb.addBookmarksBatch = jest.fn();
-
-    // The engine announces rejected stale deltas; keep that expected log out of
-    // the test output while still asserting it happens.
-    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
-
-    try {
-      // 1. Stale remote delta (timestamp = 800 < local 1000) -> Must be rejected (returns false)
-      const stalePayload = encryptPayload([{ id: 'b-old', type: 'link', title: 'Old', url: 'https://old.com' }], testKey);
-      const staleDelta = {
-        dataType: 'bookmarks',
-        payload: stalePayload,
-        timestamp: 800
-      };
-      const staleResult = applyRemoteDelta(staleDelta, testKey);
-      expect(staleResult).toBe(false);
-      expect(storedSettings.bookmarks_last_modified).toBe(1000); // Unchanged
-
-      // 2. Newer remote delta (timestamp = 1200 >= local 1000) -> Must be applied (returns true)
-      const newerPayload = encryptPayload([{ id: 'b-new', type: 'link', title: 'New', url: 'https://new.com' }], testKey);
-      const newerDelta = {
-        dataType: 'bookmarks',
-        payload: newerPayload,
-        timestamp: 1200
-      };
-      const newerResult = applyRemoteDelta(newerDelta, testKey);
-      expect(newerResult).toBe(true);
-      expect(storedSettings.bookmarks_last_modified).toBe(1200); // Updated to newer remote timestamp
-
-      // 3. Pinned sites stale vs newer conflict resolution
-      const stalePinnedPayload = encryptPayload([{ title: 'Old Pin', url: 'https://oldpin.com' }], testKey);
-      const stalePinnedResult = applyRemoteDelta({ dataType: 'pinned_tabs', payload: stalePinnedPayload, timestamp: 900 }, testKey);
-      expect(stalePinnedResult).toBe(false);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('Ignoring stale remote pinned sites delta'));
-
-      const newerPinnedPayload = encryptPayload([{ title: 'New Pin', url: 'https://newpin.com' }], testKey);
-      const newerPinnedResult = applyRemoteDelta({ dataType: 'pinned_tabs', payload: newerPinnedPayload, timestamp: 1500 }, testKey);
-      expect(newerPinnedResult).toBe(true);
-      expect(storedSettings.pinned_sites_last_modified).toBe(1500);
-
-      // 4. Settings stale vs newer conflict resolution
-      const staleSettingsPayload = encryptPayload({ searchEngine: 'bing' }, testKey);
-      const staleSettingsResult = applyRemoteDelta({ dataType: 'settings', payload: staleSettingsPayload, timestamp: 700 }, testKey);
-      expect(staleSettingsResult).toBe(false);
-
-      const newerSettingsPayload = encryptPayload({ searchEngine: 'duckduckgo' }, testKey);
-      const newerSettingsResult = applyRemoteDelta({ dataType: 'settings', payload: newerSettingsPayload, timestamp: 1600 }, testKey);
-      expect(newerSettingsResult).toBe(true);
-      expect(storedSettings.settings_last_modified).toBe(1600);
-      expect(storedSettings.searchEngine).toBe('duckduckgo');
-    } finally {
-      historyDb.getSetting = origGetSetting;
-      historyDb.setSetting = origSetSetting;
-      historyDb.clearAllBookmarks = origClearAllBookmarks;
-      historyDb.addBookmarksBatch = origAddBookmarksBatch;
-      logSpy.mockRestore();
-    }
+    const out = deduplicateBookmarksTree(input);
+    expect(out).toHaveLength(3);
+    expect(out[2].url).toBe('https://google.com/');
   });
 });

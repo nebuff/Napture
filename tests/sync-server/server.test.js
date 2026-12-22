@@ -1,0 +1,274 @@
+'use strict';
+
+const fs = require('fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+
+const { createSyncServer } = require('../../SyncServer/server');
+const { loadConfig } = require('../../SyncServer/lib/config');
+const { SyncStore } = require('../../SyncServer/lib/store');
+
+function request(port, method, requestPath, body) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    const headers = {};
+    if (payload) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = payload.length;
+    }
+    const req = http.request({ host: '127.0.0.1', port, method, path: requestPath, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let json = null;
+        try { json = JSON.parse(text); } catch (e) {}
+        resolve({ status: res.statusCode, headers: res.headers, text, json });
+      });
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+async function startServer(options = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-sync-server-test-'));
+  let clock = options.now || 1000000;
+  const baseConfig = loadConfig({ DATA_DIR: dir, CLEANUP_INTERVAL_MS: '0' });
+  const config = {
+    ...baseConfig,
+    pairTtlMs: options.pairTtlMs || 60 * 60 * 1000,
+    linkTtlMs: options.linkTtlMs || 10 * 60 * 1000,
+    cleanupIntervalMs: 0
+  };
+  const server = createSyncServer({ config, now: () => clock, logger: { log() {}, error() {} } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  return {
+    server,
+    port,
+    dir,
+    file: path.join(dir, 'sync.json'),
+    advance(ms) { clock += ms; },
+    close: async () => {
+      await new Promise((resolve) => server.close(resolve));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+}
+
+const DEVICE_A = 'device-aaaaaaaa';
+const DEVICE_B = 'device-bbbbbbbb';
+const CODE_HASH = 'a'.repeat(64);
+
+async function createAndClaim(ctx, pairId = 'abcdef0123456789abcdef0123456789') {
+  const create = await request(ctx.port, 'POST', '/api/pair/create', {
+    pairId, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+  });
+  expect(create.status).toBe(201);
+  const claim = await request(ctx.port, 'POST', '/api/pair/claim', {
+    codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+  });
+  expect(claim.status).toBe(200);
+  expect(claim.json.pairId).toBe(pairId);
+  return pairId;
+}
+
+describe('SyncServer', () => {
+  test('answers health checks and validates bad requests', async () => {
+    const ctx = await startServer();
+    try {
+      const health = await request(ctx.port, 'GET', '/api/healthz');
+      expect(health.status).toBe(200);
+      expect(health.json).toEqual({ ok: true });
+
+      // No API route lives at the bare root.
+      const oldHealth = await request(ctx.port, 'GET', '/healthz');
+      expect(oldHealth.status).toBe(404);
+      const bareCreate = await request(ctx.port, 'POST', '/pair/create', { pairId: 'nope' });
+      expect(bareCreate.status).toBe(404);
+
+      const bad = await request(ctx.port, 'POST', '/api/pair/create', { pairId: 'nope' });
+      expect(bad.status).toBe(400);
+
+      const missing = await request(ctx.port, 'GET', '/api/pair/abcdef0123456789abcdef0123456789/status?deviceId=' + DEVICE_A);
+      expect(missing.status).toBe(404);
+      expect(missing.json.error).toBe('unlinked');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('serves the static front page at the root without forms or scripts', async () => {
+    const ctx = await startServer();
+    try {
+      const page = await request(ctx.port, 'GET', '/');
+      expect(page.status).toBe(200);
+      expect(page.headers['content-type']).toBe('text/html; charset=utf-8');
+      expect(page.headers['content-security-policy']).toContain("script-src 'none'");
+      expect(page.headers['content-security-policy']).toContain("form-action 'none'");
+      expect(page.text).toContain('Napture Sync');
+      expect(page.text).toContain('No accounts');
+      expect(page.text).toContain('Encrypted on your computers');
+      expect(page.text).toContain('How to link two computers');
+      expect(page.text).toContain('https://napture.xyz');
+      expect(page.text).not.toContain('<form');
+      expect(page.text).not.toContain('<script');
+
+      const css = await request(ctx.port, 'GET', '/styles.css');
+      expect(css.status).toBe(200);
+      expect(css.headers['content-type']).toBe('text/css; charset=utf-8');
+
+      const head = await request(ctx.port, 'HEAD', '/');
+      expect(head.status).toBe(200);
+      expect(head.text).toBe('');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('creates a pair, waits for claim, then stores only encrypted piece strings', async () => {
+    const ctx = await startServer();
+    try {
+      const pairId = await createAndClaim(ctx);
+      const statusA = await request(ctx.port, 'GET', `/api/pair/${pairId}/status?deviceId=${DEVICE_A}`);
+      expect(statusA.status).toBe(200);
+      expect(statusA.json.linked).toBe(true);
+      expect(statusA.json.devices.map((d) => d.name)).toEqual(['Mac Mini', 'MacBook']);
+
+      const wrongClaim = await request(ctx.port, 'POST', '/api/pair/claim', {
+        codeHash: 'b'.repeat(64), deviceId: 'device-cccccccc', deviceName: 'Other'
+      });
+      expect(wrongClaim.status).toBe(404);
+
+      const push = await request(ctx.port, 'POST', `/api/pair/${pairId}/entries`, {
+        deviceId: DEVICE_A,
+        entries: ['opaque-encrypted-1', 'opaque-encrypted-2']
+      });
+      expect(push.status).toBe(200);
+      expect(push.json.numbers).toEqual([1, 2]);
+
+      const own = await request(ctx.port, 'GET', `/api/pair/${pairId}/entries?deviceId=${DEVICE_A}&since=0`);
+      expect(own.json.entries).toEqual([]);
+
+      const other = await request(ctx.port, 'GET', `/api/pair/${pairId}/entries?deviceId=${DEVICE_B}&since=0`);
+      expect(other.json.entries.map((e) => e.number)).toEqual([1, 2]);
+      expect(other.json.entries.map((e) => e.data)).toEqual(['opaque-encrypted-1', 'opaque-encrypted-2']);
+
+      // The other computer confirms: both computers now have these pieces, so they are dropped.
+      const confirm = await request(ctx.port, 'POST', `/api/pair/${pairId}/confirm`, {
+        deviceId: DEVICE_B, upTo: 2
+      });
+      expect(confirm.json.dropped).toBe(2);
+
+      const after = await request(ctx.port, 'GET', `/api/pair/${pairId}/entries?deviceId=${DEVICE_B}&since=0`);
+      expect(after.json.entries).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('keeps a piece until the other computer confirms, not just the author', async () => {
+    const ctx = await startServer();
+    try {
+      const pairId = await createAndClaim(ctx);
+      await request(ctx.port, 'POST', `/api/pair/${pairId}/entries`, {
+        deviceId: DEVICE_A,
+        entries: ['piece-from-a']
+      });
+      // Device A confirms its own upTo: the piece is still waiting for B.
+      const confirmA = await request(ctx.port, 'POST', `/api/pair/${pairId}/confirm`, { deviceId: DEVICE_A, upTo: 1 });
+      expect(confirmA.json.dropped).toBe(0);
+      const waiting = await request(ctx.port, 'GET', `/api/pair/${pairId}/entries?deviceId=${DEVICE_B}&since=0`);
+      expect(waiting.json.entries).toHaveLength(1);
+
+      const confirmB = await request(ctx.port, 'POST', `/api/pair/${pairId}/confirm`, { deviceId: DEVICE_B, upTo: 1 });
+      expect(confirmB.json.dropped).toBe(1);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('expires an idle pair after the TTL, deletes its pieces, and resets the clock on sync', async () => {
+    const ctx = await startServer({ pairTtlMs: 1000 });
+    try {
+      const pairId = await createAndClaim(ctx);
+      await request(ctx.port, 'POST', `/api/pair/${pairId}/entries`, {
+        deviceId: DEVICE_A, entries: ['piece-1']
+      });
+      // Sync resets the clock.
+      ctx.advance(700);
+      const pull = await request(ctx.port, 'GET', `/api/pair/${pairId}/entries?deviceId=${DEVICE_B}&since=0`);
+      expect(pull.status).toBe(200);
+      ctx.advance(700);
+      const status = await request(ctx.port, 'GET', `/api/pair/${pairId}/status?deviceId=${DEVICE_A}`);
+      expect(status.status).toBe(200);
+
+      // Now idle past the TTL.
+      ctx.advance(1200);
+      const removed = ctx.server.cleanup();
+      expect(removed).toBe(1);
+      const gone = await request(ctx.port, 'GET', `/api/pair/${pairId}/status?deviceId=${DEVICE_A}`);
+      expect(gone.status).toBe(404);
+      expect(gone.json.error).toBe('unlinked');
+
+      const stored = fs.existsSync(ctx.file) ? fs.readFileSync(ctx.file, 'utf8') : '{"pairs":{}}';
+      expect(JSON.parse(stored).pairs[pairId]).toBeUndefined();
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('unlink removes the pair and refuses the other computer', async () => {
+    const ctx = await startServer();
+    try {
+      const pairId = await createAndClaim(ctx);
+      const unlink = await request(ctx.port, 'POST', `/api/pair/${pairId}/unlink`, { deviceId: DEVICE_A });
+      expect(unlink.status).toBe(200);
+      const other = await request(ctx.port, 'GET', `/api/pair/${pairId}/entries?deviceId=${DEVICE_B}&since=0`);
+      expect(other.status).toBe(404);
+      expect(other.json.error).toBe('unlinked');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('pending link codes expire after the link TTL', async () => {
+    const ctx = await startServer({ linkTtlMs: 500 });
+    try {
+      const pairId = '11112222333344445555666677778888';
+      const create = await request(ctx.port, 'POST', '/api/pair/create', {
+        pairId, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+      });
+      expect(create.status).toBe(201);
+      ctx.advance(600);
+      const claim = await request(ctx.port, 'POST', '/api/pair/claim', {
+        codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+      });
+      expect(claim.status).toBe(404);
+      expect(ctx.server.store.data.pairs[pairId]).toBeUndefined();
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('SyncStore file contains pair row fields and no key material', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-sync-store-test-'));
+    try {
+      const store = new SyncStore({ file: path.join(dir, 'sync.json'), now: () => 1000, pairTtlMs: 10000 });
+      store.createPair({ pairId: 'pair-1', codeHash: 'c'.repeat(64), deviceId: DEVICE_A, deviceName: 'A' });
+      store.claimPair({ codeHash: 'c'.repeat(64), deviceId: DEVICE_B, deviceName: 'B' });
+      store.addEntries('pair-1', DEVICE_A, ['cipher-only']);
+      const saved = JSON.parse(fs.readFileSync(path.join(dir, 'sync.json'), 'utf8'));
+      const pair = saved.pairs['pair-1'];
+      expect(Object.keys(pair)).toEqual(expect.arrayContaining(['pairId', 'devices', 'lastEntryNumber', 'lastUsedAt', 'pieces']));
+      expect(pair.codeHash).toBeNull();
+      expect(pair.pieces[0].data).toBe('cipher-only');
+      expect(JSON.stringify(pair)).not.toMatch(/key/i);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

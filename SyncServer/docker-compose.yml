@@ -1,0 +1,30 @@
+services:
+  sync-server:
+    build: .
+    image: napture-sync-server:latest
+    container_name: napture-sync-server
+    restart: unless-stopped
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8790
+      DATA_DIR: /data
+      # Break a pair after 8 months without a sync. The clock resets on every sync.
+      PAIR_TTL_DAYS: ${PAIR_TTL_DAYS:-240}
+      CLEANUP_INTERVAL_MS: ${CLEANUP_INTERVAL_MS:-3600000}
+    volumes:
+      # Small JSON store (pair rows plus encrypted waiting pieces).
+      - sync-data:/data
+    ports:
+      # Publish on the iMac loopback only. cloudflared connects to localhost:8790.
+      - "127.0.0.1:${HOST_PORT:-8790}:8790"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 192m
+
+volumes:
+  sync-data:

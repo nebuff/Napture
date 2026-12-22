@@ -366,6 +366,7 @@ function buildSettingsPage(options = {}) {
     { target: 'search', label: t('nav_search'), icon: 'search' },
     { target: 'startup', label: t('nav_startup'), icon: 'power' },
     { target: 'languages', label: t('nav_languages'), icon: 'globe' },
+    { target: 'sync', label: t('nav_sync'), icon: 'sync' },
     { group: t('nav_group_privacy') },
     { target: 'privacy', label: t('nav_privacy'), icon: 'privacy' },
     { target: 'dns', label: t('nav_dns'), icon: 'network' },
@@ -2629,6 +2630,82 @@ function buildSettingsPage(options = {}) {
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- SECTION: Napture Sync -->
+        <div class="section" id="sec-sync">
+          <div class="section-header"><h2 class="section-title">${t('nav_sync')}</h2></div>
+          <div id="sync-unlinked-notice" class="card-group" hidden>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">This computer was unlinked</div>
+                <div class="row-desc">Sync stopped. Your local data is still on this computer. Link again to start a new pair.</div>
+              </div>
+            </div>
+          </div>
+          <div id="sync-unlinked-view">
+            <div class="card-group">
+              <div class="card-row">
+                <div class="row-info">
+                  <div class="row-label">Link a computer</div>
+                  <div class="row-desc">Show a short code here, then type it on the other computer. The key stays on the two computers and is never sent to the server.</div>
+                </div>
+                <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-show-code">Show code</button>
+              </div>
+              <div class="card-row" id="sync-code-row" hidden>
+                <div class="row-info">
+                  <div class="row-label">Link code</div>
+                  <div class="row-desc">Type this code on the other computer. It expires in 10 minutes.</div>
+                </div>
+                <div id="sync-code-value" style="font-size: 20px; font-weight: 700; letter-spacing: 2px;"></div>
+              </div>
+            </div>
+            <div class="card-group">
+              <div class="card-row">
+                <div class="row-info">
+                  <label class="row-label" for="sync-code-input">Enter a code</label>
+                  <div class="row-desc">Type the code shown on the other computer to link it with this one.</div>
+                </div>
+                <div class="control-group">
+                  <input type="text" id="sync-code-input" maxlength="9" placeholder="ABCD-EFGH" autocomplete="off">
+                  <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-enter-code">Link</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="sync-linked-view" hidden>
+            <div class="card-group">
+              <div class="card-row">
+                <div class="row-info">
+                  <div class="row-label" id="sync-status-label">Linked</div>
+                  <div class="row-desc" id="sync-status-desc">Not synced yet</div>
+                </div>
+                <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-now">Sync now</button>
+              </div>
+            </div>
+            <div class="card-group" id="sync-first-choice-group" hidden>
+              <div class="card-row">
+                <div class="row-info">
+                  <div class="row-label">Choose the starting copy</div>
+                  <div class="row-desc">This happens once. The chosen computer's data becomes version 1. The other computer replaces its local data with it.</div>
+                </div>
+                <div class="control-group">
+                  <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-first-this">Use this computer as the starting copy</button>
+                  <button class="btn nb-btn" id="btn-sync-first-other">Use the other computer as the starting copy</button>
+                </div>
+              </div>
+            </div>
+            <div class="card-group">
+              <div class="card-row">
+                <div class="row-info">
+                  <div class="row-label">Unlink</div>
+                  <div class="row-desc">Remove the link on both computers. The other computer is refused on its next sync. Local data stays on both computers.</div>
+                </div>
+                <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-sync-unlink">Unlink</button>
+              </div>
+            </div>
+          </div>
+          <div id="sync-message" style="font-size: 12px; color: var(--text-secondary); margin-top: 8px;"></div>
         </div>
 
         <!-- SECTION: Site data & permissions -->

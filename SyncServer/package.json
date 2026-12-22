@@ -1,0 +1,13 @@
+{
+  "name": "napture-sync-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Napture Sync locker (sync.napture.xyz): a small dependency-free Node server that stores one pair row and encrypted change pieces.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}
