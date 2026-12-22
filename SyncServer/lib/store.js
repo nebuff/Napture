@@ -1,0 +1,223 @@
+'use strict';
+
+// Small JSON-file store for the Napture Sync locker.
+// It keeps only pair rows and encrypted change pieces. It never sees keys or
+// plaintext, so every piece is treated as an opaque string.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+class SyncStore {
+  constructor(options = {}) {
+    this.file = options.file || path.join(options.dataDir || '.', 'sync.json');
+    this.now = typeof options.now === 'function' ? options.now : () => Date.now();
+    this.pairTtlMs = options.pairTtlMs || 240 * 24 * 60 * 60 * 1000;
+    this.linkTtlMs = options.linkTtlMs || 10 * 60 * 1000;
+    this.data = this._load();
+  }
+
+  _load() {
+    try {
+      const raw = fs.readFileSync(this.file, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.pairs && typeof parsed.pairs === 'object') {
+        return parsed;
+      }
+    } catch (e) {
+      if (e && e.code !== 'ENOENT') {
+        console.error('[sync-server] Could not read data file:', e.message);
+      }
+    }
+    return { pairs: {} };
+  }
+
+  _save() {
+    const dir = path.dirname(this.file);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = this.file + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+    fs.writeFileSync(tmp, JSON.stringify(this.data), 'utf8');
+    fs.renameSync(tmp, this.file);
+  }
+
+  cleanup() {
+    return this.cleanupExpired();
+  }
+
+  cleanupExpired() {
+    const now = this.now();
+    let removed = 0;
+    for (const [pairId, pair] of Object.entries(this.data.pairs)) {
+      const pending = Array.isArray(pair.devices) && pair.devices.length < 2;
+      const deadline = pending
+        ? (pair.createdAt || 0) + this.linkTtlMs
+        : (pair.lastUsedAt || pair.createdAt || 0) + this.pairTtlMs;
+      if (now > deadline) {
+        delete this.data.pairs[pairId];
+        removed += 1;
+      }
+    }
+    if (removed > 0) this._save();
+    return removed;
+  }
+
+  _expirePair(pairId) {
+    const pair = this.data.pairs[pairId];
+    if (!pair) return null;
+    const now = this.now();
+    const pending = Array.isArray(pair.devices) && pair.devices.length < 2;
+    const deadline = pending
+      ? (pair.createdAt || 0) + this.linkTtlMs
+      : (pair.lastUsedAt || pair.createdAt || 0) + this.pairTtlMs;
+    if (now > deadline) {
+      delete this.data.pairs[pairId];
+      this._save();
+      return null;
+    }
+    return pair;
+  }
+
+  createPair(input) {
+    this.cleanupExpired();
+    const pairId = input.pairId;
+    if (this.data.pairs[pairId]) {
+      const error = new Error('Pair already exists');
+      error.code = 'PAIR_EXISTS';
+      throw error;
+    }
+    const now = this.now();
+    const pair = {
+      pairId,
+      devices: [{ id: input.deviceId, name: input.deviceName }],
+      codeHash: input.codeHash,
+      createdAt: now,
+      lastUsedAt: now,
+      lastEntryNumber: 0,
+      pieces: []
+    };
+    this.data.pairs[pairId] = pair;
+    this._save();
+    return pair;
+  }
+
+  claimPair(input) {
+    this.cleanupExpired();
+    const now = this.now();
+    for (const pair of Object.values(this.data.pairs)) {
+      if (!pair || pair.devices.length !== 1) continue;
+      if (!pair.codeHash || pair.codeHash !== input.codeHash) continue;
+      if (now > (pair.createdAt || 0) + this.linkTtlMs) continue;
+      if (pair.devices[0].id === input.deviceId) continue;
+      pair.devices.push({ id: input.deviceId, name: input.deviceName });
+      pair.codeHash = null;
+      pair.linkedAt = now;
+      pair.lastUsedAt = now;
+      this._save();
+      return pair;
+    }
+    return null;
+  }
+
+  getPair(pairId) {
+    this.cleanupExpired();
+    return this._expirePair(pairId);
+  }
+
+  getPairForDevice(pairId, deviceId) {
+    const pair = this.getPair(pairId);
+    if (!pair) return null;
+    if (!Array.isArray(pair.devices) || !pair.devices.some((device) => device.id === deviceId)) return null;
+    return pair;
+  }
+
+  addEntries(pairId, deviceId, entries) {
+    const pair = this.getPairForDevice(pairId, deviceId);
+    if (!pair) return null;
+    if (pair.devices.length < 2) return { error: 'NOT_LINKED' };
+    const now = this.now();
+    const numbers = [];
+    for (const data of entries) {
+      pair.lastEntryNumber = (pair.lastEntryNumber || 0) + 1;
+      pair.pieces.push({
+        number: pair.lastEntryNumber,
+        deviceId,
+        data,
+        seenBy: [deviceId]
+      });
+      numbers.push(pair.lastEntryNumber);
+    }
+    pair.lastUsedAt = now;
+    this._save();
+    return { numbers, lastEntryNumber: pair.lastEntryNumber };
+  }
+
+  getEntries(pairId, deviceId, since) {
+    const pair = this.getPairForDevice(pairId, deviceId);
+    if (!pair) return null;
+    if (pair.devices.length < 2) return { error: 'NOT_LINKED' };
+    pair.lastUsedAt = this.now();
+    this._save();
+    const from = Number.isFinite(since) && since > 0 ? since : 0;
+    const entries = (pair.pieces || [])
+      .filter((piece) => piece.number > from && piece.deviceId !== deviceId)
+      .sort((a, b) => a.number - b.number)
+      .map((piece) => ({ number: piece.number, deviceId: piece.deviceId, data: piece.data }));
+    return {
+      entries,
+      lastEntryNumber: pair.lastEntryNumber || 0,
+      lastUsedAt: pair.lastUsedAt
+    };
+  }
+
+  confirm(pairId, deviceId, upTo) {
+    const pair = this.getPairForDevice(pairId, deviceId);
+    if (!pair) return null;
+    if (pair.devices.length < 2) return { error: 'NOT_LINKED' };
+    const limit = Number.isFinite(upTo) ? upTo : 0;
+    let dropped = 0;
+    const kept = [];
+    for (const piece of pair.pieces || []) {
+      if (piece.number <= limit && piece.deviceId !== deviceId) {
+        if (!Array.isArray(piece.seenBy)) piece.seenBy = [piece.deviceId];
+        if (!piece.seenBy.includes(deviceId)) piece.seenBy.push(deviceId);
+      }
+      if (piece.deviceId !== deviceId && Array.isArray(piece.seenBy) && piece.seenBy.length >= 2) {
+        dropped += 1;
+        continue;
+      }
+      kept.push(piece);
+    }
+    pair.pieces = kept;
+    pair.lastUsedAt = this.now();
+    this._save();
+    return {
+      ok: true,
+      dropped,
+      lastEntryNumber: pair.lastEntryNumber || 0,
+      lastUsedAt: pair.lastUsedAt
+    };
+  }
+
+  unlink(pairId, deviceId) {
+    const pair = this.getPairForDevice(pairId, deviceId);
+    if (!pair) return false;
+    delete this.data.pairs[pairId];
+    this._save();
+    return true;
+  }
+
+  getPairStatus(pairId, deviceId) {
+    const pair = this.getPairForDevice(pairId, deviceId);
+    if (!pair) return null;
+    return {
+      pairId: pair.pairId,
+      devices: pair.devices.map((device) => ({ id: device.id, name: device.name })),
+      linked: pair.devices.length === 2,
+      lastEntryNumber: pair.lastEntryNumber || 0,
+      lastUsedAt: pair.lastUsedAt,
+      createdAt: pair.createdAt
+    };
+  }
+}
+
+module.exports = { SyncStore };

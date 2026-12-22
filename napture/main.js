@@ -8936,101 +8936,36 @@ require('./main/ipc/history')({
   clearAllHistory
 });
 
-// --- Napture Zero-Knowledge Sync IPC Handlers ---
-async function getCookiesForSync() {
-  try {
-    const { session } = require('electron');
-    if (session && session.defaultSession) {
-      const cookies = await session.defaultSession.cookies.get({});
-      return cookies.map(c => {
-        const domainClean = (c.domain || '').replace(/^\./, '');
-        const protocol = c.secure ? 'https://' : 'http://';
-        const url = domainClean ? `${protocol}${domainClean}${c.path || '/'}` : 'http://localhost/';
-        return {
-          url,
-          name: c.name,
-          value: c.value,
-          domain: c.domain,
-          hostOnly: Boolean(c.hostOnly),
-          path: c.path || '/',
-          secure: Boolean(c.secure),
-          httpOnly: Boolean(c.httpOnly),
-          session: Boolean(c.session),
-          expirationDate: c.expirationDate,
-          sameSite: (['unspecified', 'no_restriction', 'lax', 'strict'].includes(c.sameSite)) ? c.sameSite : 'unspecified'
-        };
-      });
-    }
-  } catch (e) {
-    console.error('Failed to get cookies for sync:', e);
-  }
-  return [];
-}
-
-let isImportingCookies = false;
-async function applyCookiesFromSync(cookies) {
-  if (!Array.isArray(cookies) || cookies.length === 0) return;
-  const { session } = require('electron');
-  if (!session || !session.defaultSession) return;
-
-  isImportingCookies = true;
-  try {
-    for (const c of cookies) {
-      if (!c || !c.name || (!c.domain && !c.url)) continue;
-      const domainClean = (c.domain || '').replace(/^\./, '');
-      const isHostOnly = Boolean(c.hostOnly || !c.domain);
-      const isPrefixHost = c.name && c.name.startsWith('__Host-');
-      const isPrefixSecure = c.name && c.name.startsWith('__Secure-');
-      const isSecure = Boolean(c.secure) || isPrefixHost || isPrefixSecure || c.sameSite === 'no_restriction';
-      const protocol = isSecure ? 'https://' : 'http://';
-      const path = c.path || '/';
-      const url = c.url || (domainClean ? `${protocol}${domainClean}${path.startsWith('/') ? path : '/' + path}` : 'http://localhost/');
-
-      const cookieDetails = {
-        url: url,
-        name: c.name,
-        value: c.value,
-        path: path,
-        secure: isSecure,
-        httpOnly: Boolean(c.httpOnly),
-        sameSite: (['unspecified', 'no_restriction', 'lax', 'strict'].includes(c.sameSite)) ? c.sameSite : 'unspecified'
-      };
-
-      // In Electron cookies.set, domain must NOT start with a dot, and must not be set for hostOnly or __Host- cookies
-      if (!isHostOnly && !isPrefixHost && domainClean) {
-        cookieDetails.domain = domainClean;
-      }
-
-      if (!c.session && typeof c.expirationDate === 'number' && c.expirationDate > (Date.now() / 1000)) {
-        cookieDetails.expirationDate = c.expirationDate;
-      }
-
-      try {
-        await session.defaultSession.cookies.set(cookieDetails);
-      } catch (err) {
-        try {
-          delete cookieDetails.domain;
-          await session.defaultSession.cookies.set(cookieDetails);
-        } catch (e2) {}
-      }
-    }
-    await session.defaultSession.cookies.flushStore();
-  } catch (e) {
-    console.error('Error applying synced cookies:', e);
-  } finally {
-    setTimeout(() => { isImportingCookies = false; }, 1000);
-  }
-}
-syncEngine.setCookiesImporter(applyCookiesFromSync);
-
+// --- Napture Sync v1 wiring ---
 let userSyncDebounceTimer = null;
 function scheduleDebouncedSyncPush() {
   clearTimeout(userSyncDebounceTimer);
   userSyncDebounceTimer = setTimeout(() => {
-    syncEngine.pushData(getCookiesForSync).catch(() => {});
+    syncEngine.syncNow().catch(() => {});
   }, 2000);
 }
 setHistoryChangeListener(scheduleDebouncedSyncPush);
+
+// The installed extensions list syncs by id. A remote list installs missing
+// extensions and removes ones it no longer lists.
+syncEngine.setExtensionsAdapter({
+  get: () => extensionHost.list().map((ext) => ({ id: ext.id, name: ext.name, version: ext.version })),
+  apply: async (desired) => {
+    const wanted = new Map((desired || []).map((ext) => [ext.id, ext]));
+    const current = extensionHost.list();
+    for (const ext of current) {
+      if (!wanted.has(ext.id)) {
+        try { await extensionHost.remove(ext.id); } catch (e) {}
+      }
+    }
+    for (const ext of wanted.values()) {
+      try {
+        if (!extensionHost.getDescriptor(ext.id)) await extensionHost.installFromStore(ext.id);
+      } catch (e) {}
+    }
+    broadcastExtensionsChanged();
+  }
+});
 
 // Configure real-time sync broadcast to all active windows
 syncEngine.setSyncUpdateNotifier((data) => {
@@ -9072,11 +9007,10 @@ syncEngine.setSyncUpdateNotifier((data) => {
   });
 });
 
-// Zero-knowledge sync IPC.
+// Napture Sync v1 IPC.
 require('./main/ipc/sync')({
   ipcMain,
-  syncEngine,
-  getCookiesForSync
+  syncEngine
 });
 
 // Grimoire link: a paired Kindle running Grimoire, its notebooks, and napture://grimoire.
@@ -10278,14 +10212,6 @@ app.whenReady().then(async () => {
     registerCookieConsentPreload(targetSession);
     networkLimiter.attachSession(targetSession);
 
-    // Cookie sync follows the browser's main profile; container cookie jars are
-    // intentionally local to this device, just like Firefox containers.
-    if (isDefaultSession && targetSession.cookies) {
-      targetSession.cookies.on('changed', () => {
-        if (isImportingCookies) return;
-        scheduleDebouncedSyncPush();
-      });
-    }
   }
 
   configureContainerSession = (targetSession) => configureSession(targetSession, false);
@@ -10324,7 +10250,7 @@ app.whenReady().then(async () => {
   try { setupPending = getSetting('onboardingComplete', true) === false; } catch (e) {}
   if (!setupPending || !openOnboardingWindow()) createBrowserWindow();
 
-  // Start background sync listener
+  // Start background sync listener.
   syncEngine.startBackgroundSync();
 
   // The detached-window pool is intentionally not pre-warmed at startup: a

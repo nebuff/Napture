@@ -73,7 +73,9 @@ const expectedKeys = {
       'onSystemPageThemeChanged', 'onUpdateDownloadProgress', 'onUpdateDownloadState', 'openExternal',
       'openGrimoireShelf', 'openNetWatchBlocklist', 'replayTour', 'resetAllData', 'resetAllSettings',
       'saveBookmarksTree', 'saveSetting', 'selectDownloadDirectory', 'setBlockAiSiteRules',
-      'setContainerSite', 'setSiteAdblockAllowlist', 'triggerToolbarCustomize', 'updateContainer'
+      'setContainerSite', 'setSiteAdblockAllowlist', 'syncCheckLink', 'syncChooseFirstSync',
+      'syncCreateLinkCode', 'syncGetStatus', 'syncJoinLinkCode', 'syncNow', 'syncUnlink',
+      'triggerToolbarCustomize', 'updateContainer'
     ],
     'tour-thanks-preload.js': ['windowClose'],
     'updater-preload.js': [

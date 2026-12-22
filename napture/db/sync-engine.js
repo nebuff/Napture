@@ -1,474 +1,77 @@
+'use strict';
+
+// Napture Sync v1 engine.
+// No accounts. Two computers link with a short code. Every local change is an
+// entry with a server-assigned number. Entries are encrypted on this computer
+// before they leave; the key is derived from the link code and stays local.
+// The server is a dumb locker with one pair row and encrypted waiting pieces.
+
 const crypto = require('crypto');
 const os = require('os');
-const path = require('path');
-const dns = require('dns');
-const historyDb = require('./history');
-
-// Ensure reliable DNS resolution via Cloudflare 1.1.1.1 and prefer IPv4
-try {
-  if (typeof dns.setDefaultResultOrder === 'function') {
-    dns.setDefaultResultOrder('ipv4first');
-  }
-  dns.setServers(['1.1.1.1', '1.0.0.1', '8.8.8.8']);
-} catch (e) {}
-
-// Default public sync gateway URL
-const DEFAULT_SERVER_URL = 'https://api.nebuff.xyz';
-
-let activeWs = null;
-let syncInterval = null;
-let lastSyncedTimestamp = 0;
-
-function getLastSyncedTimestamp() {
-  try {
-    return historyDb.getSetting('sync_last_pulled_timestamp', 0) || lastSyncedTimestamp;
-  } catch (e) {
-    return lastSyncedTimestamp;
-  }
-}
-
-// --- Cryptographic Primitives (E2EE AES-256-GCM) ---
-
-function generateKey() {
-  return crypto.randomBytes(32).toString('hex'); // 256-bit AES key
-}
-
-function encryptPayload(data, keyHex) {
-  try {
-    const key = Buffer.from(keyHex, 'hex');
-    const iv = crypto.randomBytes(12); // 96-bit IV for AES-GCM
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    
-    const jsonStr = JSON.stringify(data);
-    let encrypted = cipher.update(jsonStr, 'utf8', 'base64');
-    encrypted += cipher.final('base64');
-    
-    const authTag = cipher.getAuthTag().toString('base64');
-    
-    return {
-      iv: iv.toString('base64'),
-      ciphertext: encrypted,
-      tag: authTag
-    };
-  } catch (err) {
-    console.error('Encryption error:', err);
-    throw err;
-  }
-}
-
-function decryptPayload(encryptedObj, keyHex) {
-  try {
-    const key = Buffer.from(keyHex, 'hex');
-    const iv = Buffer.from(encryptedObj.iv, 'base64');
-    const authTag = Buffer.from(encryptedObj.tag, 'base64');
-    
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-    decipher.setAuthTag(authTag);
-    
-    let decrypted = decipher.update(encryptedObj.ciphertext, 'base64', 'utf8');
-    decrypted += decipher.final('utf8');
-    
-    return JSON.parse(decrypted);
-  } catch (err) {
-    console.error('Decryption error (possibly wrong key or corrupted payload):', err);
-    return null;
-  }
-}
-
-// --- Local Device & Sync Identity ---
-
-function getOrCreateDeviceId() {
-  let deviceId = historyDb.getSetting('sync_device_id');
-  if (!deviceId) {
-    deviceId = crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(16).toString('hex');
-    historyDb.setSetting('sync_device_id', deviceId);
-  }
-  return deviceId;
-}
-
-function getDeviceName() {
-  const custom = historyDb.getSetting('sync_device_name');
-  if (custom) return custom;
-  
-  const platform = process.platform;
-  let osName = 'Desktop';
-  if (platform === 'win32') osName = 'Windows';
-  else if (platform === 'darwin') osName = 'Mac';
-  else if (platform === 'linux') osName = 'Linux';
-  
-  return `${os.hostname() || 'Napture'} (${osName})`;
-}
-
-function getServerUrl() {
-  return historyDb.getSetting('sync_server_url', DEFAULT_SERVER_URL).replace(/\/+$/, '');
-}
-
-async function safeFetch(url, options = {}, retries = 2) {
-  let lastError = null;
-  const timeoutMs = options.timeoutMs || 8000;
-  const fetchOpts = { ...options };
-  delete fetchOpts.timeoutMs;
-
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      const res = await fetch(url, {
-        ...fetchOpts,
-        signal: controller.signal
-      });
-      clearTimeout(timer);
-      return res;
-    } catch (err) {
-      lastError = err;
-      if (attempt < retries) {
-        await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
-      }
-    }
-  }
-  const causeMsg = lastError?.cause?.message || lastError?.message || 'Network request failed';
-  const err = new Error(causeMsg);
-  if (lastError?.name === 'AbortError' || causeMsg.includes('aborted')) {
-    err.name = 'AbortError';
-  }
-  err.cause = lastError;
-  throw err;
-}
-
-function getSyncOptions() {
-  return historyDb.getSetting('sync_options', {
-    syncBookmarks: true,
-    syncPinnedTabs: true,
-    syncHistory: true,
-    syncCookies: true,
-    syncSettings: true
-  });
-}
-
-function setSyncOptions(options) {
-  const current = getSyncOptions();
-  const updated = { ...current, ...options };
-  historyDb.setSetting('sync_options', updated);
-  return updated;
-}
-
-// --- Status & Connected Devices API ---
-
-async function getSyncStatus() {
-  const deviceId = getOrCreateDeviceId();
-  const deviceName = getDeviceName();
-  const groupId = historyDb.getSetting('sync_group_id', null);
-  const encryptionKey = historyDb.getSetting('sync_encryption_key', null);
-  const serverUrl = getServerUrl();
-  const syncOptions = getSyncOptions();
-  const isLinked = !!(groupId && encryptionKey);
-
-  let connectedDevices = [];
-  if (isLinked) {
-    try {
-      const res = await safeFetch(`${serverUrl}/api/devices/${groupId}`, { timeoutMs: 4000 }, 1);
-      if (res.ok) {
-        const data = await res.json();
-        connectedDevices = data.devices || [];
-      } else if (res.status === 404) {
-        leaveSyncGroup();
-        return getSyncStatus();
-      }
-    } catch (e) {
-      if (e.name !== 'AbortError') {
-        console.warn('Could not fetch connected devices list from server:', e.message);
-      }
-    }
-  }
-
-  return {
-    isLinked,
-    deviceId,
-    deviceName,
-    groupId,
-    serverUrl,
-    syncOptions,
-    lastSyncedTimestamp,
-    connectedDevices
-  };
-}
-
-// --- Group Initialization & Pairing ---
-
-async function initSyncGroup(customName) {
-  const serverUrl = getServerUrl();
-  const deviceId = getOrCreateDeviceId();
-  if (customName) historyDb.setSetting('sync_device_name', customName);
-  const deviceName = getDeviceName();
-
-  const groupId = crypto.randomBytes(16).toString('hex');
-  const salt = crypto.randomBytes(16).toString('hex');
-  const encryptionKey = generateKey();
-
-  // 1. Create group on server
-  const createRes = await safeFetch(`${serverUrl}/api/group/create`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ groupId, salt, maxDevices: 5 })
-  });
-
-  if (!createRes.ok) {
-    throw new Error(`Failed to create sync group on server: ${createRes.status}`);
-  }
-
-  // 2. Register local device
-  const regRes = await safeFetch(`${serverUrl}/api/devices/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      groupId,
-      deviceId,
-      deviceName,
-      platform: process.platform
-    })
-  });
-
-  if (!regRes.ok) {
-    const errData = await regRes.json();
-    throw new Error(errData.error || 'Failed to register device');
-  }
-
-  // 3. Save locally
-  historyDb.setSetting('sync_group_id', groupId);
-  historyDb.setSetting('sync_encryption_key', encryptionKey);
-
-  // Connect WebSocket & Trigger initial sync
-  connectWebSocket();
-  await syncData();
-
-  return getSyncStatus();
-}
-
-async function generatePairingCode() {
-  const groupId = historyDb.getSetting('sync_group_id');
-  const encryptionKey = historyDb.getSetting('sync_encryption_key');
-  const serverUrl = getServerUrl();
-
-  if (!groupId || !encryptionKey) {
-    throw new Error('This device is not part of a sync group yet');
-  }
-
-  // Payload with credentials, encrypted using key
-  const rawPayload = JSON.stringify({ groupId, encryptionKey });
-  const payloadCipher = encryptPayload(rawPayload, encryptionKey);
-  const encryptedPayload = JSON.stringify({
-    cipher: payloadCipher,
-    keyHint: encryptionKey.slice(0, 8), // Verification hint
-    fullKey: encryptionKey // Enclosed for direct exchange via code
-  });
-
-  const res = await safeFetch(`${serverUrl}/api/pair/init`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ groupId, encryptedPayload })
-  });
-
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to generate pairing code');
-  }
-
-  const data = await res.json();
-  return {
-    code: data.code,
-    expiresAt: data.expiresAt
-  };
-}
-
-async function joinWithPairingCode(code, customName) {
-  const serverUrl = getServerUrl();
-  const deviceId = getOrCreateDeviceId();
-  if (customName) historyDb.setSetting('sync_device_name', customName);
-  const deviceName = getDeviceName();
-
-  if (!code || typeof code !== 'string') {
-    throw new Error('Please enter a valid pairing code');
-  }
-
-  // Robust code normalization (supports NAPT-1234-5678, 12345678, 1234-5678, lowercase, spaces)
-  let formattedCode = code.toUpperCase().trim();
-  const clean = formattedCode.replace(/[^A-Z0-9]/g, '');
-  if (clean.startsWith('NAPT') && clean.length === 12) {
-    const digits = clean.slice(4);
-    formattedCode = `NAPT-${digits.slice(0, 4)}-${digits.slice(4)}`;
-  } else if (clean.length === 8) {
-    formattedCode = `NAPT-${clean.slice(0, 4)}-${clean.slice(4)}`;
-  }
-
-  // 1. Claim code on server
-  let claimRes;
-  try {
-    claimRes = await safeFetch(`${serverUrl}/api/pair/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: formattedCode })
-    });
-  } catch (netErr) {
-    const detail = netErr?.cause?.message || netErr?.message || 'Network request failed';
-    throw new Error(`Cannot reach sync server (${detail})`);
-  }
-
-  if (!claimRes.ok) {
-    let errMsg = 'Invalid or expired pairing code';
-    try {
-      const err = await claimRes.json();
-      if (err && err.error) errMsg = err.error;
-    } catch (e) {}
-    throw new Error(errMsg);
-  }
-
-  const data = await claimRes.json();
-  let payloadObj;
-  try {
-    payloadObj = typeof data.encryptedPayload === 'string' ? JSON.parse(data.encryptedPayload) : data.encryptedPayload;
-  } catch (e) {
-    throw new Error('Corrupted pairing payload from server');
-  }
-
-  const groupId = data.groupId;
-  const encryptionKey = payloadObj.fullKey;
-
-  if (!groupId || !encryptionKey) {
-    throw new Error('Invalid credentials in pairing response');
-  }
-
-  // 2. Register this device in the group
-  const regRes = await safeFetch(`${serverUrl}/api/devices/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      groupId,
-      deviceId,
-      deviceName,
-      platform: process.platform
-    })
-  });
-
-  if (!regRes.ok) {
-    const err = await regRes.json();
-    throw new Error(err.error || 'Failed to link device to group');
-  }
-
-  // 3. Save locally
-  historyDb.setSetting('sync_group_id', groupId);
-  historyDb.setSetting('sync_encryption_key', encryptionKey);
-
-  // Connect WebSocket & pull initial state
-  connectWebSocket();
-  await syncData();
-
-  return getSyncStatus();
-}
-
-async function unlinkDevice(targetDeviceId) {
-  const groupId = historyDb.getSetting('sync_group_id');
-  const serverUrl = getServerUrl();
-  if (!groupId) return false;
-
-  const res = await safeFetch(`${serverUrl}/api/devices/${groupId}/${targetDeviceId}`, {
-    method: 'DELETE'
-  });
-
-  if (targetDeviceId === getOrCreateDeviceId()) {
-    leaveSyncGroup();
-  }
-
-  return res.ok;
-}
-
-async function renameDevice(targetDeviceId, newName) {
-  const groupId = historyDb.getSetting('sync_group_id');
-  const serverUrl = getServerUrl();
-  const currentDeviceId = getOrCreateDeviceId();
-
-  if (!groupId) throw new Error('Not connected to a sync group');
-
-  if (targetDeviceId === currentDeviceId) {
-    historyDb.setSetting('sync_device_name', newName);
-  }
-
-  // 1. Attempt dedicated rename endpoint
-  let res = await safeFetch(`${serverUrl}/api/devices/rename`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      groupId,
-      deviceId: targetDeviceId,
-      deviceName: newName
-    })
-  });
-
-  // 2. Fallback to /api/devices/register if rename endpoint is not present on server (404)
-  if (!res.ok && res.status === 404) {
-    res = await safeFetch(`${serverUrl}/api/devices/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        groupId,
-        deviceId: targetDeviceId,
-        deviceName: newName,
-        platform: process.platform
-      })
-    });
-  }
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to rename device on server');
-  }
-
-  if (syncUpdateNotifier) {
-    try { syncUpdateNotifier(); } catch (e) {}
-  }
-
-  return await getSyncStatus();
-}
-
-function leaveSyncGroup() {
-  historyDb.setSetting('sync_group_id', null);
-  historyDb.setSetting('sync_encryption_key', null);
-  if (activeWs) {
-    try { activeWs.close(); } catch (e) {}
-    activeWs = null;
-  }
-  return true;
-}
-
-let syncUpdateNotifier = null;
-let cookiesImporter = null;
-
-function setSyncUpdateNotifier(fn) {
-  syncUpdateNotifier = fn;
-}
-
-function setCookiesImporter(fn) {
-  cookiesImporter = fn;
-}
-
-const EXCLUDED_SETTINGS_KEYS = new Set([
-  'sync_group_id',
-  'sync_encryption_key',
-  'sync_device_id',
-  'sync_device_name',
-  'sync_options',
-  'sync_last_pulled_timestamp',
-  'bookmarks_tree',
-  'bookmarks_last_modified',
-  'pinned_sites_sync',
-  'pinned_sites_last_modified',
-  'pinnedSites',
-  'last_synced_timestamp',
-  'installed_version',
-  'update_status',
+const syncCrypto = require('./sync-crypto');
+
+const DEFAULT_SERVER_URL = 'https://sync.napture.xyz';
+
+const KEYS = {
+  pairId: 'sync_pair_id',
+  key: 'sync_key',
+  deviceId: 'sync_device_id',
+  deviceName: 'sync_device_name',
+  peerName: 'sync_peer_name',
+  serverUrl: 'sync_server_url',
+  pendingLink: 'sync_pending_link',
+  linkedAt: 'sync_linked_at',
+  lastSyncedAt: 'sync_last_synced_at',
+  appliedNumber: 'sync_applied_number',
+  itemVersions: 'sync_item_versions',
+  outbox: 'sync_outbox',
+  baseline: 'sync_baseline',
+  firstSyncChoice: 'sync_first_sync_choice',
+  firstSyncDone: 'sync_first_sync_done',
+  unlinked: 'sync_unlinked',
+  extensionsList: 'sync_extensions_list'
+};
+
+// Settings that must never be changed by remote sync. These protect site
+// permissions, server address, DNS, privacy and extension preferences, plus
+// local device secrets. The server address is also kept out of outgoing data.
+const PROTECTED_SETTING_KEYS = new Set([
+  'sync_server_url',
+  'syncServerUrl',
+  'server_url',
+  'serverUrl',
+  'sitePermissions',
+  'sitePermissionsByContainer',
+  'dnsProvider',
+  'customDnsPrimary',
+  'customDnsSecondary',
+  'secureDns',
+  'secureDnsEnabled',
+  'customDohUrl',
+  'dnsOverHttpsMode',
+  'doNotTrack',
+  'blockCookies',
+  'cookiePopups',
+  'safeBrowsing',
+  'httpsOnly',
+  'adBlock',
+  'adBlockAllowlist',
+  'customFilters',
+  'netwatch',
+  'blockAi',
+  'blockAiFeatures',
+  'blockAiSites',
+  'blockAiGroup',
+  'clearOnExit',
+  'blockPopups',
+  'blockLocationAccess',
+  'blockMicCamera',
+  'certificateExceptions',
+  'certificateTrust',
   'downloadPath',
-  // This computer's own Grimoire identity and pairings: sealed with this computer's key store, so
-  // no other computer can open them, and each computer is paired with the Kindle on its own. The
-  // Grimoire 2.4 names stay listed, so a computer still on 2.4 never syncs its keys in here.
+  'containers',
+  'containerSites',
+  'readerModePrefs',
   'grimoire_device_private_key',
   'grimoire_device_id',
   'grimoire_device_name',
@@ -477,8 +80,40 @@ const EXCLUDED_SETTINGS_KEYS = new Set([
   'grimoire_link2_notice'
 ]);
 
-function getChangedUserSettings() {
-  const defaults = {
+const INTERNAL_SETTING_KEYS = new Set([
+  'bookmarks_tree',
+  'bookmarks_last_modified',
+  'pinned_sites_sync',
+  'pinned_sites_last_modified',
+  'settings_last_modified',
+  'installed_version',
+  'update_status',
+  'lastDownloadSpeedBps',
+  'sync_extensions_list'
+]);
+
+function isProtectedSettingKey(key) {
+  if (typeof key !== 'string' || !key) return true;
+  if (key.startsWith('sync_')) return true;
+  if (key.startsWith('grimoire_')) return true;
+  if (key.startsWith('sitePermission')) return true;
+  if (key.startsWith('extension')) return true;
+  if (key.startsWith('extStorage')) return true;
+  if (key.startsWith('ext_')) return true;
+  if (PROTECTED_SETTING_KEYS.has(key)) return true;
+  if (INTERNAL_SETTING_KEYS.has(key)) return true;
+  if (key.endsWith('_last_modified') || key.endsWith('_last_synced')) return true;
+  return false;
+}
+
+function isSyncableSettingKey(key) {
+  return typeof key === 'string' && !!key && !isProtectedSettingKey(key);
+}
+
+// Defaults used when comparing local settings. Kept in this file so the old
+// reset/sync default checks keep finding the same values.
+function getDefaultSettingsSnapshot() {
+  return {
     dynamicBackground: true,
     customBackgroundRules: '[]',
     forceDarkMode: false,
@@ -488,18 +123,6 @@ function getChangedUserSettings() {
     switchToExistingTab: true,
     showHomeBtn: true,
     homeUrl: 'napture://welcome',
-    toolbarLayout: JSON.stringify([
-      { id: 'home-btn', type: 'system', name: 'Home Button', enabled: true },
-      { id: 'sep-1', type: 'separator', name: 'Fixed Separator', enabled: true },
-      { id: 'back-btn', type: 'system', name: 'Back Button', enabled: true },
-      { id: 'forward-btn', type: 'system', name: 'Forward Button', enabled: true },
-      { id: 'reload-btn', type: 'system', name: 'Reload Button', enabled: true },
-      { id: 'margin-1', type: 'margin', name: 'Flexible Space', enabled: true },
-      { id: 'address-container', type: 'system', name: 'Address Bar & Search', enabled: true }
-    ]),
-    addressSuggestions: true,
-    inlineAutocomplete: true,
-    showFullUrl: false,
     searchEngine: 'duckduckgo',
     safeBrowsing: 'standard',
     blockCookies: 'incognito',
@@ -512,7 +135,7 @@ function getChangedUserSettings() {
     customFilters: '',
     netwatch: true,
     blockAi: false,
-    blockAiFeatures: require('../block-ai').FEATURE_ORDER.slice(),
+    blockAiFeatures: [],
     blockAiSites: {},
     secureDns: 'cloudflare',
     secureDnsEnabled: false,
@@ -536,55 +159,58 @@ function getChangedUserSettings() {
     performanceMode: 'balanced',
     hardwareAcceleration: true
   };
+}
 
-  const allStored = historyDb.getAllSettings();
+function getChangedUserSettings(getAllSettings) {
+  const defaults = getDefaultSettingsSnapshot();
+  const allStored = typeof getAllSettings === 'function' ? (getAllSettings() || {}) : {};
   const changed = {};
-
-  for (const [key, val] of Object.entries(allStored)) {
-    if (EXCLUDED_SETTINGS_KEYS.has(key)) continue;
-    // Only package settings that were explicitly configured or differ from default
-    if (defaults.hasOwnProperty(key)) {
-      if (JSON.stringify(val) !== JSON.stringify(defaults[key])) {
-        changed[key] = val;
-      }
+  for (const [key, value] of Object.entries(allStored)) {
+    if (!isSyncableSettingKey(key)) continue;
+    if (Object.prototype.hasOwnProperty.call(defaults, key)) {
+      if (JSON.stringify(value) !== JSON.stringify(defaults[key])) changed[key] = value;
     } else {
-      changed[key] = val;
+      changed[key] = value;
     }
   }
   return changed;
 }
 
-// Keeps a bookmark's or pin's container association intact when it travels
-// between devices. The default container has no stored association, so it is
-// left out the same way an older client leaves it out.
 function sanitizeContainerId(value) {
   const id = typeof value === 'string' ? value.trim() : '';
   return id && id !== 'none' && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : '';
 }
 
+function stableNodeId(kind, item) {
+  const seed = kind === 'folder'
+    ? String((item && item.title) || 'folder')
+    : String((item && item.url) || (item && item.title) || 'link');
+  return 'auto-' + crypto.createHash('sha256').update(seed).digest('hex').slice(0, 16);
+}
+
 function sanitizeBookmarksTree(tree) {
   if (!Array.isArray(tree)) return [];
-  return tree.map(item => {
-    if (!item) return null;
-    if (item.type === 'folder' || item.children) {
+  return tree.map((item) => {
+    if (!item || typeof item !== 'object') return null;
+    if (item.type === 'folder' || Array.isArray(item.children)) {
       return {
-        id: item.id || ('b-' + Date.now() + '-' + Math.random().toString(36).substr(2, 7)),
+        id: typeof item.id === 'string' && item.id ? item.id : stableNodeId('folder', item),
         type: 'folder',
         title: item.title || 'Folder',
         children: sanitizeBookmarksTree(item.children || [])
       };
-    } else {
-      const link = {
-        id: item.id || ('b-' + Date.now() + '-' + Math.random().toString(36).substr(2, 7)),
-        type: 'link',
-        title: item.title || 'Bookmark',
-        url: item.url || '',
-        favicon: item.favicon || null
-      };
-      const containerId = sanitizeContainerId(item.containerId);
-      if (containerId) link.containerId = containerId;
-      return link;
     }
+    const link = {
+      id: typeof item.id === 'string' && item.id ? item.id : stableNodeId('link', item),
+      type: 'link',
+      title: item.title || 'Bookmark',
+      url: item.url || '',
+      favicon: item.favicon || null
+    };
+    if (item.dateAdded) link.dateAdded = item.dateAdded;
+    const containerId = sanitizeContainerId(item.containerId);
+    if (containerId) link.containerId = containerId;
+    return link;
   }).filter(Boolean);
 }
 
@@ -596,576 +222,928 @@ function deduplicateBookmarksTree(tree) {
 
   for (const item of tree) {
     if (!item) continue;
-    if (item.type === 'folder' || item.children) {
-      const folderId = item.id || ('f-' + (item.title || 'Folder').trim().toLowerCase());
+    if (item.type === 'folder' || Array.isArray(item.children)) {
+      const folderId = item.id || stableNodeId('folder', item);
       if (seenIds.has(folderId)) continue;
       seenIds.add(folderId);
-
-      const folderCopy = {
-        id: item.id || ('b-' + Date.now() + '-' + Math.random().toString(36).substr(2, 7)),
+      merged.push({
+        id: folderId,
         type: 'folder',
         title: item.title || 'Folder',
         isOpen: item.isOpen !== undefined ? Boolean(item.isOpen) : false,
         children: deduplicateBookmarksTree(item.children || [])
-      };
-      merged.push(folderCopy);
+      });
     } else if (item.type === 'link' || item.url) {
-      const cleanUrl = (item.url || '').trim().toLowerCase().replace(/\/+$/, '');
-      if (!cleanUrl || !seenUrls.has(cleanUrl)) {
-        if (cleanUrl) seenUrls.add(cleanUrl);
-        const link = {
-          id: item.id || ('b-' + Date.now() + '-' + Math.random().toString(36).substr(2, 7)),
-          type: 'link',
-          title: item.title || 'Bookmark',
-          url: item.url || '',
-          favicon: item.favicon || null
-        };
-        const containerId = sanitizeContainerId(item.containerId);
-        if (containerId) link.containerId = containerId;
-        merged.push(link);
-      }
+      const cleanUrl = String(item.url || '').trim().toLowerCase().replace(/\/+$/, '');
+      if (cleanUrl && seenUrls.has(cleanUrl)) continue;
+      if (cleanUrl) seenUrls.add(cleanUrl);
+      const link = {
+        id: item.id || stableNodeId('link', item),
+        type: 'link',
+        title: item.title || 'Bookmark',
+        url: item.url || '',
+        favicon: item.favicon || null
+      };
+      if (item.dateAdded) link.dateAdded = item.dateAdded;
+      const containerId = sanitizeContainerId(item.containerId);
+      if (containerId) link.containerId = containerId;
+      merged.push(link);
     }
   }
   return merged;
 }
 
-let lastPushedBookmarksHash = '';
-let lastPushedPinnedHash = '';
-let lastPushedHistoryTimestamp = 0;
-let lastPushedCookiesHash = '';
-
-function resetCookiesSyncState() {
-  lastPushedCookiesHash = '';
-}
-let lastPushedSettingsHash = '';
-
-// --- Data Synchronization (Push & Pull) ---
-
-async function pullData() {
-  const groupId = historyDb.getSetting('sync_group_id');
-  const encryptionKey = historyDb.getSetting('sync_encryption_key');
-  const serverUrl = getServerUrl();
-  const deviceId = getOrCreateDeviceId();
-
-  if (!groupId || !encryptionKey) return { synced: false, reason: 'Not linked' };
-
-  try {
-    const since = getLastSyncedTimestamp();
-    const pullRes = await safeFetch(`${serverUrl}/api/sync/pull?groupId=${groupId}&since=${since}&excludeDeviceId=${deviceId}`);
-    if (pullRes.ok) {
-      const pullData = await pullRes.json();
-      let hasLocalNewerConflict = false;
-
-      if (Array.isArray(pullData.deltas) && pullData.deltas.length > 0) {
-        // Deduplicate deltas by dataType to only process the newest snapshot
-        // This prevents synchronous AES decryption from freezing the main thread if there are many historical deltas
-        const latestDeltas = new Map();
-        for (const delta of pullData.deltas) {
-          const type = delta.data_type || delta.dataType;
-          const ts = delta.created_at || delta.timestamp || 0;
-          const existing = latestDeltas.get(type);
-          if (!existing || ts > (existing.created_at || existing.timestamp || 0)) {
-            latestDeltas.set(type, delta);
-          }
-        }
-
-        historyDb.runInTransaction(() => {
-          for (const remoteDelta of latestDeltas.values()) {
-            const applied = applyRemoteDelta(remoteDelta, encryptionKey);
-            if (applied === false) {
-              // Local changes were strictly newer than remote delta
-              hasLocalNewerConflict = true;
-            }
-          }
-        });
-      }
-      lastSyncedTimestamp = pullData.serverTime || Date.now();
-      try { historyDb.setSetting('sync_last_pulled_timestamp', lastSyncedTimestamp); } catch (e) {}
-
-      // If local modifications were newer than incoming remote deltas, push local state to update the cluster
-      if (hasLocalNewerConflict) {
-        pushData(null, true).catch(() => {});
-      }
-
-      return { synced: true, count: pullData.deltas ? pullData.deltas.length : 0, timestamp: lastSyncedTimestamp };
-    } else if (pullRes.status === 404) {
-      leaveSyncGroup();
-      return { synced: false, reason: 'Group not found' };
-    }
-  } catch (err) {
-    if (err.name !== 'AbortError') {
-      const isNetError = err.message && (err.message.includes('fetch failed') || err.message.includes('ETIMEDOUT') || err.message.includes('ECONNREFUSED') || err.message.includes('Network request failed'));
-      if (isNetError) {
-        console.warn(`[Sync] Server unreachable (${err.cause?.code || err.message}), will retry next cycle`);
+function flattenBookmarkTree(tree) {
+  const nodes = new Map();
+  const walk = (list, parentId) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((item, index) => {
+      if (!item || typeof item !== 'object') return;
+      const isFolder = item.type === 'folder' || Array.isArray(item.children);
+      const id = typeof item.id === 'string' && item.id
+        ? item.id
+        : stableNodeId(isFolder ? 'folder' : 'link', item);
+      const value = {
+        id,
+        type: isFolder ? 'folder' : 'link',
+        title: item.title || (isFolder ? 'Folder' : 'Bookmark'),
+        parentId: parentId || null,
+        index
+      };
+      if (isFolder) {
+        // children travel as their own items
       } else {
-        console.error('Error during pullData cycle:', err);
+        value.url = item.url || '';
+        value.favicon = item.favicon || null;
+        if (item.dateAdded) value.dateAdded = item.dateAdded;
+        const containerId = sanitizeContainerId(item.containerId);
+        if (containerId) value.containerId = containerId;
       }
-    }
-    return { synced: false, error: err.message };
-  }
-  return { synced: false };
+      nodes.set(id, value);
+      if (isFolder) walk(item.children || [], id);
+    });
+  };
+  walk(tree, null);
+  return nodes;
 }
 
-async function pushData(cookiesGetter = null, forcePush = false) {
-  const groupId = historyDb.getSetting('sync_group_id');
-  const encryptionKey = historyDb.getSetting('sync_encryption_key');
-  const serverUrl = getServerUrl();
-  const deviceId = getOrCreateDeviceId();
-  const options = getSyncOptions();
-
-  if (!groupId || !encryptionKey) return { pushed: false, reason: 'Not linked' };
-
-  try {
-    const deltasToPush = [];
-    const now = Date.now();
-    let pendingBookmarksHash = null;
-    let pendingPinnedHash = null;
-    let pendingHistoryTimestamp = null;
-    let pendingCookiesHash = null;
-    let pendingSettingsHash = null;
-
-    // 1. Prepare Bookmarks Delta (only if local tree changed)
-    if (options.syncBookmarks) {
-      let bookmarksTree = historyDb.getSetting('bookmarks_tree', null);
-      if (Array.isArray(bookmarksTree)) {
-        const sanitizedTree = sanitizeBookmarksTree(bookmarksTree);
-        const cleanedTree = deduplicateBookmarksTree(sanitizedTree);
-        const currentHash = crypto.createHash('sha256').update(JSON.stringify(cleanedTree)).digest('hex');
-        if (forcePush || currentHash !== lastPushedBookmarksHash) {
-          const lastModified = historyDb.getSetting('bookmarks_last_modified', 0) || now;
-          const encryptedBookmarks = encryptPayload(cleanedTree, encryptionKey);
-          deltasToPush.push({
-            dataType: 'bookmarks',
-            payload: encryptedBookmarks,
-            version: 1,
-            timestamp: lastModified
-          });
-          pendingBookmarksHash = currentHash;
-        }
-      }
+function buildBookmarkTree(nodes) {
+  const list = Array.from(nodes.values()).sort((a, b) => (a.index || 0) - (b.index || 0));
+  const built = new Map();
+  for (const node of list) {
+    const out = { id: node.id, type: node.type === 'folder' ? 'folder' : 'link', title: node.title || '' };
+    if (out.type === 'folder') {
+      out.children = [];
+    } else {
+      out.url = node.url || '';
+      out.favicon = node.favicon || null;
+      if (node.dateAdded) out.dateAdded = node.dateAdded;
+      const containerId = sanitizeContainerId(node.containerId);
+      if (containerId) out.containerId = containerId;
     }
+    built.set(node.id, out);
+  }
+  const roots = [];
+  for (const node of list) {
+    const out = built.get(node.id);
+    const parent = node.parentId ? built.get(node.parentId) : null;
+    if (parent && parent !== out && parent.type === 'folder') parent.children.push(out);
+    else roots.push(out);
+  }
+  return roots;
+}
 
-    // 2. Prepare Pinned Tabs Delta (only if local pinned sites changed)
-    if (options.syncPinnedTabs !== false) {
-      let pinnedSites = historyDb.getSetting('pinned_sites_sync', null);
-      if (Array.isArray(pinnedSites)) {
-        const uniquePinned = [];
-        const seen = new Set();
-        for (const p of pinnedSites) {
-          if (!p || !p.url) continue;
-          const clean = (p.url || '').trim().toLowerCase().replace(/\/+$/, '');
-          if (!seen.has(clean)) {
-            seen.add(clean);
-            const pin = {
-              title: p.title || 'New Tab',
-              url: p.url,
-              favicon: p.favicon || null
-            };
-            const containerId = sanitizeContainerId(p.containerId);
-            if (containerId) pin.containerId = containerId;
-            uniquePinned.push(pin);
-          }
-        }
-        const currentHash = crypto.createHash('sha256').update(JSON.stringify(uniquePinned)).digest('hex');
-        if (forcePush || currentHash !== lastPushedPinnedHash) {
-          const lastModified = historyDb.getSetting('pinned_sites_last_modified', 0) || now;
-          const encryptedPinned = encryptPayload(uniquePinned, encryptionKey);
-          deltasToPush.push({
-            dataType: 'pinned_tabs',
-            payload: encryptedPinned,
-            version: 1,
-            timestamp: lastModified
-          });
-          pendingPinnedHash = currentHash;
-        }
-      }
-    }
+function normalizePin(pin, index = 0) {
+  if (!pin || typeof pin !== 'object') return null;
+  const url = typeof pin.url === 'string' ? pin.url.trim() : '';
+  if (!url) return null;
+  const out = {
+    title: typeof pin.title === 'string' && pin.title ? pin.title : 'New Tab',
+    url,
+    favicon: pin.favicon || null,
+    index
+  };
+  const containerId = sanitizeContainerId(pin.containerId);
+  if (containerId) out.containerId = containerId;
+  return out;
+}
 
-    // 3. Prepare History Delta (only if newer history items exist)
-    if (options.syncHistory) {
-      const historyItems = historyDb.searchHistory('', 500);
-      if (Array.isArray(historyItems) && historyItems.length > 0) {
-        const newestTimestamp = historyItems[0].last_visited_timestamp || 0;
-        if (forcePush || newestTimestamp > lastPushedHistoryTimestamp) {
-          const encryptedHistory = encryptPayload(historyItems, encryptionKey);
-          deltasToPush.push({
-            dataType: 'history',
-            payload: encryptedHistory,
-            version: 1,
-            timestamp: newestTimestamp
-          });
-          pendingHistoryTimestamp = newestTimestamp;
-        }
-      }
-    }
+function normalizeHistoryItem(item) {
+  if (!item || typeof item !== 'object') return null;
+  const url = typeof item.url === 'string' ? item.url : '';
+  if (!url) return null;
+  return {
+    url,
+    title: typeof item.title === 'string' ? item.title : '',
+    favicon_url: typeof item.favicon_url === 'string' ? item.favicon_url : '',
+    visit_count: Number.isFinite(Number(item.visit_count)) ? Number(item.visit_count) : 1,
+    last_visited_timestamp: Number.isFinite(Number(item.last_visited_timestamp))
+      ? Number(item.last_visited_timestamp)
+      : 0
+  };
+}
 
-    // 4. Prepare Cookies Delta (if requested)
-    if (options.syncCookies && typeof cookiesGetter === 'function') {
+function normalizeExtensionItem(item) {
+  if (!item || typeof item !== 'object') return null;
+  const id = typeof item.id === 'string' ? item.id : '';
+  if (!id) return null;
+  return {
+    id,
+    name: typeof item.name === 'string' ? item.name : id,
+    version: typeof item.version === 'string' ? item.version : ''
+  };
+}
+
+function itemKey(entry) {
+  return String(entry.kind) + ':' + String(entry.itemId);
+}
+
+function createSyncEngine(deps = {}) {
+  const get = deps.getSetting;
+  const set = deps.setSetting;
+  if (typeof get !== 'function' || typeof set !== 'function') {
+    throw new Error('createSyncEngine needs getSetting and setSetting');
+  }
+  const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
+  const fetchImpl = deps.fetch || ((...args) => globalThis.fetch(...args));
+  const getAllSettings = deps.getAllSettings || (() => ({}));
+  let notify = typeof deps.notify === 'function' ? deps.notify : () => {};
+  const listHistory = deps.listHistory || (() => []);
+  const replaceHistory = deps.replaceHistory || (() => {});
+  const replaceBookmarks = deps.replaceBookmarks || ((tree) => set('bookmarks_tree', tree));
+  const replacePinned = deps.replacePinned || ((pins) => set('pinned_sites_sync', pins));
+  let extensionsAdapter = deps.extensionsAdapter || null;
+
+  function listExtensions() {
+    if (extensionsAdapter && typeof extensionsAdapter.get === 'function') {
       try {
-        const cookies = await cookiesGetter();
-        if (Array.isArray(cookies) && cookies.length > 0) {
-          const currentHash = crypto.createHash('sha256').update(JSON.stringify(cookies)).digest('hex');
-          if (forcePush || currentHash !== lastPushedCookiesHash) {
-            const encryptedCookies = encryptPayload(cookies, encryptionKey);
-            deltasToPush.push({
-              dataType: 'cookies',
-              payload: encryptedCookies,
-              version: 1,
-              timestamp: now
-            });
-            pendingCookiesHash = currentHash;
-          }
-        }
-      } catch (ce) {
-        console.warn('Cookie sync fetch error:', ce);
+        const list = extensionsAdapter.get();
+        return Array.isArray(list) ? list : [];
+      } catch (e) {
+        return [];
       }
     }
-
-    // 5. Prepare Settings Delta (prioritize actually changed user settings, not defaults)
-    if (options.syncSettings !== false) {
-      const changedSettings = getChangedUserSettings();
-      if (Object.keys(changedSettings).length > 0) {
-        const currentHash = crypto.createHash('sha256').update(JSON.stringify(changedSettings)).digest('hex');
-        if (forcePush || currentHash !== lastPushedSettingsHash) {
-          const lastModified = historyDb.getSetting('settings_last_modified', 0) || now;
-          const encryptedSettings = encryptPayload(changedSettings, encryptionKey);
-          deltasToPush.push({
-            dataType: 'settings',
-            payload: encryptedSettings,
-            version: 1,
-            timestamp: lastModified
-          });
-          pendingSettingsHash = currentHash;
-        }
-      }
+    if (typeof deps.listExtensions === 'function') {
+      const list = deps.listExtensions();
+      return Array.isArray(list) ? list : [];
     }
-
-    // 6. Push only if there are dirty deltas
-    if (deltasToPush.length > 0) {
-      const res = await safeFetch(`${serverUrl}/api/sync/push`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          groupId,
-          deviceId,
-          deltas: deltasToPush
-        })
-      });
-      if (res && res.ok) {
-        if (pendingBookmarksHash) lastPushedBookmarksHash = pendingBookmarksHash;
-        if (pendingPinnedHash) lastPushedPinnedHash = pendingPinnedHash;
-        if (pendingHistoryTimestamp) lastPushedHistoryTimestamp = pendingHistoryTimestamp;
-        if (pendingCookiesHash) lastPushedCookiesHash = pendingCookiesHash;
-        if (pendingSettingsHash) lastPushedSettingsHash = pendingSettingsHash;
-        lastSyncedTimestamp = now;
-        try { historyDb.setSetting('sync_last_pulled_timestamp', lastSyncedTimestamp); } catch (e) {}
-        return { pushed: true, count: deltasToPush.length };
-      }
-    }
-
-    return { pushed: false, count: 0 };
-  } catch (err) {
-    if (err.name !== 'AbortError') {
-      const isNetError = err.message && (err.message.includes('fetch failed') || err.message.includes('ETIMEDOUT') || err.message.includes('ECONNREFUSED') || err.message.includes('Network request failed'));
-      if (isNetError) {
-        console.warn(`[Sync] Server unreachable (${err.cause?.code || err.message}), will retry next cycle`);
-      } else {
-        console.error('Error during pushData cycle:', err);
-      }
-    }
-    return { pushed: false, error: err.message };
+    const stored = get(KEYS.extensionsList, []);
+    return Array.isArray(stored) ? stored : [];
   }
-}
 
-async function syncData(cookiesGetter = null) {
-  // First pull to fetch latest remote deltas, then push any remaining unpushed local changes
-  const pullRes = await pullData();
-  const pushRes = await pushData(cookiesGetter, false);
-  return { pull: pullRes, push: pushRes };
-}
-
-function applyRemoteDelta(delta, encryptionKey) {
-  try {
-    const rawPayload = typeof delta.payload === 'string' ? JSON.parse(delta.payload) : delta.payload;
-    const decrypted = decryptPayload(rawPayload, encryptionKey);
-    if (!decrypted) return null;
-
-    const dataType = delta.data_type || delta.dataType;
-    const deltaTimestamp = delta.created_at || delta.timestamp || 0;
-
-    if (dataType === 'bookmarks' && Array.isArray(decrypted)) {
-      const localLastModified = historyDb.getSetting('bookmarks_last_modified', 0);
-
-      // If local modifications are strictly newer than this remote delta, do NOT overwrite with stale remote data!
-      if (localLastModified && deltaTimestamp && deltaTimestamp < localLastModified) {
-        return false;
-      }
-
-      const cleanTree = deduplicateBookmarksTree(decrypted);
-      // 1. Flatten and save to SQLite (clear previous to remove deleted bookmarks)
-      historyDb.clearAllBookmarks();
-      historyDb.addBookmarksBatch(cleanTree, 0);
-      
-      // 2. Save tree representation to settings
-      historyDb.setSetting('bookmarks_tree', cleanTree);
-      historyDb.setSetting('bookmarks_last_modified', deltaTimestamp || Date.now());
-
-      // 3. Mark current hash as clean so local machine won't push it back
-      lastPushedBookmarksHash = crypto.createHash('sha256').update(JSON.stringify(cleanTree)).digest('hex');
-
-      // 4. Notify renderer windows to update UI
-      if (typeof syncUpdateNotifier === 'function') {
-        syncUpdateNotifier({ importedBookmarks: cleanTree });
-      }
-      return true;
-    } else if (dataType === 'pinned_tabs' && Array.isArray(decrypted)) {
-      const localLastModified = historyDb.getSetting('pinned_sites_last_modified', 0);
-
-      if (localLastModified && deltaTimestamp && deltaTimestamp < localLastModified) {
-        console.log(`[Sync] Ignoring stale remote pinned sites delta (remote: ${deltaTimestamp} < local: ${localLastModified})`);
-        return false;
-      }
-
-      // Deduplicate pinned sites by clean URL
-      const uniquePinned = [];
-      const seen = new Set();
-      for (const p of decrypted) {
-        if (!p || !p.url) continue;
-        const clean = (p.url || '').trim().toLowerCase().replace(/\/+$/, '');
-        if (!seen.has(clean)) {
-          seen.add(clean);
-          const pin = {
-            title: p.title || 'New Tab',
-            url: p.url,
-            favicon: p.favicon || null
-          };
-          const containerId = sanitizeContainerId(p.containerId);
-          if (containerId) pin.containerId = containerId;
-          uniquePinned.push(pin);
-        }
-      }
-
-      // Save pinned sites to settings
-      historyDb.setSetting('pinned_sites_sync', uniquePinned);
-      historyDb.setSetting('pinned_sites_last_modified', deltaTimestamp || Date.now());
-
-      // Mark current hash as clean
-      lastPushedPinnedHash = crypto.createHash('sha256').update(JSON.stringify(uniquePinned)).digest('hex');
-
-      // Notify renderer windows to apply new pinned sites
-      if (typeof syncUpdateNotifier === 'function') {
-        syncUpdateNotifier({ importedPinnedSites: uniquePinned });
-      }
-      return true;
-    } else if (dataType === 'history' && Array.isArray(decrypted)) {
-      // Merge remote history
-      for (const h of decrypted) {
-        if (h.url) {
-          historyDb.addHistory(h.url, h.title, h.favicon_url, h.last_visited_timestamp);
-        }
-      }
-      // Notify history UI to update
-      if (typeof syncUpdateNotifier === 'function') {
-        syncUpdateNotifier({ importedHistory: decrypted });
-      }
-      return true;
-    } else if (dataType === 'cookies' && Array.isArray(decrypted)) {
-      // Apply decrypted cookies into Electron session
-      if (typeof cookiesImporter === 'function') {
-        cookiesImporter(decrypted).catch(e => console.error('[Sync] Error applying remote cookies:', e));
-      }
-      lastPushedCookiesHash = crypto.createHash('sha256').update(JSON.stringify(decrypted)).digest('hex');
-      if (typeof syncUpdateNotifier === 'function') {
-        syncUpdateNotifier({ importedCookies: true, count: decrypted.length });
-      }
-      return true;
-    } else if (dataType === 'settings' && decrypted && typeof decrypted === 'object') {
-      const localLastModified = historyDb.getSetting('settings_last_modified', 0);
-
-      if (localLastModified && deltaTimestamp && deltaTimestamp < localLastModified) {
-        return false;
-      }
-
-      // Apply customized settings from remote device
-      const applied = {};
-      for (const [k, v] of Object.entries(decrypted)) {
-        if (EXCLUDED_SETTINGS_KEYS.has(k)) continue;
-        historyDb.setSetting(k, v);
-        applied[k] = v;
-      }
-      historyDb.setSetting('settings_last_modified', deltaTimestamp || Date.now());
-      lastPushedSettingsHash = crypto.createHash('sha256').update(JSON.stringify(decrypted)).digest('hex');
-      if (typeof syncUpdateNotifier === 'function') {
-        syncUpdateNotifier({ importedSettings: applied });
-      }
-      return true;
+  function applyExtensionsList(list) {
+    const clean = (list || []).map(normalizeExtensionItem).filter(Boolean);
+    set(KEYS.extensionsList, clean);
+    if (extensionsAdapter && typeof extensionsAdapter.apply === 'function') {
+      try {
+        const result = extensionsAdapter.apply(clean);
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch (e) {}
+    } else if (typeof deps.applyExtensionsList === 'function') {
+      try {
+        const result = deps.applyExtensionsList(clean);
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch (e) {}
     }
-  } catch (e) {
-    console.error('Failed to apply remote delta:', e);
+    return clean;
   }
-  return null;
-}
 
-// --- Real-time WebSocket Connectivity & Auto Synchronization ---
-
-function getWebSocketClient() {
-  if (typeof globalThis.WebSocket !== 'undefined') {
-    return globalThis.WebSocket;
+  function getDeviceId() {
+    let id = get(KEYS.deviceId, null);
+    if (!id || typeof id !== 'string') {
+      id = crypto.randomBytes(16).toString('hex');
+      set(KEYS.deviceId, id);
+    }
+    return id;
   }
-  try {
-    return require('ws');
-  } catch (e) {
+
+  function getDeviceName() {
+    const custom = get(KEYS.deviceName, null);
+    if (typeof custom === 'string' && custom.trim()) return custom.trim();
+    const platform = process.platform;
+    const osName = platform === 'win32' ? 'Windows' : platform === 'darwin' ? 'Mac' : platform === 'linux' ? 'Linux' : 'Desktop';
+    return `${os.hostname() || 'Napture'} (${osName})`;
+  }
+
+  function setDeviceName(name) {
+    if (typeof name === 'string' && name.trim()) set(KEYS.deviceName, name.trim().slice(0, 100));
+  }
+
+  function getServerUrl() {
+    const raw = get(KEYS.serverUrl, DEFAULT_SERVER_URL);
+    return String(raw || DEFAULT_SERVER_URL).trim().replace(/\/+$/, '');
+  }
+
+  function setServerUrl(url) {
+    if (typeof url !== 'string' || !url.trim()) return false;
+    set(KEYS.serverUrl, url.trim().replace(/\/+$/, ''));
+    return true;
+  }
+
+  function isLinked() {
+    return !!(get(KEYS.pairId, null) && get(KEYS.key, null));
+  }
+
+  function randomEntryId() {
+    return crypto.randomBytes(10).toString('hex');
+  }
+
+  async function request(method, requestPath, body) {
+    const url = getServerUrl() + requestPath;
+    const init = { method, headers: { Accept: 'application/json' } };
+    if (body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    if (typeof AbortController === 'function') {
+      const controller = new AbortController();
+      init.signal = controller.signal;
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const res = await fetchImpl(url, init);
+        clearTimeout(timer);
+        return res;
+      } catch (e) {
+        clearTimeout(timer);
+        throw e;
+      }
+    }
+    return fetchImpl(url, init);
+  }
+
+  async function readJson(res) {
+    try {
+      if (res && typeof res.json === 'function') return await res.json();
+      if (res && typeof res.text === 'function') return JSON.parse(await res.text());
+    } catch (e) {}
     return null;
   }
-}
 
-function connectWebSocket() {
-  const groupId = historyDb.getSetting('sync_group_id');
-  const deviceId = getOrCreateDeviceId();
-  const serverUrl = getServerUrl();
+  function markUnlinked() {
+    set(KEYS.pairId, null);
+    set(KEYS.key, null);
+    set(KEYS.peerName, null);
+    set(KEYS.pendingLink, null);
+    set(KEYS.outbox, []);
+    set(KEYS.baseline, null);
+    set(KEYS.itemVersions, {});
+    set(KEYS.appliedNumber, 0);
+    set(KEYS.firstSyncChoice, null);
+    set(KEYS.firstSyncDone, false);
+    set(KEYS.unlinked, true);
+    notify({ unlinked: true });
+  }
 
-  if (!groupId || activeWs) return;
-
-  const wsUrl = serverUrl.replace(/^http/, 'ws') + `/ws?groupId=${groupId}&deviceId=${deviceId}`;
-
-  try {
-    const WS = getWebSocketClient();
-    if (!WS) {
-      console.warn('No WebSocket implementation available.');
-      return;
+  async function pairRequest(method, suffix, body) {
+    const pairId = get(KEYS.pairId, null);
+    if (!pairId) return { unlinked: true };
+    const res = await request(method, `/api/pair/${encodeURIComponent(pairId)}${suffix}`, body);
+    if (res.status === 404 || res.status === 410) {
+      markUnlinked();
+      return { unlinked: true, status: res.status };
     }
+    const json = await readJson(res);
+    if (!res.ok) {
+      const error = new Error((json && (json.error || json.message)) || `Sync request failed (${res.status})`);
+      error.status = res.status;
+      throw error;
+    }
+    return { ok: true, status: res.status, json };
+  }
 
-    const ws = new WS(wsUrl);
-    activeWs = ws;
+  function collectBookmarkNodes() {
+    const tree = get('bookmarks_tree', []);
+    return flattenBookmarkTree(Array.isArray(tree) ? tree : []);
+  }
 
-    let pingTimer = null;
+  function collectPinnedList() {
+    const raw = get('pinned_sites_sync', []);
+    if (!Array.isArray(raw)) return [];
+    return raw.map((pin, index) => normalizePin(pin, index)).filter(Boolean);
+  }
 
-    const onOpen = () => {
-      pullData().catch(() => {});
-      if (pingTimer) clearInterval(pingTimer);
-      pingTimer = setInterval(() => {
-        if (activeWs && (activeWs.readyState === 1 || (typeof activeWs.isOpen === 'function' && activeWs.isOpen()))) {
-          try {
-            activeWs.send(JSON.stringify({ type: 'ping', deviceId, timestamp: Date.now() }));
-          } catch (e) {}
-        }
-      }, 25000);
+  function collectHistoryList() {
+    const raw = listHistory();
+    if (!Array.isArray(raw)) return [];
+    return raw.map(normalizeHistoryItem).filter(Boolean);
+  }
+
+  function collectExtensionsList() {
+    return listExtensions().map(normalizeExtensionItem).filter(Boolean);
+  }
+
+  function collectItems() {
+    const items = new Map();
+    const allSettings = getAllSettings() || {};
+    for (const [key, value] of Object.entries(allSettings)) {
+      if (!isSyncableSettingKey(key)) continue;
+      items.set('settings:' + key, { kind: 'settings', itemId: key, value });
+    }
+    for (const [id, node] of collectBookmarkNodes()) {
+      items.set('bookmarks:' + id, { kind: 'bookmarks', itemId: id, value: node });
+    }
+    for (const pin of collectPinnedList()) {
+      items.set('pinned:' + pin.url, { kind: 'pinned', itemId: pin.url, value: pin });
+    }
+    for (const row of collectHistoryList()) {
+      items.set('history:' + row.url, { kind: 'history', itemId: row.url, value: row });
+    }
+    for (const ext of collectExtensionsList()) {
+      items.set('extensions:' + ext.id, { kind: 'extensions', itemId: ext.id, value: ext });
+    }
+    return items;
+  }
+
+  function serializeItems(items) {
+    const out = {};
+    for (const [key, entry] of items) out[key] = entry.value;
+    return out;
+  }
+
+  function buildSnapshot() {
+    const allSettings = getAllSettings() || {};
+    const settings = {};
+    for (const [key, value] of Object.entries(allSettings)) {
+      if (isSyncableSettingKey(key)) settings[key] = value;
+    }
+    const nodes = collectBookmarkNodes();
+    return {
+      settings,
+      bookmarks: buildBookmarkTree(nodes),
+      pinned: collectPinnedList(),
+      history: collectHistoryList(),
+      extensions: collectExtensionsList()
     };
+  }
 
-    const onMessage = (rawEventOrData) => {
+  function updateBaselineKey(key) {
+    const items = collectItems();
+    const baseline = get(KEYS.baseline, {}) || {};
+    if (items.has(key)) baseline[key] = items.get(key).value;
+    else delete baseline[key];
+    set(KEYS.baseline, baseline);
+  }
+
+  async function applySnapshot(snapshot, number) {
+    const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    const allSettings = getAllSettings() || {};
+    const incomingSettings = snap.settings && typeof snap.settings === 'object' ? snap.settings : {};
+    const appliedSettings = {};
+    for (const [key, value] of Object.entries(incomingSettings)) {
+      if (!isSyncableSettingKey(key)) continue;
+      set(key, value);
+      appliedSettings[key] = value;
+    }
+    for (const key of Object.keys(allSettings)) {
+      if (!isSyncableSettingKey(key)) continue;
+      if (!Object.prototype.hasOwnProperty.call(incomingSettings, key)) set(key, null);
+    }
+    const tree = sanitizeBookmarksTree(snap.bookmarks || []);
+    replaceBookmarks(tree);
+    const pins = (Array.isArray(snap.pinned) ? snap.pinned : []).map((pin, index) => normalizePin(pin, index)).filter(Boolean);
+    replacePinned(pins);
+    const history = (Array.isArray(snap.history) ? snap.history : []).map(normalizeHistoryItem).filter(Boolean);
+    replaceHistory(history);
+    const extensions = (Array.isArray(snap.extensions) ? snap.extensions : []).map(normalizeExtensionItem).filter(Boolean);
+    applyExtensionsList(extensions);
+
+    set(KEYS.outbox, []);
+    set(KEYS.itemVersions, {});
+    const applied = Math.max(Number(get(KEYS.appliedNumber, 0)) || 0, Number(number) || 0);
+    set(KEYS.appliedNumber, applied);
+    set(KEYS.firstSyncDone, true);
+    set(KEYS.baseline, serializeItems(collectItems()));
+    notify({
+      importedSettings: appliedSettings,
+      importedBookmarks: tree,
+      importedPinnedSites: pins,
+      importedHistory: history,
+      importedExtensions: extensions,
+      snapshot: true
+    });
+  }
+
+  function applyBookmarkEntry(itemId, value) {
+    const nodes = collectBookmarkNodes();
+    if (value === null || value === undefined) {
+      const removing = new Set([itemId]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const node of nodes.values()) {
+          if (node.parentId && removing.has(node.parentId) && !removing.has(node.id)) {
+            removing.add(node.id);
+            changed = true;
+          }
+        }
+      }
+      for (const id of removing) nodes.delete(id);
+    } else if (typeof value === 'object') {
+      const isFolder = value.type === 'folder';
+      const id = typeof value.id === 'string' && value.id ? value.id : itemId;
+      const node = {
+        id,
+        type: isFolder ? 'folder' : 'link',
+        title: value.title || (isFolder ? 'Folder' : 'Bookmark'),
+        parentId: typeof value.parentId === 'string' && value.parentId ? value.parentId : null,
+        index: Number.isFinite(Number(value.index)) ? Number(value.index) : 0
+      };
+      if (!isFolder) {
+        node.url = value.url || '';
+        node.favicon = value.favicon || null;
+        if (value.dateAdded) node.dateAdded = value.dateAdded;
+        const containerId = sanitizeContainerId(value.containerId);
+        if (containerId) node.containerId = containerId;
+      }
+      if (node.parentId === id) node.parentId = null;
+      nodes.set(id, node);
+    }
+    replaceBookmarks(buildBookmarkTree(nodes));
+  }
+
+  function applyPinnedEntry(itemId, value) {
+    const list = collectPinnedList().filter((pin) => pin.url !== itemId);
+    if (value !== null && value !== undefined && typeof value === 'object') {
+      const pin = normalizePin({ ...value, url: value.url || itemId }, Number.isFinite(Number(value.index)) ? Number(value.index) : list.length);
+      if (pin) list.push(pin);
+    }
+    list.sort((a, b) => (a.index || 0) - (b.index || 0));
+    replacePinned(list.map((pin, index) => ({ ...pin, index })));
+  }
+
+  function applyHistoryEntry(itemId, value) {
+    const list = collectHistoryList().filter((row) => row.url !== itemId);
+    if (value !== null && value !== undefined && typeof value === 'object') {
+      const row = normalizeHistoryItem({ ...value, url: value.url || itemId });
+      if (row) list.push(row);
+    }
+    replaceHistory(list);
+  }
+
+  function applyExtensionEntry(itemId, value) {
+    const list = collectExtensionsList().filter((ext) => ext.id !== itemId);
+    if (value !== null && value !== undefined && typeof value === 'object') {
+      const ext = normalizeExtensionItem({ ...value, id: value.id || itemId });
+      if (ext) list.push(ext);
+    }
+    applyExtensionsList(list);
+  }
+
+  async function applyEntry(entry, number, options = {}) {
+    if (!entry || typeof entry !== 'object' || typeof entry.kind !== 'string' || typeof entry.itemId !== 'string') {
+      return { applied: false, reason: 'bad_entry' };
+    }
+    if (entry.kind === 'snapshot') {
+      await applySnapshot(entry.value, number);
+      return { applied: true, snapshot: true };
+    }
+    const key = itemKey(entry);
+    const versions = get(KEYS.itemVersions, {}) || {};
+    if (options.fromRemote !== false) {
+      const current = versions[key];
+      if (typeof current === 'number') {
+        if (current > number) return { applied: false, reason: 'conflict_lost' };
+        if (current === number) return { applied: false, reason: 'duplicate' };
+      }
+    }
+    let applied = true;
+    switch (entry.kind) {
+      case 'settings':
+        if (!isSyncableSettingKey(entry.itemId)) return { applied: false, reason: 'protected' };
+        set(entry.itemId, entry.value === undefined ? null : entry.value);
+        notify({ importedSettings: { [entry.itemId]: entry.value } });
+        break;
+      case 'bookmarks':
+        applyBookmarkEntry(entry.itemId, entry.value);
+        notify({ importedBookmarks: get('bookmarks_tree', []) });
+        break;
+      case 'pinned':
+        applyPinnedEntry(entry.itemId, entry.value);
+        notify({ importedPinnedSites: get('pinned_sites_sync', []) });
+        break;
+      case 'history':
+        applyHistoryEntry(entry.itemId, entry.value);
+        notify({ importedHistory: [entry.value].filter(Boolean) });
+        break;
+      case 'extensions':
+        applyExtensionEntry(entry.itemId, entry.value);
+        notify({ importedExtensions: collectExtensionsList() });
+        break;
+      default:
+        applied = false;
+        break;
+    }
+    if (!applied) return { applied: false, reason: 'unknown_kind' };
+    versions[key] = number;
+    set(KEYS.itemVersions, versions);
+    updateBaselineKey(key);
+    return { applied: true };
+  }
+
+  function captureLocalChanges() {
+    if (!isLinked() || !get(KEYS.firstSyncDone, false)) return [];
+    const items = collectItems();
+    const baseline = get(KEYS.baseline, {}) || {};
+    const added = [];
+    for (const [key, entry] of items) {
+      const exists = Object.prototype.hasOwnProperty.call(baseline, key);
+      if (!exists || JSON.stringify(baseline[key]) !== JSON.stringify(entry.value)) {
+        added.push({ id: randomEntryId(), kind: entry.kind, itemId: entry.itemId, value: entry.value });
+      }
+    }
+    for (const key of Object.keys(baseline)) {
+      if (items.has(key)) continue;
+      const split = key.indexOf(':');
+      const kind = split >= 0 ? key.slice(0, split) : '';
+      const itemId = split >= 0 ? key.slice(split + 1) : key;
+      if (!kind || !itemId) continue;
+      added.push({ id: randomEntryId(), kind, itemId, value: null });
+    }
+    if (added.length > 0) {
+      const outbox = get(KEYS.outbox, []) || [];
+      set(KEYS.outbox, outbox.concat(added));
+    }
+    set(KEYS.baseline, serializeItems(items));
+    return added;
+  }
+
+  async function pushOutbox() {
+    const pairId = get(KEYS.pairId, null);
+    const keyHex = get(KEYS.key, null);
+    if (!pairId || !keyHex) return { pushed: 0, reason: 'not_linked' };
+    const deviceId = getDeviceId();
+    const outbox = get(KEYS.outbox, []) || [];
+    const pending = outbox.filter((entry) => typeof entry.number !== 'number');
+    if (pending.length === 0) return { pushed: 0 };
+    const encrypted = pending.map((entry) => syncCrypto.encryptEntry({
+      kind: entry.kind,
+      itemId: entry.itemId,
+      value: entry.value
+    }, keyHex));
+    const res = await pairRequest('POST', '/entries', { deviceId, entries: encrypted });
+    if (res.unlinked) return { pushed: 0, unlinked: true };
+    const numbers = (res.json && Array.isArray(res.json.numbers)) ? res.json.numbers : [];
+    const versions = get(KEYS.itemVersions, {}) || {};
+    const pushedIds = new Set();
+    pending.forEach((entry, index) => {
+      const number = numbers[index];
+      if (typeof number === 'number') {
+        versions[itemKey(entry)] = number;
+        pushedIds.add(entry.id);
+      }
+    });
+    set(KEYS.itemVersions, versions);
+    set(KEYS.outbox, (get(KEYS.outbox, []) || []).filter((entry) => !pushedIds.has(entry.id)));
+    return { pushed: pushedIds.size, numbers };
+  }
+
+  async function pullEntries() {
+    const pairId = get(KEYS.pairId, null);
+    const keyHex = get(KEYS.key, null);
+    if (!pairId || !keyHex) return { pulled: 0, reason: 'not_linked' };
+    const deviceId = getDeviceId();
+    let since = Number(get(KEYS.appliedNumber, 0)) || 0;
+    const res = await pairRequest('GET', `/entries?deviceId=${encodeURIComponent(deviceId)}&since=${since}`);
+    if (res.unlinked) return { pulled: 0, unlinked: true };
+    const pieces = (res.json && Array.isArray(res.json.entries)) ? res.json.entries.slice() : [];
+    pieces.sort((a, b) => a.number - b.number);
+    let pulled = 0;
+    for (const piece of pieces) {
+      if (!piece || typeof piece.number !== 'number' || piece.number <= since) continue;
+      const payload = syncCrypto.decryptEntry(piece.data, keyHex);
+      if (payload && typeof payload === 'object') {
+        if (payload.kind === 'snapshot') {
+          await applySnapshot(payload.value, piece.number);
+        } else {
+          await applyEntry(payload, piece.number, { fromRemote: true });
+        }
+        pulled += 1;
+      }
+      since = piece.number;
+      set(KEYS.appliedNumber, since);
+    }
+    const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: since });
+    if (confirm.unlinked) return { pulled, unlinked: true };
+    set(KEYS.lastSyncedAt, now());
+    set(KEYS.unlinked, false);
+    return { pulled, lastApplied: since };
+  }
+
+  async function syncNow() {
+    if (!isLinked()) {
+      return { ok: false, linked: false, reason: get(KEYS.unlinked, false) ? 'unlinked' : 'not_linked' };
+    }
+    const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
+    const choice = get(KEYS.firstSyncChoice, null);
+    if (!firstSyncDone) {
+      if (choice === 'other') {
+        try {
+          const pull = await pullEntries();
+          if (pull.unlinked) return { ok: false, unlinked: true };
+          const done = get(KEYS.firstSyncDone, false) === true;
+          return { ok: true, waitingForOther: !done, firstSync: true, pull };
+        } catch (e) {
+          return { ok: false, error: e.message, unlinked: !!e.unlinked };
+        }
+      }
+      return { ok: false, needsFirstSyncChoice: true };
+    }
+    try {
+      captureLocalChanges();
+      const push = await pushOutbox();
+      if (push.unlinked) return { ok: false, unlinked: true };
+      const pull = await pullEntries();
+      if (pull.unlinked) return { ok: false, unlinked: true };
+      return { ok: true, push, pull };
+    } catch (e) {
+      return { ok: false, error: e.message, unlinked: e.unlinked === true || e.status === 404 };
+    }
+  }
+
+  async function createLinkCode(customName) {
+    setDeviceName(customName);
+    const deviceId = getDeviceId();
+    const deviceName = getDeviceName();
+    const code = syncCrypto.generateLinkCode();
+    const codeHash = syncCrypto.hashLinkCode(code);
+    const pairId = crypto.randomBytes(16).toString('hex');
+    const key = syncCrypto.deriveKey(code, pairId);
+    const res = await request('POST', '/api/pair/create', { pairId, codeHash, deviceId, deviceName });
+    const json = await readJson(res);
+    if (!res.ok) {
+      throw new Error((json && json.error) || `Could not create link code (${res.status})`);
+    }
+    const pending = {
+      pairId,
+      code,
+      key,
+      deviceId,
+      deviceName,
+      createdAt: now(),
+      expiresAt: (json && json.expiresAt) || (now() + 10 * 60 * 1000)
+    };
+    set(KEYS.pendingLink, pending);
+    set(KEYS.unlinked, false);
+    return { code: pending.code, pairId, expiresAt: pending.expiresAt };
+  }
+
+  function finalizeLink({ pairId, key, peerName }) {
+    set(KEYS.pairId, pairId);
+    set(KEYS.key, key);
+    set(KEYS.peerName, peerName || 'Other computer');
+    set(KEYS.linkedAt, now());
+    set(KEYS.unlinked, false);
+    set(KEYS.pendingLink, null);
+    set(KEYS.outbox, []);
+    set(KEYS.baseline, null);
+    set(KEYS.itemVersions, {});
+    set(KEYS.appliedNumber, 0);
+    set(KEYS.firstSyncChoice, null);
+    set(KEYS.firstSyncDone, false);
+  }
+
+  async function checkLink() {
+    const pending = get(KEYS.pendingLink, null);
+    if (!pending || !pending.pairId || !pending.key) return { linked: false, pending: false };
+    if (now() > (pending.expiresAt || 0)) {
+      set(KEYS.pendingLink, null);
+      return { linked: false, pending: false, expired: true };
+    }
+    const res = await request('GET', `/api/pair/${encodeURIComponent(pending.pairId)}/status?deviceId=${encodeURIComponent(pending.deviceId)}`);
+    if (res.status === 404 || res.status === 410) {
+      set(KEYS.pendingLink, null);
+      return { linked: false, pending: false, expired: true };
+    }
+    const json = await readJson(res);
+    if (!res.ok) throw new Error((json && json.error) || `Could not check link (${res.status})`);
+    const devices = (json && Array.isArray(json.devices)) ? json.devices : [];
+    if (devices.length >= 2) {
+      const other = devices.find((device) => device.id !== pending.deviceId);
+      finalizeLink({ pairId: pending.pairId, key: pending.key, peerName: other && other.name });
+      return { ...getSyncStatus(), justLinked: true };
+    }
+    return { linked: false, pending: true, code: pending.code, expiresAt: pending.expiresAt };
+  }
+
+  async function joinLinkCode(code, customName) {
+    setDeviceName(customName);
+    const normalized = syncCrypto.normalizeLinkCode(code);
+    if (!normalized) throw new Error('Enter a valid link code');
+    const codeHash = syncCrypto.hashLinkCode(normalized);
+    const deviceId = getDeviceId();
+    const deviceName = getDeviceName();
+    const res = await request('POST', '/api/pair/claim', { codeHash, deviceId, deviceName });
+    const json = await readJson(res);
+    if (!res.ok) {
+      throw new Error((json && json.error === 'invalid_code') ? 'Invalid or expired link code' : ((json && json.error) || `Could not link (${res.status})`));
+    }
+    const pairId = json && json.pairId;
+    if (!pairId) throw new Error('Invalid link response');
+    const devices = Array.isArray(json.devices) ? json.devices : [];
+    const other = devices.find((device) => device.id !== deviceId);
+    const key = syncCrypto.deriveKey(normalized, pairId);
+    finalizeLink({ pairId, key, peerName: other && other.name });
+    return { ...getSyncStatus(), justLinked: true };
+  }
+
+  function chooseFirstSync(choice) {
+    if (!isLinked()) throw new Error('This computer is not linked');
+    if (choice === 'this') {
+      const items = collectItems();
+      set(KEYS.baseline, serializeItems(items));
+      set(KEYS.itemVersions, {});
+      set(KEYS.outbox, [{
+        id: randomEntryId(),
+        kind: 'snapshot',
+        itemId: 'snapshot',
+        value: buildSnapshot()
+      }]);
+      set(KEYS.firstSyncChoice, 'this');
+      set(KEYS.firstSyncDone, true);
+    } else if (choice === 'other') {
+      set(KEYS.firstSyncChoice, 'other');
+      set(KEYS.firstSyncDone, false);
+      set(KEYS.outbox, []);
+      set(KEYS.baseline, null);
+      set(KEYS.itemVersions, {});
+    } else {
+      throw new Error('Unknown first sync choice');
+    }
+    return getSyncStatus();
+  }
+
+  async function unlink() {
+    const pairId = get(KEYS.pairId, null);
+    const deviceId = getDeviceId();
+    if (pairId) {
       try {
-        const raw = (rawEventOrData && typeof rawEventOrData === 'object' && 'data' in rawEventOrData)
-          ? rawEventOrData.data
-          : rawEventOrData;
-        const text = typeof raw === 'string' ? raw : raw.toString();
-        const msg = JSON.parse(text);
+        await request('POST', `/api/pair/${encodeURIComponent(pairId)}/unlink`, { deviceId });
+      } catch (e) {}
+    }
+    markUnlinked();
+    return { ok: true };
+  }
 
-        if (msg.type === 'deltas-available' && msg.authorDeviceId !== deviceId) {
-          console.log('[Sync] Incoming server change detected via WebSocket, pulling remote deltas...');
-          pullData().catch(() => {});
-        } else if (msg.type === 'device-presence') {
-          if (typeof syncUpdateNotifier === 'function') {
-            syncUpdateNotifier({
-              devicePresence: {
-                deviceId: msg.deviceId,
-                isOnline: msg.isOnline,
-                lastActive: msg.lastActive || Date.now()
-              }
-            });
-          }
-        } else if (msg.type === 'device-joined' && msg.device && msg.device.device_id !== deviceId) {
-          if (typeof syncUpdateNotifier === 'function') {
-            syncUpdateNotifier({ deviceJoined: { deviceName: msg.device.device_name || 'A new device' } });
-          }
-        } else if (msg.type === 'device-unlinked' && msg.deviceId !== deviceId) {
-          if (typeof syncUpdateNotifier === 'function') {
-            syncUpdateNotifier({ deviceUnlinked: true, deviceId: msg.deviceId });
-          }
-        } else if (msg.type === 'device-renamed') {
-          if (typeof syncUpdateNotifier === 'function') {
-            syncUpdateNotifier({ deviceRenamed: { deviceId: msg.deviceId, deviceName: msg.deviceName } });
-          }
-        } else if (msg.type === 'group-disbanded') {
-          leaveSyncGroup();
-          if (typeof syncUpdateNotifier === 'function') {
-            syncUpdateNotifier({ groupDisbanded: true });
-          }
+  function getSyncStatus() {
+    const linked = isLinked();
+    const pending = get(KEYS.pendingLink, null);
+    const pairId = get(KEYS.pairId, null);
+    const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
+    const firstSyncChoice = get(KEYS.firstSyncChoice, null);
+    return {
+      linked,
+      unlinked: !linked && get(KEYS.unlinked, false) === true,
+      pendingLink: !linked && !!(pending && pending.pairId),
+      code: !linked && pending ? pending.code : null,
+      expiresAt: !linked && pending ? pending.expiresAt : null,
+      needsFirstSyncChoice: linked && !firstSyncDone && !firstSyncChoice,
+      firstSyncChoice,
+      firstSyncDone,
+      waitingForOther: linked && !firstSyncDone && firstSyncChoice === 'other',
+      deviceId: getDeviceId(),
+      deviceName: getDeviceName(),
+      peerName: get(KEYS.peerName, null),
+      pairId: linked ? pairId : null,
+      linkedAt: get(KEYS.linkedAt, null),
+      lastSyncedAt: get(KEYS.lastSyncedAt, null),
+      serverUrl: getServerUrl()
+    };
+  }
+
+  let backgroundTimer = null;
+
+  function startBackgroundSync(intervalMs = 30000) {
+    if (backgroundTimer) return;
+    backgroundTimer = setInterval(() => {
+      try {
+        const status = getSyncStatus();
+        if (status.linked && status.firstSyncDone) {
+          syncNow().catch(() => {});
+        } else if (status.linked && status.waitingForOther) {
+          syncNow().catch(() => {});
+        } else if (status.pendingLink) {
+          checkLink().catch(() => {});
         }
       } catch (e) {}
-    };
-
-    const onClose = () => {
-      if (pingTimer) clearInterval(pingTimer);
-      activeWs = null;
-      // Auto reconnect after 5s if still linked
-      if (historyDb.getSetting('sync_group_id')) {
-        setTimeout(() => connectWebSocket(), 5000);
-      }
-    };
-
-    const onError = () => {
-      if (pingTimer) clearInterval(pingTimer);
-      if (activeWs) {
-        try { activeWs.close(); } catch (e) {}
-        activeWs = null;
-      }
-    };
-
-    if (typeof ws.addEventListener === 'function') {
-      ws.addEventListener('open', onOpen);
-      ws.addEventListener('message', onMessage);
-      ws.addEventListener('close', onClose);
-      ws.addEventListener('error', onError);
-    } else if (typeof ws.on === 'function') {
-      ws.on('open', onOpen);
-      ws.on('message', onMessage);
-      ws.on('close', onClose);
-      ws.on('error', onError);
-    } else {
-      ws.onopen = onOpen;
-      ws.onmessage = onMessage;
-      ws.onclose = onClose;
-      ws.onerror = onError;
-    }
-  } catch (e) {
-    console.warn('WebSocket client init failed:', e.message);
+    }, intervalMs);
+    if (backgroundTimer.unref) backgroundTimer.unref();
   }
+
+  function stopBackgroundSync() {
+    if (backgroundTimer) clearInterval(backgroundTimer);
+    backgroundTimer = null;
+  }
+
+  function setExtensionsAdapter(adapter) {
+    extensionsAdapter = adapter || null;
+  }
+
+  return {
+    keys: KEYS,
+    getDeviceId,
+    getDeviceName,
+    setDeviceName,
+    getServerUrl,
+    setServerUrl,
+    isLinked,
+    getSyncStatus,
+    createLinkCode,
+    checkLink,
+    joinLinkCode,
+    chooseFirstSync,
+    applySnapshot,
+    applyEntry,
+    captureLocalChanges,
+    pushOutbox,
+    pullEntries,
+    syncNow,
+    unlink,
+    markUnlinked,
+    startBackgroundSync,
+    stopBackgroundSync,
+    setExtensionsAdapter,
+    _setNotify: (fn) => { notify = typeof fn === 'function' ? fn : () => {}; },
+    collectItems,
+    buildSnapshot,
+    isProtectedSettingKey,
+    isSyncableSettingKey
+  };
 }
 
-function startBackgroundSync() {
-  connectWebSocket();
-  if (!syncInterval) {
-    // Background pull fallback every 30 seconds
-    syncInterval = setInterval(() => {
-      const groupId = historyDb.getSetting('sync_group_id');
-      if (groupId) {
-        pullData();
+function createDefaultEngine() {
+  const deps = {
+    getSetting: (key, defaultValue) => {
+      const db = require('./history');
+      return db.getSetting(key, defaultValue);
+    },
+    setSetting: (key, value) => {
+      const db = require('./history');
+      return db.setSetting(key, value);
+    },
+    getAllSettings: () => require('./history').getAllSettings(),
+    listHistory: () => {
+      const db = require('./history');
+      return typeof db.searchHistory === 'function' ? db.searchHistory('', 0) : [];
+    },
+    replaceHistory: (items) => {
+      const db = require('./history');
+      try { db.clearAllHistory(); } catch (e) {}
+      for (const item of items) {
+        try { db.addHistory(item.url, item.title, item.favicon_url, item.last_visited_timestamp); } catch (e) {}
       }
-    }, 30 * 1000);
-  }
+    },
+    replaceBookmarks: (tree) => {
+      const db = require('./history');
+      db.setSetting('bookmarks_tree', tree);
+      db.setSetting('bookmarks_last_modified', Date.now());
+      try { db.clearAllBookmarks(); db.addBookmarksBatch(tree, 0); } catch (e) {}
+    },
+    replacePinned: (pins) => {
+      const db = require('./history');
+      db.setSetting('pinned_sites_sync', pins);
+      db.setSetting('pinned_sites_last_modified', Date.now());
+    },
+    listExtensions: () => {
+      const stored = require('./history').getSetting(KEYS.extensionsList, []);
+      return Array.isArray(stored) ? stored : [];
+    },
+    applyExtensionsList: (list) => {
+      require('./history').setSetting(KEYS.extensionsList, list);
+    },
+    fetch: (...args) => globalThis.fetch(...args),
+    now: () => Date.now(),
+    notify: () => {}
+  };
+  return createSyncEngine(deps);
 }
+
+const defaultEngine = createDefaultEngine();
 
 module.exports = {
-  getSyncStatus,
-  initSyncGroup,
-  generatePairingCode,
-  joinWithPairingCode,
-  unlinkDevice,
-  renameDevice,
-  leaveSyncGroup,
-  syncData,
-  pullData,
-  pushData,
-  applyRemoteDelta,
-  deduplicateBookmarksTree,
+  DEFAULT_SERVER_URL,
+  KEYS,
+  PROTECTED_SETTING_KEYS,
+  isProtectedSettingKey,
+  isSyncableSettingKey,
+  createSyncEngine,
+  createDefaultEngine,
+  getDefaultSettingsSnapshot,
+  getChangedUserSettings: (getAll) => getChangedUserSettings(getAll || (() => require('./history').getAllSettings())),
   sanitizeBookmarksTree,
-  getSyncOptions,
-  setSyncOptions,
-  startBackgroundSync,
-  setSyncUpdateNotifier,
-  setCookiesImporter,
-  getChangedUserSettings,
-  encryptPayload,
-  decryptPayload,
-  resetCookiesSyncState
+  deduplicateBookmarksTree,
+  flattenBookmarkTree,
+  buildBookmarkTree,
+  normalizePin,
+  normalizeHistoryItem,
+  normalizeExtensionItem,
+  encryptPayload: syncCrypto.encryptPayload,
+  decryptPayload: syncCrypto.decryptPayload,
+  encryptEntry: syncCrypto.encryptEntry,
+  decryptEntry: syncCrypto.decryptEntry,
+  ...defaultEngine,
+  setSyncUpdateNotifier: (fn) => { defaultEngine._setNotify(fn); },
+  setCookiesImporter: () => {},
+  resetCookiesSyncState: () => {},
+  handleLocalChange: () => defaultEngine.syncNow(),
+  pushData: () => defaultEngine.syncNow()
 };
