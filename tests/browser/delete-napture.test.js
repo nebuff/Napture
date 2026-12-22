@@ -339,11 +339,11 @@ describe('Delete Napture IPC handler registration and order', () => {
       expect(indexOf('close:browser')).toBeLessThan(indexOf('rm:Napture'));
       expect(indexOf('rm:Napture')).toBeLessThan(indexOf('quit:'));
       expect(harness.events[harness.events.length - 1]).toBe('quit:0');
-      // A detached helper removes any cache folder Chromium recreates on exit.
+      // A detached helper script removes any cache folder Chromium recreates on exit.
       expect(harness.deps.childProcess.spawn).toHaveBeenCalledWith(
-        '/bin/sh',
+        expect.stringMatching(/napture-delete-.*\.sh$/),
         expect.arrayContaining(['4321', harness.userData]),
-        expect.objectContaining({ detached: true })
+        expect.objectContaining({ detached: true, shell: false })
       );
     } finally {
       fs.rmSync(harness.root, { recursive: true, force: true });

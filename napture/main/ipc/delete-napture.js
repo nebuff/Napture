@@ -32,11 +32,13 @@ const TEMP_ENTRY_PATTERN = /^(napture-updater\.log|napture-updater-|napture-upda
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const FORBIDDEN_PATH_CHARS = /["'`;&|<>$]/;
 const WINDOWS_CMD_EXE = 'C:\\Windows\\System32\\cmd.exe';
-const DEFERRED_REMOVE_SCRIPT = `sleep 2
+const DEFERRED_REMOVE_SCRIPT = `#!/bin/sh
+sleep 2
 rm -rf -- "$1" 2>/dev/null || true
 rm -f -- "$0" 2>/dev/null || true
 `;
-const POST_EXIT_CLEANUP_SCRIPT = `if [ -n "$1" ] && [ "$1" -gt 1 ]; then
+const POST_EXIT_CLEANUP_SCRIPT = `#!/bin/sh
+if [ -n "$1" ] && [ "$1" -gt 1 ]; then
   i=0
   while kill -0 "$1" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
 fi
@@ -44,6 +46,7 @@ shift
 for target in "$@"; do
   rm -rf -- "$target" 2>/dev/null || true
 done
+rm -f -- "$0" 2>/dev/null || true
 `;
 
 function isDeleteConfirmation(value) {
@@ -1051,9 +1054,11 @@ function schedulePostExitCleanup(context, runtimeProcess, targets) {
   if (unique.length === 0) return false;
   const childProcess = context.childProcess;
   if (!childProcess || typeof childProcess.spawn !== 'function') return false;
+  const helperPath = writeDetachedHelper(context, '.sh', buildPostExitCleanupScript(), true);
+  if (!helperPath) return false;
   const pid = Number(runtimeProcess && runtimeProcess.pid) || 0;
   try {
-    const child = childProcess.spawn('/bin/sh', ['-c', 'if [ -n "$1" ] && [ "$1" -gt 1 ]; then\n  i=0\n  while kill -0 "$1" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done\nfi\nshift\nfor target in "$@"; do\n  rm -rf -- "$target" 2>/dev/null || true\ndone\n', 'napture-delete', String(pid), ...unique], {
+    const child = childProcess.spawn(helperPath, [String(pid), ...unique], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
@@ -1153,20 +1158,23 @@ function removePathWithHelper(context, target, isDirectory) {
     fsImpl.rmSync(target, { recursive: !!isDirectory, force: true, maxRetries: 2, retryDelay: 50 });
     return { removed: true, failed: false };
   } catch (e) {
-    // Run a fixed shell with a fixed script and pass the target as a
-    // positional parameter, so the target is never parsed as shell code.
+    // Run a fixed helper script and pass the target as an argument, so the
+    // target is never parsed as shell code.
     const childProcess = context.childProcess;
     if (childProcess && typeof childProcess.spawn === 'function') {
-      try {
-        const child = childProcess.spawn('/bin/sh', ['-c', 'sleep 2\nrm -rf -- "$1" 2>/dev/null || true\nrm -f -- "$0" 2>/dev/null || true\n', 'napture-delete', target], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-          shell: false
-        });
-        if (child && typeof child.unref === 'function') child.unref();
-        return { removed: true, helper: true, failed: false };
-      } catch (spawnError) {}
+      const helperPath = writeDetachedHelper(context, '.sh', buildDeferredRemoveScript(), true);
+      if (helperPath) {
+        try {
+          const child = childProcess.spawn(helperPath, [target], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+            shell: false
+          });
+          if (child && typeof child.unref === 'function') child.unref();
+          return { removed: true, helper: true, failed: false };
+        } catch (spawnError) {}
+      }
     }
     return { removed: false, failed: true, error: (e && e.message) || String(e) };
   }
