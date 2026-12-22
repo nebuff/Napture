@@ -937,6 +937,56 @@ PAGE_DATA.releaseNotesSource
       });
     }
 
+    // Delete Napture: typing DELETE is required before the confirm button works.
+    const DELETE_CONFIRM_TEXT = 'DELETE';
+    function isDeleteNaptureConfirmed(value) {
+      return typeof value === 'string' && value.trim() === DELETE_CONFIRM_TEXT;
+    }
+    const btnDeleteNapture = document.getElementById('btn-delete-napture');
+    const modalDeleteNapture = document.getElementById('modal-delete-napture');
+    const inputDeleteNapture = document.getElementById('delete-napture-input');
+    const btnConfirmDeleteNapture = document.getElementById('btn-confirm-delete-napture');
+    const btnCancelDeleteNapture = document.getElementById('btn-cancel-delete-napture');
+    const deleteConfirmDefaultText = btnConfirmDeleteNapture ? btnConfirmDeleteNapture.textContent : '';
+    function resetDeleteNaptureModal() {
+      if (inputDeleteNapture) inputDeleteNapture.value = '';
+      if (btnConfirmDeleteNapture) {
+        btnConfirmDeleteNapture.disabled = true;
+        btnConfirmDeleteNapture.textContent = deleteConfirmDefaultText;
+      }
+      if (modalDeleteNapture) modalDeleteNapture.style.display = 'none';
+    }
+    if (btnDeleteNapture && modalDeleteNapture) {
+      btnDeleteNapture.addEventListener('click', () => {
+        resetDeleteNaptureModal();
+        modalDeleteNapture.style.display = 'flex';
+        if (inputDeleteNapture) inputDeleteNapture.focus();
+      });
+    }
+    if (inputDeleteNapture && btnConfirmDeleteNapture) {
+      inputDeleteNapture.addEventListener('input', () => {
+        btnConfirmDeleteNapture.disabled = !isDeleteNaptureConfirmed(inputDeleteNapture.value);
+      });
+    }
+    if (btnCancelDeleteNapture) {
+      btnCancelDeleteNapture.addEventListener('click', resetDeleteNaptureModal);
+    }
+    if (btnConfirmDeleteNapture) {
+      btnConfirmDeleteNapture.addEventListener('click', () => {
+        if (!inputDeleteNapture || !isDeleteNaptureConfirmed(inputDeleteNapture.value)) return;
+        btnConfirmDeleteNapture.disabled = true;
+        const deletingText = btnConfirmDeleteNapture.getAttribute('data-deleting-text');
+        if (deletingText) btnConfirmDeleteNapture.textContent = deletingText;
+        if (window.naptureAPI && window.naptureAPI.deleteNapture) {
+          window.naptureAPI.deleteNapture(DELETE_CONFIRM_TEXT).catch((err) => {
+            const message = String((err && err.message) || err || 'Could not delete Napture.');
+            showToast(message);
+            resetDeleteNaptureModal();
+          });
+        }
+      });
+    }
+
     const btnMakeDefault = document.getElementById('btn-make-default');
     if (btnMakeDefault) {
       btnMakeDefault.addEventListener('click', async () => {

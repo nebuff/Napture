@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   selectDownloadDirectory: () => ipcRenderer.invoke('select-download-directory'),
   resetAllSettings: () => ipcRenderer.invoke('reset-all-settings'),
   resetAllData: () => ipcRenderer.invoke('reset-all-data'),
+  deleteNapture: (confirmation) => ipcRenderer.invoke('delete-napture', confirmation),
   clearBrowsingData: (options) => ipcRenderer.invoke('clear-browsing-data', options),
   isDefaultBrowser: () => ipcRenderer.invoke('is-default-browser'),
   makeDefaultBrowser: () => ipcRenderer.invoke('make-default-browser'),

@@ -1183,6 +1183,49 @@ function buildSettingsPage(options = {}) {
       margin-top: 24px;
     }
 
+    .delete-napture-list {
+      margin: 0 0 14px 0;
+      padding-left: 20px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.7;
+    }
+
+    .delete-napture-warning {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--danger, #ff4d4f);
+      margin-bottom: 14px;
+    }
+
+    .delete-napture-confirm-label {
+      display: block;
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+
+    .delete-napture-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-input);
+      color: var(--text-primary);
+      font-size: 13px;
+      outline: none;
+    }
+
+    .delete-napture-input:focus {
+      border-color: var(--danger, #ff4d4f);
+    }
+
+    #btn-confirm-delete-napture:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
     /* Toolbar Customizer Visual Builder Suite */
     .toolbar-customizer-modal-box {
       max-width: 860px !important;
@@ -2502,6 +2545,15 @@ function buildSettingsPage(options = {}) {
               <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-reset-all" style="background: #e53935; border-color: #d32f2f;">${t('reset_all_btn')}</button>
             </div>
           </div>
+          <div class="card-group" id="delete-napture-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label" style="color: var(--danger, #ff4d4f); font-weight: 600;">${t('delete_napture_label')}</div>
+                <div class="row-desc">${t('delete_napture_desc')}</div>
+              </div>
+              <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-delete-napture" style="background: #e53935; border-color: #d32f2f;">${t('delete_napture_btn')}</button>
+            </div>
+          </div>
         </div>
 
         <!-- SECTION 12: About Napture -->
@@ -2596,6 +2648,32 @@ function buildSettingsPage(options = {}) {
       <div class="modal-actions">
         <button class="btn nb-btn" id="btn-close-modal">${t('cancel')}</button>
         <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Napture confirmation Modal -->
+  <div class="modal-overlay" id="modal-delete-napture" role="dialog" aria-modal="true" aria-labelledby="delete-napture-title">
+    <div class="modal-box">
+      <h3 class="modal-title" id="delete-napture-title">${t('delete_napture_modal_title')}</h3>
+      <p class="modal-desc">${t('delete_napture_modal_desc')}</p>
+      <ul class="delete-napture-list">
+        <li>${t('delete_napture_item_settings')}</li>
+        <li>${t('delete_napture_item_history')}</li>
+        <li>${t('delete_napture_item_bookmarks')}</li>
+        <li>${t('delete_napture_item_cookies')}</li>
+        <li>${t('delete_napture_item_logins')}</li>
+        <li>${t('delete_napture_item_extensions')}</li>
+        <li>${t('delete_napture_item_downloads')}</li>
+        <li>${t('delete_napture_item_cache')}</li>
+        <li>${t('delete_napture_item_app')}</li>
+      </ul>
+      <p class="delete-napture-warning">${t('delete_napture_warning')}</p>
+      <label class="delete-napture-confirm-label" for="delete-napture-input">${t('delete_napture_confirm_prompt')}</label>
+      <input type="text" id="delete-napture-input" class="delete-napture-input" autocomplete="off" spellcheck="false" placeholder="${t('delete_napture_confirm_placeholder')}">
+      <div class="modal-actions">
+        <button class="btn nb-btn" id="btn-cancel-delete-napture">${t('cancel')}</button>
+        <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-delete-napture" disabled data-deleting-text="${t('delete_napture_deleting')}">${t('delete_napture_confirm_btn')}</button>
       </div>
     </div>
   </div>
