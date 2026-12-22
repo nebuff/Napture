@@ -9870,6 +9870,27 @@ app.whenReady().then(async () => {
     return null;
   }
 
+  // Napture's own pages (the browser chrome, History, Downloads) are trusted
+  // UI, not web content. Their copy buttons can write to the clipboard without
+  // a site prompt. A local file:// page in a tab is still untrusted content.
+  function isNaptureOwnPage(targetWebContents, requestingUrl) {
+    try {
+      const url = String(requestingUrl || '').trim();
+      if (/^napture:\/\//i.test(url)) return true;
+      if (!targetWebContents) return false;
+      if (typeof targetWebContents.getURL === 'function') {
+        const currentUrl = String(targetWebContents.getURL() || '');
+        if (/^napture:\/\//i.test(currentUrl)) return true;
+      }
+      for (const win of browserWindows) {
+        if (!win) continue;
+        if (typeof win.isDestroyed === 'function' && win.isDestroyed()) continue;
+        if (win.webContents === targetWebContents) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function handlePermissionRequest(webContents, permission, callback, details) {
     if (isPermissionPromptWebContents(webContents)) {
       return callback(permission === 'media');
@@ -9927,8 +9948,25 @@ app.whenReady().then(async () => {
       return;
     }
 
+    const isClipboardWrite = permission === 'clipboard-write' || permission === 'clipboard-sanitized-write';
+    let requestingUrl = '';
+    try {
+      if (details && typeof details.requestingUrl === 'string') requestingUrl = details.requestingUrl;
+      if (!requestingUrl && details && typeof details.securityOrigin === 'string') requestingUrl = details.securityOrigin;
+    } catch (e) {}
+    if (isClipboardWrite && isNaptureOwnPage(webContents, requestingUrl)) return callback(true);
+
     const { origin, host } = permissionPromptOrigin(permission, details);
     if (!origin || !host) return callback(false);
+
+    // Copy buttons on web pages ask for clipboard-write (writeText asks for
+    // clipboard-sanitized-write). Chromium already checks user activation, so
+    // allow the write without a prompt unless the user blocked clipboard
+    // access for this site.
+    if (isClipboardWrite) {
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      return callback(storedPermissionDecision(origin, ['clipboard'], permissionContainerId) !== 'block');
+    }
 
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
@@ -10038,8 +10076,22 @@ app.whenReady().then(async () => {
       return extensionPagePermissionDecision(declared, permission, details) !== 'deny';
     }
 
+    const isClipboardWrite = permission === 'clipboard-write' || permission === 'clipboard-sanitized-write';
+    let requestingUrl = '';
+    try {
+      if (details && typeof details.requestingUrl === 'string') requestingUrl = details.requestingUrl;
+      if (!requestingUrl && details && typeof details.securityOrigin === 'string') requestingUrl = details.securityOrigin;
+      if (!requestingUrl && typeof requestingOrigin === 'string') requestingUrl = requestingOrigin;
+    } catch (e) {}
+    if (isClipboardWrite && isNaptureOwnPage(webContents, requestingUrl)) return true;
+
     const { origin, host } = permissionPromptOrigin(permission, details, requestingOrigin);
     if (!origin || !host) return false;
+
+    if (isClipboardWrite) {
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      return storedPermissionDecision(origin, ['clipboard'], permissionContainerId) !== 'block';
+    }
 
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
