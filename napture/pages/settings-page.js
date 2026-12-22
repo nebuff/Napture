@@ -49,19 +49,6 @@ PAGE_DATA.releaseNotesSource
 
     const toast = document.getElementById('toast-bar');
 
-    // Replay the first-run tour from the window it explains. The button stays
-    // disabled only while the request is in flight.
-    (function initTourReplay() {
-      const button = document.getElementById('btn-replay-tour');
-      if (!button || !window.naptureAPI || typeof window.naptureAPI.replayTour !== 'function') return;
-      button.addEventListener('click', () => {
-        button.disabled = true;
-        Promise.resolve(window.naptureAPI.replayTour())
-          .catch(() => {})
-          .then(() => { button.disabled = false; });
-      });
-    })();
-
     // Grimoire link: Settings > Grimoire shows the paired Kindle and opens the
     // shelf, which owns discovery and pairing by comparing a number.
     (function initGrimoireSettings() {
@@ -105,6 +92,150 @@ PAGE_DATA.releaseNotesSource
         });
       }
     })();
+    // Napture Sync v1 settings. Link with a short code, choose the starting
+    // copy once, then sync or unlink. The server never sees the key.
+    (function initSyncSettings() {
+      const api = window.naptureAPI;
+      if (!api || !api.syncGetStatus) return;
+      const unlinkedView = document.getElementById('sync-unlinked-view');
+      const linkedView = document.getElementById('sync-linked-view');
+      const notice = document.getElementById('sync-unlinked-notice');
+      const codeRow = document.getElementById('sync-code-row');
+      const codeValue = document.getElementById('sync-code-value');
+      const codeInput = document.getElementById('sync-code-input');
+      const showCodeBtn = document.getElementById('btn-sync-show-code');
+      const enterCodeBtn = document.getElementById('btn-sync-enter-code');
+      const statusLabel = document.getElementById('sync-status-label');
+      const statusDesc = document.getElementById('sync-status-desc');
+      const firstChoiceGroup = document.getElementById('sync-first-choice-group');
+      const syncNowBtn = document.getElementById('btn-sync-now');
+      const firstThisBtn = document.getElementById('btn-sync-first-this');
+      const firstOtherBtn = document.getElementById('btn-sync-first-other');
+      const unlinkBtn = document.getElementById('btn-sync-unlink');
+      const messageEl = document.getElementById('sync-message');
+      if (!unlinkedView || !linkedView) return;
+      let pollTimer = null;
+
+      function setMessage(text) {
+        if (messageEl) messageEl.textContent = text || '';
+      }
+
+      function formatTime(ts) {
+        if (!ts) return '';
+        try { return new Date(ts).toLocaleString(); } catch (e) { return String(ts); }
+      }
+
+      function schedulePolling(status) {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = null;
+        if (status && (status.pendingLink || status.waitingForOther)) {
+          pollTimer = setInterval(() => { refreshStatus().catch(() => {}); }, 2500);
+        }
+      }
+
+      function renderStatus(status) {
+        const linked = !!(status && status.linked);
+        unlinkedView.hidden = linked;
+        linkedView.hidden = !linked;
+        if (notice) notice.hidden = !(status && status.unlinked && !linked);
+        const pending = !linked && !!(status && status.pendingLink && status.code);
+        if (codeRow) codeRow.hidden = !pending;
+        if (codeValue) codeValue.textContent = pending ? status.code : '';
+        if (showCodeBtn) showCodeBtn.disabled = pending;
+        if (linked) {
+          if (statusLabel) statusLabel.textContent = 'Linked with ' + (status.peerName || 'other computer');
+          const parts = [];
+          parts.push(status.lastSyncedAt ? 'Last sync: ' + formatTime(status.lastSyncedAt) : 'Not synced yet');
+          if (status.needsFirstSyncChoice) parts.push('Choose the starting copy below.');
+          if (status.waitingForOther) parts.push('Waiting for the other computer to send its starting copy.');
+          if (statusDesc) statusDesc.textContent = parts.join(' · ');
+          if (firstChoiceGroup) firstChoiceGroup.hidden = !status.needsFirstSyncChoice;
+        } else {
+          if (firstChoiceGroup) firstChoiceGroup.hidden = true;
+        }
+        schedulePolling(status);
+      }
+
+      async function refreshStatus() {
+        let status = await api.syncGetStatus();
+        if (status && status.pendingLink) {
+          const checked = await api.syncCheckLink();
+          if (checked && checked.linked) status = checked;
+          else if (checked) status = { ...status, ...checked };
+        }
+        renderStatus(status);
+        return status;
+      }
+
+      if (showCodeBtn) showCodeBtn.addEventListener('click', async () => {
+        setMessage('');
+        try {
+          const result = await api.syncCreateLinkCode();
+          setMessage('Code ready. Type ' + result.code + ' on the other computer.');
+          await refreshStatus();
+        } catch (e) {
+          setMessage(String((e && e.message) || e || 'Could not create a link code'));
+        }
+      });
+
+      if (enterCodeBtn) enterCodeBtn.addEventListener('click', async () => {
+        const code = codeInput ? codeInput.value.trim() : '';
+        if (!code) { setMessage('Enter a link code first.'); return; }
+        setMessage('');
+        try {
+          const status = await api.syncJoinLinkCode(code);
+          renderStatus(status);
+        } catch (e) {
+          setMessage(String((e && e.message) || e || 'Could not link'));
+        }
+      });
+
+      if (syncNowBtn) syncNowBtn.addEventListener('click', async () => {
+        setMessage('Syncing…');
+        try {
+          const result = await api.syncNow();
+          if (result && result.unlinked) setMessage('This computer was unlinked.');
+          else if (result && result.waitingForOther) setMessage('Waiting for the other computer.');
+          else if (result && result.ok === false && result.needsFirstSyncChoice) setMessage('Choose the starting copy first.');
+          else if (result && result.ok === false && result.error) setMessage(result.error);
+          else setMessage('Synced.');
+          await refreshStatus();
+        } catch (e) {
+          setMessage(String((e && e.message) || e || 'Sync failed'));
+        }
+      });
+
+      async function chooseFirst(choice) {
+        setMessage('');
+        try {
+          const status = api.syncChooseFirstSync(choice);
+          if (status) renderStatus(status);
+          const result = await api.syncNow();
+          if (result && result.waitingForOther) setMessage('Waiting for the other computer to send its starting copy.');
+          else if (result && result.error) setMessage(result.error);
+          else setMessage('Starting copy saved.');
+          await refreshStatus();
+        } catch (e) {
+          setMessage(String((e && e.message) || e || 'Could not choose the starting copy'));
+        }
+      }
+      if (firstThisBtn) firstThisBtn.addEventListener('click', () => chooseFirst('this'));
+      if (firstOtherBtn) firstOtherBtn.addEventListener('click', () => chooseFirst('other'));
+
+      if (unlinkBtn) unlinkBtn.addEventListener('click', async () => {
+        if (!window.confirm('Unlink this computer? The other computer will be refused on its next sync.')) return;
+        try {
+          await api.syncUnlink();
+          setMessage('This computer was unlinked. Local data stays here.');
+          await refreshStatus();
+        } catch (e) {
+          setMessage(String((e && e.message) || e || 'Could not unlink'));
+        }
+      });
+
+      refreshStatus().catch((e) => setMessage(String((e && e.message) || e || 'Could not read sync status')));
+    })();
+
     function showToast(msg) {
       if (!toast) return;
       toast.textContent = msg;
@@ -429,18 +560,34 @@ PAGE_DATA.releaseNotesSource
       'setting-homeUrl': 'homeUrl',
       'setting-defaultZoom': 'defaultZoom',
       'setting-switchToExistingTab': 'switchToExistingTab',
+      'setting-forceDarkMode': 'forceDarkMode',
       'setting-searchEngine': 'searchEngine',
       'setting-addressSuggestions': 'addressSuggestions',
       'setting-inlineAutocomplete': 'inlineAutocomplete',
       'setting-blockCookies': 'blockCookies',
+      'setting-cookiePopups': 'cookiePopups',
       'setting-doNotTrack': 'doNotTrack',
+      'setting-sendNaptureUserAgent': 'sendNaptureUserAgent',
       'setting-httpsOnly': 'httpsOnly',
+      'setting-netwatch': 'netwatch',
       'setting-adBlock': 'adBlock',
+      'setting-blockAi': 'blockAi',
       'setting-secureDns': 'secureDns',
+      'setting-secureDnsEnabled': 'secureDnsEnabled',
+      'setting-customDohUrl': 'customDohUrl',
+      'setting-dnsProvider': 'dnsProvider',
+      'setting-customDnsPrimary': 'customDnsPrimary',
+      'setting-customDnsSecondary': 'customDnsSecondary',
+      'setting-dnsOverHttpsMode': 'dnsOverHttpsMode',
+      'setting-networkLimiterEnabled': 'networkLimiterEnabled',
+      'setting-networkLimiterCap': 'networkLimiterCap',
+      'setting-startupMode': 'startupMode',
+      'setting-showDownloadsOverlay': 'showDownloadsOverlay',
       'setting-askSaveLocation': 'askSaveLocation',
       'setting-language': 'language',
       'setting-hardwareAcceleration': 'hardwareAcceleration',
-      'setting-updateChannel': 'updateChannel'
+      'setting-updateChannel': 'updateChannel',
+      'setting-autoDownloadUpdates': 'autoDownloadUpdates'
     };
 
     Object.keys(settingMap).forEach(id => {
@@ -451,6 +598,7 @@ PAGE_DATA.releaseNotesSource
         const value = el.type === 'checkbox' ? el.checked : el.value;
         if (key === 'updateChannel') {
           // Channel changes invalidate any update already found, so reset the card.
+          latestUpdateResult = null;
           const checkBtn = document.getElementById('btn-check-update');
           const checkBtnText = document.getElementById('btn-check-update-text');
           const statusEl = document.getElementById('update-card-status');
@@ -480,6 +628,77 @@ PAGE_DATA.releaseNotesSource
         el.addEventListener('input', handleUpdate);
       }
     });
+
+    // --- DNS settings: reveal only the rows that apply to the chosen options ---
+    function updateDnsFieldVisibility() {
+      const providerEl = document.getElementById('setting-dnsProvider');
+      const isCustomProvider = !!(providerEl && providerEl.value === 'custom');
+      document.querySelectorAll('[data-dns-custom]').forEach((row) => {
+        row.hidden = !isCustomProvider;
+      });
+
+      const dohToggle = document.getElementById('setting-secureDnsEnabled');
+      const dohOn = !!(dohToggle && dohToggle.checked);
+      const dohProviderEl = document.getElementById('setting-secureDns');
+      const isCustomDoh = !!(dohProviderEl && dohProviderEl.value === 'custom');
+      document.querySelectorAll('[data-doh-row]').forEach((row) => {
+        row.hidden = !dohOn;
+      });
+      document.querySelectorAll('[data-doh-custom]').forEach((row) => {
+        row.hidden = !(dohOn && isCustomDoh);
+      });
+    }
+    updateDnsFieldVisibility();
+    ['setting-dnsProvider', 'setting-secureDnsEnabled', 'setting-secureDns'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('change', updateDnsFieldVisibility);
+      el.addEventListener('input', updateDnsFieldVisibility);
+    });
+
+    function isValidDnsAddress(value) {
+      const raw = String(value == null ? '' : value).trim();
+      if (!raw) return true;
+      if (/^\[[0-9a-fA-F:.]+\](?::\d{1,5})?$/.test(raw)) return true;
+      if (/^(\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?$/.test(raw)) {
+        return raw.split(/[:.]/).slice(0, 4).every((part) => Number(part) <= 255);
+      }
+      return /^[0-9a-fA-F:]+$/.test(raw) && raw.includes(':');
+    }
+    function isValidDohUrl(value) {
+      const raw = String(value == null ? '' : value).trim();
+      if (!raw) return true;
+      return /^https:\/\/[^\s]+$/i.test(raw);
+    }
+    const dnsPrimaryInput = document.getElementById('setting-customDnsPrimary');
+    if (dnsPrimaryInput) {
+      dnsPrimaryInput.addEventListener('change', () => {
+        if (!isValidDnsAddress(dnsPrimaryInput.value)) showToast(PAGE_DATA.dns_invalid_server);
+      });
+    }
+    const dnsSecondaryInput = document.getElementById('setting-customDnsSecondary');
+    if (dnsSecondaryInput) {
+      dnsSecondaryInput.addEventListener('change', () => {
+        if (!isValidDnsAddress(dnsSecondaryInput.value)) showToast(PAGE_DATA.dns_invalid_server);
+      });
+    }
+    const dohUrlInput = document.getElementById('setting-customDohUrl');
+    if (dohUrlInput) {
+      dohUrlInput.addEventListener('change', () => {
+        if (!isValidDohUrl(dohUrlInput.value)) showToast(PAGE_DATA.dns_invalid_doh_url);
+      });
+    }
+
+    // --- Block AI: global feature toggles ---
+    const blockAiFeaturesBox = document.getElementById('setting-blockAiFeatures');
+    if (blockAiFeaturesBox) {
+      blockAiFeaturesBox.addEventListener('change', () => {
+        const features = Array.prototype.slice.call(blockAiFeaturesBox.querySelectorAll('input[type="checkbox"]'))
+          .filter((box) => box.checked)
+          .map((box) => box.value);
+        persistSetting('blockAiFeatures', features);
+      });
+    }
 
     // --- Custom ad-block filter rules ---
     const customFiltersInput = document.getElementById('setting-customFilters');
@@ -757,6 +976,62 @@ PAGE_DATA.releaseNotesSource
     bindRadioGrid('safeBrowsing-selection', 'safeBrowsing');
     bindRadioGrid('performanceMode-selection', 'performanceMode');
 
+    const btnOpenNetwatchBlocklist = document.getElementById('btn-open-netwatch-blocklist');
+    if (btnOpenNetwatchBlocklist) {
+      btnOpenNetwatchBlocklist.addEventListener('click', () => {
+        if (window.naptureAPI && window.naptureAPI.openNetWatchBlocklist) {
+          window.naptureAPI.openNetWatchBlocklist();
+        }
+      });
+    }
+
+    // --- Network limiter: live speed readouts and default cap on enable ---
+    (function initNetworkLimiterCard() {
+      var downloadEl = document.getElementById('network-limiter-download-speed');
+      var uploadEl = document.getElementById('network-limiter-upload-speed');
+      var card = document.getElementById('network-limiter-card');
+      var toggle = document.getElementById('setting-networkLimiterEnabled');
+      var capSelect = document.getElementById('setting-networkLimiterCap');
+      if (!downloadEl || !uploadEl) return;
+
+      var setSpeeds = function (download, upload) {
+        downloadEl.textContent = download || '0.0 KB/s';
+        uploadEl.textContent = upload || '0.0 KB/s';
+      };
+      var isCardVisible = function () {
+        if (!card || document.hidden) return false;
+        if (typeof card.offsetParent === 'undefined') return true;
+        return card.offsetParent !== null;
+      };
+      var refreshSpeeds = function () {
+        if (!window.naptureAPI || typeof window.naptureAPI.getNetworkSpeed !== 'function') return;
+        if (!isCardVisible()) {
+          setSpeeds('0.0 KB/s', '0.0 KB/s');
+          return;
+        }
+        Promise.resolve(window.naptureAPI.getNetworkSpeed()).then(function (speed) {
+          if (!speed) return;
+          setSpeeds(speed.downloadText, speed.uploadText);
+        }).catch(function () {});
+      };
+      refreshSpeeds();
+      setInterval(refreshSpeeds, 1000);
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) setSpeeds('0.0 KB/s', '0.0 KB/s');
+        else refreshSpeeds();
+      });
+
+      // Turning the limiter on from Unlimited picks the sensible 1 MB/s default.
+      if (toggle && capSelect) {
+        toggle.addEventListener('change', function () {
+          if (toggle.checked && capSelect.value === 'unlimited') {
+            capSelect.value = '1mb';
+            persistSetting('networkLimiterCap', '1mb');
+          }
+        });
+      }
+    })();
+
     // Import from File (HTML / JSON)
     const btnImportFile = document.getElementById('btn-import-file');
     if (btnImportFile) {
@@ -937,6 +1212,61 @@ PAGE_DATA.releaseNotesSource
       });
     }
 
+    // Delete Napture: typing DELETE is required before the confirm button works.
+    const DELETE_CONFIRM_TEXT = 'DELETE';
+    function isDeleteNaptureConfirmed(value) {
+      return typeof value === 'string' && value.trim() === DELETE_CONFIRM_TEXT;
+    }
+    const btnDeleteNapture = document.getElementById('btn-delete-napture');
+    const modalDeleteNapture = document.getElementById('modal-delete-napture');
+    const inputDeleteNapture = document.getElementById('delete-napture-input');
+    const btnConfirmDeleteNapture = document.getElementById('btn-confirm-delete-napture');
+    const btnCancelDeleteNapture = document.getElementById('btn-cancel-delete-napture');
+    const deleteConfirmDefaultText = btnConfirmDeleteNapture ? btnConfirmDeleteNapture.textContent : '';
+    function resetDeleteNaptureModal() {
+      if (inputDeleteNapture) inputDeleteNapture.value = '';
+      if (btnConfirmDeleteNapture) {
+        btnConfirmDeleteNapture.disabled = true;
+        btnConfirmDeleteNapture.textContent = deleteConfirmDefaultText;
+      }
+      if (modalDeleteNapture) modalDeleteNapture.style.display = 'none';
+    }
+    if (btnDeleteNapture && modalDeleteNapture) {
+      btnDeleteNapture.addEventListener('click', () => {
+        resetDeleteNaptureModal();
+        modalDeleteNapture.style.display = 'flex';
+        if (inputDeleteNapture) inputDeleteNapture.focus();
+      });
+    }
+    if (inputDeleteNapture && btnConfirmDeleteNapture) {
+      inputDeleteNapture.addEventListener('input', () => {
+        btnConfirmDeleteNapture.disabled = !isDeleteNaptureConfirmed(inputDeleteNapture.value);
+      });
+    }
+    if (btnCancelDeleteNapture) {
+      btnCancelDeleteNapture.addEventListener('click', resetDeleteNaptureModal);
+    }
+    if (btnConfirmDeleteNapture) {
+      btnConfirmDeleteNapture.addEventListener('click', () => {
+        if (!inputDeleteNapture || !isDeleteNaptureConfirmed(inputDeleteNapture.value)) return;
+        const api = window.naptureAPI;
+        if (!api || typeof api.deleteNapture !== 'function') {
+          showToast('Could not delete Napture from this page. Open Settings again and try.');
+          resetDeleteNaptureModal();
+          return;
+        }
+        btnConfirmDeleteNapture.disabled = true;
+        const deletingText = btnConfirmDeleteNapture.getAttribute('data-deleting-text');
+        if (deletingText) btnConfirmDeleteNapture.textContent = deletingText;
+        api.deleteNapture(DELETE_CONFIRM_TEXT).catch((err) => {
+          const message = String((err && err.message) || err || 'Could not delete Napture.')
+            .replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '');
+          showToast(message || 'Could not delete Napture.');
+          resetDeleteNaptureModal();
+        });
+      });
+    }
+
     const btnMakeDefault = document.getElementById('btn-make-default');
     if (btnMakeDefault) {
       btnMakeDefault.addEventListener('click', async () => {
@@ -965,6 +1295,7 @@ PAGE_DATA.releaseNotesSource
     const btnCheckUpdateText = document.getElementById('btn-check-update-text');
     const updateCardStatus = document.getElementById('update-card-status');
     const updateCardNotes = document.getElementById('update-card-notes');
+    let latestUpdateResult = null;
 
     function renderUpdateNotes(notes) {
       if (typeof renderReleaseNotesMarkdown === 'function') {
@@ -1023,6 +1354,64 @@ PAGE_DATA.releaseNotesSource
       const eta = formatUpdateEta(bytes, speed);
       const speedText = formatUpdateSpeed(speed);
       return size + (eta && speedText ? ' · ' + eta + ' at ' + speedText : '');
+    }
+
+    function applyBackgroundUpdateState(state) {
+      const res = latestUpdateResult;
+      if (!res || !res.updateAvailable || res.manual) return;
+      if (!state || typeof state !== 'object') return;
+      if (state.version && res.version && state.version !== res.version) return;
+      res.background_download = state;
+      const phase = state.state || 'idle';
+      const percent = Math.max(0, Math.min(100, Math.round(Number(state.percent) || 0)));
+      if (phase === 'downloading' || phase === 'preparing') {
+        btnCheckUpdate.dataset.action = 'install';
+        btnCheckUpdate.disabled = true;
+        btnCheckUpdate.classList.remove('btn-primary', 'nb-btn--primary');
+        btnCheckUpdate.classList.add('btn-success', 'nb-btn--success');
+        if (btnCheckUpdateText) {
+          btnCheckUpdateText.textContent = phase === 'preparing' ? 'Preparing...' : 'Downloading...';
+        }
+        if (updateCardStatus) {
+          const progressText = phase === 'downloading' && percent > 0 ? ' (' + percent + '%)' : '';
+          updateCardStatus.innerHTML = '<span class="update-status-badge info">Downloading version ' + escapeHtml(res.version) + ' in the background' + progressText + '. You can keep browsing.</span>';
+        }
+      } else if (phase === 'ready') {
+        btnCheckUpdate.dataset.action = 'install';
+        btnCheckUpdate.disabled = false;
+        btnCheckUpdate.classList.remove('btn-primary', 'nb-btn--primary');
+        btnCheckUpdate.classList.add('btn-success', 'nb-btn--success');
+        if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Restart and Update';
+        if (updateCardStatus) {
+          updateCardStatus.innerHTML = '<span class="update-status-badge success">Version ' + escapeHtml(res.version) + ' is downloaded and ready. Restart Napture to finish updating.</span>';
+        }
+      } else if (phase === 'error') {
+        btnCheckUpdate.dataset.action = 'install';
+        btnCheckUpdate.disabled = false;
+        btnCheckUpdate.classList.remove('btn-primary', 'nb-btn--primary');
+        btnCheckUpdate.classList.add('btn-success', 'nb-btn--success');
+        if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Retry Update';
+        if (updateCardStatus) {
+          const reason = state.error ? ': ' + escapeHtml(state.error) : '';
+          updateCardStatus.innerHTML = '<span class="update-status-badge error">Background download failed' + reason + '. Click to retry.</span>';
+        }
+      } else if (phase === 'cancelled') {
+        btnCheckUpdate.dataset.action = 'install';
+        btnCheckUpdate.disabled = false;
+        btnCheckUpdate.classList.remove('btn-primary', 'nb-btn--primary');
+        btnCheckUpdate.classList.add('btn-success', 'nb-btn--success');
+        if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Install and Update';
+        if (updateCardStatus) {
+          updateCardStatus.innerHTML = '<span class="update-status-badge info">Update download paused. Click to continue.</span>';
+        }
+      }
+    }
+
+    if (window.naptureAPI && typeof window.naptureAPI.onUpdateDownloadState === 'function') {
+      window.naptureAPI.onUpdateDownloadState((state) => {
+        if (!latestUpdateResult || !latestUpdateResult.updateAvailable || latestUpdateResult.manual) return;
+        applyBackgroundUpdateState(state);
+      });
     }
 
     if (btnCheckUpdate) {
@@ -1096,20 +1485,23 @@ PAGE_DATA.releaseNotesSource
           return;
         }
 
-        // If an update is already ready, download, install and restart in one go.
+        // If an update is already ready, install and restart. A verified
+        // background copy makes this a restart-only step; otherwise this
+        // falls back to downloading the package in the foreground.
         if (btnCheckUpdate.dataset.action === 'install') {
           const progressWrap = document.getElementById('update-card-progress');
           const progressBar = document.getElementById('update-progress-bar-inner');
           const progressPercent = document.getElementById('update-progress-percent');
           const progressStatus = document.getElementById('update-progress-status');
+          const backgroundReady = !!(latestUpdateResult && latestUpdateResult.background_download && latestUpdateResult.background_download.state === 'ready');
 
           btnCheckUpdate.disabled = true;
           if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Installing...';
-          if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge info">Downloading the update package...</span>';
+          if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge info">' + (backgroundReady ? 'Restarting to finish the update...' : 'Downloading the update package...') + '</span>';
           if (progressWrap) progressWrap.style.display = 'block';
-          if (progressBar) progressBar.style.width = '0%';
-          if (progressPercent) progressPercent.textContent = '0%';
-          if (progressStatus) progressStatus.textContent = 'Downloading update package...';
+          if (progressBar) progressBar.style.width = backgroundReady ? '100%' : '0%';
+          if (progressPercent) progressPercent.textContent = backgroundReady ? '100%' : '0%';
+          if (progressStatus) progressStatus.textContent = backgroundReady ? 'Installing the downloaded update...' : 'Downloading update package...';
 
           let unsubscribe = null;
           const stopProgress = () => {
@@ -1177,6 +1569,7 @@ PAGE_DATA.releaseNotesSource
           window.naptureAPI.checkForUpdates().then((res) => {
             btnCheckUpdate.classList.remove('checking');
             btnCheckUpdate.disabled = false;
+            latestUpdateResult = res || null;
             
             if (res.updateAvailable && res.manual) {
               const manualUrl = res.installer_url || res.release_url;
@@ -1215,10 +1608,14 @@ PAGE_DATA.releaseNotesSource
                 updateCardNotes.style.display = 'block';
                 updateCardNotes.innerHTML = '<strong>Release Notes:</strong>' + renderUpdateNotes(res.release_notes);
               }
+              if (res.background_download && res.background_download.state && res.background_download.state !== 'idle') {
+                applyBackgroundUpdateState(res.background_download);
+              }
             } else if (res.error) {
               if (btnCheckUpdateText) btnCheckUpdateText.textContent = 'Check Again';
               if (updateCardStatus) updateCardStatus.innerHTML = '<span class="update-status-badge error">Unable to check: ' + res.error + '</span>';
             } else {
+              latestUpdateResult = null;
               delete btnCheckUpdate.dataset.action;
               btnCheckUpdate.classList.remove('btn-success', 'nb-btn--success');
               btnCheckUpdate.classList.add('btn-primary', 'nb-btn--primary');
@@ -2272,6 +2669,10 @@ PAGE_DATA.releaseNotesSource
         }
       }
 
+      if (key === 'dnsProvider' || key === 'secureDnsEnabled' || key === 'secureDns') {
+        updateDnsFieldVisibility();
+      }
+
       // Update Radio Grids (performanceMode, safeBrowsing, startupMode)
       const grid = document.getElementById(key + '-selection');
       if (grid) {
@@ -2725,6 +3126,8 @@ PAGE_DATA.releaseNotesSource
       if (site.permissions && site.permissions.length > 0) {
         parts.push(site.permissions.length + (site.permissions.length === 1 ? ' permission' : ' permissions'));
       }
+      if (site.adBlockAllowlisted) parts.push('Ads & trackers allowed');
+      if (site.blockAi && site.blockAi.override) parts.push('Block AI customized');
       if (site.lastUsed) {
         try { parts.push('Last used ' + new Date(site.lastUsed).toLocaleDateString()); } catch (e) {}
       }
@@ -2848,6 +3251,59 @@ PAGE_DATA.releaseNotesSource
         dropdown;
     }
 
+    function siteBlockAiHtml(site) {
+      const state = site.blockAi;
+      if (!state || !Array.isArray(state.features) || state.features.length === 0) return '';
+      const enabledNote = state.enabled === false && !state.override
+        ? ' Block AI is off in Privacy & Security; these choices apply when you turn it on.'
+        : '';
+      const desc = 'Choose which AI features to block on this site. Site choices override the global Block AI toggles.' + enabledNote;
+      const options = state.features.map(function (feature) {
+        return '<label class="site-block-ai-option">' +
+          '<input type="checkbox" data-site-block-ai="' + escapeHtml(site.host) + '" value="' + escapeHtml(feature.key) + '"' + (feature.checked ? ' checked' : '') + '>' +
+          '<span>' + escapeHtml(feature.label) + '</span>' +
+        '</label>';
+      }).join('');
+      return '<div class="card-row site-block-ai-row">' +
+        '<div class="row-info">' +
+          '<div class="row-label">AI Blocker</div>' +
+          '<div class="row-desc">' + escapeHtml(desc) + '</div>' +
+        '</div>' +
+        '<div class="site-block-ai-controls">' +
+          '<div class="site-block-ai-options">' + options + '</div>' +
+          (state.override
+            ? '<button class="btn nb-btn site-block-ai-reset" data-site-block-ai-reset="' + escapeHtml(site.host) + '">Use global setting</button>'
+            : '') +
+        '</div>' +
+      '</div>';
+    }
+
+    function siteBlockerHtml(site) {
+      const aiHtml = siteBlockAiHtml(site);
+      const allowDesc = site.adBlockAllowlisted
+        ? 'This website is on the allowlist. Ads and trackers can load on ' + escapeHtml(site.host) + '.'
+        : 'Ads and trackers are blocked on this website. Turn on to add it to the allowlist.';
+      return '<div class="card-row site-blocker-header">' +
+          '<div class="row-info">' +
+            '<div class="row-label">Site Blocker</div>' +
+            '<div class="row-desc">Choose what to block on this website.</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="site-blocker-section">' +
+          '<div class="card-row">' +
+            '<div class="row-info">' +
+              '<div class="row-label">Allow Ads and Trackers</div>' +
+              '<div class="row-desc">' + allowDesc + '</div>' +
+            '</div>' +
+            '<label class="nb-switch">' +
+              '<input type="checkbox" data-site-adblock-allowlist="' + escapeHtml(site.host) + '"' + (site.adBlockAllowlisted ? ' checked' : '') + ' aria-label="Allow ads and trackers on ' + escapeHtml(site.host) + '">' +
+              '<span class="nb-switch__track" aria-hidden="true"></span>' +
+            '</label>' +
+          '</div>' +
+          aiHtml +
+        '</div>';
+    }
+
     function siteDetailHtml(site) {
 
       const supportsCache = siteSettingsState.supported && siteSettingsState.supported.cache;
@@ -2863,6 +3319,7 @@ PAGE_DATA.releaseNotesSource
             '<div class="row-desc">Site data and permissions stored by Napture for this website in ' + escapeHtml(siteContainerLabel(siteSettingsState.containerId)) + '.</div>' +
           '</div>' +
         '</div>' +
+        siteBlockerHtml(site) +
         '<div class="card-row">' +
           '<div class="row-info">' +
             '<div class="row-label">Cookies & site data</div>' +
@@ -2959,6 +3416,56 @@ PAGE_DATA.releaseNotesSource
       });
     }
 
+    function setSiteAdblockAllowlist(host, allowlisted) {
+      if (!window.naptureAPI || typeof window.naptureAPI.setSiteAdblockAllowlist !== 'function') {
+        showToast('Could not update the ad blocker allowlist. Restart Napture and try again.');
+        return Promise.resolve();
+      }
+      return window.naptureAPI.setSiteAdblockAllowlist({
+        host: host,
+        containerId: siteSettingsState.containerId,
+        allowlisted: !!allowlisted
+      }).then(function (result) {
+        if (!result || result.ok === false) {
+          showToast((result && result.error) || 'Could not update the ad blocker allowlist.');
+          return refreshSiteSettings();
+        }
+        return refreshSiteSettings().then(function () {
+          showToast(allowlisted
+            ? 'Ads and trackers are allowed on ' + host + '.'
+            : 'Ads and trackers are blocked on ' + host + '.');
+        });
+      }).catch(function (err) {
+        showToast(String(err && err.message ? err.message : err));
+        return refreshSiteSettings();
+      });
+    }
+
+    function setSiteBlockAiRules(host, features, reset) {
+      if (!window.naptureAPI || typeof window.naptureAPI.setBlockAiSiteRules !== 'function') {
+        showToast('Could not update Block AI settings. Restart Napture and try again.');
+        return Promise.resolve();
+      }
+      return window.naptureAPI.setBlockAiSiteRules({
+        host: host,
+        features: features,
+        reset: !!reset
+      }).then(function (result) {
+        if (!result || result.ok === false) {
+          showToast((result && result.error) || 'Could not update Block AI settings.');
+          return refreshSiteSettings();
+        }
+        return refreshSiteSettings().then(function () {
+          showToast(reset
+            ? 'Block AI now uses the global setting for ' + host + '.'
+            : 'Block AI settings updated for ' + host + '.');
+        });
+      }).catch(function (err) {
+        showToast(String(err && err.message ? err.message : err));
+        return refreshSiteSettings();
+      });
+    }
+
     function revokeSitePermission(host, permissionName, permissionLabel, origin) {
       if (!window.naptureAPI || !window.naptureAPI.clearSiteData) return Promise.resolve();
       const payload = {
@@ -3007,6 +3514,11 @@ PAGE_DATA.releaseNotesSource
       const list = document.getElementById('site-settings-list');
       if (list) {
         list.addEventListener('click', function (event) {
+          const blockAiReset = event.target.closest('[data-site-block-ai-reset]');
+          if (blockAiReset) {
+            setSiteBlockAiRules(blockAiReset.getAttribute('data-site-block-ai-reset'), null, true);
+            return;
+          }
           const permissionToggle = event.target.closest('[data-site-permissions-toggle]');
           if (permissionToggle) {
             if (permissionToggle.disabled) return;
@@ -3042,6 +3554,24 @@ PAGE_DATA.releaseNotesSource
           renderSiteSettingsList();
           const detail = document.getElementById('site-settings-detail');
           if (detail && detail.scrollIntoView) detail.scrollIntoView({ block: 'nearest' });
+        });
+        list.addEventListener('change', function (event) {
+          const blockAiToggle = event.target.closest('[data-site-block-ai]');
+          if (blockAiToggle) {
+            const host = blockAiToggle.getAttribute('data-site-block-ai');
+            const detail = document.getElementById('site-settings-detail');
+            const features = detail
+              ? Array.prototype.slice.call(detail.querySelectorAll('[data-site-block-ai]'))
+                .filter(function (box) { return box.checked; })
+                .map(function (box) { return box.value; })
+              : [];
+            if (host) setSiteBlockAiRules(host, features, false);
+            return;
+          }
+          const toggle = event.target.closest('[data-site-adblock-allowlist]');
+          if (!toggle) return;
+          const host = toggle.getAttribute('data-site-adblock-allowlist');
+          if (host) setSiteAdblockAllowlist(host, toggle.checked);
         });
       }
 

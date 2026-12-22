@@ -7,7 +7,8 @@ const {
   loadRendererFixture,
   setRendererSetting,
   sendTabContextMenuAction,
-  sendPageColorPicked
+  sendPageColorPicked,
+  sendZoomChanged
 } = require('./helpers/renderer-fixture');
 const { readMainSource } = require('./helpers/main-source');
 
@@ -150,6 +151,56 @@ describe('page-actions menu model', () => {
     expect(flattenLabels(emptyMenu)).not.toContain('Site Data');
   });
 
+  it('builds a Site Blocker submenu with ads and AI toggles', () => {
+    const items = pageActions.buildPageActionsMenu({
+      url: 'https://docs.google.com/document/d/1/edit',
+      containers,
+      currentContainerId: 'none',
+      adBlockAllowlisted: false,
+      blockAiSupported: true,
+      blockAiBlocking: false
+    });
+
+    const blocker = findTopLevel(items, 'Site Blocker');
+    expect(blocker).toBeTruthy();
+    expect(blocker.submenu).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        label: 'Allow Ads & Trackers on This Site',
+        action: 'page-actions-toggle-adblock-allowlist',
+        accelerator: 'Off'
+      }),
+      expect.objectContaining({
+        label: 'AI Blocker',
+        action: 'page-actions-toggle-block-ai',
+        payload: { host: 'docs.google.com' },
+        accelerator: 'Off',
+        enabled: true
+      })
+    ]));
+
+    const blocking = pageActions.buildPageActionsMenu({
+      url: 'https://docs.google.com/document/d/1/edit',
+      containers,
+      currentContainerId: 'none',
+      blockAiSupported: true,
+      blockAiBlocking: true
+    });
+    const aiOn = findTopLevel(blocking, 'Site Blocker').submenu
+      .find((item) => item.action === 'page-actions-toggle-block-ai');
+    expect(aiOn.accelerator).toBe('On');
+
+    const unsupported = pageActions.buildPageActionsMenu({
+      url: 'https://github.com/nebuff/Napture',
+      containers,
+      currentContainerId: 'none'
+    });
+    const blockerOnOtherSite = findTopLevel(unsupported, 'Site Blocker');
+    expect(blockerOnOtherSite).toBeTruthy();
+    const aiOff = blockerOnOtherSite.submenu.find((item) => item.action === 'page-actions-toggle-block-ai');
+    expect(aiOff.enabled).toBe(false);
+    expect(aiOff.accelerator).toBe('Not available');
+  });
+
   it('falls back to the default container and a generic pick label without a host', () => {
     const items = pageActions.buildPageActionsMenu({ url: '', containers: [] });
     const dynamic = findTopLevel(items, 'Dynamic Background');
@@ -203,6 +254,38 @@ describe('link-bar page actions integration', () => {
     expect(button.classList.contains('hidden')).toBe(false);
   });
 
+  it('hides the three-dot button when the link bar is too narrow to hold it', () => {
+    const bar = document.getElementById('address-container');
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 36, left: 0, right: 120, width: 120, height: 36 });
+    button.getBoundingClientRect = () => ({ top: 6, bottom: 30, left: 112, right: 136, width: 24, height: 24 });
+
+    renderer.createTab('https://docs.example.com/guide', true);
+
+    expect(button.classList.contains('hidden')).toBe(false);
+    expect(button.classList.contains('is-clipped')).toBe(true);
+
+    delete bar.getBoundingClientRect;
+    delete button.getBoundingClientRect;
+  });
+
+  it('shows the three-dot button again when the link bar has room', () => {
+    const bar = document.getElementById('address-container');
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 36, left: 0, right: 120, width: 120, height: 36 });
+    button.getBoundingClientRect = () => ({ top: 6, bottom: 30, left: 112, right: 136, width: 24, height: 24 });
+    renderer.createTab('https://docs.example.com/guide', true);
+    expect(button.classList.contains('is-clipped')).toBe(true);
+
+    bar.getBoundingClientRect = () => ({ top: 0, bottom: 36, left: 0, right: 260, width: 260, height: 36 });
+    button.getBoundingClientRect = () => ({ top: 6, bottom: 30, left: 214, right: 238, width: 24, height: 24 });
+    sendZoomChanged(100, window.activeTabId);
+
+    expect(button.classList.contains('hidden')).toBe(false);
+    expect(button.classList.contains('is-clipped')).toBe(false);
+
+    delete bar.getBoundingClientRect;
+    delete button.getBoundingClientRect;
+  });
+
   it('opens the nested page actions menu from the button', () => {
     renderer.createTab('https://docs.example.com/guide', true);
     button.click();
@@ -220,6 +303,32 @@ describe('link-bar page actions integration', () => {
     sendTabContextMenuAction('page-actions-toggle-dynamic');
 
     expect(window.naptureAPI.saveSetting).toHaveBeenCalledWith('dynamicBackground', false);
+  });
+
+  it('toggles AI Blocker for the active site from the Site Blocker menu', async () => {
+    window.naptureAPI.getBlockAiSiteState = jest.fn(() => Promise.resolve({
+      ok: true,
+      host: 'docs.google.com',
+      supported: true,
+      blocking: false
+    }));
+    window.naptureAPI.setBlockAiSiteRules = jest.fn(() => Promise.resolve({
+      ok: true,
+      host: 'docs.google.com',
+      features: ['panel'],
+      override: true
+    }));
+    renderer.createTab('https://docs.google.com/document/d/1/edit', true);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    sendTabContextMenuAction('page-actions-toggle-block-ai', { host: 'docs.google.com' });
+
+    expect(window.naptureAPI.setBlockAiSiteRules).toHaveBeenCalledWith({
+      host: 'docs.google.com',
+      enabled: true
+    });
   });
 
   it('starts the eyedropper for the active tab', () => {
@@ -303,11 +412,12 @@ describe('link-bar page actions wiring', () => {
     expect(shell).toContain('<script src="../page-actions.js"></script>');
     expect(shell).toContain('<script src="../custom-background-rules.js"></script>');
     expect(css).toContain('#page-actions-btn');
+    expect(css).toContain('#page-actions-btn.is-clipped');
   });
 
   it('builds and dispatches the menu from the renderer', () => {
     expect(renderer).toContain('function buildPageActionsMenuItems()');
-    expect(renderer).toContain('function openPageActionsMenu()');
+    expect(renderer).toMatch(/function openPageActionsMenu\(/);
     expect(renderer).toContain('function handlePageAction(action, payload)');
     expect(renderer).toContain("action.indexOf('page-actions-') === 0");
     expect(renderer).toContain('NapturePageActions.buildPageActionsMenu');

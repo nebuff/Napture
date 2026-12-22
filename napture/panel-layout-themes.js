@@ -41,14 +41,18 @@ const PANEL_LAYOUT_THEMES = [
           id: 'panel-chrome-tabs',
           edge: 'top',
           thickness: 40,
-          border: true,
+          collapsed: false,
+          autoHide: false,
+          border: false,
           sidebarCutoff: false,
           name: 'Tab strip',
           widgets: [
             BRAND,
             widget('pinned', 'pinned', { display: 'icons' }),
+            separator('sep-mxtv0th3-132'),
             widget('tabs', 'tabs', { display: 'full' }),
-            spacer('chrome-tabs-spacer'),
+            widget('newtab-btn', 'system'),
+            separator('sep-mxtv0pbn-131'),
             WINDOW_CONTROLS
           ]
         },
@@ -56,12 +60,15 @@ const PANEL_LAYOUT_THEMES = [
           id: 'panel-top',
           edge: 'top',
           thickness: 48,
-          border: true,
+          collapsed: false,
+          autoHide: false,
+          border: false,
           sidebarCutoff: false,
           widgets: NAV_WIDGETS.concat([
-            widget('home-btn', 'system'),
             spacer('spacer-mxcnkqlx-94'),
-            ADDRESS,
+            widget('home-btn', 'system'),
+            widget('address-container', 'urlbar', { width: 692, showFullUrl: true }),
+            widget('extensions', 'extensions'),
             spacer('chrome-toolbar-spacer'),
             widget('active-widgets', 'active'),
             widget('downloads-btn', 'system'),
@@ -72,11 +79,13 @@ const PANEL_LAYOUT_THEMES = [
           id: 'panel-mxcnldwq-95',
           edge: 'top',
           thickness: 38,
-          border: true,
+          collapsed: false,
+          autoHide: false,
+          border: false,
           sidebarCutoff: false,
           name: 'Panel 2',
           widgets: [
-            widget('bookmarks', 'bookmarks', { display: 'full' })
+            widget('bookmarks', 'bookmarks', { width: 209, display: 'full', folderHoverOpen: true, openFolderInMenu: true })
           ]
         }
       ]
@@ -136,17 +145,22 @@ const PANEL_LAYOUT_THEMES = [
           id: 'panel-top',
           edge: 'top',
           thickness: 48,
+          collapsed: false,
+          autoHide: false,
           border: false,
           sidebarCutoff: false,
           widgets: [
             BRAND,
+            widget('collapse-mxtvrbvr-468', 'collapse', { panelId: 'panel-sidebar' }),
             widget('back-btn', 'system'),
             widget('forward-btn', 'system'),
             widget('reload-btn', 'system'),
-            widget('home-btn', 'system'),
             spacer('napture-nav-spacer'),
-            ADDRESS,
+            widget('home-btn', 'system'),
+            widget('address-container', 'urlbar', { showFullUrl: true }),
             spacer('napture-top-spacer'),
+            widget('extensions', 'extensions'),
+            separator('sep-mxtvqr6h-467'),
             WINDOW_CONTROLS
           ]
         },
@@ -154,12 +168,14 @@ const PANEL_LAYOUT_THEMES = [
           id: 'panel-sidebar',
           edge: 'left',
           thickness: 240,
+          collapsed: false,
+          autoHide: false,
           border: false,
           sidebarCutoff: false,
           widgets: [
             widget('pinned', 'pinned', { display: 'icons' }),
             separator('napture-sidebar-separator'),
-            widget('bookmarks', 'bookmarks', { display: 'full' }),
+            widget('bookmarks', 'bookmarks', { display: 'full', folderHoverOpen: true, openFolderInMenu: true }),
             widget('tabs', 'tabs', { display: 'full' }),
             widget('active-widgets', 'active'),
             widget('newtab-btn', 'system'),

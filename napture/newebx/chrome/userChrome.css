@@ -52,7 +52,13 @@ body.light-theme.is-material-background {
 }
 
 /* HTML Fullscreen mode — viewport fills entire screen */
-#app.html-fullscreen .body-content {
+#app.html-fullscreen #header-bar,
+#app.html-fullscreen #sidebar {
+  display: none !important;
+}
+
+#app.html-fullscreen #main-container {
+  height: 100vh;
   padding: 0;
   gap: 0;
 }
@@ -322,6 +328,15 @@ body.sidebar-collapsed #napture-main-menu.is-context-menu {
   -webkit-app-region: no-drag !important;
 }
 
+/* The Napture mark is a light star, so it gets the same dark plate as a light
+   favicon while the dynamic background is light. */
+body.has-light-theme .brand-logo {
+  padding: 3px;
+  border-radius: 5px;
+  background-color: rgba(18, 19, 26, 0.85);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
 .brand-text-group {
   display: flex;
   align-items: center;
@@ -438,6 +453,8 @@ body.sidebar-collapsed #napture-main-menu.is-context-menu {
   padding: 0 12px;
   gap: 8px;
   position: relative;
+  container-type: inline-size;
+  container-name: linkbar;
   -webkit-app-region: no-drag !important;
   transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -471,7 +488,7 @@ body.has-light-theme #address-container.is-editing {
   box-shadow: 0 0 0 3px rgba(127, 140, 255, 0.22), 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
-/* Address / Search Bar (Link Bar) Gradient Loading Bar */
+/* Address / Search Bar (Link Bar) Loading Bar: a flat accent line. */
 .address-loading-bar {
   position: absolute;
   bottom: 0;
@@ -492,30 +509,13 @@ body.has-light-theme #address-container.is-editing {
 #address-container.is-loading .address-loading-bar {
   opacity: 1;
   transform: scaleY(1);
-  background: linear-gradient(90deg, #6366f1 0%, #7f8cff 25%, #c084fc 50%, #f472b6 75%, #38bdf8 100%);
-  background-size: 200% 100%;
-  animation: naptureAddressLoading 1.6s ease-in-out infinite alternate;
-  box-shadow: 0 0 10px rgba(127, 140, 255, 0.6), 0 0 4px rgba(244, 114, 182, 0.4);
+  background: var(--accent);
 }
 
-@keyframes naptureAddressLoading {
-  0% {
-    background-position: 0% 50%;
-  }
-  100% {
-    background-position: 100% 50%;
-  }
-}
-
-/* Subtle glowing gradient aura on address container during loading/refreshing */
+/* Plain accent edge on the address container while a page loads. */
 #address-container.is-loading {
-  border-color: rgba(127, 140, 255, 0.45);
-  box-shadow: 0 0 14px rgba(127, 140, 255, 0.22), inset 0 0 8px rgba(168, 85, 247, 0.1);
-}
-
-body.has-light-theme #address-container.is-loading {
-  border-color: rgba(127, 140, 255, 0.6);
-  box-shadow: 0 0 14px rgba(127, 140, 255, 0.25), inset 0 0 8px rgba(168, 85, 247, 0.08);
+  border-color: var(--accent);
+  box-shadow: none;
 }
 
 /* Reload Icon Rotation on Loading/Refreshing */
@@ -862,7 +862,7 @@ body.is-resizing-sidebar .header-left {
   flex-direction: column;
   height: auto;
   opacity: 1;
-  margin-bottom: 8px;
+  margin-bottom: 0;
   overflow: visible;
   flex-shrink: 0;
   transition: opacity 0.2s ease, margin 0.2s ease;
@@ -894,7 +894,7 @@ body.dragging-bookmark .pinned-shortcuts {
   display: flex !important;
   height: auto !important;
   min-height: 44px !important;
-  margin-bottom: 8px !important;
+  margin-bottom: 0 !important;
   opacity: 1 !important;
   overflow: visible !important;
   pointer-events: auto !important;
@@ -904,7 +904,7 @@ body.dragging-bookmark .pinned-shortcuts {
 .pinned-divider {
   height: 1px;
   background-color: var(--popup-divider);
-  margin: 0 8px 8px 8px;
+  margin: 0 8px;
   flex-shrink: 0;
   transition: opacity 0.2s ease, margin 0.2s ease, height 0.2s ease;
 }
@@ -923,7 +923,7 @@ body.dragging-bookmark .pinned-shortcuts {
   min-height: 44px;
   border: 1.5px dashed transparent;
   border-radius: var(--nb-radius-chrome);
-  padding: 4px;
+  padding: 4px 4px 0;
   transition: border-color 0.2s, background-color 0.2s, min-height 0.2s;
 }
 
@@ -1542,11 +1542,11 @@ body.dragging-tab .shortcuts-grid {
 #viewport-container {
   flex: 1;
   height: 100%;
-  /* A vertical panel ends where the page begins: the page keeps only the same
-     4px gutter used under a horizontal bar, so the panel's divider and its
-     resize line still fit in the gap. Window edges and the bottom keep their
-     12px inset as the floating-card gutter. */
-  padding: 4px 12px 12px 4px;
+  /* A panel ends where the page begins: the page keeps a 4px gutter beside
+     any docked panel so its divider and resize line still fit in the gap. An
+     edge without a panel keeps the 12px window inset as the floating-card
+     gutter. All four gutter values come from panel-layout.js. */
+  padding: var(--viewport-gutter-top, 4px) var(--viewport-gutter-right, 12px) var(--viewport-gutter-bottom, 12px) var(--viewport-gutter-left, 4px);
   background-color: transparent;
   display: flex;
   border-radius: 12px;
@@ -1872,7 +1872,7 @@ body:not(.is-welcome-tab) .welcome-search-wrapper {
   min-height: 20px;
   border: 1.5px dashed transparent;
   border-radius: var(--nb-radius-chrome);
-  padding: 4px;
+  padding: 4px 4px 0;
   transition: border-color 0.2s, background-color 0.2s;
 }
 
@@ -2143,7 +2143,7 @@ body.has-light-theme .drag-ghost-favicon.is-light-favicon {
 .bookmarks-divider {
   height: 1px;
   background-color: var(--popup-divider);
-  margin: 8px 8px 8px 8px;
+  margin: 8px 8px 0 8px;
   flex-shrink: 0;
   transition: opacity 0.2s ease, margin 0.2s ease, height 0.2s ease;
 }
@@ -3786,7 +3786,7 @@ body.panel-edit-mode .panel-widget,
   align-items: center;
   justify-content: flex-start;
   gap: 4px;
-  padding: 8px 0 0;
+  padding: 0;
   min-height: 0;
   flex: 0 0 auto;
   box-sizing: border-box;
@@ -3850,7 +3850,7 @@ body.panel-edit-mode .panel-widget,
   width: 100%;
   min-height: 0;
   flex: 0 0 auto;
-  padding: 8px 0 0;
+  padding: 0;
   box-sizing: border-box;
 }
 
@@ -4205,19 +4205,20 @@ body.sidebar-collapsed .header-left {
 /* Keep the Napture mark visible in the rail; its label appears as a floating
    pill so revealing it never shifts the toolbar. The negative margin cancels
    the header's 16px inset so the mark centers over the 52px rail. */
-body.sidebar-collapsed .brand-menu-btn:where(#header-bar *, #sidebar *) {
+body.sidebar-collapsed .brand-menu-btn:where(#sidebar *) {
   margin-left: -5px;
   padding: 2px 4px;
 }
 
-body.sidebar-collapsed .brand-logo:where(#header-bar *, #sidebar *) {
+body.sidebar-collapsed .brand-logo:where(#sidebar *) {
   opacity: 1;
   transform: scale(1) rotate(0deg);
 }
 
 /* The rail mark never expands on hover; only the intro text is hidden. A
-   brand moved into an extra panel keeps its normal expanded appearance. */
-body.sidebar-collapsed .brand-badge .brand-text-group:where(#header-bar *, #sidebar *) {
+   brand in a horizontal panel keeps its normal expanded appearance so
+   collapsing the rail does not shift the icons beside it. */
+body.sidebar-collapsed .brand-badge .brand-text-group:where(#sidebar *) {
   max-width: 0;
   opacity: 0;
   transform: translateX(-14px);
@@ -4231,7 +4232,7 @@ body.sidebar-collapsed #sidebar .pinned-divider,
 body.sidebar-collapsed #sidebar .bookmarks-divider {
   display: block;
   height: 1px;
-  margin: 4px;
+  margin: 4px 4px 0 4px;
   flex-shrink: 0;
 }
 
@@ -4329,6 +4330,8 @@ body.sidebar-collapsed #sidebar .bookmark-item .bookmark-revert-btn {
   position: absolute;
   top: 0;
   right: 0;
+  left: auto;
+  bottom: auto;
   width: 12px;
   height: 12px;
   margin: 0;
@@ -4338,6 +4341,7 @@ body.sidebar-collapsed #sidebar .bookmark-item .bookmark-revert-btn {
   line-height: 1;
   background-color: var(--bg-active);
   opacity: 0;
+  transform: none;
   z-index: 2;
 }
 
@@ -4390,7 +4394,7 @@ body.sidebar-collapsed .sidebar-bottom {
   width: 100%;
   min-height: 0;
   margin: 0;
-  padding: 4px 0 0;
+  padding: 0;
   box-sizing: border-box;
 }
 
@@ -4701,8 +4705,11 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
   position: relative;
 }
 
+/* Panels stay transparent so they all share the single dynamic/material
+   background painted on <body>; an extra layer of --bg-darkest made only
+   extra panels opaque in a stack. */
 .chrome-panel.panel-extra {
-  background-color: var(--bg-darkest);
+  background-color: transparent;
   flex-shrink: 0;
   min-width: 0;
   min-height: 0;
@@ -4732,8 +4739,10 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
   width: var(--panel-thickness, 220px);
   height: 100%;
   padding: 12px;
-  background-color: var(--bg-darkest);
-  border-left: 1px solid var(--border-subtle);
+  background-color: transparent;
+  /* The divider is the ::after hairline. A layout border on the page-facing
+     side would make the left and right content margins unequal. */
+  border: none;
   -webkit-app-region: no-drag;
   container-type: inline-size;
   container-name: narrow-vertical-panel;
@@ -4741,7 +4750,7 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
 
 #panel-dock-left .chrome-panel.panel-extra {
   border-left: none;
-  border-right: 1px solid var(--border-subtle);
+  border-right: none;
 }
 
 /* The last visible left panel ends flush with the page. Interior panels keep
@@ -4751,8 +4760,30 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
 }
 
 #panel-dock-right .chrome-panel.panel-extra {
-  border-left: 1px solid var(--border-subtle);
+  border-left: none;
   border-right: none;
+}
+
+/* The page card keeps a 4px gutter beside a vertical panel. Take that gutter
+   out of the page-facing padding of the panel that touches the page, so its
+   content gets the same 12px gap to the page edge and to the window edge on
+   both sides. Narrow and collapsed rails keep their own centred geometry. */
+#panel-dock-left > .chrome-panel.panel-dock-edge:not(.panel-is-narrow):not(.panel-collapsed):not(.is-collapsed) {
+  padding-right: 8px;
+}
+
+#panel-dock-right > .chrome-panel.panel-dock-edge:not(.panel-is-narrow):not(.panel-collapsed):not(.is-collapsed) {
+  padding-left: 8px;
+}
+
+/* Expanded vertical panels keep the same small 4px inset at the top and
+   bottom as the top bar controls, so the first and last widgets have
+   breathing room without a large empty band at either end. Collapsed and
+   narrow rails keep their own vertical padding. */
+#sidebar:not(.is-collapsed),
+.chrome-panel.panel-extra.chrome-panel--vertical:not(.panel-is-narrow):not(.panel-collapsed) {
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 .chrome-panel.panel-extra.chrome-panel--horizontal > .panel-widgets {
@@ -4850,6 +4881,13 @@ body.panel-edit-mode #panel-dock-top .chrome-panel.panel-window-drag * {
   width: 100%;
   flex-shrink: 0;
   justify-content: center;
+}
+
+/* Pinned sites and bookmarks end flush against the next widget: cancel the
+   vertical host's 4px flex gap below them so no extra bottom margin remains. */
+.chrome-panel--vertical .panel-widgets--vertical > .panel-widget--pinned,
+.chrome-panel--vertical .panel-widgets--vertical > .panel-widget--bookmarks {
+  margin-bottom: -4px;
 }
 
 body.sidebar-collapsed #sidebar .panel-widget-row--nav {
@@ -5125,6 +5163,8 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
     position: absolute;
     top: 0;
     right: 0;
+    left: auto;
+    bottom: auto;
     width: 12px;
     height: 12px;
     margin: 0;
@@ -5134,6 +5174,7 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
     line-height: 1;
     background-color: var(--bg-active);
     opacity: 0;
+    transform: none;
     z-index: 2;
   }
 
@@ -5167,7 +5208,7 @@ body.sidebar-collapsed #sidebar .panel-widget-row--nav {
     width: auto;
     margin-left: -9px;
     margin-right: -9px;
-    padding-top: 4px;
+    padding-top: 0;
   }
 
   .panel-actions.panel-widgets-host > .panel-widget {
@@ -5284,36 +5325,23 @@ body.panel-edit-mode .panel-widget--pinned .pinned-shortcuts.is-empty {
   border: none !important;
 }
 
-/* A divider between two widgets that both gave their slot back (empty pinned
-   sites, bookmarks or active widgets) would be left floating on its own, so
-   it collapses with them. One visible neighbour keeps the line.
-   The next widget is matched by descendant instead of a nested `:has()`:
-   Chromium rejects one `:has()` inside another and silently drops the rule. */
+/* A divider follows an empty section out of the layout. An empty section
+   between two dividers leaves the one before it as the single line that still
+   divides its two visible neighbours (for example tabs and pinned sites when
+   bookmarks are empty), so the divider after an empty section collapses. */
 body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
-  .panel-widget:is(.panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging)),
-    .panel-widget--bookmarks:has(.bookmarks-section.is-empty),
-    .panel-widget--active.is-empty)
-  + .panel-widget--separator:has(+ .panel-widget--pinned .pinned-shortcuts.is-empty:not(.is-dragging),
-    + .panel-widget--bookmarks .bookmarks-section.is-empty,
-    + .panel-widget--active.is-empty) {
+  .panel-widget.is-empty + .panel-widget--separator {
   display: none !important;
 }
 
-/* A divider touching an empty section on either side follows it out of the
-   layout, so an empty pinned list at the top leaves no stray gap or line
-   above the bookmarks or tabs. */
+/* The divider before an empty section collapses only when no visible widget
+   follows it, so a trailing empty section leaves no stray line. An empty
+   section between two visible widgets keeps this divider instead.
+   Widget wrappers carry `.is-empty` from their section; the rule uses one
+   `:has()` plus `:not(:has())` because Chromium rejects a `:has()` nested
+   inside another `:has()` and silently drops the rule. */
 body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
-  .panel-widget--pinned:has(.pinned-shortcuts.is-empty:not(.is-dragging)) + .panel-widget--separator,
-body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
-  .panel-widget--bookmarks:has(.bookmarks-section.is-empty) + .panel-widget--separator,
-body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
-  .panel-widget--active.is-empty + .panel-widget--separator,
-body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
-  .panel-widget--separator:has(+ .panel-widget--pinned .pinned-shortcuts.is-empty:not(.is-dragging)),
-body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
-  .panel-widget--separator:has(+ .panel-widget--bookmarks .bookmarks-section.is-empty),
-body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragging-pinned-site)
-  .panel-widget--separator:has(+ .panel-widget--active.is-empty) {
+  .panel-widget--separator:has(+ .panel-widget.is-empty):not(:has(~ .panel-widget:not(.is-empty):not(.panel-widget--separator))) {
   display: none !important;
 }
 
@@ -5382,7 +5410,44 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
 
 .chrome-panel--vertical .window-controls {
   flex-direction: column;
+  align-items: stretch;
   width: 100%;
+}
+
+/* An open vertical panel keeps its window controls in one horizontal row,
+   like a title bar, with each button taking an equal share of the width.
+   The collapsed sidebar and narrow rails keep their stacked 32px tiles. */
+.chrome-panel--vertical:not(.panel-is-narrow) .window-controls {
+  flex-direction: row;
+}
+
+.chrome-panel--vertical:not(.panel-is-narrow) .panel-widget--window .win-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+body.sidebar-collapsed #sidebar .window-controls {
+  flex-direction: column;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--window .win-btn {
+  flex: 0 0 auto;
+  width: 32px;
+}
+
+/* Per-widget flip settings: reverse the row on horizontal panels and open
+   vertical panels, and reverse the column only when the vertical panel is
+   collapsed to a rail. */
+.chrome-panel--horizontal .window-controls.window-controls--flip-horizontal,
+.chrome-panel--vertical:not(.panel-is-narrow) .window-controls.window-controls--flip-horizontal {
+  flex-direction: row-reverse;
+}
+
+body.sidebar-collapsed #sidebar .window-controls.window-controls--flip-vertical,
+.chrome-panel--vertical.panel-is-narrow .window-controls.window-controls--flip-vertical,
+.chrome-panel--vertical.panel-collapsed .window-controls.window-controls--flip-vertical {
+  flex-direction: column-reverse;
 }
 
 .panel-brand-content {
@@ -5493,8 +5558,16 @@ body:not(.panel-edit-mode):not(.dragging-tab):not(.dragging-bookmark):not(.dragg
   flex-shrink: 0;
 }
 
-.chrome-panel--horizontal .panel-widget--tabs .tab .tab-close {
-  margin-left: auto;
+/* Full-width horizontal tabs reserve room for the close button on hover only,
+   like the vertical rows. Icon-only tiles keep their corner chip untouched. */
+.chrome-panel--horizontal .panel-widget--tabs:not([data-display="icons"]) .tab .tab-close,
+#header-bar .panel-widget--tabs:not([data-display="icons"]) .tab .tab-close {
+  right: calc(8px * var(--panel-scale, 1));
+}
+
+.chrome-panel--horizontal .panel-widget--tabs:not([data-display="icons"]) .tab:hover,
+#header-bar .panel-widget--tabs:not([data-display="icons"]) .tab:hover {
+  padding-right: calc(14px * var(--panel-scale, 1) + 18px);
 }
 
 /* Horizontal tabs need horizontal insertion markers. */
@@ -6032,6 +6105,13 @@ body.panel-edit-mode .panel-is-empty {
   z-index: 2;
 }
 
+/* The empty-panel prompt is an editor affordance. An empty panel auto-hides
+   outside the editor, so its hovered card stays blank instead of inviting a
+   widget drop that the normal view cannot accept. */
+body:not(.panel-edit-mode) .panel-empty-hint {
+  display: none;
+}
+
 /* Panel resize handles */
 .panel-resizer {
   position: absolute;
@@ -6174,7 +6254,7 @@ body.is-resizing-panel .chrome-panel {
 
 #sidebar[data-edge="right"] {
   border-right: none;
-  border-left: 1px solid var(--border-subtle);
+  border-left: none;
 }
 
 /* A bottom-docked header flips its divider to the top edge. */
@@ -6868,6 +6948,24 @@ body.has-light-theme .panel-palette-brand-logo {
   white-space: nowrap;
 }
 
+/* A small link bar cannot fit the container name next to its colour. Fold the
+   badge down to the coloured dot alone. The same button stays in place, so it
+   is still clickable and opens the container picker. */
+@container linkbar (max-width: 175px) {
+  #address-container .container-badge {
+    flex: 0 0 var(--nb-control-sm);
+    width: var(--nb-control-sm);
+    min-width: var(--nb-control-sm);
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+
+  #address-container .container-badge-label {
+    display: none;
+  }
+}
+
 .container-picker {
   position: fixed;
   z-index: var(--nb-z-modal);
@@ -6921,21 +7019,27 @@ html.nb-alpha-blur .panel-widget-config {
   border: 1px dashed var(--nb-border-strong);
 }
 
-/* Zoom hotspot: scroll over this small strip to step the page zoom. It is
-   always present so the wheel works even while the badge is hidden at 100%. */
+/* Zoom hotspot: scroll over this small strip to step the page zoom. The strip
+   keeps the slot where the zoom badge would display, between the address text
+   and the page actions, so the wheel area never covers the three-dot menu.
+   An overly compact bar hides the whole control with .is-clipped. */
 .zoom-control {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 16px;
+  width: 10px;
   height: 26px;
   -webkit-app-region: no-drag !important;
 }
 
 .zoom-control.has-zoom {
   width: auto;
+}
+
+.zoom-control.is-clipped {
+  display: none;
 }
 
 /* Zoom badge: only visible while the active page is not at 100%. */
@@ -7002,6 +7106,12 @@ html.nb-alpha-blur .panel-widget-config {
 }
 
 #page-actions-btn.hidden {
+  display: none;
+}
+
+/* The bar is too narrow to hold the three-dot menu, so the fit check hides it
+   instead of letting it spill past the right edge. */
+#page-actions-btn.is-clipped {
   display: none;
 }
 
@@ -7380,6 +7490,10 @@ html.nb-alpha-blur .panel-widget-config {
   background: var(--nb-popup-hover);
 }
 
+.panel-widget-config-switch.is-inactive {
+  opacity: 0.55;
+}
+
 .panel-widget-config-switch-text {
   display: flex;
   flex-direction: column;
@@ -7684,6 +7798,8 @@ html.nb-alpha-blur .panel-widget-config {
   position: absolute;
   top: 0;
   right: 0;
+  left: auto;
+  bottom: auto;
   width: 12px;
   height: 12px;
   margin: 0;
@@ -7693,6 +7809,7 @@ html.nb-alpha-blur .panel-widget-config {
   line-height: 1;
   background-color: var(--bg-active);
   opacity: 0;
+  transform: none;
   z-index: 2;
 }
 
@@ -8200,9 +8317,11 @@ body.sidebar-collapsed #sidebar .panel-widget--bookmarks .bookmark-item.folder-m
 }
 
 /* Vertical panel gutter and rail geometry: the first entry starts on the
-   panel's normal top padding. The drop/scroller containers keep their inset
-   only between sections, and rail containers drop the side frame so their
-   32px tiles sit on the same centre line as the rest of the column. */
+   panel's normal top padding and pinned sites, bookmarks and tabs end flush
+   at the bottom with no extra margin or padding. The drop/scroller
+   containers keep their inset only between sections, and rail containers
+   drop the side frame so their 32px tiles sit on the same centre line as
+   the rest of the column. */
 body.sidebar-collapsed #sidebar .shortcuts-grid,
 body.sidebar-collapsed #sidebar #tabs-container,
 body.sidebar-collapsed #sidebar #bookmarks-container,
@@ -8224,6 +8343,7 @@ body.sidebar-collapsed #sidebar .shortcuts-grid,
 .chrome-panel--vertical .panel-widget--tabs #tabs-container,
 .chrome-panel--vertical .panel-widget--bookmarks #bookmarks-container {
   padding-top: 0;
+  padding-bottom: 0 !important;
   border-top: none;
 }
 
@@ -8856,4 +8976,271 @@ html.nb-alpha-blur .side-page-toolbar {
   box-shadow: var(--nb-shadow-md);
   background-color: var(--bg-darkest);
   overflow: hidden;
+}
+
+/* The side page and normal side panels follow the animation while an auto-hide
+   panel moves, so they may extend into the panel slot until the slide ends. */
+body.is-side-page-auto-hide-moving #main-container,
+body.is-auto-hide-layout-moving #main-container {
+  overflow: visible;
+}
+
+/* ==========================================================================
+   Auto-hide panels
+   --------------------------------------------------------------------------
+   Mirrors Zen compact mode: the panel rests just outside its window edge
+   with a 4px peek (6px float / 2 + 1px), slides in with the same 0.25s spring
+   curve, and slides out with the same 0.15s ease. While open the panel stays
+   in the flex layout so the native page view shrinks to make room; a hidden
+   dock keeps only the peek strip clear so the pointer can still reach it.
+   ========================================================================== */
+/* Hidden panels leave the layout so the page grows back. The panel element
+   itself stays fixed at its edge, shifted out until only the peek shows. */
+#panel-dock-top > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow),
+#panel-dock-bottom > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow),
+#panel-dock-left > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow),
+#panel-dock-right > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow) {
+  position: fixed !important;
+  z-index: 12000 !important;
+  margin: 0 !important;
+  transition: translate 0.15s ease, visibility 0.15s ease !important;
+}
+
+#panel-dock-left > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow)[data-edge="left"] {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: auto;
+  height: 100%;
+  translate: calc(-100% + var(--nb-autohide-peek)) 0;
+}
+
+#panel-dock-right > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow)[data-edge="right"] {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  left: auto;
+  height: 100%;
+  translate: calc(100% - var(--nb-autohide-peek)) 0;
+}
+
+#panel-dock-top > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow)[data-edge="top"] {
+  top: 0;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  translate: 0 calc(-100% + var(--nb-autohide-peek));
+}
+
+#panel-dock-bottom > .chrome-panel.panel-auto-hide:not(.panel-auto-hide-inflow)[data-edge="bottom"] {
+  top: auto;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  translate: 0 calc(100% - var(--nb-autohide-peek));
+}
+
+/* In flow while sliding out, or while the reveal distance is measured. */
+.chrome-panel.panel-auto-hide.panel-auto-hide-inflow:not(.panel-auto-hide-shown),
+#sidebar.panel-auto-hide.panel-auto-hide-inflow:not(.panel-auto-hide-shown) {
+  translate: var(--nb-autohide-dx, 0px) var(--nb-autohide-dy, 0px);
+  transition: translate 0.15s ease, visibility 0.15s ease !important;
+}
+
+.chrome-panel.panel-auto-hide.panel-auto-hide-shown,
+#sidebar.panel-auto-hide.panel-auto-hide-shown {
+  translate: none;
+  transition: translate 0.25s var(--nb-autohide-show-ease) !important;
+  visibility: visible;
+}
+
+.chrome-panel.panel-auto-hide.panel-auto-hide-inflow.panel-auto-hide-measure,
+#sidebar.panel-auto-hide.panel-auto-hide-inflow.panel-auto-hide-measure {
+  transition: none !important;
+}
+
+/* A hidden dock adds the peek strip at its window-facing edge, giving the
+   pointer a renderer-side target outside the native page view. Normal panels
+   on the same edge keep their space. */
+#panel-dock-left[data-auto-hide-peek="true"]::before,
+#panel-dock-right[data-auto-hide-peek="true"]::after,
+#panel-dock-top[data-auto-hide-peek="true"]::before,
+#panel-dock-bottom[data-auto-hide-peek="true"]::after {
+  content: "";
+  display: block;
+  flex: 0 0 var(--nb-autohide-peek);
+  pointer-events: none;
+}
+
+#panel-dock-left[data-auto-hide-peek="true"]::before,
+#panel-dock-right[data-auto-hide-peek="true"]::after {
+  width: var(--nb-autohide-peek);
+  min-width: var(--nb-autohide-peek);
+  max-width: var(--nb-autohide-peek);
+  align-self: stretch;
+}
+
+#panel-dock-top[data-auto-hide-peek="true"]::before,
+#panel-dock-bottom[data-auto-hide-peek="true"]::after {
+  width: 100%;
+  height: var(--nb-autohide-peek);
+  min-height: var(--nb-autohide-peek);
+  max-height: var(--nb-autohide-peek);
+}
+
+.panel-autohide-trigger {
+  position: fixed;
+  display: none;
+  z-index: 12001;
+  background: transparent;
+  pointer-events: auto;
+  -webkit-app-region: no-drag !important;
+  touch-action: none;
+}
+
+.panel-autohide-trigger.is-visible {
+  display: block;
+}
+
+.panel-autohide-trigger[data-edge="left"] {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--nb-autohide-peek);
+}
+
+.panel-autohide-trigger[data-edge="right"] {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: var(--nb-autohide-peek);
+}
+
+.panel-autohide-trigger[data-edge="top"] {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--nb-autohide-peek);
+  /* The hidden top edge is the titlebar peek, so it still moves the window. */
+  -webkit-app-region: drag !important;
+}
+
+.panel-autohide-trigger[data-edge="bottom"] {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: var(--nb-autohide-peek);
+}
+
+/* --------------------------------------------------------------------------
+   Link bar in a collapsed vertical panel
+   --------------------------------------------------------------------------
+   When the address bar lives in a collapsed left/right panel it becomes a
+   search icon in the rail. Hovering the icon opens the expanded bar in a
+   native overlay above the page (see renderer.js), so the chrome DOM keeps
+   only the icon. */
+body.sidebar-collapsed #sidebar .panel-widget--urlbar,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar {
+  position: relative;
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  margin-left: auto;
+  margin-right: auto;
+  justify-content: center;
+  overflow: visible;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container {
+  position: relative;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  border-radius: var(--nb-radius-chrome);
+  cursor: pointer;
+  overflow: visible;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container:hover,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container:hover {
+  background-color: var(--bg-hover);
+  border-color: transparent;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container:active,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container:active {
+  transform: scale(0.92);
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container::before,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container::before {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  background-color: var(--text-secondary);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10.5' cy='10.5' r='7'/%3E%3Cline x1='21' y1='21' x2='16.2' y2='16.2'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10.5' cy='10.5' r='7'/%3E%3Cline x1='21' y1='21' x2='16.2' y2='16.2'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  pointer-events: none;
+  transition: background-color 0.15s ease;
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container:hover::before,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container:hover::before {
+  background-color: var(--text-primary);
+}
+
+body.sidebar-collapsed #sidebar .panel-widget--urlbar #address-container > *,
+.chrome-panel--vertical.panel-collapsed .panel-widget--urlbar #address-container > * {
+  display: none !important;
+}
+
+/* A collapsed extra vertical panel with the link bar widens just enough for
+   its search icon, so the icon has a real hit target. */
+.chrome-panel--vertical.panel-collapsed:has(> .panel-widgets > .panel-widget--urlbar),
+.chrome-panel--vertical.panel-collapsed:has(> .panel-actions > .panel-widget--urlbar) {
+  width: 36px !important;
+  min-width: 36px !important;
+  max-width: 36px !important;
+  overflow: visible;
+}
+
+.chrome-panel--vertical.panel-collapsed:has(> .panel-widgets > .panel-widget--urlbar) > .panel-widgets,
+.chrome-panel--vertical.panel-collapsed:has(> .panel-actions > .panel-widget--urlbar) > .panel-actions {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+  margin-left: 0;
+  margin-right: 0;
+  padding: 0;
+  overflow: visible !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+  flex: 0 0 auto;
+}
+
+.chrome-panel--vertical.panel-collapsed:has(> .panel-widgets > .panel-widget--urlbar) > .panel-widgets > :not(.panel-widget--urlbar),
+.chrome-panel--vertical.panel-collapsed:has(> .panel-actions > .panel-widget--urlbar) > .panel-actions > :not(.panel-widget--urlbar) {
+  display: none !important;
 }

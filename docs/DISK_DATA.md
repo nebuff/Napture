@@ -51,6 +51,26 @@ as you, or read your disk, can read them.
 Clearing the data in Settings removes it from these files. Clearing cookies and
 site data removes the matching files in the profile folders.
 
+## Delete Napture
+
+Settings > Reset & Maintenance > Delete Napture removes all Napture data and
+uninstalls Napture. You must type DELETE to confirm. It works from the Settings
+window and from the Settings tab. It closes all windows, deletes the Napture
+data folders listed above, the update cache, Napture-only temp folders and
+Linux desktop entries, then removes the app:
+
+- Windows: runs the Napture uninstaller silently. A portable copy deletes its
+  own program file after Napture exits. If no uninstaller or program file can be
+  removed, remove the Napture folder by hand.
+- macOS: moves Napture.app to the Trash. If Finder cannot move it, Napture
+  removes a user-owned bundle directly or asks for administrator rights. If
+  Napture is not running from a bundle, remove the app by hand.
+- Linux: deletes the AppImage file, or removes the install folder. A deb or rpm
+  package is removed with the system package manager, and a root-owned install
+  folder is removed with `rm`, after the desktop asks for administrator
+  permission (pkexec or systemd-run). If no permission dialog is available,
+  Napture shows the exact command to run in a terminal.
+
 ## What is not here
 
 - Your browsing data is not uploaded anywhere. There is no account.

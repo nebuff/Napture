@@ -36,25 +36,28 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (Site) {
     try {
-      const release = Site.latestRelease(await Site.getReleases());
+      const releases = await Site.getReleases();
+      const release = Site.latestRelease(releases);
 
       if (!release) {
         if (latestReleaseSummary) latestReleaseSummary.textContent = 'No releases have been published yet.';
       } else {
         const version = `v${Site.tagVersion(release)}`;
+        const releaseLabel = Site.releaseDisplayName(release, releases) || version;
         const date = Site.formatDate(release.published_at || release.created_at);
 
         if (latestReleaseSummary) {
-          latestReleaseSummary.textContent = `${version}${release.prerelease ? ' (pre-release)' : ''} • ${date}`;
+          latestReleaseSummary.textContent = `${releaseLabel}${release.prerelease ? ' (pre-release)' : ''} • ${date}`;
         }
-        if (detectedDownloadMeta) detectedDownloadMeta.textContent = `${version} • pick your install type`;
+        if (detectedDownloadMeta) detectedDownloadMeta.textContent = `${releaseLabel} • pick your install type`;
 
         const latestDownloads = Site.releaseDownloads(release);
-        if (downloadCount && latestDownloads > 0) {
-          downloadCount.textContent = `${latestDownloads.toLocaleString('en-US')} downloads already for ${version}.`;
+        // Keep counts hidden until a release has at least six downloads.
+        if (downloadCount && latestDownloads >= 6) {
+          downloadCount.textContent = `${latestDownloads.toLocaleString('en-US')} downloads already for ${releaseLabel}.`;
           downloadCount.hidden = false;
         }
-        if (latestReleaseDownloadMeta) latestReleaseDownloadMeta.textContent = version;
+        if (latestReleaseDownloadMeta) latestReleaseDownloadMeta.textContent = releaseLabel;
         if (latestReleaseNotes) latestReleaseNotes.href = `${RELEASE_NOTES_URL}#release-${release.tag_name}`;
       }
     } catch (error) {

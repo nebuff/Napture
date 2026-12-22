@@ -94,6 +94,16 @@ function originOfUrl(url) {
   }
 }
 
+// postMessage delivery accepts '*' or the exact origin of the receiver's
+// current page. The receiver can navigate after the handle is created.
+function targetOriginMatches(targetOrigin, receiverUrl) {
+  if (targetOrigin === '*') return true;
+  if (typeof targetOrigin !== 'string' || !targetOrigin) return false;
+  const origin = originOfUrl(receiverUrl);
+  if (!origin) return false;
+  return targetOrigin === origin;
+}
+
 // True when the page asked for window features a glance cannot give it.
 function needsOwnWindow(features) {
   if (typeof features !== 'string' || !features.trim()) return false;
@@ -116,13 +126,35 @@ function needsSignInWindow(details) {
   return isAuthOrSensitiveUrl(target) || isAuthOrSensitiveUrl(url);
 }
 
+// A blank window (window.open('') or about:blank) is written into by the page
+// afterwards: OAuth and "connect account" flows open it synchronously in the
+// click handler, then navigate it once the request answers. A glance cannot
+// load a blank URL, and a denied open hands the page null, which makes the
+// site tell the user popups are blocked. Any URL a glance cannot show keeps a
+// real window too.
+function needsWindowUrl(details) {
+  const request = details && typeof details === 'object' ? details : {};
+  if (typeof request.url !== 'string') return false;
+  const url = request.url.trim();
+  return !url || !/^https?:/i.test(url);
+}
+
 // Which window a window.open() request belongs to. A glance is for links and
-// ordinary popups; a sign-in endpoint or a request that needs real window
-// chrome (a payment window) keeps the old real-window path.
-function glanceTarget(details) {
+// ordinary popups; a sign-in endpoint, a blank window or a request that needs
+// real window chrome (a payment window) keeps the old real-window path. A
+// pinned or bookmarked tab forces every request into a glance, even one that
+// would normally get its own window.
+function glanceTarget(details, options) {
+  const force = options === true || !!(
+    options && typeof options === 'object' &&
+    (options.force || options.forceGlance || options.pinned || options.bookmarked ||
+      options.pinnedOrBookmarked || options.isPinnedOrBookmarked)
+  );
+  if (force) return 'glance';
   const request = details && typeof details === 'object' ? details : {};
   if (needsOwnWindow(request.features)) return 'window';
   if (needsSignInWindow(request)) return 'window';
+  if (needsWindowUrl(request)) return 'window';
   return 'glance';
 }
 
@@ -904,6 +936,8 @@ function createGlanceController(deps) {
     if (!sender || record.openerContents !== sender) return false;
     const contents = record.pageView && record.pageView.webContents;
     if (!contentsAlive(contents)) return false;
+    const pageUrl = contents.getURL ? contents.getURL() : '';
+    if (!targetOriginMatches(payload && payload.targetOrigin, pageUrl)) return false;
     const openerUrl = record.openerContents && record.openerContents.getURL ? record.openerContents.getURL() : '';
     let origin = '';
     try { origin = new URL(openerUrl).origin; } catch (e) { origin = ''; }
@@ -920,6 +954,9 @@ function createGlanceController(deps) {
     if (!record || record.closed) return false;
     const contents = record.pageView && record.pageView.webContents;
     if (!contentsAlive(contents) || contents !== sender) return false;
+    const opener = record.openerContents;
+    const openerUrl = opener && opener.getURL ? opener.getURL() : '';
+    if (!targetOriginMatches(payload && payload.targetOrigin, openerUrl)) return false;
     const pageUrl = contents.getURL ? contents.getURL() : '';
     let origin = '';
     try { origin = new URL(pageUrl).origin; } catch (e) { origin = ''; }
@@ -1100,6 +1137,23 @@ function createGlanceController(deps) {
     return false;
   }
 
+  // True when the opener tab is pinned or bookmarked. Such a tab sends links,
+  // popups and redirects to another domain into a glance.
+  function isPinnedOrBookmarkedContents(contents) {
+    if (typeof options.isPinnedOrBookmarkedContents === 'function') {
+      try { return !!options.isPinnedOrBookmarkedContents(contents); } catch (e) { return false; }
+    }
+    if (typeof options.isForcedGlanceContents === 'function') {
+      try { return !!options.isForcedGlanceContents(contents, null); } catch (e) { return false; }
+    }
+    return false;
+  }
+
+  function isForcedGlanceContents(contents, url) {
+    if (typeof options.isForcedGlanceContents !== 'function') return false;
+    try { return !!options.isForcedGlanceContents(contents, url); } catch (e) { return false; }
+  }
+
   function hostForContents(contents) {
     if (!contents) return null;
     for (const record of glances.values()) {
@@ -1140,7 +1194,10 @@ function createGlanceController(deps) {
 
   function open(openOptions) {
     const request = openOptions && typeof openOptions === 'object' ? openOptions : {};
-    const url = typeof request.url === 'string' ? request.url.trim() : '';
+    const rawUrl = typeof request.url === 'string' ? request.url.trim() : '';
+    // Search-engine redirect links show the destination page, not the wrapper.
+    const unwrappedUrl = unwrapRedirectUrl(rawUrl);
+    const url = typeof unwrappedUrl === 'string' ? unwrappedUrl.trim() : rawUrl;
     if (!/^https?:/i.test(url)) return null;
 
     const openerContents = request.openerContents || null;
@@ -1478,6 +1535,8 @@ function createGlanceController(deps) {
     raiseForWindow,
     updateSurfaceForWindow,
     isView,
+    isPinnedOrBookmarkedContents,
+    isForcedGlanceContents,
     hostForContents,
     boundsForContents,
     tabIdForContents,

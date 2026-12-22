@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const crypto = require('crypto');
+const errorPageHelpers = require('../../napture/main/error-pages');
 
 const mainJsPath = path.resolve(__dirname, '../../napture/main.js');
 
@@ -95,7 +96,7 @@ function extractFunction(source, name) {
 function loadFunctions(names, globals = {}) {
   const code = names.map((name) => extractFunction(getMainSource(), name)).join('\n\n');
   const context = vm.createContext(
-    Object.assign({ Buffer, Math, JSON, Date, console, require, process }, globals)
+    Object.assign({ Buffer, Math, JSON, Date, console, require, process }, errorPageHelpers, globals)
   );
   const members = names.map((name) => `${name}: ${name}`).join(', ');
   return vm.runInContext(`${code}\n;({ ${members} });`, context);
@@ -471,9 +472,12 @@ describe('download IPC path checks', () => {
   const DOWNLOADS = '/home/user/Downloads';
 
   function loadResolve({ configuredDir = DOWNLOADS, files = [], history = [], items = new Map() } = {}) {
+    const { fileNameFromPath, mimeTypeFromFileName } = require('../../napture/download-safety');
     const fns = loadFunctions(
       ['getDownloadRoots', 'isInsideDownloadFolder', 'isFileOnDisk', 'findRecordedDownload', 'resolveDownloadTarget'],
       {
+        fileNameFromPath,
+        mimeTypeFromFileName,
         app: { getPath: (name) => (name === 'downloads' ? DOWNLOADS : `/home/user/${name}`) },
         fs: {
           statSync: (target) => {
@@ -519,6 +523,19 @@ describe('download IPC path checks', () => {
     const target = resolve({ id: 'dl-1', path: '/elsewhere/claimed.pdf' });
 
     expect(target).toMatchObject({ ok: true, filePath: '/data/dl/recorded.pdf', fileName: 'recorded.pdf' });
+  });
+
+  test('ignores a renderer name and type that differ from the real path', () => {
+    const resolve = loadResolve({ configuredDir: '/data/dl', files: ['/data/dl/setup.exe'] });
+
+    const target = resolve({ path: '/data/dl/setup.exe', name: 'notes.pdf', mimeType: 'application/pdf' });
+
+    expect(target).toMatchObject({
+      ok: true,
+      filePath: '/data/dl/setup.exe',
+      fileName: 'setup.exe',
+      mimeType: 'application/x-msdownload'
+    });
   });
 });
 
@@ -958,10 +975,12 @@ describe('main.js permission requests and checks', () => {
 
   function loadPermissionHandlers(overrides = {}) {
     return loadFunctions(
-      ['permissionPromptOrigin', 'handlePermissionRequest', 'handlePermissionCheck'],
+      ['permissionPromptOrigin', 'extensionPageDeclaredPermissions', 'extensionPagePermissionDecision',
+        'extensionPagePermissionPrompt', 'isNaptureOwnPage', 'handlePermissionRequest', 'handlePermissionCheck'],
       {
         siteData,
         permissionPrompts,
+        browserWindows: new Set(),
         isPermissionPromptWebContents: () => false,
         getSetting: (key, fallback) => (key === 'blockCookies' ? 'incognito' : fallback),
         getContainerIdForSession: () => 'none',
@@ -1025,8 +1044,7 @@ describe('main.js permission requests and checks', () => {
   test('denies permissions that have no prompt even on web origins', () => {
     const handlers = loadPermissionHandlers();
     const unprompted = [
-      'fullscreen', 'pointerLock', 'clipboard-write', 'clipboard-sanitized-write',
-      'idle-detection', 'window-management', 'new-permission'
+      'pointerLock', 'idle-detection', 'window-management', 'new-permission'
     ];
     const details = { requestingUrl: 'https://example.com/page', securityOrigin: 'https://example.com' };
 
@@ -1034,6 +1052,49 @@ describe('main.js permission requests and checks', () => {
       expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(false);
       expect(handlers.handlePermissionCheck({ session: {} }, permission, 'https://example.com', details)).toBe(false);
     }
+  });
+
+  test('allows clipboard writes on web origins without a prompt unless the site blocks clipboard', () => {
+    const handlers = loadPermissionHandlers();
+    const details = { requestingUrl: 'https://example.com/page', securityOrigin: 'https://example.com' };
+
+    for (const permission of ['clipboard-write', 'clipboard-sanitized-write']) {
+      expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(true);
+      expect(handlers.handlePermissionCheck({ session: {} }, permission, 'https://example.com', details)).toBe(true);
+    }
+
+    const blocked = loadPermissionHandlers({ storedPermissionDecision: () => 'block' });
+    for (const permission of ['clipboard-write', 'clipboard-sanitized-write']) {
+      expect(requestPermission(blocked, permission, details)).toHaveBeenCalledWith(false);
+      expect(blocked.handlePermissionCheck({ session: {} }, permission, 'https://example.com', details)).toBe(false);
+    }
+  });
+
+  test('allows clipboard writes from Napture own pages but not from local files', () => {
+    const chromeContents = { session: {}, getURL: () => 'file:///app/renderer/index.html' };
+    const win = { isDestroyed: () => false, webContents: chromeContents };
+    const handlers = loadPermissionHandlers({ browserWindows: new Set([win]) });
+    const internal = { requestingUrl: 'napture://history/', securityOrigin: 'napture://history' };
+    const localFile = { requestingUrl: 'file:///app/renderer/index.html', securityOrigin: 'file://' };
+
+    expect(requestPermission(handlers, 'clipboard-sanitized-write', internal)).toHaveBeenCalledWith(true);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'clipboard-sanitized-write', 'napture://history', internal)).toBe(true);
+    expect(requestPermission(handlers, 'clipboard-sanitized-write', localFile, chromeContents)).toHaveBeenCalledWith(true);
+    expect(handlers.handlePermissionCheck(chromeContents, 'clipboard-sanitized-write', 'file://', localFile)).toBe(true);
+
+    const untrustedDetails = { requestingUrl: 'file:///tmp/page.html', securityOrigin: 'file://' };
+    expect(requestPermission(handlers, 'clipboard-sanitized-write', untrustedDetails)).toHaveBeenCalledWith(false);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'clipboard-sanitized-write', 'file://', untrustedDetails)).toBe(false);
+  });
+
+  test('allows fullscreen on web origins without a prompt', () => {
+    const handlers = loadPermissionHandlers();
+    const details = { requestingUrl: 'https://www.youtube.com/watch?v=test', securityOrigin: 'https://www.youtube.com' };
+
+    expect(requestPermission(handlers, 'fullscreen', details)).toHaveBeenCalledWith(true);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'fullscreen', 'https://www.youtube.com', details)).toBe(true);
+    expect(requestPermission(handlers, 'fullscreen', { requestingUrl: 'file:///tmp/page.html' })).toHaveBeenCalledWith(false);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'fullscreen', 'file://', { requestingUrl: 'file:///tmp/page.html' })).toBe(false);
   });
 
   test('keeps prompting for supported web permissions', async () => {
@@ -1060,5 +1121,116 @@ describe('main.js permission requests and checks', () => {
     expect(requestPermission(handlers, 'notifications', details)).toHaveBeenCalledWith(false);
     expect(handlers.handlePermissionCheck({ session: {} }, 'media', 'file://', details)).toBe(true);
     expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', 'file://', details)).toBe(false);
+  });
+
+  describe('extension pages', () => {
+    const EXT_ID = 'a'.repeat(32);
+    const EXT_URL = 'chrome-extension://' + EXT_ID + '/popup.html';
+
+    function extensionHostWith(permissions, name = 'Test Extension') {
+      return {
+        getDescriptor: (id) => (id === EXT_ID ? { id: EXT_ID, name } : null),
+        getPermissions: (id) => (id === EXT_ID ? { id: EXT_ID, permissions, hostPermissions: [] } : null)
+      };
+    }
+
+    test('denies permissions the manifest does not declare', () => {
+      const handlers = loadPermissionHandlers({ extensionHost: extensionHostWith(['storage']) });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID };
+      const undeclared = [
+        'media', 'display-capture', 'notifications', 'clipboard-read', 'clipboard-write',
+        'clipboard-sanitized-write', 'bluetooth', 'mediaKeySystem', 'nfc', 'pointerLock',
+        'window-management', 'idle-detection', 'fullscreen'
+      ];
+
+      for (const permission of undeclared) {
+        expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(false);
+        expect(handlers.handlePermissionCheck({ session: {} }, permission, 'chrome-extension://' + EXT_ID, details)).toBe(false);
+      }
+    });
+
+    test('denies requests from an extension that is not installed', () => {
+      const handlers = loadPermissionHandlers({ extensionHost: extensionHostWith(['notifications']) });
+      const otherUrl = 'chrome-extension://' + 'b'.repeat(32) + '/page.html';
+      const details = { requestingUrl: otherUrl, securityOrigin: 'chrome-extension://' + 'b'.repeat(32) };
+
+      expect(requestPermission(handlers, 'notifications', details)).toHaveBeenCalledWith(false);
+      expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', 'chrome-extension://' + 'b'.repeat(32), details)).toBe(false);
+    });
+
+    test('allows declared non-sensitive permissions without a prompt', () => {
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['notifications', 'bluetooth', 'nfc', 'idle', 'fullscreen'])
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID };
+
+      for (const permission of ['notifications', 'bluetooth', 'nfc', 'idle-detection', 'fullscreen']) {
+        expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(true);
+        expect(handlers.handlePermissionCheck({ session: {} }, permission, 'chrome-extension://' + EXT_ID, details)).toBe(true);
+      }
+    });
+
+    test('prompts for declared camera and microphone access', async () => {
+      const decide = jest.fn(async () => true);
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['videoCapture', 'audioCapture']),
+        requestSitePermissionDecision: decide
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID, mediaTypes: ['video', 'audio'] };
+      const callback = requestPermission(handlers, 'media', details);
+
+      expect(callback).not.toHaveBeenCalled();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(decide).toHaveBeenCalledTimes(1);
+      expect(decide.mock.calls[0][4].kind).toBe('camera');
+      expect(decide.mock.calls[0][5]).toEqual({ host: 'Test Extension' });
+      expect(callback).toHaveBeenCalledWith(true);
+    });
+
+    test('denies camera access when the manifest only declares audio capture', () => {
+      const handlers = loadPermissionHandlers({ extensionHost: extensionHostWith(['audioCapture']) });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID, mediaTypes: ['video'] };
+
+      expect(requestPermission(handlers, 'media', details)).toHaveBeenCalledWith(false);
+    });
+
+    test('prompts for declared screen capture and clipboard access', async () => {
+      const decide = jest.fn(async (win, contents, origin, containerId, prompt) => (
+        prompt.kind === 'screen' ? { source: 'screen' } : true
+      ));
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['desktopCapture', 'clipboardRead', 'clipboardWrite']),
+        requestSitePermissionDecision: decide
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID };
+
+      for (const permission of ['display-capture', 'clipboard-read', 'clipboard-write']) {
+        const callback = requestPermission(handlers, permission, details);
+        expect(callback).not.toHaveBeenCalled();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(callback).toHaveBeenCalledWith(true);
+      }
+      expect(decide).toHaveBeenCalledTimes(3);
+      expect(decide.mock.calls[0][4].kind).toBe('screen');
+      expect(decide.mock.calls[1][4].kind).toBe('clipboard');
+      expect(decide.mock.calls[2][4].kind).toBe('clipboard');
+    });
+
+    test('denies sensitive access when the user blocks the prompt', async () => {
+      const decide = jest.fn(async () => false);
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['clipboardRead']),
+        requestSitePermissionDecision: decide
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: 'chrome-extension://' + EXT_ID };
+      const callback = requestPermission(handlers, 'clipboard-read', details);
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(callback).toHaveBeenCalledWith(false);
+    });
   });
 });

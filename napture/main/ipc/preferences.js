@@ -1,5 +1,8 @@
 // Preference IPC: raw settings read/write, default-browser registration and
 // the Widevine probe. Persistence and window fan-out stay in the main process.
+const { normalizeChannel, resolveUpdateChannel } = require('../../updater-core');
+const networkLimiterCore = require('../../network-limiter');
+
 module.exports = function registerPreferencesIpc(deps) {
   const {
     ipcMain,
@@ -29,11 +32,20 @@ module.exports = function registerPreferencesIpc(deps) {
     ensureLinuxDesktopFile,
     registerWindowsBrowser,
     getSettingsWindow,
-    getAdblockCustomFilterReloader
+    getAdblockCustomFilterReloader,
+    onAutoDownloadSettingChanged,
+    onBlockAiSettingsChanged,
+    onUserAgentSettingChanged,
+    onNetworkLimiterSettingsChanged,
+    onForceDarkModeSettingChanged
   } = deps;
 
 ipcMain.handle('get-settings', () => {
   const settings = getAllSettings();
+  settings.updateChannel = resolveUpdateChannel({
+    version: app.getVersion(),
+    savedChannel: settings.updateChannel
+  });
   try {
     settings.containers = containerStore.getContainers();
     settings.containerSites = containerStore.readSites();
@@ -253,8 +265,26 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   if (key === 'customBackgroundRules') {
     value = customBackgroundRules.serializeRules(value);
   }
+  if (key === 'updateChannel') {
+    value = normalizeChannel(value);
+  }
+  if (key === 'networkLimiterEnabled') {
+    value = value === true || value === 'true';
+  }
+  if (key === 'networkLimiterCap') {
+    value = networkLimiterCore.normalizeCap(value);
+  }
   const res = setSetting(key, value);
   setSetting('settings_last_modified', Date.now());
+  if (key === 'autoDownloadUpdates' && typeof onAutoDownloadSettingChanged === 'function') {
+    try { onAutoDownloadSettingChanged(value); } catch (e) {}
+  }
+  if (key === 'sendNaptureUserAgent' && typeof onUserAgentSettingChanged === 'function') {
+    try { onUserAgentSettingChanged(value); } catch (e) {}
+  }
+  if (key === 'forceDarkMode' && typeof onForceDarkModeSettingChanged === 'function') {
+    try { onForceDarkModeSettingChanged(value); } catch (e) {}
+  }
   if (key === 'performanceMode') {
     setSetting('batterySaver', value === 'battery_saver');
     applyPerformanceMode(value);
@@ -267,6 +297,14 @@ ipcMain.handle('save-setting', (event, { key, value }) => {
   const reloadAdblockFilters = getAdblockCustomFilterReloader();
   if (key === 'customFilters' && typeof reloadAdblockFilters === 'function') {
     reloadAdblockFilters(value);
+  }
+  if (key === 'blockAi' || key === 'blockAiFeatures' || key === 'blockAiGroup' || key === 'blockAiSites') {
+    if (typeof onBlockAiSettingsChanged === 'function') {
+      try { onBlockAiSettingsChanged(); } catch (e) {}
+    }
+  }
+  if ((key === 'networkLimiterEnabled' || key === 'networkLimiterCap') && typeof onNetworkLimiterSettingsChanged === 'function') {
+    try { onNetworkLimiterSettingsChanged(key); } catch (e) {}
   }
   if (key === 'spellCheck') {
     for (const targetSession of getAllBrowserSessions()) {
@@ -310,6 +348,12 @@ ipcMain.handle('save-all-settings', (event, settings) => {
   if (settings && settings.customBackgroundRules !== undefined) {
     settings = { ...settings, customBackgroundRules: customBackgroundRules.serializeRules(settings.customBackgroundRules) };
   }
+  if (settings && settings.updateChannel !== undefined) {
+    settings = {
+      ...settings,
+      updateChannel: normalizeChannel(settings.updateChannel)
+    };
+  }
   const res = saveAllSettings(settings);
   setSetting('settings_last_modified', Date.now());
   if (settings) {
@@ -322,6 +366,17 @@ ipcMain.handle('save-all-settings', (event, settings) => {
       for (const targetSession of getAllBrowserSessions()) {
         try { targetSession.setSpellCheckerEnabled(Boolean(settings.spellCheck)); } catch (e) {}
       }
+    }
+    if (settings.sendNaptureUserAgent !== undefined && typeof onUserAgentSettingChanged === 'function') {
+      try { onUserAgentSettingChanged(settings.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (settings.forceDarkMode !== undefined && typeof onForceDarkModeSettingChanged === 'function') {
+      try { onForceDarkModeSettingChanged(settings.forceDarkMode); } catch (e) {}
+    }
+  }
+  if (settings && (settings.blockAi !== undefined || settings.blockAiFeatures !== undefined || settings.blockAiGroup !== undefined || settings.blockAiSites !== undefined)) {
+    if (typeof onBlockAiSettingsChanged === 'function') {
+      try { onBlockAiSettingsChanged(); } catch (e) {}
     }
   }
   broadcastSettingChanged('ALL', settings);

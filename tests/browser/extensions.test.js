@@ -101,6 +101,40 @@ describe('Chrome Extension Host', () => {
     });
   });
 
+  describe('parseStorePageUrl', () => {
+    it('recognises a Chrome Web Store detail page and builds a display name', () => {
+      expect(extensions.parseStorePageUrl(
+        'https://chromewebstore.google.com/detail/ultimate-car-driving-game/aomkpefnllinimbhddlfhelelngakbbn?hl=en'
+      )).toEqual({
+        id: 'aomkpefnllinimbhddlfhelelngakbbn',
+        slug: 'ultimate-car-driving-game',
+        name: 'Ultimate Car Driving Game'
+      });
+    });
+
+    it('accepts legacy chrome.google.com detail links and id-only detail URLs', () => {
+      expect(extensions.parseStorePageUrl(
+        'https://chrome.google.com/webstore/detail/ublock-origin/' + STORE_ID
+      )).toEqual({ id: STORE_ID, slug: 'ublock-origin', name: 'Ublock Origin' });
+      expect(extensions.parseStorePageUrl(
+        'https://chromewebstore.google.com/detail/' + STORE_ID
+      )).toEqual({ id: STORE_ID, slug: '', name: '' });
+      expect(extensions.parseStorePageUrl(
+        'https://chromewebstore.google.com/detail/my-extension/' + STORE_ID + '/reviews'
+      ).id).toBe(STORE_ID);
+    });
+
+    it('ignores pages that are not extension detail pages on the store', () => {
+      expect(extensions.parseStorePageUrl('https://chromewebstore.google.com/')).toBeNull();
+      expect(extensions.parseStorePageUrl('https://chromewebstore.google.com/search?q=ublock')).toBeNull();
+      expect(extensions.parseStorePageUrl('https://chromewebstore.google.com/detail/not-an-id')).toBeNull();
+      expect(extensions.parseStorePageUrl('https://example.com/detail/ublock/' + STORE_ID)).toBeNull();
+      expect(extensions.parseStorePageUrl('javascript:alert(1)')).toBeNull();
+      expect(extensions.parseStorePageUrl('')).toBeNull();
+      expect(extensions.parseStorePageUrl(null)).toBeNull();
+    });
+  });
+
   describe('paths and lookups', () => {
     it('stores extensions under the user data directory', () => {
       expect(extensions.getExtensionsRoot()).toBe(path.join(mockUserDataPath, 'extensions'));
@@ -134,6 +168,50 @@ describe('Chrome Extension Host', () => {
       const list = await extensions.init();
 
       expect(list[0].iconDataUrl).toBeNull();
+    });
+
+    it('ignores action default icons that leave the extension folder', async () => {
+      fs.writeFileSync(path.join(mockUserDataPath, 'outside.png'), 'not an icon');
+      await loadStoredExtension({
+        action: { default_popup: '/popup.html', default_icon: '../outside.png' }
+      });
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+
+      await loadStoredExtension({
+        action: { default_popup: '/popup.html', default_icon: { '16': '../../outside.png' } }
+      });
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+    });
+
+    it('rejects non-image icon files inside the extension folder', async () => {
+      const dir = await loadStoredExtension({ icons: { '48': 'manifest.json' } });
+      fs.writeFileSync(path.join(dir, 'secret.txt'), 'local secret');
+
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+
+      await loadStoredExtension({ icons: { '48': 'secret.txt' } });
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+    });
+
+    it('rejects icon symlinks that point outside the extension folder', async () => {
+      if (process.platform === 'win32') return;
+      const outside = path.join(mockUserDataPath, 'outside.png');
+      fs.writeFileSync(outside, Buffer.from('89504e470d0a1a0a', 'hex'));
+      const dir = await loadStoredExtension({ icons: { '48': 'icon.png' } });
+      fs.symlinkSync(outside, path.join(dir, 'icon.png'));
+
+      expect((await extensions.init())[0].iconDataUrl).toBeNull();
+    });
+
+    it('loads safe image icons from inside the extension folder', async () => {
+      const dir = await loadStoredExtension({ icons: { '48': '/icons/icon.png' } });
+      fs.mkdirSync(path.join(dir, 'icons'), { recursive: true });
+      const bytes = Buffer.from('89504e470d0a1a0a', 'hex');
+      fs.writeFileSync(path.join(dir, 'icons', 'icon.png'), bytes);
+
+      const list = await extensions.init();
+
+      expect(list[0].iconDataUrl).toBe('data:image/png;base64,' + bytes.toString('base64'));
     });
   });
 

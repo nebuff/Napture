@@ -17,6 +17,10 @@ if (typeof require !== 'undefined') {
 
 const { PANEL_LAYOUT_THEMES } = require('./panel-layout-themes');
 const elements = require('./src/components/elements');
+const versioning = require('./versioning');
+const blockAi = require('./block-ai');
+const { resolveUpdateChannel } = require('./updater-core');
+const networkLimiterCore = require('./network-limiter');
 
 // The single global design system (napture/styles/design-system.css). The
 // shared-ui module owns the cache; keep the local name for the template sites.
@@ -222,7 +226,7 @@ function currentPanelLayout(settings) {
     try { stored = JSON.parse(stored); } catch (e) { stored = null; }
   }
   if (stored && typeof stored === 'object' && Array.isArray(stored.panels) && stored.panels.length) return stored;
-  const fallback = PANEL_LAYOUT_THEMES.find((preset) => preset.id === 'napture') || PANEL_LAYOUT_THEMES[0];
+  const fallback = PANEL_LAYOUT_THEMES.find((preset) => preset.id === 'chrome') || PANEL_LAYOUT_THEMES[0];
   return fallback ? fallback.layout : null;
 }
 
@@ -231,6 +235,7 @@ function getDefaultSettings() {
     // 1. Appearance & Features
     dynamicBackground: true,
     customBackgroundRules: '[]',
+    forceDarkMode: false,
     defaultZoom: '100',
     folderHoverOpen: false,
     openFolderInMenu: false,
@@ -245,10 +250,17 @@ function getDefaultSettings() {
     toolbarLayout: JSON.stringify(DEFAULT_TOOLBAR_LAYOUT),
     customPanelLayouts: '[]',
     safeBrowsing: 'standard',
+    cookiePopups: 'reject_all',
     doNotTrack: false,
+    sendNaptureUserAgent: true,
     httpsOnly: false,
     adBlock: true,
+    adBlockAllowlist: [],
     customFilters: '',
+    netwatch: true,
+    blockAi: false,
+    blockAiFeatures: blockAi.FEATURE_ORDER.slice(),
+    blockAiSites: {},
 
     // 3. Search Engine
     searchEngine: 'duckduckgo',
@@ -263,6 +275,15 @@ function getDefaultSettings() {
     showDownloadsOverlay: true,
 
     // 6. Privacy & Security
+    dnsProvider: 'system',
+    customDnsPrimary: '',
+    customDnsSecondary: '',
+    secureDns: 'cloudflare',
+    secureDnsEnabled: false,
+    customDohUrl: '',
+    dnsOverHttpsMode: 'secure',
+    networkLimiterEnabled: false,
+    networkLimiterCap: '1mb',
     clearOnExit: false,
     blockPopups: true,
     blockLocationAccess: true,
@@ -282,7 +303,8 @@ function getDefaultSettings() {
     snippets: JSON.stringify([]),
 
     // 10. Software Updates
-    updateChannel: 'stable'
+    updateChannel: 'stable',
+    autoDownloadUpdates: true
   };
 }
 
@@ -293,11 +315,40 @@ function buildSettingsPage(options = {}) {
   const stored = getAllSettings();
   const defaults = getDefaultSettings();
   const settings = { ...defaults, ...stored };
+  const currentNetworkCap = networkLimiterCore.normalizeCap(settings.networkLimiterCap);
+  const storedHasBlockAiFeatures = Object.prototype.hasOwnProperty.call(stored, 'blockAiFeatures');
+  const activeBlockAiFeatures = new Set(blockAi.normalizeGlobalFeatures(
+    storedHasBlockAiFeatures
+      ? stored.blockAiFeatures
+      : (stored.blockAiGroup != null ? stored.blockAiGroup : defaults.blockAiFeatures)
+  ));
   const lang = settings.language || 'en-US';
   const t = (k) => (i18n ? i18n.t(k, lang) : k);
+  const blockAiFeatureGroups = blockAi.getFeatureGroups().map((group) => ({
+    label: t(group.key === 'shared' ? 'block_ai_all_sites' : 'block_ai_' + group.key),
+    options: group.features.map((key) => ({
+      key,
+      label: blockAi.FEATURES[key],
+      checked: activeBlockAiFeatures.has(key)
+    }))
+  }));
   const savedPanelLayouts = sanitizeCustomPanelLayouts(settings.customPanelLayouts);
   const livePanelLayout = currentPanelLayout(settings);
   const { naptureVersion, newebChromiumVersion, electronVersion, chromiumVersion } = getAppVersions();
+  // A saved channel choice is kept. With no saved choice, the installed build
+  // sets the default channel.
+  settings.updateChannel = resolveUpdateChannel({
+    version: naptureVersion,
+    savedChannel: stored.updateChannel
+  });
+  const releaseInfo = versioning.getVersionInfo(naptureVersion);
+  const plainVersion = naptureVersion.replace(/^v/, '');
+  const aboutIcon = releaseInfo.iconDataUrl
+    ? `<img class="about-release-icon" src="${releaseInfo.iconDataUrl}" alt="">`
+    : '';
+  const aboutProduct = versioning.escapeHtmlText(
+    releaseInfo.hasName ? releaseInfo.displayName : t('napture_browser_product')
+  );
 
   const versions = {
     electron: electronVersion,
@@ -309,21 +360,28 @@ function buildSettingsPage(options = {}) {
   // The sidebar is data, not markup: the elements library owns the row
   // structure, icons and active state. Only the section targets live here.
   const navEntries = [
+    { group: t('nav_group_general') },
     { target: 'appearance', label: t('nav_appearance'), icon: 'appearance', active: true },
     { target: 'toolbar', label: t('nav_toolbar'), icon: 'toolbar' },
+    { target: 'search', label: t('nav_search'), icon: 'search' },
+    { target: 'startup', label: t('nav_startup'), icon: 'power' },
+    { target: 'languages', label: t('nav_languages'), icon: 'globe' },
+    { target: 'sync', label: t('nav_sync'), icon: 'sync' },
+    { group: t('nav_group_privacy') },
+    { target: 'privacy', label: t('nav_privacy'), icon: 'privacy' },
+    { target: 'dns', label: t('nav_dns'), icon: 'network' },
+    { target: 'sites', label: 'Site settings', icon: 'globe' },
+    { target: 'containers', label: t('nav_containers'), icon: 'containers' },
+    { group: t('nav_group_tools') },
     { target: 'extensions', label: t('nav_extensions'), icon: 'extensions' },
     { target: 'snippets', label: t('nav_snippets'), icon: 'snippets' },
-    { target: 'import', label: t('import'), icon: 'import' },
-    { target: 'search', label: t('nav_search'), icon: 'search' },
-    { target: 'privacy', label: t('nav_privacy'), icon: 'privacy' },
-    { target: 'containers', label: t('nav_containers'), icon: 'containers' },
     { target: 'grimoire', label: t('nav_grimoire'), icon: 'grimoire' },
-    { target: 'sites', label: 'Site settings', icon: 'globe' },
+    { target: 'import', label: t('import'), icon: 'import' },
     { target: 'downloads', label: t('nav_downloads'), icon: 'folder' },
-    { target: 'languages', label: t('nav_languages'), icon: 'globe' },
+    { target: 'default-browser', label: t('nav_default_browser'), icon: 'browser' },
+    { group: t('nav_group_system') },
     { target: 'system', label: t('nav_system'), icon: 'system' }
   ];
-  navEntries.push({ target: 'default-browser', label: t('nav_default_browser'), icon: 'browser' });
   if (devMode) {
     navEntries.push({ target: 'dev', label: 'Developer', icon: 'dev', className: 'nb-nav__item--dev' });
   }
@@ -336,13 +394,15 @@ function buildSettingsPage(options = {}) {
     title: t('settings_title'),
     icon: 'settings',
     ariaLabel: t('settings_title'),
-    items: navEntries.map((entry) => ({
-      label: entry.label,
-      icon: entry.icon,
-      active: entry.active === true,
-      className: entry.className || '',
-      attrs: { 'data-target': entry.target }
-    }))
+    items: navEntries.map((entry) => entry.group
+      ? { group: entry.group }
+      : {
+          label: entry.label,
+          icon: entry.icon,
+          active: entry.active === true,
+          className: entry.className || '',
+          attrs: { 'data-target': entry.target }
+        })
   });
 
   const PAGE_DATA_JSON = JSON.stringify({
@@ -370,6 +430,8 @@ function buildSettingsPage(options = {}) {
     snippet_label: t('snippet_label'),
     snippets: settings.snippets || '',
     adblock_custom_saved: t('adblock_custom_saved'),
+    dns_invalid_server: t('dns_invalid_server'),
+    dns_invalid_doh_url: t('dns_invalid_doh_url'),
     grimoire_forget_on_kindle: t('grimoire_forget_on_kindle'),
     grimoire_unlink_confirm: t('grimoire_unlink_confirm'),
     grimoire_status_linked: t('grimoire_status_linked'),
@@ -580,6 +642,43 @@ function buildSettingsPage(options = {}) {
       padding: 0 20px 16px;
     }
 
+    .block-ai-options {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .block-ai-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .block-ai-group-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .block-ai-group-options {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 16px;
+    }
+
+    .block-ai-option {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .block-ai-option input {
+      accent-color: var(--accent);
+    }
+
     .adblock-filters-textarea {
       width: 100%;
       height: 140px;
@@ -624,6 +723,19 @@ function buildSettingsPage(options = {}) {
 
     .card-row:last-child {
       border-bottom: none;
+    }
+
+    .card-row[hidden] {
+      display: none;
+    }
+
+    .network-limiter-speed {
+      flex-shrink: 0;
+      color: var(--nb-text-secondary);
+      font-family: var(--nb-font-mono);
+      font-size: var(--nb-text-xs);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
 
     .row-info {
@@ -933,6 +1045,47 @@ function buildSettingsPage(options = {}) {
       padding-left: 48px;
     }
 
+    .site-blocker-section {
+      background-color: rgba(0, 0, 0, 0.10);
+    }
+
+    .site-blocker-section .card-row {
+      padding-left: 32px;
+    }
+
+    .site-block-ai-row {
+      align-items: flex-start;
+    }
+
+    .site-block-ai-controls {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      max-width: 420px;
+    }
+
+    .site-block-ai-options {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px 12px;
+    }
+
+    .site-block-ai-option {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .site-block-ai-option input {
+      accent-color: var(--accent);
+    }
+
     #site-settings-list .card-row:last-child {
       border-bottom: none;
     }
@@ -1172,6 +1325,49 @@ function buildSettingsPage(options = {}) {
       justify-content: flex-end;
       gap: 12px;
       margin-top: 24px;
+    }
+
+    .delete-napture-list {
+      margin: 0 0 14px 0;
+      padding-left: 20px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.7;
+    }
+
+    .delete-napture-warning {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--danger, #ff4d4f);
+      margin-bottom: 14px;
+    }
+
+    .delete-napture-confirm-label {
+      display: block;
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+
+    .delete-napture-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-input);
+      color: var(--text-primary);
+      font-size: 13px;
+      outline: none;
+    }
+
+    .delete-napture-input:focus {
+      border-color: var(--danger, #ff4d4f);
+    }
+
+    #btn-confirm-delete-napture:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
 
     /* Toolbar Customizer Visual Builder Suite */
@@ -1628,6 +1824,13 @@ function buildSettingsPage(options = {}) {
     }
 
     /* Software Update Clean Layout */
+    .about-release-icon {
+      width: 24px;
+      height: 24px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+
     .update-version-badge {
       font-size: 10px;
       font-weight: 600;
@@ -1651,6 +1854,20 @@ function buildSettingsPage(options = {}) {
       vertical-align: middle;
       text-transform: uppercase;
       letter-spacing: 0.5px;
+    }
+
+    .beta-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 8px;
+      border-radius: 20px;
+      background: rgba(127, 140, 255, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(127, 140, 255, 0.25);
+      margin-left: 6px;
+      display: inline-block;
+      vertical-align: middle;
+      letter-spacing: 0.3px;
     }
 
     .update-icon {
@@ -1905,15 +2122,6 @@ function buildSettingsPage(options = {}) {
           <div class="card-group">
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">First-run tour</div>
-                <div class="row-desc">Walk through the address bar, tabs, panels, extensions, settings and connections again.</div>
-              </div>
-              <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-replay-tour">Replay the tour</button>
-            </div>
-          </div>
-          <div class="card-group">
-            <div class="card-row">
-              <div class="row-info">
                 <div class="row-label">${t('dynamic_bg_label')}</div>
                 <div class="row-desc">${t('dynamic_bg_desc')}</div>
               </div>
@@ -1938,6 +2146,13 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc">${t('switch_to_existing_tab_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-switchToExistingTab', checked: settings.switchToExistingTab !== false })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('force_dark_mode_label')} <span class="beta-badge">Beta</span></div>
+                <div class="row-desc">${t('force_dark_mode_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-forceDarkMode', checked: settings.forceDarkMode === true })}
             </div>
           </div>
         </div>
@@ -2117,6 +2332,24 @@ function buildSettingsPage(options = {}) {
           </div>
         </div>
 
+        <!-- SECTION: Startup -->
+        <div class="section" id="sec-startup">
+          <div class="section-header"><h2 class="section-title">${t('sec_startup')}</h2></div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('startup_behavior_label')}</div>
+                <div class="row-desc">${t('startup_behavior_desc')}</div>
+              </div>
+              <select id="setting-startupMode">
+                <option value="restore_all" ${settings.startupMode === 'restore_all' || !settings.startupMode ? 'selected' : ''}>${t('startup_restore')}</option>
+                <option value="open_home" ${settings.startupMode === 'open_home' ? 'selected' : ''}>${t('startup_home')}</option>
+                <option value="restore_none" ${settings.startupMode === 'restore_none' ? 'selected' : ''}>${t('startup_welcome')}</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
         <!-- SECTION 5: Privacy & Security -->
         <div class="section" id="sec-privacy">
           <div class="section-header"><h2 class="section-title">${t('sec_privacy')}</h2></div>
@@ -2159,6 +2392,17 @@ function buildSettingsPage(options = {}) {
             </div>
             <div class="card-row">
               <div class="row-info">
+                <div class="row-label">${t('cookie_popups_label')}</div>
+                <div class="row-desc">${t('cookie_popups_desc')}</div>
+              </div>
+              <select id="setting-cookiePopups">
+                <option value="off" ${settings.cookiePopups === 'off' ? 'selected' : ''}>${t('cookie_popups_off')}</option>
+                <option value="reject_all" ${settings.cookiePopups === 'reject_all' ? 'selected' : ''}>${t('cookie_popups_reject_all')}</option>
+                <option value="allow_all" ${settings.cookiePopups === 'allow_all' ? 'selected' : ''}>${t('cookie_popups_allow_all')}</option>
+              </select>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
                 <div class="row-label">${t('adblock_label')}</div>
                 <div class="row-desc">${t('adblock_desc')}</div>
               </div>
@@ -2182,10 +2426,44 @@ function buildSettingsPage(options = {}) {
             </details>
             <div class="card-row">
               <div class="row-info">
+                <div class="row-label">${t('block_ai_label')}</div>
+                <div class="row-desc">${t('block_ai_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-blockAi', checked: settings.blockAi === true })}
+            </div>
+            <details class="adblock-filters-details block-ai-details">
+              <summary class="card-row adblock-filters-summary">
+                <div class="row-info">
+                  <div class="row-label">${t('block_ai_what_label')}</div>
+                  <div class="row-desc">${t('block_ai_what_desc')}</div>
+                </div>
+                <svg class="adblock-filters-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+              </summary>
+              <div class="adblock-filters-body block-ai-body">
+                <div class="block-ai-options" id="setting-blockAiFeatures">
+                  ${blockAiFeatureGroups.map((group) => `
+                  <div class="block-ai-group">
+                    <div class="block-ai-group-label">${escapeHtmlText(group.label)}</div>
+                    <div class="block-ai-group-options">
+                      ${group.options.map((option) => `<label class="block-ai-option"><input type="checkbox" value="${escapeHtmlText(option.key)}"${option.checked ? ' checked' : ''}><span>${escapeHtmlText(option.label)}</span></label>`).join('')}
+                    </div>
+                  </div>`).join('')}
+                </div>
+              </div>
+            </details>
+            <div class="card-row">
+              <div class="row-info">
                 <div class="row-label">${t('dnt_label')}</div>
                 <div class="row-desc">${t('dnt_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-doNotTrack', checked: settings.doNotTrack })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('user_agent_napture_label')}</div>
+                <div class="row-desc">${t('user_agent_napture_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-sendNaptureUserAgent', checked: settings.sendNaptureUserAgent !== false })}
             </div>
             <div class="card-row">
               <div class="row-info">
@@ -2196,15 +2474,126 @@ function buildSettingsPage(options = {}) {
             </div>
             <div class="card-row">
               <div class="row-info">
-                <div class="row-label">${t('secure_dns_label')}</div>
-                <div class="row-desc">${t('secure_dns_desc')}</div>
+                <div class="row-label">${t('netwatch_settings_label')}</div>
+                <div class="row-desc">${t('netwatch_settings_desc')}</div>
               </div>
-              <select id="setting-secureDns">
-                <option value="cloudflare" ${settings.secureDns === 'cloudflare' ? 'selected' : ''}>${t('dns_cloudflare')}</option>
-                <option value="google" ${settings.secureDns === 'google' ? 'selected' : ''}>${t('dns_google')}</option>
-                <option value="os" ${settings.secureDns === 'os' ? 'selected' : ''}>${t('dns_os')}</option>
+              ${elements.switchControl({ id: 'setting-netwatch', checked: settings.netwatch !== false })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('netwatch_blocklist_label')}</div>
+                <div class="row-desc">${t('netwatch_blocklist_desc')}</div>
+              </div>
+              <button class="btn nb-btn" id="btn-open-netwatch-blocklist">${t('netwatch_blocklist_btn')}</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION: DNS & Network -->
+        <div class="section" id="sec-dns">
+          <div class="section-header"><h2 class="section-title">${t('sec_dns')}</h2></div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('dns_provider_label')}</div>
+                <div class="row-desc">${t('dns_provider_desc')}</div>
+              </div>
+              <select id="setting-dnsProvider">
+                <option value="system" ${settings.dnsProvider === 'system' || !settings.dnsProvider ? 'selected' : ''}>${t('dns_system')}</option>
+                <option value="cloudflare" ${settings.dnsProvider === 'cloudflare' ? 'selected' : ''}>${t('dns_cloudflare')}</option>
+                <option value="google" ${settings.dnsProvider === 'google' ? 'selected' : ''}>${t('dns_google')}</option>
+                <option value="quad9" ${settings.dnsProvider === 'quad9' ? 'selected' : ''}>${t('dns_quad9')}</option>
+                <option value="opendns" ${settings.dnsProvider === 'opendns' ? 'selected' : ''}>${t('dns_opendns')}</option>
+                <option value="custom" ${settings.dnsProvider === 'custom' ? 'selected' : ''}>${t('dns_custom')}</option>
               </select>
             </div>
+            <div class="card-row" data-dns-custom ${settings.dnsProvider === 'custom' ? '' : 'hidden'}>
+              <div class="row-info">
+                <div class="row-label">${t('dns_custom_primary_label')}</div>
+                <div class="row-desc">${t('dns_custom_primary_desc')}</div>
+              </div>
+              <input type="text" id="setting-customDnsPrimary" value="${escapeHtmlText(settings.customDnsPrimary || '')}" placeholder="${t('dns_custom_placeholder')}" style="width: 220px;" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="card-row" data-dns-custom ${settings.dnsProvider === 'custom' ? '' : 'hidden'}>
+              <div class="row-info">
+                <div class="row-label">${t('dns_custom_secondary_label')}</div>
+                <div class="row-desc">${t('dns_custom_secondary_desc')}</div>
+              </div>
+              <input type="text" id="setting-customDnsSecondary" value="${escapeHtmlText(settings.customDnsSecondary || '')}" placeholder="${t('dns_custom_placeholder')}" style="width: 220px;" autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('dns_doh_label')}</div>
+                <div class="row-desc">${t('dns_doh_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-secureDnsEnabled', checked: settings.secureDnsEnabled === true })}
+            </div>
+            <div class="card-row" data-doh-row ${settings.secureDnsEnabled === true ? '' : 'hidden'}>
+              <div class="row-info">
+                <div class="row-label">${t('dns_doh_provider_label')}</div>
+                <div class="row-desc">${t('dns_doh_provider_desc')}</div>
+              </div>
+              <select id="setting-secureDns">
+                <option value="cloudflare" ${(settings.secureDns || 'cloudflare') === 'cloudflare' ? 'selected' : ''}>${t('dns_cloudflare')}</option>
+                <option value="google" ${settings.secureDns === 'google' ? 'selected' : ''}>${t('dns_google')}</option>
+                <option value="quad9" ${settings.secureDns === 'quad9' ? 'selected' : ''}>${t('dns_doh_quad9')}</option>
+                <option value="adguard" ${settings.secureDns === 'adguard' ? 'selected' : ''}>${t('dns_doh_adguard')}</option>
+                <option value="custom" ${settings.secureDns === 'custom' ? 'selected' : ''}>${t('dns_doh_custom')}</option>
+                <option value="os" ${settings.secureDns === 'os' ? 'selected' : ''}>${t('dns_doh_os')}</option>
+              </select>
+            </div>
+            <div class="card-row" data-doh-custom ${(settings.secureDnsEnabled === true && settings.secureDns === 'custom') ? '' : 'hidden'}>
+              <div class="row-info">
+                <div class="row-label">${t('dns_custom_doh_label')}</div>
+                <div class="row-desc">${t('dns_custom_doh_desc')}</div>
+              </div>
+              <input type="text" id="setting-customDohUrl" value="${escapeHtmlText(settings.customDohUrl || '')}" placeholder="${t('dns_custom_doh_placeholder')}" style="width: 220px;" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="card-row" data-doh-row ${settings.secureDnsEnabled === true ? '' : 'hidden'}>
+              <div class="row-info">
+                <div class="row-label">${t('dns_doh_mode_label')}</div>
+                <div class="row-desc">${t('dns_doh_mode_desc')}</div>
+              </div>
+              <select id="setting-dnsOverHttpsMode">
+                <option value="secure" ${(settings.dnsOverHttpsMode || 'secure') !== 'automatic' ? 'selected' : ''}>${t('dns_doh_mode_secure')}</option>
+                <option value="automatic" ${settings.dnsOverHttpsMode === 'automatic' ? 'selected' : ''}>${t('dns_doh_mode_automatic')}</option>
+              </select>
+            </div>
+          </div>
+          <div class="card-group" id="network-limiter-card">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_label')}</div>
+                <div class="row-desc">${t('network_limiter_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-networkLimiterEnabled', checked: settings.networkLimiterEnabled === true })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_cap_label')}</div>
+                <div class="row-desc">${t('network_limiter_cap_desc')}</div>
+              </div>
+              <select id="setting-networkLimiterCap" aria-label="${escapeHtmlText(t('network_limiter_cap_label'))}">
+                ${networkLimiterCore.SPEED_CAPS.map((cap) => `<option value="${cap.id}" ${currentNetworkCap === cap.id ? 'selected' : ''}>${escapeHtmlText(t(cap.labelKey))}</option>`).join('\n                ')}
+              </select>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_download')}</div>
+              </div>
+              <div class="network-limiter-speed" id="network-limiter-download-speed">0.0 KB/s</div>
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('network_limiter_upload')}</div>
+              </div>
+              <div class="network-limiter-speed" id="network-limiter-upload-speed">0.0 KB/s</div>
+            </div>
+          </div>
+          <div style="font-size: 12px; color: var(--text-secondary); margin-top: -8px;">
+            ${t('dns_restart_note')}
           </div>
         </div>
 
@@ -2241,6 +2630,82 @@ function buildSettingsPage(options = {}) {
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- SECTION: Napture Sync -->
+        <div class="section" id="sec-sync">
+          <div class="section-header"><h2 class="section-title">${t('nav_sync')}</h2></div>
+          <div id="sync-unlinked-notice" class="card-group" hidden>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">This computer was unlinked</div>
+                <div class="row-desc">Sync stopped. Your local data is still on this computer. Link again to start a new pair.</div>
+              </div>
+            </div>
+          </div>
+          <div id="sync-unlinked-view">
+            <div class="card-group">
+              <div class="card-row">
+                <div class="row-info">
+                  <div class="row-label">Link a computer</div>
+                  <div class="row-desc">Show a short code here, then type it on the other computer. The key stays on the two computers and is never sent to the server.</div>
+                </div>
+                <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-show-code">Show code</button>
+              </div>
+              <div class="card-row" id="sync-code-row" hidden>
+                <div class="row-info">
+                  <div class="row-label">Link code</div>
+                  <div class="row-desc">Type this code on the other computer. It expires in 10 minutes.</div>
+                </div>
+                <div id="sync-code-value" style="font-size: 20px; font-weight: 700; letter-spacing: 2px;"></div>
+              </div>
+            </div>
+            <div class="card-group">
+              <div class="card-row">
+                <div class="row-info">
+                  <label class="row-label" for="sync-code-input">Enter a code</label>
+                  <div class="row-desc">Type the code shown on the other computer to link it with this one.</div>
+                </div>
+                <div class="control-group">
+                  <input type="text" id="sync-code-input" maxlength="9" placeholder="ABCD-EFGH" autocomplete="off">
+                  <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-enter-code">Link</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="sync-linked-view" hidden>
+            <div class="card-group">
+              <div class="card-row">
+                <div class="row-info">
+                  <div class="row-label" id="sync-status-label">Linked</div>
+                  <div class="row-desc" id="sync-status-desc">Not synced yet</div>
+                </div>
+                <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-now">Sync now</button>
+              </div>
+            </div>
+            <div class="card-group" id="sync-first-choice-group" hidden>
+              <div class="card-row">
+                <div class="row-info">
+                  <div class="row-label">Choose the starting copy</div>
+                  <div class="row-desc">This happens once. The chosen computer's data becomes version 1. The other computer replaces its local data with it.</div>
+                </div>
+                <div class="control-group">
+                  <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-first-this">Use this computer as the starting copy</button>
+                  <button class="btn nb-btn" id="btn-sync-first-other">Use the other computer as the starting copy</button>
+                </div>
+              </div>
+            </div>
+            <div class="card-group">
+              <div class="card-row">
+                <div class="row-info">
+                  <div class="row-label">Unlink</div>
+                  <div class="row-desc">Remove the link on both computers. The other computer is refused on its next sync. Local data stays on both computers.</div>
+                </div>
+                <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-sync-unlink">Unlink</button>
+              </div>
+            </div>
+          </div>
+          <div id="sync-message" style="font-size: 12px; color: var(--text-secondary); margin-top: 8px;"></div>
         </div>
 
         <!-- SECTION: Site data & permissions -->
@@ -2323,6 +2788,13 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc">${t('ask_download_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-askSaveLocation', checked: settings.askSaveLocation })}
+            </div>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">${t('downloads_overlay_label')}</div>
+                <div class="row-desc">${t('downloads_overlay_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-showDownloadsOverlay', checked: settings.showDownloadsOverlay !== false })}
             </div>
           </div>
         </div>
@@ -2486,6 +2958,15 @@ function buildSettingsPage(options = {}) {
               <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-reset-all" style="background: #e53935; border-color: #d32f2f;">${t('reset_all_btn')}</button>
             </div>
           </div>
+          <div class="card-group" id="delete-napture-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label" style="color: var(--danger, #ff4d4f); font-weight: 600;">${t('delete_napture_label')}</div>
+                <div class="row-desc">${t('delete_napture_desc')}</div>
+              </div>
+              <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-delete-napture" style="background: #e53935; border-color: #d32f2f;">${t('delete_napture_btn')}</button>
+            </div>
+          </div>
         </div>
 
         <!-- SECTION 12: About Napture -->
@@ -2497,8 +2978,9 @@ function buildSettingsPage(options = {}) {
             <div class="card-row">
               <div class="row-info">
                 <div class="row-label" style="display: flex; align-items: center; gap: 10px;">
-                  ${t('napture_browser_product')}
-                  <span class="update-version-badge">v${naptureVersion.replace(/^v/, '')}</span>
+                  ${aboutIcon}
+                  ${aboutProduct}
+                  <span class="update-version-badge">v${plainVersion}</span>
                 </div>
                 <div class="row-desc" id="update-card-status">${t('about_desc')}</div>
               </div>
@@ -2528,6 +3010,13 @@ function buildSettingsPage(options = {}) {
                 <option value="stable" ${settings.updateChannel === 'beta' ? '' : 'selected'}>${t('update_channel_stable')}</option>
                 <option value="beta" ${settings.updateChannel === 'beta' ? 'selected' : ''}>${t('update_channel_beta')}</option>
               </select>
+            </div>
+            <div class="card-row" style="border-top: 1px solid var(--border-color);">
+              <div class="row-info">
+                <div class="row-label">${t('auto_download_updates')}</div>
+                <div class="row-desc">${t('auto_download_updates_desc')}</div>
+              </div>
+              ${elements.switchControl({ id: 'setting-autoDownloadUpdates', checked: settings.autoDownloadUpdates !== false })}
             </div>
           </div>
 
@@ -2579,6 +3068,32 @@ function buildSettingsPage(options = {}) {
       <div class="modal-actions">
         <button class="btn nb-btn" id="btn-close-modal">${t('cancel')}</button>
         <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-clear">${t('clear_data_btn')}</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Napture confirmation Modal -->
+  <div class="modal-overlay" id="modal-delete-napture" role="dialog" aria-modal="true" aria-labelledby="delete-napture-title">
+    <div class="modal-box">
+      <h3 class="modal-title" id="delete-napture-title">${t('delete_napture_modal_title')}</h3>
+      <p class="modal-desc">${t('delete_napture_modal_desc')}</p>
+      <ul class="delete-napture-list">
+        <li>${t('delete_napture_item_settings')}</li>
+        <li>${t('delete_napture_item_history')}</li>
+        <li>${t('delete_napture_item_bookmarks')}</li>
+        <li>${t('delete_napture_item_cookies')}</li>
+        <li>${t('delete_napture_item_logins')}</li>
+        <li>${t('delete_napture_item_extensions')}</li>
+        <li>${t('delete_napture_item_downloads')}</li>
+        <li>${t('delete_napture_item_cache')}</li>
+        <li>${t('delete_napture_item_app')}</li>
+      </ul>
+      <p class="delete-napture-warning">${t('delete_napture_warning')}</p>
+      <label class="delete-napture-confirm-label" for="delete-napture-input">${t('delete_napture_confirm_prompt')}</label>
+      <input type="text" id="delete-napture-input" class="delete-napture-input" autocomplete="off" spellcheck="false" placeholder="${t('delete_napture_confirm_placeholder')}">
+      <div class="modal-actions">
+        <button class="btn nb-btn" id="btn-cancel-delete-napture">${t('cancel')}</button>
+        <button class="btn nb-btn btn-danger nb-btn--danger" id="btn-confirm-delete-napture" disabled data-deleting-text="${t('delete_napture_deleting')}">${t('delete_napture_confirm_btn')}</button>
       </div>
     </div>
   </div>

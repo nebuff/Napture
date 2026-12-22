@@ -268,4 +268,59 @@ describe('settings Download button', () => {
     expect(statusText()).toContain('Download failed');
     expect(statusText()).toContain('HTTP 404');
   });
+
+  test('shows background download progress, then becomes a Restart and Update prompt', async () => {
+    let stateCallback = null;
+    const api = makeApi({
+      checkForUpdates: jest.fn(() => Promise.resolve({
+        updateAvailable: true,
+        manual: false,
+        version: '0.24.0',
+        install_action: 'extract',
+        download_url: 'https://github.com/nebuff/Napture/releases/download/v0.24.0/napture-update.zip',
+        download_size: 1048576,
+        release_notes: 'Background download',
+        background_download: { state: 'downloading', version: '0.24.0', percent: 45 }
+      })),
+      installUpdate: jest.fn(() => Promise.resolve({ success: true })),
+      onUpdateDownloadState: jest.fn((callback) => { stateCallback = callback; return () => {}; })
+    });
+    mountSettingsPage(api);
+    const button = document.getElementById('btn-check-update');
+
+    button.click();
+    await flush();
+
+    expect(button.disabled).toBe(true);
+    expect(buttonText()).toBe('Downloading...');
+    expect(statusText()).toContain('Downloading version 0.24.0 in the background (45%). You can keep browsing.');
+
+    expect(typeof stateCallback).toBe('function');
+    stateCallback({ state: 'ready', version: '0.24.0', percent: 100 });
+
+    expect(button.disabled).toBe(false);
+    expect(buttonText()).toBe('Restart and Update');
+    expect(statusText()).toContain('Version 0.24.0 is downloaded and ready. Restart Napture to finish updating.');
+
+    button.click();
+    expect(api.installUpdate).toHaveBeenCalledTimes(1);
+    expect(statusText()).toContain('Restarting to finish the update...');
+  });
+
+  test('the Update Channel section has an auto-download toggle', () => {
+    const api = makeApi({
+      saveSetting: jest.fn(() => Promise.resolve())
+    });
+    mountSettingsPage(api);
+    const toggle = document.getElementById('setting-autoDownloadUpdates');
+
+    expect(toggle).toBeTruthy();
+    expect(toggle.type).toBe('checkbox');
+    expect(toggle.checked).toBe(true);
+    expect(document.getElementById('setting-autoInstallUpdates')).toBeNull();
+
+    toggle.checked = false;
+    toggle.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(api.saveSetting).toHaveBeenCalledWith('autoDownloadUpdates', false);
+  });
 });

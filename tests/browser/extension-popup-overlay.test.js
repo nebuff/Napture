@@ -103,7 +103,7 @@ describe('Extension popup in-window overlay', () => {
     expect(mainJsContent).toContain('function collectExtensionTabs(');
     expect(mainJsContent).toContain('function tabUrlMatchesPattern(');
     expect(mainJsContent).toContain('function tabMatchesQuery(');
-    expect(mainJsContent).toMatch(/ipcMain\.handle\('extensions:tabs-query'[\s\S]*?collectExtensionTabs\(\)\.filter/);
+    expect(mainJsContent).toMatch(/ipcMain\.handle\('extensions:tabs-query'[\s\S]*?tabsForAccess\(access, collectExtensionTabs\(\)\)[\s\S]*?\.filter\(/);
     expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-get'");
     expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-get-current'");
     expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-reload'");
@@ -135,8 +135,8 @@ describe('Extension popup in-window overlay', () => {
     expect(mainJsContent).toMatch(/ipcMain\.handle\('extensions:windows-create'[\s\S]*?openExtensionTab\(/);
     expect(popupPreloadJsContent).toContain('createWindow:');
     expect(tabPreload).toContain('createWindow:');
-    expect(popupPreloadJsContent).toContain("windows.create = mark((options) => callBridge('createWindow'");
-    expect(tabPreload).toContain("windows.create = mark((options) => callBridge('createWindow'");
+    expect(popupPreloadJsContent).toContain("windows.create = mark((options, callback) => callBridge('createWindow'");
+    expect(tabPreload).toContain("windows.create = mark((options, callback) => callBridge('createWindow'");
     expect(popupPreloadJsContent).toMatch(/create: mark\(\(options, callback\) => [\s\S]*?bridged\('createWindow'/);
     expect(tabPreload).toMatch(/create: mark\(\(options, callback\) => [\s\S]*?bridged\('createWindow'/);
   });

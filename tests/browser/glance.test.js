@@ -274,6 +274,13 @@ describe('glance or a real window', () => {
     expect(glanceTarget({ url: 'https://example.com/login', features: 'width=520,height=660' })).toBe('glance');
   });
 
+  it('keeps a real window for a blank popup the page navigates afterwards', () => {
+    expect(glanceTarget({ url: '', features: 'popup,width=640,height=760' })).toBe('window');
+    expect(glanceTarget({ url: 'about:blank', features: 'width=500,height=600' })).toBe('window');
+    expect(glanceTarget({ url: 'about:blank#blocked', features: '' })).toBe('window');
+    expect(glanceTarget({ url: 'blob:https://example.com/123', features: 'width=500,height=600' })).toBe('window');
+  });
+
   it('keeps a real window for sign-in hosts that need a real window handle', () => {
     expect(glanceTarget({
       url: 'https://accounts.google.com/gsi/select?client_id=123&ux_mode=popup',
@@ -814,7 +821,7 @@ describe('glance opener handshake', () => {
     const record = controller.open({ url: 'https://accounts.google.com/', openerContents: opener });
     const page = pageOf(createdViews);
 
-    expect(controller.postToGlance(record.id, opener, { data: { hello: 'opener' } })).toBe(true);
+    expect(controller.postToGlance(record.id, opener, { data: { hello: 'opener' }, targetOrigin: '*' })).toBe(true);
     expect(page.webContents.sent).toContainEqual({
       channel: 'glance:deliver',
       payload: { data: { hello: 'opener' }, origin: 'https://shop.example.com' }
@@ -827,11 +834,56 @@ describe('glance opener handshake', () => {
     const page = pageOf(createdViews);
     page.webContents.getURL = () => 'https://accounts.google.com/oauth/callback';
 
-    expect(controller.postToOpener(record.id, page.webContents, { data: { token: 'abc' } })).toBe(true);
+    expect(controller.postToOpener(record.id, page.webContents, { data: { token: 'abc' }, targetOrigin: '*' })).toBe(true);
     expect(opener.sent).toContainEqual({
       channel: 'glance:event',
       payload: { id: record.id, hasData: true, data: { token: 'abc' }, origin: 'https://accounts.google.com' }
     });
+  });
+
+  it('accepts only a wildcard or the receiver exact origin', () => {
+    const { controller, opener, createdViews } = makeHarness();
+    const record = controller.open({ url: 'https://accounts.google.com/', openerContents: opener });
+    const page = pageOf(createdViews);
+    page.webContents.getURL = () => 'https://accounts.google.com/oauth/callback';
+
+    expect(controller.postToGlance(record.id, opener, { data: 'ok', targetOrigin: 'https://accounts.google.com' })).toBe(true);
+    expect(controller.postToGlance(record.id, opener, { data: 'path', targetOrigin: 'https://accounts.google.com/' })).toBe(false);
+    expect(controller.postToGlance(record.id, opener, { data: 'missing' })).toBe(false);
+    expect(controller.postToGlance(record.id, opener, { data: 'bad', targetOrigin: 'accounts.google.com' })).toBe(false);
+    expect(page.webContents.sent.filter((entry) => entry.channel === 'glance:deliver')).toHaveLength(1);
+
+    expect(controller.postToOpener(record.id, page.webContents, { data: 'ok', targetOrigin: 'https://shop.example.com' })).toBe(true);
+    expect(controller.postToOpener(record.id, page.webContents, { data: 'path', targetOrigin: 'https://shop.example.com/account' })).toBe(false);
+    expect(controller.postToOpener(record.id, page.webContents, { data: 'missing' })).toBe(false);
+    expect(controller.postToOpener(record.id, page.webContents, { data: 'bad', targetOrigin: 'shop.example.com' })).toBe(false);
+    expect(opener.sent.filter((entry) => entry.channel === 'glance:event')).toHaveLength(1);
+  });
+
+  it('drops a message after the glance page navigates to another origin', () => {
+    const { controller, opener, createdViews } = makeHarness();
+    const record = controller.open({ url: 'https://accounts.google.com/', openerContents: opener });
+    const page = pageOf(createdViews);
+    page.webContents.getURL = () => 'https://accounts.google.com/oauth/callback';
+
+    expect(controller.postToGlance(record.id, opener, { data: 'first', targetOrigin: 'https://accounts.google.com' })).toBe(true);
+    page.webContents.getURL = () => 'https://evil.example/continued';
+
+    expect(controller.postToGlance(record.id, opener, { data: 'second', targetOrigin: 'https://accounts.google.com' })).toBe(false);
+    expect(page.webContents.sent.filter((entry) => entry.channel === 'glance:deliver')).toHaveLength(1);
+  });
+
+  it('drops a message after the opener navigates to another origin', () => {
+    const { controller, opener, createdViews } = makeHarness();
+    const record = controller.open({ url: 'https://accounts.google.com/', openerContents: opener });
+    const page = pageOf(createdViews);
+    page.webContents.getURL = () => 'https://accounts.google.com/oauth/callback';
+
+    expect(controller.postToOpener(record.id, page.webContents, { data: 'first', targetOrigin: 'https://shop.example.com' })).toBe(true);
+    opener.getURL = () => 'https://evil.example/landing';
+
+    expect(controller.postToOpener(record.id, page.webContents, { data: 'second', targetOrigin: 'https://shop.example.com' })).toBe(false);
+    expect(opener.sent.filter((entry) => entry.channel === 'glance:event')).toHaveLength(1);
   });
 
   it('does not relay between another page and the glance', () => {

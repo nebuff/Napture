@@ -1,6 +1,9 @@
 // Settings reset and database maintenance IPC. The teardown spans every
 // session and open window, so those helpers are injected from the main process
 // rather than reimplemented here.
+const blockAi = require('../../block-ai');
+const { getPanelLayoutTheme } = require('../../panel-layout-themes');
+
 module.exports = function registerSettingsIpc(deps) {
   const {
     ipcMain,
@@ -27,15 +30,22 @@ module.exports = function registerSettingsIpc(deps) {
     browserWindows,
     getWindowState,
     tabViews,
-    getSettingsWindow
+    getSettingsWindow,
+    onBlockAiSettingsChanged,
+    onUserAgentSettingChanged,
+    onNetworkLimiterSettingsChanged,
+    onForceDarkModeSettingChanged
   } = deps;
 
   function getDefaultSettings() {
+    const defaultLayoutPreset = getPanelLayoutTheme('chrome');
     return {
       profileName: 'Default User',
+      panelLayout: defaultLayoutPreset ? JSON.stringify(defaultLayoutPreset.layout) : undefined,
       theme: 'dark',
       dynamicBackground: true,
       customBackgroundRules: '[]',
+      forceDarkMode: false,
       roundedCorners: true,
       enableAnimations: true,
       showHomeBtn: true,
@@ -68,11 +78,28 @@ module.exports = function registerSettingsIpc(deps) {
       showFullUrl: false,
       safeBrowsing: 'standard',
       blockCookies: 'incognito',
+      cookiePopups: 'reject_all',
       doNotTrack: false,
+      sendNaptureUserAgent: true,
       httpsOnly: false,
       adBlock: true,
+      adBlockAllowlist: [],
       customFilters: '',
+      netwatch: true,
+      blockAi: false,
+      blockAiFeatures: blockAi.FEATURE_ORDER.slice(),
+      blockAiSites: {},
+      dnsProvider: 'system',
+      customDnsPrimary: '',
+      customDnsSecondary: '',
+      secureDns: 'cloudflare',
+      secureDnsEnabled: false,
+      customDohUrl: '',
+      dnsOverHttpsMode: 'secure',
+      networkLimiterEnabled: false,
+      networkLimiterCap: '1mb',
       startupMode: 'restore_all',
+      customStartupUrl: '',
       downloadPath: app.getPath('downloads'),
       askSaveLocation: false,
       showDownloadsOverlay: true,
@@ -86,7 +113,8 @@ module.exports = function registerSettingsIpc(deps) {
       hardwareAcceleration: true,
       liveCaptions: false,
       caretBrowsing: false,
-      highContrastOutline: false
+      highContrastOutline: false,
+      autoDownloadUpdates: true
     };
   }
 
@@ -102,6 +130,18 @@ module.exports = function registerSettingsIpc(deps) {
       if (savedContainerSites !== null) setSetting('containerSites', savedContainerSites);
     } catch (e) {}
     refreshAllTabBackgrounds();
+    if (typeof onBlockAiSettingsChanged === 'function') {
+      try { onBlockAiSettingsChanged(); } catch (e) {}
+    }
+    if (typeof onUserAgentSettingChanged === 'function') {
+      try { onUserAgentSettingChanged(defaults.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (typeof onNetworkLimiterSettingsChanged === 'function') {
+      try { onNetworkLimiterSettingsChanged(); } catch (e) {}
+    }
+    if (typeof onForceDarkModeSettingChanged === 'function') {
+      try { onForceDarkModeSettingChanged(defaults.forceDarkMode); } catch (e) {}
+    }
     const focusedWindow = BrowserWindow.getFocusedWindow() || Array.from(browserWindows)[0];
     if (focusedWindow && !focusedWindow.isDestroyed()) {
       getMainWindow().webContents.send('setting-changed', { key: 'ALL_RESET', value: defaults });
@@ -113,6 +153,15 @@ module.exports = function registerSettingsIpc(deps) {
     const defaults = getDefaultSettings();
     const containerIdsBeforeReset = containerStore.getContainers().map((container) => container.id);
     resetAllData(defaults);
+    if (typeof onBlockAiSettingsChanged === 'function') {
+      try { onBlockAiSettingsChanged(); } catch (e) {}
+    }
+    if (typeof onUserAgentSettingChanged === 'function') {
+      try { onUserAgentSettingChanged(defaults.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (typeof onForceDarkModeSettingChanged === 'function') {
+      try { onForceDarkModeSettingChanged(defaults.forceDarkMode); } catch (e) {}
+    }
 
     // Sleep archives can contain page state; reset-all-data must remove them.
     try {
@@ -174,6 +223,7 @@ module.exports = function registerSettingsIpc(deps) {
           state.mruTabs = [];
           state.pinnedTabs.clear();
           state.pinnedTabEntries = [];
+          if (state.bookmarkTabs) state.bookmarkTabs.clear();
           state.sleptTabs.clear();
           state.sleepingTabInfo.clear();
           state.activeTabId = null;

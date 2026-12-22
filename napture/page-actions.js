@@ -24,6 +24,7 @@
     container: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 9h18"></path><path d="M9 21V9"></path></svg>',
     database: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5v14a9 3 0 0 0 18 0V5"></path><path d="M3 12a9 3 0 0 0 18 0"></path></svg>',
     reader: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"></path></svg>',
+    shield: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>',
     lock: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>',
     permissions: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 6v6c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6z"></path><path d="m9 12 2 2 4-4"></path></svg>'
   };
@@ -173,6 +174,9 @@
    * @param {string} context.currentContainerId Active tab container.
    * @param {boolean} context.readerModeAvailable Page has an extractable article.
    * @param {boolean} context.readerModeActive Reader view is showing for the tab.
+   * @param {boolean} context.adBlockAllowlisted Ads and trackers pass through on this site.
+   * @param {boolean} context.blockAiSupported AI blocking is available on this page.
+   * @param {boolean} context.blockAiBlocking AI Blocker is on for this site.
    */
   function buildPageActionsMenu(context) {
     const ctx = context || {};
@@ -212,6 +216,35 @@
         action: 'page-actions-toggle-reader',
         icon: ICONS.reader,
         accelerator: ctx.readerModeActive ? translate('on') : ''
+      });
+      items.push({ type: 'separator' });
+    }
+
+    if (host) {
+      const allowlisted = !!ctx.adBlockAllowlisted;
+      const blockAiSupported = !!ctx.blockAiSupported;
+      const blockAiBlocking = blockAiSupported && !!ctx.blockAiBlocking;
+      items.push({
+        label: translate('adblock_menu'),
+        icon: ICONS.shield,
+        accelerator: allowlisted ? translate('adblock_state_allowlisted') : translate('adblock_state_blocking'),
+        submenu: [
+          {
+            label: translate('adblock_allow_site'),
+            action: 'page-actions-toggle-adblock-allowlist',
+            payload: { host },
+            accelerator: allowlisted ? translate('on') : translate('off')
+          },
+          {
+            label: translate('block_ai_menu_label'),
+            action: 'page-actions-toggle-block-ai',
+            payload: { host },
+            enabled: blockAiSupported,
+            accelerator: blockAiSupported
+              ? (blockAiBlocking ? translate('on') : translate('off'))
+              : translate('block_ai_unavailable')
+          }
+        ]
       });
       items.push({ type: 'separator' });
     }

@@ -123,6 +123,50 @@ function normalizeStoreId(input) {
   return match ? match[0] : null;
 }
 
+function nameFromStoreSlug(slug) {
+  let raw = String(slug || '').trim();
+  if (!raw) return '';
+  try { raw = decodeURIComponent(raw); } catch (e) {}
+  const words = raw.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!words) return '';
+  return words.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+}
+
+// Recognise a Chrome Web Store extension detail page. Returns the store ID
+// and a display name taken from the URL slug, or null for any other page.
+function parseStorePageUrl(input) {
+  let parsed;
+  try {
+    parsed = new URL(String(input || '').trim());
+  } catch (e) {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  const host = parsed.hostname.toLowerCase();
+  const segments = (parsed.pathname || '').split('/').filter(Boolean);
+  let detailSegments;
+  if (host === 'chromewebstore.google.com') {
+    if (segments[0] !== 'detail') return null;
+    detailSegments = segments.slice(1);
+  } else if (host === 'chrome.google.com') {
+    if (segments[0] !== 'webstore' || segments[1] !== 'detail') return null;
+    detailSegments = segments.slice(2);
+  } else {
+    return null;
+  }
+  let idIndex = -1;
+  for (let i = detailSegments.length - 1; i >= 0; i--) {
+    if (STORE_ID_PATTERN.test(detailSegments[i])) {
+      idIndex = i;
+      break;
+    }
+  }
+  if (idIndex === -1) return null;
+  const id = detailSegments[idIndex];
+  const slugSegment = detailSegments.slice(0, idIndex).find((segment) => !STORE_ID_PATTERN.test(segment)) || '';
+  return { id, slug: slugSegment, name: nameFromStoreSlug(slugSegment) };
+}
+
 function fetchBuffer(url, redirectsLeft = 5) {
   return new Promise((resolve, reject) => {
     const request = https.get(url, {
@@ -169,7 +213,21 @@ function unzipCrx(crxBuffer) {
   return crxBuffer.slice(zipOffset);
 }
 
-function pickIconPath(manifest) {
+const ICON_MIME_TYPES = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon'
+};
+
+function isSafeIconFile(filePath) {
+  return Boolean(ICON_MIME_TYPES[path.extname(filePath).toLowerCase()]);
+}
+
+function pickIconPaths(manifest) {
   const action = manifest.action || manifest.browser_action || {};
   const candidates = [];
   const collect = (value) => {
@@ -184,17 +242,39 @@ function pickIconPath(manifest) {
   };
   collect(action.default_icon);
   collect(manifest.icons);
-  return candidates[0] || null;
+  return candidates;
+}
+
+// Resolve a manifest icon to a real image file inside the extension folder.
+// Reject paths that leave the folder, symlinks that point outside it, and files
+// that are not one of the supported image formats.
+function resolveIconFile(dir, relativePath) {
+  if (typeof relativePath !== 'string' || !relativePath) return null;
+  const candidate = resolveInsideDir(dir, relativePath);
+  if (!candidate || !isSafeIconFile(candidate)) return null;
+  let realRoot;
+  let realTarget;
+  try {
+    realRoot = fs.realpathSync(path.resolve(dir));
+    realTarget = fs.realpathSync(candidate);
+  } catch (e) {
+    return null;
+  }
+  if (!isPathInside(realRoot, realTarget)) return null;
+  if (!isSafeIconFile(realTarget)) return null;
+  try {
+    if (!fs.statSync(realTarget).isFile()) return null;
+  } catch (e) {
+    return null;
+  }
+  return realTarget;
 }
 
 function toDataUrl(filePath) {
+  const mime = ICON_MIME_TYPES[path.extname(filePath).toLowerCase()];
+  if (!mime) return null;
   try {
     const buffer = fs.readFileSync(filePath);
-    const ext = path.extname(filePath).toLowerCase();
-    const mime = ext === '.svg' ? 'image/svg+xml'
-      : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg'
-        : ext === '.webp' ? 'image/webp'
-          : 'image/png';
     return 'data:' + mime + ';base64,' + buffer.toString('base64');
   } catch (e) {
     return null;
@@ -205,8 +285,11 @@ function describe(extension, dir) {
   const manifest = extension.manifest || {};
   const action = manifest.action || manifest.browser_action || null;
   const popup = action && typeof action.default_popup === 'string' ? action.default_popup.replace(/^\//, '') : null;
-  const iconRel = pickIconPath(manifest);
-  const iconPath = iconRel ? resolveInsideDir(dir, iconRel) : null;
+  let iconPath = null;
+  for (const iconRel of pickIconPaths(manifest)) {
+    iconPath = resolveIconFile(dir, iconRel);
+    if (iconPath) break;
+  }
   return {
     id: extension.id,
     name: extension.name || manifest.name || extension.id,
@@ -557,6 +640,25 @@ function getPopupUrl(id) {
   return 'chrome-extension://' + id + '/' + ext.popupPath;
 }
 
+// The options page comes from options_ui.page (Manifest V2 and V3) or the older
+// options_page field. Napture opens it in a normal tab like Chrome does on
+// desktop when open_in_tab is true, and because Electron's WebContentsViews
+// cannot host an embedded options view inside the extensions page.
+function getOptionsPageUrl(id) {
+  if (!isValidExtensionId(id)) return null;
+  const dir = extensionDirs.get(id);
+  if (!dir || !isInsideExtensionsRoot(dir)) return null;
+  const manifest = readManifest(dir);
+  if (!manifest) return null;
+  const optionsUi = manifest.options_ui && typeof manifest.options_ui === 'object' ? manifest.options_ui : null;
+  const rawPage = (optionsUi && typeof optionsUi.page === 'string' && optionsUi.page)
+    || (typeof manifest.options_page === 'string' ? manifest.options_page : null);
+  if (!rawPage) return null;
+  const page = rawPage.replace(/^[/\\]+/, '');
+  if (!page || page.split(/[/\\]+/).some((part) => part === '..')) return null;
+  return 'chrome-extension://' + id + '/' + page;
+}
+
 module.exports = {
   init,
   list,
@@ -564,7 +666,10 @@ module.exports = {
   remove,
   getDescriptor,
   getPopupUrl,
+  getOptionsPageUrl,
   normalizeStoreId,
+  nameFromStoreSlug,
+  parseStorePageUrl,
   isValidExtensionId,
   resolveExtensionDir,
   getPermissions,

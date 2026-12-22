@@ -1,3 +1,5 @@
+// These are old and kept for archival sake, These terms are not valid and users shall always follow LICENSE.md as terms of usage of this program.
+
 # Terms of Service for Napture
 
 **Last Updated:** September 14, 2026

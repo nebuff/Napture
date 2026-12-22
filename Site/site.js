@@ -15,9 +15,8 @@
   const CACHE_TTL = 5 * 60 * 1000;
   const CACHE_LIMIT = 60;
 
-  // The top banner only advertises a release for its first three days.
-  // (Temporarily widened from 24h so the banner can be tested; use 24 * 60 * 60 * 1000 in production.)
-  const BANNER_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+  // The top banner only advertises a release for its first day.
+  const BANNER_WINDOW_MS = 24 * 60 * 60 * 1000;
   const QUESTIONNAIRE_URL = 'versions.html';
 
   const PLATFORM_LABELS = { win: 'Windows', mac: 'macOS', linux: 'Linux' };
@@ -187,6 +186,64 @@
 
   function tagVersion(release) {
     return String((release && release.tag_name) || '').replace(/^v/i, '');
+  }
+
+  // The release workflow titles named releases as Napture <version> "<NAME>".
+  function releaseAlias(release) {
+    const name = String((release && release.name) || '').trim();
+    if (!name) return '';
+    const match = /^Napture\s+\S+\s+"([\s\S]+)"$/.exec(name);
+    if (match) return match[1].trim();
+    return '';
+  }
+
+  function parseReleaseVersion(value) {
+    const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z]+(?:[.\-][0-9A-Za-z]+)*))?(?:\+[0-9A-Za-z]+(?:[.\-][0-9A-Za-z]+)*)?$/.exec(String(value || ''));
+    if (!match) return null;
+    return {
+      major: Number(match[1]),
+      minor: Number(match[2]),
+      patch: Number(match[3]),
+      prerelease: match[4] || ''
+    };
+  }
+
+  // Prerelease suffixes count as their base version.
+  function compareReleaseBase(a, b) {
+    return (a.major - b.major) || (a.minor - b.minor) || (a.patch - b.patch);
+  }
+
+  // A release without a quoted name inherits the name from the highest named
+  // release in the same major line at or below its version.
+  function inheritedReleaseAlias(release, releases) {
+    const target = parseReleaseVersion(tagVersion(release));
+    if (!target || !Array.isArray(releases)) return '';
+    let best = '';
+    let bestVersion = null;
+    for (const candidate of releases) {
+      const version = parseReleaseVersion(tagVersion(candidate));
+      if (!version || version.major !== target.major) continue;
+      if (compareReleaseBase(version, target) > 0) continue;
+      const alias = releaseAlias(candidate);
+      if (!alias) continue;
+      if (!bestVersion) {
+        best = alias;
+        bestVersion = version;
+        continue;
+      }
+      const base = compareReleaseBase(version, bestVersion);
+      if (base > 0 || (base === 0 && !version.prerelease && bestVersion.prerelease)) {
+        best = alias;
+        bestVersion = version;
+      }
+    }
+    return best;
+  }
+
+  function releaseDisplayName(release, releases) {
+    const alias = releaseAlias(release) || inheritedReleaseAlias(release, releases);
+    if (!alias) return '';
+    return `Napture ${tagVersion(release)} "${alias}"`;
   }
 
   function formatDate(isoString) {
@@ -409,7 +466,7 @@
     titleLink.href = release.html_url;
     titleLink.target = '_blank';
     titleLink.rel = 'noopener';
-    titleLink.textContent = release.name || release.tag_name;
+    titleLink.textContent = releaseDisplayName(release, config.releases) || release.name || release.tag_name;
     title.appendChild(titleLink);
 
     const meta = document.createElement('div');
@@ -469,7 +526,7 @@
     return card;
   }
 
-  function createReleaseBanner(release) {
+  function createReleaseBanner(release, releases) {
     const banner = document.createElement('div');
     banner.className = 'release-banner';
     banner.setAttribute('role', 'status');
@@ -483,7 +540,7 @@
 
     const version = document.createElement('span');
     version.className = 'release-banner-version';
-    version.textContent = `v${tagVersion(release)}`;
+    version.textContent = releaseDisplayName(release, releases) || `v${tagVersion(release)}`;
 
     const time = document.createElement('span');
     time.className = 'release-banner-time';
@@ -513,7 +570,7 @@
       const release = latestRelease(releases);
       if (!isRecentRelease(release)) return;
 
-      const banner = createReleaseBanner(release);
+      const banner = createReleaseBanner(release, releases);
       document.body.insertBefore(banner, document.body.firstChild);
 
       // The fixed header and anchor offsets sit below the banner's measured height.
@@ -578,6 +635,8 @@
     preferredFormats,
     pickAsset,
     tagVersion,
+    releaseAlias,
+    releaseDisplayName,
     formatDate,
     timeAgo,
     isRecentRelease,

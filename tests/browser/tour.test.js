@@ -85,14 +85,13 @@ describe('tour replay action', () => {
     expect(replay).toHaveBeenCalledTimes(1);
   });
 
-  it('offers the replay button in Settings and wires it to the bridge', () => {
+  it('does not show a tour replay control in Settings', () => {
     const settingsHtml = require('../../napture/settings-ui').buildSettingsPage();
-    expect(settingsHtml).toContain('id="btn-replay-tour"');
-    expect(settingsHtml).toContain('Replay the tour');
+    expect(settingsHtml).not.toContain('btn-replay-tour');
+    expect(settingsHtml).not.toContain('Replay the tour');
 
     const pageScript = fs.readFileSync(path.join(__dirname, '..', '..', 'napture', 'pages', 'settings-page.js'), 'utf8');
-    expect(pageScript).toContain("getElementById('btn-replay-tour')");
-    expect(pageScript).toContain('window.naptureAPI.replayTour');
+    expect(pageScript).not.toContain('btn-replay-tour');
   });
 
   it('exposes the replay call in the preload bridge', () => {

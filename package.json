@@ -1,17 +1,19 @@
 {
   "name": "napture",
-  "version": "0.26.7-beta",
+  "version": "1.0.0",
   "desktopName": "Napture",
   "description": "Fast, modern, lightweight desktop web browser powered by Electron and Chromium",
   "main": "napture/main.js",
   "scripts": {
     "start": "electron .",
     "site": "node scripts/serve-site.js",
+    "report": "node scripts/serve-report.js",
     "test": "jest",
     "version": "bash ./scripts/publish/version.sh",
     "verify:engine": "node scripts/verify-engine.js",
     "update-engine": "node scripts/update-engine.js",
     "fetch:media-tools": "node scripts/fetch-media-tools.js",
+    "update:netwatch": "node scripts/update-netwatch-blocklist.js",
     "prepackage:win": "npm run verify:engine && npm run fetch:media-tools",
     "package:win": "node scripts/package-win.js",
     "prepackage:linux": "npm run verify:engine && npm run fetch:media-tools",
@@ -41,12 +43,12 @@
   "homepage": "https://github.com/nebuff/Napture",
   "license": "MIT",
   "devDependencies": {
-    "electron": "46.0.0-beta.3",
+    "electron": "46.0.0-beta.6",
     "electron-builder": "^26.18.0",
     "express": "^5.3.0",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
-    "marked": "^18.4.0",
+    "marked": "^18.4.2",
     "semver": "^7.8.6",
     "yaml": "^2.9.1"
   },
@@ -92,6 +94,7 @@
       "napture/**/*",
       "!napture/bin/**",
       "WHATSNEW/**/*",
+      "VERSIONING/**/*",
       "versions.json",
       "package.json"
     ],
@@ -267,7 +270,7 @@
     "dotenv": "^18.0.10",
     "helmet": "^9.0.0",
     "isexe": "^4.0.0",
-    "ws": "^8.23.0"
+    "ws": "^8.23.3"
   },
   "overrides": {
     "minimatch": "11.0.10",

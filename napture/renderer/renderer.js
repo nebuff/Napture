@@ -263,7 +263,10 @@ if (typeof window !== 'undefined' && window.naptureAPI && window.naptureAPI.getS
           if (typeof syncPanelLayoutFromSettings === 'function') syncPanelLayoutFromSettings();
         }
         if (data.key === 'ALL_RESET' && panelLayoutReady && rendererPanelLayout && rendererPanelLayout.reset) {
-          rendererPanelLayout.reset();
+          // The reset defaults already include the chrome panel layout, which
+          // syncPanelLayoutFromSettings applied above. Only fall back to the
+          // legacy default when no layout came with the reset.
+          if (!currentSettings.panelLayout) rendererPanelLayout.reset();
         }
       }
     });
@@ -495,6 +498,11 @@ const addressInput = document.getElementById('address-input');
 const addressDisplay = document.getElementById('address-display');
 const zoomControl = document.getElementById('zoom-control');
 const zoomIndicator = document.getElementById('zoom-indicator');
+// Current page zoom and the pending frame for the badge fit check. Declared
+// here because other chrome updates can request a fit check before the zoom
+// helpers further down the file are reached.
+let activeZoomPercent = 100;
+let zoomBadgeFitFrame = 0;
 const loadingIndicator = document.getElementById('loading-indicator');
 const addressLoadingBar = document.getElementById('address-loading-bar');
 const securityBadge = document.getElementById('security-badge');
@@ -579,6 +587,8 @@ const PERMISSION_ICONS = {
   nfc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8.5a8 8 0 0 0 0 7"></path><path d="M9.5 6a12 12 0 0 0 0 12"></path><path d="M13 3.5a16 16 0 0 1 0 17"></path><path d="M16.5 2v2"></path></svg>'
 };
 let sitePermissionsState = { key: '', list: [], token: 0 };
+let adblockSiteState = { key: '', allowlisted: false, token: 0 };
+let blockAiSiteState = { key: '', supported: false, blocking: false, token: 0 };
 let permissionBadgeSignature = '';
 
 function updatePageLoadingState(isLoading) {
@@ -597,6 +607,7 @@ function updatePageLoadingState(isLoading) {
     if (addressContainer) addressContainer.classList.remove('is-loading');
     if (addrBar) addrBar.classList.remove('active');
   }
+  scheduleZoomBadgeFit();
 }
 
 // Custom Window Controls
@@ -618,29 +629,287 @@ function generateId() {
 // ----------------------------------------------------
 let _viewResizeRaf = null;
 let _lastSentBounds = null;
+// Auto-hide panels animate the native page view frame by frame. While the
+// animation drives the bounds, ordinary placeholder resizes (including the
+// jump when the dock enters or leaves the flex layout) must not override it.
+let _viewBoundsLocked = false;
+const AUTO_HIDE_LAYOUT_PEEK = 4;
+let autoHideLayoutMotionEls = new Set();
 
-function sendViewResize() {
+function measureViewportBounds() {
   const placeholder = document.getElementById('viewport-placeholder');
-  if (!placeholder || !window.naptureAPI || !window.naptureAPI.resizeViewContents) return;
+  if (!placeholder || typeof placeholder.getBoundingClientRect !== 'function') return null;
   const rect = placeholder.getBoundingClientRect();
-  const bounds = {
-    x: Math.round(rect.left),
-    y: Math.round(rect.top),
-    width: Math.round(rect.width),
-    height: Math.round(rect.height)
-  };
+  const x = Math.round(rect.left);
+  const y = Math.round(rect.top);
+  const right = Math.round(rect.left + rect.width);
+  const bottom = Math.round(rect.top + rect.height);
+  const bounds = { x: x, y: y, width: right - x, height: bottom - y };
+  if (bounds.width <= 0 || bounds.height <= 0) return null;
+  return bounds;
+}
+
+function applyViewBounds(raw) {
+  if (!raw || !window.naptureAPI || !window.naptureAPI.resizeViewContents) return;
+  const x = Math.round(Number(raw.x));
+  const y = Math.round(Number(raw.y));
+  const right = Math.round(Number(raw.x) + Number(raw.width));
+  const bottom = Math.round(Number(raw.y) + Number(raw.height));
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(right) || !Number.isFinite(bottom)) return;
+  const bounds = { x: x, y: y, width: right - x, height: bottom - y };
   if (bounds.width <= 0 || bounds.height <= 0) return;
-  // Avoid redundant IPC calls if bounds have not changed
-  if (_lastSentBounds &&
+  // Avoid redundant IPC calls if bounds have not changed. The side page still
+  // needs the current frame so it follows the page back to rest when a panel
+  // animation releases the bounds lock.
+  const changed = !(_lastSentBounds &&
       _lastSentBounds.x === bounds.x &&
       _lastSentBounds.y === bounds.y &&
       _lastSentBounds.width === bounds.width &&
-      _lastSentBounds.height === bounds.height) {
+      _lastSentBounds.height === bounds.height);
+  if (changed) {
+    _lastSentBounds = bounds;
+    window.naptureAPI.resizeViewContents(bounds);
+  }
+  if (activeSidePage) {
+    if (_viewBoundsLocked) syncSidePageBounds(bounds);
+    else scheduleSidePageBounds();
+  }
+  if (_viewBoundsLocked) syncAutoHideNormalPanelMotion(bounds);
+  else resetAutoHideNormalPanelMotion();
+}
+
+function sendViewResize() {
+  if (_viewBoundsLocked) return;
+  const bounds = measureViewportBounds();
+  if (!bounds) return;
+  applyViewBounds(bounds);
+}
+
+function autoHideNormalPanelElements() {
+  if (typeof document === 'undefined' || !document.querySelectorAll) return [];
+  return Array.from(document.querySelectorAll(
+    '#panel-dock-top > .chrome-panel:not(.panel-auto-hide), ' +
+    '#panel-dock-bottom > .chrome-panel:not(.panel-auto-hide), ' +
+    '#panel-dock-left > .chrome-panel:not(.panel-auto-hide), ' +
+    '#panel-dock-right > .chrome-panel:not(.panel-auto-hide)'
+  ));
+}
+
+function autoHidePanelDockEdge(el) {
+  const parent = el && el.parentElement;
+  if (!parent) return null;
+  const match = /^panel-dock-(left|right|top|bottom)$/.exec(parent.id || '');
+  return match ? match[1] : null;
+}
+
+function autoHidePanelSpan(el, edge) {
+  if (!el) return 0;
+  if (edge === 'left' || edge === 'right') {
+    if (el.offsetWidth) return Number(el.offsetWidth) || 0;
+    try {
+      const rect = el.getBoundingClientRect && el.getBoundingClientRect();
+      return rect ? Number(rect.width) || 0 : 0;
+    } catch (e) { return 0; }
+  }
+  if (el.offsetHeight) return Number(el.offsetHeight) || 0;
+  try {
+    const rect = el.getBoundingClientRect && el.getBoundingClientRect();
+    return rect ? Number(rect.height) || 0 : 0;
+  } catch (e) { return 0; }
+}
+
+function clearAutoHideNormalPanelMotion(el) {
+  if (!el || !el.style) return;
+  el.style.removeProperty('transform');
+  if (el.classList && el.classList.contains('panel-auto-hide-layout-size')) {
+    el.style.removeProperty('height');
+    el.classList.remove('panel-auto-hide-layout-size');
+  }
+  if (el.classList && el.classList.contains('panel-auto-hide-layout-width')) {
+    el.style.removeProperty('width');
+    el.style.removeProperty('max-width');
+    el.classList.remove('panel-auto-hide-layout-width');
+  }
+  if (el.classList) el.classList.remove('panel-auto-hide-layout-motion');
+}
+
+function autoHideDockHasNormalPanel(edge) {
+  const dock = document.getElementById('panel-dock-' + edge);
+  if (!dock) return false;
+  return Array.from(dock.children).some((child) => (
+    child.classList && child.classList.contains('chrome-panel') &&
+    !child.classList.contains('panel-auto-hide') &&
+    child.style && child.style.display !== 'none'
+  ));
+}
+
+function resetAutoHideNormalPanelMotion() {
+  autoHideLayoutMotionEls.forEach((el) => clearAutoHideNormalPanelMotion(el));
+  autoHideLayoutMotionEls = new Set();
+  if (document.body && document.body.classList) {
+    document.body.classList.remove('is-auto-hide-layout-moving');
+  }
+}
+
+function autoHideSidebarCutoffSpan(edge) {
+  const app = typeof document !== 'undefined' ? document.getElementById('app') : null;
+  if (!app || !app.style) return 0;
+  const active = Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-' + edge)) || 0;
+  const rest = Number.parseFloat(app.style.getPropertyValue('--sidebar-cutoff-' + edge + '-rest')) || 0;
+  return Math.max(0, active - rest);
+}
+
+// Normal panels take the final flex layout as soon as an auto-hide panel
+// enters the flow. Move them with the same page frame so a non-auto-hide
+// vertical panel shifts and resizes with a horizontal panel, and so a normal
+// panel on the same edge follows its sliding neighbor.
+function syncAutoHideNormalPanelMotion(pageBounds) {
+  const panels = autoHideNormalPanelElements();
+  if (!panels.length) {
+    resetAutoHideNormalPanelMotion();
     return;
   }
-  _lastSentBounds = bounds;
-  window.naptureAPI.resizeViewContents(bounds);
-  if (activeSidePage) scheduleSidePageBounds();
+  const base = measureViewportBounds();
+  let leftDelta = 0;
+  let rightDelta = 0;
+  let topDelta = 0;
+  let bottomDelta = 0;
+  if (base && pageBounds) {
+    const baseRight = base.x + base.width;
+    const baseBottom = base.y + base.height;
+    const pageRight = pageBounds.x + pageBounds.width;
+    const pageBottom = pageBounds.y + pageBounds.height;
+    leftDelta = pageBounds.x - base.x;
+    rightDelta = pageRight - baseRight;
+    topDelta = pageBounds.y - base.y;
+    bottomDelta = pageBottom - baseBottom;
+  }
+  const hasNormalLeftRail = autoHideDockHasNormalPanel('left');
+  const hasNormalRightRail = autoHideDockHasNormalPanel('right');
+  const topCutoffSpan = autoHideSidebarCutoffSpan('top');
+  const bottomCutoffSpan = autoHideSidebarCutoffSpan('bottom');
+  const edgeState = {};
+  ['left', 'right', 'top', 'bottom'].forEach((edge) => {
+    const dock = document.getElementById('panel-dock-' + edge);
+    let size = 0;
+    if (dock) {
+      Array.from(dock.children).forEach((child) => {
+        if (!child.classList || !child.classList.contains('chrome-panel') ||
+            !child.classList.contains('panel-auto-hide') ||
+            !child.classList.contains('panel-auto-hide-inflow')) return;
+        size += autoHidePanelSpan(child, edge);
+      });
+    }
+    const delta = edge === 'left' ? -leftDelta
+      : edge === 'right' ? rightDelta
+      : edge === 'top' ? -topDelta : bottomDelta;
+    const denom = size - AUTO_HIDE_LAYOUT_PEEK;
+    const q = Math.abs(denom) > 0.5 && Math.abs(delta) > 0.0001 ? delta / denom : 0;
+    edgeState[edge] = { size: size, q: q };
+  });
+  const nextStyled = new Set();
+  panels.forEach((el) => {
+    const edge = autoHidePanelDockEdge(el);
+    if (!edge) {
+      clearAutoHideNormalPanelMotion(el);
+      return;
+    }
+    if (el.style && el.style.display === 'none') {
+      clearAutoHideNormalPanelMotion(el);
+      return;
+    }
+    const dock = el.parentElement;
+    let autoBefore = 0;
+    let autoAfter = 0;
+    let passed = false;
+    Array.from(dock.children).forEach((child) => {
+      if (child === el) { passed = true; return; }
+      if (!child.classList || !child.classList.contains('chrome-panel') ||
+          !child.classList.contains('panel-auto-hide') ||
+          !child.classList.contains('panel-auto-hide-inflow')) return;
+      const span = autoHidePanelSpan(child, edge);
+      if (passed) autoAfter += span;
+      else autoBefore += span;
+    });
+    const state = edgeState[edge];
+    let dx = 0;
+    let dy = 0;
+    let heightExtra = 0;
+    let widthExtra = 0;
+    if (edge === 'left') {
+      dx = state.q * (AUTO_HIDE_LAYOUT_PEEK - autoBefore);
+      dy += topDelta;
+      heightExtra += bottomDelta - topDelta;
+    } else if (edge === 'right') {
+      dx = state.q * (autoAfter - AUTO_HIDE_LAYOUT_PEEK);
+      dy += topDelta;
+      heightExtra += bottomDelta - topDelta;
+    } else if (edge === 'top') {
+      dy = state.q * (AUTO_HIDE_LAYOUT_PEEK - autoBefore);
+    } else {
+      dy = state.q * (autoAfter - AUTO_HIDE_LAYOUT_PEEK);
+    }
+    if (edge === 'left' || edge === 'right') {
+      // The hidden cut-off bar already keeps the rail raised by the peek
+      // strip. Take out the full travel of the sliding auto-hide rows so a
+      // vertical panel stays full height instead of changing size with the bar.
+      const topCutShift = (edgeState.top ? edgeState.top.q : 0) * topCutoffSpan;
+      const bottomCutShift = (edgeState.bottom ? edgeState.bottom.q : 0) * bottomCutoffSpan;
+      dy += topCutShift;
+      heightExtra -= topCutShift + bottomCutShift;
+    }
+    // A cut-off horizontal bar expands around an auto-hide vertical rail. Give
+    // it the same hidden-side width and shift as the page frame.
+    if ((edge === 'top' || edge === 'bottom') && el.dataset && el.dataset.sidebarCutoff === 'true') {
+      if (Math.abs(leftDelta) > 0.001) {
+        if (hasNormalLeftRail) {
+          dx += leftDelta;
+          widthExtra += -leftDelta;
+        } else {
+          dx += leftDelta - AUTO_HIDE_LAYOUT_PEEK;
+          widthExtra += -leftDelta + AUTO_HIDE_LAYOUT_PEEK;
+        }
+      }
+      if (Math.abs(rightDelta) > 0.001) {
+        widthExtra += hasNormalRightRail ? rightDelta : rightDelta + AUTO_HIDE_LAYOUT_PEEK;
+      }
+    }
+    const hasTransform = Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001;
+    const moving = hasTransform || Math.abs(heightExtra) > 0.001 || Math.abs(widthExtra) > 0.001;
+    if (!moving) {
+      clearAutoHideNormalPanelMotion(el);
+      return;
+    }
+    if (hasTransform) el.style.transform = 'translate(' + dx + 'px, ' + dy + 'px)';
+    else el.style.removeProperty('transform');
+    if (Math.abs(heightExtra) > 0.001) {
+      el.style.height = 'calc(100% ' + (heightExtra > 0 ? '+' : '-') + ' ' + Math.abs(heightExtra) + 'px)';
+      el.classList.add('panel-auto-hide-layout-size');
+    } else if (el.classList.contains('panel-auto-hide-layout-size')) {
+      el.style.removeProperty('height');
+      el.classList.remove('panel-auto-hide-layout-size');
+    }
+    if (Math.abs(widthExtra) > 0.001) {
+      const expression = 'calc(100% - var(--sidebar-cutoff-left-width, 0px) - var(--sidebar-cutoff-right-width, 0px) ' +
+        (widthExtra > 0 ? '+' : '-') + ' ' + Math.abs(widthExtra) + 'px)';
+      el.style.setProperty('width', expression, 'important');
+      el.style.setProperty('max-width', expression, 'important');
+      el.classList.add('panel-auto-hide-layout-width');
+    } else if (el.classList.contains('panel-auto-hide-layout-width')) {
+      el.style.removeProperty('width');
+      el.style.removeProperty('max-width');
+      el.classList.remove('panel-auto-hide-layout-width');
+    }
+    el.classList.add('panel-auto-hide-layout-motion');
+    nextStyled.add(el);
+  });
+  autoHideLayoutMotionEls.forEach((el) => {
+    if (!nextStyled.has(el)) clearAutoHideNormalPanelMotion(el);
+  });
+  autoHideLayoutMotionEls = nextStyled;
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle('is-auto-hide-layout-moving', autoHideLayoutMotionEls.size > 0);
+  }
 }
 
 // Observe resizing of the placeholder with rAF-debounced throttling to prevent IPC flooding and CPU spikes
@@ -662,6 +931,7 @@ if (viewportPlaceholder) {
 let activeSidePage = null;
 let sidePageBounds = null;
 let sidePageBeforeEdit = null;
+let sidePageMotion = { dx: 0, dy: 0, extra: 0 };
 const SIDE_PAGE_WIDTH_DEFAULT = 360;
 const SIDE_PAGE_WIDTH_MIN = 240;
 const SIDE_PAGE_WIDTH_STEP = 16;
@@ -852,28 +1122,120 @@ function syncSideLinkButtons() {
   }
 }
 
-function syncSidePageBounds() {
-  if (!activeSidePage) return;
+function resetSidePageMotion(page) {
+  sidePageMotion = { dx: 0, dy: 0, extra: 0 };
+  const el = page || document.getElementById('side-page');
+  if (el && el.style) {
+    el.style.removeProperty('transform');
+    el.style.removeProperty('height');
+  }
+  if (document.body && document.body.classList) {
+    document.body.classList.remove('is-side-page-auto-hide-moving');
+  }
+}
+
+// The side page sits in the final flex layout at once when an auto-hide panel
+// enters the flow. Recover its layout rect from the transformed element so the
+// same page-bounds frame can place both the native view and its DOM frame.
+function measureSidePageNaturalBounds(body) {
+  if (!body || typeof body.getBoundingClientRect !== 'function') return null;
+  const rect = body.getBoundingClientRect();
+  const motion = sidePageMotion;
+  const left = rect.left - motion.dx;
+  const top = rect.top - motion.dy;
+  const right = rect.right - motion.dx;
+  const bottom = rect.bottom - motion.dy - motion.extra;
+  if (![left, top, right, bottom].every(Number.isFinite)) return null;
+  if (right - left <= 0 || bottom - top <= 0) return null;
+  return { left: left, top: top, right: right, bottom: bottom };
+}
+
+// A left/right panel moves the side page only when the page is docked on that
+// same side. Top and bottom panels move every side page. The deltas come from
+// the animated page frame against the final placeholder layout.
+function sidePageMotionFor(pageBounds) {
+  const base = measureViewportBounds();
+  if (!base || !pageBounds) return { dx: 0, dy: 0, extra: 0 };
+  const baseRight = base.x + base.width;
+  const baseBottom = base.y + base.height;
+  const pageRight = pageBounds.x + pageBounds.width;
+  const pageBottom = pageBounds.y + pageBounds.height;
+  const leftDelta = pageBounds.x - base.x;
+  const rightDelta = pageRight - baseRight;
+  const topDelta = pageBounds.y - base.y;
+  const bottomDelta = pageBottom - baseBottom;
+  const side = activeSidePage && activeSidePage.side === 'left' ? 'left' : 'right';
+  return {
+    dx: side === 'left' ? leftDelta : rightDelta,
+    dy: topDelta,
+    extra: bottomDelta - topDelta
+  };
+}
+
+function applySidePageMotion(motion) {
+  const dx = motion && Number.isFinite(Number(motion.dx)) ? Number(motion.dx) : 0;
+  const dy = motion && Number.isFinite(Number(motion.dy)) ? Number(motion.dy) : 0;
+  const extra = motion && Number.isFinite(Number(motion.extra)) ? Number(motion.extra) : 0;
+  const moving = Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001 || Math.abs(extra) > 0.001;
+  sidePageMotion = moving ? { dx: dx, dy: dy, extra: extra } : { dx: 0, dy: 0, extra: 0 };
+  const page = document.getElementById('side-page');
+  if (page && page.style) {
+    if (moving) {
+      page.style.transform = 'translate(' + dx + 'px, ' + dy + 'px)';
+      if (Math.abs(extra) > 0.001) {
+        page.style.height = 'calc(100% ' + (extra > 0 ? '+' : '-') + ' ' + Math.abs(extra) + 'px)';
+      } else {
+        page.style.removeProperty('height');
+      }
+    } else {
+      page.style.removeProperty('transform');
+      page.style.removeProperty('height');
+    }
+  }
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle('is-side-page-auto-hide-moving', moving);
+  }
+  return sidePageMotion;
+}
+
+function currentSidePagePageBounds() {
+  if (_viewBoundsLocked && _lastSentBounds) return _lastSentBounds;
+  return null;
+}
+
+function syncSidePageBounds(pageBounds) {
+  if (!activeSidePage) return null;
   const page = document.getElementById('side-page');
   const body = page && page.querySelector('.side-page-body');
-  if (!body) return;
-  const rect = body.getBoundingClientRect();
+  if (!body) return null;
+  const effectivePageBounds = pageBounds === undefined
+    ? currentSidePagePageBounds()
+    : pageBounds;
+  const natural = measureSidePageNaturalBounds(body);
+  if (!natural) return null;
+  const motion = sidePageMotionFor(effectivePageBounds);
+  applySidePageMotion(motion);
+  const left = Math.round(natural.left + motion.dx);
+  const top = Math.round(natural.top + motion.dy);
+  const right = Math.round(natural.right + motion.dx);
+  const bottom = Math.round(natural.bottom + motion.dy + motion.extra);
   const bounds = {
-    x: Math.round(rect.left),
-    y: Math.round(rect.top),
-    width: Math.round(rect.width),
-    height: Math.round(rect.height)
+    x: left,
+    y: top,
+    width: right - left,
+    height: bottom - top
   };
-  if (bounds.width <= 0 || bounds.height <= 0) return;
+  if (bounds.width <= 0 || bounds.height <= 0) return null;
   if (sidePageBounds &&
       sidePageBounds.x === bounds.x && sidePageBounds.y === bounds.y &&
       sidePageBounds.width === bounds.width && sidePageBounds.height === bounds.height) {
-    return;
+    return bounds;
   }
   sidePageBounds = bounds;
   if (window.naptureAPI && window.naptureAPI.setSidePageBounds) {
     window.naptureAPI.setSidePageBounds(bounds);
   }
+  return bounds;
 }
 
 function scheduleSidePageBounds() {
@@ -916,18 +1278,26 @@ function openSidePage(options) {
     widgetId: options.widgetId || null,
     url: options.url,
     side: side,
-    title: options.title || ''
+    title: options.title || '',
+    requestMobileSite: options.requestMobileSite !== false
   };
   sidePageBounds = null;
+  resetSidePageMotion(page);
   let initialBounds = null;
-  if (body && typeof body.getBoundingClientRect === 'function') {
-    const rect = body.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
+  const natural = measureSidePageNaturalBounds(body);
+  if (natural) {
+    const lockBounds = currentSidePagePageBounds();
+    const motion = sidePageMotionFor(lockBounds);
+    const left = Math.round(natural.left + motion.dx);
+    const top = Math.round(natural.top + motion.dy);
+    const right = Math.round(natural.right + motion.dx);
+    const bottom = Math.round(natural.bottom + motion.dy + motion.extra);
+    if (right - left > 0 && bottom - top > 0) {
       initialBounds = {
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height)
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top
       };
     }
   }
@@ -937,10 +1307,12 @@ function openSidePage(options) {
       side: side,
       widgetId: activeSidePage.widgetId,
       title: activeSidePage.title,
+      requestMobileSite: activeSidePage.requestMobileSite,
       bounds: initialBounds
     });
   }
   syncSideLinkButtons();
+  if (currentSidePagePageBounds()) syncSidePageBounds();
   sendViewResize();
   scheduleSidePageBounds();
 }
@@ -950,6 +1322,7 @@ function closeSidePage(options) {
   activeSidePage = null;
   sidePageBounds = null;
   const page = document.getElementById('side-page');
+  resetSidePageMotion(page);
   if (page) page.classList.add('hidden');
   if ((!options || options.notifyMain !== false) && window.naptureAPI && window.naptureAPI.closeSidePage) {
     window.naptureAPI.closeSidePage();
@@ -986,7 +1359,8 @@ function toggleSideLink(item) {
     widgetId: item.id,
     url: item.url,
     side: item.sidebarSide === 'left' ? 'left' : 'right',
-    title: item.name || item.url
+    title: item.name || item.url,
+    requestMobileSite: item.requestMobileSite !== false
   });
 }
 
@@ -1615,6 +1989,19 @@ function normalizePinnedUrl(url) {
   return String(url || '').trim().toLowerCase().replace(/\/+$/, '');
 }
 
+// What counts as a changed page, copied from Zen's pinned tabs: ignore the
+// #fragment, compare the canonical URL (host case, default ports and dot
+// segments normalise; path, query and scheme changes count as a new page).
+function normalizeDriftUrl(url) {
+  const raw = String(url || '').split('#')[0].trim();
+  if (!raw) return '';
+  try {
+    return new URL(raw).href.replace(/\/+$/, '');
+  } catch (e) {
+    return raw.toLowerCase().replace(/\/+$/, '');
+  }
+}
+
 function getPinnedSiteLiveTab(pinnedSite) {
   if (!pinnedSite || pinnedSite.tabId == null) return null;
   return tabs.find(tab => tab.id === pinnedSite.tabId) || null;
@@ -1625,7 +2012,7 @@ function getPinnedSiteLiveTab(pinnedSite) {
 function isPinnedSiteDrifted(pinnedSite) {
   const liveTab = getPinnedSiteLiveTab(pinnedSite);
   if (!liveTab || !liveTab.url) return false;
-  return normalizePinnedUrl(liveTab.url) !== normalizePinnedUrl(pinnedSite.url);
+  return normalizeDriftUrl(liveTab.url) !== normalizeDriftUrl(pinnedSite.url);
 }
 
 function returnPinnedSiteToPinnedPage(pinnedSite) {
@@ -1725,11 +2112,10 @@ function renderPinnedSites() {
   const isDraggingTab = document.body.classList.contains('dragging-tab') || document.body.classList.contains('dragging-bookmark');
 
   if (pinnedContainer) {
-    if (pinnedSites.length === 0) {
-      pinnedContainer.classList.add('is-empty');
-    } else {
-      pinnedContainer.classList.remove('is-empty');
-    }
+    const pinnedIsEmpty = pinnedSites.length === 0;
+    pinnedContainer.classList.toggle('is-empty', pinnedIsEmpty);
+    const pinnedWidget = pinnedContainer.closest ? pinnedContainer.closest('.panel-widget--pinned') : null;
+    if (pinnedWidget) pinnedWidget.classList.toggle('is-empty', pinnedIsEmpty);
 
     if (isDraggingTab) {
       pinnedContainer.classList.add('is-dragging');
@@ -2531,6 +2917,7 @@ function displayTabTitle(title) {
 }
 
 function getInitialTabTitle(url) {
+  url = unwrapErrorPageUrl(url);
   if (!url || isWelcomeUrl(url)) return 'New Tab';
   try {
     if (url.startsWith('napture://')) {
@@ -2557,6 +2944,7 @@ function getInitialTabTitle(url) {
 // switchTo: if false, the tab is created in the background without switching focus.
 // Returns the new tabId.
 function createTab(url = 'napture://welcome', switchTo = true, customTabId = null, forceNew = false, deferLoad = false, containerId = null) {
+  url = unwrapErrorPageUrl(url);
   // Explicit container wins. Otherwise a site assignment selects its store;
   // with no assignment, keep browsing in the tab's current container.
   let targetContainerId;
@@ -2632,6 +3020,7 @@ function createTab(url = 'napture://welcome', switchTo = true, customTabId = nul
     canGoBack: false,
     canGoForward: false,
     themeColor: null,
+    securityState: '',
     containerId: targetContainerId,
     openerTabId: activeTabId || null,
     readerModeAvailable: false,
@@ -2702,9 +3091,10 @@ function openInternalPage(url, title) {
   if (activeTab && isWelcomeUrl(activeTab.url)) {
     activeTab.url = url;
     activeTab.title = pageTitle;
+    activeTab.securityState = '';
     window.naptureAPI.navigate(url);
     updateHeaderVisibility(url);
-    updateSecurityIcon(url);
+    updateSecurityIcon(url, '');
     renderTabs();
   } else {
     createTab(url, true);
@@ -2756,6 +3146,8 @@ function updateHeaderVisibility(url) {
   document.body.classList.toggle('is-system-page-tab', !isWelcome && isSystemPageUrl(url));
   updatePageActionsButton(url);
   refreshSitePermissions();
+  refreshAdblockSiteState();
+  refreshBlockAiSiteState();
 }
 
 // The three-dot page menu only makes sense for a real page, not the new-tab
@@ -2765,6 +3157,7 @@ function updatePageActionsButton(url) {
   if (!btn) return;
   const canUse = !!url && !isWelcomeUrl(url) && !isInternalUrl(url);
   btn.classList.toggle('hidden', !canUse);
+  scheduleZoomBadgeFit();
 }
 
 function getActivePageRule() {
@@ -2788,6 +3181,9 @@ function buildPageActionsMenuItems() {
     : [{ id: DEFAULT_CONTAINER_ID, name: t('no_container'), color: null }];
 
   if (!window.NapturePageActions) return [];
+  const activeHost = typeof window.NapturePageActions.hostFromUrl === 'function'
+    ? window.NapturePageActions.hostFromUrl(activeTab.url)
+    : '';
   return window.NapturePageActions.buildPageActionsMenu({
     url: activeTab.url,
     title: activeTab.title,
@@ -2797,7 +3193,10 @@ function buildPageActionsMenuItems() {
     currentContainerId: normalizeContainerId(activeTab.containerId),
     readerModeAvailable: !!activeTab.readerModeAvailable,
     readerModeActive: !!activeTab.readerModeActive,
-    permissions: sitePermissionsState.list
+    permissions: sitePermissionsState.list,
+    adBlockAllowlisted: !!activeHost && adblockSiteState.key === activeHost && adblockSiteState.allowlisted,
+    blockAiSupported: !!activeHost && blockAiSiteState.key === activeHost && blockAiSiteState.supported,
+    blockAiBlocking: !!activeHost && blockAiSiteState.key === activeHost && blockAiSiteState.blocking
   });
 }
 
@@ -2824,7 +3223,8 @@ function renderPermissionBadges() {
   if (signature === permissionBadgeSignature) return;
   permissionBadgeSignature = signature;
   permissionBadgesEl.textContent = '';
-  permissionBadgesEl.classList.toggle('hidden', blocked.length === 0);
+      permissionBadgesEl.classList.toggle('hidden', blocked.length === 0);
+    scheduleZoomBadgeFit();
 
   blocked.forEach((permission, index) => {
     const label = String(permission.label || permission.name);
@@ -2868,8 +3268,10 @@ function renderPermissionBadges() {
       if (!badge.isConnected) return;
       badge.classList.remove('is-entering');
       badge.classList.add('is-collapsed');
+      scheduleZoomBadgeFit();
     }, reduceMotion ? 0 : 850 + index * 90);
   });
+  scheduleZoomBadgeFit();
 }
 
 function refreshSitePermissions(force) {
@@ -2908,16 +3310,81 @@ function refreshSitePermissions(force) {
     .catch(() => sitePermissionsState.list);
 }
 
+function refreshAdblockSiteState(force) {
+  const context = activePermissionContext();
+  if (!context.host) {
+    adblockSiteState = { key: '', allowlisted: false, token: adblockSiteState.token };
+    return Promise.resolve(false);
+  }
+  const key = context.host;
+  if (!force && key === adblockSiteState.key) return Promise.resolve(adblockSiteState.allowlisted);
+
+  const api = window.naptureAPI || {};
+  if (typeof api.getAdblockSiteState !== 'function') return Promise.resolve(adblockSiteState.allowlisted);
+
+  const token = ++adblockSiteState.token;
+  let request;
+  try {
+    request = api.getAdblockSiteState();
+  } catch (e) {
+    return Promise.resolve(adblockSiteState.allowlisted);
+  }
+  return Promise.resolve(request)
+    .then((result) => {
+      if (token !== adblockSiteState.token) return adblockSiteState.allowlisted;
+      if (!result || result.ok === false || !result.host) return adblockSiteState.allowlisted;
+      if (context.host && result.host !== context.host) return adblockSiteState.allowlisted;
+      adblockSiteState = { key, allowlisted: !!result.allowlisted, token };
+      return adblockSiteState.allowlisted;
+    })
+    .catch(() => adblockSiteState.allowlisted);
+}
+
 // The badge and the three-dot Permissions entry open the same hover menu, so
 // "Allow" or "Block" is never more than one click from the link bar.
-function openPermissionMenu(anchor) {
+function refreshBlockAiSiteState(force) {
+  const context = activePermissionContext();
+  if (!context.host) {
+    blockAiSiteState = { key: '', supported: false, blocking: false, token: blockAiSiteState.token };
+    return Promise.resolve(false);
+  }
+  const key = context.host;
+  if (!force && key === blockAiSiteState.key) return Promise.resolve(blockAiSiteState.blocking);
+
+  const api = window.naptureAPI || {};
+  if (typeof api.getBlockAiSiteState !== 'function') return Promise.resolve(blockAiSiteState.blocking);
+
+  const token = ++blockAiSiteState.token;
+  let request;
+  try {
+    request = api.getBlockAiSiteState();
+  } catch (e) {
+    return Promise.resolve(blockAiSiteState.blocking);
+  }
+  return Promise.resolve(request)
+    .then((result) => {
+      if (token !== blockAiSiteState.token) return blockAiSiteState.blocking;
+      if (!result || result.ok === false || !result.host) return blockAiSiteState.blocking;
+      if (context.host && result.host !== context.host) return blockAiSiteState.blocking;
+      blockAiSiteState = {
+        key,
+        supported: !!result.supported,
+        blocking: !!result.blocking,
+        token
+      };
+      return blockAiSiteState.blocking;
+    })
+    .catch(() => blockAiSiteState.blocking);
+}
+
+function openPermissionMenu(anchor, anchorRect) {
   const items = window.NapturePageActions && typeof window.NapturePageActions.buildPermissionMenu === 'function'
     ? window.NapturePageActions.buildPermissionMenu(sitePermissionsState.list)
     : [];
-  if (!anchor || !items.length) return;
-  if (typeof closeAllPopups === 'function') closeAllPopups(anchor);
+  if ((!anchor && !anchorRect) || !items.length) return;
+  if (typeof closeAllPopups === 'function') closeAllPopups(anchor || 'linkbar-permission-menu', { keepOmnibarPopup: linkbarOverlayOpen });
   if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
-    const rect = anchor.getBoundingClientRect();
+    const rect = anchorRect || anchor.getBoundingClientRect();
     window.naptureAPI.showTabContextMenu(items, {
       x: Math.max(8, Math.round(rect.left)),
       y: Math.round(rect.bottom + 6)
@@ -2937,13 +3404,14 @@ function buildSecurityMenuItems() {
   });
 }
 
-function openSecurityMenu() {
-  if (!securityBadge || isToolbarCustomizing) return;
-  const rect = securityBadge.getBoundingClientRect();
+function openSecurityMenu(anchorRect) {
+  if (isToolbarCustomizing) return;
+  const rect = anchorRect || (securityBadge && securityBadge.getBoundingClientRect());
+  if (!rect) return;
   const showMenu = () => {
     const items = buildSecurityMenuItems();
     if (!items.length) return;
-    if (typeof closeAllPopups === 'function') closeAllPopups(securityBadge);
+    if (typeof closeAllPopups === 'function') closeAllPopups(securityBadge || 'linkbar-security-menu', { keepOmnibarPopup: linkbarOverlayOpen });
     if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
       window.naptureAPI.showTabContextMenu(items, {
         x: Math.max(8, Math.round(rect.left)),
@@ -2988,18 +3456,19 @@ function updateSitePermission(name, decision) {
     });
 }
 
-function openPageActionsMenu() {
-  if (!pageActionsBtn || isToolbarCustomizing) return;
+function openPageActionsMenu(anchorRect) {
+  if (isToolbarCustomizing) return;
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   if (!activeTab || isWelcomeUrl(activeTab.url) || isInternalUrl(activeTab.url)) return;
   // The cached list is kept current on every navigation and by the
   // site-data-changed broadcast, so the menu opens without a round trip.
   const items = buildPageActionsMenuItems();
   if (!items.length) return;
+  const rect = anchorRect || (pageActionsBtn && pageActionsBtn.getBoundingClientRect());
+  if (!rect) return;
 
-  if (typeof closeAllPopups === 'function') closeAllPopups(pageActionsBtn);
+  if (typeof closeAllPopups === 'function') closeAllPopups(pageActionsBtn || 'linkbar-page-actions-menu', { keepOmnibarPopup: linkbarOverlayOpen });
   if (window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
-    const rect = pageActionsBtn.getBoundingClientRect();
     window.naptureAPI.showTabContextMenu(items, {
       x: Math.max(8, Math.round(rect.right - 215)),
       y: Math.round(rect.bottom + 6)
@@ -3066,6 +3535,55 @@ function handlePageAction(action, payload) {
     case 'page-actions-set-permission':
       updateSitePermission(payload && payload.name, payload && payload.decision);
       break;
+    case 'page-actions-toggle-adblock-allowlist': {
+      if (!window.naptureAPI || typeof window.naptureAPI.setSiteAdblockAllowlist !== 'function') break;
+      const host = payload && payload.host
+        ? String(payload.host)
+        : (activeTab && window.NapturePageActions && typeof window.NapturePageActions.hostFromUrl === 'function'
+          ? window.NapturePageActions.hostFromUrl(activeTab.url)
+          : '');
+      if (!host) break;
+      const next = !(adblockSiteState.key === host && adblockSiteState.allowlisted);
+      window.naptureAPI.setSiteAdblockAllowlist({ host, allowlisted: next }).then((result) => {
+        if (!result || result.ok === false) {
+          showToast((result && result.error) || t('adblock_allowlist_failed'));
+          return;
+        }
+        adblockSiteState = { key: host, allowlisted: next, token: adblockSiteState.token };
+        refreshAdblockSiteState(true);
+        showToast(next
+          ? t('adblock_allowlist_added', { host })
+          : t('adblock_allowlist_removed', { host }));
+      }).catch(() => {
+        showToast(t('adblock_allowlist_failed'));
+      });
+      break;
+    }
+    case 'page-actions-toggle-block-ai': {
+      if (!window.naptureAPI || typeof window.naptureAPI.setBlockAiSiteRules !== 'function') break;
+      const host = payload && payload.host
+        ? String(payload.host)
+        : (activeTab && window.NapturePageActions && typeof window.NapturePageActions.hostFromUrl === 'function'
+          ? window.NapturePageActions.hostFromUrl(activeTab.url)
+          : '');
+      if (!host) break;
+      if (!(blockAiSiteState.key === host && blockAiSiteState.supported)) break;
+      const next = !(blockAiSiteState.key === host && blockAiSiteState.blocking);
+      window.naptureAPI.setBlockAiSiteRules({ host, enabled: next }).then((result) => {
+        if (!result || result.ok === false) {
+          showToast((result && result.error) || t('block_ai_update_failed'));
+          return;
+        }
+        blockAiSiteState = { key: host, supported: true, blocking: next, token: blockAiSiteState.token };
+        refreshBlockAiSiteState(true);
+        showToast(next
+          ? t('block_ai_site_enabled', { host })
+          : t('block_ai_site_disabled', { host }));
+      }).catch(() => {
+        showToast(t('block_ai_update_failed'));
+      });
+      break;
+    }
     case 'page-actions-inspect':
       if (window.naptureAPI && window.naptureAPI.inspectActiveTab) window.naptureAPI.inspectActiveTab();
       break;
@@ -3174,7 +3692,11 @@ if (pageActionsBtn) {
 // A prompt answered (or a Settings reset) changes decisions elsewhere; mirror
 // the new state in the badge row immediately.
 if (window.naptureAPI && typeof window.naptureAPI.onSiteDataChanged === 'function') {
-  window.naptureAPI.onSiteDataChanged(() => { refreshSitePermissions(true); });
+  window.naptureAPI.onSiteDataChanged(() => {
+    refreshSitePermissions(true);
+    refreshAdblockSiteState(true);
+    refreshBlockAiSiteState(true);
+  });
 }
 
 function switchTab(tabId) {
@@ -3200,7 +3722,7 @@ function switchTab(tabId) {
     if (document.activeElement !== addressInput) {
       hideAddressInput();
     }
-    updateSecurityIcon(activeTab.url);
+    updateSecurityIcon(activeTab.url, activeTab.securityState);
     updateNavButtons(activeTab.canGoBack, activeTab.canGoForward);
     updateHeaderVisibility(activeTab.url);
     if (isWelcomeUrl(activeTab.url)) {
@@ -3219,7 +3741,10 @@ function switchTab(tabId) {
   _lastSentBounds = null;
   sendViewResize();
   setTimeout(sendViewResize, 20);
-  if (tabId === lastMediaSourceTabId || activeVideoStreamTabId) {
+  // Only stop the preview when switching INTO the tab that is playing the
+  // video. Switching between other tabs keeps the background stream and its
+  // floating watermark alive, so it does not blink off and back on.
+  if (tabId === lastMediaSourceTabId || tabId === activeVideoStreamTabId) {
     if (typeof stopVideoStream === 'function') stopVideoStream();
     const mCard = document.getElementById('media-card');
     const mVid = document.getElementById('media-video-container');
@@ -3249,6 +3774,7 @@ function updateContainerBadge() {
   if (!container) {
     badge.classList.add('nb-u-hidden');
     badge.removeAttribute('style');
+    scheduleZoomBadgeFit();
     return;
   }
   badge.classList.remove('nb-u-hidden');
@@ -3259,6 +3785,7 @@ function updateContainerBadge() {
   const label = document.getElementById('container-badge-label');
   if (dot) dot.style.background = container.color;
   if (label) label.textContent = container.name;
+  scheduleZoomBadgeFit();
 }
 
 function closeContainerPicker() {
@@ -3712,6 +4239,13 @@ function renderTabs() {
   const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
 
   const regularTabs = tabs.filter(tab => !pinnedTabIds.has(tab.id) && !bookmarkTabIds.has(tab.id) && !isWelcomeUrl(tab.url));
+  const tabsSection = tabsContainer.closest ? tabsContainer.closest('.tabs-section') : null;
+  if (tabsSection) {
+    const tabsIsEmpty = regularTabs.length === 0;
+    tabsSection.classList.toggle('is-empty', tabsIsEmpty);
+    const tabsWidget = tabsSection.closest ? tabsSection.closest('.panel-widget--tabs') : null;
+    if (tabsWidget) tabsWidget.classList.toggle('is-empty', tabsIsEmpty);
+  }
   const fragment = document.createDocumentFragment();
 
   // With no regular tabs the strip simply stays empty: the old "+" card
@@ -3961,9 +4495,48 @@ function isInternalUrl(url) {
   return false;
 }
 
-function updateSecurityIcon(url) {
+// An error page keeps the failed URL as the tab address, but old session data
+// or a stray event can still carry the internal error URL. Unwrap it before it
+// reaches the address bar or the security badge.
+function unwrapErrorPageUrl(url) {
+  if (!url || typeof url !== 'string') return url;
+  if (!url.startsWith('napture://error') && !url.startsWith('napture://netwatch')) return url;
+  try {
+    const parsed = new URL(url);
+    const host = (parsed.hostname || parsed.host || '').toLowerCase();
+    if (parsed.protocol === 'napture:' && (host === 'error' || host === 'netwatch')) {
+      return parsed.searchParams.get('url') || url;
+    }
+  } catch (e) {}
+  return url;
+}
+
+function getErrorSecurityState(url) {
+  if (!url || typeof url !== 'string' || !url.startsWith('napture://error')) return '';
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'napture:' || (parsed.hostname || parsed.host || '').toLowerCase() !== 'error') return '';
+    const code = parsed.searchParams.get('code') || '';
+    const desc = parsed.searchParams.get('desc') || '';
+    const numeric = Number(code);
+    const isCertificate = (Number.isFinite(numeric) && numeric <= -200 && numeric > -300)
+      || desc.includes('CERT_') || desc.includes('SSL_');
+    return isCertificate ? 'certificate-error' : 'connection-error';
+  } catch (e) {
+    return '';
+  }
+}
+
+function updateSecurityIcon(url, securityState) {
   let label;
-  if (url.startsWith('https://')) {
+  const state = securityState || getErrorSecurityState(url);
+  if (state === 'certificate-error') {
+    securityBadge.style.color = '#f59e0b';
+    label = t('security_not_secure_certificate');
+  } else if (state === 'connection-error') {
+    securityBadge.style.color = '#f59e0b';
+    label = t('error_site_unreachable');
+  } else if (url.startsWith('https://')) {
     securityBadge.style.color = '#10b981';
     label = t('security_secure_https');
   } else if (url.startsWith('napture://')) {
@@ -4121,6 +4694,7 @@ function handleAddressSubmit() {
 
     activeTab.url = url;
     activeTab.isLoading = !isWelcomeUrl(url);
+    activeTab.securityState = '';
     updatePageLoadingState(activeTab.isLoading);
     if (!isWelcomeUrl(url)) {
       activeTab.title = getInitialTabTitle(url);
@@ -4128,13 +4702,14 @@ function handleAddressSubmit() {
     renderTabs();
     window.naptureAPI.navigate(url);
     updateHeaderVisibility(url);
-    updateSecurityIcon(url);
+    updateSecurityIcon(url, '');
     updateAddressBarDisplay(url, activeTab.title);
   }
   hideAddressInput();
 }
 
 function formatUrlDisplay(url, title) {
+  url = unwrapErrorPageUrl(url);
   if (!url || isExplicitWelcomeUrl(url)) {
     return {
       domain: 'napture://',
@@ -4182,7 +4757,8 @@ function formatUrlDisplay(url, title) {
 }
 
 function updateAddressBarDisplay(url, title) {
-  const fullUrl = isExplicitWelcomeUrl(url) ? 'napture://welcome' : (url || '');
+  const displayUrl = unwrapErrorPageUrl(url);
+  const fullUrl = isExplicitWelcomeUrl(displayUrl) ? 'napture://welcome' : (displayUrl || '');
   if (addressInput && document.activeElement !== addressInput) {
     addressInput.value = fullUrl;
   }
@@ -4211,7 +4787,6 @@ let isAddressContextMenuOpen = false;
 // Stepped levels used by the wheel hotspot, matching the common browser zoom
 // ladder so one notch is always a readable step instead of a raw 10% nudge.
 const ZOOM_STEP_LEVELS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
-let activeZoomPercent = 100;
 
 function zoomStepIndex(percent) {
   const value = Number(percent);
@@ -4228,21 +4803,154 @@ function zoomStepIndex(percent) {
   return best;
 }
 
+// The right content edge of the link bar. A chip that ends past this line is
+// pushed off the bar and must be hidden.
+function getLinkbarGeometry() {
+  const anchor = zoomControl || pageActionsBtn;
+  if (!anchor) return null;
+  const bar = typeof anchor.closest === 'function' ? anchor.closest('#address-container') : null;
+  if (!bar) return null;
+  const barRect = bar.getBoundingClientRect();
+  if (!barRect || !(barRect.width > 0)) return null;
+  const style = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(bar) : null;
+  const borderRight = style ? parseFloat(style.borderRightWidth) || 0 : 0;
+  const paddingRight = style ? parseFloat(style.paddingRight) || 0 : 0;
+  return { rightLimit: barRect.right - borderRight - paddingRight };
+}
+
+function hideZoomBadge() {
+  if (zoomIndicator) zoomIndicator.classList.add('hidden');
+  if (zoomControl) zoomControl.classList.remove('has-zoom');
+}
+
 // The toolbar badge shows the active page's zoom whenever it is not 100%, so a
-// site left zoomed stays visible (and one click resets it).
+// site left zoomed stays visible (and one click resets it). If the link bar is
+// too narrow to hold the badge it is hidden instead of spilling past the bar's
+// edge; the hotspot in the badge's slot still handles wheel zoom.
+function applyZoomBadgeVisibility(geometry) {
+  if (!zoomControl || !zoomIndicator) return;
+  if (activeZoomPercent === 100) {
+    zoomIndicator.classList.add('hidden');
+    zoomIndicator.textContent = '';
+    zoomControl.classList.remove('has-zoom');
+    return;
+  }
+  zoomIndicator.textContent = activeZoomPercent + '%';
+  zoomIndicator.classList.remove('hidden');
+  zoomControl.classList.add('has-zoom');
+  const geo = geometry !== undefined ? geometry : getLinkbarGeometry();
+  if (!geo) return;
+  const badgeRect = zoomIndicator.getBoundingClientRect();
+  if (!badgeRect || !(badgeRect.width > 0)) return;
+  if (badgeRect.right > geo.rightLimit + 0.5) {
+    hideZoomBadge();
+  }
+}
+
+// Fit the trailing link-bar chips into the bar. The three-dot page menu has
+// the first claim on the room, then the zoom badge, then the zoom hotspot.
+// 1. Lay the bar out without the zoom control and hide the menu if the bar is
+//    too narrow to hold it.
+// 2. Put the zoom control back in its slot. The hotspot sits where the badge
+//    would display; the badge shows only if the visible menu still fits.
+// 3. Hide the whole zoom control (hotspot included) when the bar is too
+//    compact for it.
+// The class flips happen inside one frame, so nothing paints in between.
+function applyLinkbarFit() {
+  const geometry = getLinkbarGeometry();
+  const btn = pageActionsBtn || document.getElementById('page-actions-btn');
+  if (!geometry) {
+    applyZoomBadgeVisibility(null);
+    if (btn && btn.classList.contains('hidden')) btn.classList.remove('is-clipped');
+    return;
+  }
+  hideZoomBadge();
+  if (zoomControl) zoomControl.classList.add('is-clipped');
+  let pageActionsVisible = false;
+  if (btn) {
+    if (btn.classList.contains('hidden')) {
+      btn.classList.remove('is-clipped');
+    } else {
+      // Show the button to measure it, then hide it again if it ends past the
+      // bar's content edge.
+      btn.classList.remove('is-clipped');
+      const btnRect = btn.getBoundingClientRect();
+      if (btnRect && btnRect.width > 0 && btnRect.right > geometry.rightLimit + 0.5) {
+        btn.classList.add('is-clipped');
+      }
+      pageActionsVisible = !btn.classList.contains('is-clipped');
+    }
+  }
+  if (!zoomControl) return;
+  if (btn && btn.classList.contains('is-clipped')) {
+    // The bar cannot hold the page menu, so it is too compact for the zoom
+    // hotspot too. Leave the whole zoom control hidden.
+    return;
+  }
+  zoomControl.classList.remove('is-clipped');
+  applyZoomBadgeVisibility(geometry);
+  if (pageActionsVisible && btn && zoomControl.classList.contains('has-zoom')) {
+    const btnRect = btn.getBoundingClientRect();
+    if (btnRect && btnRect.width > 0 && btnRect.right > geometry.rightLimit + 0.5) {
+      // The badge would squeeze the menu off the bar. Drop the badge and keep
+      // the hotspot in the badge's slot.
+      hideZoomBadge();
+    }
+  }
+  if (pageActionsVisible && btn) {
+    // Re-check the menu without the badge. If even the hotspot pushes it off,
+    // hide the hotspot so the menu keeps its room.
+    const btnRect = btn.getBoundingClientRect();
+    if (btnRect && btnRect.width > 0 && btnRect.right > geometry.rightLimit + 0.5) {
+      zoomControl.classList.add('is-clipped');
+      return;
+    }
+  }
+  const controlRect = zoomControl.getBoundingClientRect();
+  if (controlRect && controlRect.width > 0 && controlRect.right > geometry.rightLimit + 0.5) {
+    zoomControl.classList.add('is-clipped');
+  }
+}
+
+function scheduleZoomBadgeFit() {
+  if (!zoomControl && !pageActionsBtn) return;
+  if (typeof requestAnimationFrame !== 'function') {
+    applyLinkbarFit();
+    return;
+  }
+  if (zoomBadgeFitFrame) return;
+  zoomBadgeFitFrame = requestAnimationFrame(() => {
+    zoomBadgeFitFrame = 0;
+    applyLinkbarFit();
+  });
+}
+
 function updateZoomIndicator(percent) {
   const value = Number(percent);
   const rounded = Number.isFinite(value) && value > 0 ? Math.round(value) : 100;
   activeZoomPercent = rounded;
-  if (zoomControl) zoomControl.classList.toggle('has-zoom', rounded !== 100);
-  if (!zoomIndicator) return;
-  if (rounded === 100) {
-    zoomIndicator.classList.add('hidden');
-    zoomIndicator.textContent = '';
-    return;
+  applyLinkbarFit();
+}
+
+// The bar changes width with the window, a panel or a widget resize, and its
+// fixed chips (container badge, permissions, loading, page actions) change the
+// room left for the trailing controls. Re-check the fit whenever one of those
+// boxes changes size. The flexible display and input are left out because the
+// badge itself changes their width, which would loop the check. The zoom
+// control and the page actions button are left out because the fit check
+// hides and shows them itself.
+if (typeof ResizeObserver === 'function' && (zoomControl || pageActionsBtn)) {
+  const fitAnchor = zoomControl || pageActionsBtn;
+  const fitBar = typeof fitAnchor.closest === 'function' ? fitAnchor.closest('#address-container') : null;
+  if (fitBar) {
+    const linkbarFitObserver = new ResizeObserver(() => scheduleZoomBadgeFit());
+    linkbarFitObserver.observe(fitBar);
+    Array.from(fitBar.children).forEach((child) => {
+      if (child === zoomControl || child === pageActionsBtn) return;
+      if (child.id === 'address-display' || child.id === 'address-input' || child.id === 'address-loading-bar') return;
+      linkbarFitObserver.observe(child);
+    });
   }
-  zoomIndicator.textContent = rounded + '%';
-  zoomIndicator.classList.remove('hidden');
 }
 
 // "Paste and Go": paste straight into the address bar and load it, the way
@@ -4471,6 +5179,86 @@ if (addressDisplay) {
   });
 }
 
+// The link bar in a collapsed vertical panel shows only a search icon in the
+// chrome DOM. The expanded bar must sit above the page WebContentsView, so
+// hovering the icon opens it in the native omnibar overlay instead of trying
+// to expand inside the clipped chrome renderer.
+let lastCollapsedLinkbarOpenAt = 0;
+let linkbarOverlayOpen = false;
+
+function isCollapsedLinkbarWidget(widget) {
+  if (!widget || !widget.closest) return false;
+  if (widget.closest('#sidebar') && document.body.classList.contains('sidebar-collapsed')) return true;
+  return !!widget.closest('.chrome-panel--vertical.panel-collapsed');
+}
+
+// The overlay view sits above the page, so it cannot reuse the chrome DOM
+// directly. Send a snapshot of the real link-bar markup (same ids, classes,
+// lock/site-settings button, badges, zoom and page actions), then rebuild the
+// dropdown in the existing native suggestions view.
+function buildLinkbarPopupHtml(side) {
+  const activeTab = (typeof tabs !== 'undefined' && Array.isArray(tabs))
+    ? tabs.find((tab) => tab.id === activeTabId)
+    : null;
+  const url = (activeTab && activeTab.url) || (addressInput && addressInput.value) || '';
+  const translated = typeof t === 'function' ? t('search_or_type_url') : '';
+  const placeholder = escapeHtml(translated && translated !== 'search_or_type_url' ? translated : 'Search or type URL...');
+  const lockSvg = '<svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>';
+  const securityHtml = securityBadge
+    ? securityBadge.outerHTML
+    : '<button type="button" class="address-icon" id="security-badge" aria-haspopup="menu" title="Site information" aria-label="Site information">' + lockSvg + '</button>';
+  const containerBadgeHtml = containerBadgeEl ? containerBadgeEl.outerHTML : '';
+  let displayHtml = addressDisplay ? addressDisplay.innerHTML : '';
+  if (!displayHtml) {
+    const formatted = formatUrlDisplay(url, activeTab && activeTab.title);
+    displayHtml = '<span class="url-domain">' + escapeHtml(formatted.domain) + '</span>' +
+      '<span class="url-name">' + escapeHtml(formatted.name) + '</span>';
+  }
+  const permissionHtml = permissionBadgesEl ? permissionBadgesEl.outerHTML : '';
+  const zoomHtml = zoomControl ? zoomControl.outerHTML : '';
+  const loadingHtml = loadingIndicator
+    ? loadingIndicator.outerHTML
+    : '<div id="loading-indicator" class="loading-spinner hidden"></div>';
+  const pageActionsHtml = pageActionsBtn ? pageActionsBtn.outerHTML : '';
+  return '<div id="address-container" data-side="' + (side === 'right' ? 'right' : 'left') + '">' +
+    securityHtml +
+    containerBadgeHtml +
+    '<div id="address-display" class="address-display">' + displayHtml + '</div>' +
+    '<input type="text" id="address-input" class="hidden" placeholder="' + placeholder + '" autocomplete="off" value="' + escapeHtml(String(url)) + '">' +
+    permissionHtml +
+    zoomHtml +
+    loadingHtml +
+    pageActionsHtml +
+  '</div>';
+}
+
+function openCollapsedLinkbarPopup(widget) {
+  if (isToolbarCustomizing || document.body.classList.contains('panel-edit-mode')) return;
+  if (!window.naptureAPI || typeof window.naptureAPI.toggleOmnibarPopup !== 'function') return;
+  const now = Date.now();
+  if (now - lastCollapsedLinkbarOpenAt < 200) return;
+  const container = widget.querySelector('#address-container') || widget;
+  const rect = container.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return;
+  const panel = widget.closest('.chrome-panel');
+  const side = panel && panel.dataset.edge === 'right' ? 'right' : 'left';
+  lastCollapsedLinkbarOpenAt = now;
+  linkbarOverlayOpen = true;
+  window.naptureAPI.toggleOmnibarPopup({
+    type: 'linkbar',
+    rect: { top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+    data: { html: buildLinkbarPopupHtml(side), side }
+  });
+}
+
+document.addEventListener('mouseover', (event) => {
+  if (isToolbarCustomizing || document.body.classList.contains('panel-edit-mode')) return;
+  const target = event.target;
+  const widget = target && target.closest ? target.closest('.panel-widget--urlbar') : null;
+  if (!widget || !isCollapsedLinkbarWidget(widget)) return;
+  openCollapsedLinkbarPopup(widget);
+});
+
 if (zoomIndicator) {
   zoomIndicator.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -4497,6 +5285,18 @@ if (zoomControl) {
 }
 
 if (addressContainer) {
+  // Clicking the bar itself (including the search icon it shows in a
+  // collapsed vertical panel) opens the address input just like the display.
+  addressContainer.addEventListener('click', (e) => {
+    if (isToolbarCustomizing) return;
+    const urlbarWidget = addressContainer.closest ? addressContainer.closest('.panel-widget--urlbar') : null;
+    if (urlbarWidget && isCollapsedLinkbarWidget(urlbarWidget)) return;
+    if (e.target && e.target.closest && e.target.closest('button, #address-input, #address-suggestions')) return;
+    if (addressInput && !addressInput.classList.contains('hidden')) return;
+    e.stopPropagation();
+    showAddressInput();
+  });
+
   // Middle-click paste: load the clipboard straight from the address bar
   // instead of making the user paste, then press Enter.
   addressContainer.addEventListener('auxclick', (e) => {
@@ -4745,13 +5545,14 @@ if (homeBtn) {
     const activeTab = tabs.find(t => t.id === activeTabId);
     if (activeTab) {
       activeTab.url = targetUrl;
+      activeTab.securityState = '';
       if (isWelcomeUrl(targetUrl)) {
         activeTab.favicon = null;
         activeTab.title = 'New Tab';
       }
       if (window.naptureAPI && window.naptureAPI.navigate) window.naptureAPI.navigate(targetUrl);
       updateHeaderVisibility(targetUrl);
-      updateSecurityIcon(targetUrl);
+      updateSecurityIcon(targetUrl, '');
       updateAddressBarDisplay(targetUrl, activeTab.title);
       renderTabs();
     }
@@ -4839,17 +5640,18 @@ window.naptureAPI.onTabLoadingState(({ tabId, isLoading }) => {
   }
 });
 
-window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, zoomPercent }) => {
+window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, zoomPercent, securityState }) => {
   const tab = tabs.find(t => t.id === tabId);
   const pinnedSite = tab ? (pinnedSites.find(p => p.tabId === tabId) || null) : null;
   // Drift is what shows the "return to pinned page" control. Capture it
   // before the URL update so an unchanged navigation can skip the rebuild.
   const wasPinnedSiteDrifted = pinnedSite ? isPinnedSiteDrifted(pinnedSite) : false;
+  const incomingUrl = unwrapErrorPageUrl(url);
   if (tab) {
-    if (url && url !== 'about:blank' && !isExplicitWelcomeUrl(url)) {
-      tab.url = url;
-    } else if (url && isExplicitWelcomeUrl(url)) {
-      tab.url = url;
+    if (incomingUrl && incomingUrl !== 'about:blank' && !isExplicitWelcomeUrl(incomingUrl)) {
+      tab.url = incomingUrl;
+    } else if (incomingUrl && isExplicitWelcomeUrl(incomingUrl)) {
+      tab.url = incomingUrl;
     } else if (!tab.url) {
       tab.url = 'napture://welcome';
     }
@@ -4864,6 +5666,7 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
     }
     if (canGoBack !== undefined) tab.canGoBack = canGoBack;
     if (canGoForward !== undefined) tab.canGoForward = canGoForward;
+    tab.securityState = securityState || getErrorSecurityState(url) || '';
 
     // Bolt: Surgical DOM update to avoid full re-render
     const tabEl = tabsContainer ? tabsContainer.querySelector(`.tab[data-tab-id="${tabId}"]`) : null;
@@ -4880,7 +5683,7 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
       if (document.activeElement !== addressInput) {
         updateAddressBarDisplay(tab.url, tab.title);
       }
-      updateSecurityIcon(tab.url);
+      updateSecurityIcon(tab.url, tab.securityState);
       updateNavButtons(tab.canGoBack, tab.canGoForward);
       if (typeof zoomPercent === 'number') updateZoomIndicator(zoomPercent);
       updateHeaderVisibility(tab.url);
@@ -4893,6 +5696,9 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
     // the pinned area flash (issue #129): only rebuild on a real change.
     if (pinnedSite && isPinnedSiteDrifted(pinnedSite) !== wasPinnedSiteDrifted) {
       renderPinnedSites();
+    }
+    if (typeof window.updateBookmarkDriftButtons === 'function') {
+      window.updateBookmarkDriftButtons();
     }
 
     scheduleSessionSave();
@@ -4963,7 +5769,8 @@ window.naptureAPI.onTabSlept(({ tabId, url, title }) => {
   if (!tab || tabId === activeTabId) return;
 
   tab.isSleeping = true;
-  if (url && url !== 'about:blank') tab.url = url;
+  const sleepUrl = unwrapErrorPageUrl(url);
+  if (sleepUrl && sleepUrl !== 'about:blank') tab.url = sleepUrl;
   if (title) tab.title = title;
 
   if (!updateTabSleepState(tab)) {
@@ -5142,6 +5949,13 @@ if (window.naptureAPI && window.naptureAPI.onSuggestionSelected) {
     if (addressInput) {
       addressInput.value = sug;
       hideAddressSuggestions();
+      if (linkbarOverlayOpen) {
+        linkbarOverlayOpen = false;
+        if (window.naptureAPI.updateSuggestionsOverlay) {
+          window.naptureAPI.updateSuggestionsOverlay({ suggestions: [], bounds: { x: 0, y: 0, width: 0 } });
+        }
+        if (window.naptureAPI.hideOmnibarPopup) window.naptureAPI.hideOmnibarPopup();
+      }
       handleAddressSubmit();
     }
   });
@@ -5962,6 +6776,10 @@ function showToast(message) {
   }, 4000);
 }
 
+if (window.naptureAPI && typeof window.naptureAPI.onShowToast === 'function') {
+  window.naptureAPI.onShowToast((message) => showToast(message));
+}
+
 if (window.naptureAPI && window.naptureAPI.onMediaDownloadError) {
   window.naptureAPI.onMediaDownloadError((data) => {
     const message = data && data.message ? data.message : t('media_download_failed');
@@ -6001,7 +6819,7 @@ function showPanel(panel) {
   }
 }
 
-function closeAllPopups(exceptPanel = null) {
+function closeAllPopups(exceptPanel = null, options = {}) {
   const naptureMainMenu = document.getElementById('napture-main-menu');
   const downloadsPanel = document.getElementById('downloads-panel');
   const quickMenuPanel = document.getElementById('quick-menu-panel');
@@ -6021,7 +6839,7 @@ function closeAllPopups(exceptPanel = null) {
   if (omnibarDownloadsPopup && omnibarDownloadsPopup !== exceptPanel) omnibarDownloadsPopup.classList.add('hidden');
   if (omnibarHistoryPopup && omnibarHistoryPopup !== exceptPanel) omnibarHistoryPopup.classList.add('hidden');
 
-  if (window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
+  if (!options.keepOmnibarPopup && window.naptureAPI && window.naptureAPI.hideOmnibarPopup) {
     window.naptureAPI.hideOmnibarPopup();
   }
   if (window.naptureAPI && window.naptureAPI.hideExtensionPopup) {
@@ -6051,6 +6869,7 @@ function closeAllPopups(exceptPanel = null) {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (window.naptureAPI && window.naptureAPI.hideFindBar) window.naptureAPI.hideFindBar();
     closeAllPopups();
     return;
   }
@@ -6339,13 +7158,14 @@ if (window.naptureAPI && typeof window.naptureAPI.getSharedPinnedTabs === 'funct
   const mode = currentSettings.startupMode || 'restore_all';
   const shouldRestorePinned = (mode === 'restore_all' || mode === 'restore_pinned' || mode === 'restore_pinned_bookmarks');
   const shouldRestoreSession = (mode !== 'restore_none') || restoreAfterUpdate;
+  const shouldRestoreStartupSession = shouldRestoreSession && mode !== 'open_home';
 
   if (shouldRestorePinned) {
   }
   renderPinnedSites();
 
   let restoredTabs = 0;
-  if (window.naptureAPI && window.naptureAPI.loadSession && shouldRestoreSession) {
+  if (window.naptureAPI && window.naptureAPI.loadSession && shouldRestoreStartupSession) {
     const sessionTabs = await window.naptureAPI.loadSession();
     if (sessionTabs && sessionTabs.length > 0) {
       const pinnedUrls = new Set(pinnedSites.map(p => (p.url || '').trim().toLowerCase().replace(/\/+$/, '')));
@@ -6392,7 +7212,10 @@ if (window.naptureAPI && typeof window.naptureAPI.getSharedPinnedTabs === 'funct
   const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
   const regularTabsCount = tabs.filter(t => !pinnedTabIds.has(t.id) && !bookmarkTabIds.has(t.id)).length;
   if (restoredTabs === 0 && regularTabsCount === 0) {
-    createTab('napture://welcome');
+    const startupHome = mode === 'open_home' && currentSettings.homeUrl
+      ? String(currentSettings.homeUrl).trim()
+      : '';
+    createTab(startupHome || 'napture://welcome');
   }
 })();
 
@@ -6989,6 +7812,9 @@ let isMediaMuted = false;
 let volumePopupHideTimeout = null;
 
 let isMediaVideoMinimized = false;
+let isMediaWatermarkActive = false;
+let mediaWatermarkShownTabId = null;
+let mediaWatermarkRefreshTimer = null;
 // Focus-follow: only the focused Napture window shows the video popup.
 // Unfocused windows keep shared audio controls but hide the preview, unless
 // the whole app is in the background in which case playback must continue
@@ -7146,23 +7972,22 @@ function updateActivityCardsVisibility() {
   if (!container) return;
   const historyPanel = document.getElementById('history-panel');
   const downloadsPanel = document.getElementById('downloads-panel');
+  const previousHidden = container.classList.contains('hidden');
 
   const isAnyPanelOpen = (historyPanel && !historyPanel.classList.contains('hidden')) ||
                          (downloadsPanel && !downloadsPanel.classList.contains('hidden'));
 
+  let nextHidden;
   if (isAnyPanelOpen) {
-    container.classList.add('hidden');
-    return;
-  }
-
-  const hasVisibleCards = Array.from(container.querySelectorAll('.activity-card'))
-    .some(card => !card.classList.contains('hidden') && !card.classList.contains('dismissed'));
-
-  if (hasVisibleCards) {
-    container.classList.remove('hidden');
+    nextHidden = true;
   } else {
-    container.classList.add('hidden');
+    const hasVisibleCards = Array.from(container.querySelectorAll('.activity-card'))
+      .some(card => !card.classList.contains('hidden') && !card.classList.contains('dismissed'));
+    nextHidden = !hasVisibleCards;
   }
+
+  container.classList.toggle('hidden', nextHidden);
+  if (previousHidden !== nextHidden) scheduleMediaWatermarkRefresh();
 }
 
 // Widget Close Logic
@@ -7269,6 +8094,7 @@ function startVideoStream(tabId) {
 }
 
 function stopVideoStream() {
+  if (typeof hideMediaWatermark === 'function') hideMediaWatermark();
   // Only tell main to stop a preview stream that is actually running. Main runs
   // page-side recovery for every stop request, and refreshMediaInfo calls this
   // on each update, so a bare request flashed the player UI of a video that was
@@ -7301,12 +8127,68 @@ function returnVideoToPage() {
 if (window.naptureAPI && window.naptureAPI.onMediaVideoFrame) {
   window.naptureAPI.onMediaVideoFrame((data) => {
     if (data && activeVideoStreamTabId && data.tabId === activeVideoStreamTabId && data.frame) {
-      if (mediaVideoPlayer) {
+      if (mediaVideoPlayer && !isMediaWatermarkActive) {
         mediaVideoPlayer.src = data.frame;
       }
       setMediaVideoSize(data.width, data.height);
     }
   });
+}
+
+function sendMediaWatermarkRequest(payload) {
+  try {
+    if (window.naptureAPI && typeof window.naptureAPI.setMediaWatermark === 'function') {
+      window.naptureAPI.setMediaWatermark(payload);
+    }
+  } catch (e) {}
+}
+
+// True when the active widgets area is expanded and actually on screen, so the
+// media card can draw its own inline video. In compact icon form (horizontal
+// bar, collapsed rail, narrow panel) or when the widget is unplaced/hidden the
+// video moves to the click-through bottom-right watermark preview instead.
+function widgetCanDisplayInlineVideo() {
+  if (typeof document === 'undefined' || !document.getElementById) return true;
+  const container = document.getElementById('activity-cards-container');
+  if (!container) return false;
+  if (container.classList.contains('is-active-widget-unplaced')) return false;
+  if (container.classList.contains('hidden')) return false;
+  const content = typeof container.closest === 'function' ? container.closest('.active-widgets-content') : null;
+  if (!content) return false;
+  if (content.classList.contains('is-compact')) return false;
+  const panel = typeof content.closest === 'function' ? content.closest('.chrome-panel') : null;
+  if (panel) {
+    if (panel.classList.contains('panel-collapsed')) return false;
+    if (panel.dataset && panel.dataset.panelRemoved === 'true') return false;
+    if (panel.style && panel.style.display === 'none') return false;
+    if (panel.classList.contains('panel-auto-hide') && !panel.classList.contains('panel-auto-hide-shown')) return false;
+  }
+  return true;
+}
+
+function showMediaWatermark(tabId) {
+  if (!tabId) return;
+  isMediaWatermarkActive = true;
+  if (mediaVideoPlayer) mediaVideoPlayer.src = '';
+  if (mediaWatermarkShownTabId === tabId) return;
+  mediaWatermarkShownTabId = tabId;
+  sendMediaWatermarkRequest({ visible: true, tabId, aspect: currentMediaVideoAspect });
+}
+
+function hideMediaWatermark() {
+  const shouldHide = isMediaWatermarkActive || !!mediaWatermarkShownTabId;
+  isMediaWatermarkActive = false;
+  mediaWatermarkShownTabId = null;
+  if (!shouldHide) return;
+  sendMediaWatermarkRequest({ visible: false });
+}
+
+function scheduleMediaWatermarkRefresh() {
+  if (mediaWatermarkRefreshTimer) clearTimeout(mediaWatermarkRefreshTimer);
+  mediaWatermarkRefreshTimer = setTimeout(() => {
+    mediaWatermarkRefreshTimer = null;
+    if (typeof refreshMediaInfo === 'function') refreshMediaInfo();
+  }, 60);
 }
 
 if (mediaVideoReturnBtn) {
@@ -7378,6 +8260,51 @@ if (makeDefaultBtn) {
 setTimeout(checkDefaultBrowser, 2000); // Check shortly after startup
 
 // 2. Version Update Integration
+// The updater downloads an automatic update in the background after checking.
+// This keeps the sidebar card in step: disabled while bytes arrive, then a
+// one-click "Restart and Update" prompt once the verified package is ready.
+function applyUpdateBackgroundState(state) {
+  if (!latestUpdateCheck || !latestUpdateCheck.updateAvailable) return;
+  if (!state || typeof state !== 'object') return;
+  if (latestUpdateCheck.manual) return;
+  if (state.version && latestUpdateCheck.version && state.version !== latestUpdateCheck.version) return;
+  latestUpdateCheck.background_download = state;
+  const phase = state.state || 'idle';
+  const titleEl = document.getElementById('update-card-title');
+  const downloading = phase === 'downloading' || phase === 'preparing';
+  if (downloading) {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = true;
+      updateRestartBtn.textContent = t('update_downloading_background');
+    }
+    if (titleEl) titleEl.textContent = t('new_version_available');
+  } else if (phase === 'ready') {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = false;
+      updateRestartBtn.textContent = t('restart_and_update');
+    }
+    if (titleEl) titleEl.textContent = t('update_ready_title');
+    isUpdateAvailable = true;
+    if (updateCard) {
+      updateCard.classList.remove('hidden');
+      updateCard.classList.remove('dismissed');
+    }
+  } else if (phase === 'error') {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = false;
+      updateRestartBtn.textContent = t('update_retry_download');
+    }
+    if (titleEl) titleEl.textContent = t('new_version_available');
+  } else if (phase === 'cancelled' || phase === 'idle') {
+    if (updateRestartBtn) {
+      updateRestartBtn.disabled = false;
+      updateRestartBtn.textContent = t('install_and_update');
+    }
+    if (titleEl) titleEl.textContent = t('new_version_available');
+  }
+  updateActivityCardsVisibility();
+}
+
 if (updateRestartBtn) {
   updateRestartBtn.addEventListener('click', () => {
     // rpm/deb installs and platforms without an in-place bundle can only be
@@ -7428,7 +8355,16 @@ function checkUpdates() {
       latestUpdateCheck = res || null;
       if (res && res.updateAvailable) {
         isUpdateAvailable = true;
-        if (updateRestartBtn) updateRestartBtn.textContent = res.manual ? 'Download Update' : 'Install and Update';
+        if (updateRestartBtn) {
+          updateRestartBtn.disabled = false;
+          updateRestartBtn.textContent = res.manual ? 'Download Update' : 'Install and Update';
+        }
+        if (res.manual) {
+          const titleEl = document.getElementById('update-card-title');
+          if (titleEl) titleEl.textContent = t('new_version_available');
+        } else if (res.background_download && res.background_download.state) {
+          applyUpdateBackgroundState(res.background_download);
+        }
         if (updateCard) updateCard.classList.remove('hidden');
       } else {
         isUpdateAvailable = false;
@@ -7441,6 +8377,13 @@ function checkUpdates() {
       updateActivityCardsVisibility();
     });
   }
+}
+
+if (window.naptureAPI && window.naptureAPI.onUpdateDownloadState) {
+  window.naptureAPI.onUpdateDownloadState((state) => {
+    if (!state || !latestUpdateCheck || !latestUpdateCheck.updateAvailable) return;
+    applyUpdateBackgroundState(state);
+  });
 }
 
 // Check for updates on startup and every 30 minutes
@@ -7560,6 +8503,9 @@ function refreshMediaInfo(infoOverride) {
       }
 
       currentMediaHasVideo = !!(info.hasVideo);
+      // The container may still be hidden from the previous idle state; sync it
+      // before deciding whether the widget can draw the video inline.
+      updateActivityCardsVisibility();
 
       // Check if currently viewing the tab where media is playing.
       // Remote tabs (owned by another window, shown as an overlay placeholder)
@@ -7585,14 +8531,24 @@ function refreshMediaInfo(infoOverride) {
       // A newer refresh started while this one awaited main; drop the result.
       if (requestSeq !== mediaInfoRequestSeq) return;
       const shouldShowVideo = preliminaryShow && !playingTabVisibleAnywhere;
+      const canDisplayInlineVideo = shouldShowVideo && widgetCanDisplayInlineVideo();
+      const shouldShowWatermark = shouldShowVideo && !canDisplayInlineVideo;
 
-      if (shouldShowVideo) {
+      if (canDisplayInlineVideo) {
+        hideMediaWatermark();
         if (mediaCard) mediaCard.classList.add('has-video');
         if (mediaVideoContainer) mediaVideoContainer.classList.remove('hidden');
         if (mediaExpandVideoBtn) mediaExpandVideoBtn.classList.add('hidden');
         scheduleMediaVideoFit();
         startVideoStream(info.tabId);
+      } else if (shouldShowWatermark) {
+        if (mediaCard) mediaCard.classList.remove('has-video');
+        if (mediaVideoContainer) mediaVideoContainer.classList.add('hidden');
+        if (mediaExpandVideoBtn) mediaExpandVideoBtn.classList.add('hidden');
+        showMediaWatermark(info.tabId);
+        startVideoStream(info.tabId);
       } else {
+        hideMediaWatermark();
         if (mediaCard) mediaCard.classList.remove('has-video');
         if (mediaVideoContainer) mediaVideoContainer.classList.add('hidden');
         stopVideoStream();
@@ -8845,6 +9801,20 @@ if (headerBarEl) {
 // Actions dispatched by the native context-menu overlay.
 if (window.naptureAPI && window.naptureAPI.onTabContextMenuAction) {
   window.naptureAPI.onTabContextMenuAction((action, payload) => {
+    if (action === 'linkbar-container-pick' && payload && payload.containerId) {
+      applyContainerChoice(payload.containerId, {
+        mode: 'reopen',
+        url: payload.url,
+        switchTo: true,
+        closeTabId: payload.closeTabId || null,
+        siteUrl: ''
+      });
+      return;
+    }
+    if (action === 'linkbar-container-manage') {
+      openContainerSettings();
+      return;
+    }
     if (typeof action === 'string' && action.indexOf('page-actions-') === 0) {
       handlePageAction(action, payload);
       return;
@@ -9226,6 +10196,81 @@ document.addEventListener('click', (e) => {
 // Handle actions dispatched from the native omnibar overlay popup
 if (window.naptureAPI && window.naptureAPI.onOmnibarPopupAction) {
   window.naptureAPI.onOmnibarPopupAction(({ action, data }) => {
+    if (action === 'linkbar-submit' && data && typeof data.value === 'string') {
+      const value = data.value.trim();
+      if (!value) return;
+      linkbarOverlayOpen = false;
+      navigateToQuery(value);
+      return;
+    }
+    if (action === 'linkbar-close') {
+      linkbarOverlayOpen = false;
+      lastCollapsedLinkbarOpenAt = Date.now();
+      return;
+    }
+    if (action === 'linkbar-security-menu') {
+      // The link bar stays open while its own menu is in use.
+      openSecurityMenu(data && data.anchor);
+      return;
+    }
+    if (action === 'linkbar-page-actions-menu') {
+      openPageActionsMenu(data && data.anchor);
+      return;
+    }
+    if (action === 'linkbar-permission-menu') {
+      openPermissionMenu(null, data && data.anchor);
+      return;
+    }
+    if (action === 'linkbar-container-menu') {
+      const activeTab = tabs.find((tab) => tab.id === activeTabId);
+      if (!activeTab || !getContainerForTab(activeTab)) return;
+      const anchorRect = data && data.anchor;
+      if (anchorRect && window.naptureAPI && typeof window.naptureAPI.showTabContextMenu === 'function') {
+        // Show the containers in the native menu view so the link bar stays
+        // open; the overlay picker would replace the bar in the same view.
+        const safeColor = (value) => {
+          const raw = String(value || '').trim();
+          return /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\))$/i.test(raw)
+            ? raw
+            : 'var(--accent, #7f8cff)';
+        };
+        const containerIcon = (color) => '<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + safeColor(color) + '"></span>';
+        const payload = (containerId) => ({ containerId, url: activeTab.url, closeTabId: activeTab.id });
+        const items = [
+          {
+            label: t('no_container'),
+            action: 'linkbar-container-pick',
+            payload: payload(DEFAULT_CONTAINER_ID),
+            icon: containerIcon(null)
+          },
+          ...containerList.map((container) => ({
+            label: container.name,
+            action: 'linkbar-container-pick',
+            payload: payload(String(container.id)),
+            icon: containerIcon(container.color)
+          })),
+          { type: 'separator' },
+          {
+            label: t('manage_containers'),
+            action: 'linkbar-container-manage'
+          }
+        ];
+        window.naptureAPI.showTabContextMenu(items, {
+          x: Math.max(8, Math.round(anchorRect.left)),
+          y: Math.round(anchorRect.bottom + 6)
+        });
+        return;
+      }
+      const anchor = anchorRect
+        ? { getBoundingClientRect: () => ({ left: anchorRect.left, right: anchorRect.right, top: anchorRect.top, bottom: anchorRect.bottom, width: anchorRect.width, height: anchorRect.height }) }
+        : containerBadgeEl;
+      openContainerPicker({ mode: 'reopen', url: activeTab.url, closeTabId: activeTab.id, anchor });
+      return;
+    }
+    if (action === 'linkbar-zoom-reset') {
+      if (window.naptureAPI && window.naptureAPI.zoomReset) window.naptureAPI.zoomReset();
+      return;
+    }
     if (action === 'container-pick' && data && data.containerId) {
       const state = { ...containerPickerState };
       containerPickerOverlayActive = false;
@@ -9306,6 +10351,17 @@ function initializePanelLayout() {
     toggleHistory: (btn) => toggleOmnibarHistoryPopup(btn),
     stopEditing: (saveChanges) => stopToolbarCustomizing(saveChanges),
     syncViewSize: () => sendViewResize(),
+    measureViewBounds: () => measureViewportBounds(),
+    setViewBounds: (bounds) => {
+      _viewBoundsLocked = true;
+      applyViewBounds(bounds);
+    },
+    releaseViewBounds: () => {
+      _viewBoundsLocked = false;
+      resetAutoHideNormalPanelMotion();
+      if (activeSidePage) syncSidePageBounds(null);
+      sendViewResize();
+    },
     getExtensionPaletteItems: () => getExtensionPaletteItems(),
     getExtensionDescriptor: (id) => getExtensionDescriptor(id),
     extensionIconMarkup: (descriptor, size) => extensionIconMarkup(descriptor, size),
@@ -9352,7 +10408,8 @@ function initializePanelLayout() {
         return true;
       }
     },
-    toast: (message) => showToast(message)
+    toast: (message) => showToast(message),
+    onActiveWidgetLayoutChange: () => scheduleMediaWatermarkRefresh()
   });
 }
 

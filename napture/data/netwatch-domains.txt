@@ -1,0 +1,204 @@
+# Napture NetWatch known bad domains.
+# One domain per line. A line blocks that domain and all of its subdomains.
+# Lines that start with # are comments. This list is local and works offline.
+# The browser makes no network request for this list and sends no telemetry.
+
+# Roblox
+roblox.com.ag
+roblox.com.de
+roblox.com.ms
+roblox.com.ru
+roblox-free-robux.com
+roblox-robux-generator.com
+robloxgiftcard.com
+rob1ox.com
+rblox.com
+robl0x.com
+rbx-gift.com
+
+# PayPal
+paypa1.com
+paypal-secure-login.com
+paypal-secure-verify.com
+paypal-account-update.com
+paypal-verify-account.net
+paypal-resolution-center.com
+paypal-billing-support.com
+paypal-refund-portal.com
+paypallogin-secure.com
+paypal.com-secure.net
+paypal.com.confirm-account.net
+
+# Steam
+steamcommunity-gift.com
+steamcommunity.com-gift.ru
+steampowered-gift.com
+steam-free-gift.com
+steamlogin-secure.com
+steam-verify-account.com
+steancommunity.com
+steamcommunlty.com
+stemcommunity.com
+steamcommunity.ru.net
+
+# Discord
+discord-nitro-gift.com
+discordnitro-free.com
+discord-gift-nitro.com
+discord-nitro-claim.com
+discordapp-gift.com
+discord-verify-account.com
+discorcl.com
+discord.com-nitro.ru
+
+# Google
+gooogle.com
+gogle.com
+googel.com
+g00gle.com
+google-security-alert.com
+google-account-verify.com
+google-account-recovery.net
+google-verify-login.com
+google-support-help.com
+google.com-security-check.net
+googlelogin-secure.com
+
+# Microsoft
+rnicrosoft.com
+microsoft-account-verify.com
+microsoft-account-security.com
+microsoft-security-alert.com
+microsoft-support-login.com
+microsoftonline-verify.com
+microsoft-office-login.net
+outlook-verify-login.com
+office365-verify-account.com
+
+# Apple
+app1e.com
+apple-id-verify.com
+apple-security-verify.com
+apple-account-update.com
+appleid-verify-login.com
+icloud-verify-account.com
+icloud-support-login.com
+apple.com-verify-id.net
+
+# Netflix
+netfl1x.com
+netflix-billing-update.com
+netflix-account-verify.com
+netflix-payment-update.com
+netflix-billing-help.com
+netflix-renew-account.com
+netflx.com
+
+# Amazon
+amaz0n.com
+amazon-order-confirm.com
+amazon-order-verify.com
+amazon-account-update.com
+amazon-security-alert.com
+amazon-billing-update.com
+amazon-prime-verify.com
+amazon.com-order-check.net
+
+# Instagram
+lnstagram.com
+instagram-verify-account.com
+instagram-security-check.com
+instagram-account-appeal.com
+instagram-copyright-appeal.com
+instagram-login-verify.com
+
+# Facebook
+faceb00k.com
+facebook-security-check.com
+facebook-account-verify.com
+facebook-login-verify.com
+facebook-security-alert.com
+facebook-account-appeal.com
+fb-verify-login.com
+
+# WhatsApp
+whatsapp-verify-account.com
+whatsapp-login-code.com
+whatsapp-security-check.com
+
+# Telegram
+telegram-verify-account.com
+telegram-premium-gift.com
+telegram-login-verify.com
+
+# TikTok
+tiktok-verify-account.com
+tiktok-login-check.com
+tiktok-gift-reward.com
+
+# Snapchat
+snapchat-verify-login.com
+snapchat-account-check.com
+
+# Twitter / X
+tw1tter.com
+twitter-verify-account.com
+twitter-security-alert.com
+
+# GitHub
+github-verify-account.com
+github-security-alert.com
+github-login-check.com
+
+# Reddit
+reddit-verify-account.com
+reddit-security-check.com
+
+# YouTube
+youtube-verify-account.com
+youtube-reward-claim.com
+
+# LinkedIn
+linkedin-verify-account.com
+linkedin-security-check.com
+
+# Twitch
+twitch-gift-claim.com
+twitch-verify-account.com
+
+# Spotify
+spotify-account-verify.com
+spotify-billing-update.com
+
+# Minecraft
+minecraft-free-account.com
+minecraft-account-verify.com
+
+# Epic Games / Fortnite
+fortnite-free-vbucks.com
+epicgames-verify-account.com
+epic-gift-claim.com
+
+# Dropbox
+dropbox-verify-account.com
+dropbox-share-file.com
+
+# Adobe
+adobe-account-verify.com
+adobe-billing-update.com
+
+# Crypto wallets and exchanges
+binance-verify-account.com
+coinbase-verify-account.com
+metamask-wallet-verify.com
+trustwallet-verify.com
+blockchain-wallet-verify.com
+kraken-verify-account.com
+opensea-verify-wallet.com
+
+# Delivery scams
+dhl-parcel-payment.com
+dhl-delivery-fee.com
+fedex-package-fee.com
+ups-parcel-redelivery.com
+usps-redelivery-fee.com

@@ -70,6 +70,7 @@ const fs = require('fs');
 const os = require('os');
 const {
   unwrapRedirectUrl,
+  isSameSiteDomain,
   isAuthOrSensitiveUrl,
   isBlurBackgroundEnabled,
   stripTrackingParams,
@@ -80,13 +81,17 @@ const {
 const {
   detectWindowMaterial,
   getWindowMaterialOptions,
+  getWindowMaterialThemeSource,
   shouldAttemptX11Blur
 } = require('./window-material');
 const whatsNew = require('./whats-new');
+const versioning = require('./versioning');
 const { getWhatsNewHtml } = require('./whats-new-ui');
 const onboarding = require('./onboarding');
 const { buildTourThanksPage } = require('./tour-thanks');
 const createTourOverlay = require('./main/tour-overlay');
+const createStartupWindow = require('./main/startup-window');
+const startupWindow = createStartupWindow({ app, BrowserWindow });
 const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -102,7 +107,9 @@ const tabPopups = createTabPopupRegistry();
 // Glance windows: the small window that shows a link or a login popup over the
 // tab that opened it.
 const { createGlanceController, glanceTarget } = require('./main/glance');
+const { createMediaWatermark } = require('./main/media-watermark');
 const { MENU_GEOMETRY, menuOuterHeight, menuOuterWidth, menuDepth, menuChainWidth } = require('./styles/design-tokens');
+const { lockNavigation } = require('./main/navigation-lock');
 const sitePalette = require('./site-palette');
 const {
   POPUP_PAGE_RADIUS,
@@ -115,6 +122,8 @@ const {
 const { filePageCsp, cspMeta } = require('./internal-page-csp');
 const customBackgroundRules = require('./custom-background-rules');
 const siteData = require('./site-data');
+const blockAi = require('./block-ai');
+const forceDarkMode = require('./force-dark-mode');
 const permissionPrompts = require('./permission-prompts');
 const faviconContrast = require('./favicon-contrast');
 const mediaDownloader = require('./media-download-options');
@@ -197,7 +206,9 @@ containerStore.setSessionModule(session);
 const requestSettingsCache = {
   version: -1,
   adBlock: true,
+  adBlockAllowlist: [],
   httpsOnly: false,
+  cookiePopups: 'reject_all',
   doNotTrack: false,
   defaultZoom: '100'
 };
@@ -206,7 +217,9 @@ function getRequestSettings() {
   const version = getSettingsVersion();
   if (requestSettingsCache.version !== version) {
     requestSettingsCache.adBlock = getSetting('adBlock', true);
+    requestSettingsCache.adBlockAllowlist = siteData.normalizeAdBlockAllowlist(getSetting('adBlockAllowlist', []));
     requestSettingsCache.httpsOnly = getSetting('httpsOnly', false);
+    requestSettingsCache.cookiePopups = getSetting('cookiePopups', 'reject_all');
     requestSettingsCache.doNotTrack = getSetting('doNotTrack', false);
     requestSettingsCache.defaultZoom = getSetting('defaultZoom', '100');
     requestSettingsCache.version = version;
@@ -230,6 +243,167 @@ const activeDownloadItems = new Map();
 function readSitePermissions() {
   const stored = getSetting('sitePermissions', {});
   return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+}
+
+// Hosts whose ads and trackers pass through the blocker. Stored as a plain
+// array of hostnames; an entry also covers its subdomains.
+function readAdBlockAllowlist() {
+  try {
+    return siteData.normalizeAdBlockAllowlist(getSetting('adBlockAllowlist', []));
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeAdBlockAllowlist(list) {
+  const normalized = siteData.normalizeAdBlockAllowlist(list);
+  try {
+    if (setSetting('adBlockAllowlist', normalized) === false) return null;
+    return normalized;
+  } catch (e) {
+    console.error('Error saving ad blocker allowlist:', e);
+    return null;
+  }
+}
+
+function isAdBlockAllowlistedUrl(url) {
+  const host = siteData.hostFromUrl(url);
+  if (!host) return false;
+  return siteData.isHostAllowlisted(host, getRequestSettings().adBlockAllowlist);
+}
+
+// ---- Built-in Block AI (Settings > Privacy & Security) ----
+// Global settings and per-site overrides are applied from the main process by
+// inserting the extension's CSS rules and running its Docs menu sweep.
+function readBlockAiSites() {
+  try {
+    return blockAi.normalizeSites(getSetting('blockAiSites', {}));
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeBlockAiSites(sites) {
+  const normalized = blockAi.normalizeSites(sites);
+  try {
+    if (setSetting('blockAiSites', normalized) === false) return null;
+    return normalized;
+  } catch (e) {
+    console.error('Error saving Block AI site rules:', e);
+    return null;
+  }
+}
+
+function readBlockAiSettings() {
+  const featureValue = getSetting('blockAiFeatures', null);
+  const legacyGroup = getSetting('blockAiGroup', 'all');
+  return {
+    blockAi: getSetting('blockAi', false) === true,
+    blockAiFeatures: blockAi.normalizeGlobalFeatures(featureValue != null ? featureValue : legacyGroup),
+    blockAiSites: readBlockAiSites()
+  };
+}
+
+const blockAiContentsState = new WeakMap();
+
+function resetBlockAiContentsState(contents) {
+  if (!contents) return;
+  let state = blockAiContentsState.get(contents);
+  if (!state) {
+    state = { url: '', css: '', cssKey: null, menusActive: false, menuUrl: '' };
+    blockAiContentsState.set(contents, state);
+    return;
+  }
+  state.url = '';
+  state.css = '';
+  state.cssKey = null;
+  state.menusActive = false;
+  state.menuUrl = '';
+}
+
+function removeBlockAiCss(contents, key) {
+  if (!contents || !key) return;
+  try {
+    const pending = contents.removeInsertedCSS(key);
+    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+  } catch (e) {}
+}
+
+function applyBlockAiToContents(contents) {
+  if (!contents || contents.isDestroyed()) return;
+  let url = '';
+  try { url = contents.getURL() || ''; } catch (e) { return; }
+  let state = blockAiContentsState.get(contents);
+  if (!state) {
+    state = { url: '', css: '', cssKey: null, menusActive: false, menuUrl: '' };
+    blockAiContentsState.set(contents, state);
+  }
+  let plan;
+  try { plan = blockAi.getPagePlan(url, readBlockAiSettings()); } catch (e) { return; }
+
+  if (state.css !== plan.css || state.url !== url) {
+    const oldKey = state.cssKey;
+    state.cssKey = null;
+    state.css = plan.css;
+    if (oldKey) removeBlockAiCss(contents, oldKey);
+    if (plan.css) {
+      const expectedCss = plan.css;
+      try {
+        const inserted = contents.insertCSS(expectedCss, { cssOrigin: 'user' });
+        if (inserted && typeof inserted.then === 'function') {
+          inserted.then((key) => {
+            if (!key) return;
+            if (state.css === expectedCss && !contents.isDestroyed()) state.cssKey = key;
+            else removeBlockAiCss(contents, key);
+          }).catch(() => {});
+        }
+      } catch (e) {}
+    }
+  }
+
+  if (plan.menuSweep) {
+    if (!state.menusActive || state.menuUrl !== url) {
+      state.menusActive = true;
+      state.menuUrl = url;
+      try {
+        const pending = contents.executeJavaScript(blockAi.buildMenuSweepScript(true));
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch (e) {}
+    }
+  } else if (state.menusActive) {
+    state.menusActive = false;
+    state.menuUrl = '';
+    try {
+      const pending = contents.executeJavaScript(blockAi.buildMenuSweepScript(false));
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch (e) {}
+  }
+  state.url = url;
+}
+
+function applyBlockAiToAllTabs() {
+  if (typeof tabViews === 'undefined' || !tabViews) return;
+  for (const view of tabViews.values()) {
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      applyBlockAiToContents(view.webContents);
+    }
+  }
+}
+
+// ---- Force Dark Mode (Settings > Appearance) ----
+// Applied per external tab from the main process: prefers-color-scheme is
+// emulated for that tab and a dark stylesheet is inserted only on web pages.
+const forceDarkModeController = forceDarkMode.createForceDarkController({
+  getEnabled: () => getSetting('forceDarkMode', false) === true
+});
+
+function applyForceDarkModeToAllTabs() {
+  if (typeof tabViews === 'undefined' || !tabViews) return;
+  for (const view of tabViews.values()) {
+    if (view && view.webContents && !view.webContents.isDestroyed()) {
+      forceDarkModeController.applyToContents(view.webContents);
+    }
+  }
 }
 
 // Permission checks run for every permission a page or frame asks for, and the
@@ -502,9 +676,25 @@ const {
   isPermissionPromptWebContents,
   layoutPermissionPrompt,
   requestSitePermissionDecision,
+  requestExtensionInstallPrompt,
   cancelActivePermissionPrompt,
   getPageActionTarget
 } = overlays;
+
+// In-page find bar overlay and its IPC channels.
+const findBar = require('./main/find-bar')({
+  WebContentsView,
+  ipcMain,
+  path,
+  lockNavigation,
+  getWindowFromWebContents,
+  getWindowState,
+  getActiveView,
+  nativeTheme,
+  sitePalette,
+  resolveStoredThemeColor,
+  getAppLang: () => appLang
+});
 
 // ---------------------------------------------------------------------------
 // Reader Mode (issue #107)
@@ -582,6 +772,46 @@ function findTabIdForWebContents(contents) {
     if (view && view.webContents && !view.webContents.isDestroyed() && view.webContents === contents) return tabId;
   }
   return null;
+}
+
+// A pinned site or a bookmarked tab keeps its page. Hyperlinks, popups and
+// redirects to another domain go to a glance instead of a new tab or window.
+function isPinnedOrBookmarkedTab(tabId) {
+  if (tabId == null) return false;
+  const contains = (list) => !!list && (typeof list.has === 'function' ? list.has(tabId) : Array.isArray(list) && list.includes(tabId));
+  for (const win of browserWindows) {
+    if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) continue;
+    const state = getWindowState(win);
+    if (!state) continue;
+    if (contains(state.pinnedTabs)) return true;
+    if (contains(state.bookmarkTabs)) return true;
+  }
+  return false;
+}
+
+function pinnedHomeUrlForTab(tabId) {
+  if (tabId == null) return '';
+  for (const win of browserWindows) {
+    if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) continue;
+    const state = getWindowState(win);
+    if (!state || !Array.isArray(state.pinnedTabEntries)) continue;
+    for (const entry of state.pinnedTabEntries) {
+      if (entry && entry.tabId === tabId && entry.url) return entry.url;
+    }
+  }
+  return '';
+}
+
+function sendGlanceLinkModeForView(view, tabId) {
+  if (!view || !view.webContents) return;
+  if (typeof view.webContents.isDestroyed === 'function' && view.webContents.isDestroyed()) return;
+  try { view.webContents.send('glance-link-mode', isPinnedOrBookmarkedTab(tabId)); } catch (e) {}
+}
+
+function syncGlanceLinkModesForWindow(win) {
+  const state = getWindowState(win);
+  if (!state || !state.tabs) return;
+  for (const tabId of state.tabs) sendGlanceLinkModeForView(tabViews.get(tabId), tabId);
 }
 
 function sendReaderModeState(tabId, state) {
@@ -982,7 +1212,11 @@ const handleContextMenu = (e, params, targetWebContents) => {
           accelerator: 'Ctrl+R',
           click: () => {
             if (targetWebContents && !targetWebContents.isDestroyed()) {
-              try { targetWebContents.reload(); } catch (err) {}
+              try {
+                const retryTarget = getErrorPageRetryTarget(targetWebContents.getURL());
+                if (retryTarget) targetWebContents.loadURL(retryTarget).catch(() => {});
+                else targetWebContents.reload();
+              } catch (err) {}
             }
           }
         },
@@ -1734,6 +1968,18 @@ const glance = createGlanceController({
   },
   getTabView: (tabId) => tabViews.get(tabId) || null,
   findTabIdForWebContents,
+  isPinnedOrBookmarkedContents: (contents) => isPinnedOrBookmarkedTab(findTabIdForWebContents(contents)),
+  isForcedGlanceContents: (contents, url) => {
+    const tabId = findTabIdForWebContents(contents);
+    if (!isPinnedOrBookmarkedTab(tabId)) return false;
+    let openerUrl = '';
+    try { openerUrl = contents && typeof contents.getURL === 'function' ? (contents.getURL() || '') : ''; } catch (e) {}
+    if (!openerUrl) openerUrl = pinnedHomeUrlForTab(tabId);
+    if (!openerUrl || !url) return true;
+    const unwrapped = unwrapRedirectUrl(typeof url === 'string' ? url : String(url || ''));
+    const target = typeof unwrapped === 'string' ? unwrapped : url;
+    return !isSameSiteDomain(target, openerUrl);
+  },
   openInNewTab: (url, info) => {
     const host = info && info.host && !info.host.isDestroyed() ? info.host : null;
     const win = host || getWindowFromWebContents(info && info.openerContents) || getMainWindow();
@@ -1773,11 +2019,23 @@ const glance = createGlanceController({
 // window that hosts them.
 setViewWindowResolver((contents) => glance.hostForContents(contents));
 
+// Small click-through video preview shown when the Active Widgets area is in
+// compact icon form and cannot draw the multimedia video inline. The preview
+// is drawn inside the active tab's page by tab-preload.js, so it never blocks
+// clicks or wheel input.
+const mediaWatermark = createMediaWatermark({
+  screen,
+  getWindowState,
+  getActiveView
+});
+
 // Opens a link in a glance over the tab it came from. The source rect is the
 // clicked link in viewport coordinates and is where the panel grows from.
 function openGlanceForLink(url, openerContents, source) {
-  if (!/^https?:/i.test(String(url || ''))) return null;
-  return glance.open({ url, openerContents, source });
+  const unwrapped = unwrapRedirectUrl(typeof url === 'string' ? url : String(url || ''));
+  const target = typeof unwrapped === 'string' ? unwrapped : url;
+  if (!/^https?:/i.test(String(target || ''))) return null;
+  return glance.open({ url: target, openerContents, source });
 }
 
 // Chromium writes cookies out every 30 seconds (or 512 operations) and keeps
@@ -1928,10 +2186,38 @@ app.commandLine.appendSwitch('enable-blink-features', 'WebNFC');
 
 // Apply configured language before app is ready
 initDB();
+// Apply DNS preferences before Chromium starts its network service. DoH mode
+// and templates become command-line switches; main-process lookups use the
+// selected plain DNS servers.
+try {
+  const dnsSettings = require('./dns-settings');
+  dnsSettings.applyDnsSettings({
+    app,
+    settings: {
+      dnsProvider: getSetting('dnsProvider', 'system'),
+      customDnsPrimary: getSetting('customDnsPrimary', ''),
+      customDnsSecondary: getSetting('customDnsSecondary', ''),
+      secureDnsEnabled: getSetting('secureDnsEnabled', false),
+      secureDns: getSetting('secureDns', 'cloudflare'),
+      customDohUrl: getSetting('customDohUrl', ''),
+      dnsOverHttpsMode: getSetting('dnsOverHttpsMode', 'secure')
+    }
+  });
+} catch (e) {}
 // A profile with no saved preferences is a fresh install, so the first window
 // opens the setup wizard; existing profiles are marked onboarded and start
 // normally. Runs before any window is created.
 try { onboarding.ensureOnboardingState({ getSetting, setSetting }); } catch (e) {}
+// A brand-new profile starts on the "Tab strip with toolbar and bookmarks"
+// layout, the same preset the setup wizard offers first. Finishing setup
+// replaces this with the layout the user picked there.
+try {
+  if (getSetting('onboardingComplete', true) === false && getSetting('panelLayout', null) === null) {
+    const { getPanelLayoutTheme } = require('./panel-layout-themes');
+    const defaultPreset = getPanelLayoutTheme('chrome');
+    if (defaultPreset && defaultPreset.layout) setSetting('panelLayout', JSON.stringify(defaultPreset.layout));
+  }
+} catch (e) {}
 const appLang = getSetting('language', 'en-US');
 i18n.setActiveLanguage(appLang);
 app.commandLine.appendSwitch('lang', appLang);
@@ -1989,11 +2275,6 @@ app.commandLine.appendSwitch('disable-crash-reporter');
 
 // Use a standard Chrome User-Agent instead of Firefox to prevent Cloudflare/WAF bot detection.
 // Cloudflare blocks requests with a 406 Not Acceptable and fails captchas if the User-Agent claims to be Firefox but the underlying engine behaves like Chromium.
-const getPlatformUA = () => {
-  if (process.platform === 'darwin') return 'Macintosh; Intel Mac OS X 10_15_7';
-  if (process.platform === 'linux') return 'X11; Linux x86_64';
-  return 'Windows NT 10.0; Win64; x64';
-};
 const getDeclaredVersion = (field) => {
   try {
     const vPath = fs.existsSync(path.join(__dirname, 'versions.json'))
@@ -2010,10 +2291,44 @@ const getDeclaredVersion = (field) => {
 // only a fallback: it is a single file shared by every platform, so a value
 // written from one platform's Chrome release made macOS/Windows claim a stale
 // Chromium version that also disagreed with the real sec-ch-ua client hints.
+const { buildUserAgent } = require('./user-agent');
 const activeChromiumVersion = process.versions.chrome || getDeclaredVersion('chromiumVersion') || '134.0.6998.35';
 const activeElectronVersion = process.versions.electron || getDeclaredVersion('electronVersion') || 'Unknown';
-const cleanUserAgent = `Mozilla/5.0 (${getPlatformUA()}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${activeChromiumVersion} Safari/537.36`;
+const activeNaptureVersion = getAppVersions().naptureVersion || app.getVersion();
+const standardUserAgent = buildUserAgent({
+  chromiumVersion: activeChromiumVersion,
+  includeNapture: false
+});
+const naptureUserAgent = buildUserAgent({
+  chromiumVersion: activeChromiumVersion,
+  version: activeNaptureVersion,
+  includeNapture: true
+});
+let cleanUserAgent = getSetting('sendNaptureUserAgent', true) !== false ? naptureUserAgent : standardUserAgent;
 app.userAgentFallback = cleanUserAgent;
+
+// Switches every session and open page between the standard Chromium agent and
+// the one with the Napture token, so the Settings switch applies without a
+// restart.
+function applyUserAgentSetting(sendNapture) {
+  cleanUserAgent = sendNapture !== false ? naptureUserAgent : standardUserAgent;
+  try { app.userAgentFallback = cleanUserAgent; } catch (e) {}
+  try {
+    for (const targetSession of getAllBrowserSessions()) {
+      try { targetSession.setUserAgent(cleanUserAgent); } catch (e) {}
+    }
+  } catch (e) {}
+  try {
+    for (const target of webContents.getAllWebContents()) {
+      if (!target || target.isDestroyed()) continue;
+      let current = '';
+      try { current = target.getUserAgent(); } catch (e) {}
+      // A side page showing the mobile version keeps its mobile agent.
+      if (/Mobile/i.test(current)) continue;
+      try { target.setUserAgent(cleanUserAgent); } catch (e) {}
+    }
+  } catch (e) {}
+}
 
 // Spotify and other DRM services need a Widevine CDM, which stock Electron
 // does not ship. Content Security builds install it through the component
@@ -2031,7 +2346,30 @@ if (!components || typeof components.whenReady !== 'function') {
 registerCustomProtocols();
 
 const { createCertificateExceptions } = require('./main/certificate-exceptions');
+const {
+  buildErrorPageUrl,
+  parseErrorPageUrl,
+  getDisplayUrl,
+  getWebContentsDisplayUrl,
+  getErrorPageRetryTarget,
+  securityStateForUrl
+} = require('./main/error-pages');
 const certificateExceptions = createCertificateExceptions();
+
+// Napture NetWatch: offline phishing and scam warnings plus a local user
+// blocklist. Registers its IPC handlers and supplies session/contents guards.
+const netwatchLogic = require('./netwatch');
+const { createNetWatch } = require('./main/netwatch');
+const netWatch = createNetWatch({ ipcMain, app, shell, fs, path, getSetting });
+
+// Optional Network limiter: caps download and upload speed across every browser
+// session with Chromium's network emulation and measures local traffic speed.
+const { createNetworkLimiter } = require('./main/network-limiter');
+const networkLimiter = createNetworkLimiter({
+  ipcMain,
+  getSetting,
+  getAllBrowserSessions
+});
 
 // A certificate error is denied unless the user pressed "Continue anyway" for
 // this tab. That grant covers exactly one navigation and is used up here.
@@ -2148,11 +2486,13 @@ function getContainerForWebContents(contents) {
 function reloadTabsForSite(host, containerId) {
   const normalizedHost = siteData.normalizeHost(host);
   if (!normalizedHost) return 0;
-  const container = containerStore.normalizeContainerId(containerId);
+  // A null container means every container (used by the global ad blocker
+  // allowlist); a container id limits the reload to that profile.
+  const container = containerId == null ? null : containerStore.normalizeContainerId(containerId);
   let reloaded = 0;
   for (const [tabId, view] of tabViews) {
     if (!view || !view.webContents || view.webContents.isDestroyed()) continue;
-    if (containerStore.normalizeContainerId(getTabContainerId(tabId)) !== container) continue;
+    if (container !== null && containerStore.normalizeContainerId(getTabContainerId(tabId)) !== container) continue;
     let url = '';
     try { url = view.webContents.getURL(); } catch (e) { continue; }
     if (siteData.hostFromUrl(url) !== normalizedHost) continue;
@@ -2321,7 +2661,10 @@ function closeTabsInContainer(containerId) {
       tabContainers.delete(tabId);
       tabFavicons.delete(tabId);
       tabThemeColors.delete(tabId);
-      try { fs.unlinkSync(path.join(getArchivePath(), `${tabId}.json`)); } catch (e) {}
+      const archiveFile = tabSleeper.getArchiveFilePath({ path, getArchivePath }, tabId);
+      if (archiveFile) {
+        try { fs.unlinkSync(archiveFile); } catch (e) {}
+      }
       try { win.webContents.send('remove-tab', tabId); } catch (e) {}
     }
   }
@@ -2335,11 +2678,12 @@ function initSuggestionsView(win, state) {
   state.suggestionsView = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'suggestions-preload.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(state.suggestionsView.webContents);
   state.suggestionsView.setBackgroundColor('#00000000');
   state.isSuggestionsViewLoaded = false;
 
@@ -2424,6 +2768,13 @@ function initSuggestionsView(win, state) {
     if (!win || win.isDestroyed() || !win.isFocused()) return;
     const bounds = state.suggestionsView.getBounds();
     if (!bounds || !bounds.width || !bounds.height) return;
+    const linkbarOverlay = state.activeOmnibarPopupType === 'linkbar' &&
+      state.omnibarPopupView && state.omnibarPopupView.webContents &&
+      !state.omnibarPopupView.webContents.isDestroyed();
+    if (linkbarOverlay) {
+      try { state.omnibarPopupView.webContents.focus(); } catch (e) {}
+      return;
+    }
     try { win.webContents.focus(); } catch (e) {}
   });
 }
@@ -2543,6 +2894,9 @@ function createWarmWindow() {
     isHtmlFullscreen: false,
     tabs: new Set(),
     pinnedTabs: new Set(),
+    // Tab ids that belong to a bookmark. Links and redirects in these tabs
+    // open in a glance like pinned tabs.
+    bookmarkTabs: new Set(),
     // Live pin ids with their URLs, shared with other windows so a pin opened
     // there gets the cross-window "Focus here" screen (issue #127).
     pinnedTabEntries: [],
@@ -2627,10 +2981,12 @@ function claimWarmWindow(x, y, width, height) {
   });
   win.on('closed', () => {
     glance.closeForWindow(win);
+    try { mediaWatermark.destroyForWindow(win); } catch (e) {}
     destroySuspendedExtensionPopupsForWindow(win);
     browserWindows.delete(win);
     const state = getWindowState(win);
     if (state) {
+      try { findBar.destroyForWindow(win); } catch (e) {}
       // The renderers destroyed below hold the tab's DOM storage and pending
       // cookies. Flush those sessions once every tab is gone so signing in and
       // closing the window never loses the login on the next start (issue #115).
@@ -2715,6 +3071,9 @@ function createBrowserWindow(options = {}) {
     isHtmlFullscreen: false,
     tabs: new Set(),
     pinnedTabs: new Set(),
+    // Tab ids that belong to a bookmark. Links and redirects in these tabs
+    // open in a glance like pinned tabs.
+    bookmarkTabs: new Set(),
     // Live pin ids with their URLs, shared with other windows so a pin opened
     // there gets the cross-window "Focus here" screen (issue #127).
     pinnedTabEntries: [],
@@ -2765,6 +3124,7 @@ function createBrowserWindow(options = {}) {
     win.setBackgroundColor(windowMaterialEnabled ? '#00000000' : '#171720');
     win.show();
     if (windowMaterialEnabled) applyLinuxWindowBlur(win);
+    startupWindow.close();
 
     // Only the first normal window checks for an unseen What's New page for the
     // running version; detached windows must not open it a second time.
@@ -2839,6 +3199,7 @@ function createBrowserWindow(options = {}) {
       browserWindows.delete(win);
       const state = getWindowState(win);
       if (state) {
+        try { findBar.destroyForWindow(win); } catch (e) {}
         stopSidebarResizeTracking(state);
         // Commit the tabs' pending cookies and DOM storage after their
         // renderers are gone, so a login the page just stored survives the
@@ -2924,7 +3285,9 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
       try { activeView.setBorderRadius(0); } catch (e) {}
     }
     activeView.setBounds({ x: 0, y: 0, width: winW, height: winH });
+    try { findBar.layout(win); } catch (e) {}
     try { glance.layoutForWindow(win); } catch (e) {}
+    try { mediaWatermark.layout(win); } catch (e) {}
     try { grimoireLive.sync(win); } catch (e) {}
     return;
   }
@@ -2932,8 +3295,10 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
   // The toolbar customizer lives in the renderer beneath the native
   // WebContentsView. Park the view so it is visible instead of being covered.
   if (state.isToolbarCustomizing) {
+    try { findBar.close(win, { focusPage: false }); } catch (e) {}
     activeView.setBounds({ x: -10000, y: -10000, width: Math.max(1, winW), height: Math.max(1, winH) });
     try { glance.layoutForWindow(win); } catch (e) {}
+    try { mediaWatermark.layout(win); } catch (e) {}
     try { grimoireLive.sync(win); } catch (e) {}
     return;
   }
@@ -2973,9 +3338,11 @@ function resizeActiveView(win, useLiveBounds = false, forceNudge = false) {
     try { activeView.setBounds({ x, y, width: w - 1, height: h }); } catch (e) {}
   }
   activeView.setBounds({ x, y, width: w, height: h });
+  try { findBar.layout(win); } catch (e) {}
   // The glance overlay and its page view sit over the tab area, so they follow
   // the tab view when the window or chrome layout changes.
   try { glance.layoutForWindow(win); } catch (e) {}
+  try { mediaWatermark.layout(win); } catch (e) {}
   // The grimoire page's Live view pane sits on this view: it moved with it (or the tab showing is
   // another one, and its page goes out of sight).
   try { grimoireLive.sync(win); } catch (e) {}
@@ -3218,8 +3585,11 @@ function applyPerformanceModeToWindow(win, isFocused = true, mode = null) {
 function setupTabView(view, tabId, win) {
   const webContents = view.webContents;
   if (!webContents || webContents.isDestroyed()) return;
+  sendGlanceLinkModeForView(view, tabId);
   if (webContents._naptureSetup) return;
   webContents._naptureSetup = true;
+  forceDarkModeController.wireTab(webContents);
+  forceDarkModeController.applyToContents(webContents);
   let injectedCssUrl = null;
 
   try {
@@ -3295,14 +3665,13 @@ function setupTabView(view, tabId, win) {
     // page's colour.
     const targetColor = isInternalPage ? 'transparent' : (colorHex || 'transparent');
 
-    // Fix: Only make the tab view transparent if it's an internal page to avoid massive lag
-    if (isInternalPage) {
-      view.setBackgroundColor('#00000000');
-    } else if (targetColor === 'transparent') {
-      view.setBackgroundColor('#171720');
-    } else {
-      view.setBackgroundColor(targetColor);
-    }
+    // A WebContentsView background color is also the page's base canvas color
+    // (Electron forwards it to WebContents::SetBackgroundColor). Web pages must
+    // keep the browser's default white canvas: painting the dynamic-background
+    // tone there hides any content that relies on the default background, such
+    // as dark text on a page whose CSS leaves html/body transparent. Only
+    // internal pages stay transparent so the chrome behind them shows.
+    applyTabBackgroundForUrl(view, url);
 
     // Remember the tone this window is showing so its system pages can paint
     // it, and update any that are already open.
@@ -3334,6 +3703,19 @@ function setupTabView(view, tabId, win) {
     if (isMainFrame === false) return;
     if (!validatedURL || validatedURL.startsWith('napture://error') || validatedURL.startsWith('about:blank')) return;
 
+    // NetWatch cancelled this navigation (a known bad, lookalike or user
+    // blocked domain). Show its warning page instead of the network error page.
+    const netwatchBlock = netWatch.consumeBlockedLoad(webContents.id, validatedURL);
+    if (netwatchBlock) {
+      if (netwatchBlock.first) {
+        const warningUrl = netwatchLogic.buildNetWatchPageUrl(validatedURL, netwatchBlock.decision);
+        setImmediate(() => {
+          if (!webContents.isDestroyed()) webContents.loadURL(warningUrl).catch(() => {});
+        });
+      }
+      return;
+    }
+
     // Some platforms report a URL that belongs to another application as a
     // failed load; hand it to the OS instead of showing an error page.
     const externalProtocol = externalProtocols.parseExternalProtocol(validatedURL);
@@ -3352,7 +3734,7 @@ function setupTabView(view, tabId, win) {
       certificateExceptions.recordFailure(webContents.id, validatedURL);
     }
 
-    const errorUrl = `napture://error/network?url=${encodeURIComponent(validatedURL)}&code=${errorCode}&desc=${encodeURIComponent(errorDescription || '')}`;
+    const errorUrl = buildErrorPageUrl(validatedURL, errorCode, errorDescription || '');
     setImmediate(() => {
       if (!webContents.isDestroyed()) {
         webContents.loadURL(errorUrl).catch(() => {});
@@ -3383,7 +3765,7 @@ function setupTabView(view, tabId, win) {
       view._crashReloadTimes = crashHistory;
       if (crashHistory.length > 3) {
         try {
-          webContents.loadURL(`napture://error/network?url=${encodeURIComponent(webContents.getURL() || '')}&code=-1&desc=${encodeURIComponent(t('page_kept_crashing'))}`).catch(() => {});
+          webContents.loadURL(buildErrorPageUrl(getDisplayUrl(webContents.getURL() || ''), -1, t('page_kept_crashing'))).catch(() => {});
         } catch (e) {}
       } else {
         webContents.reload();
@@ -3400,6 +3782,8 @@ function setupTabView(view, tabId, win) {
   webContents.on('did-start-navigation', (event, url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
       injectedCssUrl = null;
+      resetBlockAiContentsState(webContents);
+      view._naptureStorePromptDismissedId = '';
       const activeWin = getTargetWin();
       const lowerUrl = (url || '').toLowerCase();
       const isInternal = lowerUrl.startsWith('napture://') || lowerUrl.startsWith('about:');
@@ -3750,6 +4134,7 @@ function setupTabView(view, tabId, win) {
   webContents.on('dom-ready', () => {
     injectRoundingCSS();
     injectRoundingElements(webContents);
+    applyBlockAiToContents(webContents);
   });
   webContents.on('did-frame-finish-load', (event) => {
     if (!event.isMainFrame) return;
@@ -3775,10 +4160,10 @@ function setupTabView(view, tabId, win) {
     }
   });
   webContents.on('did-navigate', () => {
-    // Removed redundant injection
+    applyBlockAiToContents(webContents);
   });
   webContents.on('did-navigate-in-page', () => {
-    // Removed redundant injection
+    applyBlockAiToContents(webContents);
   });
   webContents.on('did-finish-load', () => {
     // The main frame is done; clear any stale spinner even if the stop event
@@ -3787,6 +4172,7 @@ function setupTabView(view, tabId, win) {
     sendTabLoadingState(false);
     injectRoundingCSS();
     injectRoundingElements(webContents);
+    applyBlockAiToContents(webContents);
     extractThemeColor();
     // Whether this page has an extractable article decides if the three-dot
     // menu offers Reader Mode. The probe injects the extractor and scans the
@@ -3798,19 +4184,27 @@ function setupTabView(view, tabId, win) {
       refreshReaderModeState(tabId, webContents);
     }, 500);
 
-    // Add history tracking
+    // Add history tracking. The internal error screen is not a visit: keep
+    // napture://error out of history and leave the failed URL to the UI.
     const url = webContents.getURL();
-    const title = webContents.getTitle();
-    addHistory(url, title, null);
+    if (!parseErrorPageUrl(url) && !netwatchLogic.parseNetWatchPageUrl(url)) {
+      const title = webContents.getTitle();
+      addHistory(url, title, null);
+    }
+
+    // A Chrome Web Store detail page offers to install its extension.
+    maybePromptStoreExtensionInstall(webContents, tabId, url);
   });
 
   const sendNavUpdate = () => {
     const win = getWindowByTabId(tabId);
     if (win && !win.isDestroyed() && webContents && !webContents.isDestroyed()) {
+      const rawUrl = webContents.getURL();
       win.webContents.send('tab-navigated', {
         tabId,
-        url: webContents.getURL(),
+        url: getDisplayUrl(rawUrl),
         title: webContents.getTitle(),
+        securityState: securityStateForUrl(rawUrl),
         canGoBack: webContents.navigationHistory ? webContents.navigationHistory.canGoBack() : false,
         canGoForward: webContents.navigationHistory ? webContents.navigationHistory.canGoForward() : false,
         zoomPercent: zoomPercentFor(view)
@@ -3821,13 +4215,23 @@ function setupTabView(view, tabId, win) {
   webContents.on('did-navigate', sendNavUpdate);
   webContents.on('did-navigate-in-page', sendNavUpdate);
 
+  // The Chrome Web Store switches between extension pages without a full
+  // reload, so offer the install prompt for the new detail page too.
+  webContents.on('did-navigate-in-page', (event, url, isMainFrame) => {
+    if (isMainFrame === false) return;
+    setTimeout(() => {
+      if (webContents.isDestroyed()) return;
+      maybePromptStoreExtensionInstall(webContents, tabId, webContents.getURL());
+    }, 300);
+  });
+
   webContents.on('page-title-updated', (event, title) => {
     const targetWin = getTargetWin();
     if (targetWin && !targetWin.isDestroyed()) {
       targetWin.webContents.send('tab-title-updated', { tabId, title });
     }
     const url = webContents.getURL();
-    addHistory(url, title, null);
+    if (!parseErrorPageUrl(url) && !netwatchLogic.parseNetWatchPageUrl(url)) addHistory(url, title, null);
   });
 
   webContents.on('page-favicon-updated', (event, favicons) => {
@@ -3838,8 +4242,10 @@ function setupTabView(view, tabId, win) {
     if (favicons && favicons.length > 0 && targetWin && !targetWin.isDestroyed()) {
       targetWin.webContents.send('tab-favicon-updated', { tabId, favicon: favicons[0] });
       const url = webContents.getURL();
-      const title = webContents.getTitle();
-      addHistory(url, title, favicons[0]);
+      if (!parseErrorPageUrl(url) && !netwatchLogic.parseNetWatchPageUrl(url)) {
+        const title = webContents.getTitle();
+        addHistory(url, title, favicons[0]);
+      }
     }
   });
 
@@ -3850,10 +4256,48 @@ function setupTabView(view, tabId, win) {
   // is handed to the OS instead of failing as an unknown URL scheme.
   watchExternalProtocols(webContents, () => getTargetWin() || win);
 
+  // A pinned or bookmarked tab keeps its page: a link, script navigation or
+  // redirect to another domain opens in a glance over the tab instead. A
+  // navigation inside the same domain stays in the tab.
+  webContents.on('will-navigate', (event, navUrl, isInPlace, isMainFrame) => {
+    if (isMainFrame === false) return;
+    const currentTabId = findTabIdForWebContents(webContents) || tabId;
+    if (!isPinnedOrBookmarkedTab(currentTabId)) return;
+    const target = unwrapRedirectUrl(navUrl);
+    if (!/^https?:/i.test(String(target || ''))) return;
+    let currentUrl = '';
+    try { currentUrl = typeof webContents.getURL === 'function' ? (webContents.getURL() || '') : ''; } catch (e) {}
+    if (!/^https?:/i.test(currentUrl)) return;
+    try {
+      const from = new URL(currentUrl);
+      const to = new URL(target);
+      // A same-document link only scrolls the page.
+      if (from.origin === to.origin && from.pathname === to.pathname && from.search === to.search) return;
+    } catch (e) {}
+    if (isSameSiteDomain(target, currentUrl)) return;
+    if (openGlanceForLink(target, webContents)) event.preventDefault();
+  });
+
+  // A server redirect from a pinned or bookmarked tab to another domain also
+  // opens in a glance. The first load of the tab keeps its normal redirects.
+  webContents.on('will-redirect', (event, navUrl, isInPlace, isMainFrame) => {
+    if (isMainFrame === false) return;
+    const currentTabId = findTabIdForWebContents(webContents) || tabId;
+    if (!isPinnedOrBookmarkedTab(currentTabId)) return;
+    const target = unwrapRedirectUrl(navUrl);
+    if (!/^https?:/i.test(String(target || ''))) return;
+    let currentUrl = '';
+    try { currentUrl = typeof webContents.getURL === 'function' ? (webContents.getURL() || '') : ''; } catch (e) {}
+    if (!/^https?:/i.test(currentUrl)) return;
+    if (isSameSiteDomain(target, currentUrl)) return;
+    if (openGlanceForLink(target, webContents)) event.preventDefault();
+  });
+
   // Capture link clicks configured with target="_blank" and open them in a tab.
   // A window the page keeps a handle to opens in a glance over this tab, except
   // for a page that needs real window chrome (a payment window), which keeps a
-  // window of its own.
+  // window of its own. A pinned or bookmarked tab sends links, popups and
+  // redirects to another domain into a glance instead of a new tab or window.
   webContents.setWindowOpenHandler((details) => {
     // A page may also try to open another application directly; hand that to
     // the OS instead of leaving an unopenable window.
@@ -3865,6 +4309,21 @@ function setupTabView(view, tabId, win) {
     const targetUrl = unwrapRedirectUrl(details.url);
     const sourceContainerId = getTabContainerId(tabId);
     const isAuthEndpoint = isAuthOrSensitiveUrl(targetUrl) || isAuthOrSensitiveUrl(details.url);
+    const popupSource = details && Number.isFinite(Number(details.x)) && Number.isFinite(Number(details.y))
+      ? { x: Number(details.x), y: Number(details.y), width: 0, height: 0 }
+      : undefined;
+
+    const currentTabId = findTabIdForWebContents(webContents) || tabId;
+    if (isPinnedOrBookmarkedTab(currentTabId)) {
+      let openerUrl = '';
+      try { openerUrl = typeof webContents.getURL === 'function' ? (webContents.getURL() || '') : ''; } catch (e) {}
+      if (!openerUrl) openerUrl = pinnedHomeUrlForTab(currentTabId);
+      if (!openerUrl || !isSameSiteDomain(targetUrl || details.url, openerUrl)) {
+        if (openGlanceForLink(targetUrl || details.url, webContents, popupSource)) {
+          return { action: 'deny' };
+        }
+      }
+    }
 
     // A popup a page keeps a handle to opens in a glance over this tab. A
     // sign-in endpoint or a request that asks for real window chrome keeps its
@@ -3880,9 +4339,6 @@ function setupTabView(view, tabId, win) {
       }
       // The page's own window.open() already received a stand-in handle from the
       // tab preload; this path catches an open from a frame that has no preload.
-      const popupSource = details && Number.isFinite(Number(details.x)) && Number.isFinite(Number(details.y))
-        ? { x: Number(details.x), y: Number(details.y), width: 0, height: 0 }
-        : undefined;
       openGlanceForLink(targetUrl || details.url, webContents, popupSource);
       return { action: 'deny' };
     }
@@ -3955,6 +4411,9 @@ function setupTabView(view, tabId, win) {
   // When a page requests fullscreen, expand the view to cover the entire screen.
   // NOTE: pooled WebContentsViews are reused across windows, so always resolve
   // the owning window at event time instead of using the captured `win`.
+  // Electron already enters and leaves window fullscreen for HTML fullscreen,
+  // so do not call win.setFullScreen here. A second setFullScreen caller races
+  // Electron's own exit and can leave the page stuck in fullscreen.
   webContents.on('enter-html-full-screen', () => {
     const targetWin = getTargetWin();
     const targetState = targetWin ? getWindowState(targetWin) : null;
@@ -3968,7 +4427,6 @@ function setupTabView(view, tabId, win) {
       })()
     `).catch(() => {});
     if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.setFullScreen(true);
       targetWin.webContents.send('html-fullscreen-state', true);
       resizeActiveView(targetWin);
     }
@@ -3986,7 +4444,6 @@ function setupTabView(view, tabId, win) {
       })()
     `).catch(() => {});
     if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.setFullScreen(false);
       targetWin.webContents.send('html-fullscreen-state', false);
       resizeActiveView(targetWin);
     }
@@ -4006,6 +4463,7 @@ function presentTabView(win, state, tabId, view) {
   if (!win || win.isDestroyed() || !state || !view) return false;
   const webContents = view.webContents;
   if (!webContents || webContents.isDestroyed()) return false;
+  sendGlanceLinkModeForView(view, tabId);
 
   // Park the tab that was showing, exactly like a normal switch does. Skipping
   // this would leave the old view attached on top of the new one, because
@@ -4999,6 +5457,9 @@ ${PAGE_MEDIA_HELPERS}
       if (res && stillStreaming && !win.isDestroyed()) {
         if (res.frame) {
           win.webContents.send('media-video-frame', { tabId, frame: res.frame, width: res.width, height: res.height });
+          try {
+            mediaWatermark.sendFrame(win, tabId, { frame: res.frame, width: res.width, height: res.height });
+          } catch (e) {}
         } else if (res.useCapturePage && res.rect) {
           const image = await wc.capturePage(res.rect);
           if (image && !image.isEmpty() && getMediaState(win).activeStreamingTabId === tabId && !win.isDestroyed()) {
@@ -5010,12 +5471,16 @@ ${PAGE_MEDIA_HELPERS}
               height: Math.max(1, Math.round(sourceH * scale)),
               quality: 'good'
             });
+            const resizedFrame = resized.toDataURL();
             win.webContents.send('media-video-frame', {
               tabId,
-              frame: resized.toDataURL(),
+              frame: resizedFrame,
               width: sourceW,
               height: sourceH
             });
+            try {
+              mediaWatermark.sendFrame(win, tabId, { frame: resizedFrame, width: sourceW, height: sourceH });
+            } catch (e) {}
           }
         }
       }
@@ -5034,6 +5499,7 @@ ${PAGE_MEDIA_HELPERS}
 require('./main/ipc/window-controls')({
   ipcMain,
   BrowserWindow,
+  screen,
   getWindowState,
   getActiveView,
   resizeActiveView,
@@ -5364,6 +5830,28 @@ function setupKeyboardShortcuts(targetWebContents) {
       targetWin.webContents.send('shortcut-action', action, data);
     };
 
+    // Ctrl+F / Cmd+F -> Find in Page
+    if (modifier && !input.shift && !input.alt && (key === 'f' || code === 'KeyF')) {
+      event.preventDefault();
+      findBar.open(targetWin);
+      return;
+    }
+
+    // Ctrl+G / Cmd+G -> Next / Previous Match in the find bar
+    if (modifier && !input.alt && (key === 'g' || code === 'KeyG') && findBar.isOpen(targetWin)) {
+      event.preventDefault();
+      findBar.findNext(targetWin, !input.shift);
+      return;
+    }
+
+    // F3 / Shift+F3 -> Next / Previous Match, or open the find bar
+    if (!modifier && !input.alt && (key === 'f3' || code === 'F3')) {
+      event.preventDefault();
+      if (findBar.isOpen(targetWin)) findBar.findNext(targetWin, !input.shift);
+      else findBar.open(targetWin);
+      return;
+    }
+
     // Ctrl+T / Cmd+T -> New Tab
     if (modifier && !input.shift && !input.alt && (key === 't' || code === 'KeyT')) {
       sendAction('new-tab');
@@ -5647,6 +6135,10 @@ function getShortcutsHtml() {
       ${t('shortcuts_category_view')}
     </div>
     <div class="shortcut-row">
+      <span class="shortcut-label">${t('shortcuts_find_in_page')}</span>
+      <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>F</kbd></div>
+    </div>
+    <div class="shortcut-row">
       <span class="shortcut-label">${t('shortcuts_zoom_in_out')}</span>
       <div class="keys"><kbd>Ctrl</kbd><span>+</span><kbd>+</kbd> <span style="margin: 0 4px; color: #565f89;">/</span> <kbd>Ctrl</kbd><span>+</span><kbd>-</kbd></div>
     </div>
@@ -5741,6 +6233,11 @@ let aboutWindow = null;
 function getAboutHtml() {
   const platformName = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform;
   const archName = process.arch === 'ia32' ? 'x86' : process.arch;
+  const { naptureVersion } = getAppVersions();
+  const releaseInfo = versioning.getVersionInfo(naptureVersion);
+  const aboutLogo = versioning.escapeHtmlText(releaseInfo.iconDataUrl || 'logo.png');
+  const aboutHeading = versioning.escapeHtmlText(releaseInfo.hasName ? releaseInfo.displayName : t('napture_browser'));
+  const aboutVersion = releaseInfo.hasName ? naptureVersion.replace(/^v/, '') : '1.0.0';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -5836,10 +6333,10 @@ function getAboutHtml() {
 </head>
 <body>
   <div class="logo-container">
-    <img src="logo.png" alt="${t('napture_logo')}">
+    <img src="${aboutLogo}" alt="${t('napture_logo')}">
   </div>
-  <h1>${t('napture_browser')}</h1>
-  <div class="version-badge">${t('about_version_developer', { version: '1.0.0' })}</div>
+  <h1>${aboutHeading}</h1>
+  <div class="version-badge">${t('about_version_developer', { version: aboutVersion })}</div>
 
   <div class="desc-card">
     ${t('about_browser_description')}
@@ -5938,12 +6435,13 @@ function openSettingsWindow(options) {
     autoHideMenuBar: true,
     backgroundColor: '#12131a',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'settings-preload.js'),
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(settingsWindow.webContents);
 
   if (focusedWindow && !focusedWindow.isDestroyed() && getWindowState(focusedWindow)) {
     settingsWindow._naptureTintSourceWindow = focusedWindow;
@@ -5974,6 +6472,9 @@ let whatsNewOwner = null;
 let whatsNewPromptScheduled = false;
 let whatsNewAcknowledged = false;
 let appIsQuitting = false;
+// Set while Settings > Delete Napture is closing windows and removing data.
+// The normal window-all-closed/quit path must not run during that removal.
+let deleteNaptureInProgress = false;
 
 function getWhatsNewVersion() {
   try {
@@ -6278,6 +6779,7 @@ function openOnboardingWindow() {
     if (isOnboardingOpen()) {
       onboardingWindow.show();
       onboardingWindow.focus();
+      try { startupWindow.close(); } catch (e) {}
     }
   });
   onboardingWindow.on('closed', () => {
@@ -6425,6 +6927,73 @@ function addExtensionToolbarButton(ext) {
   const next = layout.filter((item) => item && item.id !== itemId);
   next.push({ id: itemId, type: 'extension', extensionId: ext.id, name: ext.name, enabled: true });
   writeToolbarLayoutSetting(next);
+}
+
+const pendingExtensionInstalls = new Set();
+
+function showBrowserToast(win, message) {
+  if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed() || !message) return;
+  try { win.webContents.send('show-toast', String(message)); } catch (e) {}
+}
+
+function storeExtensionPromptInfo(webContents, url) {
+  const parsed = extensionHost.parseStorePageUrl(url);
+  if (!parsed) return null;
+  let title = '';
+  try { title = webContents && !webContents.isDestroyed() ? String(webContents.getTitle() || '').trim() : ''; } catch (e) {}
+  const cleanedTitle = title.replace(/\s*[-–—|]\s*Chrome Web Store.*$/i, '').trim();
+  const name = parsed.name || (cleanedTitle && cleanedTitle.toLowerCase() !== 'chrome web store' ? cleanedTitle : '') || parsed.id;
+  return { id: parsed.id, name };
+}
+
+async function installExtensionFromStorePage(win, info) {
+  if (!info || !info.id || pendingExtensionInstalls.has(info.id)) return;
+  if (extensionHost.getDescriptor(info.id)) {
+    addExtensionToolbarButton(extensionHost.getDescriptor(info.id));
+    broadcastExtensionsChanged();
+    return;
+  }
+  pendingExtensionInstalls.add(info.id);
+  try {
+    const ext = await extensionHost.installFromStore(info.id);
+    addExtensionToolbarButton(ext);
+    broadcastExtensionsChanged();
+    refreshExtensionContextMenus(ext.id).catch(() => {});
+    showBrowserToast(win, (ext && ext.name ? ext.name : (info.name || 'Extension')) + ' ' + t('extension_installed_toast'));
+  } catch (err) {
+    console.error('[Extensions] Install from store page failed:', err && err.message);
+    const reason = String((err && err.message) || err || 'Unknown error')
+      .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    showBrowserToast(win, t('extension_install_failed', { reason }));
+  } finally {
+    pendingExtensionInstalls.delete(info.id);
+  }
+}
+
+// Visiting a Chrome Web Store detail page offers to install that extension,
+// using the same card as site permission prompts. A dismissed prompt stays
+// dismissed for that page until the tab navigates again.
+function maybePromptStoreExtensionInstall(webContents, tabId, url) {
+  if (!webContents || webContents.isDestroyed()) return;
+  const info = storeExtensionPromptInfo(webContents, url);
+  if (!info) return;
+  const view = tabViews.get(tabId);
+  if (!view || view.webContents !== webContents) return;
+  if (extensionHost.getDescriptor(info.id) || pendingExtensionInstalls.has(info.id)) return;
+  const win = getWindowByTabId(tabId);
+  if (!win || win.isDestroyed()) return;
+  const state = getWindowState(win);
+  if (!state || state.activeTabId !== tabId) return;
+  if (view._naptureStorePromptDismissedId === info.id) return;
+  requestExtensionInstallPrompt(win, webContents, info)
+    .then((answer) => {
+      if (answer === 'install') return installExtensionFromStorePage(win, info);
+      if ((answer === 'cancel' || answer === 'dismiss') && view.webContents === webContents) {
+        view._naptureStorePromptDismissedId = info.id;
+      }
+      return undefined;
+    })
+    .catch(() => {});
 }
 
 function removeExtensionToolbarButton(extensionId) {
@@ -6955,7 +7524,8 @@ let nextExtensionTabId = 100000;
 // tabs (plus the synthetic tabs extensions created themselves).
 function getTabViewUrl(view) {
   try {
-    return view && view.webContents && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
+    if (!view || !view.webContents || view.webContents.isDestroyed()) return '';
+    return getWebContentsDisplayUrl(view.webContents);
   } catch (e) {
     return '';
   }
@@ -6985,7 +7555,7 @@ function getWindowTabsSnapshot(win) {
     } else if (state.sleptTabs && state.sleptTabs.has(tabId)) {
       const info = state.sleepingTabInfo && state.sleepingTabInfo.get(tabId);
       if (info) {
-        url = info.url || url;
+        url = getDisplayUrl(info.url) || url;
         title = info.title || title;
       }
       status = 'unloaded';
@@ -7279,7 +7849,7 @@ function collectExtensionWindows(populate) {
 function tabUrlMatchesPattern(url, pattern) {
   if (!url || !pattern) return false;
   if (pattern === '<all_urls>') return true;
-  const match = String(pattern).match(/^(\*|https?|file|ftp):\/\/([^/]*)(\/.*)?$/i);
+  const match = String(pattern).match(/^(\*|https?|file|ftp|chrome-extension):\/\/([^/]*)(\/.*)?$/i);
   if (!match) return String(url).startsWith(String(pattern).replace(/\*/g, ''));
   let parsed;
   try { parsed = new URL(url); } catch (e) { return false; }
@@ -7434,7 +8004,7 @@ require('./main/ipc/extensions')({
 });
 
 // Side page for Custom Links opened in sidebar mode.
-require('./main/ipc/side-page')({
+const sidePageIpc = require('./main/ipc/side-page')({
   ipcMain,
   BrowserWindow,
   getWindowFromWebContents,
@@ -7443,6 +8013,8 @@ require('./main/ipc/side-page')({
   replenishViewPool,
   rememberTabContainer,
   setupTabView,
+  desktopUserAgent: cleanUserAgent,
+  getDesktopUserAgent: () => cleanUserAgent,
   setViewBackgroundThrottled,
   stopTabPlayback,
   stopMediaVideoStream,
@@ -7493,7 +8065,14 @@ require('./main/ipc/preferences')({
   ensureLinuxDesktopFile,
   registerWindowsBrowser,
   getSettingsWindow: () => settingsWindow,
-  getAdblockCustomFilterReloader: () => adblockCustomFilterReloader
+  getAdblockCustomFilterReloader: () => adblockCustomFilterReloader,
+  onAutoDownloadSettingChanged: () => {
+    try { updater.applyAutoDownloadSetting(); } catch (e) {}
+  },
+  onUserAgentSettingChanged: applyUserAgentSetting,
+  onBlockAiSettingsChanged: applyBlockAiToAllTabs,
+  onNetworkLimiterSettingsChanged: () => networkLimiter.apply(),
+  onForceDarkModeSettingChanged: applyForceDarkModeToAllTabs
 });
 
 // The first-run tour draws over the window it explains. It is created once for
@@ -7537,12 +8116,13 @@ function openTourThanksWindow() {
     title: 'Thanks for installing Napture',
     icon: path.join(__dirname, 'logo.png'),
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'tour-thanks-preload.js'),
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(win.webContents);
   tourThanksWindow = win;
   win.on('closed', () => {
     if (tourThanksWindow === win) tourThanksWindow = null;
@@ -7818,12 +8398,13 @@ function createImporterWindow(browserName) {
     backgroundColor: '#00000000',
     icon: path.join(__dirname, 'logo.png'),
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'importer-preload.js'),
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true
     }
   });
+  lockNavigation(importerWindow.webContents);
 
   importerWindow.on('closed', () => {
     importerWindow = null;
@@ -7977,10 +8558,11 @@ function saveCurrentSessionFromMain() {
           // Slept or lazily restored tabs have no live renderer. Preserve them
           // from the bookkeeping map so closing the window never drops them.
           const info = state.sleepingTabInfo && state.sleepingTabInfo.get(tabId);
-          if (info && info.url && !isWelcomeUrl(info.url)) {
+          const infoUrl = info && getDisplayUrl(info.url);
+          if (infoUrl && !isWelcomeUrl(infoUrl)) {
             tabsToSave.push({
               id: tabId,
-              url: info.url,
+              url: infoUrl,
               title: info.title || 'New Tab',
               // Mark pins so a restart does not restore them as regular tabs.
               isPinned: state.pinnedTabs && state.pinnedTabs.has(tabId) ? 1 : 0,
@@ -7989,12 +8571,12 @@ function saveCurrentSessionFromMain() {
           }
           continue;
         }
-        const rawUrl = view.webContents.getURL();
-        if (!rawUrl || isWelcomeUrl(rawUrl)) continue;
+        const sessionUrl = getWebContentsDisplayUrl(view.webContents);
+        if (!sessionUrl || isWelcomeUrl(sessionUrl)) continue;
         const title = view.webContents.getTitle() || 'New Tab';
         tabsToSave.push({
           id: tabId,
-          url: rawUrl,
+          url: sessionUrl,
           title: title,
           // Mark pins so a restart does not restore them as regular tabs.
           isPinned: state.pinnedTabs && state.pinnedTabs.has(tabId) ? 1 : 0,
@@ -8041,9 +8623,25 @@ require('./main/ipc/site-data')({
   clearAllHistory,
   readSitePermissions,
   writeSitePermissions,
+  readAdBlockAllowlist,
+  blockAi,
+  readBlockAiSettings,
   broadcastSiteDataChanged,
   getPageActionTarget,
   reloadTabsForSite
+});
+// Built-in Block AI per-site overrides (Settings > Site settings).
+require('./main/ipc/block-ai')({
+  ipcMain,
+  siteData,
+  blockAi,
+  readBlockAiSites,
+  writeBlockAiSites,
+  readBlockAiSettings,
+  reloadTabsForSite,
+  applyBlockAiToAllTabs,
+  broadcastSiteDataChanged,
+  getPageActionTarget
 });
 // Link-bar permission badges and the three-dot Permissions submenu.
 require('./main/ipc/permissions')({
@@ -8084,7 +8682,29 @@ require('./main/ipc/settings')({
   browserWindows,
   getWindowState,
   tabViews,
-  getSettingsWindow: () => settingsWindow
+  getSettingsWindow: () => settingsWindow,
+  onBlockAiSettingsChanged: applyBlockAiToAllTabs,
+  onUserAgentSettingChanged: applyUserAgentSetting,
+  onNetworkLimiterSettingsChanged: () => networkLimiter.apply(),
+  onForceDarkModeSettingChanged: applyForceDarkModeToAllTabs
+});
+
+// Delete Napture: removes all Napture data and uninstalls the app. Only the
+// Settings window can call it and it needs the typed DELETE confirmation.
+require('./main/ipc/delete-napture')({
+  ipcMain,
+  app,
+  BrowserWindow,
+  dialog,
+  fs,
+  path,
+  os: require('os'),
+  process,
+  childProcess: require('child_process'),
+  browserWindows,
+  getSettingsWindow: () => settingsWindow,
+  getAllBrowserSessions,
+  setDeleting: (value) => { deleteNaptureInProgress = !!value; }
 });
 
 // Development tooling for Settings > Developer. Registered only when the app is
@@ -8317,101 +8937,36 @@ require('./main/ipc/history')({
   clearAllHistory
 });
 
-// --- Napture Zero-Knowledge Sync IPC Handlers ---
-async function getCookiesForSync() {
-  try {
-    const { session } = require('electron');
-    if (session && session.defaultSession) {
-      const cookies = await session.defaultSession.cookies.get({});
-      return cookies.map(c => {
-        const domainClean = (c.domain || '').replace(/^\./, '');
-        const protocol = c.secure ? 'https://' : 'http://';
-        const url = domainClean ? `${protocol}${domainClean}${c.path || '/'}` : 'http://localhost/';
-        return {
-          url,
-          name: c.name,
-          value: c.value,
-          domain: c.domain,
-          hostOnly: Boolean(c.hostOnly),
-          path: c.path || '/',
-          secure: Boolean(c.secure),
-          httpOnly: Boolean(c.httpOnly),
-          session: Boolean(c.session),
-          expirationDate: c.expirationDate,
-          sameSite: (['unspecified', 'no_restriction', 'lax', 'strict'].includes(c.sameSite)) ? c.sameSite : 'unspecified'
-        };
-      });
-    }
-  } catch (e) {
-    console.error('Failed to get cookies for sync:', e);
-  }
-  return [];
-}
-
-let isImportingCookies = false;
-async function applyCookiesFromSync(cookies) {
-  if (!Array.isArray(cookies) || cookies.length === 0) return;
-  const { session } = require('electron');
-  if (!session || !session.defaultSession) return;
-
-  isImportingCookies = true;
-  try {
-    for (const c of cookies) {
-      if (!c || !c.name || (!c.domain && !c.url)) continue;
-      const domainClean = (c.domain || '').replace(/^\./, '');
-      const isHostOnly = Boolean(c.hostOnly || !c.domain);
-      const isPrefixHost = c.name && c.name.startsWith('__Host-');
-      const isPrefixSecure = c.name && c.name.startsWith('__Secure-');
-      const isSecure = Boolean(c.secure) || isPrefixHost || isPrefixSecure || c.sameSite === 'no_restriction';
-      const protocol = isSecure ? 'https://' : 'http://';
-      const path = c.path || '/';
-      const url = c.url || (domainClean ? `${protocol}${domainClean}${path.startsWith('/') ? path : '/' + path}` : 'http://localhost/');
-
-      const cookieDetails = {
-        url: url,
-        name: c.name,
-        value: c.value,
-        path: path,
-        secure: isSecure,
-        httpOnly: Boolean(c.httpOnly),
-        sameSite: (['unspecified', 'no_restriction', 'lax', 'strict'].includes(c.sameSite)) ? c.sameSite : 'unspecified'
-      };
-
-      // In Electron cookies.set, domain must NOT start with a dot, and must not be set for hostOnly or __Host- cookies
-      if (!isHostOnly && !isPrefixHost && domainClean) {
-        cookieDetails.domain = domainClean;
-      }
-
-      if (!c.session && typeof c.expirationDate === 'number' && c.expirationDate > (Date.now() / 1000)) {
-        cookieDetails.expirationDate = c.expirationDate;
-      }
-
-      try {
-        await session.defaultSession.cookies.set(cookieDetails);
-      } catch (err) {
-        try {
-          delete cookieDetails.domain;
-          await session.defaultSession.cookies.set(cookieDetails);
-        } catch (e2) {}
-      }
-    }
-    await session.defaultSession.cookies.flushStore();
-  } catch (e) {
-    console.error('Error applying synced cookies:', e);
-  } finally {
-    setTimeout(() => { isImportingCookies = false; }, 1000);
-  }
-}
-syncEngine.setCookiesImporter(applyCookiesFromSync);
-
+// --- Napture Sync v1 wiring ---
 let userSyncDebounceTimer = null;
 function scheduleDebouncedSyncPush() {
   clearTimeout(userSyncDebounceTimer);
   userSyncDebounceTimer = setTimeout(() => {
-    syncEngine.pushData(getCookiesForSync).catch(() => {});
+    syncEngine.syncNow().catch(() => {});
   }, 2000);
 }
 setHistoryChangeListener(scheduleDebouncedSyncPush);
+
+// The installed extensions list syncs by id. A remote list installs missing
+// extensions and removes ones it no longer lists.
+syncEngine.setExtensionsAdapter({
+  get: () => extensionHost.list().map((ext) => ({ id: ext.id, name: ext.name, version: ext.version })),
+  apply: async (desired) => {
+    const wanted = new Map((desired || []).map((ext) => [ext.id, ext]));
+    const current = extensionHost.list();
+    for (const ext of current) {
+      if (!wanted.has(ext.id)) {
+        try { await extensionHost.remove(ext.id); } catch (e) {}
+      }
+    }
+    for (const ext of wanted.values()) {
+      try {
+        if (!extensionHost.getDescriptor(ext.id)) await extensionHost.installFromStore(ext.id);
+      } catch (e) {}
+    }
+    broadcastExtensionsChanged();
+  }
+});
 
 // Configure real-time sync broadcast to all active windows
 syncEngine.setSyncUpdateNotifier((data) => {
@@ -8453,11 +9008,10 @@ syncEngine.setSyncUpdateNotifier((data) => {
   });
 });
 
-// Zero-knowledge sync IPC.
+// Napture Sync v1 IPC.
 require('./main/ipc/sync')({
   ipcMain,
-  syncEngine,
-  getCookiesForSync
+  syncEngine
 });
 
 // Grimoire link: a paired Kindle running Grimoire, its notebooks, and napture://grimoire.
@@ -8521,6 +9075,9 @@ app.on('web-contents-created', (event, contents) => {
     contents.setMaxListeners(0);
   }
 
+  // NetWatch guards every browsing surface, popup windows included.
+  try { netWatch.watchContents(contents); } catch (e) {}
+
   // Prevent main browser windows from triggering close-all-popups on themselves
   if (BrowserWindow.fromWebContents(contents)) return;
 
@@ -8533,6 +9090,7 @@ app.on('web-contents-created', (event, contents) => {
         if (state.suggestionsView && !state.suggestionsView.webContents.isDestroyed() && state.suggestionsView.webContents === contents) return true;
         if (state.contextMenuView && !state.contextMenuView.webContents.isDestroyed() && state.contextMenuView.webContents === contents) return true;
         if (state.omnibarPopupView && !state.omnibarPopupView.webContents.isDestroyed() && state.omnibarPopupView.webContents === contents) return true;
+        if (state.findBarView && !state.findBarView.webContents.isDestroyed() && state.findBarView.webContents === contents) return true;
         if (state.extensionPopupView && !state.extensionPopupView.webContents.isDestroyed() && state.extensionPopupView.webContents === contents) return true;
       }
     }
@@ -8547,6 +9105,7 @@ app.on('web-contents-created', (event, contents) => {
         hideContextMenu(focusedWindow);
         hideOmnibarPopup(focusedWindow);
         hideExtensionPopup(focusedWindow);
+        try { findBar.close(focusedWindow); } catch (e) {}
         focusedWindow.webContents.send('close-all-popups');
       }
     }
@@ -8558,7 +9117,22 @@ app.on('web-contents-created', (event, contents) => {
   // left the menu stuck open. before-mouse-event fires for every frame of the
   // WebContents, including cross-origin iframes.
   contents.on('before-mouse-event', (evt, mouse) => {
-    if (!mouse || mouse.type !== 'mouseDown') return;
+    if (!mouse) return;
+    // While an auto-hide panel is open, pointer movement over the native page
+    // view has to reach the chrome renderer so the panel can slide away.
+    if (mouse.type === 'mouseMove') {
+      if (isExcludedView()) return;
+      const moveWin = getWindowFromWebContents(contents);
+      if (!moveWin || moveWin.isDestroyed()) return;
+      const moveState = getWindowState(moveWin);
+      if (!moveState || !moveState.autoHideOpen) return;
+      const now = Date.now();
+      if (moveState.autoHideOverPageSentAt && now - moveState.autoHideOverPageSentAt < 100) return;
+      moveState.autoHideOverPageSentAt = now;
+      try { moveWin.webContents.send('auto-hide-pointer-over-page'); } catch (e) {}
+      return;
+    }
+    if (mouse.type !== 'mouseDown') return;
     // A right-click opens or moves the menu instead of closing it.
     if (mouse.button === 'right') return;
     if (isExcludedView()) return;
@@ -8663,7 +9237,7 @@ function getTabSleeperRuntime() {
       if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
         win.webContents.send('tab-slept', {
           tabId,
-          url: info && info.url,
+          url: getDisplayUrl(info && info.url),
           title: info && info.title
         });
       }
@@ -8725,6 +9299,15 @@ app.on('memory-pressure', (event, level) => {
 });
 
 app.whenReady().then(async () => {
+  // macOS vibrancy follows the app appearance. Keep it dark while the window
+  // material is active so Light Mode shows the same blurred background that
+  // Dark Mode does.
+  if (windowMaterialEnabled) {
+    try { nativeTheme.themeSource = getWindowMaterialThemeSource(windowMaterialSupport); } catch (e) {}
+  }
+  // Show the splash first so the browser window and its panels do not appear
+  // one by one while the session is still loading.
+  try { startupWindow.open(); } catch (e) {}
   // Start the component install immediately, but do not make the rest of the
   // startup wait for it until the first window is about to open.
   const widevineComponentsReady = startWidevineComponents(components);
@@ -8808,6 +9391,10 @@ app.whenReady().then(async () => {
   // Initialize History Database (if not already init)
   initDB();
 
+  // The update channel follows the installed build on first run and after an
+  // update switches between stable and beta.
+  try { updater.syncUpdateChannel(); } catch (e) {}
+
   // Version migration: the 0.20 release force-disabled the old memory saver
   // because it discarded every idle tab at once. The rebuilt implementation
   // sleeps tabs LRU-style and restores history/scroll, so re-enable it once for
@@ -8852,6 +9439,9 @@ app.whenReady().then(async () => {
   // default session only.
   function applyRequestHeaders(targetSession) {
     targetSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    const mobileAgent = sidePageIpc && typeof sidePageIpc.getUserAgentForRequest === 'function'
+      ? sidePageIpc.getUserAgentForRequest(details)
+      : '';
     const headers = { ...details.requestHeaders };
     if (getRequestSettings().doNotTrack) {
       headers['DNT'] = '1';
@@ -8867,11 +9457,15 @@ app.whenReady().then(async () => {
           delete headers[key];
         }
       } else if (lower === 'user-agent') {
-        headers[key] = cleanUserAgent;
+        headers[key] = mobileAgent || cleanUserAgent;
       } else if (lower.startsWith('sec-ch-')) {
-        // Sanitize Chromium Client Hints to replace Electron brand with Google Chrome.
-        // Google, Cloudflare, and GitHub require matching Chromium headers and User-Agent without Electron leaks.
-        if (typeof headers[key] === 'string') {
+        if (mobileAgent && lower === 'sec-ch-ua-mobile') {
+          headers[key] = '?1';
+        } else if (mobileAgent && lower === 'sec-ch-ua-platform') {
+          headers[key] = '"Android"';
+        } else if (typeof headers[key] === 'string') {
+          // Sanitize Chromium Client Hints to replace Electron brand with Google Chrome.
+          // Google, Cloudflare, and GitHub require matching Chromium headers and User-Agent without Electron leaks.
           if (lower === 'sec-ch-ua-full-version-list') {
             headers[key] = headers[key]
               .replace(/"Electron";v="[^"]*"/gi, `"Google Chrome";v="${chromeVersion}"`)
@@ -8883,6 +9477,12 @@ app.whenReady().then(async () => {
           }
         }
       }
+    }
+    if (mobileAgent) {
+      const hasHeader = (name) => Object.keys(headers).some((key) => key.toLowerCase() === name);
+      if (!hasHeader('user-agent')) headers['User-Agent'] = mobileAgent;
+      if (!hasHeader('sec-ch-ua-mobile')) headers['sec-ch-ua-mobile'] = '?1';
+      if (!hasHeader('sec-ch-ua-platform')) headers['sec-ch-ua-platform'] = '"Android"';
     }
       callback({ cancel: false, requestHeaders: headers });
     });
@@ -8939,8 +9539,24 @@ app.whenReady().then(async () => {
   }
   adblockCustomFilterReloader = rebuildCustomFiltersEngine;
 
+  // Registered before the filter lists finish loading so the per-site
+  // allowlist stays usable even when the lists failed to download.
+  require('./main/ipc/adblocker')({
+    ipcMain,
+    getSetting,
+    injectCustomCosmeticFilters,
+    getAdBlocker: () => adBlocker,
+    siteData,
+    getPageActionTarget,
+    readAdBlockAllowlist,
+    writeAdBlockAllowlist,
+    reloadTabsForSite,
+    broadcastSiteDataChanged
+  });
+
   function injectCustomCosmeticFilters(event, url, msg) {
     if (!customFiltersEngine || !event || !event.sender || event.sender.isDestroyed()) return;
+    if (url && isAdBlockAllowlistedUrl(url)) return;
     try {
       let hostname = '';
       let domain = '';
@@ -8979,6 +9595,16 @@ app.whenReady().then(async () => {
     } catch (e) {}
   }
 
+  const cookieConsentPreloadSessions = new WeakSet();
+  function registerCookieConsentPreload(targetSession) {
+    if (!targetSession || cookieConsentPreloadSessions.has(targetSession)) return;
+    try {
+      const preloadPath = path.join(__dirname, 'cookie-consent-preload.js');
+      targetSession.registerPreloadScript({ type: 'frame', filePath: preloadPath });
+      cookieConsentPreloadSessions.add(targetSession);
+    } catch (e) {}
+  }
+
   try {
     adblockerLib = require('@ghostery/adblocker-electron');
     electronDetailsToRequest = adblockerLib.fromElectronDetails;
@@ -8996,12 +9622,6 @@ app.whenReady().then(async () => {
         for (const container of containerStore.getContainers()) {
           try { registerAdblockPreload(containerStore.getSessionForContainer(container.id)); } catch (e) {}
         }
-        require('./main/ipc/adblocker')({
-          ipcMain,
-          getSetting,
-          injectCustomCosmeticFilters,
-          getAdBlocker: () => adBlocker
-        });
       } catch (err) {
         console.error('Cosmetic filtering unavailable:', err && err.message);
       }
@@ -9016,16 +9636,75 @@ app.whenReady().then(async () => {
   // The tab preload asks once per YouTube frame whether blocking is on. The
   // answer comes from the cached settings, so the check never queries SQLite on
   // the preload's synchronous IPC path.
+  function isFrameAdBlockAllowlisted(event) {
+    let url = '';
+    try {
+      if (event && event.senderFrame) {
+        const top = event.senderFrame.top;
+        url = (top && top.url) || event.senderFrame.url || '';
+      }
+    } catch (e) {}
+    if (!url && event && event.sender) {
+      try { url = event.sender.getURL() || ''; } catch (e) {}
+    }
+    return !!url && isAdBlockAllowlistedUrl(url);
+  }
+
   ipcMain.on('napture:ad-block-enabled', (event) => {
+    if (isFrameAdBlockAllowlisted(event)) {
+      event.returnValue = false;
+      return;
+    }
     event.returnValue = Boolean(getRequestSettings().adBlock);
   });
 
+  // The cookie consent preload asks once per frame which action to take. The
+  // answer comes from the cached settings, so this stays off SQLite's path.
+  ipcMain.on('napture:cookie-popups-mode', (event) => {
+    event.returnValue = getRequestSettings().cookiePopups || 'reject_all';
+  });
+
+  // The website in the tab owns the request, including requests made by its
+  // frames, so an allowlisted site lets its ads and trackers through.
+  function requestSiteHost(details) {
+    if (!details) return '';
+    try {
+      const topUrl = details.frame && details.frame.top && details.frame.top.url;
+      const topHost = siteData.hostFromUrl(topUrl);
+      if (topHost) return topHost;
+    } catch (e) {}
+    for (const source of [details.initiatorOrigin, details.referrer]) {
+      const host = siteData.hostFromUrl(source) || siteData.hostFromOrigin(source);
+      if (host) return host;
+    }
+    try {
+      const wc = details.webContents || (details.webContentsId != null && webContents ? webContents.fromId(details.webContentsId) : null);
+      if (wc && !wc.isDestroyed()) return siteData.hostFromUrl(wc.getURL());
+    } catch (e) {}
+    return '';
+  }
+
   function handleBeforeRequest(details, callback) {
+    // NetWatch checks only top-level navigation and embedded frames, so normal
+    // subresources keep their fast path.
+    if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') {
+      try {
+        const netwatchResult = netWatch.handleRequest(details);
+        if (netwatchResult) return callback(netwatchResult);
+      } catch (e) {}
+    }
+
     const requestSettings = getRequestSettings();
     const adBlockEnabled = requestSettings.adBlock;
     let allowlisted = false;
+    let siteAllowlisted = false;
 
-    if (adBlockEnabled && details.resourceType !== 'mainFrame' && customFiltersEngine && electronDetailsToRequest) {
+    if (adBlockEnabled) {
+      const siteHost = requestSiteHost(details);
+      siteAllowlisted = !!siteHost && siteData.isHostAllowlisted(siteHost, requestSettings.adBlockAllowlist);
+    }
+
+    if (adBlockEnabled && !siteAllowlisted && details.resourceType !== 'mainFrame' && customFiltersEngine && electronDetailsToRequest) {
       try {
         const custom = customFiltersEngine.match(electronDetailsToRequest(details));
         if (custom.redirect) return callback({ redirectURL: custom.redirect.dataUrl });
@@ -9034,7 +9713,7 @@ app.whenReady().then(async () => {
       } catch (e) {}
     }
 
-    if (adBlockEnabled && !allowlisted && adBlocker && details.resourceType !== 'mainFrame') {
+    if (adBlockEnabled && !siteAllowlisted && !allowlisted && adBlocker && details.resourceType !== 'mainFrame') {
       try {
         const { match, redirect } = adBlocker.match(electronDetailsToRequest(details));
         if (redirect) return callback({ redirectURL: redirect.dataUrl });
@@ -9042,7 +9721,7 @@ app.whenReady().then(async () => {
       } catch (e) {}
     }
 
-    if (adBlockEnabled && !allowlisted) {
+    if (adBlockEnabled && !siteAllowlisted && !allowlisted) {
       const lowerUrl = details.url.toLowerCase();
       for (let i = 0; i < adTrackerPatterns.length; i++) {
         if (lowerUrl.includes(adTrackerPatterns[i])) {
@@ -9082,18 +9761,178 @@ app.whenReady().then(async () => {
     return { origin, host, requestingUrl };
   }
 
+  // Read the installed extension's manifest permissions for its pages.
+  // Returns null when the extension is not installed or its manifest cannot be
+  // read, so the caller denies the request.
+  function extensionPageDeclaredPermissions(extensionId) {
+    if (!/^[a-p]{32}$/i.test(String(extensionId || ''))) return null;
+    try {
+      if (typeof extensionHost === 'undefined' || !extensionHost) return null;
+      let descriptor = null;
+      if (typeof extensionHost.getDescriptor === 'function') descriptor = extensionHost.getDescriptor(extensionId);
+      if (typeof extensionHost.getPermissions === 'function') {
+        const info = extensionHost.getPermissions(extensionId);
+        if (!info) return null;
+        return {
+          id: extensionId,
+          name: (descriptor && descriptor.name) || extensionId,
+          permissions: Array.isArray(info.permissions) ? info.permissions.filter((name) => typeof name === 'string') : []
+        };
+      }
+      if (!descriptor) return null;
+      return { id: extensionId, name: descriptor.name || extensionId, permissions: [] };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Map an Electron permission request to the manifest declaration that covers
+  // it. Returns 'prompt' for sensitive permissions, 'allow' for the rest, or
+  // 'deny' when the manifest does not declare it.
+  function extensionPagePermissionDecision(declared, permission, details) {
+    const permissions = declared && Array.isArray(declared.permissions) ? declared.permissions : [];
+    const has = (name) => permissions.indexOf(name) !== -1;
+    if (permission === 'media') {
+      const types = Array.isArray(details && details.mediaTypes) ? details.mediaTypes : [];
+      const wantsVideo = types.length === 0 || types.indexOf('video') !== -1;
+      const wantsAudio = types.length === 0 || types.indexOf('audio') !== -1;
+      const videoOk = !wantsVideo || has('videoCapture') || has('camera');
+      const audioOk = !wantsAudio || has('audioCapture') || has('microphone');
+      if (types.length === 0 && !videoOk && !audioOk) return 'deny';
+      return videoOk && audioOk ? 'prompt' : 'deny';
+    }
+    if (permission === 'display-capture') return has('desktopCapture') || has('tabCapture') ? 'prompt' : 'deny';
+    if (permission === 'clipboard-read') return has('clipboardRead') || has('clipboard') ? 'prompt' : 'deny';
+    if (permission === 'clipboard-write' || permission === 'clipboard-sanitized-write') {
+      return has('clipboardWrite') || has('clipboard') ? 'prompt' : 'deny';
+    }
+    if (permission === 'notifications') return has('notifications') ? 'allow' : 'deny';
+    if (permission === 'fullscreen') return has('fullscreen') ? 'allow' : 'deny';
+    if (permission === 'pointerLock') return has('pointerLock') ? 'allow' : 'deny';
+    if (permission === 'idle-detection') return has('idle') || has('idle-detection') ? 'allow' : 'deny';
+    if (permission === 'window-management') return has('window-management') || has('windowManagement') ? 'allow' : 'deny';
+    if (permission === 'bluetooth') return has('bluetooth') ? 'allow' : 'deny';
+    if (permission === 'mediaKeySystem') return has('mediaKeySystem') || has('protectedContent') ? 'allow' : 'deny';
+    if (permission === 'nfc') return has('nfc') ? 'allow' : 'deny';
+    return 'deny';
+  }
+
+  function extensionPagePermissionPrompt(permission, details) {
+    const prompt = permissionPrompts.describePermissionRequest(permission, details);
+    if (prompt) return prompt;
+    if (permission === 'clipboard-write' || permission === 'clipboard-sanitized-write') {
+      return { kind: 'clipboard', names: ['clipboard'], choices: ['block', 'allow'] };
+    }
+    return null;
+  }
+
+  // Napture's own pages (the browser chrome, History, Downloads) are trusted
+  // UI, not web content. Their copy buttons can write to the clipboard without
+  // a site prompt. A local file:// page in a tab is still untrusted content.
+  function isNaptureOwnPage(targetWebContents, requestingUrl) {
+    try {
+      const url = String(requestingUrl || '').trim();
+      if (/^napture:\/\//i.test(url)) return true;
+      if (!targetWebContents) return false;
+      if (typeof targetWebContents.getURL === 'function') {
+        const currentUrl = String(targetWebContents.getURL() || '');
+        if (/^napture:\/\//i.test(currentUrl)) return true;
+      }
+      for (const win of browserWindows) {
+        if (!win) continue;
+        if (typeof win.isDestroyed === 'function' && win.isDestroyed()) continue;
+        if (win.webContents === targetWebContents) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function handlePermissionRequest(webContents, permission, callback, details) {
     if (isPermissionPromptWebContents(webContents)) {
       return callback(permission === 'media');
     }
 
+    // Extension pages run on chrome-extension:// and have no web origin.
+    // Only permissions declared in the installed manifest are allowed, and
+    // sensitive ones still go through the user prompt.
+    let extensionPageUrl = '';
+    try {
+      if (details && typeof details.requestingUrl === 'string') extensionPageUrl = details.requestingUrl;
+      if (!extensionPageUrl && details && typeof details.securityOrigin === 'string') extensionPageUrl = details.securityOrigin;
+      if (!extensionPageUrl && webContents && typeof webContents.getURL === 'function') extensionPageUrl = webContents.getURL() || '';
+    } catch (e) {}
+    const extensionPageMatch = /^chrome-extension:\/\/([a-p]{32})(?:[/?#]|$)/i.exec(String(extensionPageUrl || '').trim());
+    if (extensionPageMatch) {
+      const declared = extensionPageDeclaredPermissions(extensionPageMatch[1]);
+      if (!declared) return callback(false);
+      if (permission === 'storage-access' || permission === 'top-level-storage-access') {
+        return callback(getSetting('blockCookies', 'incognito') !== 'all');
+      }
+      const decision = extensionPagePermissionDecision(declared, permission, details);
+      if (decision === 'deny') return callback(false);
+      if (decision === 'allow') return callback(true);
+
+      const prompt = extensionPagePermissionPrompt(permission, details);
+      if (!prompt) return callback(false);
+      const win = getWindowFromWebContents(webContents);
+      if (!win || win.isDestroyed()) return callback(false);
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      const promptOptions = { host: declared.name || declared.id };
+      if (prompt.kind === 'screen') {
+        promptOptions.tabs = listShareableTabs(win, webContents);
+        requestSitePermissionDecision(win, webContents, '', permissionContainerId, prompt, promptOptions)
+          .then((selection) => {
+            if (!selection || !selection.source) {
+              try { callback(false); } catch (e) {}
+              return;
+            }
+            rememberDisplaySelection(webContents, selection);
+            try { callback(true); } catch (e) {}
+          })
+          .catch(() => {
+            try { callback(false); } catch (e) {}
+          });
+        return;
+      }
+      requestSitePermissionDecision(win, webContents, '', permissionContainerId, prompt, promptOptions)
+        .then((granted) => {
+          try { callback(!!granted); } catch (e) {}
+        })
+        .catch(() => {
+          try { callback(false); } catch (e) {}
+        });
+      return;
+    }
+
+    const isClipboardWrite = permission === 'clipboard-write' || permission === 'clipboard-sanitized-write';
+    let requestingUrl = '';
+    try {
+      if (details && typeof details.requestingUrl === 'string') requestingUrl = details.requestingUrl;
+      if (!requestingUrl && details && typeof details.securityOrigin === 'string') requestingUrl = details.securityOrigin;
+    } catch (e) {}
+    if (isClipboardWrite && isNaptureOwnPage(webContents, requestingUrl)) return callback(true);
+
     const { origin, host } = permissionPromptOrigin(permission, details);
     if (!origin || !host) return callback(false);
+
+    // Copy buttons on web pages ask for clipboard-write (writeText asks for
+    // clipboard-sanitized-write). Chromium already checks user activation, so
+    // allow the write without a prompt unless the user blocked clipboard
+    // access for this site.
+    if (isClipboardWrite) {
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      return callback(storedPermissionDecision(origin, ['clipboard'], permissionContainerId) !== 'block');
+    }
 
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
       return callback(blockCookies !== 'all');
     }
+
+    // Fullscreen (including video fullscreen on sites like YouTube) is
+    // requested by Chromium with the user gesture already checked. It has no
+    // site prompt and must stay allowed for web origins.
+    if (permission === 'fullscreen') return callback(true);
 
     const prompt = permissionPrompts.describePermissionRequest(permission, details);
     if (!prompt) return callback(false);
@@ -9173,13 +10012,50 @@ app.whenReady().then(async () => {
   function handlePermissionCheck(webContents, permission, requestingOrigin, details) {
     if (isPermissionPromptWebContents(webContents)) return permission === 'media';
 
+    // Extension pages (chrome-extension://) only get permissions their
+    // installed manifest declares; web origins still need a stored decision
+    // or prompt below.
+    let extensionPageUrl = '';
+    try {
+      if (details && typeof details.requestingUrl === 'string') extensionPageUrl = details.requestingUrl;
+      if (!extensionPageUrl && details && typeof details.securityOrigin === 'string') extensionPageUrl = details.securityOrigin;
+      if (!extensionPageUrl && typeof requestingOrigin === 'string') extensionPageUrl = requestingOrigin;
+      if (!extensionPageUrl && webContents && typeof webContents.getURL === 'function') extensionPageUrl = webContents.getURL() || '';
+    } catch (e) {}
+    const extensionPageMatch = /^chrome-extension:\/\/([a-p]{32})(?:[/?#]|$)/i.exec(String(extensionPageUrl || '').trim());
+    if (extensionPageMatch) {
+      const declared = extensionPageDeclaredPermissions(extensionPageMatch[1]);
+      if (!declared) return false;
+      if (permission === 'storage-access' || permission === 'top-level-storage-access') {
+        return getSetting('blockCookies', 'incognito') !== 'all';
+      }
+      return extensionPagePermissionDecision(declared, permission, details) !== 'deny';
+    }
+
+    const isClipboardWrite = permission === 'clipboard-write' || permission === 'clipboard-sanitized-write';
+    let requestingUrl = '';
+    try {
+      if (details && typeof details.requestingUrl === 'string') requestingUrl = details.requestingUrl;
+      if (!requestingUrl && details && typeof details.securityOrigin === 'string') requestingUrl = details.securityOrigin;
+      if (!requestingUrl && typeof requestingOrigin === 'string') requestingUrl = requestingOrigin;
+    } catch (e) {}
+    if (isClipboardWrite && isNaptureOwnPage(webContents, requestingUrl)) return true;
+
     const { origin, host } = permissionPromptOrigin(permission, details, requestingOrigin);
     if (!origin || !host) return false;
+
+    if (isClipboardWrite) {
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      return storedPermissionDecision(origin, ['clipboard'], permissionContainerId) !== 'block';
+    }
 
     if (permission === 'storage-access' || permission === 'top-level-storage-access') {
       const blockCookies = getSetting('blockCookies', 'incognito');
       return blockCookies !== 'all';
     }
+
+    // Fullscreen is allowed for web origins without a stored decision.
+    if (permission === 'fullscreen') return true;
 
     const prompt = permissionPrompts.describePermissionRequest(permission, details);
     if (!prompt) return false;
@@ -9334,21 +10210,16 @@ app.whenReady().then(async () => {
     targetSession.setDisplayMediaRequestHandler(handleDisplayMediaRequest);
     targetSession.on('will-download', handleWillDownload);
     if (adBlocker) registerAdblockPreload(targetSession);
+    registerCookieConsentPreload(targetSession);
+    networkLimiter.attachSession(targetSession);
 
-    // Cookie sync follows the browser's main profile; container cookie jars are
-    // intentionally local to this device, just like Firefox containers.
-    if (isDefaultSession && targetSession.cookies) {
-      targetSession.cookies.on('changed', () => {
-        if (isImportingCookies) return;
-        scheduleDebouncedSyncPush();
-      });
-    }
   }
 
   configureContainerSession = (targetSession) => configureSession(targetSession, false);
   configureSession(session.defaultSession, true);
 
   // Load any installed Chrome extensions into the default session before tabs open
+  try { startupWindow.setStatus({ subtitle: t('startup_loading_extensions'), status: t('startup_status_loading') }); } catch (e) {}
   try {
     await extensionHost.init();
     // Container tabs render in their own session, so each one needs the same
@@ -9368,6 +10239,8 @@ app.whenReady().then(async () => {
     console.error('Failed to initialize extension host:', e && e.message);
   }
 
+  try { startupWindow.setStatus({ subtitle: t('startup_preparing_interface'), status: t('startup_status_ready') }); } catch (e) {}
+
   // The helper resolves even when the CDM cannot be installed, so an offline
   // first launch still opens the browser.
   await widevineComponentsReady;
@@ -9378,7 +10251,7 @@ app.whenReady().then(async () => {
   try { setupPending = getSetting('onboardingComplete', true) === false; } catch (e) {}
   if (!setupPending || !openOnboardingWindow()) createBrowserWindow();
 
-  // Start background sync listener
+  // Start background sync listener.
   syncEngine.startBackgroundSync();
 
   // The detached-window pool is intentionally not pre-warmed at startup: a
@@ -9415,7 +10288,8 @@ const updater = require('./main/updater')({
   getSettingsWindow: () => settingsWindow,
   getIsImporting: () => isImporting,
   getAppLang: () => appLang,
-  getDevUpdateOverride: () => devConsoleState.fakeUpdateVersion
+  getDevUpdateOverride: () => devConsoleState.fakeUpdateVersion,
+  broadcastToAllRenderers
 });
 
 // Terminal dev console. Only unpackaged runs get it, and startDevConsole skips
@@ -9464,6 +10338,7 @@ app.on('child-process-gone', (event, details) => {
 // Hold the quit open until every session - containers included - has flushed.
 let quitProfileFlushStarted = false;
 app.on('will-quit', (event) => {
+  if (deleteNaptureInProgress) return;
   if (quitProfileFlushStarted) return;
   quitProfileFlushStarted = true;
   event.preventDefault();
@@ -9481,7 +10356,14 @@ app.on('will-quit', (event) => {
   });
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  // Destroying every window during Delete Napture fires window-closed handlers
+  // that call app.quit(). Cancel those quits; the delete handler exits itself
+  // with app.exit(0) after it has removed the data and the app.
+  if (deleteNaptureInProgress) {
+    event.preventDefault();
+    return;
+  }
   appIsQuitting = true;
   saveCurrentSessionFromMain();
   grimoireLink.stop();
@@ -9507,7 +10389,8 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !updater.isUpdating() && !isImporting) {
+  if (deleteNaptureInProgress) return;
+  if (process.platform !== 'darwin' && !updater.isUpdating() && !isImporting && !startupWindow.isOpen()) {
     app.quit();
   }
 });
@@ -9553,6 +10436,7 @@ require('./main/ipc/tabs')({
   hideExtensionPopup,
   hideOmnibarPopup,
   hidePageColorPicker,
+  hideFindBar: (w, options) => findBar.close(w, options),
   hideSuggestionsView,
   initSuggestionsView,
   injectRoundingElements,
@@ -9570,9 +10454,11 @@ require('./main/ipc/tabs')({
   searchHistory,
   setViewBackgroundThrottled,
   setupTabView,
+  maybePromptStoreExtensionInstall,
   stopMediaVideoStream,
   stopSidebarResizeTracking,
   stopTabPlayback,
+  syncGlanceLinkModesForWindow,
   syncMediaStateToWindows,
   tabContainers,
   tabFavicons,
@@ -9592,6 +10478,7 @@ require('./main/ipc/tabs')({
 require('./main/ipc/media')({
   ipcMain,
   BrowserWindow,
+  mediaWatermark,
   FAVICON_IMAGE_CACHE_LIMIT,
   PAGE_MEDIA_HELPERS,
   activeMediaDownloads,

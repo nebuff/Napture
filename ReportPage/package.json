@@ -1,0 +1,13 @@
+{
+  "name": "napture-report-page",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Napture report page (report.napture.xyz): a small onboarding-style issue form and a dependency-free Node server that opens GitHub issues.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}

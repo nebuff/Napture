@@ -62,7 +62,8 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     url,
     defer: !!(options && options.defer),
     title: options && options.title,
-    containerId: options && options.containerId
+    containerId: options && options.containerId,
+    activate: !!(options && options.activate)
   }),
   switchTab: (payload) => ipcRenderer.send('switch-tab', payload),
   toggleMuteTab: (tabId) => ipcRenderer.send('toggle-mute-tab', tabId),
@@ -82,6 +83,28 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     width: info && info.width,
     clientX: info && info.clientX
   }),
+  setAutoHideOpen: (open) => ipcRenderer.send('auto-hide-open', !!open),
+  setAutoHideEdges: (edges) => ipcRenderer.send('auto-hide-edges', Array.isArray(edges) ? edges : []),
+  onAutoHideEdgeHover: (callback) => {
+    const subscription = (event, edge) => callback(edge);
+    ipcRenderer.on('auto-hide-edge-hover', subscription);
+    return () => ipcRenderer.removeListener('auto-hide-edge-hover', subscription);
+  },
+  onAutoHidePointerOverPage: (callback) => {
+    const subscription = () => callback();
+    ipcRenderer.on('auto-hide-pointer-over-page', subscription);
+    return () => ipcRenderer.removeListener('auto-hide-pointer-over-page', subscription);
+  },
+  onAutoHidePointerPosition: (callback) => {
+    const subscription = (event, point) => callback(point);
+    ipcRenderer.on('auto-hide-pointer-position', subscription);
+    return () => ipcRenderer.removeListener('auto-hide-pointer-position', subscription);
+  },
+  onAutoHidePopupOpen: (callback) => {
+    const subscription = (event, open) => callback(!!open);
+    ipcRenderer.on('auto-hide-popup-open', subscription);
+    return () => ipcRenderer.removeListener('auto-hide-popup-open', subscription);
+  },
   setSuggestionsHeight: (height) => ipcRenderer.send('set-suggestions-height', height),
   getSuggestions: (query) => ipcRenderer.invoke('get-suggestions', query),
   updateSuggestionsOverlay: (payload) => ipcRenderer.send('update-suggestions-overlay', payload),
@@ -129,6 +152,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     ipcRenderer.on('update-download-cancelled', subscription);
     return () => ipcRenderer.removeListener('update-download-cancelled', subscription);
   },
+  onUpdateDownloadState: (callback) => {
+    const subscription = (event, data) => callback(data);
+    ipcRenderer.on('update-download-state', subscription);
+    return () => ipcRenderer.removeListener('update-download-state', subscription);
+  },
   // Development console events (check now, force a widget state). Main only
   // sends these from an unpackaged build.
   onDevConsoleEvent: (callback) => {
@@ -165,6 +193,14 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   startMediaVideoStream: (tabId) => ipcRenderer.send('start-media-video-stream', { tabId }),
   stopMediaVideoStream: (tabId) => ipcRenderer.send('stop-media-video-stream', { tabId }),
+  setMediaWatermark: (payload) => {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    ipcRenderer.send('set-media-watermark', {
+      visible: !!data.visible,
+      tabId: data.tabId || null,
+      aspect: Number(data.aspect) || 0
+    });
+  },
   onMediaVideoFrame: (callback) => {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('media-video-frame', subscription);
@@ -350,6 +386,10 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   clearSiteData: (payload) => ipcRenderer.invoke('site-data:clear', payload),
   clearAllSiteData: (containerId) => ipcRenderer.invoke('site-data:clear-all', { containerId }),
   clearPageSiteData: (payload) => ipcRenderer.invoke('page-actions-clear-site-data', payload),
+  getAdblockSiteState: () => ipcRenderer.invoke('adblock:site-state'),
+  setSiteAdblockAllowlist: (payload) => ipcRenderer.invoke('adblock:set-site-allowlist', payload),
+  getBlockAiSiteState: () => ipcRenderer.invoke('block-ai:site-state'),
+  setBlockAiSiteRules: (payload) => ipcRenderer.invoke('block-ai:set-site-features', payload),
   // Link-bar permission badge and the three-dot Permissions submenu.
   getSitePermissions: () => ipcRenderer.invoke('permissions:site'),
   setSitePermission: (payload) => ipcRenderer.invoke('permissions:set', payload),
@@ -358,6 +398,11 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('permission-prompt:show', subscription);
     return () => ipcRenderer.removeListener('permission-prompt:show', subscription);
+  },
+  onShowToast: (callback) => {
+    const subscription = (event, message) => callback(message);
+    ipcRenderer.on('show-toast', subscription);
+    return () => ipcRenderer.removeListener('show-toast', subscription);
   },
   respondPermission: (payload) => ipcRenderer.send('permission-prompt:respond', payload),
   setPermissionPromptHeight: (height) => ipcRenderer.send('permission-prompt:resize', height),
@@ -584,6 +629,9 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   syncNow: () => ipcRenderer.invoke('sync:sync-now'),
   setSyncOption: (options) => ipcRenderer.invoke('sync:set-option', options),
   allowCertificateError: (targetUrl) => ipcRenderer.invoke('allow-certificate-error', targetUrl),
+  netwatchContinue: (targetUrl) => ipcRenderer.invoke('netwatch:continue', targetUrl),
+  openNetWatchBlocklist: () => ipcRenderer.invoke('netwatch:open-blocklist'),
+  getNetworkSpeed: () => ipcRenderer.invoke('network-limiter:get-speed'),
   onClosePopups: (callback) => {
     const subscription = () => callback();
     ipcRenderer.on('close-popups', subscription);
@@ -635,6 +683,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   },
   toggleOmnibarPopup: (payload) => ipcRenderer.send('toggle-omnibar-popup', payload),
   hideOmnibarPopup: () => ipcRenderer.send('hide-omnibar-popup'),
+  hideFindBar: () => ipcRenderer.send('find-bar:close'),
   // Compact Active Widgets menus are rendered in the native popup overlay above
   // the page. Returning true tells the renderer not to fall back to a DOM menu
   // (which the native page view would cover).

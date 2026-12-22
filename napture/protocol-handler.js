@@ -12,6 +12,8 @@ const { getSharedThemeCss } = require('./src/components/shared-ui');
 const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, isProviderSuggestionsEnabled } = require('./suggestions');
 const i18n = require('./i18n');
 const { cspMeta, napturePageCsp } = require('./internal-page-csp');
+const { isCertificateErrorCode } = require('./main/error-pages');
+const netwatch = require('./netwatch');
 
 function t(key, params) {
   let lang = 'en-US';
@@ -24,6 +26,7 @@ function t(key, params) {
 }
 
 const { getLogoDataUrl, getAppVersions } = require('./shared-utils');
+const versioning = require('./versioning');
 
 // Internal pages request the same logo, script, stylesheet and font files on
 // every navigation, and each request used to stat and read the file from disk
@@ -84,7 +87,9 @@ function internalPageHeaders() {
     'Cache-Control': 'no-cache, no-store, must-revalidate',
     'Pragma': 'no-cache',
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer'
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "frame-ancestors 'none'",
+    'X-Frame-Options': 'DENY'
   };
 }
 
@@ -145,6 +150,7 @@ function getRouteFromUrl(requestUrl) {
       if (['suggest'].includes(c)) return 'suggest';
       if (['assets'].includes(c)) return 'assets';
       if (['error'].includes(c)) return 'error';
+      if (['netwatch'].includes(c)) return 'netwatch';
     }
   } catch (e) {}
 
@@ -440,14 +446,21 @@ function handleCustomProtocolRequest(request) {
       });
     }
 
+    if (route === 'netwatch') {
+      const targetUrl = url.searchParams.get('url') || '';
+      const reason = url.searchParams.get('reason') || 'blocklist';
+      const brand = url.searchParams.get('brand') || '';
+      const domain = url.searchParams.get('domain') || '';
+      const html = buildNetWatchPage({ url: targetUrl, reason, brand, domain });
+      return new Response(html, {
+        headers: internalPageHeaders()
+      });
+    }
+
     // Default welcome / new tab page
     const html = buildWelcomePage();
     return new Response(html, {
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        'Pragma': 'no-cache'
-      }
+      headers: internalPageHeaders()
     });
 
   } catch (e) {
@@ -491,7 +504,7 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
   } else if (codeStr === '-109' || descStr.includes('ADDRESS_UNREACHABLE')) {
     title = t('error_address_unreachable');
     message = t('error_address_unreachable_desc');
-  } else if (codeStr.startsWith('-20') || descStr.includes('CERT_') || descStr.includes('SSL_')) {
+  } else if (isCertificateErrorCode(codeStr, descStr)) {
     title = t('error_security_certificate');
     message = t('error_security_certificate_desc');
   } else if (descStr) {
@@ -507,134 +520,459 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
   const safeTitle = escapeHtmlText(title);
   const safeMessage = escapeHtmlText(message);
 
+  const isCertificateError = isCertificateErrorCode(codeStr, descStr);
+  const errorKind = isCertificateError ? 'certificate' : 'network';
+  const detailsLabel = t('error_details_label');
+  const continueWarning = t('error_continue_warning');
+  let theme = 'dark';
+  try { theme = getSetting('theme', 'dark') === 'light' ? 'light' : 'dark'; } catch (e) {}
+  let lang = 'en-US';
+  try { lang = i18n.normalizeLang(getSetting('language', 'en-US') || 'en-US'); } catch (e) {}
+
   const ERROR_PAGE_DATA_JSON = JSON.stringify({
     domain,
     title,
     message,
     reason: rawCode,
-    targetUrl: targetUrl || ''
+    targetUrl: targetUrl || '',
+    kind: errorKind,
+    isCertificateError: isCertificateError
   }).replace(/</g, '\\u003c');
+  const iconSvg = isCertificateError
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 8.82a15 15 0 0 1 4.17-2.65"></path><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"></path><path d="M16 11.85a5 5 0 0 1 2.8 1.45"></path><path d="M5 13a10 10 0 0 1 5.17-2.69"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line><line x1="2" y1="2" x2="22" y2="22"></line></svg>';
+  const continueButton = isCertificateError
+    ? `<button type="button" class="nb-btn error-continue-btn" id="btn-continue"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg><span>${escapeHtmlText(t('error_continue_anyway'))}</span></button>`
+    : '';
+  const certificateNotice = isCertificateError
+    ? `<div class="error-notice" id="error-certificate-warning"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg><span>${escapeHtmlText(continueWarning)}</span></div>`
+    : '';
+
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${escapeHtmlText(lang)}" data-nb-surface="page" data-nb-theme="${theme}" data-error-kind="${errorKind}">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   ${cspMeta(napturePageCsp())}
-  <title>${escapeHtmlText(domain)} — ${escapeHtmlText(title)}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <title>${safeDomain}</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    @font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+    @font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    /* Tokens and components: napture/styles/design-system.css */
+    ${getSharedThemeCss()}
+
+    :root { color-scheme: dark; }
+    html[data-nb-theme="light"] { color-scheme: light; }
+    html, body { min-height: 100%; }
     body {
-      background-color: #12131a;
-      color: #ffffff;
-      font-family: 'Inter', sans-serif;
       min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 24px;
+      padding: var(--nb-space-9);
+      font-family: "Outfit", var(--nb-font-sans);
+      background: var(--nb-bg-app);
+      color: var(--nb-text-primary);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
     }
     .error-card {
-      background: rgba(18, 19, 26, 0.58);
+      width: 100%;
+      max-width: 480px;
+      padding: var(--nb-space-10);
+      align-items: center;
+      gap: 0;
+      text-align: center;
+      background: var(--nb-bg-card);
+      border: 1px solid var(--nb-border);
+      border-radius: 20px;
+      box-shadow: none;
       backdrop-filter: blur(20px) saturate(150%);
       -webkit-backdrop-filter: blur(20px) saturate(150%);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 16px;
-      padding: 36px 32px;
-      max-width: 520px;
-      width: 100%;
-      text-align: center;
-      box-shadow: 0 16px 40px rgba(0,0,0,0.5);
     }
-    .icon-wrap {
-      width: 56px;
-      height: 56px;
-      margin: 0 auto 20px;
-      border-radius: 12px;
-      background: rgba(247, 118, 142, 0.1);
-      border: 1px solid rgba(247, 118, 142, 0.25);
+    .error-icon {
       display: flex;
       align-items: center;
       justify-content: center;
-      color: #f7768e;
+      margin-bottom: var(--nb-space-7);
+      color: var(--nb-text-secondary);
     }
-    h1 { font-family: 'Outfit', sans-serif; font-size: 1.5rem; margin-bottom: 8px; }
-    p { color: #a9b1d6; font-size: 0.95rem; margin-bottom: 20px; line-height: 1.5; }
+    body[data-error-kind="certificate"] .error-icon { color: var(--nb-danger); }
+    .error-icon svg { width: 36px; height: 36px; }
     .domain-badge {
       display: inline-block;
-      background: rgba(127, 140, 255, 0.1);
-      color: #7f8cff;
-      font-family: 'JetBrains Mono', monospace;
-      padding: 4px 10px;
-      border-radius: 6px;
-      margin-bottom: 16px;
-      border: 1px solid rgba(127, 140, 255, 0.2);
       max-width: 100%;
+      margin-bottom: var(--nb-space-5);
+      padding: 4px 10px;
+      border-radius: var(--nb-radius-md);
+      background: var(--nb-bg-selected);
+      color: var(--nb-accent);
+      font-family: var(--nb-font-mono);
+      font-size: var(--nb-text-sm);
+      font-weight: var(--nb-weight-semibold);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .reason-box {
-      background: #101118;
-      border: 1px solid rgba(255,255,255,0.06);
-      border-radius: 8px;
-      padding: 12px;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 0.8rem;
-      color: #565f89;
-      margin-bottom: 24px;
+    .error-card h1 {
+      margin: 0 0 var(--nb-space-4);
+      font-family: "Outfit", var(--nb-font-display);
+      font-size: var(--nb-text-2xl);
+      font-weight: var(--nb-weight-semibold);
+      line-height: var(--nb-leading-tight);
+      letter-spacing: var(--nb-tracking-tight);
+    }
+    .error-message {
+      margin: 0;
+      max-width: 42ch;
+      color: var(--nb-text-secondary);
+      font-size: var(--nb-text-md);
+      line-height: var(--nb-leading-relaxed);
+    }
+    .error-notice {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--nb-space-4);
+      width: 100%;
+      margin-top: var(--nb-space-7);
+      padding: var(--nb-space-5) var(--nb-space-6);
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-lg);
       text-align: left;
-      word-break: break-all;
+      color: var(--nb-text-secondary);
+      font-size: var(--nb-text-sm);
+      line-height: var(--nb-leading-normal);
     }
-    .btn-group { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-    .btn {
-      display: inline-flex;
+    .error-notice svg { width: 16px; height: 16px; margin-top: 2px; flex-shrink: 0; color: var(--nb-warning); }
+    .error-details {
+      width: 100%;
+      margin-top: var(--nb-space-8);
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-xl);
+      text-align: left;
+      overflow: hidden;
+    }
+    .error-details__header {
+      display: flex;
       align-items: center;
-      gap: 8px;
-      font-family: inherit;
-      font-size: 0.88rem;
-      font-weight: 600;
-      padding: 9px 16px;
-      border-radius: 8px;
-      border: 1px solid transparent;
-      cursor: pointer;
-      text-decoration: none;
-      transition: all 0.15s ease;
+      justify-content: space-between;
+      gap: var(--nb-space-4);
+      padding: var(--nb-space-4) var(--nb-space-6);
+      border-bottom: 1px solid var(--nb-border);
+      color: var(--nb-text-muted);
+      font-size: var(--nb-text-2xs);
+      font-weight: var(--nb-weight-semibold);
+      letter-spacing: var(--nb-tracking-wide);
+      text-transform: uppercase;
     }
-    .btn-primary { background: #7f8cff; color: #fff; }
-    .btn-primary:hover { background: #6c7af7; }
-    .btn-warning {
-      background: rgba(247, 118, 142, 0.15);
-      color: #f7768e;
-      border-color: rgba(247, 118, 142, 0.3);
+    .reason-box {
+      padding: var(--nb-space-5) var(--nb-space-6);
+      color: var(--nb-text-secondary);
+      font-family: var(--nb-font-mono);
+      font-size: var(--nb-text-sm);
+      line-height: var(--nb-leading-normal);
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
-    .btn-warning:hover {
-      background: rgba(247, 118, 142, 0.25);
-      color: #ff8b9e;
-      border-color: rgba(247, 118, 142, 0.5);
+    .error-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: var(--nb-space-4);
+      width: 100%;
+      margin-top: var(--nb-space-9);
     }
-    .btn-secondary { background: #1c1d28; color: #a9b1d6; border-color: rgba(255,255,255,0.08); }
-    .btn-secondary:hover { color: #fff; background: #252636; }
+    .error-actions .nb-btn { text-decoration: none; }
+    .error-continue-btn { color: var(--nb-warning); }
+    .error-continue-btn:hover { color: var(--nb-warning); }
+    @media (max-width: 520px) {
+      body { padding: var(--nb-space-7); }
+      .error-card { padding: var(--nb-space-8) var(--nb-space-7); }
+      .error-actions { align-items: stretch; flex-direction: column; }
+      .error-actions .nb-btn { width: 100%; }
+    }
   </style>
 </head>
-<body>
-  <div class="error-card">
-    <div class="icon-wrap">
-      <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+<body data-error-kind="${errorKind}">
+  <main class="error-card nb-card" role="main" aria-labelledby="error-title">
+    <div class="error-icon">${iconSvg}</div>
+    <div class="domain-badge" id="error-domain">${safeDomain}</div>
+    <h1 id="error-title">${safeTitle}</h1>
+    <p class="error-message" id="error-message">${safeMessage}</p>
+    ${certificateNotice}
+    <div class="error-details">
+      <div class="error-details__header"><span>${escapeHtmlText(detailsLabel)}</span></div>
+      <div class="reason-box" id="error-reason">${safeReason}</div>
     </div>
-    <div class="domain-badge" id="error-domain"></div>
-    <h1 id="error-title"></h1>
-    <p id="error-message"></p>
-    <div class="reason-box" id="error-reason"></div>
-    <div class="btn-group">
-      <button class="btn btn-primary" id="btn-retry">${t('error_retry_connection')}</button>
-      <button class="btn btn-warning" id="btn-continue">${t('error_continue_anyway')}</button>
-      <a href="napture://welcome" class="btn btn-secondary">${t('error_go_home')}</a>
+    <div class="error-actions">
+      <button type="button" class="nb-btn nb-btn--primary" id="btn-retry"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><polyline points="21 3 21 8 16 8"></polyline></svg><span>${escapeHtmlText(t('error_retry_connection'))}</span></button>
+      ${continueButton}
     </div>
-  </div>
+  </main>
   <script type="application/json" id="page-data">${ERROR_PAGE_DATA_JSON}</script>
   <script src="napture://pages/error-page.js"></script>
+</body>
+</html>`;
+}
+
+// Napture NetWatch warning screen. It is a napture:// page like the error page,
+// so it loads offline and keeps the browser-chrome bridge for the buttons.
+// Every value that comes from a URL is escaped for its context.
+function buildNetWatchPage({ url: targetUrl, reason, brand, domain }) {
+  let host = String(domain || '').trim().toLowerCase();
+  if (!host && targetUrl) {
+    try { host = new URL(targetUrl).hostname || ''; } catch (e) { host = ''; }
+  }
+
+  const reasonKey = ['blocklist', 'user-blocklist', 'lookalike', 'brand-login', 'scam-iframe'].includes(reason)
+    ? reason
+    : 'blocklist';
+  const brandInfo = netwatch.getBrand(brand);
+  const brandName = brandInfo ? brandInfo.display : '';
+  const brandLabel = brandName || brand || 'a known brand';
+
+  let title = t('netwatch_title_blocklist');
+  let message = t('netwatch_msg_blocklist');
+  let reasonText = t('netwatch_reason_blocklist');
+
+  if (reasonKey === 'user-blocklist') {
+    title = t('netwatch_title_user_blocklist');
+    message = t('netwatch_msg_user_blocklist');
+    reasonText = t('netwatch_reason_user_blocklist');
+  } else if (reasonKey === 'lookalike') {
+    title = brandName ? t('netwatch_title_lookalike', { brand: brandLabel }) : t('netwatch_title_blocklist');
+    message = brandName ? t('netwatch_msg_lookalike', { brand: brandLabel }) : t('netwatch_msg_blocklist');
+    reasonText = t('netwatch_reason_lookalike', { brand: brandLabel });
+  } else if (reasonKey === 'brand-login') {
+    title = brandName ? t('netwatch_title_brand_login', { brand: brandLabel }) : t('netwatch_title_blocklist');
+    message = brandName ? t('netwatch_msg_brand_login', { brand: brandLabel }) : t('netwatch_msg_blocklist');
+    reasonText = t('netwatch_reason_brand_login', { brand: brandLabel });
+  } else if (reasonKey === 'scam-iframe') {
+    title = t('netwatch_title_scam_iframe');
+    message = t('netwatch_msg_scam_iframe');
+    reasonText = t('netwatch_reason_scam_iframe');
+  }
+
+  const safeDomain = escapeHtmlText(host || t('error_unknown_target'));
+  const safeTitle = escapeHtmlText(title);
+  const safeMessage = escapeHtmlText(message);
+  const safeReason = escapeHtmlText(reasonText);
+  const safeKicker = escapeHtmlText(t('netwatch_page_title'));
+  const safeBack = escapeHtmlText(t('netwatch_go_back'));
+  const safeContinue = escapeHtmlText(t('netwatch_continue_anyway'));
+  const safeConfirmText = escapeHtmlText(t('netwatch_confirm_text'));
+  const safeConfirmYes = escapeHtmlText(t('netwatch_confirm_continue'));
+  const safeConfirmCancel = escapeHtmlText(t('netwatch_confirm_cancel'));
+  const safeDetailsLabel = escapeHtmlText(t('netwatch_detail_label'));
+
+  let theme = 'dark';
+  try { theme = getSetting('theme', 'dark') === 'light' ? 'light' : 'dark'; } catch (e) {}
+  let lang = 'en-US';
+  try { lang = i18n.normalizeLang(getSetting('language', 'en-US') || 'en-US'); } catch (e) {}
+
+  const NETWATCH_PAGE_DATA_JSON = JSON.stringify({
+    targetUrl: targetUrl || '',
+    domain: host || '',
+    reason: reasonKey,
+    brand: brandName || ''
+  }).replace(/</g, '\\u003c');
+
+  return `<!DOCTYPE html>
+<html lang="${escapeHtmlText(lang)}" data-nb-surface="page" data-nb-theme="${theme}" data-netwatch-reason="${reasonKey}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  ${cspMeta(napturePageCsp())}
+  <title>${safeKicker} &mdash; ${safeDomain}</title>
+  <style>
+    @font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+    @font-face { font-family: "Outfit"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/outfit-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    /* Tokens and components: napture/styles/design-system.css */
+    ${getSharedThemeCss()}
+
+    :root { color-scheme: dark; }
+    html[data-nb-theme="light"] { color-scheme: light; }
+    html, body { min-height: 100%; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: var(--nb-space-9);
+      font-family: "Outfit", var(--nb-font-sans);
+      background: var(--nb-bg-app);
+      color: var(--nb-text-primary);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+    [hidden] { display: none !important; }
+    .netwatch-card {
+      width: 100%;
+      max-width: 480px;
+      padding: var(--nb-space-10);
+      align-items: center;
+      gap: 0;
+      text-align: center;
+      background: var(--nb-bg-card);
+      border: 1px solid var(--nb-border);
+      border-radius: 20px;
+      box-shadow: none;
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
+    }
+    .netwatch-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: var(--nb-space-6);
+      color: var(--nb-danger);
+      font-size: var(--nb-text-2xs);
+      font-weight: var(--nb-weight-semibold);
+      letter-spacing: var(--nb-tracking-wide);
+      text-transform: uppercase;
+    }
+    .netwatch-kicker svg { width: 14px; height: 14px; }
+    .netwatch-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: var(--nb-space-6);
+      color: var(--nb-danger);
+    }
+    .netwatch-icon svg { width: 36px; height: 36px; }
+    .domain-badge {
+      display: inline-block;
+      max-width: 100%;
+      margin-bottom: var(--nb-space-5);
+      padding: 4px 10px;
+      border-radius: var(--nb-radius-md);
+      background: var(--nb-bg-selected);
+      color: var(--nb-accent);
+      font-family: var(--nb-font-mono);
+      font-size: var(--nb-text-sm);
+      font-weight: var(--nb-weight-semibold);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .netwatch-card h1 {
+      margin: 0 0 var(--nb-space-4);
+      font-family: "Outfit", var(--nb-font-display);
+      font-size: var(--nb-text-2xl);
+      font-weight: var(--nb-weight-semibold);
+      line-height: var(--nb-leading-tight);
+      letter-spacing: var(--nb-tracking-tight);
+    }
+    .netwatch-message {
+      margin: 0;
+      max-width: 42ch;
+      color: var(--nb-text-secondary);
+      font-size: var(--nb-text-md);
+      line-height: var(--nb-leading-relaxed);
+    }
+    .netwatch-details {
+      width: 100%;
+      margin-top: var(--nb-space-8);
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-xl);
+      text-align: left;
+      overflow: hidden;
+    }
+    .netwatch-details__header {
+      padding: var(--nb-space-4) var(--nb-space-6);
+      border-bottom: 1px solid var(--nb-border);
+      color: var(--nb-text-muted);
+      font-size: var(--nb-text-2xs);
+      font-weight: var(--nb-weight-semibold);
+      letter-spacing: var(--nb-tracking-wide);
+      text-transform: uppercase;
+    }
+    .netwatch-reason-box {
+      padding: var(--nb-space-5) var(--nb-space-6);
+      color: var(--nb-text-secondary);
+      font-size: var(--nb-text-sm);
+      line-height: var(--nb-leading-normal);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .netwatch-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: var(--nb-space-4);
+      width: 100%;
+      margin-top: var(--nb-space-9);
+    }
+    .netwatch-actions .nb-btn { text-decoration: none; }
+    .netwatch-continue {
+      padding: 4px 8px;
+      border: none;
+      background: none;
+      color: var(--nb-text-muted);
+      font: inherit;
+      font-size: var(--nb-text-sm);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      cursor: pointer;
+    }
+    .netwatch-continue:hover { color: var(--nb-text-secondary); }
+    .netwatch-confirm {
+      width: 100%;
+      margin-top: var(--nb-space-6);
+      padding: var(--nb-space-5) var(--nb-space-6);
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-lg);
+      background: var(--nb-bg-elevated, var(--nb-bg-card));
+      text-align: left;
+    }
+    .netwatch-confirm__text {
+      margin: 0 0 var(--nb-space-5);
+      color: var(--nb-text-secondary);
+      font-size: var(--nb-text-sm);
+      line-height: var(--nb-leading-normal);
+    }
+    .netwatch-confirm__actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--nb-space-3);
+    }
+    .netwatch-confirm__actions .nb-btn { text-decoration: none; }
+    @media (max-width: 520px) {
+      body { padding: var(--nb-space-7); }
+      .netwatch-card { padding: var(--nb-space-8) var(--nb-space-7); }
+      .netwatch-actions { align-items: stretch; flex-direction: column; }
+      .netwatch-actions .nb-btn { width: 100%; }
+    }
+  </style>
+</head>
+<body data-netwatch-reason="${reasonKey}">
+  <main class="netwatch-card nb-card" role="main" aria-labelledby="netwatch-title">
+    <div class="netwatch-kicker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg><span>${safeKicker}</span></div>
+    <div class="netwatch-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg></div>
+    <div class="domain-badge" id="netwatch-domain">${safeDomain}</div>
+    <h1 id="netwatch-title">${safeTitle}</h1>
+    <p class="netwatch-message" id="netwatch-message">${safeMessage}</p>
+    <div class="netwatch-details">
+      <div class="netwatch-details__header"><span>${safeDetailsLabel}</span></div>
+      <div class="netwatch-reason-box" id="netwatch-reason">${safeReason}</div>
+    </div>
+    <div class="netwatch-actions">
+      <button type="button" class="nb-btn nb-btn--primary" id="btn-back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg><span>${safeBack}</span></button>
+      <button type="button" class="netwatch-continue" id="btn-continue">${safeContinue}</button>
+    </div>
+    <div class="netwatch-confirm" id="netwatch-confirm" hidden>
+      <p class="netwatch-confirm__text" id="netwatch-confirm-text">${safeConfirmText}</p>
+      <div class="netwatch-confirm__actions">
+        <button type="button" class="nb-btn nb-btn--danger" id="btn-continue-confirm">${safeConfirmYes}</button>
+        <button type="button" class="nb-btn" id="btn-continue-cancel">${safeConfirmCancel}</button>
+      </div>
+    </div>
+  </main>
+  <script type="application/json" id="page-data">${NETWATCH_PAGE_DATA_JSON}</script>
+  <script src="napture://pages/netwatch-page.js"></script>
 </body>
 </html>`;
 }
@@ -822,8 +1160,12 @@ ${'      <input type="text" name="q" id="si" placeholder="' + t('welcome_search_
 
 function buildAboutPage() {
   const { naptureVersion, newebChromiumVersion } = getAppVersions();
-  const logoDataUrl = getLogoDataUrl();
+  const release = versioning.getVersionInfo(naptureVersion);
+  const plainVersion = naptureVersion.replace(/^v/, '');
+  const logoDataUrl = release.iconDataUrl || getLogoDataUrl();
   const logoImgSrc = logoDataUrl || 'napture://logo';
+  const appName = versioning.escapeHtmlText(release.hasName ? release.displayName : 'Napture');
+  const versionText = versioning.escapeHtmlText(plainVersion);
 
   return [
     '<!DOCTYPE html>',
@@ -984,13 +1326,13 @@ function buildAboutPage() {
     '<body>',
     '<script src="napture://pages/about-page.js"></script>',
     '<div class="about-card">',
-    '  <img src="' + logoImgSrc + '" alt="' + t('napture_logo') + '" class="app-logo">',
-    '  <h1 class="app-name">Napture</h1>',
+    '  <img src="' + versioning.escapeHtmlText(logoImgSrc) + '" alt="' + t('napture_logo') + '" class="app-logo">',
+    '  <h1 class="app-name">' + appName + '</h1>',
     '  <p class="app-subtitle"></p>',
     '  <div class="version-list">',
     '    <div class="version-item">',
     '      <span class="version-label">' + t('about_napture_version') + '</span>',
-    '      <span class="version-value">v' + naptureVersion.replace(/^v/, '') + '</span>',
+    '      <span class="version-value">v' + versionText + '</span>',
     '    </div>',
     '    <div class="version-item">',
     '      <span class="version-label">Neweb-Chromium</span>',
@@ -1015,6 +1357,7 @@ function buildKeyboardPage() {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
+    cspMeta(napturePageCsp()),
     '<title>' + t('keyboard_shortcuts_page_title') + '</title>',
     '<link rel="preconnect" href="https://fonts.googleapis.com">',
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
@@ -1191,6 +1534,7 @@ module.exports = {
   registerCustomProtocols,
   setupProtocolHandlers,
   buildWebErrorPage,
+  buildNetWatchPage,
   buildForceUpdatePage,
   getRouteFromUrl,
   handleCustomProtocolRequest

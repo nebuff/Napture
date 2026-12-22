@@ -6,6 +6,7 @@ const path = require('path');
 const {
   detectWindowMaterial,
   getWindowMaterialOptions,
+  getWindowMaterialThemeSource,
   shouldAttemptX11Blur
 } = require('../../napture/window-material');
 const {
@@ -53,6 +54,13 @@ describe('Window material detection', () => {
       vibrancy: 'under-window',
       visualEffectState: 'active'
     });
+    expect(getWindowMaterialThemeSource(support)).toBe('dark');
+  });
+
+  it('keeps the system native theme on other window materials', () => {
+    expect(getWindowMaterialThemeSource(detectLinux())).toBe('system');
+    expect(getWindowMaterialThemeSource(detectWindowMaterial({ platform: 'win32', release: '10.0.22621' }))).toBe('system');
+    expect(getWindowMaterialThemeSource(detectWindowMaterial({ platform: 'freebsd' }))).toBe('system');
   });
 
   it('enables KDE blur through X11 when xprop is available', () => {

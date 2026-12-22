@@ -29,6 +29,9 @@ const argValue = (name) => {
 // Set only when this page is the page of a glance window. It may not open
 // another glance, and it gets the other side of the same handshake below.
 const glanceId = argValue('napture-glance-id');
+// True in a pinned or bookmarked tab: hyperlinks to another domain open in
+// a glance instead of leaving the tab or opening a new tab.
+let glanceLinkMode = false;
 // The glance window only gets the opener origin. The main process sends the
 // full opener URL later only when this page shares that origin.
 let glanceOpenerOrigin = '';
@@ -83,6 +86,41 @@ function installGlanceLinks(bridge) {
 
     const originOf = (url) => {
       try { return new URL(url).origin; } catch (e) { return ''; }
+    };
+    const domainOf = (url) => {
+      try {
+        const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+        if (!host) return '';
+        if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return host;
+        const parts = host.split('.').filter(Boolean);
+        if (parts.length <= 2) return host;
+        const suffix2 = parts.slice(-2).join('.');
+        if (/^(co|com|org|net|gov|edu|ac|ne|or|go)\.[a-z]{2}$/.test(suffix2)) return parts.slice(-3).join('.');
+        return suffix2;
+      } catch (e) {
+        return '';
+      }
+    };
+    const unwrapRedirectLink = (url) => {
+      try {
+        const parsed = new URL(url);
+        const host = parsed.hostname.toLowerCase();
+        if (/(^|\.)google\.[a-z]+(\.[a-z]+)?$/i.test(host) && parsed.pathname === '/url') {
+          const target = parsed.searchParams.get('url') || parsed.searchParams.get('q');
+          if (target && /^https?:\/\//i.test(target)) return target;
+        }
+        const isDuckDuckGo = host === 'duckduckgo.com' || host.endsWith('.duckduckgo.com');
+        if (isDuckDuckGo && parsed.pathname === '/l/') {
+          const target = parsed.searchParams.get('uddg');
+          if (target && /^https?:\/\//i.test(target)) return target;
+        }
+      } catch (e) {}
+      return url;
+    };
+    const sameDomain = (urlA, urlB) => {
+      const a = domainOf(urlA);
+      const b = domainOf(urlB);
+      return !!a && a === b;
     };
 
     const createHandle = (id, url) => {
@@ -150,18 +188,38 @@ function installGlanceLinks(bridge) {
     markedOpen.__naptureScriptOpen = true;
     try { window.open = markedOpen; } catch (e) {}
 
-    // shift+click on a link shows the link in a glance instead of leaving the
-    // page. The page's own click handlers must not run as well, so this runs in
-    // the capture phase and stops the event once it has decided.
+    // A click on a link shows it in a glance instead of leaving the page when
+    // Shift is held or when the tab is pinned or bookmarked. The page's own
+    // click handlers must not run as well, so this runs in the capture phase
+    // and stops the event once it has decided.
     const openLinkInGlance = (event) => {
-      if (!event || event.defaultPrevented || event.button !== 0 || !event.shiftKey) return;
+      if (!event || event.defaultPrevented || event.button !== 0) return;
+      let pinnedOrBookmarked = false;
+      try {
+        pinnedOrBookmarked = !!(bridgeApi && typeof bridgeApi.linkMode === 'function' && bridgeApi.linkMode());
+      } catch (e) {
+        pinnedOrBookmarked = false;
+      }
+      if (!event.shiftKey && !pinnedOrBookmarked) return;
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       const target = event.target;
       const anchor = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
       if (!anchor) return;
+      try { if (anchor.hasAttribute && anchor.hasAttribute('download')) return; } catch (e) {}
       let absoluteUrl = '';
       try { absoluteUrl = new URL(anchor.getAttribute('href') || '', document.baseURI).href; } catch (e2) { return; }
       if (!/^https?:/i.test(absoluteUrl)) return;
+      // A link to the same document only scrolls; it does not leave the page.
+      try {
+        const current = new URL(window.location.href);
+        const next = new URL(absoluteUrl);
+        if (current.href.split('#')[0] === next.href.split('#')[0]) return;
+      } catch (e4) {}
+      const redirectTarget = unwrapRedirectLink(absoluteUrl);
+      // In a pinned or bookmarked tab a link on the same domain stays in the
+      // tab; only another domain opens in a glance. Shift+click always glances.
+      if (!event.shiftKey && sameDomain(redirectTarget, window.location.href)) return;
+      if (redirectTarget && /^https?:/i.test(redirectTarget)) absoluteUrl = redirectTarget;
       if (!bridgeApi || typeof bridgeApi.openLink !== 'function') return;
       let source = null;
       try {
@@ -351,9 +409,20 @@ if (glanceId) {
   });
 } else {
   try {
+    glanceLinkMode = ipcRenderer.sendSync('glance:link-mode') === true;
+  } catch (e) {
+    glanceLinkMode = false;
+  }
+  try {
+    ipcRenderer.on('glance-link-mode', (event, enabled) => {
+      glanceLinkMode = enabled === true;
+    });
+  } catch (e) {}
+  try {
     contextBridge.exposeInMainWorld('__naptureGlanceBridge', {
       open: (url, target, features, source) => ipcRenderer.sendSync('glance:open', { url, target, features, source }),
       openLink: (url, source) => ipcRenderer.send('glance:open-link', { url, source }),
+      linkMode: () => glanceLinkMode,
       navigate: (id, url) => ipcRenderer.send('glance:navigate', { id, url }),
       post: (id, data, targetOrigin) => ipcRenderer.send('glance:post', { id, data, targetOrigin }),
       close: (id) => ipcRenderer.send('glance:close', { id }),
@@ -372,8 +441,12 @@ if (glanceId) {
     } catch (e) {}
   });
 
+  // Register NetWatch before glance links so a click on a bad link is caught
+  // first and shows the warning page instead of opening a glance.
+  try { installNetWatchGuard(); } catch (e) {}
   installGlanceLinks(contextBridge);
 }
+try { installNetWatchGuard(); } catch (e) {}
 
 // ---- YouTube video ads (issue #161) ----
 // YouTube plays pre-rolls and mid-rolls from the same host and the same player
@@ -494,6 +567,32 @@ const isExtensionPage = () => {
   }
 };
 
+// Extension service workers cannot reach the tab bridge. Actions they queue in
+// extension storage (tabs.create, windows.create, openOptionsPage) are read
+// here while an extension page is open and forwarded to the main process.
+const OPEN_REQUESTS_KEY = '__napture_open_requests_v1';
+let openRequestsTimer = null;
+function consumeOpenRequests() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  const code = '(function(){try{var c=window.chrome;if(!c||!c.storage||!c.storage.local)return;' +
+    'var key=' + JSON.stringify(OPEN_REQUESTS_KEY) + ';' +
+    'c.storage.local.get(key,function(data){var list=data&&data[key];if(!Array.isArray(list)||!list.length)return;' +
+    'try{var clear={};clear[key]=[];c.storage.local.set(clear);}catch(e){}' +
+    'var b=window.__naptureExtensionTabs;if(!b)return;' +
+    'for(var i=0;i<list.length;i++){var req=list[i];try{' +
+    'if(!req)continue;' +
+    'if(req.kind==="options"&&typeof b.openOptionsPage==="function")b.openOptionsPage();' +
+    'else if(req.kind==="window"&&typeof b.createWindow==="function")b.createWindow(req.payload||{});' +
+    'else if(req.kind==="tab"&&typeof b.create==="function")b.create(req.payload||{});' +
+    '}catch(e){}}});}catch(e){}})();';
+  try { webFrame.executeJavaScript(code).catch(() => {}); } catch (e) {}
+}
+function startOpenRequestConsumer() {
+  if (openRequestsTimer) return;
+  consumeOpenRequests();
+  openRequestsTimer = setInterval(consumeOpenRequests, 300);
+}
+
 // Keep in sync with napture/extension-api-shim.js and
 // napture/extension-popup-preload.js. Extension pages (settings, dashboards)
 // read these APIs too, and Electron leaves several of them undefined.
@@ -558,6 +657,31 @@ function installNaptureExtensionApiShim() {
       return callbackThen(callback, false);
     }
   });
+  // Chrome opens the extension's options page through runtime.openOptionsPage.
+  // Electron leaves it missing, so Settings buttons in extension popups and
+  // pages called that throw and look dead. Route it to the main process, which
+  // reads the manifest and opens the page in a Napture tab.
+  const runtimeApi = api.runtime || null;
+  if (runtimeApi && (!runtimeApi.openOptionsPage || runtimeApi.openOptionsPage.__naptureShim !== true)) {
+    const openOptionsPage = function (callback) {
+      let pending;
+      try {
+        const bridge = typeof window !== 'undefined' ? window.__naptureExtensionTabs : null;
+        pending = bridge && typeof bridge.openOptionsPage === 'function'
+          ? Promise.resolve(bridge.openOptionsPage())
+          : Promise.reject(new Error('Napture extension bridge unavailable'));
+      } catch (e) {
+        pending = Promise.reject(e);
+      }
+      if (typeof callback === 'function') {
+        pending.then(() => { try { callback(); } catch (e) {} }, () => { try { callback(); } catch (e) {} });
+        return Promise.resolve();
+      }
+      return pending;
+    };
+    try { Object.defineProperty(openOptionsPage, '__naptureShim', { value: true }); } catch (e) {}
+    try { runtimeApi.openOptionsPage = openOptionsPage; } catch (e) {}
+  }
   ensure('commands', {
     getAll(callback) {
       return callbackThen(callback, []);
@@ -1132,6 +1256,26 @@ function installExtensionChromeShim() {
 
       stable.tabs = buildTabs(stable.tabs, previous && previous.tabs);
       stable.windows = buildWindows(stable.windows, previous && previous.windows);
+      const runtime = stable.runtime || (stable.runtime = {});
+      if (!runtime.openOptionsPage || runtime.openOptionsPage.__naptureShim !== true) {
+        const openOptionsPage = function (callback) {
+          let pending;
+          try {
+            pending = bridge && typeof bridge.openOptionsPage === 'function'
+              ? Promise.resolve(bridge.openOptionsPage())
+              : Promise.reject(new Error('Napture extension bridge unavailable'));
+          } catch (e) {
+            pending = Promise.reject(e);
+          }
+          if (typeof callback === 'function') {
+            pending.then(() => { try { callback(); } catch (e) {} }, () => { try { callback(); } catch (e) {} });
+            return Promise.resolve();
+          }
+          return pending;
+        };
+        try { Object.defineProperty(openOptionsPage, '__naptureShim', { value: true }); } catch (e) {}
+        try { runtime.openOptionsPage = openOptionsPage; } catch (e) {}
+      }
 
       try {
         Object.defineProperty(window, 'chrome', {
@@ -1181,7 +1325,8 @@ if (isExtensionPage()) {
       createWindow: (options) => ipcRenderer.invoke('extensions:windows-create', options || {}),
       getAllWindows: (options) => ipcRenderer.invoke('extensions:windows-get-all', options || {}),
       getWindow: (id, options) => ipcRenderer.invoke('extensions:windows-get', { id, options: options || {} }),
-      getLastFocusedWindow: (options) => ipcRenderer.invoke('extensions:windows-get-last-focused', options || {})
+      getLastFocusedWindow: (options) => ipcRenderer.invoke('extensions:windows-get-last-focused', options || {}),
+      openOptionsPage: () => ipcRenderer.invoke('extensions:open-options-page')
     });
   } catch (e) {
     console.error('Failed to expose extension tab bridge:', e && e.message);
@@ -1198,45 +1343,77 @@ if (isExtensionPage()) {
   function installEarlyExtensionTabs() {
     try {
       if (window.chrome && window.chrome.tabs) {
-        const callBridge = (method, args) => new Promise((resolve, reject) => {
-          let attempts = 0;
-          const run = () => {
-            const bridge = window.__naptureExtensionTabs;
-            if (bridge && typeof bridge[method] === 'function') {
-              try { Promise.resolve(bridge[method].apply(bridge, args)).then(resolve, reject); }
-              catch (e) { reject(e); }
-              return;
-            }
-            if (++attempts > 1000) { reject(new Error('Napture extension bridge unavailable')); return; }
-            setTimeout(run, 10);
-          };
-          run();
-        });
+        // Chrome's extension APIs take an optional callback. webextension-polyfill
+        // (used by Proton Pass and Bitwarden) always calls them callback-style and
+        // ignores the return value, so callbacks must fire or every awaited tabs
+        // and windows call hangs and looks like a dead button.
+        const callBridge = (method, args, callback) => {
+          const done = typeof callback === 'function' ? callback : null;
+          const promise = new Promise((resolve, reject) => {
+            let attempts = 0;
+            const run = () => {
+              const bridge = window.__naptureExtensionTabs;
+              if (bridge && typeof bridge[method] === 'function') {
+                try {
+                  Promise.resolve(bridge[method].apply(bridge, args)).then(
+                    (value) => {
+                      if (done) { try { done(value); } catch (e) {} }
+                      resolve(value);
+                    },
+                    (err) => {
+                      if (done) { try { done(undefined); } catch (e) {} }
+                      reject(err);
+                    }
+                  );
+                } catch (e) {
+                  if (done) { try { done(undefined); } catch (err) {} }
+                  reject(e);
+                }
+                return;
+              }
+              if (++attempts > 1000) {
+                if (done) { try { done(undefined); } catch (e) {} }
+                reject(new Error('Napture extension bridge unavailable'));
+                return;
+              }
+              setTimeout(run, 10);
+            };
+            run();
+          });
+          // Callback-only callers ignore the promise; keep them from throwing an
+          // unhandled rejection when a bridge call fails.
+          if (done) promise.catch(() => {});
+          return promise;
+        };
         const mark = (fn) => {
           try { Object.defineProperty(fn, '__naptureShim', { value: true }); } catch (e) {}
           return fn;
         };
         const tabs = window.chrome.tabs;
-        tabs.create = mark((props) => callBridge('create', [props || {}]));
-        tabs.query = mark((query) => callBridge('query', [query || {}]));
-        tabs.update = mark((id, props) => callBridge('update', [id, props || {}]));
-        tabs.get = mark((id) => callBridge('get', [id]));
-        tabs.reload = mark((id) => callBridge('reload', [id]));
+        tabs.create = mark((props, callback) => callBridge('create', [props || {}], callback));
+        tabs.query = mark((query, callback) => callBridge('query', [query || {}], callback));
+        tabs.update = mark((id, props, callback) => callBridge('update', [id, props || {}], callback));
+        tabs.get = mark((id, callback) => callBridge('get', [id], callback));
+        tabs.reload = mark((id, callback) => callBridge('reload', [id], callback));
         // Chrome returns undefined when the caller is not a tab (popup), which
         // extensions such as Bitwarden use to tell a popup apart from a tab.
-        tabs.getCurrent = mark(() => callBridge('getCurrent', []));
+        tabs.getCurrent = mark((callback) => callBridge('getCurrent', [], callback));
         const windows = window.chrome.windows || (window.chrome.windows = {});
         const windowOptions = (options) => (options && typeof options === 'object' ? options : {});
-        windows.update = mark((id, props) => callBridge('updateWindow', [id, props || {}]));
-        windows.create = mark((options) => callBridge('createWindow', [windowOptions(options)]));
-        windows.getAll = mark((options) => callBridge('getAllWindows', [windowOptions(options)]));
-        windows.get = mark((id, options) => callBridge('getWindow', [id, windowOptions(options)]));
-        windows.getCurrent = mark((options) => callBridge('getWindow', [-2, windowOptions(options)]));
-        windows.getLastFocused = mark((options) => callBridge('getLastFocusedWindow', [windowOptions(options)]));
+        windows.update = mark((id, props, callback) => callBridge('updateWindow', [id, props || {}], callback));
+        windows.create = mark((options, callback) => callBridge('createWindow', [windowOptions(options)], callback));
+        windows.getAll = mark((options, callback) => callBridge('getAllWindows', [windowOptions(options)], callback));
+        windows.get = mark((id, options, callback) => callBridge('getWindow', [id, windowOptions(options)], callback));
+        windows.getCurrent = mark((options, callback) => callBridge('getWindow', [-2, windowOptions(options)], callback));
+        windows.getLastFocused = mark((options, callback) => callBridge('getLastFocusedWindow', [windowOptions(options)], callback));
         windows.WINDOW_ID_NONE = -1;
         windows.WINDOW_ID_CURRENT = -2;
         for (const eventName of ['onFocusChanged', 'onCreated', 'onRemoved', 'onBoundsChanged']) {
           if (!windows[eventName]) windows[eventName] = { addListener() {}, removeListener() {}, hasListener() { return false; } };
+        }
+        const runtime = window.chrome.runtime || (window.chrome.runtime = {});
+        if (typeof runtime.openOptionsPage !== 'function' || !runtime.openOptionsPage.__naptureShim) {
+          runtime.openOptionsPage = mark((callback) => callBridge('openOptionsPage', [], callback));
         }
       }
     } catch (e) {}
@@ -1272,6 +1449,7 @@ if (isExtensionPage()) {
   };
   setTimeout(refreshPermissionsShim, 400);
   setInterval(refreshPermissionsShim, 2000);
+  try { startOpenRequestConsumer(); } catch (e) {}
 }
 
 const isInternalPage = () => {
@@ -1329,7 +1507,8 @@ if (isInternalPage()) {
         url,
         defer: !!(options && options.defer),
         title: options && options.title,
-        containerId: options && options.containerId
+        containerId: options && options.containerId,
+        activate: !!(options && options.activate)
       }),
       switchTab: (payload) => ipcRenderer.send('switch-tab', payload),
       toggleMuteTab: (tabId) => ipcRenderer.send('toggle-mute-tab', tabId),
@@ -1379,6 +1558,11 @@ if (isInternalPage()) {
         const subscription = () => callback();
         ipcRenderer.on('update-download-cancelled', subscription);
         return () => ipcRenderer.removeListener('update-download-cancelled', subscription);
+      },
+      onUpdateDownloadState: (callback) => {
+        const subscription = (event, data) => callback(data);
+        ipcRenderer.on('update-download-state', subscription);
+        return () => ipcRenderer.removeListener('update-download-state', subscription);
       },
       controlMedia: (action, value) => ipcRenderer.send('control-media', { action, value }),
       getActiveMediaInfo: () => ipcRenderer.invoke('get-active-media-info'),
@@ -1526,6 +1710,8 @@ if (isInternalPage()) {
       getSiteData: (containerId) => ipcRenderer.invoke('site-data:list', { containerId }),
       clearSiteData: (payload) => ipcRenderer.invoke('site-data:clear', payload),
       clearAllSiteData: (containerId) => ipcRenderer.invoke('site-data:clear-all', { containerId }),
+      setSiteAdblockAllowlist: (payload) => ipcRenderer.invoke('adblock:set-site-allowlist', payload),
+      setBlockAiSiteRules: (payload) => ipcRenderer.invoke('block-ai:set-site-features', payload),
       onContainersChanged: (callback) => {
         const subscription = (event, state) => callback(state);
         ipcRenderer.on('containers-changed', subscription);
@@ -1631,6 +1817,7 @@ if (isInternalPage()) {
       clearBrowsingData: (options) => ipcRenderer.invoke('clear-browsing-data', options),
       resetAllSettings: () => ipcRenderer.invoke('reset-all-settings'),
       resetAllData: () => ipcRenderer.invoke('reset-all-data'),
+      deleteNapture: (confirmation) => ipcRenderer.invoke('delete-napture', confirmation),
       onResetAllCompleted: (callback) => {
         const subscription = (event, data) => callback(data);
         ipcRenderer.on('reset-all-completed', subscription);
@@ -1714,6 +1901,9 @@ if (isInternalPage()) {
       syncNow: () => ipcRenderer.invoke('sync:sync-now'),
       setSyncOption: (options) => ipcRenderer.invoke('sync:set-option', options),
       allowCertificateError: (targetUrl) => ipcRenderer.invoke('allow-certificate-error', targetUrl),
+      netwatchContinue: (targetUrl) => ipcRenderer.invoke('netwatch:continue', targetUrl),
+      openNetWatchBlocklist: () => ipcRenderer.invoke('netwatch:open-blocklist'),
+      getNetworkSpeed: () => ipcRenderer.invoke('network-limiter:get-speed'),
       onClosePopups: (callback) => {
         const subscription = () => callback();
         ipcRenderer.on('close-popups', subscription);
@@ -1766,6 +1956,250 @@ if (isInternalPage()) {
   } catch (e) {}
 }
 
+// Napture NetWatch page guard for web pages. It stops clicks on links to a bad
+// or lookalike domain, hides embedded frames from those domains and shows a
+// small notice bar, and reports a visible password form that claims a brand on
+// another domain so the main process can show the warning page. Normal pages
+// are not changed: the click check is a fast in-memory lookup.
+// var so the early call above can reach it before this line runs.
+var netwatchGuardInstalled = false;
+function installNetWatchGuard() {
+  if (netwatchGuardInstalled) return;
+  let protocol = '';
+  try { protocol = window.location.protocol; } catch (e) { return; }
+  if (protocol !== 'http:' && protocol !== 'https:') return;
+  if (typeof document === 'undefined') return;
+  netwatchGuardInstalled = true;
+
+  const checkUrl = (url) => {
+    try {
+      const result = ipcRenderer.sendSync('netwatch:check-url-sync', url);
+      return result && result.suspicious ? result : null;
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const resolveHref = (raw) => {
+    try {
+      const parsed = new URL(raw, window.location.href);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.href;
+    } catch (e) {
+      return '';
+    }
+  };
+
+  // Stop a link click on a bad target before the page navigates.
+  document.addEventListener('click', (event) => {
+    if (!event || event.defaultPrevented) return;
+    if (typeof event.button === 'number' && event.button !== 0) return;
+    let anchor = null;
+    try {
+      const target = event.target;
+      anchor = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
+    } catch (e) {
+      anchor = null;
+    }
+    if (!anchor) return;
+    const targetAttr = String(anchor.getAttribute('target') || '').toLowerCase();
+    if (targetAttr && targetAttr !== '_self' && targetAttr !== '_top' && targetAttr !== '_parent') return;
+    const href = resolveHref(anchor.getAttribute('href') || anchor.href || '');
+    if (!href) return;
+    const result = checkUrl(href);
+    if (!result) return;
+    if (typeof event.preventDefault === 'function') event.preventDefault();
+    if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+    else if (typeof event.stopPropagation === 'function') event.stopPropagation();
+    try { ipcRenderer.send('netwatch:show-warning', { url: href, reason: result.reason }); } catch (e) {}
+  }, true);
+
+  // Embedded frames from a bad or lookalike domain are hidden and noted in a
+  // small bar drawn in a closed shadow root so page CSS cannot touch it.
+  const blockedFrameDomains = new Set();
+  let bannerHost = null;
+  let bannerMessage = null;
+
+  const showBanner = () => {
+    try {
+      const root = document.documentElement || document.body;
+      if (!root) return;
+      if (!bannerHost || !bannerHost.isConnected) {
+        bannerHost = document.createElement('div');
+        bannerHost.id = 'napture-netwatch-banner';
+        bannerHost.style.cssText = 'all: initial; position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;';
+        const shadow = typeof bannerHost.attachShadow === 'function'
+          ? bannerHost.attachShadow({ mode: 'closed' })
+          : bannerHost;
+        const bar = document.createElement('div');
+        bar.style.cssText = 'display:flex;align-items:center;gap:12px;padding:10px 14px;background:#2a1618;color:#ffe9e9;font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;border-bottom:1px solid #6b2b31;box-shadow:0 2px 12px rgba(0,0,0,.35);';
+        const text = document.createElement('div');
+        text.style.cssText = 'flex:1;min-width:0;overflow-wrap:anywhere;';
+        const title = document.createElement('strong');
+        title.textContent = 'Napture NetWatch';
+        bannerMessage = document.createElement('span');
+        bannerMessage.style.cssText = 'margin-left:6px;color:#ffc9c9;';
+        text.appendChild(title);
+        text.appendChild(bannerMessage);
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.textContent = 'Go back to safety';
+        back.style.cssText = 'flex-shrink:0;padding:5px 10px;border:1px solid #8a3a42;border-radius:8px;background:#4a2227;color:#fff;font:inherit;cursor:pointer;';
+        back.addEventListener('click', () => {
+          try {
+            if (window.history.length > 1) window.history.back();
+            else window.location.replace('napture://welcome');
+          } catch (e) {}
+        });
+        const dismiss = document.createElement('button');
+        dismiss.type = 'button';
+        dismiss.textContent = 'Dismiss';
+        dismiss.style.cssText = 'flex-shrink:0;padding:5px 10px;border:1px solid transparent;border-radius:8px;background:transparent;color:#ffc9c9;font:inherit;cursor:pointer;';
+        dismiss.addEventListener('click', () => { try { bannerHost.remove(); } catch (e) {} });
+        bar.appendChild(text);
+        bar.appendChild(back);
+        bar.appendChild(dismiss);
+        shadow.appendChild(bar);
+        root.appendChild(bannerHost);
+      }
+      if (bannerMessage) {
+        const list = Array.from(blockedFrameDomains);
+        bannerMessage.textContent = 'Blocked a dangerous embedded frame' + (list.length ? ' from ' + list.join(', ') : '') + '. This page may be a scam.';
+      }
+    } catch (e) {}
+  };
+
+  const hideFrame = (frame) => {
+    try {
+      frame.setAttribute('data-napture-netwatch-blocked', '1');
+      frame.style.setProperty('display', 'none', 'important');
+      frame.style.setProperty('visibility', 'hidden', 'important');
+    } catch (e) {}
+  };
+
+  const scanIframes = () => {
+    let frames;
+    try { frames = document.querySelectorAll('iframe[src], frame[src]'); } catch (e) { return; }
+    if (!frames || !frames.length) return;
+    let changed = false;
+    for (let i = 0; i < frames.length; i += 1) {
+      const frame = frames[i];
+      if (!frame || frame.getAttribute('data-napture-netwatch-blocked') === '1') continue;
+      const href = resolveHref(frame.getAttribute('src') || '');
+      if (!href) continue;
+      const result = checkUrl(href);
+      if (!result) continue;
+      hideFrame(frame);
+      const label = result.domain || href;
+      if (label && !blockedFrameDomains.has(label)) {
+        blockedFrameDomains.add(label);
+        changed = true;
+      }
+    }
+    if (changed) showBanner();
+  };
+
+  // A visible password input whose form or title names a brand is reported to
+  // the main process, which decides whether to show the warning page.
+  let lastReportSig = '';
+  const collectFormText = (input) => {
+    const parts = [];
+    try {
+      if (input.getAttribute) {
+        for (const attr of ['placeholder', 'aria-label', 'name', 'id', 'title', 'autocomplete']) {
+          const value = input.getAttribute(attr);
+          if (value) parts.push(value);
+        }
+      }
+      let form = null;
+      try { form = input.closest ? input.closest('form') : null; } catch (e) { form = null; }
+      if (form) {
+        const text = String(form.innerText || form.textContent || '').trim();
+        if (text) parts.push(text.slice(0, 2000));
+      } else {
+        let ancestor = input.parentElement;
+        let depth = 0;
+        while (ancestor && depth < 3) {
+          const text = String(ancestor.innerText || ancestor.textContent || '').trim();
+          if (text) parts.push(text.slice(0, 600));
+          ancestor = ancestor.parentElement;
+          depth += 1;
+        }
+      }
+    } catch (e) {}
+    return parts.join(' ').slice(0, 4000);
+  };
+
+  const scanPasswordClaims = () => {
+    let inputs;
+    try { inputs = document.querySelectorAll('input[type="password"]'); } catch (e) { return; }
+    if (!inputs || !inputs.length) return;
+    let text = '';
+    for (let i = 0; i < inputs.length; i += 1) {
+      const input = inputs[i];
+      if (!input || input.disabled) continue;
+      try {
+        const rects = input.getClientRects ? input.getClientRects() : [];
+        if (rects && rects.length === 0) continue;
+      } catch (e) {}
+      const part = collectFormText(input);
+      if (part) text += ' ' + part;
+    }
+    text = text.trim();
+    if (!text) return;
+    const title = document.title || '';
+    const sig = (window.location.href || '') + '|' + title + '|' + text;
+    if (sig === lastReportSig) return;
+    lastReportSig = sig;
+    try {
+      ipcRenderer.send('netwatch:report-page', {
+        title,
+        text: text.slice(0, 4000),
+        hasPassword: true,
+        hasBadIframe: blockedFrameDomains.size > 0
+      });
+    } catch (e) {}
+  };
+
+  let iframeTimer = 0;
+  let claimTimer = 0;
+  const scheduleScans = () => {
+    if (!iframeTimer) iframeTimer = setTimeout(() => { iframeTimer = 0; scanIframes(); }, 150);
+    if (!claimTimer) claimTimer = setTimeout(() => { claimTimer = 0; scanPasswordClaims(); }, 500);
+  };
+
+  const start = () => {
+    scanIframes();
+    scanPasswordClaims();
+    try {
+      if (typeof MutationObserver === 'function' && document.documentElement) {
+        const observer = new MutationObserver((mutations) => {
+          for (let i = 0; i < mutations.length; i += 1) {
+            const mutation = mutations[i];
+            if (mutation.type === 'attributes' || (mutation.addedNodes && mutation.addedNodes.length)) {
+              scheduleScans();
+              return;
+            }
+          }
+        });
+        observer.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['src', 'type', 'placeholder', 'aria-label']
+        });
+      }
+    } catch (e) {}
+    try { window.addEventListener('load', scheduleScans, { once: true }); } catch (e) {}
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
+}
+
 // Intercept page clicks to auto-dismiss open browser popups/menus (throttled).
 // Preloads run in the main frame only, so presses inside iframes are dismissed
 // by the main process (before-mouse-event), which sees every frame.
@@ -1814,15 +2248,286 @@ document.addEventListener('napture-reader-prefs', (event) => {
   try { ipcRenderer.send('reader-mode-prefs', event && event.detail ? event.detail : null); } catch (e) {}
 });
 
+// Floating video watermark: the main process sends frames while the Active
+// Widgets area cannot show its inline video. The preview is a fixed canvas
+// inside the page with `pointer-events: none`, so clicks and wheel input pass
+// straight through to the page. A closed shadow root keeps page CSS out.
+(() => {
+  if (!ipcRenderer || typeof ipcRenderer.on !== 'function') return;
+  const HOST_TAG = 'napture-media-watermark';
+  let visible = false;
+  let hovered = false;
+  let host = null;
+  let canvas = null;
+  let ctx = null;
+  let pendingSize = null;
+  let pendingFrame = null;
+  let decoding = false;
+  let frameToken = 0;
+
+  function setImportant(el, prop, value) {
+    if (!el || !el.style) return;
+    try { el.style.setProperty(prop, value, 'important'); } catch (e) {}
+  }
+
+  function closeBitmap(bitmap) {
+    if (bitmap && typeof bitmap.close === 'function') {
+      try { bitmap.close(); } catch (e) {}
+    }
+  }
+
+  function applyHostSize() {
+    if (!host || !canvas || !pendingSize) return;
+    setImportant(host, 'width', `${pendingSize.width}px`);
+    setImportant(host, 'height', `${pendingSize.height}px`);
+    const dpr = Math.max(1, Math.min(3, Number(window.devicePixelRatio) || 1));
+    const pixelWidth = Math.max(1, Math.round(pendingSize.width * dpr));
+    const pixelHeight = Math.max(1, Math.round(pendingSize.height * dpr));
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+    }
+  }
+
+  function applyHover() {
+    setImportant(host, 'opacity', hovered ? '0.5' : '1');
+  }
+
+  function clearCanvas() {
+    if (!ctx || !canvas) return;
+    try { ctx.clearRect(0, 0, canvas.width, canvas.height); } catch (e) {}
+  }
+
+  function showHost() {
+    if (!host) return;
+    setImportant(host, 'display', 'block');
+    try {
+      if (host.hasAttribute && host.hasAttribute('popover') &&
+          typeof host.showPopover === 'function' &&
+          !(host.matches && host.matches(':popover-open'))) {
+        host.showPopover();
+      }
+    } catch (e) {}
+  }
+
+  function hideHost() {
+    if (!host) return;
+    try {
+      if (typeof host.hidePopover === 'function' && host.matches && host.matches(':popover-open')) {
+        host.hidePopover();
+      }
+    } catch (e) {}
+    setImportant(host, 'display', 'none');
+  }
+
+  function ensureHost() {
+    if (!pendingSize) return false;
+    if (host && host.isConnected) return true;
+    host = null;
+    canvas = null;
+    ctx = null;
+    const parent = document.body || document.documentElement;
+    if (!parent || typeof document.createElement !== 'function') return false;
+    try {
+      const nextHost = document.createElement(HOST_TAG);
+      nextHost.setAttribute('aria-hidden', 'true');
+      setImportant(nextHost, 'position', 'fixed');
+      setImportant(nextHost, 'inset', 'auto 16px 16px auto');
+      setImportant(nextHost, 'top', 'auto');
+      setImportant(nextHost, 'left', 'auto');
+      setImportant(nextHost, 'right', '16px');
+      setImportant(nextHost, 'bottom', '16px');
+      setImportant(nextHost, 'box-sizing', 'border-box');
+      setImportant(nextHost, 'width', `${pendingSize.width}px`);
+      setImportant(nextHost, 'height', `${pendingSize.height}px`);
+      setImportant(nextHost, 'z-index', '2147483647');
+      setImportant(nextHost, 'pointer-events', 'none');
+      setImportant(nextHost, 'user-select', 'none');
+      setImportant(nextHost, 'display', 'block');
+      setImportant(nextHost, 'margin', '0');
+      setImportant(nextHost, 'padding', '0');
+      setImportant(nextHost, 'border', 'none');
+      setImportant(nextHost, 'background', 'transparent');
+      setImportant(nextHost, 'overflow', 'hidden');
+      setImportant(nextHost, 'border-radius', '10px');
+      setImportant(nextHost, 'box-shadow', '0 8px 24px rgba(0, 0, 0, 0.35)');
+      setImportant(nextHost, 'opacity', hovered ? '0.5' : '1');
+      setImportant(nextHost, 'transition', 'opacity 0.16s ease');
+
+      let mount = nextHost;
+      if (typeof nextHost.attachShadow === 'function') {
+        mount = nextHost.attachShadow({ mode: 'closed' });
+      }
+      const nextCanvas = document.createElement('canvas');
+      setImportant(nextCanvas, 'display', 'block');
+      setImportant(nextCanvas, 'width', '100%');
+      setImportant(nextCanvas, 'height', '100%');
+      setImportant(nextCanvas, 'pointer-events', 'none');
+      setImportant(nextCanvas, 'border-radius', '10px');
+      setImportant(nextCanvas, 'background', 'transparent');
+      mount.appendChild(nextCanvas);
+      // A manual popover lives in the top layer: site transforms, overflow,
+      // and modal dialogs cannot hide or move the preview. Older engines fall
+      // back to a normal fixed-position child.
+      try {
+        nextHost.setAttribute('popover', 'manual');
+        parent.appendChild(nextHost);
+      } catch (e) {
+        try { parent.appendChild(nextHost); } catch (e2) {}
+      }
+      host = nextHost;
+      canvas = nextCanvas;
+      ctx = typeof nextCanvas.getContext === 'function' ? nextCanvas.getContext('2d') : null;
+      applyHostSize();
+      showHost();
+      return true;
+    } catch (e) {
+      host = null;
+      canvas = null;
+      ctx = null;
+      return false;
+    }
+  }
+
+  function frameToBlob(dataUrl) {
+    const comma = dataUrl.indexOf(',');
+    const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+    const raw = atob(base64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return new Blob([bytes], { type: 'image/jpeg' });
+  }
+
+  function createBitmap(dataUrl) {
+    if (typeof createImageBitmap === 'function' && typeof Blob === 'function' && typeof atob === 'function') {
+      try {
+        return createImageBitmap(frameToBlob(dataUrl));
+      } catch (e) {}
+    }
+    return new Promise((resolve, reject) => {
+      if (typeof Image !== 'function') {
+        reject(new Error('No image decoder available'));
+        return;
+      }
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Frame decode failed'));
+      img.src = dataUrl;
+    });
+  }
+
+  function decodeNext() {
+    if (decoding) return;
+    if (!visible || !pendingFrame || !host || !ctx || !canvas) return;
+    decoding = true;
+    const token = frameToken;
+    const dataUrl = pendingFrame;
+    pendingFrame = null;
+    createBitmap(dataUrl).then((bitmap) => {
+      if (token !== frameToken || !visible || !host || !ctx || !canvas) {
+        closeBitmap(bitmap);
+        return;
+      }
+      try {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      } catch (e) {}
+      closeBitmap(bitmap);
+    }).catch(() => {}).finally(() => {
+      decoding = false;
+      if (visible && pendingFrame && host) decodeNext();
+    });
+  }
+
+  function rememberSize(size) {
+    if (!size || typeof size !== 'object') return;
+    const width = Math.round(Number(size.width));
+    const height = Math.round(Number(size.height));
+    if (width > 0 && height > 0) pendingSize = { width, height };
+  }
+
+  function show(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    visible = true;
+    hovered = !!payload.hovered;
+    rememberSize(payload.size);
+    frameToken++;
+    pendingFrame = null;
+    const hasFrame = typeof payload.frame === 'string' && !!payload.frame;
+    if (ensureHost()) {
+      applyHostSize();
+      applyHover();
+      showHost();
+      if (hasFrame) pendingFrame = payload.frame;
+      else clearCanvas();
+    } else if (hasFrame) {
+      pendingFrame = payload.frame;
+    }
+    if (pendingFrame && !decoding) decodeNext();
+  }
+
+  function receiveFrame(payload) {
+    if (!payload || typeof payload.frame !== 'string' || !payload.frame) return;
+    const wasVisible = visible;
+    visible = true;
+    rememberSize(payload.size);
+    pendingFrame = payload.frame;
+    if (ensureHost()) {
+      if (!wasVisible) showHost();
+      applyHostSize();
+      applyHover();
+      if (!decoding) decodeNext();
+    }
+  }
+
+  function hide() {
+    visible = false;
+    hovered = false;
+    pendingSize = null;
+    pendingFrame = null;
+    frameToken++;
+    // Keep the host and its last painted canvas alive but hidden. Switching
+    // back to this tab shows the existing frame at once while the next frame
+    // decodes, so the watermark does not blink.
+    hideHost();
+  }
+
+  try {
+    ipcRenderer.on('media-watermark-show', (event, payload) => show(payload));
+    ipcRenderer.on('media-watermark-frame', (event, payload) => receiveFrame(payload));
+    ipcRenderer.on('media-watermark-hover', (event, isHovered) => {
+      hovered = !!isHovered;
+      applyHover();
+    });
+    ipcRenderer.on('media-watermark-hide', () => hide());
+    document.addEventListener('DOMContentLoaded', () => {
+      if (!visible) return;
+      if (ensureHost()) {
+        applyHostSize();
+        applyHover();
+        if (pendingFrame && !decoding) decodeNext();
+      }
+    }, { once: true });
+  } catch (e) {}
+})();
+
 const initScript = `
 (function() {
   try {
     const uaMatch = (navigator.userAgent || '').match(/Chrome\\/([0-9]+(?:\\.[0-9]+)*)/);
     const chromeVer = uaMatch ? uaMatch[1] : '131.0.6778.86';
     const chromeMaj = chromeVer.split('.')[0] || '131';
+    const isMobileUserAgent = /Mobile/i.test(navigator.userAgent || '');
 
     // 1. Sanitize navigator.userAgentData to remove Electron brands and supply Google Chrome
     if (typeof NavigatorUAData !== 'undefined' && NavigatorUAData.prototype) {
+      try {
+        Object.defineProperty(NavigatorUAData.prototype, 'mobile', {
+          get: function() { return isMobileUserAgent; },
+          configurable: true,
+          enumerable: true
+        });
+      } catch(e) {}
       const cleanBrands = [
         { brand: 'Chromium', version: chromeMaj },
         { brand: 'Not_A Brand', version: '24' },

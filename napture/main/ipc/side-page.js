@@ -13,6 +13,9 @@ module.exports = function registerSidePageIpc(deps) {
     replenishViewPool,
     rememberTabContainer,
     setupTabView,
+    desktopUserAgent,
+    getDesktopUserAgent,
+    mobileUserAgent,
     setViewBackgroundThrottled,
     stopTabPlayback,
     stopMediaVideoStream,
@@ -36,6 +39,64 @@ module.exports = function registerSidePageIpc(deps) {
   const OFFSCREEN_Y = -10000;
   const DEFAULT_WIDTH = 360;
   const DEFAULT_HEIGHT = 640;
+  const FALLBACK_MOBILE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.6998.35 Mobile Safari/537.36';
+  // WebContents ids for side pages that ask for mobile sites. The session header
+  // hook reads this set so the mobile User-Agent and client hints reach the site.
+  const mobileRequestContents = new Set();
+  function currentDesktopUserAgent() {
+    if (typeof getDesktopUserAgent === 'function') {
+      try {
+        const value = getDesktopUserAgent();
+        if (typeof value === 'string' && value) return value;
+      } catch (e) {}
+    }
+    return typeof desktopUserAgent === 'string' && desktopUserAgent ? desktopUserAgent : '';
+  }
+  const resolvedDesktopUserAgent = currentDesktopUserAgent();
+  const resolvedMobileUserAgent = (() => {
+    if (typeof mobileUserAgent === 'string' && mobileUserAgent) return mobileUserAgent;
+    const match = resolvedDesktopUserAgent.match(/Chrome\/([\d.]+)/);
+    if (match) {
+      return 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + match[1] + ' Mobile Safari/537.36';
+    }
+    return FALLBACK_MOBILE_USER_AGENT;
+  })();
+
+  function contentIdFor(view) {
+    const wc = view && view.webContents;
+    const id = wc && wc.id;
+    return id === undefined || id === null ? null : id;
+  }
+
+  // Apply the User-Agent for the record's current mode. setupTabView already
+  // sets the desktop agent, so the mobile agent is applied here for side pages
+  // that request a mobile site.
+  function applyRecordUserAgent(record) {
+    const view = record && record.view;
+    const wc = view && view.webContents;
+    if (!wc || (typeof wc.isDestroyed === 'function' && wc.isDestroyed())) return;
+    const id = contentIdFor(view);
+    if (record.requestMobileSite) {
+      if (id !== null) mobileRequestContents.add(id);
+      try { wc.setUserAgent(resolvedMobileUserAgent); } catch (e) {}
+    } else {
+      if (id !== null) mobileRequestContents.delete(id);
+      const desktop = currentDesktopUserAgent();
+      if (desktop) {
+        try { wc.setUserAgent(desktop); } catch (e) {}
+      }
+    }
+  }
+
+  function getUserAgentForRequest(details) {
+    if (!details || !mobileRequestContents.size) return '';
+    let id = details.webContentsId;
+    if ((id === undefined || id === null) && details.webContents) {
+      try { id = details.webContents.id; } catch (e) { id = null; }
+    }
+    if (id === undefined || id === null) return '';
+    return mobileRequestContents.has(id) ? resolvedMobileUserAgent : '';
+  }
 
   function senderWindow(event) {
     const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
@@ -157,6 +218,8 @@ module.exports = function registerSidePageIpc(deps) {
   // the native view must also be detached first.
   function clearRecord(state, record) {
     if (!record) return;
+    const sideContentId = contentIdFor(record.view);
+    if (sideContentId !== null) mobileRequestContents.delete(sideContentId);
     if (state) {
       if (state.sidePage === record) state.sidePage = null;
       if (state.sidePages) state.sidePages.delete(record.key);
@@ -219,12 +282,14 @@ module.exports = function registerSidePageIpc(deps) {
       url: typeof data.url === 'string' ? data.url.trim() : '',
       side: data.side === 'left' ? 'left' : 'right',
       widgetId: data.widgetId || null,
+      requestMobileSite: data.requestMobileSite !== false,
       visible: false,
       loading: false,
       bounds: normalizeBounds(data.bounds)
     };
     tabViews.set(tabId, view);
     setupTabView(view, tabId, win);
+    applyRecordUserAgent(record);
 
     const webContents = view.webContents;
     const refreshState = () => {
@@ -329,10 +394,18 @@ module.exports = function registerSidePageIpc(deps) {
     }
 
     const urlChanged = record.url !== url;
+    const requestMobileSite = data.requestMobileSite !== false;
+    const mobileChanged = record.requestMobileSite !== requestMobileSite;
     record.url = url;
+    if (mobileChanged) {
+      record.requestMobileSite = requestMobileSite;
+      applyRecordUserAgent(record);
+    }
     showRecord(win, state, record, data);
     if (urlChanged) {
       try { record.view.webContents.loadURL(url).catch(() => {}); } catch (e) {}
+    } else if (mobileChanged) {
+      navigateRecord(record, 'reload');
     }
     try { record.view.webContents.focus(); } catch (e) {}
   }
@@ -412,5 +485,9 @@ module.exports = function registerSidePageIpc(deps) {
     closeSidePage(senderWindow(event));
   });
 
-  return { openSidePage: openSidePage, closeSidePage: closeSidePage };
+  return {
+    openSidePage: openSidePage,
+    closeSidePage: closeSidePage,
+    getUserAgentForRequest: getUserAgentForRequest
+  };
 };

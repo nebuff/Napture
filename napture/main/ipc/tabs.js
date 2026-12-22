@@ -3,6 +3,12 @@
 // Window/tab state and the view pool stay in the main process; the reassigned
 // media bookkeeping values are reached through getter/setter pairs.
 const { computeSuggestionOverlayLayout } = require('../../suggestion-layout');
+const { getArchiveFilePath } = require('../../tab-sleeper');
+const {
+  getDisplayUrl,
+  getErrorPageRetryTarget,
+  securityStateForUrl
+} = require('../error-pages');
 
 module.exports = function registerTabIpc(deps) {
   const {
@@ -38,6 +44,7 @@ module.exports = function registerTabIpc(deps) {
     hideExtensionPopup,
     hideOmnibarPopup,
     hidePageColorPicker,
+    hideFindBar,
     hideSuggestionsView,
     initSuggestionsView,
     injectRoundingElements,
@@ -55,9 +62,11 @@ module.exports = function registerTabIpc(deps) {
     searchHistory,
     setViewBackgroundThrottled,
     setupTabView,
+    maybePromptStoreExtensionInstall,
     stopMediaVideoStream,
     stopSidebarResizeTracking,
     stopTabPlayback,
+    syncGlanceLinkModesForWindow,
     syncMediaStateToWindows,
     tabContainers,
     tabFavicons,
@@ -77,6 +86,7 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId, activa
   const state = getWindowState(win);
   if (!win || !state) return;
   if (!getMainWindow()) return;
+  if (url) url = getDisplayUrl(url);
 
   // If another window already owns this tab id (shared bookmark/pinned id),
   // do not create a duplicate WebContentsView. The requester should show the
@@ -120,7 +130,10 @@ ipcMain.on('create-tab', (event, { tabId, url, defer, title, containerId, activa
   // Show the view before the first navigation. A deferred tab stays unloaded
   // until it is activated, so only a tab opened for the user right now is
   // presented up front.
-  if (activate) presentTabView(win, state, tabId, view);
+  if (activate) {
+    if (typeof hideFindBar === 'function') hideFindBar(win, { focusPage: false });
+    presentTabView(win, state, tabId, view);
+  }
 
   setupTabView(view, tabId, win);
   view._lastActiveAt = Date.now();
@@ -155,7 +168,8 @@ ipcMain.on('warmup-tab', (event, { tabId, url }) => {
       view._isWarmingUp = false;
     });
 
-    if (fs.existsSync(path.join(getArchivePath(), `${tabId}.json`))) {
+    const archiveFile = getArchiveFilePath({ path, getArchivePath }, tabId);
+    if (archiveFile && fs.existsSync(archiveFile)) {
       rehydrateArchivedTab(view, tabId, url);
     } else {
       view.webContents.loadURL(url);
@@ -257,6 +271,24 @@ ipcMain.on('sync-pinned-tabs', (event, pinnedTabs) => {
   state.pinnedTabs = new Set(entries.map(entry => entry.tabId));
   state.pinnedTabEntries = entries.filter(entry => entry.url);
   broadcastSharedPinnedTabs();
+  if (typeof syncGlanceLinkModesForWindow === 'function') {
+    try { syncGlanceLinkModesForWindow(win); } catch (e) {}
+  }
+});
+
+// Bookmarked tabs keep their page like pinned tabs: hyperlinks, popups and
+// redirects they open go to a glance instead of a new tab or window.
+ipcMain.on('sync-bookmark-tabs', (event, bookmarkTabs) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const state = getWindowState(win);
+  if (!state) return;
+  const entries = (Array.isArray(bookmarkTabs) ? bookmarkTabs : [])
+    .map(entry => (entry && typeof entry === 'object' ? entry.tabId : entry))
+    .filter(tabId => tabId != null);
+  state.bookmarkTabs = new Set(entries);
+  if (typeof syncGlanceLinkModesForWindow === 'function') {
+    try { syncGlanceLinkModesForWindow(win); } catch (e) {}
+  }
 });
 
 ipcMain.handle('get-shared-pinned-tabs', () => collectSharedPinnedTabs());
@@ -268,10 +300,12 @@ ipcMain.on('toggle-mute-tab', (event, tabId) => {
   if (view && view.webContents) {
     const isMuted = view.webContents.isAudioMuted();
     view.webContents.setAudioMuted(!isMuted);
+    const rawUrl = view.webContents.getURL();
     browserWindow.webContents.send('tab-navigated', {
       tabId,
-      url: view.webContents.getURL(),
+      url: getDisplayUrl(rawUrl),
       title: view.webContents.getTitle(),
+      securityState: securityStateForUrl(rawUrl),
       isMuted: !isMuted
     });
   }
@@ -288,6 +322,7 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   }
   if (!win || !state) return;
   if (!getMainWindow()) return;
+  if (typeof hideFindBar === 'function') hideFindBar(win);
 
   // A glance belongs to the tab that opened it; switching tabs closes it
   // before the old tab is parked.
@@ -344,8 +379,13 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
   state.sleptTabs.delete(tabId);
   state.sleepingTabInfo.delete(tabId);
 
-  // Stop video stream immediately when switching to the streaming tab to return video to the page
-  stopMediaVideoStream(tabId, win);
+  // Stop the preview stream only when switching INTO the tab that is streaming
+  // the video, so the page takes over. Switching between other tabs must keep
+  // the stream and floating watermark running without a blink.
+  const switchMediaState = getMediaState(win);
+  if (switchMediaState && switchMediaState.activeStreamingTabId === tabId) {
+    stopMediaVideoStream(tabId, win);
+  }
 
   // Track MRU
   const mruIndex = state.mruTabs.indexOf(tabId);
@@ -402,8 +442,9 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
     presentTabView(win, state, tabId, newActiveView);
     setupTabView(newActiveView, tabId, win);
 
-    const targetUrl = (url && url !== 'about:blank') ? url : 'napture://welcome';
-    if (fs.existsSync(path.join(getArchivePath(), `${tabId}.json`))) {
+    const targetUrl = getDisplayUrl((url && url !== 'about:blank') ? url : 'napture://welcome');
+    const archiveFile = getArchiveFilePath({ path, getArchivePath }, tabId);
+    if (archiveFile && fs.existsSync(archiveFile)) {
       rehydrateArchivedTab(newActiveView, tabId, targetUrl);
     } else {
       newActiveView.webContents.once('did-finish-load', () => {
@@ -419,7 +460,7 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
       const isCrashed = typeof newActiveView.webContents.isCrashed === 'function' ? newActiveView.webContents.isCrashed() : false;
       const currentUrl = newActiveView.webContents.getURL();
       if (isCrashed || !currentUrl || currentUrl === 'about:blank') {
-        const targetUrl = (url && url !== 'about:blank') ? url : 'napture://welcome';
+        const targetUrl = getDisplayUrl((url && url !== 'about:blank') ? url : 'napture://welcome');
         newActiveView.webContents.loadURL(targetUrl).catch(() => {});
       }
     } catch(e) {}
@@ -527,20 +568,31 @@ ipcMain.on('switch-tab', (event, { tabId, url }) => {
     // recalc and accumulated duplicate CSS in long-lived pages.
     injectRoundingElements(newActiveView.webContents);
 
-    // Sync the switched view's URL/history state to the address bar
-    const viewUrl = newActiveView.webContents.getURL();
+    // Sync the switched view's URL/history state to the address bar. An error
+    // page reports the address that failed, never the internal napture:// route.
+    const rawViewUrl = newActiveView.webContents.getURL();
+    const viewUrl = getDisplayUrl(rawViewUrl);
     const effectiveNavUrl = (viewUrl && viewUrl !== 'about:blank') ? viewUrl : ((url && url !== 'about:blank') ? url : '');
     if (effectiveNavUrl) {
       win.webContents.send('tab-navigated', {
         tabId,
         url: effectiveNavUrl,
         title: newActiveView.webContents.getTitle() || 'New Tab',
+        securityState: securityStateForUrl(rawViewUrl),
         canGoBack: newActiveView.webContents.navigationHistory ? newActiveView.webContents.navigationHistory.canGoBack() : false,
         canGoForward: newActiveView.webContents.navigationHistory ? newActiveView.webContents.navigationHistory.canGoForward() : false,
         zoomPercent: zoomPercentFor(newActiveView)
       });
     }
   }
+  // A tab that finished loading a Chrome Web Store page in the background did
+  // not show its install prompt yet; offer it once the tab is visible.
+  try {
+    if (typeof maybePromptStoreExtensionInstall === 'function' && newActiveView && newActiveView.webContents && !newActiveView.webContents.isDestroyed()) {
+      maybePromptStoreExtensionInstall(newActiveView.webContents, tabId, newActiveView.webContents.getURL());
+    }
+  } catch (e) {}
+
   // Re-apply this tab's own dynamic-background tone. Without this, switching to
   // a tab that was moved here (or adding one) left the previous tab's tint in
   // place until the page happened to navigate again.
@@ -647,6 +699,7 @@ ipcMain.on('close-tab', (event, tabId) => {
   const state = getWindowState(win);
   if (!win || !state) return;
   if (!state.tabs.has(tabId)) return; // Security check to prevent race conditions across windows
+  if (state.activeTabId === tabId && typeof hideFindBar === 'function') hideFindBar(win, { focusPage: false });
 
   state.sleptTabs.delete(tabId);
   state.sleepingTabInfo.delete(tabId);
@@ -694,7 +747,10 @@ ipcMain.on('close-tab', (event, tabId) => {
   const view = tabViews.get(tabId);
   if (!view) {
     // The tab was asleep/lazy and has no renderer; drop its archive too.
-    try { fs.unlinkSync(path.join(getArchivePath(), `${tabId}.json`)); } catch (e) {}
+    const archiveFile = getArchiveFilePath({ path, getArchivePath }, tabId);
+    if (archiveFile) {
+      try { fs.unlinkSync(archiveFile); } catch (e) {}
+    }
     return;
   }
 
@@ -731,6 +787,7 @@ ipcMain.on('navigate', (event, url) => {
   }
   const state = getWindowState(win);
   if (!win || !state) return;
+  if (typeof hideFindBar === 'function') hideFindBar(win);
   let activeView = getActiveView(win);
   // Never mint a view for a remote placeholder: its id already belongs to the
   // owner window's live view, and overwriting `tabViews` would orphan that page
@@ -773,6 +830,7 @@ ipcMain.on('navigate', (event, url) => {
 ipcMain.on('go-back', (event) => {
   const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
   if (!win) return;
+  if (typeof hideFindBar === 'function') hideFindBar(win);
   const activeView = getActiveView(win);
   if (activeView && !activeView.webContents.isDestroyed() && activeView.webContents.navigationHistory.canGoBack()) {
     activeView.webContents.navigationHistory.goBack();
@@ -782,6 +840,7 @@ ipcMain.on('go-back', (event) => {
 ipcMain.on('go-forward', (event) => {
   const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
   if (!win) return;
+  if (typeof hideFindBar === 'function') hideFindBar(win);
   const activeView = getActiveView(win);
   if (activeView && !activeView.webContents.isDestroyed() && activeView.webContents.navigationHistory.canGoForward()) {
     activeView.webContents.navigationHistory.goForward();
@@ -791,6 +850,7 @@ ipcMain.on('go-forward', (event) => {
 ipcMain.on('reload', (event) => {
   const win = getWindowFromWebContents(event.sender) || BrowserWindow.fromWebContents(event.sender);
   if (!win) return;
+  if (typeof hideFindBar === 'function') hideFindBar(win);
   const activeView = getActiveView(win);
   if (activeView && !activeView.webContents.isDestroyed()) {
     // Swallow duplicate reload requests (double click, key repeat, shortcut and
@@ -799,6 +859,14 @@ ipcMain.on('reload', (event) => {
     const lastReload = activeView._lastReloadAt || 0;
     if (now - lastReload < 400) return;
     activeView._lastReloadAt = now;
+    // Reload on an error screen means retry the site that failed, not reload
+    // the internal error document. Ctrl+R, the toolbar button and the context
+    // menu all arrive here.
+    const retryTarget = getErrorPageRetryTarget(activeView.webContents.getURL());
+    if (retryTarget) {
+      activeView.webContents.loadURL(retryTarget).catch(() => {});
+      return;
+    }
     activeView.webContents.reload();
   }
 });
@@ -876,6 +944,7 @@ ipcMain.on('adopt-tab-to-window', (event, { tabId }) => {
   if (sourceWin && sourceWin !== targetWin) {
     const sourceState = getWindowState(sourceWin);
     if (sourceState) {
+      if (sourceState.activeTabId === tabId && typeof hideFindBar === 'function') hideFindBar(sourceWin, { focusPage: false });
       sourceState.tabs.delete(tabId);
       const mruIndex = sourceState.mruTabs.indexOf(tabId);
       if (mruIndex > -1) sourceState.mruTabs.splice(mruIndex, 1);
@@ -913,7 +982,7 @@ ipcMain.handle('get-tab-owner', (event, { tabId }) => {
   let url = null, title = null;
   try {
     if (view && view.webContents && !view.webContents.isDestroyed()) {
-      url = view.webContents.getURL();
+      url = getDisplayUrl(view.webContents.getURL());
       title = view.webContents.getTitle();
     }
   } catch (e) {}
@@ -940,7 +1009,7 @@ ipcMain.handle('get-tab-owner-by-url', (event, { url }) => {
         const v = tabViews.get(tid);
         if (!v || !v.webContents || v.webContents.isDestroyed()) continue;
         try {
-          const vu = String(v.webContents.getURL() || '').trim().toLowerCase().replace(/\/+$/, '');
+          const vu = String(getDisplayUrl(v.webContents.getURL()) || '').trim().toLowerCase().replace(/\/+$/, '');
           if (vu === cleanTarget) {
             return {
               found: true,
@@ -949,7 +1018,7 @@ ipcMain.handle('get-tab-owner-by-url', (event, { url }) => {
               tabId: tid,
               favicon: tabFavicons.get(tid) || null,
               title: (() => { try { return v.webContents.getTitle(); } catch (e) { return null; } })(),
-              url: (() => { try { return v.webContents.getURL(); } catch (e) { return url; } })()
+              url: (() => { try { return getDisplayUrl(v.webContents.getURL()); } catch (e) { return url; } })()
             };
           }
         } catch (e) {}
@@ -987,6 +1056,7 @@ ipcMain.on('detach-tab', (event, { tabId, url, title, x, y, width, height }) => 
 
   const state = getWindowState(sourceWin);
   if (state) {
+    if (state.activeTabId === tabId && typeof hideFindBar === 'function') hideFindBar(sourceWin, { focusPage: false });
     state.tabs.delete(tabId);
     const mruIndex = state.mruTabs.indexOf(tabId);
     if (mruIndex > -1) state.mruTabs.splice(mruIndex, 1);
@@ -1027,11 +1097,20 @@ ipcMain.on('update-suggestions-overlay', (event, { suggestions, bounds, isLight,
   // The dropdown is display-only: its WebContentsView must never keep native
   // keyboard focus (attaching or resizing one can take it, notably on Wayland).
   // Losing focus mid-word is what made the address bar look dehighlighted, so
-  // hand the caret back to the chrome before the next keystroke lands.
+  // hand the caret back to the bar before the next keystroke lands. When the
+  // request came from the collapsed link bar overlay, that bar is the one
+  // holding the caret.
+  const senderIsLinkbarOverlay = !!(state.omnibarPopupView &&
+    state.omnibarPopupView.webContents &&
+    !state.omnibarPopupView.webContents.isDestroyed() &&
+    state.omnibarPopupView.webContents === event.sender);
   const keepChromeFocused = () => {
     if (!win || win.isDestroyed() || !win.isFocused()) return;
-    if (!win.webContents || win.webContents.isDestroyed() || win.webContents.isFocused()) return;
-    try { win.webContents.focus(); } catch (e) {}
+    const target = senderIsLinkbarOverlay && state.omnibarPopupView
+      ? state.omnibarPopupView.webContents
+      : win.webContents;
+    if (!target || target.isDestroyed() || target.isFocused()) return;
+    try { target.focus(); } catch (e) {}
   };
 
   if (!suggestions || suggestions.length === 0) {

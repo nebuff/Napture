@@ -30,24 +30,30 @@ describe('Link Bar (Search / Address Bar) Gradient Loading Bar', () => {
     });
   });
 
-  describe('CSS Gradient & Animation Definitions', () => {
-    it('defines address-loading-bar styles and gradient animation in userChrome.css', () => {
+  describe('Flat Loading Bar Styles', () => {
+    const oldRainbow = 'linear-gradient(90deg, #6366f1 0%, #7f8cff 25%, #c084fc 50%, #f472b6 75%, #38bdf8 100%)';
+
+    it('defines a flat accent loading line without the rainbow gradient in userChrome.css', () => {
       expect(userChromeCss).toContain('.address-loading-bar');
-      expect(userChromeCss).toContain('naptureAddressLoading');
-      expect(userChromeCss).toContain('linear-gradient(');
+      expect(userChromeCss).toContain('background: var(--accent);');
+      expect(userChromeCss).not.toContain('naptureAddressLoading');
+      expect(userChromeCss).not.toContain(oldRainbow);
     });
 
-    it('defines #address-container.is-loading glowing state in userChrome.css', () => {
+    it('defines #address-container.is-loading without a glow gradient in userChrome.css', () => {
       expect(userChromeCss).toContain('#address-container.is-loading');
+      expect(userChromeCss).toMatch(/#address-container\.is-loading\s*\{[^}]*box-shadow:\s*none/s);
     });
 
     it('defines #header-bar.is-loading reload icon rotation in userChrome.css', () => {
       expect(userChromeCss).toContain('#header-bar.is-loading #reload-btn .reload-icon');
     });
 
-    it('mirrors address-loading-bar styles in userContent.css', () => {
+    it('mirrors the flat loading line in userContent.css', () => {
       expect(userContentCss).toContain('.address-loading-bar');
-      expect(userContentCss).toContain('naptureAddressLoading');
+      expect(userContentCss).toContain('background: var(--accent);');
+      expect(userContentCss).not.toContain('naptureAddressLoading');
+      expect(userContentCss).not.toContain(oldRainbow);
     });
   });
 

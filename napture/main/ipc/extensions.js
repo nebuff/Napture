@@ -8,7 +8,9 @@ const {
   tabsForAccess,
   tabForAccess,
   windowsForAccess,
-  checkTabNavigation
+  checkTabNavigation,
+  canSeeTabUrl,
+  canChangeTabUrl
 } = require('../../extension-tab-access');
 
 const EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
@@ -120,6 +122,26 @@ module.exports = function registerExtensionIpc(deps) {
     return tabForAccess(access, openExtensionTab(props, event.sender));
   });
 
+  // chrome.runtime.openOptionsPage opens the options page declared in the
+  // manifest. Electron does not implement it, so extension popups and pages
+  // route it here and the page opens in a normal Napture tab.
+  ipcMain.handle('extensions:open-options-page', (event) => {
+    const access = tabAccessFor(event);
+    if (!access) return false;
+    const extensionId = extensionIdFromWebContents(event.sender, event.senderFrame);
+    if (!extensionId) return false;
+    let url = null;
+    try {
+      if (extensionHost && typeof extensionHost.getOptionsPageUrl === 'function') {
+        url = extensionHost.getOptionsPageUrl(extensionId);
+      }
+    } catch (e) {
+      url = null;
+    }
+    if (!url) return false;
+    return Boolean(openExtensionTab({ url }, event.sender));
+  });
+
   // chrome.windows.create is how extensions open a persistent popout: Bitwarden
   // routes its import page through one, so a missing method left the menu item
   // looking dead. Napture opens that page in a tab, the same mapping used for
@@ -217,8 +239,13 @@ module.exports = function registerExtensionIpc(deps) {
   });
 
   ipcMain.handle('extensions:tabs-reload', (event, id) => {
+    const access = tabAccessFor(event);
+    if (!access) return false;
     const location = findRealTabLocation(id);
     if (!location || !location.view || !location.view.webContents || location.view.webContents.isDestroyed()) return false;
+    let currentUrl = '';
+    try { currentUrl = location.view.webContents.getURL() || ''; } catch (e) { currentUrl = ''; }
+    if (!canChangeTabUrl(access, currentUrl)) return false;
     try { location.view.webContents.reload(); } catch (e) { return false; }
     return true;
   });
@@ -232,8 +259,8 @@ module.exports = function registerExtensionIpc(deps) {
       currentWindowId: senderWin && !senderWin.isDestroyed() ? senderWin.id : -1,
       lastFocusedWindowId: focusedWin && !focusedWin.isDestroyed() ? focusedWin.id : -1
     };
-    const matches = collectExtensionTabs().filter((tab) => tabMatchesQuery(tab, query || {}, context));
-    return tabsForAccess(access, matches);
+    const redacted = tabsForAccess(access, collectExtensionTabs());
+    return redacted.filter((tab) => tabMatchesQuery(tab, query || {}, context));
   });
 
   // Service workers cannot reach the tab bridge. Extension popups publish this
@@ -253,8 +280,12 @@ module.exports = function registerExtensionIpc(deps) {
   });
 
   ipcMain.handle('extensions:window-update', (event, { id, props }) => {
+    const access = tabAccessFor(event);
+    if (!access) return null;
     const win = BrowserWindow.fromId(id);
     if (!win || win.isDestroyed()) return null;
+    const tabs = getWindowTabsSnapshot(win);
+    if (!tabs.some((tab) => canSeeTabUrl(access, tab && tab.url))) return null;
     if (!props || props.focused !== false) win.focus();
     return { id: win.id, focused: true };
   });

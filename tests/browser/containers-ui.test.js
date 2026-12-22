@@ -1,7 +1,14 @@
 /**
  * @jest-environment jsdom
  */
+const fs = require('fs');
+const path = require('path');
 const { loadRendererFixture, sendThemeColor, setRendererSetting } = require('./helpers/renderer-fixture');
+
+const CHROME_CSS = fs.readFileSync(
+  path.join(__dirname, '..', '..', 'napture', 'newebx', 'chrome', 'userChrome.css'),
+  'utf8'
+);
 
 const CONTAINERS = [
   { id: 'work', name: 'Work', color: '#f18e32', icon: 'briefcase' },
@@ -176,6 +183,24 @@ describe('container tabs in the renderer', () => {
     expect(document.body.classList.contains('sidebar-collapsed')).toBe(false);
     expect(window.naptureAPI.saveSetting).not.toHaveBeenCalledWith('sidebarCollapsed', false);
     expect(window.naptureAPI.saveSetting).not.toHaveBeenCalledWith('sidebarCollapsed', true);
+    expect(window.naptureAPI.toggleOmnibarPopup).toHaveBeenCalledWith(expect.objectContaining({ type: 'containers' }));
+    delete window.naptureAPI.toggleOmnibarPopup;
+  });
+
+  it('folds the container badge into its coloured dot when the address bar is small', () => {
+    expect(CHROME_CSS).toMatch(/#address-container\s*\{[^}]*container-type:\s*inline-size/s);
+    expect(CHROME_CSS).toMatch(/#address-container\s*\{[^}]*container-name:\s*linkbar/s);
+    const query = CHROME_CSS.match(/@container\s+linkbar\s*\(max-width:\s*\d+px\)\s*\{([\s\S]*?)\n\}/);
+    expect(query).not.toBeNull();
+    expect(query[1]).toMatch(/#address-container \.container-badge\s*\{[^}]*width:\s*var\(--nb-control-sm\)/s);
+    expect(query[1]).toMatch(/#address-container \.container-badge\s*\{[^}]*padding:\s*0/s);
+    expect(query[1]).toMatch(/#address-container \.container-badge\s*\{[^}]*justify-content:\s*center/s);
+    expect(query[1]).toMatch(/#address-container \.container-badge-label\s*\{[^}]*display:\s*none/s);
+
+    // The compact badge is the same button, so it still opens the picker.
+    window.naptureAPI.toggleOmnibarPopup = jest.fn();
+    renderer.createTab('https://compact.example/', true, null, false, false, 'work');
+    document.getElementById('container-badge').click();
     expect(window.naptureAPI.toggleOmnibarPopup).toHaveBeenCalledWith(expect.objectContaining({ type: 'containers' }));
     delete window.naptureAPI.toggleOmnibarPopup;
   });

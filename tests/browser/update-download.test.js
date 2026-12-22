@@ -234,6 +234,20 @@ describe('update downloads', () => {
     expect(fs.readFileSync(dest)).toEqual(BODY);
   });
 
+  test('refuses an unsafe destination entry', async () => {
+    const target = path.join(tmpDir, 'victim.bin');
+    fs.writeFileSync(target, 'original');
+    try {
+      fs.symlinkSync(target, dest);
+    } catch (e) {
+      return;
+    }
+    handler = serveFullBody;
+
+    await expect(run(`${baseUrl}/pkg`, { resume: true })).rejects.toThrow(/unsafe update file/i);
+    expect(fs.readFileSync(target, 'utf8')).toBe('original');
+  });
+
   test('does not start a download when the signal is already aborted', async () => {
     const controller = new AbortController();
     controller.abort();

@@ -65,6 +65,45 @@ function installExtensionApiShim() {
     return Promise.resolve(returned === undefined ? value : returned);
   };
 
+  // The worker has no IPC bridge to the main process. Actions that must open a
+  // Napture tab or window are queued in the extension's own storage; the
+  // extension popup or an open extension page reads the queue and forwards it
+  // to the tab bridge.
+  const queueOpenRequest = (kind, payload, callback) => {
+    const KEY = '__napture_open_requests_v1';
+    const finish = (result) => {
+      if (typeof callback === 'function') {
+        try { callback(result); } catch (e) {}
+      }
+      return Promise.resolve(result);
+    };
+    try {
+      const storageLocal = api.storage && api.storage.local;
+      if (!storageLocal || typeof storageLocal.get !== 'function' || typeof storageLocal.set !== 'function') {
+        return finish(undefined);
+      }
+      storageLocal.get(KEY, function (data) {
+        try {
+          const list = data && Array.isArray(data[KEY]) ? data[KEY].slice() : [];
+          list.push({ kind, payload: payload || {}, at: Date.now() });
+          const written = storageLocal.set({ [KEY]: list });
+          if (written && typeof written.catch === 'function') written.catch(() => {});
+        } catch (e) {}
+        finish(undefined);
+      });
+      return Promise.resolve(undefined);
+    } catch (e) {
+      return finish(undefined);
+    }
+  };
+  if (api.runtime && typeof api.runtime.openOptionsPage !== 'function') {
+    try {
+      api.runtime.openOptionsPage = function (callback) {
+        return queueOpenRequest('options', {}, callback);
+      };
+    } catch (e) {}
+  }
+
   provide('webNavigation', {
     onBeforeNavigate: event(),
     onCommitted: event(),
@@ -246,6 +285,100 @@ function installNaptureWindowsShim() {
   const storageLocal = api.storage && api.storage.local;
   if (!storageLocal || typeof storageLocal.get !== 'function') return false;
 
+  // Read the manifest once, before extension code can change the API, and use
+  // the same rules as the popup bridge for what this extension may see.
+  const manifest = (() => {
+    try { return api.runtime && typeof api.runtime.getManifest === 'function' ? (api.runtime.getManifest() || {}) : {}; } catch (e) { return {}; }
+  })();
+  const stringList = (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry === 'string' && entry.length > 0) : []);
+  const permissions = stringList(manifest.permissions);
+  const hostPermissions = stringList(manifest.host_permissions);
+  const patterns = [];
+  for (const entry of permissions.concat(hostPermissions)) {
+    if (entry !== '<all_urls>' && entry.indexOf('://') === -1) continue;
+    if (patterns.indexOf(entry) === -1) patterns.push(entry);
+  }
+  const extensionId = api.runtime && typeof api.runtime.id === 'string' ? api.runtime.id : '';
+  const access = {
+    extensionId,
+    canSeeAllTabs: permissions.indexOf('tabs') !== -1,
+    patterns
+  };
+  const parseUrl = (rawUrl) => {
+    if (typeof rawUrl !== 'string' || !rawUrl) return null;
+    try {
+      if (typeof URL === 'function') {
+        const parsed = new URL(rawUrl);
+        return { protocol: parsed.protocol, hostname: parsed.hostname, pathname: parsed.pathname, search: parsed.search };
+      }
+    } catch (e) {
+      return null;
+    }
+    const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?/i.exec(rawUrl);
+    if (!match) return null;
+    let host = match[2];
+    const at = host.lastIndexOf('@');
+    if (at !== -1) host = host.slice(at + 1);
+    host = host.replace(/:\d+$/, '').toLowerCase();
+    return {
+      protocol: match[1].toLowerCase() + ':',
+      hostname: host,
+      pathname: match[3] || '/',
+      search: match[4] || ''
+    };
+  };
+  const isOwnExtensionUrl = (rawUrl) => {
+    if (!extensionId) return false;
+    const parsed = parseUrl(rawUrl);
+    return !!parsed && parsed.protocol === 'chrome-extension:' && parsed.hostname === extensionId;
+  };
+  const matchesPattern = (pattern, rawUrl) => {
+    if (typeof pattern !== 'string' || !pattern) return false;
+    if (pattern === '<all_urls>') {
+      const parsed = parseUrl(rawUrl);
+      return !!parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:');
+    }
+    const parts = /^(\*|https?|wss?|file|ftp|chrome-extension):\/\/([^/]*)(\/.*)?$/i.exec(pattern);
+    if (!parts) return false;
+    const parsed = parseUrl(rawUrl);
+    if (!parsed) return false;
+    const scheme = parts[1].toLowerCase();
+    if (scheme === '*') {
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    } else if (parsed.protocol.replace(':', '').toLowerCase() !== scheme) {
+      return false;
+    }
+    const host = parts[2].toLowerCase();
+    const urlHost = parsed.hostname.toLowerCase();
+    if (!urlHost) return false;
+    if (host !== '*') {
+      if (host.startsWith('*.')) {
+        const base = host.slice(2);
+        if (urlHost !== base && !urlHost.endsWith('.' + base)) return false;
+      } else if (urlHost !== host) {
+        return false;
+      }
+    }
+    const path = parts[3] || '/*';
+    const pathSource = path.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    try {
+      return new RegExp('^' + pathSource + '$').test(parsed.pathname + parsed.search);
+    } catch (e) {
+      return false;
+    }
+  };
+  const canSeeTabUrl = (url) => {
+    if (access.canSeeAllTabs) return true;
+    if (isOwnExtensionUrl(url)) return true;
+    return access.patterns.some((pattern) => matchesPattern(pattern, url));
+  };
+  const tabForAccess = (tab) => {
+    if (!tab || typeof tab !== 'object') return tab;
+    if (canSeeTabUrl(tab.url)) return tab;
+    return Object.assign({}, tab, { url: '', title: '' });
+  };
+  const tabsForAccess = (tabs) => (Array.isArray(tabs) ? tabs : []).map(tabForAccess);
+
   const KEY = '__napture_tabs_snapshot_v1';
   // Same bound as the chrome.tabs shim: a snapshot left behind by an earlier
   // session describes tabs that are gone.
@@ -329,7 +462,7 @@ function installNaptureWindowsShim() {
         width: 0,
         height: 0
       };
-      if (populate) win.tabs = windowTabs.slice();
+      if (populate) win.tabs = tabsForAccess(windowTabs);
       return win;
     });
   };
@@ -361,6 +494,59 @@ function installNaptureWindowsShim() {
       .then((win) => finish(win, arguments));
   };
   windows.getLastFocused = windows.getCurrent;
+  windows.create = function (options) {
+    const args = arguments;
+    const request = options && typeof options === 'object' ? options : {};
+    const url = typeof request.url === 'string' ? request.url : '';
+    const tab = url ? {
+      id: -1,
+      windowId: -1,
+      index: 0,
+      active: true,
+      highlighted: true,
+      selected: true,
+      pinned: false,
+      incognito: false,
+      url,
+      title: '',
+      status: 'complete',
+      audible: false,
+      mutedInfo: { muted: false },
+      discarded: false,
+      autoDiscardable: true,
+      groupId: -1
+    } : null;
+    const created = {
+      id: -1,
+      focused: true,
+      alwaysOnTop: false,
+      incognito: false,
+      type: request.type || 'normal',
+      state: 'normal',
+      left: request.left || 0,
+      top: request.top || 0,
+      width: request.width || 0,
+      height: request.height || 0
+    };
+    if (tab) created.tabs = [tab];
+    const callback = Array.prototype.slice.call(args).reverse().find((arg) => typeof arg === 'function');
+    try {
+      if (storageLocal && typeof storageLocal.get === 'function' && typeof storageLocal.set === 'function') {
+        storageLocal.get('__napture_open_requests_v1', function (data) {
+          try {
+            const key = '__napture_open_requests_v1';
+            const list = data && Array.isArray(data[key]) ? data[key].slice() : [];
+            list.push({ kind: 'window', payload: request, at: Date.now() });
+            const written = storageLocal.set({ [key]: list });
+            if (written && typeof written.catch === 'function') written.catch(() => {});
+          } catch (e) {}
+          finish(created, args);
+        });
+        return Promise.resolve(created);
+      }
+    } catch (e) {}
+    return finish(created, args);
+  };
   windows.get = function (id) {
     const options = arguments[1] && typeof arguments[1] === 'object' ? arguments[1] : {};
     const args = arguments;
@@ -939,6 +1125,100 @@ function installNaptureTabsShim() {
   const storageLocal = api.storage && api.storage.local;
   if (!storageLocal || typeof storageLocal.get !== 'function') return false;
 
+  // Read the manifest once, before extension code can change the API, and use
+  // the same rules as the popup bridge for what this extension may see.
+  const manifest = (() => {
+    try { return api.runtime && typeof api.runtime.getManifest === 'function' ? (api.runtime.getManifest() || {}) : {}; } catch (e) { return {}; }
+  })();
+  const stringList = (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry === 'string' && entry.length > 0) : []);
+  const permissions = stringList(manifest.permissions);
+  const hostPermissions = stringList(manifest.host_permissions);
+  const patterns = [];
+  for (const entry of permissions.concat(hostPermissions)) {
+    if (entry !== '<all_urls>' && entry.indexOf('://') === -1) continue;
+    if (patterns.indexOf(entry) === -1) patterns.push(entry);
+  }
+  const extensionId = api.runtime && typeof api.runtime.id === 'string' ? api.runtime.id : '';
+  const access = {
+    extensionId,
+    canSeeAllTabs: permissions.indexOf('tabs') !== -1,
+    patterns
+  };
+  const parseUrl = (rawUrl) => {
+    if (typeof rawUrl !== 'string' || !rawUrl) return null;
+    try {
+      if (typeof URL === 'function') {
+        const parsed = new URL(rawUrl);
+        return { protocol: parsed.protocol, hostname: parsed.hostname, pathname: parsed.pathname, search: parsed.search };
+      }
+    } catch (e) {
+      return null;
+    }
+    const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?/i.exec(rawUrl);
+    if (!match) return null;
+    let host = match[2];
+    const at = host.lastIndexOf('@');
+    if (at !== -1) host = host.slice(at + 1);
+    host = host.replace(/:\d+$/, '').toLowerCase();
+    return {
+      protocol: match[1].toLowerCase() + ':',
+      hostname: host,
+      pathname: match[3] || '/',
+      search: match[4] || ''
+    };
+  };
+  const isOwnExtensionUrl = (rawUrl) => {
+    if (!extensionId) return false;
+    const parsed = parseUrl(rawUrl);
+    return !!parsed && parsed.protocol === 'chrome-extension:' && parsed.hostname === extensionId;
+  };
+  const matchesPattern = (pattern, rawUrl) => {
+    if (typeof pattern !== 'string' || !pattern) return false;
+    if (pattern === '<all_urls>') {
+      const parsed = parseUrl(rawUrl);
+      return !!parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:');
+    }
+    const parts = /^(\*|https?|wss?|file|ftp|chrome-extension):\/\/([^/]*)(\/.*)?$/i.exec(pattern);
+    if (!parts) return false;
+    const parsed = parseUrl(rawUrl);
+    if (!parsed) return false;
+    const scheme = parts[1].toLowerCase();
+    if (scheme === '*') {
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    } else if (parsed.protocol.replace(':', '').toLowerCase() !== scheme) {
+      return false;
+    }
+    const host = parts[2].toLowerCase();
+    const urlHost = parsed.hostname.toLowerCase();
+    if (!urlHost) return false;
+    if (host !== '*') {
+      if (host.startsWith('*.')) {
+        const base = host.slice(2);
+        if (urlHost !== base && !urlHost.endsWith('.' + base)) return false;
+      } else if (urlHost !== host) {
+        return false;
+      }
+    }
+    const path = parts[3] || '/*';
+    const pathSource = path.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    try {
+      return new RegExp('^' + pathSource + '$').test(parsed.pathname + parsed.search);
+    } catch (e) {
+      return false;
+    }
+  };
+  const canSeeTabUrl = (url) => {
+    if (access.canSeeAllTabs) return true;
+    if (isOwnExtensionUrl(url)) return true;
+    return access.patterns.some((pattern) => matchesPattern(pattern, url));
+  };
+  const tabForAccess = (tab) => {
+    if (!tab || typeof tab !== 'object') return tab;
+    if (canSeeTabUrl(tab.url)) return tab;
+    return Object.assign({}, tab, { url: '', title: '' });
+  };
+  const tabsForAccess = (tabs) => (Array.isArray(tabs) ? tabs : []).map(tabForAccess);
+
   const KEY = '__napture_tabs_snapshot_v1';
   // A snapshot only describes the browser that wrote it. One published by a
   // popup in an earlier session still sits in storage after a restart and names
@@ -1011,7 +1291,8 @@ function installNaptureTabsShim() {
     const fresh = freshSnapshot(snap);
     const windowId = fresh && fresh.windowId;
     const tabsInSnapshot = fresh && Array.isArray(fresh.tabs) ? fresh.tabs : [];
-    return tabsInSnapshot.filter((tab) => {
+    // Blank first, then match, so a query cannot reveal a hidden address.
+    return tabsForAccess(tabsInSnapshot).filter((tab) => {
       if ((q.currentWindow === true || q.lastFocusedWindow === true) &&
           q.windowId === undefined && windowId !== null && windowId !== undefined &&
           tab.windowId !== windowId) return false;
@@ -1025,6 +1306,24 @@ function installNaptureTabsShim() {
     }
     return Promise.resolve(value);
   };
+  const OPEN_KEY = '__napture_open_requests_v1';
+  const queueOpen = (kind, payload, callback, result) => {
+    try {
+      if (storageLocal && typeof storageLocal.get === 'function' && typeof storageLocal.set === 'function') {
+        storageLocal.get(OPEN_KEY, function (data) {
+          try {
+            const list = data && Array.isArray(data[OPEN_KEY]) ? data[OPEN_KEY].slice() : [];
+            list.push({ kind, payload: payload || {}, at: Date.now() });
+            const written = storageLocal.set({ [OPEN_KEY]: list });
+            if (written && typeof written.catch === 'function') written.catch(() => {});
+          } catch (e) {}
+          settle(result, callback);
+        });
+        return Promise.resolve(result);
+      }
+    } catch (e) {}
+    return settle(result, callback);
+  };
 
   // Napture's tab snapshot describes the pages the user is actually browsing;
   // Electron's native worker tabs describe only the extension's own window.
@@ -1037,17 +1336,30 @@ function installNaptureTabsShim() {
     return list;
   };
 
-  const nativeQuery = typeof tabs.query === 'function' ? tabs.query.bind(tabs) : null;
+  const rawNativeQuery = typeof tabs.query === 'function' ? tabs.query.bind(tabs) : null;
+  const sanitizeQuery = (query) => {
+    const copy = Object.assign({}, query || {});
+    delete copy.url;
+    delete copy.title;
+    return copy;
+  };
+  const nativeQuery = rawNativeQuery
+    ? (query) => Promise.resolve(rawNativeQuery(sanitizeQuery(query))).then((list) => (Array.isArray(list) ? tabsForAccess(list) : list))
+    : null;
   const shimQuery = (query, callback) => {
     const q = query || {};
     let nativeResult = Promise.resolve(null);
     try { if (nativeQuery) nativeResult = Promise.resolve(nativeQuery(q)).catch(() => null); } catch (e) {}
     return nativeResult.then((nativeTabs) => {
-      if (Array.isArray(nativeTabs) && nativeTabs.some(isWebTab)) return nativeTabs;
+      const addressQuery = { url: q.url, title: q.title };
+      const filteredNative = Array.isArray(nativeTabs)
+        ? nativeTabs.filter((tab) => matches(tab, addressQuery))
+        : nativeTabs;
+      if (Array.isArray(filteredNative) && filteredNative.some(isWebTab)) return filteredNative;
       // The popup writes its first snapshot a moment after the worker starts;
       // wait rather than answer with the popup page as the current site.
-      return waitSnapshot(Date.now() + 1500).then((snap) => preferSnapshot(nativeTabs, snap, q));
-    }).then((result) => settle(result, callback));
+      return waitSnapshot(Date.now() + 1500).then((snap) => preferSnapshot(filteredNative, snap, q));
+    }).then((result) => settle(tabsForAccess(result), callback));
   };
   const nativeGet = typeof tabs.get === 'function' ? tabs.get.bind(tabs) : null;
   const shimGet = (id, callback) => {
@@ -1056,7 +1368,7 @@ function installNaptureTabsShim() {
     return nativeResult.then((tab) => {
       if (tab && isWebTab(tab)) return tab;
       return waitSnapshot(Date.now() + 1500).then((snap) => (snap.tabs || []).find((item) => item.id === id) || tab || undefined);
-    }).then((result) => settle(result, callback));
+    }).then((result) => settle(tabForAccess(result), callback));
   };
 
   // Chrome fires tab lifecycle and webNavigation events for every navigation.
@@ -1229,6 +1541,32 @@ function installNaptureTabsShim() {
   try {
     tabs.query = shimQuery;
     tabs.get = shimGet;
+    // chrome.tabs.create is missing in Electron's worker. Queue the request for
+    // an open extension page to forward to Napture's tab bridge.
+    tabs.create = function (props, callback) {
+      const request = props && typeof props === 'object' ? props : {};
+      const url = typeof request.url === 'string' ? request.url : 'about:blank';
+      const active = request.active !== false;
+      const tab = {
+        id: -1,
+        windowId: -1,
+        index: 0,
+        active,
+        highlighted: active,
+        selected: active,
+        pinned: false,
+        incognito: false,
+        url,
+        title: '',
+        status: 'complete',
+        audible: false,
+        mutedInfo: { muted: false },
+        discarded: false,
+        autoDiscardable: true,
+        groupId: -1
+      };
+      return queueOpen('tab', { url, active, windowId: request.windowId }, callback, tab);
+    };
     // Other shims (chrome.windows) read the live tab list through this; the
     // snapshot they used before only existed while a popup was open.
     if (nativeQuery) tabs.__naptureNativeQuery = nativeQuery;

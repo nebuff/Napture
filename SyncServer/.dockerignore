@@ -1,0 +1,12 @@
+# Local files never go into the image.
+.env
+.env.*
+!.env.example
+data
+*.log
+.git
+node_modules
+README.md
+Dockerfile
+docker-compose.yml
+.dockerignore

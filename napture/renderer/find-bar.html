@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en" data-nb-surface="chrome">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">
+  <link rel="stylesheet" href="../styles/design-system.css">
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: transparent !important;
+    }
+    #find-bar {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      width: 100%;
+      height: 100%;
+      padding: 0 7px 0 11px;
+      color: var(--nb-popup-text, var(--nb-text-primary, #ffffff));
+      background: var(--nb-popup-glass, var(--nb-bg-glass, #171720));
+      background: color-mix(in srgb, var(--nb-popup-glass, var(--nb-popup-bg, #12131a)) 68%, transparent);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
+      border: 1px solid var(--nb-popup-border, var(--nb-border, rgba(255, 255, 255, 0.12)));
+      border-radius: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      font-family: var(--nb-font-sans, 'Inter', 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+      -webkit-app-region: no-drag;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    #find-bar:focus-within {
+      border-color: var(--nb-popup-accent, var(--nb-accent, #7f8cff));
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 0 0 2px var(--nb-accent-ring, rgba(127, 140, 255, 0.2));
+    }
+    /* alpha-safe-blur.js un-premultiplies the backdrop on transparent windows;
+       without this, the page behind the bar stays sharp. */
+    html.nb-alpha-blur #find-bar {
+      backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+      -webkit-backdrop-filter: url(#nb-alpha-safe-blur) saturate(150%);
+    }
+    .find-icon {
+      flex: 0 0 auto;
+      width: 15px;
+      height: 15px;
+      margin-right: 4px;
+      color: var(--nb-popup-text-muted, var(--nb-text-muted, #7d87ad));
+      pointer-events: none;
+    }
+    #find-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 30px;
+      padding: 0 2px;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 30px;
+      caret-color: var(--nb-popup-accent, var(--nb-accent, #7f8cff));
+      user-select: text !important;
+      -webkit-user-select: text !important;
+    }
+    #find-input::placeholder {
+      color: var(--nb-popup-text-muted, var(--nb-text-muted, #7d87ad));
+      opacity: 1;
+    }
+    .find-count {
+      flex: 0 0 auto;
+      min-width: 26px;
+      max-width: 104px;
+      overflow: hidden;
+      padding: 0 3px;
+      color: var(--nb-popup-text-muted, var(--nb-text-muted, #7d87ad));
+      font-size: 11px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+      text-align: right;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      user-select: none;
+    }
+    .find-count:empty {
+      display: none;
+    }
+    .find-divider {
+      flex: 0 0 auto;
+      width: 1px;
+      height: 18px;
+      margin: 0 2px;
+      background: var(--nb-popup-divider, var(--nb-border-subtle, rgba(255, 255, 255, 0.08)));
+    }
+    .find-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--nb-popup-text-muted, var(--nb-text-muted, #7d87ad));
+      font: inherit;
+      cursor: pointer;
+      transition: background-color 0.12s ease, color 0.12s ease, transform 0.12s ease;
+      -webkit-app-region: no-drag;
+    }
+    .find-btn:hover:not(:disabled) {
+      background: var(--nb-popup-hover, var(--nb-bg-hover, rgba(255, 255, 255, 0.06)));
+      color: var(--nb-popup-text, var(--nb-text-primary, #ffffff));
+    }
+    .find-btn:active:not(:disabled) {
+      transform: scale(0.92);
+    }
+    .find-btn:disabled {
+      opacity: 0.32;
+      cursor: default;
+    }
+    .find-btn:focus-visible {
+      outline: 2px solid var(--nb-popup-accent, var(--nb-accent, #7f8cff));
+      outline-offset: -2px;
+    }
+    .find-btn--case {
+      width: 30px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+    }
+    .find-btn--case.is-active {
+      background: var(--nb-accent-soft, rgba(127, 140, 255, 0.18));
+      color: var(--nb-popup-accent, var(--nb-accent, #7f8cff));
+    }
+    .find-btn svg {
+      width: 14px;
+      height: 14px;
+      display: block;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="find-bar" role="search" aria-label="Find in page">
+    <svg class="find-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="7"></circle>
+      <line x1="21" y1="21" x2="16.2" y2="16.2"></line>
+    </svg>
+    <input id="find-input" type="text" placeholder="Find in page" aria-label="Find in page" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    <span id="find-count" class="find-count" role="status" aria-live="polite"></span>
+    <button id="find-case" class="find-btn find-btn--case" type="button" title="Match case" aria-label="Match case" aria-pressed="false">Aa</button>
+    <span class="find-divider" aria-hidden="true"></span>
+    <button id="find-prev" class="find-btn" type="button" title="Previous match" aria-label="Previous match" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="18 15 12 9 6 15"></polyline>
+      </svg>
+    </button>
+    <button id="find-next" class="find-btn" type="button" title="Next match" aria-label="Next match" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="6 9 12 15 18 9"></polyline>
+      </svg>
+    </button>
+    <button id="find-close" class="find-btn" type="button" title="Close" aria-label="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    </button>
+  </div>
+  <script src="../alpha-safe-blur.js"></script>
+  <script src="../i18n.js"></script>
+  <script src="find-bar.js"></script>
+</body>
+</html>

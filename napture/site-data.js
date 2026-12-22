@@ -255,11 +255,53 @@ function removePermissionsForHost(permissions, host, containerId = DEFAULT_CONTA
   return { permissions: next, removed };
 }
 
+// Ad and tracker blocker allowlist: hosts (and their subdomains) whose ads and
+// trackers pass through untouched. Entries are stored as plain hostnames.
+function normalizeAdBlockAllowlist(value) {
+  const list = Array.isArray(value) ? value : [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of list) {
+    const host = normalizeHost(entry);
+    if (!host || seen.has(host)) continue;
+    seen.add(host);
+    out.push(host);
+  }
+  return out;
+}
+
+function hostMatchesAllowlistEntry(host, entry) {
+  const normalizedHost = normalizeHost(host);
+  const normalizedEntry = normalizeHost(entry);
+  if (!normalizedHost || !normalizedEntry) return false;
+  return normalizedHost === normalizedEntry || normalizedHost.endsWith(`.${normalizedEntry}`);
+}
+
+function isHostAllowlisted(host, allowlist) {
+  const normalizedHost = normalizeHost(host);
+  if (!normalizedHost) return false;
+  return normalizeAdBlockAllowlist(allowlist).some((entry) => hostMatchesAllowlistEntry(normalizedHost, entry));
+}
+
+function setHostAllowlisted(allowlist, host, allowlisted) {
+  const entries = normalizeAdBlockAllowlist(allowlist);
+  const normalizedHost = normalizeHost(host);
+  if (!normalizedHost) return entries;
+  if (allowlisted) {
+    if (entries.some((entry) => hostMatchesAllowlistEntry(normalizedHost, entry))) return entries;
+    entries.push(normalizedHost);
+    return entries.sort();
+  }
+  return entries.filter((entry) => !hostMatchesAllowlistEntry(normalizedHost, entry));
+}
+
 // Merges the materialized history rollup with the two live Electron sources.
 // Sites only appear when they actually have data or recorded activity, and
 // recent use is the strongest sort key the browser knows.
-function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions = {} } = {}) {
+function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions = {}, adBlockAllowlist = [], blockAiHosts = [] } = {}) {
   const sites = new Map();
+  const allowlist = normalizeAdBlockAllowlist(adBlockAllowlist);
+  const blockAiHostSet = new Set();
 
   function ensure(host) {
     if (!sites.has(host)) {
@@ -274,6 +316,14 @@ function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions
       });
     }
     return sites.get(host);
+  }
+
+  for (const allowedHost of allowlist) ensure(allowedHost);
+  for (const entry of Array.isArray(blockAiHosts) ? blockAiHosts : []) {
+    const host = normalizeHost(entry);
+    if (!host) continue;
+    blockAiHostSet.add(host);
+    ensure(host);
   }
 
   const historyIndex = historySites instanceof Map ? historySites : new Map();
@@ -328,7 +378,7 @@ function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions
   }
 
   return Array.from(sites.values())
-    .filter((site) => site.historyCount > 0 || site.cookieCount > 0 || site.permissions.length > 0)
+    .filter((site) => site.historyCount > 0 || site.cookieCount > 0 || site.permissions.length > 0 || isHostAllowlisted(site.host, allowlist) || blockAiHostSet.has(site.host))
     .map((site) => ({
       host: site.host,
       origins: Array.from(site.origins).sort(),
@@ -336,6 +386,7 @@ function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions
       historyLastVisit: site.historyLastVisit || null,
       cookieCount: site.cookieCount,
       lastUsed: site.lastUsed || null,
+      adBlockAllowlisted: isHostAllowlisted(site.host, allowlist),
       permissions: site.permissions.sort(
         (a, b) => TRACKED_PERMISSIONS.indexOf(a.name) - TRACKED_PERMISSIONS.indexOf(b.name) ||
           String(a.origin || '').localeCompare(String(b.origin || ''))
@@ -351,6 +402,9 @@ module.exports = {
   normalizeHost,
   normalizeOrigin,
   normalizePermissionOrigin,
+  normalizeAdBlockAllowlist,
+  isHostAllowlisted,
+  setHostAllowlisted,
   hostFromUrl,
   hostFromOrigin,
   permissionNamesForRequest,
