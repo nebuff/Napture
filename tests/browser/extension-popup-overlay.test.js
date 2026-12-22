@@ -103,7 +103,7 @@ describe('Extension popup in-window overlay', () => {
     expect(mainJsContent).toContain('function collectExtensionTabs(');
     expect(mainJsContent).toContain('function tabUrlMatchesPattern(');
     expect(mainJsContent).toContain('function tabMatchesQuery(');
-    expect(mainJsContent).toMatch(/ipcMain\.handle\('extensions:tabs-query'[\s\S]*?collectExtensionTabs\(\)\.filter/);
+    expect(mainJsContent).toMatch(/ipcMain\.handle\('extensions:tabs-query'[\s\S]*?tabsForAccess\(access, collectExtensionTabs\(\)\)[\s\S]*?\.filter\(/);
     expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-get'");
     expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-get-current'");
     expect(mainJsContent).toContain("ipcMain.handle('extensions:tabs-reload'");
