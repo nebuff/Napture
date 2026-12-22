@@ -29,6 +29,25 @@ const DELETE_CONFIRM_TEXT = 'DELETE';
 const NAPTURE_FOLDER_NAMES = new Set(['napture', 'napture-dev']);
 const LINUX_PACKAGE_NAME = 'napture';
 const TEMP_ENTRY_PATTERN = /^(napture-updater\.log|napture-updater-|napture-update-|napture-update\.|napture-install\.|napture-delete-)/i;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const FORBIDDEN_PATH_CHARS = /["'`;&|<>$]/;
+const WINDOWS_CMD_EXE = 'C:\\Windows\\System32\\cmd.exe';
+const DEFERRED_REMOVE_SCRIPT = `#!/bin/sh
+sleep 2
+rm -rf -- "$1" 2>/dev/null || true
+rm -f -- "$0" 2>/dev/null || true
+`;
+const POST_EXIT_CLEANUP_SCRIPT = `#!/bin/sh
+if [ -n "$1" ] && [ "$1" -gt 1 ]; then
+  i=0
+  while kill -0 "$1" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+fi
+shift
+for target in "$@"; do
+  rm -rf -- "$target" 2>/dev/null || true
+done
+rm -f -- "$0" 2>/dev/null || true
+`;
 
 function isDeleteConfirmation(value) {
   return typeof value === 'string' && value.trim() === DELETE_CONFIRM_TEXT;
@@ -87,6 +106,120 @@ function normalizeForCompare(target, pathImpl, caseInsensitive) {
   }
 }
 
+function hasTraversalSegment(value) {
+  return String(value).split(/[\\/]+/).some((part) => part === '..');
+}
+
+// A derived path must be absolute, normalized and free of control characters,
+// quotes, semicolons and traversal segments.
+function isNormalizedAbsolutePath(target, pathImpl = path) {
+  if (typeof target !== 'string' || !target.trim() || target.includes('\0')) return false;
+  if (CONTROL_CHAR_PATTERN.test(target) || FORBIDDEN_PATH_CHARS.test(target)) return false;
+  if (hasTraversalSegment(target)) return false;
+  let absolute = false;
+  try { absolute = typeof pathImpl.isAbsolute === 'function' && pathImpl.isAbsolute(target); } catch (e) { absolute = false; }
+  if (!absolute) return false;
+  let normalized;
+  try { normalized = pathImpl.normalize(target); } catch (e) { return false; }
+  if (normalized !== target) return false;
+  const parsed = pathImpl.parse(normalized);
+  if (!parsed.root || normalized === parsed.root) return false;
+  return true;
+}
+
+// A path is safe as a command argument only when it is normalized, absolute,
+// stays inside baseDir and contains no whitespace in its relative part (unless
+// allowSpaces is set). Space characters in a trusted base folder are allowed
+// only with allowBaseSpaces.
+function isSafeDerivedPath(target, baseDir, options = {}) {
+  const pathImpl = options.path || path;
+  const allowBaseSpaces = options.allowBaseSpaces === true;
+  const allowSpaces = options.allowSpaces === true;
+  if (!isNormalizedAbsolutePath(target, pathImpl)) return false;
+  if (!isNormalizedAbsolutePath(baseDir, pathImpl)) return false;
+  if (!allowBaseSpaces && !allowSpaces && /\s/.test(target)) return false;
+  let resolvedTarget;
+  let resolvedBase;
+  try {
+    resolvedTarget = pathImpl.resolve(target);
+    resolvedBase = pathImpl.resolve(baseDir);
+  } catch (e) {
+    return false;
+  }
+  if (resolvedTarget !== target) return false;
+  const relative = pathImpl.relative(resolvedBase, resolvedTarget);
+  if (!relative || pathImpl.isAbsolute(relative)) return false;
+  if (relative === '..' || relative.startsWith('../') || relative.startsWith('..\\')) return false;
+  const segments = relative.split(/[\\/]+/).filter(Boolean);
+  if (segments.length === 0) return false;
+  for (const segment of segments) {
+    if (segment === '.' || segment === '..') return false;
+    if (!allowSpaces && /\s/.test(segment)) return false;
+    if (FORBIDDEN_PATH_CHARS.test(segment) || CONTROL_CHAR_PATTERN.test(segment)) return false;
+  }
+  return true;
+}
+
+function isSafeDerivedPathInBases(target, bases, options = {}) {
+  for (const base of bases || []) {
+    if (isSafeDerivedPath(target, base, options)) return true;
+  }
+  return false;
+}
+
+function isSafeWindowsUninstallerPath(target, installDir, pathImpl = path.win32) {
+  if (!isNormalizedAbsolutePath(target, pathImpl)) return false;
+  if (/\s/.test(pathImpl.basename(target))) {
+    // Windows uninstaller names contain a space ("Uninstall Napture.exe").
+    if (!/^uninstall [a-z0-9._ -]+\.exe$/i.test(pathImpl.basename(target))) return false;
+  }
+  if (!/^uninstall.*\.exe$/i.test(pathImpl.basename(target))) return false;
+  if (!installDir) return true;
+  return isSafeDerivedPath(target, installDir, {
+    path: pathImpl,
+    platform: 'win32',
+    allowBaseSpaces: true,
+    allowSpaces: true
+  });
+}
+
+function isSafeWindowsExecutablePath(target, pathImpl = path.win32) {
+  if (!isNormalizedAbsolutePath(target, pathImpl)) return false;
+  if (/\s/.test(pathImpl.basename(target))) return false;
+  if (!/^napture(?:[-._][a-z0-9._-]*)?\.exe$/i.test(pathImpl.basename(target))) return false;
+  return true;
+}
+
+function isSafeAppImagePath(target, pathImpl = path) {
+  if (!isNormalizedAbsolutePath(target, pathImpl)) return false;
+  if (/\s/.test(pathImpl.basename(target))) return false;
+  if (!/\.appimage$/i.test(target)) return false;
+  return isSafeDerivedPath(target, pathImpl.dirname(target), {
+    allowBaseSpaces: true
+  });
+}
+
+function isSafeMacAppBundlePath(target, pathImpl = path) {
+  if (!isNormalizedAbsolutePath(target, pathImpl)) return false;
+  const base = pathImpl.basename(target);
+  if (!/^napture.*\.app$/i.test(base)) return false;
+  if (/\s/.test(base)) return false;
+  return true;
+}
+
+function isPathInside(target, ancestor) {
+  if (typeof target !== 'string' || !target.trim()) return false;
+  if (typeof ancestor !== 'string' || !ancestor.trim()) return false;
+  try {
+    const resolvedTarget = path.resolve(target);
+    const resolvedAncestor = path.resolve(ancestor);
+    const relative = path.relative(resolvedAncestor, resolvedTarget);
+    return !!relative && !relative.startsWith('..') && !path.isAbsolute(relative);
+  } catch (e) {
+    return false;
+  }
+}
+
 // A path is safe only when its own name is Napture/napture-dev and its parent
 // is one of the known system data parents (never the folder above it).
 function isSafeNaptureDataPath(target, allowedParents, options = {}) {
@@ -96,6 +229,8 @@ function isSafeNaptureDataPath(target, allowedParents, options = {}) {
   if (typeof target !== 'string') return false;
   const trimmed = target.trim();
   if (!trimmed || trimmed.includes('\0')) return false;
+  if (CONTROL_CHAR_PATTERN.test(trimmed) || FORBIDDEN_PATH_CHARS.test(trimmed)) return false;
+  if (hasTraversalSegment(trimmed)) return false;
   let absolute = false;
   try { absolute = typeof pathImpl.isAbsolute === 'function' && pathImpl.isAbsolute(trimmed); } catch (e) { absolute = false; }
   if (!absolute) return false;
@@ -312,7 +447,7 @@ function removeNaptureUserData(context) {
     }
   }
 
-  return { removed, failed };
+  return { removed, failed, allowedParents };
 }
 
 // Windows registry output can hold several uninstall entries. Find the block
@@ -366,7 +501,7 @@ function readWindowsRegistryUninstaller(childProcess) {
   ];
   for (const hive of hives) {
     try {
-      const output = childProcess.execFileSync('reg', ['query', hive, '/s'], {
+      const output = childProcess.execFileSync('C:\\Windows\\System32\\reg.exe', ['query', hive, '/s'], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 10000,
@@ -388,12 +523,14 @@ function findWindowsUninstaller(options) {
     const names = ['Uninstall Napture.exe', 'Uninstall napture.exe', 'uninstall napture.exe'];
     for (const name of names) {
       const candidate = pathImpl.join(dir, name);
-      if (existsSync && existsSync(candidate)) return candidate;
+      if (isSafeWindowsUninstallerPath(candidate, dir, pathImpl)
+          && existsSync && existsSync(candidate)) return candidate;
     }
     if (readdirSync) {
       try {
         const entries = readdirSync(dir) || [];
-        const match = entries.find((name) => /^uninstall.*\.exe$/i.test(name));
+        const match = entries.find((name) => /^uninstall.*\.exe$/i.test(name)
+          && isSafeWindowsUninstallerPath(pathImpl.join(dir, name), dir, pathImpl));
         if (match) {
           const candidate = pathImpl.join(dir, match);
           if (existsSync && existsSync(candidate)) return candidate;
@@ -403,7 +540,10 @@ function findWindowsUninstaller(options) {
   }
   if (typeof readRegistryUninstaller === 'function') {
     const fromRegistry = safeCall(() => readRegistryUninstaller());
-    if (typeof fromRegistry === 'string' && fromRegistry.trim()) return fromRegistry.trim();
+    if (typeof fromRegistry === 'string' && fromRegistry.trim()) {
+      const candidate = fromRegistry.trim();
+      if (isSafeWindowsUninstallerPath(candidate, null, pathImpl)) return candidate;
+    }
   }
   return null;
 }
@@ -419,7 +559,9 @@ function findMacAppBundle(options) {
       for (let depth = 0; depth < 12 && current; depth++) {
         const base = pathImpl.basename(current);
         if (/\.app$/i.test(base)) {
-          if (/^napture.*\.app$/i.test(base)) return current;
+          if (/^napture.*\.app$/i.test(base)
+              && isSafeMacAppBundlePath(current, pathImpl)
+              && (isPathInside(start, current) || start === current)) return current;
           break;
         }
         const parent = pathImpl.dirname(current);
@@ -442,17 +584,19 @@ function findLinuxInstallDir(options) {
 // An install folder is safe to remove only when its own name starts with
 // Napture, it is not a root or top-level folder, and it is not the home folder.
 function isSafeLinuxInstallDir(target, pathImpl = path, homeDir = null) {
-  if (typeof target !== 'string' || !target.trim() || target.includes('\0')) return false;
+  if (!isNormalizedAbsolutePath(target, pathImpl)) return false;
+  if (/\s/.test(target)) return false;
   let resolved;
   try {
     resolved = pathImpl.resolve(target);
   } catch (e) {
     return false;
   }
+  if (resolved !== target) return false;
   const parsed = pathImpl.parse(resolved);
   if (!parsed.root || resolved === parsed.root) return false;
   const base = parsed.base || '';
-  if (!/^napture(?:[-._ ].*)?$/i.test(base)) return false;
+  if (!/^napture(?:[-._][A-Za-z0-9._-]*)?$/i.test(base)) return false;
   const parent = pathImpl.dirname(resolved);
   if (!parent || parent === resolved) return false;
   if (pathImpl.dirname(parent) === parent) return false;
@@ -499,24 +643,20 @@ function detectLinuxPackageType(options) {
 
 function findExecutableOnPath(name, options = {}) {
   if (typeof options.resolveExecutable === 'function') {
-    return safeCall(() => options.resolveExecutable(name)) || null;
+    const resolved = safeCall(() => options.resolveExecutable(name)) || null;
+    return resolved && isNormalizedAbsolutePath(resolved) ? resolved : null;
   }
   const platform = options.platform || process.platform;
-  const env = options.env || process.env;
   const pathImpl = options.pathImpl || (platform === 'win32' ? path.win32 : path);
   const existsSync = options.existsSync || fs.existsSync;
-  const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
-  const dirs = String(env.PATH || '').split(platform === 'win32' ? ';' : ':').filter(Boolean);
-  if (platform !== 'win32') {
-    for (const extra of ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/local/bin']) {
-      if (!dirs.includes(extra)) dirs.push(extra);
-    }
-  }
+  if (platform === 'win32') return null;
+  const exts = [''];
+  const dirs = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/local/bin'];
   for (const dir of dirs) {
     for (const ext of exts) {
       const candidate = pathImpl.join(dir, name + ext);
       try {
-        if (existsSync(candidate)) return candidate;
+        if (existsSync(candidate) && isNormalizedAbsolutePath(candidate, pathImpl)) return candidate;
       } catch (e) {}
     }
   }
@@ -587,10 +727,6 @@ function buildLinuxElevationPlan(base, options = {}) {
   return { error: 'needs administrator rights', manualCommand };
 }
 
-function escapeAppleScriptString(value) {
-  return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
-
 // Pure platform selection: returns what uninstall action to take and the exact
 // commands/arguments for it. Execution is handled by executeUninstallPlan.
 function buildUninstallPlan(options = {}) {
@@ -613,10 +749,13 @@ function buildUninstallPlan(options = {}) {
     const winPath = options.pathImpl || path.win32;
     // electron-builder's portable launcher unpacks the app under %TEMP% and
     // names the real single-file copy in PORTABLE_EXECUTABLE_FILE.
-    const portableExe = env && typeof env.PORTABLE_EXECUTABLE_FILE === 'string'
+    const portableExeRaw = env && typeof env.PORTABLE_EXECUTABLE_FILE === 'string'
       ? env.PORTABLE_EXECUTABLE_FILE.trim()
       : '';
-    if (portableExe && /\.exe$/i.test(portableExe)) {
+    const portableExe = portableExeRaw && isSafeWindowsExecutablePath(portableExeRaw, winPath)
+      ? portableExeRaw
+      : '';
+    if (portableExe) {
       return {
         platform,
         action: 'windows-self-delete',
@@ -643,10 +782,11 @@ function buildUninstallPlan(options = {}) {
     }
     // A packaged copy without an uninstaller (portable or copied folder) can
     // remove itself with a detached helper after Napture exits.
-    if (isPackaged && typeof execPath === 'string' && /\.exe$/i.test(execPath)
-        && /^napture(?:[-._ ].*)?\.exe$/i.test(winPath.basename(execPath))) {
+    if (isPackaged && typeof execPath === 'string'
+        && isSafeWindowsExecutablePath(execPath, winPath)) {
       const installDir = winPath.dirname(execPath);
-      const hasAppDir = /^napture(?:[-._ ].*)?$/i.test(winPath.basename(installDir))
+      const hasAppDir = /^napture(?:[-._][A-Za-z0-9._-]*)?$/i.test(winPath.basename(installDir))
+        && isSafeDerivedPath(execPath, installDir, { path: winPath, platform: 'win32', allowBaseSpaces: true })
         && safeCall(() => existsSync(winPath.join(installDir, 'resources', 'app.asar')), false);
       return {
         platform,
@@ -667,7 +807,7 @@ function buildUninstallPlan(options = {}) {
 
   if (platform === 'darwin') {
     const bundlePath = findMacAppBundle({ execPath, appPath, pathImpl });
-    if (!bundlePath) {
+    if (!bundlePath || !isSafeMacAppBundlePath(bundlePath, pathImpl)) {
       return {
         platform,
         action: 'manual',
@@ -682,23 +822,44 @@ function buildUninstallPlan(options = {}) {
       detachedHelper: false,
       trashCommand: {
         file: '/usr/bin/osascript',
-        args: ['-e', `tell application "Finder" to delete POSIX file "${escapeAppleScriptString(bundlePath)}"`]
+        args: [
+          '-e', 'on run argv',
+          '-e', 'tell application "Finder" to delete POSIX file (item 1 of argv)',
+          '-e', 'end run',
+          bundlePath
+        ]
       },
       adminFallback: {
         file: '/usr/bin/osascript',
-        args: ['-e', `do shell script "rm -rf " & quoted form of "${escapeAppleScriptString(bundlePath)}" with administrator privileges`]
+        args: [
+          '-e', 'on run argv',
+          '-e', 'do shell script ("rm -rf " & quoted form of (item 1 of argv)) with administrator privileges',
+          '-e', 'end run',
+          bundlePath
+        ]
       }
     };
   }
 
   if (platform === 'linux') {
-    const appImagePath = env && typeof env.APPIMAGE === 'string' ? env.APPIMAGE.trim() : '';
+    const appImagePathRaw = env && typeof env.APPIMAGE === 'string' ? env.APPIMAGE.trim() : '';
+    const appImagePath = appImagePathRaw && isSafeAppImagePath(appImagePathRaw, pathImpl)
+      ? appImagePathRaw
+      : '';
     if (appImagePath) {
       return {
         platform,
         action: 'linux-appimage',
         appImagePath,
         detachedHelper: true
+      };
+    }
+    if (appImagePathRaw) {
+      return {
+        platform,
+        action: 'manual',
+        manualRemoval: true,
+        message: 'Napture data was removed, but the AppImage path is not safe to remove. Remove the AppImage by hand.'
       };
     }
     if (isPackaged) {
@@ -782,8 +943,12 @@ function writeDetachedHelper(context, extension, contents, executable) {
   const fsImpl = context.fs || fs;
   const pathImpl = context.path || path;
   const tempDir = context.tempDir;
-  if (!tempDir) return null;
-  const helperPath = pathImpl.join(tempDir, `napture-delete-${context.runtimeProcess.pid || 0}-${Date.now()}${extension}`);
+  const platform = (context.runtimeProcess && context.runtimeProcess.platform) || process.platform;
+  if (!tempDir || !isNormalizedAbsolutePath(tempDir, pathImpl)) return null;
+  const tempBase = pathImpl.resolve(tempDir);
+  if (pathImpl.dirname(tempBase) === tempBase) return null;
+  const helperPath = pathImpl.join(tempBase, `napture-delete-${(context.runtimeProcess && context.runtimeProcess.pid) || 0}-${Date.now()}${extension}`);
+  if (!isSafeDerivedPath(helperPath, tempBase, { path: pathImpl, platform, allowBaseSpaces: true })) return null;
   try {
     fsImpl.writeFileSync(helperPath, contents, { encoding: 'utf8', mode: executable ? 0o700 : 0o600 });
     return helperPath;
@@ -792,27 +957,19 @@ function writeDetachedHelper(context, extension, contents, executable) {
   }
 }
 
-function spawnDetached(context, file, args) {
-  const childProcess = context.childProcess;
-  if (!childProcess || typeof childProcess.spawn !== 'function') return false;
-  try {
-    const child = childProcess.spawn(file, args, {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-      shell: false
-    });
-    if (child && typeof child.unref === 'function') child.unref();
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
 // Quote a path for a batch file. Percent signs are doubled so cmd.exe does not
 // expand environment variables inside the path, and quotes/newlines are removed.
 function quoteCmdPath(value) {
   return `"${String(value).replace(/"/g, '').replace(/%/g, '%%').replace(/[\r\n\0]/g, '')}"`;
+}
+
+function isSafeBatchTarget(target, pathImpl = path.win32) {
+  if (!isNormalizedAbsolutePath(target, pathImpl)) return false;
+  return isSafeDerivedPath(target, pathImpl.dirname(target), {
+    path: pathImpl,
+    platform: 'win32',
+    allowBaseSpaces: true
+  });
 }
 
 // Batch "if exist" treats a trailing backslash as a folder test; fall back to
@@ -825,34 +982,42 @@ function cmdRemoveLine(target) {
 
 function buildWindowsHelperScript(options) {
   const { uninstallerPath, args, userDataTargets, pid } = options;
+  const winPath = path.win32;
   const lines = ['@echo off'];
   lines.push('ping -n 3 127.0.0.1 >nul');
   const safePid = Number.isInteger(pid) && pid > 0 ? pid : 0;
   if (safePid) lines.push(`taskkill /F /PID ${safePid} >nul 2>nul`);
   for (const target of userDataTargets || []) {
+    if (!isSafeBatchTarget(target, winPath)) continue;
     lines.push(cmdRemoveLine(target));
   }
   const safeArgs = (args || ['/S', '--delete-app-data'])
     .map((arg) => String(arg))
     .filter((arg) => /^[A-Za-z0-9/_-]+$/.test(arg));
   const argText = (safeArgs.length ? safeArgs : ['/S', '--delete-app-data']).join(' ');
-  lines.push(`${quoteCmdPath(uninstallerPath)} ${argText}`);
+  if (isSafeWindowsUninstallerPath(uninstallerPath, null, winPath)) {
+    lines.push(`${quoteCmdPath(uninstallerPath)} ${argText}`);
+  }
   lines.push('(goto) 2>nul & del /f /q "%~f0"');
   return lines.join('\r\n');
 }
 
 function buildWindowsSelfDeleteScript(options) {
   const { targets = [], folderTargets = [], dataTargets = [], pid } = options;
+  const winPath = path.win32;
   const lines = ['@echo off'];
   lines.push('ping -n 3 127.0.0.1 >nul');
   if (pid) lines.push(`taskkill /F /PID ${Number(pid) || 0} >nul 2>nul`);
   for (const target of dataTargets || []) {
+    if (!isSafeBatchTarget(target, winPath)) continue;
     lines.push(cmdRemoveLine(target));
   }
   for (const target of targets || []) {
+    if (!isSafeWindowsExecutablePath(target, winPath)) continue;
     lines.push(`if exist ${quoteCmdPath(target)} del /f /q ${quoteCmdPath(target)}`);
   }
   for (const target of folderTargets || []) {
+    if (!isSafeBatchTarget(target, winPath)) continue;
     lines.push(`if exist ${quoteCmdPath(target)} rmdir /s /q ${quoteCmdPath(target)}`);
   }
   lines.push('(goto) 2>nul & del /f /q "%~f0"');
@@ -862,47 +1027,48 @@ function buildWindowsSelfDeleteScript(options) {
 // Remove a path after Napture has exited. The target is passed as a positional
 // parameter, so it is never parsed as shell code.
 function buildDeferredRemoveScript() {
-  return [
-    'sleep 2',
-    'rm -rf -- "$1" 2>/dev/null || true',
-    'rm -f -- "$0" 2>/dev/null || true',
-    ''
-  ].join('\n');
+  return DEFERRED_REMOVE_SCRIPT;
 }
 
 // Chromium can recreate a cache folder just as the app exits, so Linux and
 // macOS run this helper after the process is gone and remove the data folders
 // once more. It never removes anything outside the paths Napture passed in.
 function buildPostExitCleanupScript() {
-  return [
-    'if [ -n "$1" ] && [ "$1" -gt 1 ]; then',
-    '  i=0',
-    '  while kill -0 "$1" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done',
-    'fi',
-    'shift',
-    'for target in "$@"; do',
-    '  rm -rf -- "$target" 2>/dev/null || true',
-    'done',
-    'rm -f -- "$0" 2>/dev/null || true',
-    ''
-  ].join('\n');
+  return POST_EXIT_CLEANUP_SCRIPT;
 }
 
 function schedulePostExitCleanup(context, runtimeProcess, targets) {
   if (!Array.isArray(targets) || targets.length === 0) return false;
+  const pathImpl = context.path || path;
+  const platform = (runtimeProcess && runtimeProcess.platform) || process.platform;
+  const bases = [context.tempDir, context.homeDir].concat(context.allowedParents || [])
+    .filter((value) => typeof value === 'string' && value.trim());
   const unique = [];
   const seen = new Set();
   for (const target of targets) {
-    if (typeof target !== 'string' || !target.trim() || target.includes('\0')) continue;
+    if (!isSafeDerivedPathInBases(target, bases, { path: pathImpl, platform, allowBaseSpaces: true })) continue;
     if (seen.has(target)) continue;
     seen.add(target);
     unique.push(target);
   }
   if (unique.length === 0) return false;
+  const childProcess = context.childProcess;
+  if (!childProcess || typeof childProcess.spawn !== 'function') return false;
   const helperPath = writeDetachedHelper(context, '.sh', buildPostExitCleanupScript(), true);
   if (!helperPath) return false;
   const pid = Number(runtimeProcess && runtimeProcess.pid) || 0;
-  return spawnDetached(context, '/bin/sh', [helperPath, String(pid), ...unique]);
+  try {
+    const child = childProcess.spawn(helperPath, [String(pid), ...unique], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      shell: false
+    });
+    if (child && typeof child.unref === 'function') child.unref();
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 function getWindowsDataTargets(dataResult) {
@@ -918,6 +1084,9 @@ function getWindowsDataTargets(dataResult) {
 
 function runCommandResult(childProcess, command, args) {
   if (!command) return { code: 1, output: 'No command to run.' };
+  if (!isNormalizedAbsolutePath(command) || /\s/.test(command)) {
+    return { code: 1, output: 'Command path is not a trusted system path.' };
+  }
   if (!childProcess) return { code: 1, output: 'Child process module unavailable.' };
   try {
     if (typeof childProcess.spawnSync === 'function') {
@@ -972,13 +1141,14 @@ function removePathWithHelper(context, target, isDirectory) {
   const isSafeTarget = (() => {
     if (typeof target !== 'string' || !target.trim()) return false;
     try {
-      const resolved = pathImpl.resolve(target);
-      const root = pathImpl.parse(resolved).root;
-      if (!root || resolved === root) return false;
-      if (isDirectory) return isSafeLinuxInstallDir(resolved, pathImpl, homeDir);
-      if (pathImpl.basename(resolved).toLowerCase() === 'napture') return true;
+      if (isDirectory) return isSafeLinuxInstallDir(target, pathImpl, homeDir);
+      if (pathImpl.basename(target).toLowerCase() === 'napture') {
+        return isNormalizedAbsolutePath(target, pathImpl)
+          && isSafeDerivedPath(target, pathImpl.dirname(target), { allowBaseSpaces: true })
+          && !/\s/.test(pathImpl.basename(target));
+      }
       // AppImage files can have any name, but must not be a root or a folder.
-      return /\.appimage$/i.test(resolved);
+      return isSafeAppImagePath(target, pathImpl);
     } catch (e) {
       return false;
     }
@@ -988,11 +1158,23 @@ function removePathWithHelper(context, target, isDirectory) {
     fsImpl.rmSync(target, { recursive: !!isDirectory, force: true, maxRetries: 2, retryDelay: 50 });
     return { removed: true, failed: false };
   } catch (e) {
-    // Run a fixed helper script and pass the target as a positional parameter,
-    // so the target path is never parsed as shell code.
-    const helperPath = writeDetachedHelper(context, '.sh', buildDeferredRemoveScript(), true);
-    if (helperPath && spawnDetached(context, '/bin/sh', [helperPath, target])) {
-      return { removed: true, helper: true, failed: false };
+    // Run a fixed helper script and pass the target as an argument, so the
+    // target is never parsed as shell code.
+    const childProcess = context.childProcess;
+    if (childProcess && typeof childProcess.spawn === 'function') {
+      const helperPath = writeDetachedHelper(context, '.sh', buildDeferredRemoveScript(), true);
+      if (helperPath) {
+        try {
+          const child = childProcess.spawn(helperPath, [target], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+            shell: false
+          });
+          if (child && typeof child.unref === 'function') child.unref();
+          return { removed: true, helper: true, failed: false };
+        } catch (spawnError) {}
+      }
     }
     return { removed: false, failed: true, error: (e && e.message) || String(e) };
   }
@@ -1006,6 +1188,9 @@ function executeUninstallPlan(plan, context = {}) {
   if (!plan) return { action: 'none', failed: false };
 
   if (plan.action === 'windows-nsis') {
+    if (!isSafeWindowsUninstallerPath(plan.uninstallerPath, null, path.win32)) {
+      return { action: plan.action, uninstallerPath: plan.uninstallerPath, failed: true };
+    }
     const script = buildWindowsHelperScript({
       uninstallerPath: plan.uninstallerPath,
       args: plan.args,
@@ -1015,7 +1200,7 @@ function executeUninstallPlan(plan, context = {}) {
     const helperPath = writeDetachedHelper(context, '.cmd', script, false);
     if (helperPath) {
       try {
-        const child = childProcess.spawn('cmd.exe', ['/d', '/s', '/c', helperPath], {
+        const child = childProcess.spawn(WINDOWS_CMD_EXE, ['/d', '/s', '/c', helperPath], {
           detached: true,
           stdio: 'ignore',
           windowsHide: true,
@@ -1024,16 +1209,16 @@ function executeUninstallPlan(plan, context = {}) {
         if (child && typeof child.unref === 'function') child.unref();
         return { action: plan.action, uninstallerPath: plan.uninstallerPath, helper: true, failed: false };
       } catch (e) {
-        // Fall through and run the uninstaller directly.
+        return { action: plan.action, uninstallerPath: plan.uninstallerPath, failed: true, error: (e && e.message) || String(e) };
       }
     }
-    // No helper could be started: run the uninstaller directly and quit.
-    try {
-      childProcess.spawn(plan.uninstallerPath, plan.args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      return { action: plan.action, uninstallerPath: plan.uninstallerPath, helper: false, failed: false };
-    } catch (e) {
-      return { action: plan.action, uninstallerPath: plan.uninstallerPath, failed: true, error: (e && e.message) || String(e) };
-    }
+    return {
+      action: plan.action,
+      uninstallerPath: plan.uninstallerPath,
+      failed: true,
+      manualRemoval: true,
+      message: 'Napture data was removed, but the Napture uninstaller could not be started. Remove Napture by hand.'
+    };
   }
 
   if (plan.action === 'windows-self-delete') {
@@ -1045,15 +1230,29 @@ function executeUninstallPlan(plan, context = {}) {
     });
     const helperPath = writeDetachedHelper(context, '.cmd', script, false);
     if (helperPath) {
-      const comspec = (runtimeProcess.env && runtimeProcess.env.ComSpec) || 'cmd.exe';
-      spawnDetached(context, comspec, ['/d', '/s', '/c', helperPath]);
-      return {
-        action: plan.action,
-        targets: plan.targets || [],
-        folderTargets: plan.folderTargets || [],
-        helper: true,
-        failed: false
-      };
+      try {
+        const child = childProcess.spawn(WINDOWS_CMD_EXE, ['/d', '/s', '/c', helperPath], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+          shell: false
+        });
+        if (child && typeof child.unref === 'function') child.unref();
+        return {
+          action: plan.action,
+          targets: plan.targets || [],
+          folderTargets: plan.folderTargets || [],
+          helper: true,
+          failed: false
+        };
+      } catch (e) {
+        return {
+          action: plan.action,
+          failed: true,
+          manualRemoval: true,
+          message: 'Napture data was removed, but the Napture program file could not be removed. Delete it by hand.'
+        };
+      }
     }
     return {
       action: plan.action,
@@ -1316,6 +1515,8 @@ function registerDeleteNaptureIpc(deps = {}) {
           fs: fsImpl,
           path: pathImpl,
           tempDir,
+          homeDir,
+          allowedParents: dataResult.allowedParents || [],
           runtimeProcess,
           childProcess
         }, runtimeProcess, cleanupTargets);
@@ -1340,6 +1541,12 @@ module.exports.isDeleteConfirmation = isDeleteConfirmation;
 module.exports.isSettingsPageUrl = isSettingsPageUrl;
 module.exports.isSettingsPageSender = isSettingsPageSender;
 module.exports.isSafeNaptureDataPath = isSafeNaptureDataPath;
+module.exports.isNormalizedAbsolutePath = isNormalizedAbsolutePath;
+module.exports.isSafeDerivedPath = isSafeDerivedPath;
+module.exports.isSafeWindowsUninstallerPath = isSafeWindowsUninstallerPath;
+module.exports.isSafeWindowsExecutablePath = isSafeWindowsExecutablePath;
+module.exports.isSafeAppImagePath = isSafeAppImagePath;
+module.exports.isSafeMacAppBundlePath = isSafeMacAppBundlePath;
 module.exports.isSafeLinuxInstallDir = isSafeLinuxInstallDir;
 module.exports.getNaptureTempTargets = getNaptureTempTargets;
 module.exports.getNaptureDataCandidates = getNaptureDataCandidates;
