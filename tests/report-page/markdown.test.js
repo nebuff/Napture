@@ -5,9 +5,7 @@ const {
   escapeInline,
   escapeTitle,
   singleLine,
-  multiline,
-  sanitizeFilename,
-  MAX_FILENAME_LENGTH
+  multiline
 } = require('../../ReportPage/lib/markdown');
 
 describe('ReportPage markdown escaping', () => {
@@ -68,27 +66,5 @@ describe('ReportPage markdown escaping', () => {
     expect(singleLine('a\r\n\r\nb')).toBe('a b');
     expect(multiline('a\r\nb')).toBe('a\nb');
     expect(multiline('  line  \n\n\n\nline2  ')).toBe('line\n\nline2');
-  });
-
-  describe('sanitizeFilename', () => {
-    test('keeps a simple name and forces the detected extension', () => {
-      expect(sanitizeFilename('shot.png', 'png')).toBe('shot.png');
-      expect(sanitizeFilename('photo.jpeg', 'jpg')).toBe('photo.jpg');
-      expect(sanitizeFilename('photo', 'jpg')).toBe('photo.jpg');
-    });
-
-    test('strips paths, slashes and unsafe characters', () => {
-      expect(sanitizeFilename('../../etc/passwd', 'png')).toBe('passwd.png');
-      expect(sanitizeFilename('C:\\Users\\me\\my shot!.png', 'png')).toBe('my-shot.png');
-      expect(sanitizeFilename('..', 'png')).toBe('screenshot.png');
-      expect(sanitizeFilename('', 'png')).toBe('screenshot.png');
-      expect(sanitizeFilename(null, 'jpg')).toBe('screenshot.jpg');
-    });
-
-    test('caps the total length', () => {
-      const name = sanitizeFilename(`${'x'.repeat(300)}.png`, 'png');
-      expect(name.length).toBe(MAX_FILENAME_LENGTH);
-      expect(name.endsWith('.png')).toBe(true);
-    });
   });
 });

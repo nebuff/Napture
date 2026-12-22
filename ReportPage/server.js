@@ -29,8 +29,8 @@ const { SecurityReportError } = require('./lib/payload');
 const { verifyTurnstile } = require('./lib/turnstile');
 const { createRateLimiter } = require('./lib/rate-limit');
 
-// A 5 MB screenshot becomes about 6.7 MB of base64. Leave room for the rest.
-const MAX_JSON_BYTES = 8 * 1024 * 1024;
+// The form caps every text field. 64 KB is plenty for a full report.
+const MAX_JSON_BYTES = 64 * 1024;
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -52,7 +52,7 @@ function contentSecurityPolicy(config) {
     `script-src 'self'${turnstileScript}`,
     `frame-src ${turnstileFrame}`,
     "style-src 'self'",
-    "img-src 'self' data: blob:",
+    "img-src 'self' data:",
     "font-src 'self'",
     "connect-src 'self'",
     "object-src 'none'",
@@ -184,7 +184,8 @@ async function serveStatic(req, res, publicDir, pathname) {
   res.statusCode = 200;
   res.setHeader('Content-Type', type);
   res.setHeader('Content-Length', stat.size);
-  res.setHeader('Cache-Control', ext === '.html' ? 'no-cache' : 'public, max-age=300');
+  const revalidate = ext === '.html' || ext === '.css' || ext === '.js' || ext === '.json';
+  res.setHeader('Cache-Control', revalidate ? 'no-cache' : 'public, max-age=300');
 
   if (req.method === 'HEAD') {
     res.end();
@@ -244,7 +245,7 @@ function createReportServer(options = {}) {
       sendJson(res, 413, {
         ok: false,
         code: 'PAYLOAD_TOO_LARGE',
-        message: 'The report is too large. Screenshots must be 5 MB or smaller.'
+        message: 'The report is too large.'
       }, { Connection: 'close' });
       return;
     }
@@ -277,7 +278,7 @@ function createReportServer(options = {}) {
         sendJson(res, 413, {
           ok: false,
           code: 'PAYLOAD_TOO_LARGE',
-          message: 'The report is too large. Screenshots must be 5 MB or smaller.'
+          message: 'The report is too large.'
         }, { Connection: 'close' });
       } else {
         sendJson(res, 400, {
@@ -355,14 +356,12 @@ function createReportServer(options = {}) {
         repo: config.repo,
         report: validation.report,
         fetchImpl,
-        apiUrl: config.apiUrl,
-        uploadsUrl: config.uploadsUrl
+        apiUrl: config.apiUrl
       });
       sendJson(res, 201, {
         ok: true,
         issueUrl: issue.issueUrl,
-        issueNumber: issue.issueNumber,
-        screenshotUploaded: Boolean(issue.screenshotUploaded)
+        issueNumber: issue.issueNumber
       });
     } catch (error) {
       if (error instanceof SecurityReportError || (error && error.code === 'SECURITY_REDIRECT')) {
@@ -418,8 +417,7 @@ function createReportServer(options = {}) {
           reportEnabled: Boolean(config.githubEnabled),
           turnstileEnabled: config.turnstileEnabled,
           turnstileSiteKey: config.turnstileSiteKey,
-          securityUrl: config.securityUrl,
-          maxScreenshotBytes: config.maxScreenshotBytes
+          securityUrl: config.securityUrl
         });
         return;
       }
