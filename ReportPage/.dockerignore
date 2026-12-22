@@ -9,3 +9,5 @@ docker-compose.yml
 node_modules
 *.log
 .git
+keys
+*.pem

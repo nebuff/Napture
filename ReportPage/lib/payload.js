@@ -110,7 +110,7 @@ function buildIssueBody(report, options = {}) {
   } else if (screenshotUnavailable) {
     lines.push('## Screenshot');
     lines.push('');
-    lines.push('A screenshot was included with the report, but it could not be attached automatically.');
+    lines.push('A screenshot was included with the report, but it could not be attached automatically. GitHub did not accept the attachment upload (GitHub App installation tokens cannot upload attachments). Please add the screenshot manually if you still have it.');
     lines.push('');
   }
 

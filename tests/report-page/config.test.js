@@ -55,6 +55,72 @@ describe('ReportPage config', () => {
     expect(loadConfig({ RATE_LIMIT_MAX: '-1' }).rateLimitMax).toBe(5);
   });
 
+  test('reads GitHub App settings from a key file or an inline key', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-report-key-'));
+    const keyFile = path.join(dir, 'app.pem');
+    const keyText = '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----';
+    fs.writeFileSync(keyFile, `${keyText}\n`);
+
+    try {
+      const fromFile = loadConfig({
+        GITHUB_APP_ID: ' 12345 ',
+        GITHUB_APP_PRIVATE_KEY_PATH: keyFile,
+        GITHUB_INSTALLATION_ID: ' 99 '
+      });
+      expect(fromFile.githubAppId).toBe('12345');
+      expect(fromFile.githubAppPrivateKey).toBe(keyText);
+      expect(fromFile.githubAppPrivateKeyPath).toBe(keyFile);
+      expect(fromFile.githubInstallationId).toBe('99');
+      expect(fromFile.githubAppEnabled).toBe(true);
+      expect(fromFile.githubEnabled).toBe(true);
+      expect(fromFile.repo).toBe('nebuff/Napture');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    const inline = loadConfig({
+      GITHUB_APP_ID: '12345',
+      GITHUB_APP_PRIVATE_KEY: 'line1\\nline2'
+    });
+    expect(inline.githubAppPrivateKey).toBe('line1\nline2');
+    expect(inline.githubAppEnabled).toBe(true);
+    expect(inline.githubInstallationId).toBeNull();
+  });
+
+  test('keeps GITHUB_TOKEN as fallback and ignores a broken App setup', () => {
+    const tokenOnly = loadConfig({ GITHUB_TOKEN: ' github_pat_abc ' });
+    expect(tokenOnly.githubToken).toBe('github_pat_abc');
+    expect(tokenOnly.githubAppEnabled).toBe(false);
+    expect(tokenOnly.githubEnabled).toBe(true);
+
+    const missingKey = loadConfig({
+      GITHUB_APP_ID: '12345',
+      GITHUB_APP_PRIVATE_KEY_PATH: '/definitely/missing/key.pem'
+    });
+    expect(missingKey.githubAppEnabled).toBe(false);
+    expect(missingKey.githubAppPrivateKey).toBeNull();
+    expect(missingKey.githubEnabled).toBe(false);
+
+    const missingKeyWithToken = loadConfig({
+      GITHUB_APP_ID: '12345',
+      GITHUB_APP_PRIVATE_KEY_PATH: '/definitely/missing/key.pem',
+      GITHUB_TOKEN: 'github_pat_fallback'
+    });
+    expect(missingKeyWithToken.githubAppEnabled).toBe(false);
+    expect(missingKeyWithToken.githubEnabled).toBe(true);
+
+    const badAppId = loadConfig({ GITHUB_APP_ID: 'not-a-number', GITHUB_APP_PRIVATE_KEY: 'key' });
+    expect(badAppId.githubAppId).toBeNull();
+    expect(badAppId.githubAppEnabled).toBe(false);
+
+    const appWins = loadConfig({
+      GITHUB_APP_ID: '12345',
+      GITHUB_APP_PRIVATE_KEY: 'key',
+      GITHUB_TOKEN: 'github_pat_abc'
+    });
+    expect(appWins.githubAppEnabled).toBe(true);
+  });
+
   test('parses a .env file without overriding existing variables', () => {
     const parsed = parseEnvFile([
       '# comment',

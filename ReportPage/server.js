@@ -5,8 +5,12 @@
 // and creates GitHub issues through POST /api/report.
 //
 // Environment variables (see README.md):
-//   GITHUB_TOKEN          bot token with Issues: read/write on GITHUB_REPO
-//   GITHUB_REPO           default: nebuff/Napture
+//   GITHUB_APP_ID                GitHub App id (recommended)
+//   GITHUB_APP_PRIVATE_KEY_PATH  path to the App .pem key file
+//   GITHUB_APP_PRIVATE_KEY       inline App private key (instead of the path)
+//   GITHUB_INSTALLATION_ID       optional; found through the repo if missing
+//   GITHUB_TOKEN                 fallback bot token when no App is set
+//   GITHUB_REPO                  default: nebuff/Napture
 //   TURNSTILE_SITE_KEY    optional; both Turnstile keys must be set to enable
 //   TURNSTILE_SECRET_KEY  optional
 //   HOST / PORT           default: 0.0.0.0 / 8787
@@ -20,6 +24,7 @@ const path = require('node:path');
 const { loadConfig, loadEnvFile, PUBLIC_DIR } = require('./lib/config');
 const { validateReport } = require('./lib/validation');
 const { createGitHubIssue, GitHubError } = require('./lib/github');
+const { createGitHubAppAuth } = require('./lib/github-app');
 const { SecurityReportError } = require('./lib/payload');
 const { verifyTurnstile } = require('./lib/turnstile');
 const { createRateLimiter } = require('./lib/rate-limit');
@@ -210,6 +215,18 @@ function createReportServer(options = {}) {
   });
   const verifyTurnstileFn = options.verifyTurnstile || verifyTurnstile;
   const createIssueFn = options.createIssue || createGitHubIssue;
+  const githubApp = options.githubApp !== undefined
+    ? options.githubApp
+    : (config.githubAppId && config.githubAppPrivateKey
+      ? createGitHubAppAuth({
+        appId: config.githubAppId,
+        privateKey: config.githubAppPrivateKey,
+        installationId: config.githubInstallationId,
+        repo: config.repo,
+        apiUrl: config.apiUrl,
+        fetchImpl
+      })
+      : null);
 
   async function handleReport(req, res) {
     const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
@@ -243,7 +260,7 @@ function createReportServer(options = {}) {
       return;
     }
 
-    if (!config.githubToken) {
+    if (!config.githubEnabled) {
       sendJson(res, 503, {
         ok: false,
         code: 'NOT_CONFIGURED',
@@ -333,7 +350,8 @@ function createReportServer(options = {}) {
 
     try {
       const issue = await createIssueFn({
-        token: config.githubToken,
+        token: githubApp ? null : config.githubToken,
+        tokenProvider: githubApp,
         repo: config.repo,
         report: validation.report,
         fetchImpl,
@@ -397,7 +415,7 @@ function createReportServer(options = {}) {
       if (pathname === '/api/config') {
         if (method !== 'GET') return sendMethodNotAllowed(res, 'GET');
         sendJson(res, 200, {
-          reportEnabled: Boolean(config.githubToken),
+          reportEnabled: Boolean(config.githubEnabled),
           turnstileEnabled: config.turnstileEnabled,
           turnstileSiteKey: config.turnstileSiteKey,
           securityUrl: config.securityUrl,
@@ -454,9 +472,12 @@ if (require.main === module) {
   const server = createReportServer({ config });
 
   server.listen(config.port, config.host, () => {
-    // Never print the token, only whether it is present.
+    // Never print a token or a key, only which auth mode is active.
+    const authMode = config.githubAppEnabled
+      ? 'GitHub App'
+      : (config.githubToken ? 'token (fallback)' : 'missing');
     console.log(`Napture report page listening on http://${config.host}:${config.port}`);
-    console.log(`Repository: ${config.repo} | GitHub token: ${config.githubToken ? 'set' : 'missing'} | Turnstile: ${config.turnstileEnabled ? 'on' : 'off'}`);
+    console.log(`Repository: ${config.repo} | GitHub auth: ${authMode} | Turnstile: ${config.turnstileEnabled ? 'on' : 'off'}`);
   });
 
   const shutdown = () => {
