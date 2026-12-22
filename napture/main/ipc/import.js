@@ -1,6 +1,16 @@
 // Bookmark file and browser data import IPC. The importer window, bookmark
 // parsing and Chromium cookie decryption stay in the main process and are
 // injected; the import flag is reached through a setter.
+function buildImportedCookieDetails({ url, name, value, host, path, secure, httpOnly, sameSite }) {
+  const details = { url, name, value, path, secure, httpOnly, sameSite };
+  // A leading dot marks a domain cookie in Chromium and Firefox stores.
+  // Host-only cookies omit the domain attribute so they stay host-only.
+  if (String(host).startsWith('.')) {
+    details.domain = String(host);
+  }
+  return details;
+}
+
 module.exports = function registerImportIpc(deps) {
   const {
     ipcMain,
@@ -518,16 +528,16 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
 
           const secure = Boolean(row.is_secure);
           const cookiePath = row.path || '/';
-          const details = {
+          const details = buildImportedCookieDetails({
             url: `${secure ? 'https' : 'http'}://${String(host).replace(/^\./, '')}${cookiePath}`,
             name: String(name),
             value: value,
-            domain: String(host),
+            host: host,
             path: cookiePath,
             secure: secure,
             httpOnly: Boolean(row.is_httponly),
             sameSite: chromSameSite[String(row.samesite)] || 'unspecified'
-          };
+          });
           const expirySeconds = Number(row.expires_utc) > 0 ? Math.round(Number(row.expires_utc) / 1000000 - 11644473600) : 0;
           if (expirySeconds > Math.floor(Date.now() / 1000)) details.expirationDate = expirySeconds;
           await saveCookie(details);
@@ -551,16 +561,16 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
           if (!row.host || !row.name || !row.value) { skippedCookiesCount++; continue; }
           const secure = Boolean(row.isSecure);
           const cookiePath = row.path || '/';
-          const details = {
+          const details = buildImportedCookieDetails({
             url: `${secure ? 'https' : 'http'}://${String(row.host).replace(/^\./, '')}${cookiePath}`,
             name: String(row.name),
             value: String(row.value),
-            domain: String(row.host),
+            host: row.host,
             path: cookiePath,
             secure: secure,
             httpOnly: Boolean(row.isHttpOnly),
             sameSite: firefoxSameSite[row.sameSite] || 'unspecified'
-          };
+          });
           const expirySeconds = Number(row.expiry) || 0;
           if (expirySeconds > Math.floor(Date.now() / 1000)) details.expirationDate = expirySeconds;
           await saveCookie(details);
@@ -629,3 +639,5 @@ ipcMain.handle('import-browser-data', async (event, browserName, options) => {
   };
 });
 };
+
+module.exports.buildImportedCookieDetails = buildImportedCookieDetails;
