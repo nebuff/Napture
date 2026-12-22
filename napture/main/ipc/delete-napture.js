@@ -792,7 +792,7 @@ function writeDetachedHelper(context, extension, contents, executable) {
   }
 }
 
-function spawnDetached(context, file, args, options = {}) {
+function spawnDetached(context, file, args) {
   const childProcess = context.childProcess;
   if (!childProcess || typeof childProcess.spawn !== 'function') return false;
   try {
@@ -800,7 +800,7 @@ function spawnDetached(context, file, args, options = {}) {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
-      ...options
+      shell: false
     });
     if (child && typeof child.unref === 'function') child.unref();
     return true;
@@ -809,8 +809,10 @@ function spawnDetached(context, file, args, options = {}) {
   }
 }
 
+// Quote a path for a batch file. Percent signs are doubled so cmd.exe does not
+// expand environment variables inside the path, and quotes/newlines are removed.
 function quoteCmdPath(value) {
-  return `"${String(value).replace(/"/g, '').replace(/%/g, '%%')}"`;
+  return `"${String(value).replace(/"/g, '').replace(/%/g, '%%').replace(/[\r\n\0]/g, '')}"`;
 }
 
 // Batch "if exist" treats a trailing backslash as a folder test; fall back to
@@ -825,11 +827,15 @@ function buildWindowsHelperScript(options) {
   const { uninstallerPath, args, userDataTargets, pid } = options;
   const lines = ['@echo off'];
   lines.push('ping -n 3 127.0.0.1 >nul');
-  if (pid) lines.push(`taskkill /F /PID ${pid} >nul 2>nul`);
+  const safePid = Number.isInteger(pid) && pid > 0 ? pid : 0;
+  if (safePid) lines.push(`taskkill /F /PID ${safePid} >nul 2>nul`);
   for (const target of userDataTargets || []) {
     lines.push(cmdRemoveLine(target));
   }
-  const argText = (args || ['/S', '--delete-app-data']).join(' ');
+  const safeArgs = (args || ['/S', '--delete-app-data'])
+    .map((arg) => String(arg))
+    .filter((arg) => /^[A-Za-z0-9/_-]+$/.test(arg));
+  const argText = (safeArgs.length ? safeArgs : ['/S', '--delete-app-data']).join(' ');
   lines.push(`${quoteCmdPath(uninstallerPath)} ${argText}`);
   lines.push('(goto) 2>nul & del /f /q "%~f0"');
   return lines.join('\r\n');
@@ -971,12 +977,12 @@ function removePathWithHelper(context, target, isDirectory) {
     fsImpl.rmSync(target, { recursive: !!isDirectory, force: true, maxRetries: 2, retryDelay: 50 });
     return { removed: true, failed: false };
   } catch (e) {
+    // Use a fixed shell command and pass the target as a positional parameter,
+    // so the target path is never parsed as shell code.
     const script = isDirectory
-      ? `sleep 2; rm -rf -- "$1"; rm -f -- "$0"\n`
-      : `sleep 2; rm -f -- "$1"; rm -f -- "$0"\n`;
-    const helperPath = writeDetachedHelper(context, '.sh', script, true);
-    if (helperPath) {
-      spawnDetached(context, '/bin/sh', [helperPath, target]);
+      ? 'sleep 2; rm -rf -- "$1"'
+      : 'sleep 2; rm -f -- "$1"';
+    if (spawnDetached(context, '/bin/sh', ['-c', script, 'napture-delete', target])) {
       return { removed: true, helper: true, failed: false };
     }
     return { removed: false, failed: true, error: (e && e.message) || String(e) };
@@ -999,11 +1005,20 @@ function executeUninstallPlan(plan, context = {}) {
     });
     const helperPath = writeDetachedHelper(context, '.cmd', script, false);
     if (helperPath) {
-      const comspec = (runtimeProcess.env && runtimeProcess.env.ComSpec) || 'cmd.exe';
-      spawnDetached(context, comspec, ['/d', '/s', '/c', helperPath]);
-      return { action: plan.action, uninstallerPath: plan.uninstallerPath, helper: true, failed: false };
+      try {
+        const child = childProcess.spawn('cmd.exe', ['/d', '/s', '/c', helperPath], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+          shell: false
+        });
+        if (child && typeof child.unref === 'function') child.unref();
+        return { action: plan.action, uninstallerPath: plan.uninstallerPath, helper: true, failed: false };
+      } catch (e) {
+        // Fall through and run the uninstaller directly.
+      }
     }
-    // No helper could be written: run the uninstaller directly and quit.
+    // No helper could be started: run the uninstaller directly and quit.
     try {
       childProcess.spawn(plan.uninstallerPath, plan.args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
       return { action: plan.action, uninstallerPath: plan.uninstallerPath, helper: false, failed: false };
