@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -26,16 +27,40 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
+      # One artifact name per run attempt: a re-run adds a new artifact to the
+      # same run, so a fixed name would leave two "github-pages" artifacts.
       - name: Upload site
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: Site
+          name: github-pages-${{ github.run_attempt }}
+
+      # deploy-pages reads the run's artifact list once, and that list can lag
+      # behind the upload. Wait until this attempt's artifact is listed.
+      - name: Wait for Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: github-pages-${{ github.run_attempt }}
+        run: |
+          for attempt in $(seq 1 30); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+              --jq "[.artifacts[] | select(.name == \"$ARTIFACT_NAME\")] | length" 2>/dev/null || echo 0)
+            if [ "$count" -ge 1 ]; then
+              echo "Artifact $ARTIFACT_NAME is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Artifact $ARTIFACT_NAME did not appear within 60 seconds."
+          exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
