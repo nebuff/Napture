@@ -8936,101 +8936,36 @@ require('./main/ipc/history')({
   clearAllHistory
 });
 
-// --- Napture Zero-Knowledge Sync IPC Handlers ---
-async function getCookiesForSync() {
-  try {
-    const { session } = require('electron');
-    if (session && session.defaultSession) {
-      const cookies = await session.defaultSession.cookies.get({});
-      return cookies.map(c => {
-        const domainClean = (c.domain || '').replace(/^\./, '');
-        const protocol = c.secure ? 'https://' : 'http://';
-        const url = domainClean ? `${protocol}${domainClean}${c.path || '/'}` : 'http://localhost/';
-        return {
-          url,
-          name: c.name,
-          value: c.value,
-          domain: c.domain,
-          hostOnly: Boolean(c.hostOnly),
-          path: c.path || '/',
-          secure: Boolean(c.secure),
-          httpOnly: Boolean(c.httpOnly),
-          session: Boolean(c.session),
-          expirationDate: c.expirationDate,
-          sameSite: (['unspecified', 'no_restriction', 'lax', 'strict'].includes(c.sameSite)) ? c.sameSite : 'unspecified'
-        };
-      });
-    }
-  } catch (e) {
-    console.error('Failed to get cookies for sync:', e);
-  }
-  return [];
-}
-
-let isImportingCookies = false;
-async function applyCookiesFromSync(cookies) {
-  if (!Array.isArray(cookies) || cookies.length === 0) return;
-  const { session } = require('electron');
-  if (!session || !session.defaultSession) return;
-
-  isImportingCookies = true;
-  try {
-    for (const c of cookies) {
-      if (!c || !c.name || (!c.domain && !c.url)) continue;
-      const domainClean = (c.domain || '').replace(/^\./, '');
-      const isHostOnly = Boolean(c.hostOnly || !c.domain);
-      const isPrefixHost = c.name && c.name.startsWith('__Host-');
-      const isPrefixSecure = c.name && c.name.startsWith('__Secure-');
-      const isSecure = Boolean(c.secure) || isPrefixHost || isPrefixSecure || c.sameSite === 'no_restriction';
-      const protocol = isSecure ? 'https://' : 'http://';
-      const path = c.path || '/';
-      const url = c.url || (domainClean ? `${protocol}${domainClean}${path.startsWith('/') ? path : '/' + path}` : 'http://localhost/');
-
-      const cookieDetails = {
-        url: url,
-        name: c.name,
-        value: c.value,
-        path: path,
-        secure: isSecure,
-        httpOnly: Boolean(c.httpOnly),
-        sameSite: (['unspecified', 'no_restriction', 'lax', 'strict'].includes(c.sameSite)) ? c.sameSite : 'unspecified'
-      };
-
-      // In Electron cookies.set, domain must NOT start with a dot, and must not be set for hostOnly or __Host- cookies
-      if (!isHostOnly && !isPrefixHost && domainClean) {
-        cookieDetails.domain = domainClean;
-      }
-
-      if (!c.session && typeof c.expirationDate === 'number' && c.expirationDate > (Date.now() / 1000)) {
-        cookieDetails.expirationDate = c.expirationDate;
-      }
-
-      try {
-        await session.defaultSession.cookies.set(cookieDetails);
-      } catch (err) {
-        try {
-          delete cookieDetails.domain;
-          await session.defaultSession.cookies.set(cookieDetails);
-        } catch (e2) {}
-      }
-    }
-    await session.defaultSession.cookies.flushStore();
-  } catch (e) {
-    console.error('Error applying synced cookies:', e);
-  } finally {
-    setTimeout(() => { isImportingCookies = false; }, 1000);
-  }
-}
-syncEngine.setCookiesImporter(applyCookiesFromSync);
-
+// --- Napture Sync v1 wiring ---
 let userSyncDebounceTimer = null;
 function scheduleDebouncedSyncPush() {
   clearTimeout(userSyncDebounceTimer);
   userSyncDebounceTimer = setTimeout(() => {
-    syncEngine.pushData(getCookiesForSync).catch(() => {});
+    syncEngine.syncNow().catch(() => {});
   }, 2000);
 }
 setHistoryChangeListener(scheduleDebouncedSyncPush);
+
+// The installed extensions list syncs by id. A remote list installs missing
+// extensions and removes ones it no longer lists.
+syncEngine.setExtensionsAdapter({
+  get: () => extensionHost.list().map((ext) => ({ id: ext.id, name: ext.name, version: ext.version })),
+  apply: async (desired) => {
+    const wanted = new Map((desired || []).map((ext) => [ext.id, ext]));
+    const current = extensionHost.list();
+    for (const ext of current) {
+      if (!wanted.has(ext.id)) {
+        try { await extensionHost.remove(ext.id); } catch (e) {}
+      }
+    }
+    for (const ext of wanted.values()) {
+      try {
+        if (!extensionHost.getDescriptor(ext.id)) await extensionHost.installFromStore(ext.id);
+      } catch (e) {}
+    }
+    broadcastExtensionsChanged();
+  }
+});
 
 // Configure real-time sync broadcast to all active windows
 syncEngine.setSyncUpdateNotifier((data) => {
@@ -9072,11 +9007,10 @@ syncEngine.setSyncUpdateNotifier((data) => {
   });
 });
 
-// Zero-knowledge sync IPC.
+// Napture Sync v1 IPC.
 require('./main/ipc/sync')({
   ipcMain,
-  syncEngine,
-  getCookiesForSync
+  syncEngine
 });
 
 // Grimoire link: a paired Kindle running Grimoire, its notebooks, and napture://grimoire.
@@ -9131,7 +9065,10 @@ require('./main/ipc/omnibar-popup')({
   sitePalette,
   setDownloadHistory: (history) => { downloadHistory = history; },
   saveDownloadHistory,
-  clearAllHistory
+  clearAllHistory,
+  getSetting,
+  getDownloadHistory: () => downloadHistory,
+  activeDownloadItems
 });
 
 // Broadcast close-all-popups when user clicks inside any WebContentsView page
@@ -9851,9 +9788,13 @@ app.whenReady().then(async () => {
     }
   }
 
+  function extensionPageOrigin(extensionId) {
+    return 'chrome-extension://' + String(extensionId || '').toLowerCase();
+  }
+
   // Map an Electron permission request to the manifest declaration that covers
-  // it. Returns 'prompt' for sensitive permissions, 'allow' for the rest, or
-  // 'deny' when the manifest does not declare it.
+  // it. Sensitive permissions return 'prompt' so they go through the normal
+  // consent flow; 'allow' is only for non-sensitive permissions with no prompt.
   function extensionPagePermissionDecision(declared, permission, details) {
     const permissions = declared && Array.isArray(declared.permissions) ? declared.permissions : [];
     const has = (name) => permissions.indexOf(name) !== -1;
@@ -9871,14 +9812,15 @@ app.whenReady().then(async () => {
     if (permission === 'clipboard-write' || permission === 'clipboard-sanitized-write') {
       return has('clipboardWrite') || has('clipboard') ? 'prompt' : 'deny';
     }
-    if (permission === 'notifications') return has('notifications') ? 'allow' : 'deny';
+    if (permission === 'notifications') return has('notifications') ? 'prompt' : 'deny';
+    if (permission === 'geolocation') return has('geolocation') ? 'prompt' : 'deny';
+    if (permission === 'bluetooth') return has('bluetooth') ? 'prompt' : 'deny';
+    if (permission === 'mediaKeySystem') return has('mediaKeySystem') || has('protectedContent') ? 'prompt' : 'deny';
+    if (permission === 'nfc') return has('nfc') ? 'prompt' : 'deny';
     if (permission === 'fullscreen') return has('fullscreen') ? 'allow' : 'deny';
     if (permission === 'pointerLock') return has('pointerLock') ? 'allow' : 'deny';
     if (permission === 'idle-detection') return has('idle') || has('idle-detection') ? 'allow' : 'deny';
     if (permission === 'window-management') return has('window-management') || has('windowManagement') ? 'allow' : 'deny';
-    if (permission === 'bluetooth') return has('bluetooth') ? 'allow' : 'deny';
-    if (permission === 'mediaKeySystem') return has('mediaKeySystem') || has('protectedContent') ? 'allow' : 'deny';
-    if (permission === 'nfc') return has('nfc') ? 'allow' : 'deny';
     return 'deny';
   }
 
@@ -9939,13 +9881,19 @@ app.whenReady().then(async () => {
 
       const prompt = extensionPagePermissionPrompt(permission, details);
       if (!prompt) return callback(false);
+      const extensionOrigin = extensionPageOrigin(declared.id);
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      const stored = storedPermissionDecision(extensionOrigin, prompt.names, permissionContainerId);
+      if (stored === 'block') return callback(false);
+      if (stored === 'allow') return callback(true);
+      if (hasEphemeralPermission(webContents, extensionOrigin, prompt.names)) return callback(true);
+
       const win = getWindowFromWebContents(webContents);
       if (!win || win.isDestroyed()) return callback(false);
-      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
       const promptOptions = { host: declared.name || declared.id };
       if (prompt.kind === 'screen') {
         promptOptions.tabs = listShareableTabs(win, webContents);
-        requestSitePermissionDecision(win, webContents, '', permissionContainerId, prompt, promptOptions)
+        requestSitePermissionDecision(win, webContents, extensionOrigin, permissionContainerId, prompt, promptOptions)
           .then((selection) => {
             if (!selection || !selection.source) {
               try { callback(false); } catch (e) {}
@@ -9959,7 +9907,7 @@ app.whenReady().then(async () => {
           });
         return;
       }
-      requestSitePermissionDecision(win, webContents, '', permissionContainerId, prompt, promptOptions)
+      requestSitePermissionDecision(win, webContents, extensionOrigin, permissionContainerId, prompt, promptOptions)
         .then((granted) => {
           try { callback(!!granted); } catch (e) {}
         })
@@ -10078,8 +10026,8 @@ app.whenReady().then(async () => {
     if (isPermissionPromptWebContents(webContents)) return permission === 'media';
 
     // Extension pages (chrome-extension://) only get permissions their
-    // installed manifest declares; web origins still need a stored decision
-    // or prompt below.
+    // installed manifest declares; sensitive ones still need a stored grant or
+    // the normal prompt flow.
     let extensionPageUrl = '';
     try {
       if (details && typeof details.requestingUrl === 'string') extensionPageUrl = details.requestingUrl;
@@ -10094,7 +10042,19 @@ app.whenReady().then(async () => {
       if (permission === 'storage-access' || permission === 'top-level-storage-access') {
         return getSetting('blockCookies', 'incognito') !== 'all';
       }
-      return extensionPagePermissionDecision(declared, permission, details) !== 'deny';
+      const decision = extensionPagePermissionDecision(declared, permission, details);
+      if (decision === 'deny') return false;
+      if (decision === 'allow') return true;
+
+      const prompt = extensionPagePermissionPrompt(permission, details);
+      if (!prompt) return false;
+      const extensionOrigin = extensionPageOrigin(declared.id);
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      const stored = storedPermissionDecision(extensionOrigin, prompt.names, permissionContainerId);
+      if (stored === 'block') return false;
+      if (stored === 'allow') return true;
+      if (hasEphemeralPermission(webContents, extensionOrigin, prompt.names)) return true;
+      return false;
     }
 
     const isClipboardWrite = permission === 'clipboard-write' || permission === 'clipboard-sanitized-write';
@@ -10126,10 +10086,12 @@ app.whenReady().then(async () => {
     if (!prompt) return false;
 
     const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
-    if (storedPermissionDecision(origin, prompt.names, permissionContainerId) === 'block') return false;
+    const stored = storedPermissionDecision(origin, prompt.names, permissionContainerId);
+    if (stored === 'block') return false;
+    if (stored === 'allow') return true;
     if (hasEphemeralPermission(webContents, origin, prompt.names)) return true;
-    // Undecided checks stay true so the request reaches the prompt handler.
-    return true;
+    // Still undecided: return false so Electron runs the request handler prompt.
+    return false;
   }
 
   function handleWillDownload(event, item) {
@@ -10278,14 +10240,6 @@ app.whenReady().then(async () => {
     registerCookieConsentPreload(targetSession);
     networkLimiter.attachSession(targetSession);
 
-    // Cookie sync follows the browser's main profile; container cookie jars are
-    // intentionally local to this device, just like Firefox containers.
-    if (isDefaultSession && targetSession.cookies) {
-      targetSession.cookies.on('changed', () => {
-        if (isImportingCookies) return;
-        scheduleDebouncedSyncPush();
-      });
-    }
   }
 
   configureContainerSession = (targetSession) => configureSession(targetSession, false);
@@ -10324,7 +10278,7 @@ app.whenReady().then(async () => {
   try { setupPending = getSetting('onboardingComplete', true) === false; } catch (e) {}
   if (!setupPending || !openOnboardingWindow()) createBrowserWindow();
 
-  // Start background sync listener
+  // Start background sync listener.
   syncEngine.startBackgroundSync();
 
   // The detached-window pool is intentionally not pre-warmed at startup: a

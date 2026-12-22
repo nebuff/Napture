@@ -188,6 +188,7 @@ describe('service worker tabs shim', () => {
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   function loadWorkerTabs(tabs, options = {}) {
+    const manifest = options.manifest || { permissions: ['tabs'], host_permissions: [] };
     const snapshot = options.snapshot !== undefined ? options.snapshot : {
       windowId: 7,
       updatedAt: Date.now(),
@@ -197,7 +198,7 @@ describe('service worker tabs shim', () => {
       ]
     };
     const chrome = {
-      runtime: { id: 'test-extension' },
+      runtime: { id: 'test-extension', getManifest: () => manifest },
       storage: {
         local: {
           get: (key, callback) => {
@@ -230,7 +231,7 @@ describe('service worker tabs shim', () => {
     let tabsNow = initialTabs;
     const query = jest.fn(() => Promise.resolve(tabsNow));
     const chrome = {
-      runtime: { id: 'test-extension' },
+      runtime: { id: 'test-extension', getManifest: () => ({ permissions: ['tabs'], host_permissions: [] }) },
       storage: {
         local: {
           get: (key, callback) => {
@@ -270,6 +271,33 @@ describe('service worker tabs shim', () => {
     const callbackResult = await new Promise((resolve) => chrome.tabs.query({ active: true }, resolve));
     expect(callbackResult).toEqual([snapshot.tabs[0]]);
     await expect(chrome.tabs.getCurrent()).resolves.toBeUndefined();
+  });
+
+  test('hides urls and titles from a background extension without tab access or host access', async () => {
+    const { chrome } = loadWorkerTabs(undefined, {
+      manifest: { permissions: ['storage'], host_permissions: [] }
+    });
+
+    const tabs = await chrome.tabs.query({});
+    expect(tabs.map((tab) => tab.id)).toEqual([1, 2]);
+    expect(tabs.map((tab) => tab.url)).toEqual(['', '']);
+    expect(tabs.map((tab) => tab.title)).toEqual(['', '']);
+    await expect(chrome.tabs.get(2)).resolves.toMatchObject({ id: 2, url: '', title: '' });
+    await expect(chrome.tabs.query({ url: 'https://example.com/' })).resolves.toEqual([]);
+    await expect(chrome.tabs.query({ title: 'Example' })).resolves.toEqual([]);
+  });
+
+  test('shows only the urls and titles covered by a host permission', async () => {
+    const { chrome } = loadWorkerTabs(undefined, {
+      manifest: { permissions: ['storage'], host_permissions: ['https://example.com/*'] }
+    });
+
+    const tabs = await chrome.tabs.query({});
+    expect(tabs.find((tab) => tab.id === 1)).toMatchObject({ url: '', title: '' });
+    expect(tabs.find((tab) => tab.id === 2)).toMatchObject({
+      url: 'https://example.com/',
+      title: 'Example'
+    });
   });
 
   test('keeps native worker tabs that name a real page, and forwards native events', async () => {
@@ -503,6 +531,7 @@ describe('service worker windows shim', () => {
   const code = extractFunction(source, 'installNaptureWindowsShim');
 
   function loadWorkerWindows(windows, options = {}) {
+    const manifest = options.manifest || { permissions: ['tabs'], host_permissions: [] };
     const snapshot = options.snapshot !== undefined ? options.snapshot : {
       windowId: 7,
       updatedAt: Date.now(),
@@ -513,7 +542,7 @@ describe('service worker windows shim', () => {
       ]
     };
     const chrome = {
-      runtime: { id: 'test-extension' },
+      runtime: { id: 'test-extension', getManifest: () => manifest },
       storage: {
         local: {
           get: (key, callback) => {
@@ -566,6 +595,18 @@ describe('service worker windows shim', () => {
 
     const result = await new Promise((resolve) => chrome.windows.getAll({ populate: false }, resolve));
     expect(result.map((win) => win.id)).toEqual([7, 8]);
+  });
+
+  test('hides window tab urls and titles from a background extension without tab access', async () => {
+    const { chrome } = loadWorkerWindows(undefined, {
+      manifest: { permissions: ['storage'], host_permissions: [] }
+    });
+
+    const windows = await chrome.windows.getAll({ populate: true });
+    const tabs = windows.flatMap((win) => win.tabs || []);
+    expect(tabs.map((tab) => tab.id)).toEqual([1, 2, 3]);
+    expect(tabs.map((tab) => tab.url)).toEqual(['', '', '']);
+    expect(tabs.map((tab) => tab.title)).toEqual(['', '', '']);
   });
 
   // Right after a restart no popup has published a snapshot yet, but Electron

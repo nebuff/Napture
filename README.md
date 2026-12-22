@@ -139,6 +139,8 @@ Napture packs the tools that make browsing faster, cleaner, and more private.
 
 Install from [Napture Site](https://napture.xyz/)
 
+Report bugs or Request Features by filling out [this form](https://report.napture.xyz) 
+
 ## License & Legal
 
 Distributed under the MIT License. See `LICENSE` for more information.
