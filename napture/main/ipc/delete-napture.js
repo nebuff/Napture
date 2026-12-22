@@ -1,14 +1,20 @@
 // Delete Napture: removes all Napture data and the Napture install itself.
 //
-// The action is available only from the Settings window and needs the typed
-// confirmation string "DELETE". It runs in this order:
-//   1. Close every browser window and settings window, flush sessions.
+// The action is available only from Napture's Settings page (the Settings
+// window or the napture://settings tab) and needs the typed confirmation string
+// "DELETE". It runs in this order:
+//   1. Stop normal quit handling, close every browser and settings window,
+//      flush sessions.
 //   2. Remove Napture's own data folders (userData, sessionData, caches, logs,
-//      update cache) and Napture-only temp folders.
+//      update cache), Napture-only temp folders and Linux desktop entries.
 //   3. Remove the install for the current platform:
-//      - Windows: run the NSIS uninstaller silently with --delete-app-data.
-//      - macOS: move Napture.app to the Trash, with an admin fallback.
-//      - Linux: delete the AppImage or install folder when allowed.
+//      - Windows: run the NSIS uninstaller silently with --delete-app-data, or
+//        remove a portable copy with a detached command helper.
+//      - macOS: move Napture.app to the Trash, with a direct and an admin
+//        fallback.
+//      - Linux: delete the AppImage, or remove the install folder. Root-owned
+//        package installs use the package manager or rm through pkexec /
+//        systemd-run.
 //   4. Quit the app.
 //
 // Every data path is checked against a fixed list of Napture folder names and
@@ -17,10 +23,12 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { pkexecFailedBecauseBlocked, shellQuote } = require('../../update-install');
 
 const DELETE_CONFIRM_TEXT = 'DELETE';
 const NAPTURE_FOLDER_NAMES = new Set(['napture', 'napture-dev']);
-const TEMP_ENTRY_PATTERN = /^(napture-updater\.log|napture-updater-|napture-update-|napture-update\.|napture-install\.)/i;
+const LINUX_PACKAGE_NAME = 'napture';
+const TEMP_ENTRY_PATTERN = /^(napture-updater\.log|napture-updater-|napture-update-|napture-update\.|napture-install\.|napture-delete-)/i;
 
 function isDeleteConfirmation(value) {
   return typeof value === 'string' && value.trim() === DELETE_CONFIRM_TEXT;
@@ -33,6 +41,40 @@ function safeCall(fn, fallback = null) {
   } catch (e) {
     return fallback;
   }
+}
+
+// Settings is served both in its own window (file://.../settings.html) and as a
+// tab in the browser window (napture://settings). Both pages may run Delete.
+function isSettingsPageUrl(url) {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'napture:') return false;
+    const host = (parsed.hostname || '').toLowerCase();
+    if (host === 'settings') return true;
+    const first = String(parsed.pathname || '').split('/').filter(Boolean)[0];
+    return typeof first === 'string' && first.toLowerCase() === 'settings';
+  } catch (e) {
+    return false;
+  }
+}
+
+function isSettingsPageSender(event, settingsWindow) {
+  const sender = event && event.sender;
+  if (!sender) return false;
+  if (settingsWindow
+      && !(typeof settingsWindow.isDestroyed === 'function' && settingsWindow.isDestroyed())
+      && sender === settingsWindow.webContents) {
+    return true;
+  }
+  const urls = [];
+  try {
+    if (event.senderFrame && typeof event.senderFrame.url === 'string') urls.push(event.senderFrame.url);
+  } catch (e) {}
+  try {
+    if (typeof sender.getURL === 'function') urls.push(sender.getURL());
+  } catch (e) {}
+  return urls.some(isSettingsPageUrl);
 }
 
 function normalizeForCompare(target, pathImpl, caseInsensitive) {
@@ -127,7 +169,7 @@ function getNaptureDataCandidates(context) {
   const { app, path: pathImpl, os: osImpl, runtimeProcess } = context;
   const platform = (runtimeProcess && runtimeProcess.platform) || process.platform;
   const env = (runtimeProcess && runtimeProcess.env) || process.env;
-  const names = new Set(['Napture', 'napture-dev']);
+  const names = new Set(['Napture', 'napture', 'napture-dev']);
   const appName = safeCall(() => app.getName());
   if (appName) names.add(appName);
 
@@ -241,6 +283,32 @@ function removeNaptureUserData(context) {
       removed.push(tempTarget);
     } catch (e) {
       failed.push({ path: tempTarget, error: (e && e.message) || String(e) });
+    }
+  }
+
+  // Linux builds write a per-user launcher and icon on first run. Remove those
+  // too so a deleted AppImage or tar.gz copy leaves no menu entry behind.
+  if (platform === 'linux') {
+    const homeDir = safeCall(() => context.os && context.os.homedir());
+    const homeResolved = homeDir ? safeCall(() => pathImpl.resolve(homeDir)) : null;
+    if (homeResolved) {
+      const desktopTargets = [
+        pathImpl.join(homeResolved, '.local', 'share', 'applications', 'napture.desktop'),
+        pathImpl.join(homeResolved, '.local', 'share', 'icons', 'hicolor', '256x256', 'apps', 'napture.png')
+      ];
+      for (const desktopTarget of desktopTargets) {
+        try {
+          const resolved = pathImpl.resolve(desktopTarget);
+          if (!resolved.startsWith(homeResolved + pathImpl.sep)) continue;
+          if (!fsImpl.existsSync(resolved)) continue;
+          const stat = fsImpl.lstatSync(resolved);
+          if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
+          fsImpl.rmSync(resolved, { force: true });
+          removed.push(resolved);
+        } catch (e) {
+          failed.push({ path: desktopTarget, error: (e && e.message) || String(e) });
+        }
+      }
     }
   }
 
@@ -371,6 +439,154 @@ function findLinuxInstallDir(options) {
   return match ? match[1] : null;
 }
 
+// An install folder is safe to remove only when its own name starts with
+// Napture, it is not a root or top-level folder, and it is not the home folder.
+function isSafeLinuxInstallDir(target, pathImpl = path, homeDir = null) {
+  if (typeof target !== 'string' || !target.trim() || target.includes('\0')) return false;
+  let resolved;
+  try {
+    resolved = pathImpl.resolve(target);
+  } catch (e) {
+    return false;
+  }
+  const parsed = pathImpl.parse(resolved);
+  if (!parsed.root || resolved === parsed.root) return false;
+  const base = parsed.base || '';
+  if (!/^napture(?:[-._ ].*)?$/i.test(base)) return false;
+  const parent = pathImpl.dirname(resolved);
+  if (!parent || parent === resolved) return false;
+  if (pathImpl.dirname(parent) === parent) return false;
+  if (homeDir) {
+    const homeResolved = safeCall(() => pathImpl.resolve(homeDir));
+    if (homeResolved && resolved.toLowerCase() === homeResolved.toLowerCase()) return false;
+  }
+  return true;
+}
+
+// Tar.gz builds can be unpacked anywhere. Accept a folder whose own name starts
+// with Napture and that holds Electron's resources folder.
+function findLinuxAppDir(options) {
+  const { execPath, pathImpl = path, existsSync = fs.existsSync, homeDir = null } = options;
+  if (typeof execPath !== 'string' || !execPath.trim()) return null;
+  let dir;
+  try {
+    dir = pathImpl.dirname(pathImpl.resolve(execPath));
+  } catch (e) {
+    return null;
+  }
+  if (!isSafeLinuxInstallDir(dir, pathImpl, homeDir)) return null;
+  const markers = [
+    ['resources', 'app.asar'],
+    ['resources', 'app'],
+    ['resources', 'package-type']
+  ];
+  const hasMarker = markers.some((parts) => safeCall(() => existsSync(pathImpl.join(dir, ...parts)), false));
+  return hasMarker ? dir : null;
+}
+
+function detectLinuxPackageType(options) {
+  const { installDir, pathImpl = path, readFileSync } = options;
+  if (!installDir) return null;
+  try {
+    if (typeof readFileSync !== 'function') return null;
+    const pkgPath = pathImpl.join(installDir, 'resources', 'package-type');
+    const value = String(readFileSync(pkgPath, 'utf8')).trim().toLowerCase();
+    return value === 'deb' || value === 'rpm' ? value : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function findExecutableOnPath(name, options = {}) {
+  if (typeof options.resolveExecutable === 'function') {
+    return safeCall(() => options.resolveExecutable(name)) || null;
+  }
+  const platform = options.platform || process.platform;
+  const env = options.env || process.env;
+  const pathImpl = options.pathImpl || (platform === 'win32' ? path.win32 : path);
+  const existsSync = options.existsSync || fs.existsSync;
+  const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  const dirs = String(env.PATH || '').split(platform === 'win32' ? ';' : ':').filter(Boolean);
+  if (platform !== 'win32') {
+    for (const extra of ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/local/bin']) {
+      if (!dirs.includes(extra)) dirs.push(extra);
+    }
+  }
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = pathImpl.join(dir, name + ext);
+      try {
+        if (existsSync(candidate)) return candidate;
+      } catch (e) {}
+    }
+  }
+  return null;
+}
+
+function buildLinuxPackageRemoveCommand(packageType, packageName, options = {}) {
+  const resolve = (name) => findExecutableOnPath(name, options);
+  if (packageType === 'deb') {
+    const aptGet = resolve('apt-get');
+    if (aptGet) {
+      const envBin = resolve('env');
+      const args = ['remove', '-y', packageName];
+      return envBin
+        ? { command: envBin, args: ['DEBIAN_FRONTEND=noninteractive', aptGet, ...args], manager: 'apt-get' }
+        : { command: aptGet, args, manager: 'apt-get' };
+    }
+    const dpkg = resolve('dpkg');
+    if (dpkg) return { command: dpkg, args: ['-r', packageName], manager: 'dpkg' };
+  } else if (packageType === 'rpm') {
+    const dnf = resolve('dnf');
+    if (dnf) return { command: dnf, args: ['remove', '-y', packageName], manager: 'dnf' };
+    const zypper = resolve('zypper');
+    if (zypper) return { command: zypper, args: ['--non-interactive', 'remove', packageName], manager: 'zypper' };
+    const rpm = resolve('rpm');
+    if (rpm) return { command: rpm, args: ['-e', packageName], manager: 'rpm' };
+  }
+  return null;
+}
+
+// Uses pkexec first (the desktop's polkit dialog). Chromium may mark Napture
+// no_new_privs, which makes the kernel ignore pkexec's setuid bit; the systemd-run
+// fallback asks PID 1 for the same polkit dialog and still works.
+function buildLinuxElevationPlan(base, options = {}) {
+  const resolve = (name) => findExecutableOnPath(name, options);
+  const manualCommand = ['sudo', base.command, ...(base.args || [])]
+    .map((part, index) => (index === 0 ? part : shellQuote(part)))
+    .join(' ');
+  if (options.isRoot) {
+    return { command: base.command, args: base.args, elevation: 'none', manualCommand };
+  }
+  const systemdRun = resolve('systemd-run');
+  const unit = `napture-delete-${Number(options.pid) || process.pid || 0}`.replace(/[^A-Za-z0-9_.-]/g, '-');
+  const systemdPlan = systemdRun
+    ? {
+        command: systemdRun,
+        args: [
+          '--system', '--pipe', '--wait', '--collect', '--quiet',
+          `--unit=${unit}`,
+          base.command,
+          ...base.args
+        ],
+        elevation: 'systemd-run',
+        manualCommand
+      }
+    : null;
+  const pkexec = resolve('pkexec');
+  if (pkexec) {
+    return {
+      command: pkexec,
+      args: [base.command, ...base.args],
+      elevation: 'pkexec',
+      fallback: systemdPlan || null,
+      manualCommand
+    };
+  }
+  if (systemdPlan) return systemdPlan;
+  return { error: 'needs administrator rights', manualCommand };
+}
+
 function escapeAppleScriptString(value) {
   return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
@@ -388,9 +604,27 @@ function buildUninstallPlan(options = {}) {
   const isWritableDir = options.isWritableDir || (() => false);
   const isPackaged = options.isPackaged === true;
   const readRegistryUninstaller = options.readRegistryUninstaller || (() => null);
+  const homeDir = options.homeDir || '';
+  const isRoot = options.isRoot === true;
+  const readFileSync = options.readFileSync;
+  const resolveExecutable = options.resolveExecutable;
 
   if (platform === 'win32') {
     const winPath = options.pathImpl || path.win32;
+    // electron-builder's portable launcher unpacks the app under %TEMP% and
+    // names the real single-file copy in PORTABLE_EXECUTABLE_FILE.
+    const portableExe = env && typeof env.PORTABLE_EXECUTABLE_FILE === 'string'
+      ? env.PORTABLE_EXECUTABLE_FILE.trim()
+      : '';
+    if (portableExe && /\.exe$/i.test(portableExe)) {
+      return {
+        platform,
+        action: 'windows-self-delete',
+        targets: [portableExe],
+        folderTargets: [],
+        detachedHelper: true
+      };
+    }
     const uninstallerPath = findWindowsUninstaller({
       execPath,
       existsSync,
@@ -404,6 +638,22 @@ function buildUninstallPlan(options = {}) {
         action: 'windows-nsis',
         uninstallerPath,
         args: ['/S', '--delete-app-data'],
+        detachedHelper: true
+      };
+    }
+    // A packaged copy without an uninstaller (portable or copied folder) can
+    // remove itself with a detached helper after Napture exits.
+    if (isPackaged && typeof execPath === 'string' && /\.exe$/i.test(execPath)
+        && /^napture(?:[-._ ].*)?\.exe$/i.test(winPath.basename(execPath))) {
+      const installDir = winPath.dirname(execPath);
+      const hasAppDir = /^napture(?:[-._ ].*)?$/i.test(winPath.basename(installDir))
+        && safeCall(() => existsSync(winPath.join(installDir, 'resources', 'app.asar')), false);
+      return {
+        platform,
+        action: 'windows-self-delete',
+        execPath,
+        targets: hasAppDir ? [] : [execPath],
+        folderTargets: hasAppDir ? [installDir] : [],
         detachedHelper: true
       };
     }
@@ -452,22 +702,63 @@ function buildUninstallPlan(options = {}) {
       };
     }
     if (isPackaged) {
-      const installDir = findLinuxInstallDir({ execPath, pathImpl });
-      if (installDir && isWritableDir(installDir)) {
-        return {
-          platform,
-          action: 'linux-remove-dir',
-          installDir,
-          detachedHelper: true
-        };
+      let installDir = findLinuxInstallDir({ execPath, pathImpl });
+      if (!installDir) {
+        installDir = findLinuxAppDir({ execPath, pathImpl, existsSync, homeDir });
       }
+      if (installDir && !isSafeLinuxInstallDir(installDir, pathImpl, homeDir)) installDir = null;
       if (installDir) {
+        if (isWritableDir(installDir) || isRoot) {
+          return {
+            platform,
+            action: 'linux-remove-dir',
+            installDir,
+            detachedHelper: true
+          };
+        }
+        const common = { platform, env, pathImpl, existsSync, resolveExecutable, isRoot, pid: options.pid };
+        const packageType = detectLinuxPackageType({ installDir, pathImpl, readFileSync, existsSync });
+        if (packageType) {
+          const base = buildLinuxPackageRemoveCommand(packageType, LINUX_PACKAGE_NAME, common);
+          if (base) {
+            const elevated = buildLinuxElevationPlan(base, common);
+            if (!elevated.error) {
+              const rmBase = {
+                command: findExecutableOnPath('rm', common) || '/bin/rm',
+                args: ['-rf', '--', installDir]
+              };
+              const dirElevated = buildLinuxElevationPlan(rmBase, common);
+              return {
+                platform,
+                action: 'linux-package-remove',
+                packageType,
+                packageName: LINUX_PACKAGE_NAME,
+                manager: base.manager,
+                installDir,
+                ...elevated,
+                dirFallback: dirElevated.error ? null : dirElevated,
+                detachedHelper: true
+              };
+            }
+          }
+        }
+        const rmBase = { command: findExecutableOnPath('rm', common) || '/bin/rm', args: ['-rf', '--', installDir] };
+        const elevated = buildLinuxElevationPlan(rmBase, common);
+        if (!elevated.error) {
+          return {
+            platform,
+            action: 'linux-remove-dir-elevated',
+            installDir,
+            ...elevated,
+            detachedHelper: true
+          };
+        }
         return {
           platform,
           action: 'manual',
           manualRemoval: true,
           installDir,
-          message: 'Napture data was removed. Napture is installed as a package and its install folder needs admin rights. Remove it with your package manager, for example: sudo apt remove napture or sudo dnf remove napture.'
+          message: `Napture data was removed, but the Napture install folder needs administrator rights and no elevation tool was found. Run this command in a terminal: ${elevated.manualCommand}`
         };
       }
     }
@@ -519,7 +810,15 @@ function spawnDetached(context, file, args, options = {}) {
 }
 
 function quoteCmdPath(value) {
-  return `"${String(value).replace(/"/g, '')}"`;
+  return `"${String(value).replace(/"/g, '').replace(/%/g, '%%')}"`;
+}
+
+// Batch "if exist" treats a trailing backslash as a folder test; fall back to
+// del for a file so failed temp files are removed too.
+function cmdRemoveLine(target) {
+  const quoted = quoteCmdPath(target);
+  const dirProbe = quoteCmdPath(String(target).replace(/[\\/]+$/, '') + '\\');
+  return `if exist ${dirProbe} (rmdir /s /q ${quoted}) else (del /f /q ${quoted})`;
 }
 
 function buildWindowsHelperScript(options) {
@@ -528,7 +827,7 @@ function buildWindowsHelperScript(options) {
   lines.push('ping -n 3 127.0.0.1 >nul');
   if (pid) lines.push(`taskkill /F /PID ${pid} >nul 2>nul`);
   for (const target of userDataTargets || []) {
-    lines.push(`if exist ${quoteCmdPath(target)} rmdir /s /q ${quoteCmdPath(target)}`);
+    lines.push(cmdRemoveLine(target));
   }
   const argText = (args || ['/S', '--delete-app-data']).join(' ');
   lines.push(`${quoteCmdPath(uninstallerPath)} ${argText}`);
@@ -536,15 +835,130 @@ function buildWindowsHelperScript(options) {
   return lines.join('\r\n');
 }
 
+function buildWindowsSelfDeleteScript(options) {
+  const { targets = [], folderTargets = [], dataTargets = [], pid } = options;
+  const lines = ['@echo off'];
+  lines.push('ping -n 3 127.0.0.1 >nul');
+  if (pid) lines.push(`taskkill /F /PID ${Number(pid) || 0} >nul 2>nul`);
+  for (const target of dataTargets || []) {
+    lines.push(cmdRemoveLine(target));
+  }
+  for (const target of targets || []) {
+    lines.push(`if exist ${quoteCmdPath(target)} del /f /q ${quoteCmdPath(target)}`);
+  }
+  for (const target of folderTargets || []) {
+    lines.push(`if exist ${quoteCmdPath(target)} rmdir /s /q ${quoteCmdPath(target)}`);
+  }
+  lines.push('(goto) 2>nul & del /f /q "%~f0"');
+  return lines.join('\r\n');
+}
+
+// Chromium can recreate a cache folder just as the app exits, so Linux and
+// macOS run this helper after the process is gone and remove the data folders
+// once more. It never removes anything outside the paths Napture passed in.
+function buildPostExitCleanupScript() {
+  return [
+    'if [ -n "$1" ] && [ "$1" -gt 1 ]; then',
+    '  i=0',
+    '  while kill -0 "$1" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done',
+    'fi',
+    'shift',
+    'for target in "$@"; do',
+    '  rm -rf -- "$target" 2>/dev/null || true',
+    'done',
+    'rm -f -- "$0" 2>/dev/null || true',
+    ''
+  ].join('\n');
+}
+
+function schedulePostExitCleanup(context, runtimeProcess, targets) {
+  if (!Array.isArray(targets) || targets.length === 0) return false;
+  const unique = [];
+  const seen = new Set();
+  for (const target of targets) {
+    if (typeof target !== 'string' || !target.trim() || target.includes('\0')) continue;
+    if (seen.has(target)) continue;
+    seen.add(target);
+    unique.push(target);
+  }
+  if (unique.length === 0) return false;
+  const helperPath = writeDetachedHelper(context, '.sh', buildPostExitCleanupScript(), true);
+  if (!helperPath) return false;
+  const pid = Number(runtimeProcess && runtimeProcess.pid) || 0;
+  return spawnDetached(context, '/bin/sh', [helperPath, String(pid), ...unique]);
+}
+
+function getWindowsDataTargets(dataResult) {
+  const removed = (dataResult && dataResult.removed) || [];
+  const failed = (dataResult && dataResult.failed) || [];
+  const userDataTargets = removed.filter((target) => {
+    const base = String(target).split(/[\\/]/).pop();
+    return NAPTURE_FOLDER_NAMES.has(String(base).toLowerCase());
+  });
+  return userDataTargets
+    .concat(failed.map((item) => item && item.path).filter(Boolean));
+}
+
+function runCommandResult(childProcess, command, args) {
+  if (!command) return { code: 1, output: 'No command to run.' };
+  if (!childProcess) return { code: 1, output: 'Child process module unavailable.' };
+  try {
+    if (typeof childProcess.spawnSync === 'function') {
+      const result = childProcess.spawnSync(command, args, {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 120000,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      const output = [result && result.stdout, result && result.stderr, result && result.error && result.error.message]
+        .filter(Boolean).join('\n');
+      const code = result && typeof result.status === 'number' ? result.status : 1;
+      return { code, output };
+    }
+    if (typeof childProcess.execFileSync === 'function') {
+      const stdout = childProcess.execFileSync(command, args, {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 120000,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      return { code: 0, output: String(stdout || '') };
+    }
+  } catch (e) {
+    const output = [e && e.stdout, e && e.stderr, (e && e.message) || String(e)]
+      .filter(Boolean).join('\n');
+    return { code: e && typeof e.status === 'number' ? e.status : 1, output };
+  }
+  return { code: 1, output: 'No synchronous command runner is available.' };
+}
+
+function isElevationCancelled(result) {
+  const output = String((result && result.output) || '');
+  return /request dismissed|not authorized|cancell?ed|authentication failed|incorrect password/i.test(output);
+}
+
+function runElevationPlan(plan, childProcess) {
+  if (!plan) return { code: 1, output: 'No elevation plan.', plan: null };
+  let result = runCommandResult(childProcess, plan.command, plan.args);
+  let usedPlan = plan;
+  if (result.code !== 0 && plan.fallback && pkexecFailedBecauseBlocked(result.output)) {
+    result = runCommandResult(childProcess, plan.fallback.command, plan.fallback.args);
+    usedPlan = plan.fallback;
+  }
+  return { ...result, plan: usedPlan };
+}
+
 function removePathWithHelper(context, target, isDirectory) {
   const fsImpl = context.fs || fs;
   const pathImpl = context.path || path;
+  const homeDir = context.homeDir || null;
   const isSafeTarget = (() => {
     if (typeof target !== 'string' || !target.trim()) return false;
     try {
       const resolved = pathImpl.resolve(target);
       const root = pathImpl.parse(resolved).root;
       if (!root || resolved === root) return false;
+      if (isDirectory) return isSafeLinuxInstallDir(resolved, pathImpl, homeDir);
       if (pathImpl.basename(resolved).toLowerCase() === 'napture') return true;
       // AppImage files can have any name, but must not be a root or a folder.
       return /\.appimage$/i.test(resolved);
@@ -558,8 +972,8 @@ function removePathWithHelper(context, target, isDirectory) {
     return { removed: true, failed: false };
   } catch (e) {
     const script = isDirectory
-      ? `sleep 2; rm -rf -- "$1"\n`
-      : `sleep 2; rm -f -- "$1"\n`;
+      ? `sleep 2; rm -rf -- "$1"; rm -f -- "$0"\n`
+      : `sleep 2; rm -f -- "$1"; rm -f -- "$0"\n`;
     const helperPath = writeDetachedHelper(context, '.sh', script, true);
     if (helperPath) {
       spawnDetached(context, '/bin/sh', [helperPath, target]);
@@ -577,14 +991,10 @@ function executeUninstallPlan(plan, context = {}) {
   if (!plan) return { action: 'none', failed: false };
 
   if (plan.action === 'windows-nsis') {
-    const userDataTargets = (dataResult.removed || []).filter((target) => {
-      const base = String(target).split(/[\\/]/).pop();
-      return NAPTURE_FOLDER_NAMES.has(String(base).toLowerCase());
-    });
     const script = buildWindowsHelperScript({
       uninstallerPath: plan.uninstallerPath,
       args: plan.args,
-      userDataTargets: userDataTargets.concat((dataResult.failed || []).map((item) => item.path)),
+      userDataTargets: getWindowsDataTargets(dataResult),
       pid: runtimeProcess.pid
     });
     const helperPath = writeDetachedHelper(context, '.cmd', script, false);
@@ -602,6 +1012,33 @@ function executeUninstallPlan(plan, context = {}) {
     }
   }
 
+  if (plan.action === 'windows-self-delete') {
+    const script = buildWindowsSelfDeleteScript({
+      targets: plan.targets,
+      folderTargets: plan.folderTargets,
+      dataTargets: getWindowsDataTargets(dataResult),
+      pid: runtimeProcess.pid
+    });
+    const helperPath = writeDetachedHelper(context, '.cmd', script, false);
+    if (helperPath) {
+      const comspec = (runtimeProcess.env && runtimeProcess.env.ComSpec) || 'cmd.exe';
+      spawnDetached(context, comspec, ['/d', '/s', '/c', helperPath]);
+      return {
+        action: plan.action,
+        targets: plan.targets || [],
+        folderTargets: plan.folderTargets || [],
+        helper: true,
+        failed: false
+      };
+    }
+    return {
+      action: plan.action,
+      failed: true,
+      manualRemoval: true,
+      message: 'Napture data was removed, but the Napture program file could not be removed. Delete it by hand.'
+    };
+  }
+
   if (plan.action === 'mac-trash-bundle') {
     const run = (command) => {
       try {
@@ -614,6 +1051,20 @@ function executeUninstallPlan(plan, context = {}) {
     if (run(plan.trashCommand)) {
       return { action: plan.action, bundlePath: plan.bundlePath, method: 'trash', failed: false };
     }
+    // Finder can refuse when automation permission is missing. A user-owned
+    // bundle (for example one in ~/Applications) can be removed directly.
+    const directFs = context.fs;
+    if (directFs && typeof directFs.existsSync === 'function') {
+      try {
+        if (directFs.existsSync(plan.bundlePath)) {
+          const stat = typeof directFs.lstatSync === 'function' ? directFs.lstatSync(plan.bundlePath) : null;
+          if (!stat || !stat.isSymbolicLink()) {
+            directFs.rmSync(plan.bundlePath, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 });
+            return { action: plan.action, bundlePath: plan.bundlePath, method: 'remove', failed: false };
+          }
+        }
+      } catch (e) {}
+    }
     if (plan.adminFallback && run(plan.adminFallback)) {
       return { action: plan.action, bundlePath: plan.bundlePath, method: 'admin', failed: false };
     }
@@ -623,6 +1074,41 @@ function executeUninstallPlan(plan, context = {}) {
       failed: true,
       manualRemoval: true,
       message: 'Napture data was removed, but Napture.app could not be moved to the Trash. Move Napture.app to the Trash by hand.'
+    };
+  }
+
+  if (plan.action === 'linux-package-remove' || plan.action === 'linux-remove-dir-elevated') {
+    let result = runElevationPlan(plan, childProcess);
+    let usedPlan = result.plan || plan;
+    let usedDirFallback = false;
+    if (result.code !== 0 && plan.action === 'linux-package-remove' && plan.dirFallback
+        && !isElevationCancelled(result)) {
+      result = runElevationPlan(plan.dirFallback, childProcess);
+      usedPlan = result.plan || plan.dirFallback;
+      usedDirFallback = true;
+    }
+    if (result.code === 0) {
+      return {
+        action: plan.action,
+        ...(plan.packageType ? { packageType: plan.packageType, packageName: plan.packageName, manager: plan.manager } : {}),
+        ...(plan.installDir ? { installDir: plan.installDir } : {}),
+        elevation: usedPlan.elevation,
+        ...(usedDirFallback ? { method: 'remove-dir' } : {}),
+        failed: false
+      };
+    }
+    const manualCommand = (usedDirFallback && plan.dirFallback && plan.dirFallback.manualCommand)
+      || plan.manualCommand
+      || (plan.dirFallback && plan.dirFallback.manualCommand)
+      || '';
+    const output = String(result.output || '').replace(/\s+/g, ' ').trim();
+    const details = output ? ` (${output.slice(0, 240)})` : '';
+    return {
+      action: plan.action,
+      ...(plan.installDir ? { installDir: plan.installDir } : {}),
+      failed: true,
+      manualRemoval: true,
+      message: `Napture data was removed, but the Napture app could not be removed automatically${details}.${manualCommand ? ` Run this command in a terminal: ${manualCommand}` : ' Remove Napture by hand.'}`
     };
   }
 
@@ -726,69 +1212,97 @@ function registerDeleteNaptureIpc(deps = {}) {
 
   async function handleDeleteNapture(event, confirmation) {
     const settingsWindow = getSettingsWindow();
-    if (!settingsWindow || (typeof settingsWindow.isDestroyed === 'function' && settingsWindow.isDestroyed())) {
-      throw new Error('Delete Napture is only available from the Settings window.');
-    }
-    const sender = event && event.sender;
-    if (!sender || sender !== settingsWindow.webContents) {
-      throw new Error('Delete Napture is only available from the Settings window.');
+    if (!isSettingsPageSender(event, settingsWindow)) {
+      throw new Error('Delete Napture is only available from the Settings window or the Settings tab.');
     }
     if (!isDeleteConfirmation(confirmation)) {
       throw new Error('Type DELETE to confirm.');
     }
 
-    // 1. Close every browser window and the settings window, then flush sessions.
-    closeAllWindows(settingsWindow);
-    if (typeof sleep === 'function') {
-      try { await sleep(150); } catch (e) {}
+    const setDeleting = typeof deps.setDeleting === 'function' ? deps.setDeleting : (() => {});
+    const homeDir = safeCall(() => osImpl.homedir()) || '';
+    let windowsClosed = false;
+    setDeleting(true);
+    try {
+      // 1. Close every browser window and the settings window, then flush sessions.
+      closeAllWindows(settingsWindow);
+      windowsClosed = true;
+      if (typeof sleep === 'function') {
+        try { await sleep(150); } catch (e) {}
+      }
+
+      // 2. Remove Napture's own data folders and temp entries.
+      const dataResult = removeNaptureUserData({
+        app,
+        fs: fsImpl,
+        path: pathImpl,
+        os: osImpl,
+        runtimeProcess
+      });
+
+      // 3. Select and run the platform uninstall action.
+      const platform = runtimeProcess.platform;
+      const pathForPlatform = platform === 'win32' ? (deps.winPath || path.win32) : pathImpl;
+      const plan = buildUninstallPlan({
+        platform,
+        isPackaged: !!(app && app.isPackaged),
+        execPath: safeCall(() => app.getPath('exe')) || runtimeProcess.execPath || '',
+        appPath: safeCall(() => app.getAppPath ? app.getAppPath() : null) || '',
+        env: runtimeProcess.env || process.env,
+        pathImpl: pathForPlatform,
+        homeDir,
+        pid: runtimeProcess.pid,
+        isRoot: platform === 'linux' && typeof runtimeProcess.geteuid === 'function'
+          ? runtimeProcess.geteuid() === 0
+          : false,
+        existsSync: (value) => {
+          try { return fsImpl.existsSync(value); } catch (e) { return false; }
+        },
+        readFileSync: (file, encoding) => fsImpl.readFileSync(file, encoding),
+        readdirSync: (value) => fsImpl.readdirSync(value),
+        isWritableDir: (dir) => {
+          try { fsImpl.accessSync(dir, fsImpl.constants ? fsImpl.constants.W_OK : 2); return true; } catch (e) { return false; }
+        },
+        readRegistryUninstaller: platform === 'win32'
+          ? () => readWindowsRegistryUninstaller(childProcess)
+          : () => null
+      });
+
+      const tempDir = safeCall(() => app.getPath('temp')) || osImpl.tmpdir();
+      const installResult = executeUninstallPlan(plan, {
+        fs: fsImpl,
+        path: pathImpl,
+        tempDir,
+        runtimeProcess,
+        childProcess,
+        dataResult,
+        homeDir
+      });
+
+      // 4. Tell the user when they must remove the app by hand, then quit.
+      if (installResult && installResult.manualRemoval && installResult.message) {
+        await showManualRemovalMessage(installResult.message);
+      }
+      // Clean the data folders once more after exit, because Chromium can
+      // recreate a cache folder while the process is shutting down.
+      if (platform !== 'win32') {
+        const cleanupTargets = (dataResult.removed || [])
+          .concat((dataResult.failed || []).map((item) => item && item.path).filter(Boolean));
+        schedulePostExitCleanup({
+          fs: fsImpl,
+          path: pathImpl,
+          tempDir,
+          runtimeProcess,
+          childProcess
+        }, runtimeProcess, cleanupTargets);
+      }
+      quitApp();
+      return { ok: true, data: dataResult, install: installResult };
+    } catch (err) {
+      setDeleting(false);
+      if (windowsClosed) quitApp();
+      throw err;
     }
-
-    // 2. Remove Napture's own data folders and temp entries.
-    const dataResult = removeNaptureUserData({
-      app,
-      fs: fsImpl,
-      path: pathImpl,
-      os: osImpl,
-      runtimeProcess
-    });
-
-    // 3. Select and run the platform uninstall action.
-    const platform = runtimeProcess.platform;
-    const pathForPlatform = platform === 'win32' ? (deps.winPath || path.win32) : pathImpl;
-    const plan = buildUninstallPlan({
-      platform,
-      isPackaged: !!(app && app.isPackaged),
-      execPath: safeCall(() => app.getPath('exe')) || runtimeProcess.execPath || '',
-      appPath: safeCall(() => app.getAppPath ? app.getAppPath() : null) || '',
-      env: runtimeProcess.env || process.env,
-      pathImpl: pathForPlatform,
-      existsSync: (value) => {
-        try { return fsImpl.existsSync(value); } catch (e) { return false; }
-      },
-      readdirSync: (value) => fsImpl.readdirSync(value),
-      isWritableDir: (dir) => {
-        try { fsImpl.accessSync(dir, fsImpl.constants ? fsImpl.constants.W_OK : 2); return true; } catch (e) { return false; }
-      },
-      readRegistryUninstaller: platform === 'win32'
-        ? () => readWindowsRegistryUninstaller(childProcess)
-        : () => null
-    });
-
-    const installResult = executeUninstallPlan(plan, {
-      fs: fsImpl,
-      path: pathImpl,
-      tempDir: safeCall(() => app.getPath('temp')) || osImpl.tmpdir(),
-      runtimeProcess,
-      childProcess,
-      dataResult
-    });
-
-    // 4. Tell the user when they must remove the app by hand, then quit.
-    if (installResult && installResult.manualRemoval && installResult.message) {
-      await showManualRemovalMessage(installResult.message);
-    }
-    quitApp();
-    return { ok: true, data: dataResult, install: installResult };
   }
 
   if (ipcMain && typeof ipcMain.handle === 'function') {
@@ -799,7 +1313,10 @@ function registerDeleteNaptureIpc(deps = {}) {
 
 module.exports = registerDeleteNaptureIpc;
 module.exports.isDeleteConfirmation = isDeleteConfirmation;
+module.exports.isSettingsPageUrl = isSettingsPageUrl;
+module.exports.isSettingsPageSender = isSettingsPageSender;
 module.exports.isSafeNaptureDataPath = isSafeNaptureDataPath;
+module.exports.isSafeLinuxInstallDir = isSafeLinuxInstallDir;
 module.exports.getNaptureTempTargets = getNaptureTempTargets;
 module.exports.getNaptureDataCandidates = getNaptureDataCandidates;
 module.exports.removeNaptureUserData = removeNaptureUserData;
@@ -808,7 +1325,13 @@ module.exports.readWindowsRegistryUninstaller = readWindowsRegistryUninstaller;
 module.exports.findWindowsUninstaller = findWindowsUninstaller;
 module.exports.findMacAppBundle = findMacAppBundle;
 module.exports.findLinuxInstallDir = findLinuxInstallDir;
+module.exports.findLinuxAppDir = findLinuxAppDir;
+module.exports.detectLinuxPackageType = detectLinuxPackageType;
+module.exports.buildLinuxPackageRemoveCommand = buildLinuxPackageRemoveCommand;
+module.exports.buildLinuxElevationPlan = buildLinuxElevationPlan;
 module.exports.buildUninstallPlan = buildUninstallPlan;
 module.exports.executeUninstallPlan = executeUninstallPlan;
 module.exports.buildWindowsHelperScript = buildWindowsHelperScript;
+module.exports.buildWindowsSelfDeleteScript = buildWindowsSelfDeleteScript;
+module.exports.buildPostExitCleanupScript = buildPostExitCleanupScript;
 module.exports.DELETE_CONFIRM_TEXT = DELETE_CONFIRM_TEXT;

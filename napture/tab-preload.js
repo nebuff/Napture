@@ -1817,6 +1817,7 @@ if (isInternalPage()) {
       clearBrowsingData: (options) => ipcRenderer.invoke('clear-browsing-data', options),
       resetAllSettings: () => ipcRenderer.invoke('reset-all-settings'),
       resetAllData: () => ipcRenderer.invoke('reset-all-data'),
+      deleteNapture: (confirmation) => ipcRenderer.invoke('delete-napture', confirmation),
       onResetAllCompleted: (callback) => {
         const subscription = (event, data) => callback(data);
         ipcRenderer.on('reset-all-completed', subscription);

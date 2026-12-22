@@ -6471,6 +6471,9 @@ let whatsNewOwner = null;
 let whatsNewPromptScheduled = false;
 let whatsNewAcknowledged = false;
 let appIsQuitting = false;
+// Set while Settings > Delete Napture is closing windows and removing data.
+// The normal window-all-closed/quit path must not run during that removal.
+let deleteNaptureInProgress = false;
 
 function getWhatsNewVersion() {
   try {
@@ -8699,7 +8702,8 @@ require('./main/ipc/delete-napture')({
   childProcess: require('child_process'),
   browserWindows,
   getSettingsWindow: () => settingsWindow,
-  getAllBrowserSessions
+  getAllBrowserSessions,
+  setDeleting: (value) => { deleteNaptureInProgress = !!value; }
 });
 
 // Development tooling for Settings > Developer. Registered only when the app is
@@ -10407,6 +10411,7 @@ app.on('child-process-gone', (event, details) => {
 // Hold the quit open until every session - containers included - has flushed.
 let quitProfileFlushStarted = false;
 app.on('will-quit', (event) => {
+  if (deleteNaptureInProgress) return;
   if (quitProfileFlushStarted) return;
   quitProfileFlushStarted = true;
   event.preventDefault();
@@ -10424,7 +10429,14 @@ app.on('will-quit', (event) => {
   });
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  // Destroying every window during Delete Napture fires window-closed handlers
+  // that call app.quit(). Cancel those quits; the delete handler exits itself
+  // with app.exit(0) after it has removed the data and the app.
+  if (deleteNaptureInProgress) {
+    event.preventDefault();
+    return;
+  }
   appIsQuitting = true;
   saveCurrentSessionFromMain();
   grimoireLink.stop();
@@ -10450,6 +10462,7 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
+  if (deleteNaptureInProgress) return;
   if (process.platform !== 'darwin' && !updater.isUpdating() && !isImporting && !startupWindow.isOpen()) {
     app.quit();
   }
