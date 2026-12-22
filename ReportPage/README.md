@@ -19,9 +19,8 @@ It lives next to `Site/` and does not touch the GitHub Pages setup.
 3. **What kind of report?** Bug or Feature idea.
 4. **Short title and details.** For a bug: what you did, what you expected,
    what happened instead. For a feature: what you want and why.
-5. **Version and operating system** (with a "Copy from Napture" hint and an
-   optional "not sure" option) and an optional screenshot (PNG or JPG, up to
-   5 MB).
+5. **Version and operating system** (with a "Copy from Napture" hint and a
+   "not sure" option).
 6. **Optional name or handle and contact**, plus a Cloudflare Turnstile spam
    check when both Turnstile keys are set.
 7. **Review, submit, and success** with a link to the new GitHub issue.
@@ -31,17 +30,8 @@ user value is escaped as plain Markdown (never raw HTML). The body has clear
 headings, a visible note that it came from report.napture.xyz, and a hidden
 marker line (`<!-- napture-report-site:v1 -->`).
 
-### Screenshots
-
-If a screenshot is attached, the server first uploads it to GitHub's attachment
-store (`POST https://uploads.github.com/user-attachments/assets`) and puts the
-returned image URL in the issue body. That endpoint is not part of the
-documented REST API. GitHub rejects its use with a GitHub App installation
-token. The server never fails a report because of that: the issue is still
-created, the visitor still gets the new issue link, and the body has a clear
-note that a screenshot was included but could not be attached. Contributors
-can then drag the image into the issue by hand. The same note appears when a
-token is missing the `Contents: read and write` permission.
+The form is text only. It has no image or screenshot upload, and the server
+ignores any unexpected `screenshot` field in a report.
 
 Issues are created by a GitHub App bot, so GitHub shows the bot badge next to
 the author. A fine-grained personal access token is still supported as a
@@ -52,15 +42,15 @@ fallback when `GITHUB_APP_ID` is not set.
 | Path | Purpose |
 | --- | --- |
 | `server.js` | HTTP server: static files, `/api/config`, `/api/report`, `/healthz`. |
-| `lib/validation.js` | Field checks, length limits, security rejection, magic-byte image check. |
-| `lib/markdown.js` | Markdown / plain-text escaping and filename cleanup. |
+| `lib/validation.js` | Field checks, length limits and security rejection. |
+| `lib/markdown.js` | Markdown / plain-text escaping. |
 | `lib/payload.js` | Issue title, labels and body builder. |
-| `lib/github.js` | GitHub REST calls: issue creation and screenshot upload. |
+| `lib/github.js` | GitHub REST calls: issue creation. |
 | `lib/github-app.js` | GitHub App auth: RS256 JWT signing, installation token exchange, in-memory cache. |
 | `lib/turnstile.js` | Server-side Turnstile verification (skipped when keys are empty). |
 | `lib/rate-limit.js` | In-memory per-IP rate limiter. |
 | `lib/config.js` | Environment variables and the tiny `.env` reader. |
-| `public/` | The page: `index.html`, `styles.css`, `app.js`, and brand assets. |
+| `public/` | The page: `index.html`, `design-system.css` (a copy of Napture's design system), `styles.css`, `app.js`, and brand assets. |
 | `Dockerfile`, `docker-compose.yml` | Container setup for the iMac server. The Compose file mounts `keys/napture-report.pem` read-only. |
 | `.env.example` | Copy to `.env` and fill in. `.env` and key files are git-ignored. |
 
@@ -77,12 +67,11 @@ npm test
   "yes", and the server answers `SECURITY_REDIRECT` without calling GitHub.
 - Empty or too short fields are rejected; title and text fields have upper
   length limits (title 120, detail fields 4000 characters each).
-- The request body is capped at 8 MB, which fits a 5 MB screenshot as base64.
+- The request body is capped at 64 KB.
 - Per-IP rate limit: 5 report attempts per 10 minutes, kept in memory only.
   Behind Cloudflare Tunnel the key is `CF-Connecting-IP`, then
   `X-Forwarded-For`, then the socket address.
-- Uploads must be PNG or JPG under 5 MB, checked by magic bytes. The declared
-  file type and file name are not trusted.
+- The form is text only. No image or screenshot is accepted or uploaded.
 - The token stays on the server. It is never sent to the browser, never put in
   a URL, and never written to the logs. The server logs only method, path,
   status and time.
@@ -109,6 +98,16 @@ For local runs outside Docker, `PORT` (default `8787`) and `HOST` (default
 `0.0.0.0`) are also read. `server.js` loads `ReportPage/.env` if it exists, and
 real environment variables win over the file.
 
+From the repository root you can also run the site locally like `npm run site`:
+
+```bash
+npm run report            # http://127.0.0.1:8787/
+npm run report -- 9000    # use another port
+```
+
+This uses the real report server and loads `ReportPage/.env` when present.
+Without GitHub auth the page still opens, but submitting reports is disabled.
+
 ## Create the GitHub App (recommended)
 
 Reports are posted by a GitHub App, so the issues show the bot badge.
@@ -122,7 +121,6 @@ Reports are posted by a GitHub App, so the issues show the bot badge.
    needed.
 5. **Repository permissions:**
    - **Issues:** Read and write (creates the issue).
-   - **Contents:** Read and write.
    - **Metadata:** Read (selected automatically).
 6. Click **Create GitHub App**. On the App's **General** page, copy the
    **App ID**.
@@ -168,7 +166,6 @@ token owner, without the bot badge.
 4. **Repository access:** Only select repositories → `nebuff/Napture`.
 5. **Permissions:**
    - **Issues:** Read and write (creates the issue).
-   - **Contents:** Read and write (needed only to attach screenshots; read-only still works for text-only issues).
    - **Metadata:** Read (selected automatically).
 6. Generate the token and copy it once into `GITHUB_TOKEN=github_pat_...` in
    `ReportPage/.env`.
@@ -267,7 +264,7 @@ keys empty to use the form without a spam check.
 | `GET` | `/` | The report page. |
 | `GET` | `/styles.css`, `/app.js`, `/assets/*` | Static files. |
 | `GET` | `/api/config` | Public config: Turnstile site key (or null), whether reporting is configured, security link. Never returns any secret. |
-| `POST` | `/api/report` | JSON report. Returns `201 { ok, issueUrl, issueNumber, screenshotUploaded }`. |
+| `POST` | `/api/report` | JSON report. Returns `201 { ok, issueUrl, issueNumber }`. |
 | `GET` | `/healthz` | `{ ok: true }`. Used by the container health check. |
 
 `POST /api/report` error codes: `SECURITY_REDIRECT` (422), `INVALID_*` /

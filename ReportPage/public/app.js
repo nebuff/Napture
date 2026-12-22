@@ -6,7 +6,6 @@
 
   var DEFAULT_SECURITY_URL = 'https://github.com/nebuff/Napture/security/advisories/new';
   var ISSUES_FALLBACK_URL = 'https://github.com/nebuff/Napture/issues';
-  var MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
   var QUESTION_STEPS = 6;
 
   var STEP_ORDER = ['affected', 'security', 'kind', 'details', 'environment', 'contact', 'review', 'done'];
@@ -26,7 +25,7 @@
   };
 
   var AFFECTED_TEXT = {
-    browser: 'Napture browser itself',
+    browser: 'Napture browser',
     website: 'Napture website',
     extension: 'An extension',
     other: 'Something else'
@@ -36,18 +35,8 @@
     return document.getElementById(id);
   }
 
-  function prefersReducedMotion() {
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
-
   function trimmedLength(value) {
     return typeof value === 'string' ? value.trim().length : 0;
-  }
-
-  function formatSize(bytes) {
-    if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-    if (bytes >= 1024) return Math.round(bytes / 1024) + ' KB';
-    return bytes + ' B';
   }
 
   var form = $('report-form');
@@ -63,12 +52,6 @@
   var progressDots = Array.prototype.slice.call(document.querySelectorAll('#progress-dots .progress-dot'));
   var statusEl = $('form-status');
 
-  var screenshotInput = $('screenshot');
-  var screenshotPreview = $('screenshot-preview');
-  var screenshotImage = $('screenshot-image');
-  var screenshotName = $('screenshot-name');
-  var screenshotTrigger = $('screenshot-trigger');
-  var screenshotError = $('screenshot-error');
   var turnstileWrap = $('turnstile-wrap');
   var turnstileError = $('turnstile-error');
 
@@ -85,7 +68,6 @@
       version: '',
       versionUnsure: false,
       os: '',
-      screenshot: null,
       name: '',
       contact: '',
       turnstileToken: '',
@@ -245,11 +227,7 @@
     }
 
     if (!opts.noScroll && window.scrollY > 48) {
-      try {
-        window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-      } catch (error) {
-        window.scrollTo(0, 0);
-      }
+      window.scrollTo(0, 0);
     }
   }
 
@@ -259,7 +237,7 @@
     var buttons = form.querySelectorAll('.option-btn[data-field="' + field + '"]');
     Array.prototype.forEach.call(buttons, function (btn) {
       var selected = btn.getAttribute('data-value') === value;
-      btn.classList.toggle('selected', selected);
+      btn.classList.toggle('is-selected', selected);
       btn.setAttribute('aria-checked', selected ? 'true' : 'false');
     });
 
@@ -293,8 +271,8 @@
     $('feature-fields').hidden = !isFeature;
     $('step-details-title').textContent = isFeature ? 'Tell us your idea' : 'What happened?';
     $('step-details-help').textContent = isFeature
-      ? 'Start with a short title, then tell us what you want and why it would help.'
-      : 'Start with a short title, then tell us what you did, what you expected and what happened instead.';
+      ? 'Start with a short title. Then tell us what you want and why it would help.'
+      : 'Start with a short title. Then tell us what you did, what you expected and what happened instead.';
   }
 
   Array.prototype.forEach.call(form.querySelectorAll('.option-btn'), function (btn) {
@@ -364,102 +342,6 @@
 
   $('contact').addEventListener('input', function (event) {
     state.contact = event.target.value;
-    refresh();
-  });
-
-  // ---- Screenshot ---------------------------------------------------------
-
-  function showScreenshotError(message) {
-    screenshotError.textContent = message;
-    screenshotError.hidden = false;
-  }
-
-  function clearScreenshotError() {
-    screenshotError.textContent = '';
-    screenshotError.hidden = true;
-  }
-
-  function revokePreview() {
-    if (state.screenshot && state.screenshot.previewUrl) {
-      try {
-        URL.revokeObjectURL(state.screenshot.previewUrl);
-      } catch (error) {
-        // Nothing to clean up.
-      }
-    }
-  }
-
-  function clearScreenshotSelection() {
-    revokePreview();
-    state.screenshot = null;
-    screenshotPreview.hidden = true;
-    screenshotImage.removeAttribute('src');
-    screenshotName.textContent = '';
-    screenshotTrigger.textContent = 'Choose a screenshot';
-    screenshotInput.value = '';
-  }
-
-  function setScreenshot(file) {
-    revokePreview();
-    var previewUrl = '';
-    try {
-      previewUrl = URL.createObjectURL(file);
-    } catch (error) {
-      previewUrl = '';
-    }
-    state.screenshot = {
-      file: file,
-      name: file.name || 'screenshot',
-      size: file.size,
-      previewUrl: previewUrl
-    };
-    if (previewUrl) screenshotImage.src = previewUrl;
-    screenshotName.textContent = state.screenshot.name + ' (' + formatSize(file.size) + ')';
-    screenshotPreview.hidden = false;
-    screenshotTrigger.textContent = 'Choose a different screenshot';
-    refresh();
-  }
-
-  screenshotInput.addEventListener('change', function () {
-    clearScreenshotError();
-    var file = screenshotInput.files && screenshotInput.files[0];
-    if (!file) {
-      clearScreenshotSelection();
-      refresh();
-      return;
-    }
-
-    var name = file.name || '';
-    var type = String(file.type || '').toLowerCase();
-    var isPngOrJpeg = type === 'image/png' || type === 'image/jpeg';
-    var nameLooksRight = /\.(png|jpe?g)$/i.test(name);
-    var typeIsEmpty = type === '';
-
-    if (!(isPngOrJpeg || (typeIsEmpty && nameLooksRight))) {
-      showScreenshotError('Only PNG and JPG images are accepted.');
-      clearScreenshotSelection();
-      refresh();
-      return;
-    }
-    if (file.size === 0) {
-      showScreenshotError('That file is empty. Choose another screenshot.');
-      clearScreenshotSelection();
-      refresh();
-      return;
-    }
-    if (file.size > MAX_SCREENSHOT_BYTES) {
-      showScreenshotError('The screenshot must be 5 MB or smaller.');
-      clearScreenshotSelection();
-      refresh();
-      return;
-    }
-
-    setScreenshot(file);
-  });
-
-  $('screenshot-remove').addEventListener('click', function () {
-    clearScreenshotError();
-    clearScreenshotSelection();
     refresh();
   });
 
@@ -595,7 +477,7 @@
     if (typeof gotoStep === 'number') {
       var edit = document.createElement('button');
       edit.type = 'button';
-      edit.className = 'review-edit';
+      edit.className = 'nb-btn nb-btn--sm nb-btn--ghost review-edit';
       edit.textContent = 'Edit';
       edit.setAttribute('data-goto', String(gotoStep));
       edit.setAttribute('aria-label', 'Edit ' + label.toLowerCase());
@@ -612,9 +494,9 @@
     if (state.affected === 'other' && trimmedLength(state.affectedOther) > 0) {
       affected = 'Something else: ' + state.affectedOther.trim();
     }
-    addReviewRow(summary, 'What is affected', affected, 0);
+    addReviewRow(summary, 'What this is about', affected, 0);
 
-    addReviewRow(summary, 'Kind of report', state.kind === 'feature' ? 'Feature idea' : 'Bug', 2);
+    addReviewRow(summary, 'Report type', state.kind === 'feature' ? 'Feature idea' : 'Bug', 2);
     addReviewRow(summary, 'Title', state.title.trim(), 3);
 
     if (state.kind === 'feature') {
@@ -628,12 +510,6 @@
 
     addReviewRow(summary, 'Napture version', state.versionUnsure ? 'Not sure' : state.version.trim(), 4);
     addReviewRow(summary, 'Operating system', state.os.trim(), 4);
-    addReviewRow(
-      summary,
-      'Screenshot',
-      state.screenshot ? state.screenshot.name + ' (' + formatSize(state.screenshot.size) + ')' : 'No screenshot',
-      4
-    );
     addReviewRow(summary, 'Name or handle', trimmedLength(state.name) > 0 ? state.name.trim() : 'Not given', 5);
     addReviewRow(summary, 'Contact', trimmedLength(state.contact) > 0 ? state.contact.trim() : 'Not given', 5);
 
@@ -663,21 +539,6 @@
     return { steps: state.bug.steps, expected: state.bug.expected, actual: state.bug.actual };
   }
 
-  function readFileBase64(file) {
-    return new Promise(function (resolve, reject) {
-      var reader = new FileReader();
-      reader.onload = function () {
-        var result = typeof reader.result === 'string' ? reader.result : '';
-        var comma = result.indexOf(',');
-        resolve(comma >= 0 ? result.slice(comma + 1) : result);
-      };
-      reader.onerror = function () {
-        reject(new Error('The screenshot could not be read.'));
-      };
-      reader.readAsDataURL(file);
-    });
-  }
-
   function showDone(data) {
     var link = $('issue-link');
     var issueUrl = typeof data.issueUrl === 'string' && /^https:\/\/github\.com\//.test(data.issueUrl)
@@ -690,14 +551,6 @@
 
     $('done-title').textContent = 'Report sent';
     $('done-text').textContent = 'Thank you. Your report is now a public issue on GitHub. The maintainers will see it there.';
-
-    var note = $('done-screenshot-note');
-    if (state.screenshot && data.screenshotUploaded === false) {
-      note.textContent = 'Your screenshot could not be attached automatically. You can add it to the issue on GitHub.';
-      note.hidden = false;
-    } else {
-      note.hidden = true;
-    }
 
     clearStatus();
     goTo(DONE_INDEX);
@@ -722,24 +575,14 @@
       os: state.os,
       name: state.name,
       contact: state.contact,
-      turnstileToken: state.turnstileToken || '',
-      screenshot: null
+      turnstileToken: state.turnstileToken || ''
     };
 
-    var prepare = state.screenshot
-      ? readFileBase64(state.screenshot.file).then(function (base64) {
-          payload.screenshot = { name: state.screenshot.name, dataBase64: base64 };
-        })
-      : Promise.resolve();
-
-    prepare
-      .then(function () {
-        return window.fetch('/api/report', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(payload)
-        });
-      })
+    window.fetch('/api/report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload)
+    })
       .then(function (response) {
         return response.json().catch(function () {
           return null;
@@ -784,14 +627,12 @@
   // ---- Reset --------------------------------------------------------------
 
   function resetAll() {
-    clearScreenshotError();
-    clearScreenshotSelection();
     form.reset();
     state = freshState();
     turnstileWidgetId = null;
 
     Array.prototype.forEach.call(form.querySelectorAll('.option-btn'), function (btn) {
-      btn.classList.remove('selected');
+      btn.classList.remove('is-selected');
       btn.setAttribute('aria-checked', 'false');
     });
     $('version').disabled = false;

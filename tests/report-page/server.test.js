@@ -4,9 +4,7 @@ const crypto = require('node:crypto');
 const { clientIp, normalizeIp, resolveStaticPath } = require('../../ReportPage/server');
 const {
   validBugReport,
-  validFeatureReport,
-  screenshotPayload,
-  PNG_BYTES
+  validFeatureReport
 } = require('./fixtures');
 const { request } = require('./http-helper');
 const { jsonResponse, startServer } = require('./server-helper');
@@ -42,7 +40,10 @@ describe('ReportPage server', () => {
         expect(res.text).toContain('data-field="kind"');
         expect(res.text).toContain('napture://about/');
         expect(res.text).toContain('Copy from Napture');
+        expect(res.text).toContain('href="design-system.css"');
+        expect(res.text).toContain('data-nb-surface="page"');
         expect(res.text).toContain('https://github.com/nebuff/Napture/security/advisories/new');
+        expect(res.text).not.toMatch(/screenshot/i);
         expect(res.text).not.toContain('secret-token');
         expect(res.text).not.toContain('turnstile-secret');
         expect(res.headers['set-cookie']).toBeUndefined();
@@ -54,10 +55,17 @@ describe('ReportPage server', () => {
     test('serves static assets, health check and blocks traversal', async () => {
       const ctx = await startServer();
       try {
+        const designCss = await request(ctx.port, { path: '/design-system.css' });
+        expect(designCss.status).toBe(200);
+        expect(designCss.headers['content-type']).toBe('text/css; charset=utf-8');
+        expect(designCss.text).toContain('--nb-indigo-500: #7f8cff');
+        expect(designCss.text).toContain('[data-nb-surface="page"]');
+
         const css = await request(ctx.port, { path: '/styles.css' });
         expect(css.status).toBe(200);
         expect(css.headers['content-type']).toBe('text/css; charset=utf-8');
-        expect(css.text).toContain('--accent: #7f8cff');
+        expect(css.text).toContain('var(--nb-');
+        expect(css.text).not.toContain('upload-');
 
         const js = await request(ctx.port, { path: '/app.js' });
         expect(js.status).toBe(200);
@@ -122,8 +130,7 @@ describe('ReportPage server', () => {
           reportEnabled: true,
           turnstileEnabled: false,
           turnstileSiteKey: null,
-          securityUrl: 'https://github.com/nebuff/Napture/security/advisories/new',
-          maxScreenshotBytes: 5 * 1024 * 1024
+          securityUrl: 'https://github.com/nebuff/Napture/security/advisories/new'
         });
         expect(res.headers['cache-control']).toBe('no-store');
         expect(res.text).not.toContain('secret-token');
@@ -186,8 +193,7 @@ describe('ReportPage server', () => {
         expect(res.json).toEqual({
           ok: true,
           issueUrl: 'https://github.com/nebuff/Napture/issues/101',
-          issueNumber: 101,
-          screenshotUploaded: false
+          issueNumber: 101
         });
         expect(ctx.calls).toHaveLength(1);
         expect(ctx.calls[0].url).toBe('https://api.github.test/repos/nebuff/Napture/issues');
@@ -209,53 +215,53 @@ describe('ReportPage server', () => {
       }
     });
 
-    test('creates a feature issue with an attached screenshot', async () => {
+    test('creates a feature issue', async () => {
       const ctx = await startServer();
       try {
         const res = await request(ctx.port, {
           method: 'POST',
           path: '/api/report',
           headers: { 'CF-Connecting-IP': '203.0.113.6' },
-          body: validFeatureReport({ screenshot: screenshotPayload(), turnstileToken: '' })
+          body: validFeatureReport({ turnstileToken: '' })
         });
 
         expect(res.status).toBe(201);
-        expect(res.json.screenshotUploaded).toBe(true);
+        expect(res.json).toEqual({
+          ok: true,
+          issueUrl: 'https://github.com/nebuff/Napture/issues/101',
+          issueNumber: 101
+        });
         expect(ctx.calls.map((call) => call.url)).toEqual([
-          'https://api.github.test/repos/nebuff/Napture',
-          'https://uploads.github.test/user-attachments/assets?name=shot.png&content_type=image%2Fpng&repository_id=555',
           'https://api.github.test/repos/nebuff/Napture/issues'
         ]);
 
-        const uploadInit = ctx.calls[1].init;
-        expect(uploadInit.headers['Content-Type']).toBe('application/octet-stream');
-        expect(Buffer.compare(Buffer.from(uploadInit.body), PNG_BYTES)).toBe(0);
-
-        const issue = issueBodyFromCall(ctx.calls[2]);
+        const issue = issueBodyFromCall(ctx.calls[0]);
         expect(issue.title).toBe('[Feature] Mute the current tab with a shortcut');
         expect(issue.labels).toEqual(['enhancement', 'reported-by-web']);
-        expect(issue.body).toContain('![Screenshot of the issue](https://github.com/user-attachments/assets/abc-123)');
+        expect(issue.body).not.toContain('## Screenshot');
+        expect(issue.body).not.toContain('![');
       } finally {
         await ctx.close();
       }
     });
 
-    test('still creates the issue when the screenshot upload is refused', async () => {
-      const ctx = await startServer({
-        handlers: { upload: () => jsonResponse(404, { message: 'Not Found' }) }
-      });
+    test('ignores a screenshot field and creates a text-only issue', async () => {
+      const ctx = await startServer();
       try {
         const res = await request(ctx.port, {
           method: 'POST',
           path: '/api/report',
           headers: { 'CF-Connecting-IP': '203.0.113.7' },
-          body: validBugReport({ screenshot: screenshotPayload() })
+          body: validBugReport({ screenshot: { name: 'shot.png', dataBase64: 'AAAA' } })
         });
 
         expect(res.status).toBe(201);
-        expect(res.json.screenshotUploaded).toBe(false);
-        const issue = issueBodyFromCall(ctx.calls[2]);
-        expect(issue.body).toContain('could not be attached automatically');
+        expect(ctx.calls.map((call) => call.url)).toEqual([
+          'https://api.github.test/repos/nebuff/Napture/issues'
+        ]);
+        const issue = issueBodyFromCall(ctx.calls[0]);
+        expect(issue.body).not.toContain('## Screenshot');
+        expect(issue.body).not.toContain('![');
       } finally {
         await ctx.close();
       }
@@ -277,8 +283,7 @@ describe('ReportPage server', () => {
           [{ ...base, os: '' }, 400, 'INVALID_OS', 'os'],
           [{ ...base, name: 'n'.repeat(81) }, 400, 'INVALID_NAME', 'name'],
           [{ ...base, contact: 'c'.repeat(161) }, 400, 'INVALID_CONTACT', 'contact'],
-          [{ ...base, isSecurity: 'maybe' }, 400, 'INVALID_SECURITY_ANSWER', 'isSecurity'],
-          [{ ...base, screenshot: screenshotPayload(Buffer.from('<html>not an image</html>')) }, 400, 'INVALID_SCREENSHOT', 'screenshot']
+          [{ ...base, isSecurity: 'maybe' }, 400, 'INVALID_SECURITY_ANSWER', 'isSecurity']
         ];
 
         let requestNumber = 0;
@@ -383,43 +388,6 @@ describe('ReportPage server', () => {
         const logged = [...ctx.logger.log.mock.calls, ...ctx.logger.error.mock.calls].flat().join(' ');
         expect(logged).not.toContain('installation-token-abc');
         expect(logged).not.toContain('PRIVATE KEY');
-      } finally {
-        await ctx.close();
-      }
-    });
-
-    test('keeps the report when an App token screenshot upload is refused', async () => {
-      const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
-      const env = {
-        GITHUB_TOKEN: '',
-        GITHUB_APP_ID: '12345',
-        GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' })
-      };
-      const ctx = await startServer({
-        env,
-        handlers: { upload: () => jsonResponse(403, { message: 'Resource not accessible by integration' }) }
-      });
-      try {
-        const res = await request(ctx.port, {
-          method: 'POST',
-          path: '/api/report',
-          headers: { 'CF-Connecting-IP': '198.51.100.91' },
-          body: validBugReport({ screenshot: screenshotPayload() })
-        });
-
-        expect(res.status).toBe(201);
-        expect(res.json).toEqual({
-          ok: true,
-          issueUrl: 'https://github.com/nebuff/Napture/issues/101',
-          issueNumber: 101,
-          screenshotUploaded: false
-        });
-        const issueCall = ctx.calls.find((call) => call.url.endsWith('/issues'));
-        expect(issueCall.init.headers.Authorization).toBe('Bearer installation-token-abc');
-        const issue = issueBodyFromCall(issueCall);
-        expect(issue.body).toContain('## Screenshot');
-        expect(issue.body).toContain('could not be attached automatically');
-        expect(issue.body).not.toContain('![');
       } finally {
         await ctx.close();
       }

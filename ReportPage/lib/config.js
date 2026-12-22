@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { SECURITY_ADVISORY_URL } = require('./payload');
-const { MAX_SCREENSHOT_BYTES } = require('./validation');
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -12,7 +11,6 @@ const DEFAULTS = {
   port: 8787,
   repo: 'nebuff/Napture',
   apiUrl: 'https://api.github.com',
-  uploadsUrl: 'https://uploads.github.com',
   turnstileVerifyUrl: 'https://challenges.cloudflare.com/turnstile/v0/siteverify',
   rateLimitMax: 5,
   rateLimitWindowMs: 10 * 60 * 1000,
@@ -83,15 +81,13 @@ function loadConfig(env = process.env) {
     githubAppEnabled,
     githubEnabled: githubAppEnabled || Boolean(githubToken),
     apiUrl: trimTrailingSlash(env.GITHUB_API_URL, DEFAULTS.apiUrl),
-    uploadsUrl: trimTrailingSlash(env.GITHUB_UPLOADS_URL, DEFAULTS.uploadsUrl),
     turnstileSiteKey: turnstileEnabled ? turnstileSiteKey : null,
     turnstileSecretKey: turnstileEnabled ? turnstileSecretKey : null,
     turnstileEnabled,
     turnstileVerifyUrl: trimTrailingSlash(env.TURNSTILE_VERIFY_URL, DEFAULTS.turnstileVerifyUrl),
     rateLimitMax: parsePositiveInt(env.RATE_LIMIT_MAX, DEFAULTS.rateLimitMax, 1000),
     rateLimitWindowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, DEFAULTS.rateLimitWindowMs, 24 * 60 * 60 * 1000),
-    securityUrl: trimTrailingSlash(env.SECURITY_ADVISORY_URL, DEFAULTS.securityUrl),
-    maxScreenshotBytes: MAX_SCREENSHOT_BYTES
+    securityUrl: trimTrailingSlash(env.SECURITY_ADVISORY_URL, DEFAULTS.securityUrl)
   };
 }
 

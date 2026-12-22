@@ -2,16 +2,6 @@
 
 // Shared fixtures for the ReportPage tests.
 
-const PNG_BYTES = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  Buffer.from('fake png payload for tests', 'utf8')
-]);
-
-const JPEG_BYTES = Buffer.concat([
-  Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
-  Buffer.from('fake jpeg payload for tests', 'utf8')
-]);
-
 function validBugReport(overrides = {}) {
   return {
     affected: 'browser',
@@ -49,10 +39,6 @@ function validFeatureReport(overrides = {}) {
   };
 }
 
-function screenshotPayload(bytes = PNG_BYTES, name = 'shot.png') {
-  return { name, dataBase64: bytes.toString('base64') };
-}
-
 // A report as validation returns it, for payload and GitHub client tests.
 function normalizedBugReport(overrides = {}) {
   return {
@@ -70,7 +56,6 @@ function normalizedBugReport(overrides = {}) {
     os: 'Fedora 45',
     name: '',
     contact: '',
-    screenshot: null,
     ...overrides
   };
 }
@@ -88,24 +73,9 @@ function normalizedFeatureReport(overrides = {}) {
   };
 }
 
-function pngScreenshot(overrides = {}) {
-  return {
-    bytes: PNG_BYTES,
-    contentType: 'image/png',
-    extension: 'png',
-    name: 'shot.png',
-    size: PNG_BYTES.length,
-    ...overrides
-  };
-}
-
 module.exports = {
-  PNG_BYTES,
-  JPEG_BYTES,
   validBugReport,
   validFeatureReport,
-  screenshotPayload,
   normalizedBugReport,
-  normalizedFeatureReport,
-  pngScreenshot
+  normalizedFeatureReport
 };

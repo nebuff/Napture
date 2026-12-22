@@ -8,14 +8,12 @@ const {
   createGitHubAppAuth
 } = require('../../ReportPage/lib/github-app');
 const { createGitHubIssue, GitHubError } = require('../../ReportPage/lib/github');
-const { normalizedBugReport, pngScreenshot } = require('./fixtures');
+const { normalizedBugReport } = require('./fixtures');
 
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PRIVATE_KEY_PEM = privateKey.export({ type: 'pkcs8', format: 'pem' });
 
 const API = 'https://api.github.test';
-const UPLOADS = 'https://uploads.github.test';
-const ASSET_URL = 'https://github.com/user-attachments/assets/abc-123';
 
 function jsonResponse(status, body) {
   return {
@@ -244,14 +242,12 @@ describe('ReportPage GitHub App auth', () => {
         repo: 'nebuff/Napture',
         report: normalizedBugReport(),
         fetchImpl,
-        apiUrl: API,
-        uploadsUrl: UPLOADS
+        apiUrl: API
       });
 
       expect(result).toEqual({
         issueUrl: 'https://github.com/nebuff/Napture/issues/7',
-        issueNumber: 7,
-        screenshotUploaded: false
+        issueNumber: 7
       });
       const issueCalls = calls.filter((call) => call.url.endsWith('/issues'));
       expect(issueCalls).toHaveLength(2);
@@ -283,8 +279,7 @@ describe('ReportPage GitHub App auth', () => {
           repo: 'nebuff/Napture',
           report: normalizedBugReport(),
           fetchImpl,
-          apiUrl: API,
-          uploadsUrl: UPLOADS
+          apiUrl: API
         });
       } catch (error) {
         caught = error;
@@ -294,50 +289,6 @@ describe('ReportPage GitHub App auth', () => {
       expect(tokenCount).toBe(2);
     });
 
-    test('creates the issue with a note when an App token screenshot upload is refused', async () => {
-      const calls = [];
-      const fetchImpl = jest.fn(async (url) => {
-        const href = String(url);
-        calls.push(href);
-        if (href.endsWith('/access_tokens')) {
-          return jsonResponse(201, {
-            token: 'ghs_token_1',
-            expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString()
-          });
-        }
-        if (href.includes('/user-attachments/assets')) {
-          return jsonResponse(403, { message: 'Resource not accessible by integration' });
-        }
-        if (href.endsWith('/repos/nebuff/Napture')) return jsonResponse(200, { id: 555 });
-        if (href.endsWith('/issues')) {
-          return jsonResponse(201, { html_url: 'https://github.com/nebuff/Napture/issues/8', number: 8 });
-        }
-        throw new Error(`Unexpected request: ${href}`);
-      });
-      const auth = makeAuth(fetchImpl, { installationId: '777' });
-
-      const result = await createGitHubIssue({
-        token: 'unused-fallback-token',
-        tokenProvider: auth,
-        repo: 'nebuff/Napture',
-        report: normalizedBugReport({ screenshot: pngScreenshot() }),
-        fetchImpl,
-        apiUrl: API,
-        uploadsUrl: UPLOADS
-      });
-
-      expect(result.screenshotUploaded).toBe(false);
-      expect(result.issueUrl).toBe('https://github.com/nebuff/Napture/issues/8');
-      const issueCall = calls.findIndex((url) => url.endsWith('/issues'));
-      expect(issueCall).toBeGreaterThan(-1);
-      const issueInit = fetchImpl.mock.calls[issueCall][1];
-      expect(issueInit.headers.Authorization).toBe('Bearer ghs_token_1');
-      const body = JSON.parse(issueInit.body);
-      expect(body.body).toContain('## Screenshot');
-      expect(body.body).toContain('could not be attached automatically');
-      expect(body.body).not.toContain('![');
-      expect(body.body).toContain('report.napture.xyz');
-    });
   });
 
   describe('fallback to GITHUB_TOKEN', () => {
@@ -355,8 +306,7 @@ describe('ReportPage GitHub App auth', () => {
         repo: 'nebuff/Napture',
         report: normalizedBugReport(),
         fetchImpl,
-        apiUrl: API,
-        uploadsUrl: UPLOADS
+        apiUrl: API
       });
 
       expect(result.issueNumber).toBe(9);
