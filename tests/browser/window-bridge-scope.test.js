@@ -62,7 +62,7 @@ function loadBridge(file) {
 const expectedKeys = {
     'settings-preload.js': [
       'checkForUpdates', 'clearAllSiteData', 'clearBrowsingData', 'clearContainerData',
-      'clearSiteData', 'createContainer', 'deleteContainer', 'devClearSwapArchive',
+      'clearSiteData', 'createContainer', 'deleteContainer', 'deleteNapture', 'devClearSwapArchive',
       'devClearTestData', 'devGetState', 'devOpenPath', 'devReloadChrome',
       'devRunMemorySaver', 'devSeedTestData', 'devToggleDevTools', 'downloadUpdatePackage',
       'extensionsInstall', 'extensionsList', 'extensionsRemove', 'getContainers',
