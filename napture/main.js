@@ -9785,9 +9785,13 @@ app.whenReady().then(async () => {
     }
   }
 
+  function extensionPageOrigin(extensionId) {
+    return 'chrome-extension://' + String(extensionId || '').toLowerCase();
+  }
+
   // Map an Electron permission request to the manifest declaration that covers
-  // it. Returns 'prompt' for sensitive permissions, 'allow' for the rest, or
-  // 'deny' when the manifest does not declare it.
+  // it. Sensitive permissions return 'prompt' so they go through the normal
+  // consent flow; 'allow' is only for non-sensitive permissions with no prompt.
   function extensionPagePermissionDecision(declared, permission, details) {
     const permissions = declared && Array.isArray(declared.permissions) ? declared.permissions : [];
     const has = (name) => permissions.indexOf(name) !== -1;
@@ -9805,14 +9809,15 @@ app.whenReady().then(async () => {
     if (permission === 'clipboard-write' || permission === 'clipboard-sanitized-write') {
       return has('clipboardWrite') || has('clipboard') ? 'prompt' : 'deny';
     }
-    if (permission === 'notifications') return has('notifications') ? 'allow' : 'deny';
+    if (permission === 'notifications') return has('notifications') ? 'prompt' : 'deny';
+    if (permission === 'geolocation') return has('geolocation') ? 'prompt' : 'deny';
+    if (permission === 'bluetooth') return has('bluetooth') ? 'prompt' : 'deny';
+    if (permission === 'mediaKeySystem') return has('mediaKeySystem') || has('protectedContent') ? 'prompt' : 'deny';
+    if (permission === 'nfc') return has('nfc') ? 'prompt' : 'deny';
     if (permission === 'fullscreen') return has('fullscreen') ? 'allow' : 'deny';
     if (permission === 'pointerLock') return has('pointerLock') ? 'allow' : 'deny';
     if (permission === 'idle-detection') return has('idle') || has('idle-detection') ? 'allow' : 'deny';
     if (permission === 'window-management') return has('window-management') || has('windowManagement') ? 'allow' : 'deny';
-    if (permission === 'bluetooth') return has('bluetooth') ? 'allow' : 'deny';
-    if (permission === 'mediaKeySystem') return has('mediaKeySystem') || has('protectedContent') ? 'allow' : 'deny';
-    if (permission === 'nfc') return has('nfc') ? 'allow' : 'deny';
     return 'deny';
   }
 
@@ -9873,13 +9878,19 @@ app.whenReady().then(async () => {
 
       const prompt = extensionPagePermissionPrompt(permission, details);
       if (!prompt) return callback(false);
+      const extensionOrigin = extensionPageOrigin(declared.id);
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      const stored = storedPermissionDecision(extensionOrigin, prompt.names, permissionContainerId);
+      if (stored === 'block') return callback(false);
+      if (stored === 'allow') return callback(true);
+      if (hasEphemeralPermission(webContents, extensionOrigin, prompt.names)) return callback(true);
+
       const win = getWindowFromWebContents(webContents);
       if (!win || win.isDestroyed()) return callback(false);
-      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
       const promptOptions = { host: declared.name || declared.id };
       if (prompt.kind === 'screen') {
         promptOptions.tabs = listShareableTabs(win, webContents);
-        requestSitePermissionDecision(win, webContents, '', permissionContainerId, prompt, promptOptions)
+        requestSitePermissionDecision(win, webContents, extensionOrigin, permissionContainerId, prompt, promptOptions)
           .then((selection) => {
             if (!selection || !selection.source) {
               try { callback(false); } catch (e) {}
@@ -9893,7 +9904,7 @@ app.whenReady().then(async () => {
           });
         return;
       }
-      requestSitePermissionDecision(win, webContents, '', permissionContainerId, prompt, promptOptions)
+      requestSitePermissionDecision(win, webContents, extensionOrigin, permissionContainerId, prompt, promptOptions)
         .then((granted) => {
           try { callback(!!granted); } catch (e) {}
         })
@@ -10012,8 +10023,8 @@ app.whenReady().then(async () => {
     if (isPermissionPromptWebContents(webContents)) return permission === 'media';
 
     // Extension pages (chrome-extension://) only get permissions their
-    // installed manifest declares; web origins still need a stored decision
-    // or prompt below.
+    // installed manifest declares; sensitive ones still need a stored grant or
+    // the normal prompt flow.
     let extensionPageUrl = '';
     try {
       if (details && typeof details.requestingUrl === 'string') extensionPageUrl = details.requestingUrl;
@@ -10028,7 +10039,19 @@ app.whenReady().then(async () => {
       if (permission === 'storage-access' || permission === 'top-level-storage-access') {
         return getSetting('blockCookies', 'incognito') !== 'all';
       }
-      return extensionPagePermissionDecision(declared, permission, details) !== 'deny';
+      const decision = extensionPagePermissionDecision(declared, permission, details);
+      if (decision === 'deny') return false;
+      if (decision === 'allow') return true;
+
+      const prompt = extensionPagePermissionPrompt(permission, details);
+      if (!prompt) return false;
+      const extensionOrigin = extensionPageOrigin(declared.id);
+      const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
+      const stored = storedPermissionDecision(extensionOrigin, prompt.names, permissionContainerId);
+      if (stored === 'block') return false;
+      if (stored === 'allow') return true;
+      if (hasEphemeralPermission(webContents, extensionOrigin, prompt.names)) return true;
+      return false;
     }
 
     const isClipboardWrite = permission === 'clipboard-write' || permission === 'clipboard-sanitized-write';
@@ -10060,10 +10083,12 @@ app.whenReady().then(async () => {
     if (!prompt) return false;
 
     const permissionContainerId = getContainerIdForSession(webContents && webContents.session);
-    if (storedPermissionDecision(origin, prompt.names, permissionContainerId) === 'block') return false;
+    const stored = storedPermissionDecision(origin, prompt.names, permissionContainerId);
+    if (stored === 'block') return false;
+    if (stored === 'allow') return true;
     if (hasEphemeralPermission(webContents, origin, prompt.names)) return true;
-    // Undecided checks stay true so the request reaches the prompt handler.
-    return true;
+    // Still undecided: return false so Electron runs the request handler prompt.
+    return false;
   }
 
   function handleWillDownload(event, item) {
