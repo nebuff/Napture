@@ -922,7 +922,9 @@ describe('main.js permission requests and checks', () => {
 
   function loadPermissionHandlers(overrides = {}) {
     return loadFunctions(
-      ['permissionPromptOrigin', 'handlePermissionRequest', 'handlePermissionCheck'],
+      ['permissionPromptOrigin', 'extensionPageDeclaredPermissions', 'extensionPageOrigin',
+        'extensionPagePermissionDecision', 'extensionPagePermissionPrompt',
+        'handlePermissionRequest', 'handlePermissionCheck'],
       {
         siteData,
         permissionPrompts,
@@ -931,6 +933,7 @@ describe('main.js permission requests and checks', () => {
         getContainerIdForSession: () => 'none',
         storedPermissionDecision: () => null,
         hasEphemeralPermission: () => false,
+        recordSitePermission: () => {},
         getWindowFromWebContents: () => ({ isDestroyed: () => false }),
         requestSitePermissionDecision: jest.fn(async () => true),
         listShareableTabs: () => [],
@@ -1022,8 +1025,167 @@ describe('main.js permission requests and checks', () => {
 
     expect(decide).toHaveBeenCalledTimes(1);
     expect(callback).toHaveBeenCalledWith(true);
-    expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', 'https://example.com', {})).toBe(true);
+    expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', 'https://example.com', {})).toBe(false);
     expect(requestPermission(handlers, 'storage-access', details)).toHaveBeenCalledWith(true);
+  });
+
+  test('returns false on checks for ungranted sensitive web permissions', () => {
+    const handlers = loadPermissionHandlers();
+    const details = { requestingUrl: 'https://example.com/page', securityOrigin: 'https://example.com' };
+    const sensitive = [
+      ['media', { ...details, mediaTypes: ['video'] }],
+      ['media', { ...details, mediaTypes: ['audio'] }],
+      ['clipboard-read', details],
+      ['geolocation', details],
+      ['notifications', details],
+      ['bluetooth', details],
+      ['nfc', details],
+      ['mediaKeySystem', details],
+      ['display-capture', details]
+    ];
+
+    for (const [permission, requestDetails] of sensitive) {
+      expect(handlers.handlePermissionCheck({ session: {} }, permission, 'https://example.com', requestDetails)).toBe(false);
+    }
+  });
+
+  test('returns true on checks only when the permission is already granted', () => {
+    const details = { requestingUrl: 'https://example.com/page', securityOrigin: 'https://example.com' };
+    const handlersFor = (stored, ephemeral = false) => loadPermissionHandlers({
+      storedPermissionDecision: () => stored,
+      hasEphemeralPermission: () => ephemeral
+    });
+    const allowed = handlersFor('allow');
+    const blocked = handlersFor('block');
+    const ephemeral = handlersFor(null, true);
+
+    for (const permission of ['media', 'clipboard-read', 'geolocation', 'notifications', 'bluetooth', 'nfc', 'mediaKeySystem']) {
+      expect(allowed.handlePermissionCheck({ session: {} }, permission, 'https://example.com', details)).toBe(true);
+      expect(blocked.handlePermissionCheck({ session: {} }, permission, 'https://example.com', details)).toBe(false);
+      expect(ephemeral.handlePermissionCheck({ session: {} }, permission, 'https://example.com', details)).toBe(true);
+    }
+  });
+
+  describe('extension pages', () => {
+    const EXT_ID = 'a'.repeat(32);
+    const EXT_URL = 'chrome-extension://' + EXT_ID + '/popup.html';
+    const EXT_ORIGIN = 'chrome-extension://' + EXT_ID;
+
+    function extensionHostWith(permissions, name = 'Test Extension') {
+      return {
+        getDescriptor: (id) => (id === EXT_ID ? { id: EXT_ID, name } : null),
+        getPermissions: (id) => (id === EXT_ID ? { id: EXT_ID, permissions, hostPermissions: [] } : null)
+      };
+    }
+
+    test('denies permissions the manifest does not declare', () => {
+      const handlers = loadPermissionHandlers({ extensionHost: extensionHostWith(['storage']) });
+      const details = { requestingUrl: EXT_URL, securityOrigin: EXT_ORIGIN };
+      const undeclared = [
+        'media', 'display-capture', 'notifications', 'geolocation', 'clipboard-read', 'clipboard-write',
+        'clipboard-sanitized-write', 'bluetooth', 'mediaKeySystem', 'nfc', 'pointerLock',
+        'window-management', 'idle-detection', 'fullscreen'
+      ];
+
+      for (const permission of undeclared) {
+        expect(requestPermission(handlers, permission, details)).toHaveBeenCalledWith(false);
+        expect(handlers.handlePermissionCheck({ session: {} }, permission, EXT_ORIGIN, details)).toBe(false);
+      }
+    });
+
+    test('denies requests from an extension that is not installed', () => {
+      const handlers = loadPermissionHandlers({ extensionHost: extensionHostWith(['notifications']) });
+      const otherOrigin = 'chrome-extension://' + 'b'.repeat(32);
+      const details = { requestingUrl: otherOrigin + '/page.html', securityOrigin: otherOrigin };
+
+      expect(requestPermission(handlers, 'notifications', details)).toHaveBeenCalledWith(false);
+      expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', otherOrigin, details)).toBe(false);
+    });
+
+    test('prompts for declared sensitive extension permissions instead of approving checks early', async () => {
+      const decide = jest.fn(async () => true);
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith([
+          'videoCapture', 'audioCapture', 'notifications', 'geolocation',
+          'clipboardRead', 'bluetooth', 'mediaKeySystem', 'nfc'
+        ]),
+        requestSitePermissionDecision: decide
+      });
+      const base = { requestingUrl: EXT_URL, securityOrigin: EXT_ORIGIN };
+      const sensitive = [
+        ['media', { ...base, mediaTypes: ['video'] }],
+        ['notifications', base],
+        ['geolocation', base],
+        ['clipboard-read', base],
+        ['bluetooth', base],
+        ['mediaKeySystem', base],
+        ['nfc', base]
+      ];
+
+      for (const [permission, details] of sensitive) {
+        const callback = requestPermission(handlers, permission, details);
+        expect(callback).not.toHaveBeenCalled();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(callback).toHaveBeenCalledWith(true);
+        expect(handlers.handlePermissionCheck({ session: {} }, permission, EXT_ORIGIN, details)).toBe(false);
+      }
+      expect(decide).toHaveBeenCalledTimes(sensitive.length);
+      expect(decide.mock.calls[0][2]).toBe(EXT_ORIGIN);
+      expect(decide.mock.calls[0][5]).toEqual({ host: 'Test Extension' });
+    });
+
+    test('prompts for declared screen capture and clipboard write access', async () => {
+      const decide = jest.fn(async (win, contents, origin, containerId, prompt) => (
+        prompt.kind === 'screen' ? { source: 'screen' } : true
+      ));
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['desktopCapture', 'clipboardRead', 'clipboardWrite']),
+        requestSitePermissionDecision: decide
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: EXT_ORIGIN };
+
+      for (const permission of ['display-capture', 'clipboard-read', 'clipboard-write']) {
+        const callback = requestPermission(handlers, permission, details);
+        expect(callback).not.toHaveBeenCalled();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(callback).toHaveBeenCalledWith(true);
+        expect(handlers.handlePermissionCheck({ session: {} }, permission, EXT_ORIGIN, details)).toBe(false);
+      }
+      expect(decide).toHaveBeenCalledTimes(3);
+      expect(decide.mock.calls[0][4].kind).toBe('screen');
+      expect(decide.mock.calls[1][4].kind).toBe('clipboard');
+      expect(decide.mock.calls[2][4].kind).toBe('clipboard');
+    });
+
+    test('denies sensitive extension access when the user blocks the prompt', async () => {
+      const decide = jest.fn(async () => false);
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['clipboardRead']),
+        requestSitePermissionDecision: decide
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: EXT_ORIGIN };
+      const callback = requestPermission(handlers, 'clipboard-read', details);
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(callback).toHaveBeenCalledWith(false);
+    });
+
+    test('keeps already granted extension permissions working', () => {
+      const handlers = loadPermissionHandlers({
+        extensionHost: extensionHostWith(['notifications', 'fullscreen']),
+        storedPermissionDecision: (origin, names) => (
+          origin === EXT_ORIGIN && names.includes('notifications') ? 'allow' : null
+        )
+      });
+      const details = { requestingUrl: EXT_URL, securityOrigin: EXT_ORIGIN };
+
+      expect(handlers.handlePermissionCheck({ session: {} }, 'notifications', EXT_ORIGIN, details)).toBe(true);
+      expect(requestPermission(handlers, 'notifications', details)).toHaveBeenCalledWith(true);
+      expect(handlers.handlePermissionCheck({ session: {} }, 'fullscreen', EXT_ORIGIN, details)).toBe(true);
+    });
   });
 
   test('keeps only the permission prompt overlay preview exempt from prompts', () => {

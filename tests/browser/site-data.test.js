@@ -9,6 +9,9 @@ describe('Per-site data helpers', () => {
     expect(siteData.normalizeOrigin('http://example.com:8080/a')).toBe('http://example.com:8080');
     expect(siteData.normalizeHost('napture://settings')).toBe('');
     expect(siteData.normalizeOrigin('about:blank')).toBe('');
+    const extensionId = 'a'.repeat(32);
+    expect(siteData.normalizeHost('chrome-extension://' + extensionId + '/page.html')).toBe(extensionId);
+    expect(siteData.normalizeOrigin('chrome-extension://' + extensionId + '/page.html')).toBe('chrome-extension://' + extensionId);
   });
 
   it('ignores non-http origins in history', () => {
