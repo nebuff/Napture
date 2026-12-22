@@ -102,6 +102,7 @@ function loadBridge(manifests = {}) {
   const viewWebContents = {
     getURL: () => TABS[0].url,
     loadURL,
+    reload: jest.fn(),
     isDestroyed: () => false,
     send: jest.fn()
   };
@@ -173,7 +174,7 @@ function loadBridge(manifests = {}) {
     ...extra
   });
 
-  return { handlers, listeners, deps, loadURL, win, eventFor };
+  return { handlers, listeners, deps, loadURL, win, eventFor, viewWebContents };
 }
 
 describe('tab access from a manifest', () => {
@@ -319,6 +320,53 @@ describe('extension tab bridge permissions', () => {
     expect(await bridge.handlers.get('extensions:tabs-get')(fromWebPage, 11)).toBeNull();
     expect(await bridge.handlers.get('extensions:tabs-update')(fromWebPage, { id: 11, props: { active: true } })).toBeNull();
     expect(bridge.deps.extensionHost.getPermissions).not.toHaveBeenCalled();
+  });
+
+  test('matches queries against redacted tabs so hidden urls and titles cannot be tested', async () => {
+    const bridge = loadBridge({ [EXT_ID]: NO_PERMISSIONS });
+    bridge.deps.tabMatchesQuery.mockImplementation((tab, query) => {
+      if (typeof query.url === 'string' && tab.url !== query.url) return false;
+      if (typeof query.title === 'string' && tab.title !== query.title) return false;
+      if (typeof query.active === 'boolean' && tab.active !== query.active) return false;
+      return true;
+    });
+    const event = bridge.eventFor(extensionPage(EXT_ID));
+    const query = bridge.handlers.get('extensions:tabs-query');
+
+    expect(await query(event, { url: TABS[0].url })).toEqual([]);
+    expect(await query(event, { title: 'Inbox' })).toEqual([]);
+    expect((await query(event, { active: true })).map((tab) => tab.url)).toEqual(['']);
+  });
+
+  test('refuses to reload a tab the extension cannot change', async () => {
+    const bridge = loadBridge({ [EXT_ID]: NO_PERMISSIONS });
+    const event = bridge.eventFor(extensionPage(EXT_ID));
+    const reload = bridge.handlers.get('extensions:tabs-reload');
+
+    expect(await reload(event, 11)).toBe(false);
+    expect(bridge.viewWebContents.reload).not.toHaveBeenCalled();
+
+    const tabsOnly = loadBridge({ [EXT_ID]: TABS_ONLY });
+    expect(await tabsOnly.handlers.get('extensions:tabs-reload')(tabsOnly.eventFor(extensionPage(EXT_ID)), 11)).toBe(false);
+    expect(tabsOnly.viewWebContents.reload).not.toHaveBeenCalled();
+
+    const allowed = loadBridge({ [EXT_ID]: MAIL_HOST });
+    expect(await allowed.handlers.get('extensions:tabs-reload')(allowed.eventFor(extensionPage(EXT_ID)), 11)).toBe(true);
+    expect(allowed.viewWebContents.reload).toHaveBeenCalled();
+  });
+
+  test('refuses to focus a window the extension has no access to', async () => {
+    const bridge = loadBridge({ [EXT_ID]: NO_PERMISSIONS });
+    const event = bridge.eventFor(extensionPage(EXT_ID));
+    const update = bridge.handlers.get('extensions:window-update');
+
+    expect(await update(event, { id: 3, props: { focused: true } })).toBeNull();
+    expect(bridge.win.focus).not.toHaveBeenCalled();
+
+    const allowed = loadBridge({ [EXT_ID]: MAIL_HOST });
+    expect(await allowed.handlers.get('extensions:window-update')(allowed.eventFor(extensionPage(EXT_ID)), { id: 3, props: { focused: true } }))
+      .toEqual({ id: 3, focused: true });
+    expect(allowed.win.focus).toHaveBeenCalled();
   });
 
   test('blanks addresses in windows and in the tab snapshot too', async () => {

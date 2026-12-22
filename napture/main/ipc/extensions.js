@@ -6,7 +6,9 @@ const {
   tabsForAccess,
   tabForAccess,
   windowsForAccess,
-  checkTabNavigation
+  checkTabNavigation,
+  canSeeTabUrl,
+  canChangeTabUrl
 } = require('../../extension-tab-access');
 
 module.exports = function registerExtensionIpc(deps) {
@@ -186,8 +188,13 @@ module.exports = function registerExtensionIpc(deps) {
   });
 
   ipcMain.handle('extensions:tabs-reload', (event, id) => {
+    const access = tabAccessFor(event);
+    if (!access) return false;
     const location = findRealTabLocation(id);
     if (!location || !location.view || !location.view.webContents || location.view.webContents.isDestroyed()) return false;
+    let currentUrl = '';
+    try { currentUrl = location.view.webContents.getURL() || ''; } catch (e) { currentUrl = ''; }
+    if (!canChangeTabUrl(access, currentUrl)) return false;
     try { location.view.webContents.reload(); } catch (e) { return false; }
     return true;
   });
@@ -201,8 +208,8 @@ module.exports = function registerExtensionIpc(deps) {
       currentWindowId: senderWin && !senderWin.isDestroyed() ? senderWin.id : -1,
       lastFocusedWindowId: focusedWin && !focusedWin.isDestroyed() ? focusedWin.id : -1
     };
-    const matches = collectExtensionTabs().filter((tab) => tabMatchesQuery(tab, query || {}, context));
-    return tabsForAccess(access, matches);
+    const redacted = tabsForAccess(access, collectExtensionTabs());
+    return redacted.filter((tab) => tabMatchesQuery(tab, query || {}, context));
   });
 
   // Service workers cannot reach the tab bridge. Extension popups publish this
@@ -222,8 +229,12 @@ module.exports = function registerExtensionIpc(deps) {
   });
 
   ipcMain.handle('extensions:window-update', (event, { id, props }) => {
+    const access = tabAccessFor(event);
+    if (!access) return null;
     const win = BrowserWindow.fromId(id);
     if (!win || win.isDestroyed()) return null;
+    const tabs = getWindowTabsSnapshot(win);
+    if (!tabs.some((tab) => canSeeTabUrl(access, tab && tab.url))) return null;
     if (!props || props.focused !== false) win.focus();
     return { id: win.id, focused: true };
   });
