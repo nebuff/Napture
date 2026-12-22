@@ -3206,7 +3206,12 @@ function activePermissionContext() {
   const host = window.NapturePageActions && typeof window.NapturePageActions.hostFromUrl === 'function'
     ? window.NapturePageActions.hostFromUrl(url)
     : '';
-  return { host, containerId: normalizeContainerId(activeTab && activeTab.containerId) };
+  let origin = '';
+  try {
+    const parsed = new URL(String(url || ''));
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') origin = parsed.origin.toLowerCase();
+  } catch (e) {}
+  return { host, origin, containerId: normalizeContainerId(activeTab && activeTab.containerId) };
 }
 
 function renderPermissionBadges() {
@@ -3276,7 +3281,7 @@ function refreshSitePermissions(force) {
     renderPermissionBadges();
     return Promise.resolve([]);
   }
-  const key = context.host + '|' + context.containerId;
+  const key = (context.origin || context.host) + '|' + context.containerId;
   if (!force && key === sitePermissionsState.key) return Promise.resolve(sitePermissionsState.list);
 
   const api = window.naptureAPI || {};
@@ -3297,6 +3302,7 @@ function refreshSitePermissions(force) {
       // previous site, keep the cache empty instead of pinning its decisions
       // under this URL.
       if (result.host && context.host && result.host !== context.host) return sitePermissionsState.list;
+      if (result.origin && context.origin && result.origin !== context.origin) return sitePermissionsState.list;
       sitePermissionsState = { key, list: result.permissions, token };
       renderPermissionBadges();
       return result.permissions;

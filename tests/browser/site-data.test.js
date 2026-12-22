@@ -9,9 +9,15 @@ describe('Per-site data helpers', () => {
     expect(siteData.normalizeOrigin('http://example.com:8080/a')).toBe('http://example.com:8080');
     expect(siteData.normalizeHost('napture://settings')).toBe('');
     expect(siteData.normalizeOrigin('about:blank')).toBe('');
+    expect(siteData.normalizePermissionOrigin('https://example.com')).toBe('https://example.com');
+    expect(siteData.normalizePermissionOrigin('http://example.com:8080/a')).toBe('http://example.com:8080');
+    expect(siteData.normalizePermissionOrigin('example.com')).toBe('');
+    expect(siteData.normalizePermissionOrigin('https://example.com/path')).toBe('https://example.com');
     const extensionId = 'a'.repeat(32);
     expect(siteData.normalizeHost('chrome-extension://' + extensionId + '/page.html')).toBe(extensionId);
     expect(siteData.normalizeOrigin('chrome-extension://' + extensionId + '/page.html')).toBe('chrome-extension://' + extensionId);
+    expect(siteData.normalizePermissionOrigin('chrome-extension://' + extensionId + '/page.html')).toBe('chrome-extension://' + extensionId);
+    expect(siteData.normalizePermissionOrigin('chrome-extension://short')).toBe('');
   });
 
   it('ignores non-http origins in history', () => {
@@ -113,8 +119,66 @@ describe('Per-site data helpers', () => {
     expect(example.lastUsed).toBe(4000);
     expect(example.historyLastVisit).toBe(3000);
     expect(example.origins).toEqual(['http://example.com', 'https://example.com']);
-    expect(example.permissions.map((permission) => permission.name)).toEqual(['camera', 'clipboard']);
-    expect(example.permissions[0]).toMatchObject({ decision: 'block', updatedAt: 3500 });
+    expect(example.permissions.map((permission) => permission.name)).toEqual(['camera', 'camera', 'clipboard']);
+    expect(example.permissions[0]).toMatchObject({ decision: 'block', updatedAt: 3500, origin: 'http://example.com' });
+    expect(example.permissions[1]).toMatchObject({ decision: 'allow', updatedAt: 2000, origin: 'https://example.com' });
+    expect(example.permissions[2]).toMatchObject({ decision: 'allow', updatedAt: 4000, origin: 'https://example.com' });
+  });
+
+  it('keeps permissions separate for different schemes and ports on the same host', () => {
+    const sites = siteData.buildSiteSummaries({
+      permissions: {
+        'https://example.com': { camera: { decision: 'allow', updatedAt: 10 } },
+        'http://example.com': { camera: { decision: 'block', updatedAt: 20 } },
+        'https://example.com:8443': { microphone: { decision: 'allow', updatedAt: 30 } }
+      }
+    });
+
+    const example = sites.find((site) => site.host === 'example.com');
+    expect(example.permissions).toEqual([
+      { name: 'camera', label: 'Camera', decision: 'block', updatedAt: 20, origin: 'http://example.com' },
+      { name: 'camera', label: 'Camera', decision: 'allow', updatedAt: 10, origin: 'https://example.com' },
+      { name: 'microphone', label: 'Microphone', decision: 'allow', updatedAt: 30, origin: 'https://example.com:8443' }
+    ]);
+  });
+
+  it('ignores legacy hostname-only permission entries', () => {
+    const store = {
+      'example.com': { camera: { decision: 'allow', updatedAt: 1 } },
+      'https://example.com': { microphone: { decision: 'allow', updatedAt: 2 } }
+    };
+    expect(Object.keys(siteData.permissionsForContainer(store, 'none'))).toEqual(['https://example.com']);
+
+    const sites = siteData.buildSiteSummaries({ permissions: store });
+    expect(sites[0].permissions).toEqual([
+      { name: 'microphone', label: 'Microphone', decision: 'allow', updatedAt: 2, origin: 'https://example.com' }
+    ]);
+  });
+
+  it('keeps stored extension permissions keyed by extension origin', () => {
+    const extensionId = 'a'.repeat(32);
+    const origin = 'chrome-extension://' + extensionId;
+    const store = { [origin]: { notifications: { decision: 'allow', updatedAt: 1 } } };
+
+    expect(siteData.permissionStoreKey('none', origin)).toBe(origin);
+    expect(siteData.permissionsForContainer(store, 'none')).toEqual(store);
+    const removed = siteData.removePermissionForOrigin(store, origin, 'notifications');
+    expect(removed.removed).toBe(true);
+    expect(removed.permissions).toEqual({});
+  });
+
+  it('revokes one permission from one origin only', () => {
+    const store = {
+      'https://example.com': { camera: { decision: 'allow', updatedAt: 1 } },
+      'http://example.com': { camera: { decision: 'allow', updatedAt: 2 } },
+      'https://example.com:8443': { camera: { decision: 'allow', updatedAt: 3 } }
+    };
+    const result = siteData.removePermissionForOrigin(store, 'https://example.com', 'camera');
+
+    expect(result.removed).toBe(true);
+    expect(Object.keys(result.permissions)).toEqual(['http://example.com', 'https://example.com:8443']);
+    expect(result.permissions['http://example.com'].camera.decision).toBe('allow');
+    expect(result.permissions['https://example.com:8443'].camera.decision).toBe('allow');
   });
 
   it('merges the materialized history summary with cookies and permissions', () => {
@@ -142,6 +206,8 @@ describe('Per-site data helpers', () => {
   it('stores permission records per container while keeping old default keys', () => {
     expect(siteData.permissionStoreKey('none', 'https://example.com')).toBe('https://example.com');
     expect(siteData.permissionStoreKey('work', 'https://example.com')).toBe('work::https://example.com');
+    expect(siteData.permissionStoreKey('none', 'http://example.com:8080')).toBe('http://example.com:8080');
+    expect(siteData.permissionStoreKey('none', 'example.com')).toBe('');
     expect(siteData.parsePermissionStoreKey('https://example.com')).toEqual({
       containerId: 'none',
       origin: 'https://example.com'

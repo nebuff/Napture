@@ -3212,15 +3212,18 @@ PAGE_DATA.releaseNotesSource
         const rows = permissions.map(function (permission) {
           const isBlocked = permission.decision === 'block';
           const label = String(permission.label || '').toLowerCase();
+          const origin = permission.origin ? String(permission.origin) : '';
           const desc = isBlocked
             ? 'Blocked · this site cannot use ' + label + '. Remove the block to let it ask again.'
             : 'Allowed · this site can use ' + label + ' without asking.';
           return '<div class="card-row site-permission-row">' +
             '<div class="row-info">' +
               '<div class="row-label">' + escapeHtml(permission.label) + '</div>' +
-              '<div class="row-desc">' + escapeHtml(desc) + '</div>' +
+              '<div class="row-desc">' + (origin ? escapeHtml(origin) + ' · ' : '') + escapeHtml(desc) + '</div>' +
             '</div>' +
-            '<button class="btn nb-btn" data-site-action="permission" data-site-host="' + escapeHtml(site.host) + '" data-permission-name="' + escapeHtml(permission.name) + '" data-permission-label="' + escapeHtml(permission.label) + '">' +
+            '<button class="btn nb-btn" data-site-action="permission" data-site-host="' + escapeHtml(site.host) + '"' +
+              (origin ? ' data-permission-origin="' + escapeHtml(origin) + '"' : '') +
+              ' data-permission-name="' + escapeHtml(permission.name) + '" data-permission-label="' + escapeHtml(permission.label) + '">' +
               (isBlocked ? 'Remove block' : 'Revoke') +
             '</button>' +
           '</div>';
@@ -3463,14 +3466,16 @@ PAGE_DATA.releaseNotesSource
       });
     }
 
-    function revokeSitePermission(host, permissionName, permissionLabel) {
+    function revokeSitePermission(host, permissionName, permissionLabel, origin) {
       if (!window.naptureAPI || !window.naptureAPI.clearSiteData) return Promise.resolve();
-      return window.naptureAPI.clearSiteData({
+      const payload = {
         host: host,
         containerId: siteSettingsState.containerId,
         categories: ['permissions'],
         permission: permissionName
-      }).then(function (payload) {
+      };
+      if (origin) payload.origin = origin;
+      return window.naptureAPI.clearSiteData(payload).then(function (payload) {
         applySiteDataPayload(payload);
         showToast((permissionLabel || 'Permission') + ' revoked for ' + host + '.');
       }).catch(function (err) {
@@ -3531,7 +3536,8 @@ PAGE_DATA.releaseNotesSource
               revokeSitePermission(
                 actionButton.getAttribute('data-site-host'),
                 permissionName,
-                actionButton.getAttribute('data-permission-label')
+                actionButton.getAttribute('data-permission-label'),
+                actionButton.getAttribute('data-permission-origin')
               );
               return;
             }

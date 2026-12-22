@@ -468,7 +468,7 @@ describe('Site settings section', () => {
         historyLastVisit: Date.now(),
         cookieCount: 3,
         lastUsed: Date.now(),
-        permissions: [{ name: 'camera', label: 'Camera', decision: 'allow', updatedAt: Date.now() }]
+        permissions: [{ name: 'camera', label: 'Camera', decision: 'allow', updatedAt: Date.now(), origin: 'https://example.com' }]
       },
       {
         host: 'cookies-only.test',
@@ -567,13 +567,15 @@ describe('Site settings section', () => {
       const permissionRow = document.querySelector('#site-settings-detail .site-permission-row');
       expect(permissionRow.textContent).toContain('Camera');
       expect(permissionRow.textContent).toContain('Allowed');
+      expect(permissionRow.textContent).toContain('https://example.com');
       permissionRow.querySelector('[data-permission-name="camera"]').click();
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(cleared).toEqual({
         host: 'example.com',
         containerId: 'none',
         categories: ['permissions'],
-        permission: 'camera'
+        permission: 'camera',
+        origin: 'https://example.com'
       });
 
       // A permission answered elsewhere refreshes this page without a reload.

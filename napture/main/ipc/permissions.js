@@ -46,6 +46,7 @@ module.exports = function registerPermissionsIpc(deps) {
     if (!target) return { host: '', containerId: '', permissions: [] };
     return {
       host: target.host,
+      origin: target.origin,
       containerId: target.containerId,
       permissions: buildPermissionList(target.origin, target.containerId)
     };
@@ -63,14 +64,12 @@ module.exports = function registerPermissionsIpc(deps) {
     const previous = getSitePermissionDecision(target.origin, name, target.containerId);
 
     if (decision === 'ask') {
-      const cleaned = siteData.removePermissionForHost(readSitePermissions(), target.host, name, target.containerId);
+      const cleaned = siteData.removePermissionForOrigin(readSitePermissions(), target.origin, name, target.containerId);
       writeSitePermissions(cleaned.permissions);
     } else {
-      // Both schemes are recorded so switching between http and https keeps the
-      // answer instead of asking again.
-      for (const origin of siteData.originsForHost(target.host)) {
-        recordSitePermission(origin, name, target.containerId, decision);
-      }
+      // A decision belongs to this exact origin only: another scheme or port on
+      // the same host must ask for its own permission.
+      recordSitePermission(target.origin, name, target.containerId, decision);
     }
 
     // Only reload when the page could still be holding the old answer: granting
@@ -90,6 +89,7 @@ module.exports = function registerPermissionsIpc(deps) {
     return {
       ok: true,
       host: target.host,
+      origin: target.origin,
       permission: name,
       decision,
       permissions: buildPermissionList(target.origin, target.containerId)
