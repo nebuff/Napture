@@ -77,10 +77,11 @@ describe('permission submenu model', () => {
   });
 });
 
-function createHarness() {
+function createHarness(initialUrl = 'https://discord.com/channels/1') {
   const handlers = new Map();
   const store = {};
   const reloads = [];
+  const state = { url: initialUrl };
 
   function decisionFor(origin, name) {
     const key = siteData.permissionStoreKey('none', origin);
@@ -101,7 +102,7 @@ function createHarness() {
       store[key] = { ...(store[key] || {}), [name]: { decision, updatedAt: 1 } };
     },
     getSitePermissionDecision: (origin, name) => decisionFor(origin, name),
-    getPageActionTarget: () => ({ view: { webContents: { id: 1 } }, url: 'https://discord.com/channels/1' }),
+    getPageActionTarget: () => ({ view: { webContents: { id: 1 } }, url: state.url }),
     getContainerForWebContents: () => 'none',
     broadcastSiteDataChanged: () => {},
     reloadTabsForSite: (host, containerId) => reloads.push({ host, containerId })
@@ -110,6 +111,7 @@ function createHarness() {
   return {
     store,
     reloads,
+    state,
     site: handlers.get('permissions:site'),
     set: handlers.get('permissions:set')
   };
@@ -125,7 +127,7 @@ describe('permissions IPC', () => {
     expect(payload.permissions.every((permission) => permission.decision === 'ask')).toBe(true);
   });
 
-  it('blocks and allows a permission for both schemes', async () => {
+  it('blocks and allows a permission for the current origin', async () => {
     const harness = createHarness();
 
     const blocked = await harness.set(null, { name: 'microphone', decision: 'block' });
@@ -133,10 +135,38 @@ describe('permissions IPC', () => {
     expect(blocked.permissions.find((permission) => permission.name === 'microphone').decision).toBe('block');
     // Nothing was granted yet, so the page does not need a reload.
     expect(harness.reloads).toEqual([]);
+    expect(Object.keys(harness.store)).toEqual(['https://discord.com']);
 
     const allowed = await harness.set(null, { name: 'microphone', decision: 'allow' });
     expect(allowed.permissions.find((permission) => permission.name === 'microphone').decision).toBe('allow');
     expect(harness.reloads).toEqual([{ host: 'discord.com', containerId: 'none' }]);
+  });
+
+  it('does not share a grant between https and http on the same host', async () => {
+    const harness = createHarness('https://example.com/page');
+    await harness.set(null, { name: 'camera', decision: 'allow' });
+
+    const https = await harness.site(null);
+    expect(https.origin).toBe('https://example.com');
+    expect(https.permissions.find((permission) => permission.name === 'camera').decision).toBe('allow');
+
+    harness.state.url = 'http://example.com/page';
+    const http = await harness.site(null);
+    expect(http.origin).toBe('http://example.com');
+    expect(http.permissions.find((permission) => permission.name === 'camera').decision).toBe('ask');
+  });
+
+  it('does not share a grant between different ports on the same host', async () => {
+    const harness = createHarness('https://example.com:8443/page');
+    await harness.set(null, { name: 'microphone', decision: 'allow' });
+
+    harness.state.url = 'https://example.com/page';
+    const defaultPort = await harness.site(null);
+    expect(defaultPort.permissions.find((permission) => permission.name === 'microphone').decision).toBe('ask');
+
+    harness.state.url = 'https://example.com:8443/other';
+    const sameOrigin = await harness.site(null);
+    expect(sameOrigin.permissions.find((permission) => permission.name === 'microphone').decision).toBe('allow');
   });
 
   it('clears a decision so the site asks again', async () => {
@@ -149,6 +179,18 @@ describe('permissions IPC', () => {
     expect(harness.store).toEqual({});
     // The site had a recorded block, so it reloads and is asked again.
     expect(harness.reloads).toHaveLength(1);
+  });
+
+  it('keeps another origin when clearing one origin decision', async () => {
+    const harness = createHarness('https://example.com/page');
+    await harness.set(null, { name: 'camera', decision: 'allow' });
+    harness.state.url = 'http://example.com/page';
+    await harness.set(null, { name: 'camera', decision: 'block' });
+
+    const reset = await harness.set(null, { name: 'camera', decision: 'ask' });
+    expect(reset.permissions.find((permission) => permission.name === 'camera').decision).toBe('ask');
+    expect(harness.store['https://example.com'].camera.decision).toBe('allow');
+    expect(harness.store['http://example.com']).toBeUndefined();
   });
 
   it('rejects unknown permissions instead of writing a record', async () => {

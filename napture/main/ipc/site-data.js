@@ -137,7 +137,11 @@ module.exports = function registerSiteDataIpc(deps) {
 
     if (categories.has('permissions')) {
       const permissionName = String((payload && payload.permission) || '').trim();
-      if (permissionName && siteData.PERMISSION_LABELS[permissionName]) {
+      const permissionOrigin = siteData.normalizePermissionOrigin(payload && payload.origin);
+      if (permissionName && permissionOrigin && siteData.PERMISSION_LABELS[permissionName]) {
+        const cleaned = siteData.removePermissionForOrigin(readSitePermissions(), permissionOrigin, permissionName, containerId);
+        writeSitePermissions(cleaned.permissions);
+      } else if (permissionName && siteData.PERMISSION_LABELS[permissionName]) {
         const cleaned = siteData.removePermissionForHost(readSitePermissions(), host, permissionName, containerId);
         writeSitePermissions(cleaned.permissions);
       } else {

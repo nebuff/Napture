@@ -76,6 +76,22 @@ function normalizeOrigin(input) {
   }
 }
 
+// Permission records must name a full web origin. A bare hostname (the old
+// storage format) has no scheme or port, so it cannot safely match any origin.
+function normalizePermissionOrigin(input) {
+  if (typeof input !== 'string') return '';
+  const value = input.trim();
+  if (!/^https?:\/\//i.test(value)) return '';
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (!parsed.hostname) return '';
+    return parsed.origin.toLowerCase();
+  } catch (e) {
+    return '';
+  }
+}
+
 function hostFromOrigin(origin) {
   return hostFromUrl(normalizeOrigin(origin));
 }
@@ -149,7 +165,7 @@ function originsForHost(host, extraOrigins = []) {
 // the plain origin key so profiles written before containers existed still load.
 function permissionStoreKey(containerId, origin) {
   const id = String(containerId == null ? '' : containerId).trim() || DEFAULT_CONTAINER_ID;
-  const normalizedOrigin = normalizeOrigin(origin);
+  const normalizedOrigin = normalizePermissionOrigin(origin);
   if (!normalizedOrigin) return '';
   return id === DEFAULT_CONTAINER_ID ? normalizedOrigin : `${id}::${normalizedOrigin}`;
 }
@@ -167,9 +183,36 @@ function permissionsForContainer(permissions, containerId) {
   const source = permissions && typeof permissions === 'object' && !Array.isArray(permissions) ? permissions : {};
   for (const [key, record] of Object.entries(source)) {
     const parsed = parsePermissionStoreKey(key);
-    if (parsed.containerId === id) out[parsed.origin] = record;
+    if (parsed.containerId !== id) continue;
+    const origin = normalizePermissionOrigin(parsed.origin);
+    if (!origin) continue;
+    out[origin] = record;
   }
   return out;
+}
+
+// Revoking one permission removes it only from the exact origin that was
+// changed, leaving other schemes and ports on the same host untouched.
+function removePermissionForOrigin(permissions, origin, permissionName, containerId = DEFAULT_CONTAINER_ID) {
+  const normalizedOrigin = normalizePermissionOrigin(origin);
+  const id = String(containerId == null ? '' : containerId).trim() || DEFAULT_CONTAINER_ID;
+  const next = {};
+  let removed = false;
+  const source = permissions && typeof permissions === 'object' && !Array.isArray(permissions) ? permissions : {};
+  for (const [key, record] of Object.entries(source)) {
+    const parsed = parsePermissionStoreKey(key);
+    const matchesOrigin = parsed.containerId === id && normalizedOrigin &&
+      normalizePermissionOrigin(parsed.origin) === normalizedOrigin;
+    if (matchesOrigin && record && typeof record === 'object' && record[permissionName]) {
+      const copy = { ...record };
+      delete copy[permissionName];
+      removed = true;
+      if (Object.keys(copy).length > 0) next[key] = copy;
+      continue;
+    }
+    next[key] = record;
+  }
+  return { permissions: next, removed };
 }
 
 // Revoking one permission leaves the site's other decisions in place, under
@@ -259,24 +302,26 @@ function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions
 
   const permissionStore = permissions && typeof permissions === 'object' && !Array.isArray(permissions) ? permissions : {};
   for (const [origin, record] of Object.entries(permissionStore)) {
-    const host = hostFromOrigin(origin);
+    const normalizedOrigin = normalizePermissionOrigin(origin);
+    if (!normalizedOrigin) continue;
+    const host = hostFromOrigin(normalizedOrigin);
     if (!host || !record || typeof record !== 'object') continue;
     const site = ensure(host);
-    const normalizedOrigin = normalizeOrigin(origin);
-    if (normalizedOrigin) site.origins.add(normalizedOrigin);
+    site.origins.add(normalizedOrigin);
     for (const [name, entry] of Object.entries(record)) {
       if (!PERMISSION_LABELS[name] || !entry || typeof entry !== 'object') continue;
       const updatedAt = Number(entry.updatedAt) || 0;
       const decision = entry.decision === 'block' ? 'block' : 'allow';
-      const existing = site.permissions.find((permission) => permission.name === name);
+      const existing = site.permissions.find((permission) => (
+        permission.name === name && permission.origin === normalizedOrigin
+      ));
       if (existing) {
-        // The same permission may be stored under both http and https origins.
         if (updatedAt >= existing.updatedAt) {
           existing.decision = decision;
           existing.updatedAt = updatedAt;
         }
       } else {
-        site.permissions.push({ name, label: PERMISSION_LABELS[name], decision, updatedAt });
+        site.permissions.push({ name, label: PERMISSION_LABELS[name], decision, updatedAt, origin: normalizedOrigin });
       }
       site.lastUsed = Math.max(site.lastUsed, updatedAt);
     }
@@ -292,7 +337,8 @@ function buildSiteSummaries({ historySites = null, cookieHosts = [], permissions
       cookieCount: site.cookieCount,
       lastUsed: site.lastUsed || null,
       permissions: site.permissions.sort(
-        (a, b) => TRACKED_PERMISSIONS.indexOf(a.name) - TRACKED_PERMISSIONS.indexOf(b.name)
+        (a, b) => TRACKED_PERMISSIONS.indexOf(a.name) - TRACKED_PERMISSIONS.indexOf(b.name) ||
+          String(a.origin || '').localeCompare(String(b.origin || ''))
       )
     }))
     .sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0) || a.host.localeCompare(b.host));
@@ -304,6 +350,7 @@ module.exports = {
   PERMISSION_LABELS,
   normalizeHost,
   normalizeOrigin,
+  normalizePermissionOrigin,
   hostFromUrl,
   hostFromOrigin,
   permissionNamesForRequest,
@@ -314,6 +361,7 @@ module.exports = {
   parsePermissionStoreKey,
   permissionsForContainer,
   removePermissionForHost,
+  removePermissionForOrigin,
   removePermissionsForHost,
   buildSiteSummaries
 };

@@ -237,24 +237,25 @@ function readSitePermissions() {
 // entry (with a URL parse per entry) on each check is wasted work, so keep a
 // host index tied to the settings version and rebuild it only when the store
 // actually changes.
-let sitePermissionIndex = { version: -1, byHost: new Map() };
+let sitePermissionIndex = { version: -1, byOrigin: new Map() };
 
 function getSitePermissionIndex() {
   const version = getSettingsVersion();
   if (sitePermissionIndex.version === version) return sitePermissionIndex;
 
-  const byHost = new Map();
+  const byOrigin = new Map();
   for (const [key, record] of Object.entries(readSitePermissions())) {
     if (!record || typeof record !== 'object') continue;
     const parsed = siteData.parsePermissionStoreKey(key);
-    const host = siteData.normalizeHost(parsed.origin);
-    if (!host) continue;
-    const bucketKey = parsed.containerId + '|' + host;
-    const bucket = byHost.get(bucketKey);
+    // Old hostname-only keys have no scheme or port, so they are ignored.
+    const origin = siteData.normalizePermissionOrigin(parsed.origin);
+    if (!origin) continue;
+    const bucketKey = parsed.containerId + '|' + origin;
+    const bucket = byOrigin.get(bucketKey);
     if (bucket) bucket.push(record);
-    else byHost.set(bucketKey, [record]);
+    else byOrigin.set(bucketKey, [record]);
   }
-  sitePermissionIndex = { version, byHost };
+  sitePermissionIndex = { version, byOrigin };
   return sitePermissionIndex;
 }
 
@@ -283,10 +284,10 @@ function getContainerIdForSession(targetSession) {
 }
 
 function getSitePermissionDecision(origin, permissionName, containerId = containerStore.DEFAULT_CONTAINER_ID) {
-  const host = siteData.normalizeHost(origin);
-  if (!host || !permissionName) return null;
+  const normalizedOrigin = siteData.normalizePermissionOrigin(origin);
+  if (!normalizedOrigin || !permissionName) return null;
   const wantedContainer = containerStore.normalizeContainerId(containerId);
-  const records = getSitePermissionIndex().byHost.get(wantedContainer + '|' + host);
+  const records = getSitePermissionIndex().byOrigin.get(wantedContainer + '|' + normalizedOrigin);
   if (!records) return null;
   for (const record of records) {
     const entry = record[permissionName];

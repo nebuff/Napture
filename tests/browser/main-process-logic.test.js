@@ -899,6 +899,59 @@ describe('main.js stopTabPlayback', () => {
   });
 });
 
+describe('main.js stored permission origin matching', () => {
+  const siteData = require('../../napture/site-data');
+
+  function loadDecision(store) {
+    return loadFunctions(
+      ['getSitePermissionIndex', 'getSitePermissionDecision'],
+      {
+        siteData,
+        containerStore: {
+          DEFAULT_CONTAINER_ID: 'none',
+          normalizeContainerId: (id) => (id && id !== 'none' ? id : 'none')
+        },
+        getSettingsVersion: () => 1,
+        readSitePermissions: () => store,
+        sitePermissionIndex: { version: -1, byOrigin: new Map() }
+      }
+    ).getSitePermissionDecision;
+  }
+
+  test('reuses a stored grant for the same origin', () => {
+    const decision = loadDecision({
+      'https://example.com': { camera: { decision: 'allow', updatedAt: 1 } }
+    });
+
+    expect(decision('https://example.com', 'camera')).toBe('allow');
+    expect(decision('https://example.com/other/page', 'camera')).toBe('allow');
+  });
+
+  test('does not reuse a grant for another scheme or port on the same host', () => {
+    const decision = loadDecision({
+      'https://example.com': { camera: { decision: 'allow', updatedAt: 1 } },
+      'https://example.com:8443': { microphone: { decision: 'allow', updatedAt: 2 } }
+    });
+
+    expect(decision('http://example.com', 'camera')).toBeNull();
+    expect(decision('https://example.com:8443', 'camera')).toBeNull();
+    expect(decision('https://example.com', 'microphone')).toBeNull();
+    expect(decision('https://example.com:8443', 'microphone')).toBe('allow');
+  });
+
+  test('ignores legacy hostname-only entries', () => {
+    const decision = loadDecision({
+      'example.com': { camera: { decision: 'allow', updatedAt: 1 } },
+      'work::example.com': { microphone: { decision: 'allow', updatedAt: 2 } }
+    });
+
+    expect(decision('https://example.com', 'camera')).toBeNull();
+    expect(decision('http://example.com', 'camera')).toBeNull();
+    expect(decision('https://example.com:8443', 'camera')).toBeNull();
+    expect(decision('https://example.com', 'microphone', 'work')).toBeNull();
+  });
+});
+
 describe('main.js permission requests and checks', () => {
   const siteData = require('../../napture/site-data');
   const permissionPrompts = require('../../napture/permission-prompts');
