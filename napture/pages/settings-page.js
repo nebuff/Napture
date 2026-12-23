@@ -187,6 +187,7 @@ PAGE_DATA.releaseNotesSource
           parts.push(status.lastSyncedAt ? 'Last sync: ' + formatTime(status.lastSyncedAt) : 'Not synced yet');
           if (status.needsFirstSyncChoice) parts.push('Choose the starting copy below.');
           if (status.waitingForOther) parts.push('Waiting for the other computer to send its starting copy.');
+          if (status.lastError) parts.push(status.lastError);
           if (statusDesc) statusDesc.textContent = parts.join(' · ');
           if (firstChoiceGroup) firstChoiceGroup.hidden = !status.needsFirstSyncChoice;
         } else {
