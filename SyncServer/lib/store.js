@@ -22,7 +22,7 @@ class SyncStore {
       const raw = fs.readFileSync(this.file, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && parsed.pairs && typeof parsed.pairs === 'object') {
-        return parsed;
+        return { ...parsed, pairs: this._normalizePairs(parsed.pairs) };
       }
     } catch (e) {
       if (e && e.code !== 'ENOENT') {
@@ -30,6 +30,44 @@ class SyncStore {
       }
     }
     return { pairs: {} };
+  }
+
+  _normalizePairs(rawPairs) {
+    const pairs = {};
+    for (const [pairId, pair] of Object.entries(rawPairs)) {
+      if (!pair || typeof pair !== 'object' || Array.isArray(pair)) continue;
+      if (!Array.isArray(pair.devices)) continue;
+      const devices = pair.devices
+        .filter((device) => device && typeof device === 'object' && typeof device.id === 'string' && device.id)
+        .map((device) => ({ id: device.id, name: typeof device.name === 'string' ? device.name : 'Computer' }));
+      if (devices.length === 0) continue;
+      const pieces = Array.isArray(pair.pieces)
+        ? pair.pieces
+          .filter((piece) => piece && typeof piece === 'object' && typeof piece.number === 'number' && Number.isFinite(piece.number) && typeof piece.deviceId === 'string' && typeof piece.data === 'string')
+          .map((piece) => ({
+            ...piece,
+            seenBy: Array.isArray(piece.seenBy)
+              ? piece.seenBy.filter((id) => typeof id === 'string')
+              : [piece.deviceId]
+          }))
+        : [];
+      const createdAt = Number.isFinite(Number(pair.createdAt)) ? Number(pair.createdAt) : 0;
+      const lastUsedAt = Number.isFinite(Number(pair.lastUsedAt)) ? Number(pair.lastUsedAt) : createdAt;
+      const lastEntryNumber = Number.isFinite(Number(pair.lastEntryNumber))
+        ? Math.max(0, Math.floor(Number(pair.lastEntryNumber)))
+        : 0;
+      pairs[pairId] = {
+        ...pair,
+        pairId: typeof pair.pairId === 'string' ? pair.pairId : pairId,
+        devices,
+        codeHash: typeof pair.codeHash === 'string' ? pair.codeHash : null,
+        createdAt,
+        lastUsedAt,
+        lastEntryNumber,
+        pieces
+      };
+    }
+    return pairs;
   }
 
   _save() {

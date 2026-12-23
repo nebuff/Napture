@@ -35,6 +35,8 @@ const DEFAULT_SERVER_URL = 'https://sync.napture.xyz/api';
 const FIRST_SYNC_ENTRY_BATCH = 100;
 const FIRST_SYNC_HISTORY_PAGE = 500;
 const FIRST_SYNC_DECRYPT_CHUNK = 50;
+const ENTRY_BATCH_LIMIT = 100;
+const ENTRY_BATCH_MAX_BYTES = 4 * 1024 * 1024;
 
 const KEYS = {
   pairId: 'sync_pair_id',
@@ -119,6 +121,7 @@ const INTERNAL_SETTING_KEYS = new Set([
 
 function isProtectedSettingKey(key) {
   if (typeof key !== 'string' || !key) return true;
+  if (key === '__proto__' || key === 'constructor' || key === 'prototype') return true;
   if (key.startsWith('sync_')) return true;
   if (key.startsWith('grimoire_')) return true;
   if (key.startsWith('sitePermission')) return true;
@@ -562,6 +565,31 @@ function createSyncEngine(deps = {}) {
     return crypto.randomBytes(10).toString('hex');
   }
 
+  function estimateEncryptedSize(entry) {
+    const value = entry && entry.value !== undefined ? entry.value : null;
+    let raw = 0;
+    try { raw = JSON.stringify(value).length; } catch (e) { raw = 0; }
+    return raw * 2 + 512;
+  }
+
+  function chunkEntries(entries, maxCount, maxBytes) {
+    const batches = [];
+    let current = [];
+    let currentBytes = 0;
+    for (const entry of entries || []) {
+      const size = estimateEncryptedSize(entry);
+      if (current.length > 0 && (current.length >= maxCount || currentBytes + size > maxBytes)) {
+        batches.push(current);
+        current = [];
+        currentBytes = 0;
+      }
+      current.push(entry);
+      currentBytes += size;
+    }
+    if (current.length > 0) batches.push(current);
+    return batches;
+  }
+
   async function request(method, requestPath, body, options = {}) {
     const url = getServerUrl() + requestPath;
     const init = {
@@ -668,6 +696,7 @@ function createSyncEngine(deps = {}) {
     const allSettings = getAllSettings() || {};
     for (const [key, value] of Object.entries(allSettings)) {
       if (!isSyncableSettingKey(key)) continue;
+      if (value === null || value === undefined) continue;
       items.set('settings:' + key, { kind: 'settings', itemId: key, value });
     }
     for (const [id, node] of collectBookmarkNodes()) {
@@ -695,7 +724,7 @@ function createSyncEngine(deps = {}) {
     const allSettings = getAllSettings() || {};
     const settings = {};
     for (const [key, value] of Object.entries(allSettings)) {
-      if (isSyncableSettingKey(key)) settings[key] = value;
+      if (isSyncableSettingKey(key) && value !== null && value !== undefined) settings[key] = value;
     }
     const nodes = collectBookmarkNodes();
     return {
@@ -939,26 +968,34 @@ function createSyncEngine(deps = {}) {
     const outbox = get(KEYS.outbox, []) || [];
     const pending = outbox.filter((entry) => typeof entry.number !== 'number');
     if (pending.length === 0) return { pushed: 0 };
-    const encrypted = pending.map((entry) => syncCrypto.encryptEntry({
-      kind: entry.kind,
-      itemId: entry.itemId,
-      value: entry.value
-    }, keyHex));
-    const res = await pairRequest('POST', '/entries', { deviceId, entries: encrypted });
-    if (res.unlinked) return { pushed: 0, unlinked: true };
-    const numbers = (res.json && Array.isArray(res.json.numbers)) ? res.json.numbers : [];
-    const versions = get(KEYS.itemVersions, {}) || {};
-    const pushedIds = new Set();
-    pending.forEach((entry, index) => {
-      const number = numbers[index];
-      if (typeof number === 'number') {
-        versions[itemKey(entry)] = number;
-        pushedIds.add(entry.id);
-      }
-    });
-    set(KEYS.itemVersions, versions);
-    set(KEYS.outbox, (get(KEYS.outbox, []) || []).filter((entry) => !pushedIds.has(entry.id)));
-    return { pushed: pushedIds.size, numbers };
+    const batches = chunkEntries(pending, ENTRY_BATCH_LIMIT, ENTRY_BATCH_MAX_BYTES);
+    let pushed = 0;
+    const allNumbers = [];
+    for (const batch of batches) {
+      const encrypted = batch.map((entry) => syncCrypto.encryptEntry({
+        kind: entry.kind,
+        itemId: entry.itemId,
+        value: entry.value
+      }, keyHex));
+      const res = await pairRequest('POST', '/entries', { deviceId, entries: encrypted });
+      if (res.unlinked) return { pushed, unlinked: true, numbers: allNumbers };
+      const numbers = (res.json && Array.isArray(res.json.numbers)) ? res.json.numbers : [];
+      const versions = get(KEYS.itemVersions, {}) || {};
+      const pushedIds = new Set();
+      batch.forEach((entry, index) => {
+        const number = numbers[index];
+        if (typeof number === 'number') {
+          versions[itemKey(entry)] = number;
+          pushedIds.add(entry.id);
+        }
+      });
+      set(KEYS.itemVersions, versions);
+      set(KEYS.outbox, (get(KEYS.outbox, []) || []).filter((entry) => !pushedIds.has(entry.id)));
+      pushed += pushedIds.size;
+      allNumbers.push(...numbers);
+      if (pushedIds.size < batch.length) break;
+    }
+    return { pushed, numbers: allNumbers };
   }
 
   async function pullEntries() {
@@ -967,28 +1004,41 @@ function createSyncEngine(deps = {}) {
     if (!pairId || !keyHex) return { pulled: 0, reason: 'not_linked' };
     const deviceId = getDeviceId();
     let since = Number(get(KEYS.appliedNumber, 0)) || 0;
-    const res = await pairRequest('GET', `/entries?deviceId=${encodeURIComponent(deviceId)}&since=${since}`);
-    if (res.unlinked) return { pulled: 0, unlinked: true };
-    const pieces = (res.json && Array.isArray(res.json.entries)) ? res.json.entries.slice() : [];
-    pieces.sort((a, b) => a.number - b.number);
-    const hadEntries = pieces.length > 0;
     const confirmWasPending = get(KEYS.confirmPending, false) === true;
+    let hadEntries = false;
     let pulled = 0;
-    if (hadEntries) set(KEYS.confirmPending, true);
-    for (const piece of pieces) {
-      if (!piece || typeof piece.number !== 'number' || piece.number <= since) continue;
-      const payload = syncCrypto.decryptEntry(piece.data, keyHex);
-      if (payload && typeof payload === 'object') {
-        if (payload.kind === 'snapshot') {
-          const appliedSnapshot = await applySnapshot(payload.value, piece.number);
-          if (appliedSnapshot !== false) pulled += 1;
-        } else {
-          await applyEntry(payload, piece.number, { fromRemote: true });
-          pulled += 1;
+    while (true) {
+      const res = await pairRequest('GET', `/entries?deviceId=${encodeURIComponent(deviceId)}&since=${since}&limit=${ENTRY_BATCH_LIMIT}`);
+      if (res.unlinked) return { pulled, unlinked: true };
+      const pieces = (res.json && Array.isArray(res.json.entries)) ? res.json.entries.slice() : [];
+      if (pieces.length === 0) break;
+      const serverLast = res.json && typeof res.json.lastEntryNumber === 'number' && Number.isFinite(res.json.lastEntryNumber)
+        ? res.json.lastEntryNumber
+        : null;
+      pieces.sort((a, b) => (Number(a && a.number) || 0) - (Number(b && b.number) || 0));
+      let progressed = false;
+      hadEntries = true;
+      set(KEYS.confirmPending, true);
+      for (const piece of pieces) {
+        if (!piece || !Number.isInteger(piece.number) || piece.number <= since) continue;
+        if (serverLast !== null && piece.number > serverLast) continue;
+        const payload = syncCrypto.decryptEntry(piece.data, keyHex);
+        if (payload && typeof payload === 'object') {
+          if (payload.kind === 'snapshot') {
+            const appliedSnapshot = await applySnapshot(payload.value, piece.number);
+            if (appliedSnapshot !== false) pulled += 1;
+          } else {
+            await applyEntry(payload, piece.number, { fromRemote: true });
+            pulled += 1;
+          }
         }
+        since = piece.number;
+        set(KEYS.appliedNumber, since);
+        progressed = true;
       }
-      since = piece.number;
-      set(KEYS.appliedNumber, since);
+      // Stop when the page is short, or when the server returned no new
+      // numbers (so a repeated page cannot loop forever).
+      if (!progressed || pieces.length < ENTRY_BATCH_LIMIT) break;
     }
     // An empty pull needs no confirm call. This saves one round trip on every
     // idle sync while still retrying a confirm that failed earlier.
@@ -1040,6 +1090,7 @@ function createSyncEngine(deps = {}) {
       const settingEntries = [];
       for (const [key, value] of Object.entries(allSettings)) {
         if (!isSyncableSettingKey(key)) continue;
+        if (value === null || value === undefined) continue;
         settingEntries.push({ kind: 'settings', itemId: key, value });
       }
       await yieldToLoop();
@@ -1111,9 +1162,10 @@ function createSyncEngine(deps = {}) {
       };
 
       const pushList = async (list, label) => {
-        for (let i = 0; i < list.length; i += FIRST_SYNC_ENTRY_BATCH) {
+        const batches = chunkEntries(list, FIRST_SYNC_ENTRY_BATCH, ENTRY_BATCH_MAX_BYTES);
+        for (const batch of batches) {
           throwIfCanceled();
-          await pushBatch(list.slice(i, i + FIRST_SYNC_ENTRY_BATCH), label);
+          await pushBatch(batch, label);
         }
       };
 
@@ -1262,12 +1314,17 @@ function createSyncEngine(deps = {}) {
         }
         const pieces = (res.json && Array.isArray(res.json.entries)) ? res.json.entries.slice() : [];
         if (pieces.length === 0) break;
-        pieces.sort((a, b) => a.number - b.number);
+        const serverLast = res.json && typeof res.json.lastEntryNumber === 'number' && Number.isFinite(res.json.lastEntryNumber)
+          ? res.json.lastEntryNumber
+          : null;
+        const sinceBeforePage = since;
+        pieces.sort((a, b) => (Number(a && a.number) || 0) - (Number(b && b.number) || 0));
         for (let i = 0; i < pieces.length; i += FIRST_SYNC_DECRYPT_CHUNK) {
           throwIfCanceled();
           const chunk = pieces.slice(i, i + FIRST_SYNC_DECRYPT_CHUNK);
           for (const piece of chunk) {
-            if (!piece || typeof piece.number !== 'number' || piece.number <= since) continue;
+            if (!piece || !Number.isInteger(piece.number) || piece.number <= since) continue;
+            if (serverLast !== null && piece.number > serverLast) continue;
             const payload = syncCrypto.decryptEntry(piece.data, keyHex);
             if (payload && typeof payload === 'object') {
               if (payload.kind === 'snapshot') {
@@ -1297,6 +1354,7 @@ function createSyncEngine(deps = {}) {
           });
           await yieldToLoop();
         }
+        if (since === sinceBeforePage) break;
         if (pieces.length < FIRST_SYNC_ENTRY_BATCH) break;
       }
 
@@ -1331,6 +1389,9 @@ function createSyncEngine(deps = {}) {
         });
         await yieldToLoop();
         await applySnapshot(snapshot.payload.value, snapshot.number);
+        const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: Math.max(lastNumber, Number(snapshot.number) || 0) });
+        if (confirm.unlinked) return { ok: false, unlinked: true };
+        set(KEYS.confirmPending, false);
         const summary = 'Starting copy received.';
         emitProgress({
           stage: 'done',
@@ -1472,9 +1533,11 @@ function createSyncEngine(deps = {}) {
       set(KEYS.appliedNumber, applied);
       set(KEYS.firstSyncChoice, 'other');
       set(KEYS.firstSyncDone, true);
-      set(KEYS.confirmPending, false);
       set(KEYS.unlinked, false);
       set(KEYS.lastSyncedAt, now());
+      const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: Math.max(lastNumber, applied) });
+      if (confirm.unlinked) return { ok: false, unlinked: true };
+      set(KEYS.confirmPending, false);
 
       notify({
         importedSettings: appliedSettings,
@@ -1662,8 +1725,8 @@ function createSyncEngine(deps = {}) {
     if (!res.ok) {
       throw new Error((json && json.error === 'invalid_code') ? 'Invalid or expired link code' : ((json && json.error) || `Could not link (${res.status})`));
     }
-    const pairId = json && json.pairId;
-    if (!pairId) throw new Error('Invalid link response');
+    const pairId = json && typeof json.pairId === 'string' ? json.pairId : '';
+    if (!/^[a-f0-9]{16,64}$/i.test(pairId)) throw new Error('Invalid link response');
     const devices = Array.isArray(json.devices) ? json.devices : [];
     const other = devices.find((device) => device.id !== deviceId);
     const key = syncCrypto.deriveKey(normalized, pairId);
