@@ -19,6 +19,8 @@ const LOOKUP_ID_PATTERN = /^[a-f0-9]{64}$/i;
 const VERIFIER_PATTERN = /^[a-f0-9]{64}$/i;
 const VERIFIER_SALT_PATTERN = /^[a-f0-9]{32,64}$/i;
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
+const DEVICE_SECRET_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
+const DEVICE_SECRET_HEADER = 'x-sync-device-secret';
 
 const STATIC_PAGES = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -108,6 +110,16 @@ function cleanDeviceId(value) {
   return value;
 }
 
+function cleanDeviceSecret(value) {
+  if (typeof value !== 'string' || !DEVICE_SECRET_PATTERN.test(value)) return '';
+  return value;
+}
+
+function readDeviceSecret(req) {
+  const raw = req.headers[DEVICE_SECRET_HEADER];
+  return cleanDeviceSecret(Array.isArray(raw) ? raw[0] : raw);
+}
+
 function createSyncServer(options = {}) {
   const config = options.config || loadConfig(options.env || process.env);
   const now = options.now || (() => Date.now());
@@ -119,6 +131,18 @@ function createSyncServer(options = {}) {
     linkTtlMs: config.linkTtlMs
   });
   const maxBodyBytes = config.maxBodyBytes;
+
+  function authenticateRequest(req, body) {
+    const pairId = typeof body.pairId === 'string' && PAIR_ID_PATTERN.test(body.pairId) ? body.pairId.toLowerCase() : '';
+    const deviceId = cleanDeviceId(body.deviceId);
+    if (!pairId || !deviceId) return { error: 'bad_request', status: 400 };
+    const secret = readDeviceSecret(req);
+    if (!secret) return { error: 'unauthorized', status: 401 };
+    const auth = store.authenticateDevice(pairId, deviceId, secret);
+    if (auth.gone) return { error: 'pair_gone', status: 410 };
+    if (!auth.pair) return { error: 'unauthorized', status: 401 };
+    return { pairId, deviceId, pair: auth.pair };
+  }
 
   let cleanupTimer = null;
   if (config.cleanupIntervalMs > 0) {
@@ -160,11 +184,12 @@ function createSyncServer(options = {}) {
         const verifierSalt = typeof body.verifierSalt === 'string' && VERIFIER_SALT_PATTERN.test(body.verifierSalt) ? body.verifierSalt.toLowerCase() : '';
         const deviceId = cleanDeviceId(body.deviceId);
         const deviceName = cleanName(body.deviceName);
-        if (!pairId || !lookupId || !verifier || !verifierSalt || !deviceId || !deviceName) {
+        const deviceSecret = readDeviceSecret(req);
+        if (!pairId || !lookupId || !verifier || !verifierSalt || !deviceId || !deviceName || !deviceSecret) {
           return sendJson(res, 400, { error: 'bad_request' });
         }
         try {
-          store.createPair({ pairId, lookupId, verifierSalt, verifier, deviceId, deviceName });
+          store.createPair({ pairId, lookupId, verifierSalt, verifier, deviceId, deviceName, deviceSecret });
         } catch (e) {
           if (e && e.code === 'PAIR_EXISTS') return sendJson(res, 409, { error: 'pair_exists' });
           throw e;
@@ -179,8 +204,9 @@ function createSyncServer(options = {}) {
         const verifier = typeof body.verifier === 'string' && VERIFIER_PATTERN.test(body.verifier) ? body.verifier.toLowerCase() : '';
         const deviceId = cleanDeviceId(body.deviceId);
         const deviceName = cleanName(body.deviceName);
-        if (!lookupId || !verifier || !deviceId || !deviceName) return sendJson(res, 400, { error: 'bad_request' });
-        const pair = store.claimPair({ lookupId, verifier, deviceId, deviceName });
+        const deviceSecret = readDeviceSecret(req);
+        if (!lookupId || !verifier || !deviceId || !deviceName || !deviceSecret) return sendJson(res, 400, { error: 'bad_request' });
+        const pair = store.claimPair({ lookupId, verifier, deviceId, deviceName, deviceSecret });
         if (!pair) return sendJson(res, 404, { error: 'invalid_code' });
         return sendJson(res, 200, {
           pairId: pair.pairId,
@@ -188,90 +214,80 @@ function createSyncServer(options = {}) {
         });
       }
 
-      const pairMatch = pathname.match(/^\/api\/pair\/([^/]+)(?:\/(status|entries|confirm|unlink))?$/);
-      if (pairMatch) {
-        let pairId;
-        try {
-          pairId = decodeURIComponent(pairMatch[1]);
-        } catch (e) {
-          return sendJson(res, 404, { error: 'unlinked' });
-        }
-        const action = pairMatch[2] || '';
-        if (!PAIR_ID_PATTERN.test(pairId)) return sendJson(res, 404, { error: 'unlinked' });
-        const normalizedPairId = pairId.toLowerCase();
+      if (pathname === '/api/status' && req.method === 'POST') {
+        const body = await readJsonBody(req, maxBodyBytes);
+        if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        const auth = authenticateRequest(req, body);
+        if (auth.error) return sendJson(res, auth.status, { error: auth.error });
+        const status = store.getPairStatus(auth.pairId, auth.deviceId);
+        if (!status) return sendJson(res, 410, { error: 'pair_gone' });
+        return sendJson(res, 200, status);
+      }
 
-        if (action === 'status' && req.method === 'GET') {
-          const deviceId = cleanDeviceId(url.searchParams.get('deviceId'));
-          if (!deviceId) return sendJson(res, 400, { error: 'bad_request' });
-          const status = store.getPairStatus(normalizedPairId, deviceId);
-          if (!status) return sendJson(res, 404, { error: 'unlinked' });
-          return sendJson(res, 200, status);
+      if (pathname === '/api/entries' && req.method === 'POST') {
+        const body = await readJsonBody(req, maxBodyBytes);
+        if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        const auth = authenticateRequest(req, body);
+        if (auth.error) return sendJson(res, auth.status, { error: auth.error });
+        const entries = body.entries;
+        if (!Array.isArray(entries) || entries.length === 0 || entries.length > 500) {
+          return sendJson(res, 400, { error: 'bad_request' });
         }
-
-        if (action === 'entries' && req.method === 'POST') {
-          const body = await readJsonBody(req, maxBodyBytes);
-          if (!body) return sendJson(res, 400, { error: 'bad_request' });
-          const deviceId = cleanDeviceId(body.deviceId);
-          const entries = body.entries;
-          if (!deviceId || !Array.isArray(entries) || entries.length === 0 || entries.length > 500) {
+        const dataList = [];
+        for (const entry of entries) {
+          if (typeof entry === 'string' && entry && entry.length <= maxBodyBytes) {
+            dataList.push(entry);
+          } else if (entry && typeof entry === 'object' && typeof entry.data === 'string' && entry.data && entry.data.length <= maxBodyBytes) {
+            dataList.push({ number: entry.number, data: entry.data });
+          } else {
             return sendJson(res, 400, { error: 'bad_request' });
           }
-          const dataList = [];
-          for (const entry of entries) {
-            if (typeof entry === 'string' && entry && entry.length <= maxBodyBytes) {
-              dataList.push(entry);
-            } else if (entry && typeof entry === 'object' && typeof entry.data === 'string' && entry.data && entry.data.length <= maxBodyBytes) {
-              dataList.push({ number: entry.number, data: entry.data });
-            } else {
-              return sendJson(res, 400, { error: 'bad_request' });
-            }
-          }
-          const result = store.addEntries(normalizedPairId, deviceId, dataList);
-          if (!result) return sendJson(res, 404, { error: 'unlinked' });
-          if (result.error) {
-            const status = result.error === 'BAD_REQUEST' ? 400 : 409;
-            const body = { error: result.error };
-            if (typeof result.lastEntryNumber === 'number') body.lastEntryNumber = result.lastEntryNumber;
-            return sendJson(res, status, body);
-          }
-          return sendJson(res, 200, result);
         }
-
-        if (action === 'entries' && req.method === 'GET') {
-          const deviceId = cleanDeviceId(url.searchParams.get('deviceId'));
-          if (!deviceId) return sendJson(res, 400, { error: 'bad_request' });
-          const since = Number.parseInt(url.searchParams.get('since') || '0', 10);
-          const rawLimit = Number.parseInt(url.searchParams.get('limit') || '0', 10);
-          const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 0;
-          const result = store.getEntries(normalizedPairId, deviceId, Number.isFinite(since) ? since : 0, limit);
-          if (!result) return sendJson(res, 404, { error: 'unlinked' });
-          if (result.error) return sendJson(res, 409, { error: result.error });
-          return sendJson(res, 200, result);
+        const result = store.addEntries(auth.pairId, auth.deviceId, dataList);
+        if (!result) return sendJson(res, 410, { error: 'pair_gone' });
+        if (result.error) {
+          const status = result.error === 'BAD_REQUEST' ? 400 : 409;
+          const responseBody = { error: result.error };
+          if (typeof result.lastEntryNumber === 'number') responseBody.lastEntryNumber = result.lastEntryNumber;
+          return sendJson(res, status, responseBody);
         }
+        return sendJson(res, 200, result);
+      }
 
-        if (action === 'confirm' && req.method === 'POST') {
-          const body = await readJsonBody(req, maxBodyBytes);
-          if (!body) return sendJson(res, 400, { error: 'bad_request' });
-          const deviceId = cleanDeviceId(body.deviceId);
-          if (!deviceId) return sendJson(res, 400, { error: 'bad_request' });
-          const upTo = Number.parseInt(body.upTo, 10);
-          const result = store.confirm(normalizedPairId, deviceId, Number.isFinite(upTo) ? upTo : 0);
-          if (!result) return sendJson(res, 404, { error: 'unlinked' });
-          if (result.error) return sendJson(res, 409, { error: result.error });
-          return sendJson(res, 200, result);
-        }
+      if (pathname === '/api/entries/pull' && req.method === 'POST') {
+        const body = await readJsonBody(req, maxBodyBytes);
+        if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        const auth = authenticateRequest(req, body);
+        if (auth.error) return sendJson(res, auth.status, { error: auth.error });
+        const since = Number.parseInt(body.since, 10);
+        const rawLimit = Number.parseInt(body.limit, 10);
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 0;
+        const result = store.getEntries(auth.pairId, auth.deviceId, Number.isFinite(since) ? since : 0, limit);
+        if (!result) return sendJson(res, 410, { error: 'pair_gone' });
+        if (result.error) return sendJson(res, 409, { error: result.error });
+        return sendJson(res, 200, result);
+      }
 
-        if (action === 'unlink' && req.method === 'POST') {
-          const body = await readJsonBody(req, maxBodyBytes);
-          if (!body) return sendJson(res, 400, { error: 'bad_request' });
-          const deviceId = cleanDeviceId(body.deviceId);
-          if (!deviceId) return sendJson(res, 400, { error: 'bad_request' });
-          const ok = store.unlink(normalizedPairId, deviceId);
-          if (!ok) return sendJson(res, 404, { error: 'unlinked' });
-          return sendJson(res, 200, { ok: true });
-        }
+      if (pathname === '/api/confirm' && req.method === 'POST') {
+        const body = await readJsonBody(req, maxBodyBytes);
+        if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        const auth = authenticateRequest(req, body);
+        if (auth.error) return sendJson(res, auth.status, { error: auth.error });
+        const upTo = Number.parseInt(body.upTo, 10);
+        const result = store.confirm(auth.pairId, auth.deviceId, Number.isFinite(upTo) ? upTo : 0);
+        if (!result) return sendJson(res, 410, { error: 'pair_gone' });
+        if (result.error) return sendJson(res, 409, { error: result.error });
+        return sendJson(res, 200, result);
+      }
 
-        return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (pathname === '/api/unlink' && req.method === 'POST') {
+        const body = await readJsonBody(req, maxBodyBytes);
+        if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        const auth = authenticateRequest(req, body);
+        if (auth.error) return sendJson(res, auth.status, { error: auth.error });
+        const ok = store.unlink(auth.pairId, auth.deviceId);
+        if (!ok) return sendJson(res, 410, { error: 'pair_gone' });
+        return sendJson(res, 200, { ok: true });
       }
 
       return sendJson(res, 404, { error: 'not_found' });

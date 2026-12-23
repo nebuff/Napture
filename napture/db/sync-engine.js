@@ -39,6 +39,8 @@ const FIRST_SYNC_HISTORY_PAGE = 500;
 const FIRST_SYNC_DECRYPT_CHUNK = 50;
 const ENTRY_BATCH_LIMIT = 100;
 const ENTRY_BATCH_MAX_BYTES = 4 * 1024 * 1024;
+const SERVER_BODY_LIMIT_BYTES = 8 * 1024 * 1024;
+const FIRST_SYNC_RESUME_VERSION = 1;
 const MAX_ENTRY_NUMBER = 100000000;
 const FIRST_SYNC_MAX_STAGED_ENTRIES = 50000;
 const FIRST_SYNC_MAX_STAGED_BYTES = 64 * 1024 * 1024;
@@ -47,6 +49,7 @@ const KEYS = {
   pairId: 'sync_pair_id',
   key: 'sync_key',
   deviceId: 'sync_device_id',
+  deviceSecret: 'sync_device_secret',
   deviceName: 'sync_device_name',
   peerName: 'sync_peer_name',
   serverUrl: 'sync_server_url',
@@ -60,11 +63,14 @@ const KEYS = {
   baseline: 'sync_baseline',
   firstSyncChoice: 'sync_first_sync_choice',
   firstSyncDone: 'sync_first_sync_done',
+  firstSyncResume: 'sync_first_sync_resume',
   unlinked: 'sync_unlinked',
   unlinkedReason: 'sync_unlinked_reason',
   linkVersion: 'sync_link_version',
   extensionsList: 'sync_extensions_list',
-  confirmPending: 'sync_confirm_pending'
+  confirmPending: 'sync_confirm_pending',
+  lastIssue: 'sync_last_issue',
+  lastError: 'sync_last_error'
 };
 
 // Settings that Napture Sync may copy between computers. New keys must be
@@ -434,6 +440,111 @@ function createSyncEngine(deps = {}) {
     } catch (e) {}
   }
 
+  function emitFinalUnlinkedProgress() {
+    const summary = 'This computer was unlinked.';
+    emitProgress({
+      stage: 'unlinked',
+      stageLabel: 'Unlinked',
+      title: 'This computer was unlinked',
+      activity: summary,
+      summary,
+      isComplete: true,
+      canceled: false,
+      unlinked: true
+    });
+  }
+
+  function serializeStagedState(staged) {
+    const out = {};
+    for (const kind of Object.keys(staged)) {
+      out[kind] = Array.from(staged[kind].entries()).map(([itemId, item]) => [
+        itemId,
+        item && item.payload ? item.payload : item
+      ]);
+    }
+    return out;
+  }
+
+  function restoreStagedState(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const staged = {
+      settings: new Map(),
+      bookmarks: new Map(),
+      pinned: new Map(),
+      history: new Map(),
+      extensions: new Map()
+    };
+    for (const kind of Object.keys(staged)) {
+      const list = raw[kind];
+      if (!Array.isArray(list)) return null;
+      for (const pair of list) {
+        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string') return null;
+        const payload = pair[1];
+        if (!payload || typeof payload !== 'object') return null;
+        staged[kind].set(pair[0], payload);
+      }
+    }
+    return staged;
+  }
+
+  function buildResumeCheckpoint(state) {
+    return {
+      since: Number.isFinite(Number(state.since)) ? Number(state.since) : 0,
+      lastNumber: Number.isFinite(Number(state.lastNumber)) ? Number(state.lastNumber) : 0,
+      piecesProcessed: Number.isFinite(Number(state.piecesProcessed)) ? Number(state.piecesProcessed) : 0,
+      totalPieces: typeof state.totalPieces === 'number' && Number.isFinite(state.totalPieces) ? state.totalPieces : null,
+      markerSeen: state.markerSeen === true,
+      snapshot: state.snapshot && state.snapshot.payload
+        ? { number: Number(state.snapshot.number) || 0, payload: state.snapshot.payload }
+        : null,
+      staged: serializeStagedState(state.staged)
+    };
+  }
+
+  function saveFirstSyncResume(current, page) {
+    set(KEYS.firstSyncResume, {
+      version: FIRST_SYNC_RESUME_VERSION,
+      current: current || null,
+      page: page || null
+    });
+  }
+
+  function clearFirstSyncResume() {
+    set(KEYS.firstSyncResume, null);
+  }
+
+  function parseResumeCheckpoint(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const staged = restoreStagedState(raw.staged);
+    if (!staged) return null;
+    const since = Number(raw.since);
+    if (!Number.isFinite(since) || since < 0) return null;
+    let snapshot = null;
+    if (raw.snapshot) {
+      if (typeof raw.snapshot !== 'object' || !raw.snapshot.payload) return null;
+      snapshot = { payload: raw.snapshot.payload, number: Number(raw.snapshot.number) || 0 };
+    }
+    return {
+      since,
+      lastNumber: Number.isFinite(Number(raw.lastNumber)) ? Number(raw.lastNumber) : 0,
+      piecesProcessed: Number.isFinite(Number(raw.piecesProcessed)) ? Number(raw.piecesProcessed) : 0,
+      totalPieces: typeof raw.totalPieces === 'number' && Number.isFinite(raw.totalPieces) ? raw.totalPieces : null,
+      markerSeen: raw.markerSeen === true,
+      snapshot,
+      staged
+    };
+  }
+
+  function loadFirstSyncResume() {
+    const saved = get(KEYS.firstSyncResume, null);
+    if (!saved || typeof saved !== 'object' || saved.version !== FIRST_SYNC_RESUME_VERSION) return null;
+    const current = parseResumeCheckpoint(saved.current);
+    const page = parseResumeCheckpoint(saved.page);
+    if (current) return { checkpoint: current, pageCheckpoint: page ? saved.page : null };
+    if (page) return { checkpoint: page, pageCheckpoint: saved.page };
+    return null;
+  }
+
   async function yieldToLoop() {
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -553,10 +664,11 @@ function createSyncEngine(deps = {}) {
   function migrateLegacyLink() {
     const oldPairId = get(KEYS.pairId, null);
     const deviceId = getDeviceId();
+    const oldDeviceSecret = get(KEYS.deviceSecret, null);
     markUnlinked('old_link');
-    if (oldPairId) {
+    if (oldPairId && oldDeviceSecret) {
       Promise.resolve()
-        .then(() => request('POST', `/pair/${encodeURIComponent(oldPairId)}/unlink`, { deviceId }))
+        .then(() => request('POST', '/unlink', { pairId: oldPairId, deviceId }, { deviceSecret: oldDeviceSecret }))
         .catch(() => {});
     }
   }
@@ -581,6 +693,19 @@ function createSyncEngine(deps = {}) {
     return raw * 2 + 512;
   }
 
+  function isEntryTooLarge(entry, keyHex) {
+    if (estimateEncryptedSize(entry) <= ENTRY_BATCH_MAX_BYTES) return false;
+    const pairId = get(KEYS.pairId, null) || 'pair';
+    const itemId = typeof entry.itemId === 'string' && entry.itemId ? entry.itemId : 'item';
+    const encrypted = syncCrypto.encryptEntry({
+      kind: entry.kind,
+      itemId: entry.itemId,
+      value: entry.value
+    }, keyHex, { pairId, itemId, number: 1 });
+    const bodyBytes = Buffer.byteLength(JSON.stringify({ pairId, deviceId: getDeviceId(), entries: [{ number: 1, data: encrypted }] }), 'utf8');
+    return bodyBytes > SERVER_BODY_LIMIT_BYTES;
+  }
+
   function chunkEntries(entries, maxCount, maxBytes) {
     const batches = [];
     let current = [];
@@ -601,12 +726,19 @@ function createSyncEngine(deps = {}) {
 
   async function request(method, requestPath, body, options = {}) {
     const url = getServerUrl() + requestPath;
+    const headers = {
+      Accept: 'application/json',
+      'User-Agent': getUserAgent(),
+      ...(options.headers || {})
+    };
+    const explicitSecret = Object.prototype.hasOwnProperty.call(options, 'deviceSecret');
+    const deviceSecret = explicitSecret ? options.deviceSecret : get(KEYS.deviceSecret, null);
+    if (typeof deviceSecret === 'string' && deviceSecret) {
+      headers['X-Sync-Device-Secret'] = deviceSecret;
+    }
     const init = {
       method,
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': getUserAgent()
-      }
+      headers
     };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
@@ -649,6 +781,7 @@ function createSyncEngine(deps = {}) {
   function markUnlinked(reason) {
     set(KEYS.pairId, null);
     set(KEYS.key, null);
+    set(KEYS.deviceSecret, null);
     set(KEYS.peerName, null);
     set(KEYS.pendingLink, null);
     set(KEYS.linkVersion, null);
@@ -659,27 +792,58 @@ function createSyncEngine(deps = {}) {
     set(KEYS.entryNumber, 0);
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
+    clearFirstSyncResume();
     set(KEYS.confirmPending, false);
+    set(KEYS.lastIssue, null);
+    set(KEYS.lastError, null);
     set(KEYS.unlinked, true);
     set(KEYS.unlinkedReason, reason || null);
     notify({ unlinked: true, reason: reason || null });
   }
 
-  async function pairRequest(method, suffix, body, options = {}) {
+  function invalidResponseError() {
+    const error = new Error('Sync server sent an invalid response.');
+    error.retryable = true;
+    error.temporary = true;
+    error.malformed = true;
+    return error;
+  }
+
+  // All device calls use plain action paths. Pair and device ids travel in the
+  // body and the device secret travels in a request header.
+  async function pairRequest(action, payload, options = {}) {
     const pairId = get(KEYS.pairId, null);
-    if (!pairId) return { unlinked: true };
-    const res = await request(method, `/pair/${encodeURIComponent(pairId)}${suffix}`, body, options);
-    if (res.status === 404 || res.status === 410) {
-      markUnlinked();
-      return { unlinked: true, status: res.status };
-    }
+    const keyHex = get(KEYS.key, null);
+    if (!pairId || !keyHex) return { unlinked: true };
+    const deviceSecret = get(KEYS.deviceSecret, null);
+    if (typeof deviceSecret !== 'string' || !deviceSecret) return { relinkRequired: true };
+    const deviceId = getDeviceId();
+    const res = await request('POST', `/${action}`, {
+      pairId,
+      deviceId,
+      ...(payload || {})
+    }, { ...options, deviceSecret });
     const json = await readJson(res);
+    if (res.status === 410 && json && json.error === 'pair_gone') {
+      markUnlinked();
+      return { unlinked: true, status: 410 };
+    }
+    if (res.status === 401) {
+      const error = new Error('Sync could not verify this computer. Link it again.');
+      error.status = 401;
+      error.retryable = false;
+      error.relinkRequired = true;
+      error.unauthorized = true;
+      throw error;
+    }
     if (!res.ok) {
       const error = new Error((json && (json.error || json.message)) || `Sync request failed (${res.status})`);
       error.status = res.status;
       error.json = json;
+      error.retryable = res.status >= 500 || res.status === 404 || res.status === 408 || res.status === 409 || res.status === 429;
       throw error;
     }
+    if (!json || typeof json !== 'object') throw invalidResponseError();
     return { ok: true, status: res.status, json };
   }
 
@@ -716,7 +880,7 @@ function createSyncEngine(deps = {}) {
       });
       let res;
       try {
-        res = await pairRequest('POST', '/entries', { deviceId, entries: encrypted }, options);
+        res = await pairRequest('entries', { entries: encrypted }, options);
       } catch (error) {
         const body = error && error.json;
         if (error && error.status === 409 && body && body.error === 'number_conflict' && typeof body.lastEntryNumber === 'number') {
@@ -727,10 +891,9 @@ function createSyncEngine(deps = {}) {
         throw error;
       }
       if (res.unlinked) return { unlinked: true };
-      const numbers = (res.json && Array.isArray(res.json.numbers))
-        ? res.json.numbers
-        : encrypted.map((entry) => entry.number);
-      const last = (res.json && typeof res.json.lastEntryNumber === 'number')
+      if (res.relinkRequired) return { relinkRequired: true };
+      const numbers = validatePushNumbers(res.json, entries.length);
+      const last = typeof res.json.lastEntryNumber === 'number'
         ? res.json.lastEntryNumber
         : numbers[numbers.length - 1];
       if (typeof last === 'number') setKnownEntryNumber(last);
@@ -1023,31 +1186,42 @@ function createSyncEngine(deps = {}) {
     if (!pairId || !keyHex) return { pushed: 0, reason: 'not_linked' };
     const deviceId = getDeviceId();
     const outbox = get(KEYS.outbox, []) || [];
-    const pending = outbox.filter((entry) => typeof entry.number !== 'number');
-    if (pending.length === 0) return { pushed: 0 };
+    const pending = [];
+    const skippedIds = new Set();
+    let tooLarge = 0;
+    for (const entry of outbox) {
+      if (typeof entry.number === 'number') continue;
+      if (isEntryTooLarge(entry, keyHex)) {
+        tooLarge += 1;
+        skippedIds.add(entry.id);
+        continue;
+      }
+      pending.push(entry);
+    }
+    if (skippedIds.size > 0) {
+      set(KEYS.outbox, outbox.filter((entry) => !skippedIds.has(entry.id)));
+    }
+    if (pending.length === 0) return { pushed: 0, tooLarge };
     const batches = chunkEntries(pending, ENTRY_BATCH_LIMIT, ENTRY_BATCH_MAX_BYTES);
     let pushed = 0;
     const allNumbers = [];
     for (const batch of batches) {
       const res = await postEncryptedEntries(pairId, keyHex, deviceId, batch);
-      if (res.unlinked) return { pushed, unlinked: true, numbers: allNumbers };
+      if (res.unlinked) return { pushed, unlinked: true, numbers: allNumbers, tooLarge };
+      if (res.relinkRequired) return { pushed, relinkRequired: true, numbers: allNumbers, tooLarge };
       const numbers = Array.isArray(res.numbers) ? res.numbers : [];
       const versions = get(KEYS.itemVersions, {}) || {};
       const pushedIds = new Set();
       batch.forEach((entry, index) => {
-        const number = numbers[index];
-        if (typeof number === 'number') {
-          versions[itemKey(entry)] = number;
-          pushedIds.add(entry.id);
-        }
+        versions[itemKey(entry)] = numbers[index];
+        pushedIds.add(entry.id);
       });
       set(KEYS.itemVersions, versions);
       set(KEYS.outbox, (get(KEYS.outbox, []) || []).filter((entry) => !pushedIds.has(entry.id)));
       pushed += pushedIds.size;
       allNumbers.push(...numbers);
-      if (pushedIds.size < batch.length) break;
     }
-    return { pushed, numbers: allNumbers };
+    return { pushed, numbers: allNumbers, tooLarge };
   }
 
   function isEntryNumber(value) {
@@ -1061,6 +1235,7 @@ function createSyncEngine(deps = {}) {
   function unexpectedResponseError() {
     const error = new Error('The sync server sent an unexpected response. Try again later.');
     error.temporary = true;
+    error.retryable = true;
     return error;
   }
 
@@ -1098,6 +1273,20 @@ function createSyncEngine(deps = {}) {
     if (json.lastEntryNumber < upTo) throw unexpectedResponseError();
   }
 
+  function validatePushNumbers(json, sentCount) {
+    if (!json || typeof json !== 'object' || Array.isArray(json)) throw unexpectedResponseError();
+    if (!Array.isArray(json.numbers)) throw unexpectedResponseError();
+    const numbers = json.numbers;
+    if (numbers.length !== sentCount) throw unexpectedResponseError();
+    let previous = 0;
+    for (const number of numbers) {
+      if (!isEntryNumber(number)) throw unexpectedResponseError();
+      if (number <= previous) throw unexpectedResponseError();
+      previous = number;
+    }
+    return numbers;
+  }
+
   async function pullEntries() {
     const pairId = get(KEYS.pairId, null);
     const keyHex = get(KEYS.key, null);
@@ -1109,8 +1298,9 @@ function createSyncEngine(deps = {}) {
     let pulled = 0;
     let skipped = 0;
     while (true) {
-      const res = await pairRequest('GET', `/entries?deviceId=${encodeURIComponent(deviceId)}&since=${since}&limit=${ENTRY_BATCH_LIMIT}`);
+      const res = await pairRequest('entries/pull', { since, limit: ENTRY_BATCH_LIMIT });
       if (res.unlinked) return { pulled, skipped, unlinked: true };
+      if (res.relinkRequired) return { pulled, relinkRequired: true };
       const page = validateEntriesPage(res.json, { since, limit: ENTRY_BATCH_LIMIT });
       const pieces = page.pieces;
       if (pieces.length === 0) break;
@@ -1152,8 +1342,9 @@ function createSyncEngine(deps = {}) {
     // An empty pull needs no confirm call. This saves one round trip on every
     // idle sync while still retrying a confirm that failed earlier.
     if (hadEntries || confirmWasPending) {
-      const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: since });
+      const confirm = await pairRequest('confirm', { upTo: since });
       if (confirm.unlinked) return { pulled, skipped, unlinked: true };
+      if (confirm.relinkRequired) return { pulled, relinkRequired: true };
       validateConfirmResponse(confirm.json, since);
       set(KEYS.confirmPending, false);
     }
@@ -1184,6 +1375,7 @@ function createSyncEngine(deps = {}) {
     let total = 0;
     let done = 0;
     let pushed = 0;
+    let tooLarge = 0;
     try {
       emitProgress({
         stage: 'scanning',
@@ -1241,16 +1433,19 @@ function createSyncEngine(deps = {}) {
           error.unlinked = true;
           throw error;
         }
+        if (res.relinkRequired) {
+          const error = new Error('Link this computer again.');
+          error.relinkRequired = true;
+          throw error;
+        }
         const numbers = Array.isArray(res.numbers) ? res.numbers : [];
         const versions = get(KEYS.itemVersions, {}) || {};
         const baselineUpdates = new Map();
         rawEntries.forEach((entry, index) => {
           const number = numbers[index];
           const key = itemKey(entry);
-          if (typeof number === 'number') {
-            versions[key] = number;
-            pushed += 1;
-          }
+          versions[key] = number;
+          pushed += 1;
           baselineUpdates.set(key, entry.value === undefined ? null : entry.value);
         });
         set(KEYS.itemVersions, versions);
@@ -1269,7 +1464,17 @@ function createSyncEngine(deps = {}) {
       };
 
       const pushList = async (list, label) => {
-        const batches = chunkEntries(list, FIRST_SYNC_ENTRY_BATCH, ENTRY_BATCH_MAX_BYTES);
+        const sendable = [];
+        for (const entry of list) {
+          if (isEntryTooLarge(entry, keyHex)) {
+            tooLarge += 1;
+            done += 1;
+            updateBaselineEntries(new Map([[itemKey(entry), entry.value === undefined ? null : entry.value]]));
+            continue;
+          }
+          sendable.push(entry);
+        }
+        const batches = chunkEntries(sendable, FIRST_SYNC_ENTRY_BATCH, ENTRY_BATCH_MAX_BYTES);
         for (const batch of batches) {
           throwIfCanceled();
           await pushBatch(batch, label);
@@ -1321,15 +1526,24 @@ function createSyncEngine(deps = {}) {
       ], {
         signal: firstSyncAbort ? firstSyncAbort.signal : undefined
       });
-      if (markerRes.unlinked) return { ok: false, unlinked: true };
+      if (markerRes.unlinked) {
+        emitFinalUnlinkedProgress();
+        return { ok: false, unlinked: true };
+      }
+      if (markerRes.relinkRequired) return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
 
       set(KEYS.firstSyncChoice, 'this');
       set(KEYS.firstSyncDone, true);
       set(KEYS.outbox, []);
       set(KEYS.confirmPending, false);
+      set(KEYS.lastError, null);
       set(KEYS.unlinked, false);
       set(KEYS.lastSyncedAt, now());
-      const summary = `Sent ${total} items from this computer.`;
+      clearFirstSyncResume();
+      const tooLargeNote = tooLarge > 0
+        ? ` ${tooLarge} ${tooLarge === 1 ? 'item' : 'items'} too large to sync.`
+        : '';
+      const summary = `Sent ${pushed} items from this computer.${tooLargeNote}`;
       emitProgress({
         stage: 'done',
         stageLabel: 'Done',
@@ -1341,10 +1555,11 @@ function createSyncEngine(deps = {}) {
         isComplete: true,
         canceled: false
       });
-      return { ok: true, firstSync: true, pushed, total };
+      return { ok: true, firstSync: true, pushed, total, tooLarge };
     } catch (e) {
       if (e && (e.canceled || firstSyncCanceled)) {
         resetFirstSyncMetadata(true);
+        clearFirstSyncResume();
         const summary = 'First sync canceled. Local data was not changed.';
         emitProgress({
           stage: 'canceled',
@@ -1359,7 +1574,12 @@ function createSyncEngine(deps = {}) {
         });
         return { ok: false, canceled: true };
       }
+      if (e && e.unlinked) {
+        emitFinalUnlinkedProgress();
+        return { ok: false, unlinked: true };
+      }
       const message = (e && e.message) || 'Sync failed';
+      set(KEYS.lastError, message);
       emitProgress({
         stage: 'error',
         stageLabel: 'Failed',
@@ -1370,7 +1590,16 @@ function createSyncEngine(deps = {}) {
         canceled: false,
         error: true
       });
-      return { ok: false, error: message, unlinked: !!(e && (e.unlinked || e.status === 404)) };
+      const relinkRequired = !!(e && e.relinkRequired);
+      return {
+        ok: false,
+        error: message,
+        unlinked: false,
+        relinkRequired,
+        unauthorized: !!(e && e.unauthorized),
+        retryable: !relinkRequired && !(e && e.retryable === false),
+        temporary: !relinkRequired && !(e && e.retryable === false)
+      };
     } finally {
       activeFirstSync = false;
       firstSyncAbort = null;
@@ -1401,6 +1630,7 @@ function createSyncEngine(deps = {}) {
     let since = Number(get(KEYS.appliedNumber, 0)) || 0;
     let stagedEntryCount = 0;
     let stagedByteCount = 0;
+    let pageCheckpoint = null;
 
     function updateStagedStats(entries, bytes) {
       stagedEntryCount = Math.max(0, entries);
@@ -1460,15 +1690,42 @@ function createSyncEngine(deps = {}) {
 
     try {
       updateStagedStats(0, 0);
+      const savedResume = loadFirstSyncResume();
+      if (savedResume) {
+        const cp = savedResume.checkpoint;
+        since = cp.since;
+        lastNumber = cp.lastNumber;
+        piecesProcessed = cp.piecesProcessed;
+        totalPieces = cp.totalPieces;
+        markerSeen = cp.markerSeen;
+        pageCheckpoint = savedResume.pageCheckpoint;
+        let entryCount = 0;
+        let byteCount = 0;
+        for (const kind of Object.keys(staged)) {
+          for (const [itemId, payload] of cp.staged[kind]) {
+            const bytes = stagedPayloadSize(payload);
+            staged[kind].set(itemId, { payload, bytes });
+            entryCount += 1;
+            byteCount += bytes;
+          }
+        }
+        if (cp.snapshot) {
+          const bytes = stagedPayloadSize(cp.snapshot.payload);
+          snapshot = { payload: cp.snapshot.payload, number: cp.snapshot.number, bytes };
+          entryCount += 1;
+          byteCount += bytes;
+        }
+        updateStagedStats(entryCount, byteCount);
+      }
       emitProgress({
         stage: 'download',
         stageLabel: 'Receiving',
         title: 'Receiving the starting copy',
-        activity: 'Checking the other computer…',
-        done: 0,
-        total: null,
-        stagedEntries: 0,
-        stagedBytes: 0,
+        activity: since > 0 ? `Downloading items ${piecesProcessed}${totalPieces ? ` of ${totalPieces}` : ''}…` : 'Checking the other computer…',
+        done: piecesProcessed,
+        total: totalPieces,
+        stagedEntries: stagedEntryCount,
+        stagedBytes: stagedByteCount,
         isComplete: false,
         canceled: false
       });
@@ -1477,10 +1734,14 @@ function createSyncEngine(deps = {}) {
 
       while (true) {
         throwIfCanceled();
-        const res = await pairRequest('GET', `/entries?deviceId=${encodeURIComponent(deviceId)}&since=${since}&limit=${FIRST_SYNC_ENTRY_BATCH}`, undefined, {
+        const res = await pairRequest('entries/pull', { since, limit: FIRST_SYNC_ENTRY_BATCH }, {
           signal: firstSyncAbort ? firstSyncAbort.signal : undefined
         });
-        if (res.unlinked) return { ok: false, unlinked: true };
+        if (res.unlinked) {
+          emitFinalUnlinkedProgress();
+          return { ok: false, unlinked: true };
+        }
+        if (res.relinkRequired) return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
         const page = validateEntriesPage(res.json, { since, limit: FIRST_SYNC_ENTRY_BATCH });
         const serverLast = page.serverLast;
         const pieces = page.pieces;
@@ -1517,6 +1778,10 @@ function createSyncEngine(deps = {}) {
             lastNumber = Math.max(lastNumber, piece.number);
             piecesProcessed += 1;
           }
+          saveFirstSyncResume(
+            buildResumeCheckpoint({ since, lastNumber, piecesProcessed, totalPieces, markerSeen, snapshot, staged }),
+            pageCheckpoint
+          );
           emitProgress({
             stage: 'download',
             stageLabel: 'Receiving',
@@ -1531,6 +1796,8 @@ function createSyncEngine(deps = {}) {
           });
           await yieldToLoop();
         }
+        pageCheckpoint = buildResumeCheckpoint({ since, lastNumber, piecesProcessed, totalPieces, markerSeen, snapshot, staged });
+        saveFirstSyncResume(pageCheckpoint, pageCheckpoint);
         if (since === sinceBeforePage) break;
         if (pieces.length < FIRST_SYNC_ENTRY_BATCH) break;
       }
@@ -1573,11 +1840,17 @@ function createSyncEngine(deps = {}) {
         const snapshotNumber = snapshot.number;
         await applySnapshot(snapshotPayload.value, snapshotNumber);
         freeStaged();
+        clearFirstSyncResume();
         const confirmUpTo = Math.max(lastNumber, Number(snapshotNumber) || 0);
-        const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: confirmUpTo });
-        if (confirm.unlinked) return { ok: false, unlinked: true };
+        const confirm = await pairRequest('confirm', { upTo: confirmUpTo });
+        if (confirm.unlinked) {
+          emitFinalUnlinkedProgress();
+          return { ok: false, unlinked: true };
+        }
+        if (confirm.relinkRequired) return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
         validateConfirmResponse(confirm.json, confirmUpTo);
         set(KEYS.confirmPending, false);
+        set(KEYS.lastError, null);
         const summary = skipped > 0
           ? `Starting copy received. Skipped ${skipped} unreadable entries.`
           : 'Starting copy received.';
@@ -1731,11 +2004,17 @@ function createSyncEngine(deps = {}) {
       set(KEYS.firstSyncDone, true);
       set(KEYS.unlinked, false);
       set(KEYS.lastSyncedAt, now());
+      clearFirstSyncResume();
       const confirmUpTo = Math.max(lastNumber, applied);
-      const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: confirmUpTo });
-      if (confirm.unlinked) return { ok: false, unlinked: true };
+      const confirm = await pairRequest('confirm', { upTo: confirmUpTo });
+      if (confirm.unlinked) {
+        emitFinalUnlinkedProgress();
+        return { ok: false, unlinked: true };
+      }
+      if (confirm.relinkRequired) return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
       validateConfirmResponse(confirm.json, confirmUpTo);
       set(KEYS.confirmPending, false);
+      set(KEYS.lastError, null);
 
       notify({
         importedSettings: appliedSettings,
@@ -1765,6 +2044,7 @@ function createSyncEngine(deps = {}) {
     } catch (e) {
       if (e && (e.canceled || firstSyncCanceled)) {
         freeStaged();
+        resetFirstSyncMetadata(true);
         const summary = 'First sync canceled. Local data was not changed.';
         emitProgress({
           stage: 'canceled',
@@ -1780,6 +2060,11 @@ function createSyncEngine(deps = {}) {
           canceled: true
         });
         return { ok: false, canceled: true };
+      }
+      if (e && e.unlinked) {
+        freeStaged();
+        emitFinalUnlinkedProgress();
+        return { ok: false, unlinked: true };
       }
       const tooMuchData = !!(e && e.tooMuchData);
       const message = tooMuchData
@@ -1802,7 +2087,16 @@ function createSyncEngine(deps = {}) {
         tooMuchData
       });
       if (tooMuchData) return { ok: false, error: message, tooMuchData: true };
-      return { ok: false, error: message, unlinked: !!(e && (e.unlinked || e.status === 404)) };
+      const relinkRequired = !!(e && e.relinkRequired);
+      return {
+        ok: false,
+        error: message,
+        unlinked: false,
+        relinkRequired,
+        unauthorized: !!(e && e.unauthorized),
+        retryable: !relinkRequired && !(e && e.retryable === false),
+        temporary: !relinkRequired && !(e && e.retryable === false)
+      };
     } finally {
       freeStaged();
       activeFirstSync = false;
@@ -1820,6 +2114,25 @@ function createSyncEngine(deps = {}) {
     return { canceled: true };
   }
 
+  function setIssue(issue) {
+    set(KEYS.lastIssue, issue || null);
+  }
+
+  function finishSyncResult(result) {
+    if (!result) return result;
+    if (result.ok) {
+      setIssue(null);
+      return result;
+    }
+    if (result.unlinked || result.canceled) return result;
+    if (result.relinkRequired || result.unauthorized) {
+      setIssue({ type: 'relink' });
+    } else if (result.ok === false) {
+      setIssue({ type: 'temporary' });
+    }
+    return result;
+  }
+
   async function runSyncNow() {
     if (hasLegacyLink()) {
       migrateLegacyLink();
@@ -1828,22 +2141,54 @@ function createSyncEngine(deps = {}) {
     if (!isLinked()) {
       return { ok: false, linked: false, reason: get(KEYS.unlinked, false) ? 'unlinked' : 'not_linked' };
     }
+    const deviceSecret = get(KEYS.deviceSecret, null);
+    if (typeof deviceSecret !== 'string' || !deviceSecret) {
+      setIssue({ type: 'relink' });
+      return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
+    }
     const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
     const choice = get(KEYS.firstSyncChoice, null);
     if (!firstSyncDone) {
-      if (choice === 'this') return await runFirstSyncSend();
-      if (choice === 'other' || choice === null) return await runFirstSyncReceive(choice);
+      if (choice === 'this') return finishSyncResult(await runFirstSyncSend());
+      if (choice === 'other' || choice === null) return finishSyncResult(await runFirstSyncReceive(choice));
       return { ok: false, needsFirstSyncChoice: true };
     }
     try {
       captureLocalChanges();
       const push = await pushOutbox();
       if (push.unlinked) return { ok: false, unlinked: true };
+      if (push.relinkRequired) {
+        setIssue({ type: 'relink' });
+        return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
+      }
       const pull = await pullEntries();
       if (pull.unlinked) return { ok: false, unlinked: true };
+      if (pull.relinkRequired) {
+        setIssue({ type: 'relink' });
+        return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
+      }
+      setIssue(null);
+      set(KEYS.lastError, null);
       return { ok: true, push, pull };
     } catch (e) {
-      return { ok: false, error: e.message, unlinked: e.unlinked === true || e.status === 404 };
+      if (e && e.unlinked) {
+        set(KEYS.lastError, null);
+        return { ok: false, unlinked: true };
+      }
+      const relinkRequired = !!(e && e.relinkRequired);
+      const retryable = !relinkRequired && !(e && e.retryable === false);
+      setIssue(relinkRequired ? { type: 'relink' } : { type: 'temporary' });
+      const message = (e && e.message) || 'Sync failed';
+      set(KEYS.lastError, message);
+      return {
+        ok: false,
+        error: message,
+        relinkRequired,
+        unauthorized: !!(e && e.unauthorized),
+        retryable,
+        temporary: retryable,
+        unlinked: false
+      };
     }
   }
 
@@ -1866,10 +2211,15 @@ function createSyncEngine(deps = {}) {
     return activeSync;
   }
 
+  function createDeviceSecret() {
+    return crypto.randomBytes(32).toString('hex');
+  }
+
   async function createLinkCode(customName) {
     setDeviceName(customName);
     const deviceId = getDeviceId();
     const deviceName = getDeviceName();
+    const deviceSecret = createDeviceSecret();
     const code = syncCrypto.generateLinkCode();
     const pairing = syncCrypto.derivePairingValues(code);
     const pairId = crypto.randomBytes(16).toString('hex');
@@ -1881,7 +2231,7 @@ function createSyncEngine(deps = {}) {
       verifier: pairing.verifier,
       deviceId,
       deviceName
-    });
+    }, { deviceSecret });
     const json = await readJson(res);
     if (!res.ok) {
       throw new Error((json && json.error) || `Could not create link code (${res.status})`);
@@ -1892,6 +2242,7 @@ function createSyncEngine(deps = {}) {
       key,
       version: syncCrypto.LINK_VERSION,
       deviceId,
+      deviceSecret,
       deviceName,
       createdAt: now(),
       expiresAt: (json && json.expiresAt) || (now() + 10 * 60 * 1000)
@@ -1902,9 +2253,10 @@ function createSyncEngine(deps = {}) {
     return { code: pending.code, pairId, expiresAt: pending.expiresAt };
   }
 
-  function finalizeLink({ pairId, key, peerName }) {
+  function finalizeLink({ pairId, key, peerName, deviceSecret }) {
     set(KEYS.pairId, pairId);
     set(KEYS.key, key);
+    set(KEYS.deviceSecret, deviceSecret);
     set(KEYS.linkVersion, syncCrypto.LINK_VERSION);
     set(KEYS.peerName, peerName || 'Other computer');
     set(KEYS.linkedAt, now());
@@ -1918,27 +2270,43 @@ function createSyncEngine(deps = {}) {
     set(KEYS.entryNumber, 0);
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
+    clearFirstSyncResume();
     set(KEYS.confirmPending, false);
+    set(KEYS.lastIssue, null);
+    set(KEYS.lastError, null);
   }
 
   async function checkLink() {
     const pending = getPendingLink();
     if (!pending || !pending.pairId || !pending.key) return { linked: false, pending: false };
+    if (typeof pending.deviceSecret !== 'string' || !pending.deviceSecret) {
+      set(KEYS.pendingLink, null);
+      return { linked: false, pending: false };
+    }
     if (now() > (pending.expiresAt || 0)) {
       set(KEYS.pendingLink, null);
       return { linked: false, pending: false, expired: true };
     }
-    const res = await request('GET', `/pair/${encodeURIComponent(pending.pairId)}/status?deviceId=${encodeURIComponent(pending.deviceId)}`);
+    const res = await request('POST', '/status', {
+      pairId: pending.pairId,
+      deviceId: pending.deviceId
+    }, { deviceSecret: pending.deviceSecret });
     if (res.status === 404 || res.status === 410) {
       set(KEYS.pendingLink, null);
       return { linked: false, pending: false, expired: true };
     }
     const json = await readJson(res);
     if (!res.ok) throw new Error((json && json.error) || `Could not check link (${res.status})`);
-    const devices = (json && Array.isArray(json.devices)) ? json.devices : [];
+    if (!json || typeof json !== 'object') throw invalidResponseError();
+    const devices = Array.isArray(json.devices) ? json.devices : [];
     if (devices.length >= 2) {
       const other = devices.find((device) => device.id !== pending.deviceId);
-      finalizeLink({ pairId: pending.pairId, key: pending.key, peerName: other && other.name });
+      finalizeLink({
+        pairId: pending.pairId,
+        key: pending.key,
+        deviceSecret: pending.deviceSecret,
+        peerName: other && other.name
+      });
       return { ...getSyncStatus(), justLinked: true };
     }
     return { linked: false, pending: true, code: pending.code, expiresAt: pending.expiresAt };
@@ -1956,12 +2324,13 @@ function createSyncEngine(deps = {}) {
     const pairing = syncCrypto.derivePairingValues(normalized);
     const deviceId = getDeviceId();
     const deviceName = getDeviceName();
+    const deviceSecret = createDeviceSecret();
     const res = await request('POST', '/pair/claim', {
       lookupId: pairing.lookupId,
       verifier: pairing.verifier,
       deviceId,
       deviceName
-    });
+    }, { deviceSecret });
     const json = await readJson(res);
     if (!res.ok) {
       throw new Error((json && json.error === 'invalid_code') ? 'Invalid or expired link code' : ((json && json.error) || `Could not link (${res.status})`));
@@ -1971,7 +2340,7 @@ function createSyncEngine(deps = {}) {
     const devices = Array.isArray(json.devices) ? json.devices : [];
     const other = devices.find((device) => device.id !== deviceId);
     const key = syncCrypto.deriveKey(normalized, pairId);
-    finalizeLink({ pairId, key, peerName: other && other.name });
+    finalizeLink({ pairId, key, deviceSecret, peerName: other && other.name });
     return { ...getSyncStatus(), justLinked: true };
   }
 
@@ -1980,12 +2349,14 @@ function createSyncEngine(deps = {}) {
     if (choice === 'this') {
       // The data itself is read and sent in batches by syncNow.
       clearBaseline();
+      clearFirstSyncResume();
       set(KEYS.itemVersions, {});
       set(KEYS.outbox, []);
       set(KEYS.appliedNumber, 0);
       set(KEYS.entryNumber, 0);
       set(KEYS.firstSyncChoice, 'this');
       set(KEYS.firstSyncDone, false);
+      set(KEYS.lastError, null);
     } else if (choice === 'other') {
       set(KEYS.firstSyncChoice, 'other');
       set(KEYS.firstSyncDone, false);
@@ -1994,6 +2365,7 @@ function createSyncEngine(deps = {}) {
       set(KEYS.itemVersions, {});
       set(KEYS.appliedNumber, 0);
       set(KEYS.entryNumber, 0);
+      set(KEYS.lastError, null);
     } else {
       throw new Error('Unknown first sync choice');
     }
@@ -2003,9 +2375,10 @@ function createSyncEngine(deps = {}) {
   async function unlink() {
     const pairId = get(KEYS.pairId, null);
     const deviceId = getDeviceId();
-    if (pairId) {
+    const deviceSecret = get(KEYS.deviceSecret, null);
+    if (pairId && deviceSecret) {
       try {
-        await request('POST', `/pair/${encodeURIComponent(pairId)}/unlink`, { deviceId });
+        await request('POST', '/unlink', { pairId, deviceId }, { deviceSecret });
       } catch (e) {}
     }
     markUnlinked();
@@ -2019,9 +2392,13 @@ function createSyncEngine(deps = {}) {
     const pairId = get(KEYS.pairId, null);
     const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
     const firstSyncChoice = get(KEYS.firstSyncChoice, null);
+    const deviceSecret = get(KEYS.deviceSecret, null);
+    const issue = linked ? get(KEYS.lastIssue, null) : null;
     const unlinkedReason = !linked ? (get(KEYS.unlinkedReason, null) || null) : null;
     return {
       linked,
+      relinkRequired: linked && !(typeof deviceSecret === 'string' && deviceSecret),
+      issue: issue && typeof issue === 'object' ? issue : null,
       unlinked: !linked && get(KEYS.unlinked, false) === true,
       unlinkedReason,
       unlinkedMessage: unlinkedReason === 'old_link' ? OLD_LINK_MESSAGE : null,
@@ -2038,6 +2415,7 @@ function createSyncEngine(deps = {}) {
       pairId: linked ? pairId : null,
       linkedAt: get(KEYS.linkedAt, null),
       lastSyncedAt: get(KEYS.lastSyncedAt, null),
+      lastError: linked ? (get(KEYS.lastError, null) || null) : null,
       serverUrl: getServerUrl()
     };
   }
