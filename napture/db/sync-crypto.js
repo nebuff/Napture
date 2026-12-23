@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 8;
 const KEY_ITERATIONS = 120000;
+const ENTRY_VERSION = 2;
 
 function generateLinkCode() {
   let raw = '';
@@ -47,34 +48,94 @@ function deriveKey(code, pairId) {
   ).toString('hex');
 }
 
-function encryptEntry(data, keyHex) {
+function normalizeBinding(binding) {
+  if (!binding || typeof binding !== 'object') return null;
+  const pairId = typeof binding.pairId === 'string' ? binding.pairId : '';
+  const itemId = typeof binding.itemId === 'string' ? binding.itemId : '';
+  const number = binding.number;
+  if (!pairId || !itemId || !Number.isInteger(number) || number < 0) return null;
+  return { pairId, itemId, number };
+}
+
+// The pair id, item id and entry number are part of the authenticated data.
+// The same fields are also kept in the envelope so the reader can compare them
+// with where the entry came from before it tries to open it.
+function entryAad(bound) {
+  return JSON.stringify(['napture-sync-entry-v2', bound.pairId, bound.itemId, bound.number]);
+}
+
+function encryptEntry(data, keyHex, binding) {
+  const bound = normalizeBinding(binding);
+  if (!bound) throw new Error('Missing entry binding');
   const key = Buffer.from(String(keyHex || ''), 'hex');
   if (key.length !== 32) throw new Error('Invalid key');
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(entryAad(bound), 'utf8'));
   const json = JSON.stringify(data);
   let ciphertext = cipher.update(json, 'utf8', 'base64');
   ciphertext += cipher.final('base64');
   const tag = cipher.getAuthTag().toString('base64');
-  return JSON.stringify({ v: 1, iv: iv.toString('base64'), ciphertext, tag });
+  return JSON.stringify({
+    v: ENTRY_VERSION,
+    pairId: bound.pairId,
+    itemId: bound.itemId,
+    number: bound.number,
+    iv: iv.toString('base64'),
+    ciphertext,
+    tag
+  });
 }
 
-function decryptEntry(encrypted, keyHex) {
+function decryptEntryDetailed(encrypted, keyHex, expected) {
   try {
     const parsed = typeof encrypted === 'string' ? JSON.parse(encrypted) : encrypted;
-    if (!parsed || typeof parsed !== 'object') return null;
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: false, reason: 'unreadable entry' };
+    }
+    if (parsed.v !== ENTRY_VERSION) {
+      return { ok: false, reason: 'missing bound data' };
+    }
+    const bound = normalizeBinding(parsed);
+    if (!bound) {
+      return { ok: false, reason: 'missing bound data' };
+    }
+    if (expected && typeof expected === 'object') {
+      if (typeof expected.pairId === 'string' && expected.pairId !== bound.pairId) {
+        return { ok: false, reason: 'pair id does not match' };
+      }
+      if (typeof expected.number === 'number' && expected.number !== bound.number) {
+        return { ok: false, reason: 'entry number does not match' };
+      }
+      if (typeof expected.itemId === 'string' && expected.itemId !== bound.itemId) {
+        return { ok: false, reason: 'item id does not match' };
+      }
+    }
     const key = Buffer.from(String(keyHex || ''), 'hex');
-    if (key.length !== 32) return null;
+    if (key.length !== 32) return { ok: false, reason: 'unreadable entry' };
     const iv = Buffer.from(parsed.iv || '', 'base64');
     const tag = Buffer.from(parsed.tag || '', 'base64');
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(Buffer.from(entryAad(bound), 'utf8'));
     decipher.setAuthTag(tag);
     let json = decipher.update(String(parsed.ciphertext || ''), 'base64', 'utf8');
     json += decipher.final('utf8');
-    return JSON.parse(json);
+    const payload = JSON.parse(json);
+    if (!payload || typeof payload !== 'object') {
+      return { ok: false, reason: 'unreadable entry' };
+    }
+    if (typeof payload.itemId === 'string' && payload.itemId !== bound.itemId) {
+      return { ok: false, reason: 'item id does not match' };
+    }
+    return { ok: true, payload, binding: bound };
   } catch (e) {
-    return null;
+    return { ok: false, reason: 'unreadable entry' };
   }
+}
+
+function decryptEntry(encrypted, keyHex, expected) {
+  const result = decryptEntryDetailed(encrypted, keyHex, expected);
+  return result.ok ? result.payload : null;
 }
 
 // Older callers expect an object with the AES-GCM fields. Kept so existing
@@ -116,6 +177,7 @@ module.exports = {
   deriveKey,
   encryptEntry,
   decryptEntry,
+  decryptEntryDetailed,
   encryptPayload,
   decryptPayload
 };

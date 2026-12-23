@@ -209,14 +209,22 @@ function createSyncServer(options = {}) {
           }
           const dataList = [];
           for (const entry of entries) {
-            if (typeof entry !== 'string' || !entry || entry.length > maxBodyBytes) {
+            if (typeof entry === 'string' && entry && entry.length <= maxBodyBytes) {
+              dataList.push(entry);
+            } else if (entry && typeof entry === 'object' && typeof entry.data === 'string' && entry.data && entry.data.length <= maxBodyBytes) {
+              dataList.push({ number: entry.number, data: entry.data });
+            } else {
               return sendJson(res, 400, { error: 'bad_request' });
             }
-            dataList.push(entry);
           }
           const result = store.addEntries(normalizedPairId, deviceId, dataList);
           if (!result) return sendJson(res, 404, { error: 'unlinked' });
-          if (result.error) return sendJson(res, 409, { error: result.error });
+          if (result.error) {
+            const status = result.error === 'BAD_REQUEST' ? 400 : 409;
+            const body = { error: result.error };
+            if (typeof result.lastEntryNumber === 'number') body.lastEntryNumber = result.lastEntryNumber;
+            return sendJson(res, status, body);
+          }
           return sendJson(res, 200, result);
         }
 

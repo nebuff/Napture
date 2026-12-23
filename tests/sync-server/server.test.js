@@ -253,6 +253,35 @@ describe('SyncServer', () => {
     }
   });
 
+  test('accepts numbered entries in order and reports the current number on a gap', async () => {
+    const ctx = await startServer();
+    try {
+      const pairId = await createAndClaim(ctx);
+      const push = await request(ctx.port, 'POST', `/api/pair/${pairId}/entries`, {
+        deviceId: DEVICE_A,
+        entries: [
+          { number: 1, data: 'piece-1' },
+          { number: 2, data: 'piece-2' }
+        ]
+      });
+      expect(push.status).toBe(200);
+      expect(push.json.numbers).toEqual([1, 2]);
+
+      const gap = await request(ctx.port, 'POST', `/api/pair/${pairId}/entries`, {
+        deviceId: DEVICE_A,
+        entries: [{ number: 4, data: 'piece-4' }]
+      });
+      expect(gap.status).toBe(409);
+      expect(gap.json.error).toBe('number_conflict');
+      expect(gap.json.lastEntryNumber).toBe(2);
+
+      const stored = ctx.server.store.data.pairs[pairId];
+      expect(stored.pieces.map((piece) => piece.data)).toEqual(['piece-1', 'piece-2']);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   test('SyncStore file contains pair row fields and no key material', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-sync-store-test-'));
     try {

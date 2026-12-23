@@ -277,6 +277,7 @@ PAGE_DATA.releaseNotesSource
           else if (result && result.waitingForOther) setMessage('Waiting for the other computer.');
           else if (result && result.ok === false && result.needsFirstSyncChoice) setMessage('Choose the starting copy first.');
           else if (result && result.ok === false && result.error) setMessage(result.error);
+          else if (result && result.pull && result.pull.skipped > 0) setMessage('Synced. Skipped ' + result.pull.skipped + ' unreadable entries.');
           else setMessage('Synced.');
           await refreshStatus({ pullWaiting: false });
         } catch (e) {
