@@ -59,83 +59,67 @@ const KEYS = {
   confirmPending: 'sync_confirm_pending'
 };
 
-// Settings that must never be changed by remote sync. These protect site
-// permissions, server address, DNS, privacy and extension preferences, plus
-// local device secrets. The server address is also kept out of outgoing data.
-const PROTECTED_SETTING_KEYS = new Set([
-  'sync_server_url',
-  'syncServerUrl',
-  'server_url',
-  'serverUrl',
-  'sitePermissions',
-  'sitePermissionsByContainer',
-  'dnsProvider',
-  'customDnsPrimary',
-  'customDnsSecondary',
-  'secureDns',
-  'secureDnsEnabled',
-  'customDohUrl',
-  'dnsOverHttpsMode',
-  'doNotTrack',
-  'blockCookies',
-  'cookiePopups',
-  'safeBrowsing',
-  'httpsOnly',
-  'adBlock',
-  'adBlockAllowlist',
-  'customFilters',
-  'netwatch',
-  'blockAi',
-  'blockAiFeatures',
-  'blockAiSites',
-  'blockAiGroup',
-  'clearOnExit',
-  'blockPopups',
-  'blockLocationAccess',
-  'blockMicCamera',
-  'certificateExceptions',
-  'certificateTrust',
-  'downloadPath',
-  'containers',
-  'containerSites',
-  'readerModePrefs',
-  'grimoire_device_private_key',
-  'grimoire_device_id',
-  'grimoire_device_name',
-  'grimoire_links',
-  'grimoire_link2',
-  'grimoire_link2_notice'
+// Settings that Napture Sync may copy between computers. New keys must be
+// added here on purpose. Everything else stays local only, including keys
+// added in later versions.
+const SYNCABLE_SETTING_KEYS = new Set([
+  // Appearance and layout
+  'profileName',
+  'theme',
+  'panelLayout',
+  'customPanelLayouts',
+  'toolbarLayout',
+  'sidebarBottomLayout',
+  'sidebarWidth',
+  'sidebarCollapsed',
+  'sidePageWidth',
+  'dynamicBackground',
+  'customBackgroundRules',
+  'forceDarkMode',
+  'roundedCorners',
+  'enableAnimations',
+  'showHomeBtn',
+  'homeUrl',
+  'defaultZoom',
+  'folderHoverOpen',
+  'openFolderInMenu',
+  'switchToExistingTab',
+  'fontFamily',
+  'fontSize',
+  'showFullUrl',
+  'addressSuggestions',
+  'inlineAutocomplete',
+  'searchEngine',
+  'sendNaptureUserAgent',
+  'startupMode',
+  'customStartupUrl',
+  'askSaveLocation',
+  'showDownloadsOverlay',
+  'language',
+  'spellCheck',
+  'offerTranslate',
+  'memorySaver',
+  'memoryTarget',
+  'batterySaver',
+  'performanceMode',
+  'hardwareAcceleration',
+  'liveCaptions',
+  'caretBrowsing',
+  'highContrastOutline',
+  'snippets'
 ]);
 
-const INTERNAL_SETTING_KEYS = new Set([
-  'bookmarks_tree',
-  'bookmarks_last_modified',
-  'pinned_sites_sync',
-  'pinned_sites_last_modified',
-  'settings_last_modified',
-  'installed_version',
-  'update_status',
-  'lastDownloadSpeedBps',
-  'sync_extensions_list'
-]);
+// Object prototype keys are never read or written through sync.
+const PROTECTED_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function isProtectedSettingKey(key) {
   if (typeof key !== 'string' || !key) return true;
-  if (key === '__proto__' || key === 'constructor' || key === 'prototype') return true;
-  if (key.startsWith('sync_')) return true;
-  if (key.startsWith('grimoire_')) return true;
-  if (key.startsWith('sitePermission')) return true;
-  if (key.startsWith('extension')) return true;
-  if (key.startsWith('extStorage')) return true;
-  if (key.startsWith('ext_')) return true;
   if (PROTECTED_SETTING_KEYS.has(key)) return true;
-  if (INTERNAL_SETTING_KEYS.has(key)) return true;
-  if (key.endsWith('_last_modified') || key.endsWith('_last_synced')) return true;
-  return false;
+  return !SYNCABLE_SETTING_KEYS.has(key);
 }
 
 function isSyncableSettingKey(key) {
-  return typeof key === 'string' && !!key && !isProtectedSettingKey(key);
+  return typeof key === 'string' && !!key && !PROTECTED_SETTING_KEYS.has(key) && SYNCABLE_SETTING_KEYS.has(key);
 }
 
 // Defaults used when comparing local settings. Kept in this file so the old
@@ -492,23 +476,6 @@ function createSyncEngine(deps = {}) {
     return Array.isArray(stored) ? stored : [];
   }
 
-  function applyExtensionsList(list) {
-    const clean = (list || []).map(normalizeExtensionItem).filter(Boolean);
-    set(KEYS.extensionsList, clean);
-    if (extensionsAdapter && typeof extensionsAdapter.apply === 'function') {
-      try {
-        const result = extensionsAdapter.apply(clean);
-        if (result && typeof result.catch === 'function') result.catch(() => {});
-      } catch (e) {}
-    } else if (typeof deps.applyExtensionsList === 'function') {
-      try {
-        const result = deps.applyExtensionsList(clean);
-        if (result && typeof result.catch === 'function') result.catch(() => {});
-      } catch (e) {}
-    }
-    return clean;
-  }
-
   function getDeviceId() {
     let id = get(KEYS.deviceId, null);
     if (!id || typeof id !== 'string') {
@@ -771,8 +738,8 @@ function createSyncEngine(deps = {}) {
     replacePinned(pins);
     const history = (Array.isArray(snap.history) ? snap.history : []).map(normalizeHistoryItem).filter(Boolean);
     replaceHistory(history);
-    const extensions = (Array.isArray(snap.extensions) ? snap.extensions : []).map(normalizeExtensionItem).filter(Boolean);
-    applyExtensionsList(extensions);
+    // The extensions list is information only and is never applied remotely.
+    const extensions = [];
 
     set(KEYS.outbox, []);
     set(KEYS.itemVersions, {});
@@ -864,15 +831,6 @@ function createSyncEngine(deps = {}) {
     replaceHistory(list);
   }
 
-  function applyExtensionEntry(itemId, value) {
-    const list = collectExtensionsList().filter((ext) => ext.id !== itemId);
-    if (value !== null && value !== undefined && typeof value === 'object') {
-      const ext = normalizeExtensionItem({ ...value, id: value.id || itemId });
-      if (ext) list.push(ext);
-    }
-    applyExtensionsList(list);
-  }
-
   async function applyEntry(entry, number, options = {}) {
     if (!entry || typeof entry !== 'object' || typeof entry.kind !== 'string' || typeof entry.itemId !== 'string') {
       return { applied: false, reason: 'bad_entry' };
@@ -915,10 +873,7 @@ function createSyncEngine(deps = {}) {
         notify({ importedHistory: [entry.value].filter(Boolean) });
         break;
       case 'extensions':
-        applyExtensionEntry(entry.itemId, entry.value);
-        baselineValue = entry.value === null || entry.value === undefined ? null : normalizeExtensionItem({ ...entry.value, id: entry.value.id || entry.itemId });
-        notify({ importedExtensions: collectExtensionsList() });
-        break;
+        return { applied: false, reason: 'local_only' };
       default:
         applied = false;
         break;
@@ -1503,14 +1458,13 @@ function createSyncEngine(deps = {}) {
           tree,
           pins: finalPins,
           history,
-          extensions,
+          extensions: [],
           settingAll: Object.fromEntries(Array.from(settingKeys).filter((key) => isSyncableSettingKey(key)).map((key) => [key, Object.prototype.hasOwnProperty.call(incomingSettings, key) ? incomingSettings[key] : null]))
         });
       } else {
         replaceBookmarks(tree);
         replacePinned(finalPins);
         replaceHistory(history);
-        applyExtensionsList(extensions);
       }
 
       const baseline = new Map();
@@ -1524,7 +1478,7 @@ function createSyncEngine(deps = {}) {
       for (const [id, node] of nodes) baseline.set('bookmarks:' + id, node);
       for (const pin of finalPins) baseline.set('pinned:' + pin.url, pin);
       for (const row of history) baseline.set('history:' + row.url, row);
-      for (const ext of extensions) baseline.set('extensions:' + ext.id, ext);
+      for (const ext of collectExtensionsList()) baseline.set('extensions:' + ext.id, ext);
       replaceBaseline(baseline);
 
       set(KEYS.outbox, []);
@@ -1545,7 +1499,7 @@ function createSyncEngine(deps = {}) {
         importedPinnedSites: finalPins,
         importedHistory: [],
         historyChanged: history.length > 0,
-        importedExtensions: extensions,
+        importedExtensions: [],
         snapshot: true
       });
       const summary = `Received ${history.length} history items, ${nodes.size} bookmarks, ${finalPins.length} pinned sites, and ${extensions.length} extensions.`;
@@ -1942,9 +1896,6 @@ function createDefaultEngine() {
       const stored = require('./history').getSetting(KEYS.extensionsList, []);
       return Array.isArray(stored) ? stored : [];
     },
-    applyExtensionsList: (list) => {
-      require('./history').setSetting(KEYS.extensionsList, list);
-    },
     fetch: (...args) => globalThis.fetch(...args),
     now: () => Date.now(),
     notify: () => {}
@@ -1956,9 +1907,10 @@ const defaultEngine = createDefaultEngine();
 
 module.exports = {
   DEFAULT_SERVER_URL,
-  KEYS,
-  PROTECTED_SETTING_KEYS,
-  isProtectedSettingKey,
+      KEYS,
+    SYNCABLE_SETTING_KEYS,
+    PROTECTED_SETTING_KEYS,
+    isProtectedSettingKey,
   isSyncableSettingKey,
   createSyncEngine,
   createDefaultEngine,
