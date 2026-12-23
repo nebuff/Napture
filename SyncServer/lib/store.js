@@ -151,19 +151,22 @@ class SyncStore {
     return { numbers, lastEntryNumber: pair.lastEntryNumber };
   }
 
-  getEntries(pairId, deviceId, since) {
+  getEntries(pairId, deviceId, since, limit = 0) {
     const pair = this.getPairForDevice(pairId, deviceId);
     if (!pair) return null;
     if (pair.devices.length < 2) return { error: 'NOT_LINKED' };
     pair.lastUsedAt = this.now();
     this._save();
     const from = Number.isFinite(since) && since > 0 ? since : 0;
-    const entries = (pair.pieces || [])
+    const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 0;
+    const all = (pair.pieces || [])
       .filter((piece) => piece.number > from && piece.deviceId !== deviceId)
-      .sort((a, b) => a.number - b.number)
-      .map((piece) => ({ number: piece.number, deviceId: piece.deviceId, data: piece.data }));
+      .sort((a, b) => a.number - b.number);
+    const selected = max > 0 ? all.slice(0, max) : all;
+    const entries = selected.map((piece) => ({ number: piece.number, deviceId: piece.deviceId, data: piece.data }));
     return {
       entries,
+      hasMore: selected.length < all.length,
       lastEntryNumber: pair.lastEntryNumber || 0,
       lastUsedAt: pair.lastUsedAt
     };

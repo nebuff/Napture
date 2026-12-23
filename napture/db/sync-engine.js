@@ -11,6 +11,9 @@ const os = require('os');
 const syncCrypto = require('./sync-crypto');
 
 const DEFAULT_SERVER_URL = 'https://sync.napture.xyz/api';
+const FIRST_SYNC_ENTRY_BATCH = 100;
+const FIRST_SYNC_HISTORY_PAGE = 500;
+const FIRST_SYNC_DECRYPT_CHUNK = 50;
 
 const KEYS = {
   pairId: 'sync_pair_id',
@@ -378,6 +381,63 @@ function createSyncEngine(deps = {}) {
   // the settings store, so a test server address disappears when the app closes.
   let serverUrlOverride = null;
 
+  // Progress and cancellation for the batched first sync.
+  let progressListener = typeof deps.onProgress === 'function' ? deps.onProgress : () => {};
+  let lastProgress = null;
+  let activeFirstSync = false;
+  let firstSyncCanceled = false;
+  let firstSyncAbort = null;
+
+  function emitProgress(update) {
+    lastProgress = Object.assign({}, lastProgress, update);
+    try {
+      progressListener(lastProgress);
+    } catch (e) {}
+  }
+
+  async function yieldToLoop() {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  function throwIfCanceled() {
+    if (!firstSyncCanceled) return;
+    const error = new Error('Sync canceled');
+    error.canceled = true;
+    throw error;
+  }
+
+  function loadBaseline() {
+    if (typeof deps.baselineLoad === 'function') return deps.baselineLoad() || {};
+    return get(KEYS.baseline, {}) || {};
+  }
+
+  function clearBaseline() {
+    if (typeof deps.baselineClear === 'function') {
+      try { deps.baselineClear(); } catch (e) {}
+    } else {
+      set(KEYS.baseline, null);
+    }
+  }
+
+  function updateBaselineEntries(updates) {
+    if (!updates || updates.size === 0) return;
+    if (typeof deps.baselineUpdate === 'function') {
+      try { deps.baselineUpdate(updates); } catch (e) {}
+      return;
+    }
+    const baseline = loadBaseline();
+    for (const [key, value] of updates) {
+      if (value === null) delete baseline[key];
+      else baseline[key] = value;
+    }
+    set(KEYS.baseline, baseline);
+  }
+
+  function replaceBaseline(updates) {
+    clearBaseline();
+    updateBaselineEntries(updates);
+  }
+
   function listExtensions() {
     if (extensionsAdapter && typeof extensionsAdapter.get === 'function') {
       try {
@@ -468,17 +528,25 @@ function createSyncEngine(deps = {}) {
     return crypto.randomBytes(10).toString('hex');
   }
 
-  async function request(method, requestPath, body) {
+  async function request(method, requestPath, body, options = {}) {
     const url = getServerUrl() + requestPath;
     const init = { method, headers: { Accept: 'application/json' } };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     }
+    const externalSignal = options && options.signal;
     if (typeof AbortController === 'function') {
       const controller = new AbortController();
       init.signal = controller.signal;
       const timer = setTimeout(() => controller.abort(), 15000);
+      const onAbort = () => {
+        try { controller.abort(); } catch (e) {}
+      };
+      if (externalSignal) {
+        if (externalSignal.aborted) controller.abort();
+        else externalSignal.addEventListener('abort', onAbort, { once: true });
+      }
       try {
         const res = await fetchImpl(url, init);
         clearTimeout(timer);
@@ -486,6 +554,8 @@ function createSyncEngine(deps = {}) {
       } catch (e) {
         clearTimeout(timer);
         throw e;
+      } finally {
+        if (externalSignal) externalSignal.removeEventListener('abort', onAbort);
       }
     }
     return fetchImpl(url, init);
@@ -515,10 +585,10 @@ function createSyncEngine(deps = {}) {
     notify({ unlinked: true });
   }
 
-  async function pairRequest(method, suffix, body) {
+  async function pairRequest(method, suffix, body, options = {}) {
     const pairId = get(KEYS.pairId, null);
     if (!pairId) return { unlinked: true };
-    const res = await request(method, `/pair/${encodeURIComponent(pairId)}${suffix}`, body);
+    const res = await request(method, `/pair/${encodeURIComponent(pairId)}${suffix}`, body, options);
     if (res.status === 404 || res.status === 410) {
       markUnlinked();
       return { unlinked: true, status: res.status };
@@ -599,10 +669,10 @@ function createSyncEngine(deps = {}) {
 
   function updateBaselineKey(key) {
     const items = collectItems();
-    const baseline = get(KEYS.baseline, {}) || {};
-    if (items.has(key)) baseline[key] = items.get(key).value;
-    else delete baseline[key];
-    set(KEYS.baseline, baseline);
+    const updates = new Map();
+    if (items.has(key)) updates.set(key, items.get(key).value);
+    else updates.set(key, null);
+    updateBaselineEntries(updates);
   }
 
   async function applySnapshot(snapshot, number) {
@@ -641,7 +711,9 @@ function createSyncEngine(deps = {}) {
     set(KEYS.appliedNumber, applied);
     set(KEYS.firstSyncChoice, 'other');
     set(KEYS.firstSyncDone, true);
-    set(KEYS.baseline, serializeItems(collectItems()));
+    const baseline = new Map();
+    for (const [key, entry] of collectItems()) baseline.set(key, entry.value);
+    replaceBaseline(baseline);
     notify({
       importedSettings: appliedSettings,
       importedBookmarks: tree,
@@ -702,11 +774,24 @@ function createSyncEngine(deps = {}) {
   }
 
   function applyHistoryEntry(itemId, value) {
-    const list = collectHistoryList().filter((row) => row.url !== itemId);
     if (value !== null && value !== undefined && typeof value === 'object') {
       const row = normalizeHistoryItem({ ...value, url: value.url || itemId });
-      if (row) list.push(row);
+      if (row) {
+        if (typeof deps.upsertHistoryEntry === 'function') {
+          deps.upsertHistoryEntry(row);
+          return;
+        }
+        const list = collectHistoryList().filter((item) => item.url !== itemId);
+        list.push(row);
+        replaceHistory(list);
+        return;
+      }
     }
+    if (typeof deps.deleteHistoryByUrl === 'function') {
+      deps.deleteHistoryByUrl(itemId);
+      return;
+    }
+    const list = collectHistoryList().filter((row) => row.url !== itemId);
     replaceHistory(list);
   }
 
@@ -737,26 +822,32 @@ function createSyncEngine(deps = {}) {
       }
     }
     let applied = true;
+    let baselineValue = null;
     switch (entry.kind) {
       case 'settings':
         if (!isSyncableSettingKey(entry.itemId)) return { applied: false, reason: 'protected' };
         set(entry.itemId, entry.value === undefined ? null : entry.value);
+        baselineValue = entry.value === undefined ? null : entry.value;
         notify({ importedSettings: { [entry.itemId]: entry.value } });
         break;
       case 'bookmarks':
         applyBookmarkEntry(entry.itemId, entry.value);
+        baselineValue = collectBookmarkNodes().get(entry.itemId) || null;
         notify({ importedBookmarks: get('bookmarks_tree', []) });
         break;
       case 'pinned':
         applyPinnedEntry(entry.itemId, entry.value);
+        baselineValue = entry.value === null || entry.value === undefined ? null : normalizePin({ ...entry.value, url: entry.value.url || entry.itemId }, 0);
         notify({ importedPinnedSites: get('pinned_sites_sync', []) });
         break;
       case 'history':
         applyHistoryEntry(entry.itemId, entry.value);
+        baselineValue = entry.value === null || entry.value === undefined ? null : normalizeHistoryItem({ ...entry.value, url: entry.value.url || entry.itemId });
         notify({ importedHistory: [entry.value].filter(Boolean) });
         break;
       case 'extensions':
         applyExtensionEntry(entry.itemId, entry.value);
+        baselineValue = entry.value === null || entry.value === undefined ? null : normalizeExtensionItem({ ...entry.value, id: entry.value.id || entry.itemId });
         notify({ importedExtensions: collectExtensionsList() });
         break;
       default:
@@ -766,19 +857,21 @@ function createSyncEngine(deps = {}) {
     if (!applied) return { applied: false, reason: 'unknown_kind' };
     versions[key] = number;
     set(KEYS.itemVersions, versions);
-    updateBaselineKey(key);
+    updateBaselineEntries(new Map([[key, baselineValue]]));
     return { applied: true };
   }
 
   function captureLocalChanges() {
     if (!isLinked() || !get(KEYS.firstSyncDone, false)) return [];
     const items = collectItems();
-    const baseline = get(KEYS.baseline, {}) || {};
+    const baseline = loadBaseline();
     const added = [];
+    const baselineUpdates = new Map();
     for (const [key, entry] of items) {
       const exists = Object.prototype.hasOwnProperty.call(baseline, key);
       if (!exists || JSON.stringify(baseline[key]) !== JSON.stringify(entry.value)) {
         added.push({ id: randomEntryId(), kind: entry.kind, itemId: entry.itemId, value: entry.value });
+        baselineUpdates.set(key, entry.value);
       }
     }
     for (const key of Object.keys(baseline)) {
@@ -788,12 +881,13 @@ function createSyncEngine(deps = {}) {
       const itemId = split >= 0 ? key.slice(split + 1) : key;
       if (!kind || !itemId) continue;
       added.push({ id: randomEntryId(), kind, itemId, value: null });
+      baselineUpdates.set(key, null);
     }
     if (added.length > 0) {
       const outbox = get(KEYS.outbox, []) || [];
       set(KEYS.outbox, outbox.concat(added));
     }
-    set(KEYS.baseline, serializeItems(items));
+    updateBaselineEntries(baselineUpdates);
     return added;
   }
 
@@ -868,6 +962,546 @@ function createSyncEngine(deps = {}) {
     return { pulled, lastApplied: since };
   }
 
+  function resetFirstSyncMetadata(clearChoice) {
+    if (clearChoice) set(KEYS.firstSyncChoice, null);
+    set(KEYS.firstSyncDone, false);
+    set(KEYS.outbox, []);
+    set(KEYS.itemVersions, {});
+    set(KEYS.appliedNumber, 0);
+    set(KEYS.confirmPending, false);
+    clearBaseline();
+  }
+
+  async function runFirstSyncSend() {
+    const keyHex = get(KEYS.key, null);
+    if (!keyHex) return { ok: false, linked: false, reason: 'not_linked' };
+    const deviceId = getDeviceId();
+    activeFirstSync = true;
+    firstSyncCanceled = false;
+    firstSyncAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    let total = 0;
+    let done = 0;
+    let pushed = 0;
+    try {
+      emitProgress({
+        stage: 'scanning',
+        stageLabel: 'Preparing',
+        title: 'Preparing your data',
+        activity: 'Reading bookmarks, settings, and history…',
+        done: 0,
+        total: null,
+        isComplete: false,
+        canceled: false
+      });
+      await yieldToLoop();
+      throwIfCanceled();
+
+      const allSettings = getAllSettings() || {};
+      const settingEntries = [];
+      for (const [key, value] of Object.entries(allSettings)) {
+        if (!isSyncableSettingKey(key)) continue;
+        settingEntries.push({ kind: 'settings', itemId: key, value });
+      }
+      await yieldToLoop();
+      throwIfCanceled();
+
+      const bookmarkEntries = [];
+      for (const [id, node] of collectBookmarkNodes()) {
+        bookmarkEntries.push({ kind: 'bookmarks', itemId: id, value: node });
+      }
+      const pinEntries = collectPinnedList().map((pin) => ({ kind: 'pinned', itemId: pin.url, value: pin }));
+      const extensionEntries = collectExtensionsList().map((ext) => ({ kind: 'extensions', itemId: ext.id, value: ext }));
+      await yieldToLoop();
+      throwIfCanceled();
+
+      let fallbackHistory = null;
+      let historyTotal = 0;
+      if (typeof deps.listHistoryPage === 'function' && typeof deps.countHistory === 'function') {
+        historyTotal = Number(deps.countHistory()) || 0;
+      } else {
+        const raw = typeof listHistory === 'function' ? listHistory() : [];
+        fallbackHistory = Array.isArray(raw) ? raw : [];
+        historyTotal = fallbackHistory.length;
+      }
+      total = settingEntries.length + bookmarkEntries.length + pinEntries.length + extensionEntries.length + historyTotal;
+
+      const pushBatch = async (rawEntries, label) => {
+        if (!rawEntries || rawEntries.length === 0) return;
+        throwIfCanceled();
+        const encrypted = rawEntries.map((entry) => syncCrypto.encryptEntry({
+          kind: entry.kind,
+          itemId: entry.itemId,
+          value: entry.value
+        }, keyHex));
+        await yieldToLoop();
+        throwIfCanceled();
+        const res = await pairRequest('POST', '/entries', { deviceId, entries: encrypted }, {
+          signal: firstSyncAbort ? firstSyncAbort.signal : undefined
+        });
+        if (res.unlinked) {
+          const error = new Error('This computer was unlinked');
+          error.unlinked = true;
+          throw error;
+        }
+        const numbers = (res.json && Array.isArray(res.json.numbers)) ? res.json.numbers : [];
+        const versions = get(KEYS.itemVersions, {}) || {};
+        const baselineUpdates = new Map();
+        rawEntries.forEach((entry, index) => {
+          const number = numbers[index];
+          const key = itemKey(entry);
+          if (typeof number === 'number') {
+            versions[key] = number;
+            pushed += 1;
+          }
+          baselineUpdates.set(key, entry.value === undefined ? null : entry.value);
+        });
+        set(KEYS.itemVersions, versions);
+        updateBaselineEntries(baselineUpdates);
+        done += rawEntries.length;
+        emitProgress({
+          stage: 'upload',
+          stageLabel: 'Sending',
+          title: 'Sending your starting copy',
+          activity: `Sending ${label} (${done} of ${total})…`,
+          done,
+          total,
+          isComplete: false,
+          canceled: false
+        });
+      };
+
+      const pushList = async (list, label) => {
+        for (let i = 0; i < list.length; i += FIRST_SYNC_ENTRY_BATCH) {
+          throwIfCanceled();
+          await pushBatch(list.slice(i, i + FIRST_SYNC_ENTRY_BATCH), label);
+        }
+      };
+
+      emitProgress({
+        stage: 'upload',
+        stageLabel: 'Sending',
+        title: 'Sending your starting copy',
+        activity: `Sending settings (${done} of ${total})…`,
+        done: 0,
+        total,
+        isComplete: false,
+        canceled: false
+      });
+      await yieldToLoop();
+      await pushList(settingEntries, 'settings');
+      await yieldToLoop();
+      await pushList(bookmarkEntries, 'bookmarks');
+      await yieldToLoop();
+      await pushList(pinEntries, 'pinned sites');
+      await pushList(extensionEntries, 'extensions');
+
+      if (historyTotal > 0) {
+        let offset = 0;
+        while (true) {
+          throwIfCanceled();
+          const raw = fallbackHistory
+            ? fallbackHistory.slice(offset, offset + FIRST_SYNC_HISTORY_PAGE)
+            : deps.listHistoryPage(FIRST_SYNC_HISTORY_PAGE, offset);
+          if (!raw || raw.length === 0) break;
+          const historyEntries = raw.map(normalizeHistoryItem).filter(Boolean).map((row) => ({
+            kind: 'history',
+            itemId: row.url,
+            value: row
+          }));
+          await pushList(historyEntries, 'history');
+          offset += raw.length;
+          await yieldToLoop();
+          if (raw.length < FIRST_SYNC_HISTORY_PAGE) break;
+          if (!fallbackHistory && offset >= historyTotal) break;
+        }
+      }
+
+      throwIfCanceled();
+      const markerEncrypted = syncCrypto.encryptEntry({ kind: 'first_sync_end', itemId: 'end', value: { done: true } }, keyHex);
+      const markerRes = await pairRequest('POST', '/entries', { deviceId, entries: [markerEncrypted] }, {
+        signal: firstSyncAbort ? firstSyncAbort.signal : undefined
+      });
+      if (markerRes.unlinked) return { ok: false, unlinked: true };
+
+      set(KEYS.firstSyncChoice, 'this');
+      set(KEYS.firstSyncDone, true);
+      set(KEYS.outbox, []);
+      set(KEYS.confirmPending, false);
+      set(KEYS.unlinked, false);
+      set(KEYS.lastSyncedAt, now());
+      const summary = `Sent ${total} items from this computer.`;
+      emitProgress({
+        stage: 'done',
+        stageLabel: 'Done',
+        title: 'First sync complete',
+        activity: summary,
+        summary,
+        done: total,
+        total,
+        isComplete: true,
+        canceled: false
+      });
+      return { ok: true, firstSync: true, pushed, total };
+    } catch (e) {
+      if (e && (e.canceled || firstSyncCanceled)) {
+        resetFirstSyncMetadata(true);
+        const summary = 'First sync canceled. Local data was not changed.';
+        emitProgress({
+          stage: 'canceled',
+          stageLabel: 'Canceled',
+          title: 'First sync canceled',
+          activity: summary,
+          summary,
+          done: 0,
+          total: null,
+          isComplete: true,
+          canceled: true
+        });
+        return { ok: false, canceled: true };
+      }
+      const message = (e && e.message) || 'Sync failed';
+      emitProgress({
+        stage: 'error',
+        stageLabel: 'Failed',
+        title: 'First sync failed',
+        activity: message,
+        summary: message,
+        isComplete: true,
+        canceled: false,
+        error: true
+      });
+      return { ok: false, error: message, unlinked: !!(e && (e.unlinked || e.status === 404)) };
+    } finally {
+      activeFirstSync = false;
+      firstSyncAbort = null;
+    }
+  }
+
+  async function runFirstSyncReceive(choice) {
+    const keyHex = get(KEYS.key, null);
+    if (!keyHex) return { ok: false, linked: false, reason: 'not_linked' };
+    const deviceId = getDeviceId();
+    activeFirstSync = true;
+    firstSyncCanceled = false;
+    firstSyncAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    const staged = {
+      settings: new Map(),
+      bookmarks: new Map(),
+      pinned: new Map(),
+      history: new Map(),
+      extensions: new Map()
+    };
+    let snapshot = null;
+    let markerSeen = false;
+    let piecesProcessed = 0;
+    let totalPieces = null;
+    let lastNumber = 0;
+    let since = Number(get(KEYS.appliedNumber, 0)) || 0;
+    try {
+      emitProgress({
+        stage: 'download',
+        stageLabel: 'Receiving',
+        title: 'Receiving the starting copy',
+        activity: 'Checking the other computer…',
+        done: 0,
+        total: null,
+        isComplete: false,
+        canceled: false
+      });
+      await yieldToLoop();
+      throwIfCanceled();
+
+      while (true) {
+        throwIfCanceled();
+        const res = await pairRequest('GET', `/entries?deviceId=${encodeURIComponent(deviceId)}&since=${since}&limit=${FIRST_SYNC_ENTRY_BATCH}`, undefined, {
+          signal: firstSyncAbort ? firstSyncAbort.signal : undefined
+        });
+        if (res.unlinked) return { ok: false, unlinked: true };
+        if (res.json && typeof res.json.lastEntryNumber === 'number' && totalPieces === null) {
+          totalPieces = res.json.lastEntryNumber;
+        }
+        const pieces = (res.json && Array.isArray(res.json.entries)) ? res.json.entries.slice() : [];
+        if (pieces.length === 0) break;
+        pieces.sort((a, b) => a.number - b.number);
+        for (let i = 0; i < pieces.length; i += FIRST_SYNC_DECRYPT_CHUNK) {
+          throwIfCanceled();
+          const chunk = pieces.slice(i, i + FIRST_SYNC_DECRYPT_CHUNK);
+          for (const piece of chunk) {
+            if (!piece || typeof piece.number !== 'number' || piece.number <= since) continue;
+            const payload = syncCrypto.decryptEntry(piece.data, keyHex);
+            if (payload && typeof payload === 'object') {
+              if (payload.kind === 'snapshot') {
+                snapshot = { payload, number: piece.number };
+                markerSeen = true;
+              } else if (payload.kind === 'first_sync_end') {
+                markerSeen = true;
+              } else if (staged[payload.kind] && typeof payload.itemId === 'string') {
+                if (payload.kind !== 'settings' || isSyncableSettingKey(payload.itemId)) {
+                  staged[payload.kind].set(payload.itemId, payload);
+                }
+              }
+            }
+            since = piece.number;
+            lastNumber = Math.max(lastNumber, piece.number);
+            piecesProcessed += 1;
+          }
+          emitProgress({
+            stage: 'download',
+            stageLabel: 'Receiving',
+            title: 'Receiving the starting copy',
+            activity: `Downloading items ${piecesProcessed}${totalPieces ? ` of ${totalPieces}` : ''}…`,
+            done: piecesProcessed,
+            total: totalPieces,
+            isComplete: false,
+            canceled: false
+          });
+          await yieldToLoop();
+        }
+        if (pieces.length < FIRST_SYNC_ENTRY_BATCH) break;
+      }
+
+      throwIfCanceled();
+      if (!markerSeen) {
+        if (choice === null) return { ok: false, needsFirstSyncChoice: true };
+        const summary = 'Waiting for the other computer to finish sending its starting copy.';
+        emitProgress({
+          stage: 'waiting',
+          stageLabel: 'Waiting',
+          title: 'Waiting for the other computer',
+          activity: summary,
+          summary,
+          done: piecesProcessed,
+          total: totalPieces,
+          isComplete: true,
+          canceled: false
+        });
+        return { ok: true, firstSync: true, waitingForOther: true, pull: { pulled: 0, lastApplied: since } };
+      }
+
+      if (snapshot) {
+        emitProgress({
+          stage: 'apply',
+          stageLabel: 'Saving',
+          title: 'Saving the starting copy',
+          activity: 'Applying settings, bookmarks, and history…',
+          done: 0,
+          total: 1,
+          isComplete: false,
+          canceled: false
+        });
+        await yieldToLoop();
+        await applySnapshot(snapshot.payload.value, snapshot.number);
+        const summary = 'Starting copy received.';
+        emitProgress({
+          stage: 'done',
+          stageLabel: 'Done',
+          title: 'First sync complete',
+          activity: summary,
+          summary,
+          done: 1,
+          total: 1,
+          isComplete: true,
+          canceled: false
+        });
+        return { ok: true, firstSync: true, pull: { pulled: piecesProcessed, lastApplied: snapshot.number } };
+      }
+
+      const settingsEntries = Array.from(staged.settings.values());
+      const bookmarkEntries = Array.from(staged.bookmarks.values());
+      const pinEntries = Array.from(staged.pinned.values());
+      const historyEntries = Array.from(staged.history.values());
+      const extensionEntries = Array.from(staged.extensions.values());
+      emitProgress({
+        stage: 'apply',
+        stageLabel: 'Saving',
+        title: 'Saving the starting copy',
+        activity: 'Applying settings, bookmarks, pinned sites, and history…',
+        done: 0,
+        total: settingsEntries.length + bookmarkEntries.length + pinEntries.length + historyEntries.length + extensionEntries.length,
+        isComplete: false,
+        canceled: false
+      });
+      await yieldToLoop();
+      throwIfCanceled();
+
+      const allSettings = getAllSettings() || {};
+      const incomingSettings = {};
+      for (const entry of settingsEntries) {
+        if (isSyncableSettingKey(entry.itemId)) incomingSettings[entry.itemId] = entry.value === undefined ? null : entry.value;
+      }
+      const appliedSettings = {};
+      const settingKeys = new Set(Object.keys(allSettings).concat(Object.keys(incomingSettings)));
+      for (const key of settingKeys) {
+        if (!isSyncableSettingKey(key)) continue;
+        if (Object.prototype.hasOwnProperty.call(incomingSettings, key)) {
+          if (JSON.stringify(allSettings[key]) !== JSON.stringify(incomingSettings[key])) {
+            set(key, incomingSettings[key]);
+            appliedSettings[key] = incomingSettings[key];
+          }
+        } else if (Object.prototype.hasOwnProperty.call(allSettings, key)) {
+          set(key, null);
+        }
+      }
+
+      const nodes = new Map();
+      for (const entry of bookmarkEntries) {
+        const value = entry.value;
+        if (!value || typeof value !== 'object') continue;
+        const isFolder = value.type === 'folder';
+        const id = typeof value.id === 'string' && value.id ? value.id : entry.itemId;
+        const node = {
+          id,
+          type: isFolder ? 'folder' : 'link',
+          title: value.title || (isFolder ? 'Folder' : 'Bookmark'),
+          parentId: typeof value.parentId === 'string' && value.parentId ? value.parentId : null,
+          index: Number.isFinite(Number(value.index)) ? Number(value.index) : 0
+        };
+        if (!isFolder) {
+          node.url = value.url || '';
+          node.favicon = value.favicon || null;
+          if (value.dateAdded) node.dateAdded = value.dateAdded;
+          const containerId = sanitizeContainerId(value.containerId);
+          if (containerId) node.containerId = containerId;
+        }
+        if (node.parentId === id) node.parentId = null;
+        nodes.set(id, node);
+      }
+      const tree = buildBookmarkTree(nodes);
+      const pins = [];
+      for (const entry of pinEntries) {
+        if (entry.value === null || entry.value === undefined || typeof entry.value !== 'object') continue;
+        const pin = normalizePin({ ...entry.value, url: entry.value.url || entry.itemId }, pins.length);
+        if (pin) pins.push(pin);
+      }
+      pins.sort((a, b) => (a.index || 0) - (b.index || 0));
+      const finalPins = pins.map((pin, index) => ({ ...pin, index }));
+      const history = [];
+      const seenHistory = new Set();
+      for (const entry of historyEntries) {
+        if (entry.value === null || entry.value === undefined || typeof entry.value !== 'object') continue;
+        const row = normalizeHistoryItem({ ...entry.value, url: entry.value.url || entry.itemId });
+        if (row && !seenHistory.has(row.url)) {
+          seenHistory.add(row.url);
+          history.push(row);
+        }
+      }
+      const extensions = [];
+      const seenExt = new Set();
+      for (const entry of extensionEntries) {
+        if (entry.value === null || entry.value === undefined || typeof entry.value !== 'object') continue;
+        const ext = normalizeExtensionItem({ ...entry.value, id: entry.value.id || entry.itemId });
+        if (ext && !seenExt.has(ext.id)) {
+          seenExt.add(ext.id);
+          extensions.push(ext);
+        }
+      }
+
+      if (typeof deps.applyFirstSyncSnapshot === 'function') {
+        deps.applyFirstSyncSnapshot({
+          appliedSettings,
+          tree,
+          pins: finalPins,
+          history,
+          extensions,
+          settingAll: Object.fromEntries(Array.from(settingKeys).filter((key) => isSyncableSettingKey(key)).map((key) => [key, Object.prototype.hasOwnProperty.call(incomingSettings, key) ? incomingSettings[key] : null]))
+        });
+      } else {
+        replaceBookmarks(tree);
+        replacePinned(finalPins);
+        replaceHistory(history);
+        applyExtensionsList(extensions);
+      }
+
+      const baseline = new Map();
+      for (const key of settingKeys) {
+        if (!isSyncableSettingKey(key)) continue;
+        let value = null;
+        if (Object.prototype.hasOwnProperty.call(incomingSettings, key)) value = incomingSettings[key];
+        else if (!Object.prototype.hasOwnProperty.call(allSettings, key)) continue;
+        baseline.set('settings:' + key, value);
+      }
+      for (const [id, node] of nodes) baseline.set('bookmarks:' + id, node);
+      for (const pin of finalPins) baseline.set('pinned:' + pin.url, pin);
+      for (const row of history) baseline.set('history:' + row.url, row);
+      for (const ext of extensions) baseline.set('extensions:' + ext.id, ext);
+      replaceBaseline(baseline);
+
+      set(KEYS.outbox, []);
+      set(KEYS.itemVersions, {});
+      const applied = Math.max(Number(get(KEYS.appliedNumber, 0)) || 0, Number(lastNumber) || 0);
+      set(KEYS.appliedNumber, applied);
+      set(KEYS.firstSyncChoice, 'other');
+      set(KEYS.firstSyncDone, true);
+      set(KEYS.confirmPending, false);
+      set(KEYS.unlinked, false);
+      set(KEYS.lastSyncedAt, now());
+
+      notify({
+        importedSettings: appliedSettings,
+        importedBookmarks: tree,
+        importedPinnedSites: finalPins,
+        importedHistory: [],
+        historyChanged: history.length > 0,
+        importedExtensions: extensions,
+        snapshot: true
+      });
+      const summary = `Received ${history.length} history items, ${nodes.size} bookmarks, ${finalPins.length} pinned sites, and ${extensions.length} extensions.`;
+      emitProgress({
+        stage: 'done',
+        stageLabel: 'Done',
+        title: 'First sync complete',
+        activity: summary,
+        summary,
+        done: piecesProcessed,
+        total: totalPieces || piecesProcessed,
+        isComplete: true,
+        canceled: false
+      });
+      return { ok: true, firstSync: true, pull: { pulled: piecesProcessed, lastApplied: lastNumber } };
+    } catch (e) {
+      if (e && (e.canceled || firstSyncCanceled)) {
+        const summary = 'First sync canceled. Local data was not changed.';
+        emitProgress({
+          stage: 'canceled',
+          stageLabel: 'Canceled',
+          title: 'First sync canceled',
+          activity: summary,
+          summary,
+          done: 0,
+          total: null,
+          isComplete: true,
+          canceled: true
+        });
+        return { ok: false, canceled: true };
+      }
+      const message = (e && e.message) || 'Sync failed';
+      emitProgress({
+        stage: 'error',
+        stageLabel: 'Failed',
+        title: 'First sync failed',
+        activity: message,
+        summary: message,
+        isComplete: true,
+        canceled: false,
+        error: true
+      });
+      return { ok: false, error: message, unlinked: !!(e && (e.unlinked || e.status === 404)) };
+    } finally {
+      activeFirstSync = false;
+      firstSyncAbort = null;
+    }
+  }
+
+  function cancelFirstSync() {
+    if (!activeFirstSync) return { canceled: false };
+    firstSyncCanceled = true;
+    if (firstSyncAbort) {
+      try { firstSyncAbort.abort(); } catch (e) {}
+    }
+    emitProgress({ activity: 'Canceling…', canceling: true });
+    return { canceled: true };
+  }
+
   async function runSyncNow() {
     if (!isLinked()) {
       return { ok: false, linked: false, reason: get(KEYS.unlinked, false) ? 'unlinked' : 'not_linked' };
@@ -875,20 +1509,8 @@ function createSyncEngine(deps = {}) {
     const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
     const choice = get(KEYS.firstSyncChoice, null);
     if (!firstSyncDone) {
-      // When this computer has not chosen yet, check if the other computer
-      // already chose this computer as the starting copy. If it did, the
-      // snapshot arrives here and this computer takes it automatically.
-      if (choice === 'other' || choice === null) {
-        try {
-          const pull = await pullEntries();
-          if (pull.unlinked) return { ok: false, unlinked: true };
-          const done = get(KEYS.firstSyncDone, false) === true;
-          if (choice === null && !done) return { ok: false, needsFirstSyncChoice: true };
-          return { ok: true, waitingForOther: !done, firstSync: true, pull };
-        } catch (e) {
-          return { ok: false, error: e.message, unlinked: !!e.unlinked };
-        }
-      }
+      if (choice === 'this') return await runFirstSyncSend();
+      if (choice === 'other' || choice === null) return await runFirstSyncReceive(choice);
       return { ok: false, needsFirstSyncChoice: true };
     }
     try {
@@ -1012,23 +1634,20 @@ function createSyncEngine(deps = {}) {
   function chooseFirstSync(choice) {
     if (!isLinked()) throw new Error('This computer is not linked');
     if (choice === 'this') {
-      const items = collectItems();
-      set(KEYS.baseline, serializeItems(items));
+      // The data itself is read and sent in batches by syncNow.
+      clearBaseline();
       set(KEYS.itemVersions, {});
-      set(KEYS.outbox, [{
-        id: randomEntryId(),
-        kind: 'snapshot',
-        itemId: 'snapshot',
-        value: buildSnapshot()
-      }]);
+      set(KEYS.outbox, []);
+      set(KEYS.appliedNumber, 0);
       set(KEYS.firstSyncChoice, 'this');
-      set(KEYS.firstSyncDone, true);
+      set(KEYS.firstSyncDone, false);
     } else if (choice === 'other') {
       set(KEYS.firstSyncChoice, 'other');
       set(KEYS.firstSyncDone, false);
       set(KEYS.outbox, []);
-      set(KEYS.baseline, null);
+      clearBaseline();
       set(KEYS.itemVersions, {});
+      set(KEYS.appliedNumber, 0);
     } else {
       throw new Error('Unknown first sync choice');
     }
@@ -1125,6 +1744,9 @@ function createSyncEngine(deps = {}) {
     startBackgroundSync,
     stopBackgroundSync,
     setExtensionsAdapter,
+    cancelFirstSync,
+    getFirstSyncProgress: () => lastProgress,
+    setFirstSyncProgressListener: (fn) => { progressListener = typeof fn === 'function' ? fn : () => {}; },
     _setNotify: (fn) => { notify = typeof fn === 'function' ? fn : () => {}; },
     collectItems,
     buildSnapshot,
@@ -1148,12 +1770,44 @@ function createDefaultEngine() {
       const db = require('./history');
       return typeof db.searchHistory === 'function' ? db.searchHistory('', 0) : [];
     },
+    countHistory: () => {
+      const db = require('./history');
+      return typeof db.countHistory === 'function' ? db.countHistory() : 0;
+    },
+    listHistoryPage: (limit, offset) => {
+      const db = require('./history');
+      return typeof db.getHistoryPage === 'function' ? db.getHistoryPage(limit, offset) : [];
+    },
     replaceHistory: (items) => {
       const db = require('./history');
+      if (typeof db.replaceAllHistory === 'function') {
+        db.replaceAllHistory(items);
+        return;
+      }
       try { db.clearAllHistory(); } catch (e) {}
       for (const item of items) {
         try { db.addHistory(item.url, item.title, item.favicon_url, item.last_visited_timestamp); } catch (e) {}
       }
+    },
+    upsertHistoryEntry: (row) => {
+      const db = require('./history');
+      if (typeof db.upsertHistoryRows === 'function') db.upsertHistoryRows([row]);
+    },
+    deleteHistoryByUrl: (url) => {
+      const db = require('./history');
+      if (typeof db.deleteHistoryByUrl === 'function') db.deleteHistoryByUrl(url);
+    },
+    baselineLoad: () => {
+      const db = require('./history');
+      return typeof db.syncBaselineLoadAll === 'function' ? db.syncBaselineLoadAll() : {};
+    },
+    baselineUpdate: (updates) => {
+      const db = require('./history');
+      if (typeof db.syncBaselineUpdate === 'function') db.syncBaselineUpdate(updates);
+    },
+    baselineClear: () => {
+      const db = require('./history');
+      if (typeof db.syncBaselineClear === 'function') db.syncBaselineClear();
     },
     replaceBookmarks: (tree) => {
       const db = require('./history');

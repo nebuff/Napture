@@ -8436,6 +8436,293 @@ function createImporterWindow(browserName) {
   });
 }
 
+let syncProgressWindow = null;
+
+function getSyncProgressHtml(logoBase64) {
+  return `<!DOCTYPE html>
+<html lang="en" data-nb-surface="chrome">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  ${cspMeta(filePageCsp())}
+  <title>Napture Sync</title>
+  <style>
+    /* Tokens and components: napture/styles/design-system.css */
+    ${getDesignSystemCss()}
+    :root {
+      --nb-bg-app: #0F0F14;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      padding: 10px;
+      background: transparent;
+      color: var(--nb-text-primary);
+      font-family: var(--nb-font-sans);
+      user-select: none;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      -webkit-app-region: drag;
+    }
+    .importer-shell {
+      position: relative;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background:
+        radial-gradient(130% 110% at 0% -30%, var(--nb-accent-soft) 0%, rgba(127, 140, 255, 0) 60%),
+        linear-gradient(180deg, var(--nb-bg-panel-solid) 0%, var(--nb-bg-app) 100%);
+      border: 1px solid var(--nb-border);
+      border-radius: var(--nb-radius-3xl);
+      box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    .importer-header {
+      display: flex;
+      align-items: center;
+      gap: var(--nb-space-5);
+      padding: 18px var(--nb-space-8) 16px;
+      border-bottom: 1px solid var(--nb-border-subtle);
+    }
+    .brand-logo {
+      width: 30px;
+      height: 30px;
+      flex: none;
+      object-fit: contain;
+      filter: drop-shadow(0 3px 8px var(--nb-accent-glow));
+    }
+    .brand-title {
+      font-family: var(--nb-font-display);
+      font-size: var(--nb-text-md);
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+      color: var(--nb-text-primary);
+    }
+    .importer-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 16px var(--nb-space-8);
+    }
+    .status-title {
+      font-family: var(--nb-font-display);
+      font-size: var(--nb-text-lg);
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+      color: var(--nb-text-primary);
+    }
+    .status-subtitle {
+      margin-top: var(--nb-space-2);
+      min-height: 30px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--nb-text-secondary);
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .progress-track {
+      position: relative;
+      height: 6px;
+      margin-top: 14px;
+      border-radius: var(--nb-radius-full);
+      background: var(--nb-bg-input);
+      box-shadow: inset 0 0 0 1px var(--nb-border-subtle);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0;
+      border-radius: inherit;
+      background: linear-gradient(
+        90deg,
+        var(--nb-accent-hover) 0%,
+        var(--nb-accent) 55%,
+        var(--nb-indigo-300) 100%
+      );
+      box-shadow: 0 0 10px var(--nb-accent-glow);
+      transition: width 200ms cubic-bezier(0.2, 0, 0, 1);
+    }
+    .progress-fill.indeterminate {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 38% !important;
+      animation: sweep 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    .metrics-row {
+      display: flex;
+      justify-content: space-between;
+      gap: var(--nb-space-7);
+      margin-top: var(--nb-space-5);
+      min-height: 13px;
+      font-size: var(--nb-text-2xs);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+      color: var(--nb-text-muted);
+    }
+    .metrics-row span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sync-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--nb-space-4);
+      margin-top: var(--nb-space-6);
+      -webkit-app-region: no-drag;
+    }
+    .sync-btn {
+      -webkit-app-region: no-drag;
+      min-width: 84px;
+      padding: 7px 14px;
+      border-radius: var(--nb-radius-full);
+      border: 1px solid var(--nb-border);
+      background: var(--nb-bg-input);
+      color: var(--nb-text-primary);
+      font-family: var(--nb-font-sans);
+      font-size: var(--nb-text-xs);
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sync-btn:hover { border-color: var(--nb-accent); }
+    .sync-btn:disabled { opacity: 0.6; cursor: default; }
+    .sync-btn-primary {
+      border-color: transparent;
+      background: linear-gradient(90deg, var(--nb-accent-hover) 0%, var(--nb-accent) 100%);
+      color: #fff;
+      box-shadow: 0 0 12px var(--nb-accent-glow);
+    }
+    @keyframes sweep {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(330%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .progress-fill { transition: none; }
+      .progress-fill.indeterminate {
+        animation: none;
+        left: 0;
+        width: 60% !important;
+        opacity: 0.7;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="importer-shell">
+    <header class="importer-header">
+      ${logoBase64 ? `<img src="data:image/png;base64,${logoBase64}" class="brand-logo" alt="Napture Logo">` : ''}
+      <span class="brand-title">Napture Sync</span>
+    </header>
+
+    <main class="importer-body">
+      <div class="status-title" id="status-title">First sync</div>
+      <div class="status-subtitle" id="status-subtitle">Starting the first sync…</div>
+
+      <div class="progress-track">
+        <div class="progress-fill indeterminate" id="progress-bar"></div>
+      </div>
+
+      <div class="metrics-row">
+        <span id="stage-val">Preparing…</span>
+        <span id="time-val">Please wait…</span>
+      </div>
+
+      <div class="sync-actions">
+        <button class="sync-btn sync-btn-primary" id="sync-close" hidden>Close</button>
+        <button class="sync-btn" id="sync-cancel">Cancel</button>
+      </div>
+    </main>
+  </div>
+
+  <script src="./sync-progress-page.js"></script>
+</body>
+</html>`;
+}
+
+function createSyncProgressWindow() {
+  if (syncProgressWindow && !syncProgressWindow.isDestroyed()) {
+    try { syncProgressWindow.show(); syncProgressWindow.focus(); } catch (e) {}
+    return Promise.resolve(syncProgressWindow);
+  }
+
+  let logoBase64 = '';
+  try {
+    const logoPath = path.join(__dirname, 'logo.png');
+    if (fs.existsSync(logoPath)) {
+      logoBase64 = fs.readFileSync(logoPath).toString('base64');
+    }
+  } catch (e) {}
+
+  syncProgressWindow = new BrowserWindow({
+    width: 460,
+    height: 318,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    alwaysOnTop: true,
+    backgroundColor: '#00000000',
+    icon: path.join(__dirname, 'logo.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'sync-progress-preload.js'),
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  lockNavigation(syncProgressWindow.webContents);
+
+  syncProgressWindow.on('closed', () => {
+    syncProgressWindow = null;
+  });
+
+  const syncHtmlPath = path.join(app.getPath('userData'), 'sync-progress.html');
+  fs.writeFileSync(syncHtmlPath, getSyncProgressHtml(logoBase64), 'utf8');
+  fs.writeFileSync(
+    path.join(app.getPath('userData'), 'sync-progress-page.js'),
+    fs.readFileSync(path.join(__dirname, 'pages', 'sync-progress-page.js'), 'utf8'),
+    'utf8'
+  );
+  syncProgressWindow.loadFile(syncHtmlPath);
+
+  return new Promise((resolve) => {
+    const onReady = () => {
+      if (syncProgressWindow && !syncProgressWindow.isDestroyed()) {
+        syncProgressWindow.show();
+      }
+      setTimeout(() => resolve(syncProgressWindow), 150);
+    };
+
+    if (syncProgressWindow.webContents.isLoading()) {
+      syncProgressWindow.once('ready-to-show', onReady);
+    } else {
+      onReady();
+    }
+  });
+}
+
+function sendSyncProgress(data) {
+  if (syncProgressWindow && !syncProgressWindow.isDestroyed()) {
+    try { syncProgressWindow.webContents.send('sync-progress', data); } catch (e) {}
+  }
+}
+
+function closeSyncProgressWindow() {
+  if (syncProgressWindow && !syncProgressWindow.isDestroyed()) {
+    syncProgressWindow.close();
+  }
+  syncProgressWindow = null;
+}
+
 // Bookmark file and browser data import IPC.
 require('./main/ipc/import')({
   ipcMain,
@@ -9011,7 +9298,10 @@ syncEngine.setSyncUpdateNotifier((data) => {
 // Napture Sync v1 IPC.
 require('./main/ipc/sync')({
   ipcMain,
-  syncEngine
+  syncEngine,
+  createSyncProgressWindow,
+  sendSyncProgress,
+  closeSyncProgressWindow
 });
 
 // Grimoire link: a paired Kindle running Grimoire, its notebooks, and napture://grimoire.

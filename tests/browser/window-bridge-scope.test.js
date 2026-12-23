@@ -94,6 +94,7 @@ const expectedKeys = {
     ],
     'page-color-picker-preload.js': ['cancelPageColorPick', 'finishPageColorPick'],
     'importer-preload.js': ['onImportProgress'],
+    'sync-progress-preload.js': ['cancelSync', 'closeWindow', 'onSyncProgress'],
   'suggestions-preload.js': ['selectSuggestion']
 };
 
@@ -216,6 +217,7 @@ describe('Secondary windows and overlays use narrow bridges with navigation lock
     expect(mainJs).toMatch(/settingsWindow = new BrowserWindow\([\s\S]*?preload: path\.join\(__dirname, 'settings-preload\.js'\)[\s\S]*?lockNavigation\(settingsWindow\.webContents\)/);
     expect(mainJs).toMatch(/const win = new BrowserWindow\([\s\S]*?preload: path\.join\(__dirname, 'tour-thanks-preload\.js'\)[\s\S]*?lockNavigation\(win\.webContents\)/);
     expect(mainJs).toMatch(/importerWindow = new BrowserWindow\([\s\S]*?preload: path\.join\(__dirname, 'importer-preload\.js'\)[\s\S]*?lockNavigation\(importerWindow\.webContents\)/);
+    expect(mainJs).toMatch(/syncProgressWindow = new BrowserWindow\([\s\S]*?preload: path\.join\(__dirname, 'sync-progress-preload\.js'\)[\s\S]*?lockNavigation\(syncProgressWindow\.webContents\)/);
     expect(mainJs).toMatch(/state\.suggestionsView = new WebContentsView\([\s\S]*?preload: path\.join\(__dirname, 'suggestions-preload\.js'\)[\s\S]*?lockNavigation\(state\.suggestionsView\.webContents\)/);
 
     // Only the browser chrome windows keep the full bridge.
