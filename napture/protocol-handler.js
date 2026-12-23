@@ -14,6 +14,7 @@ const i18n = require('./i18n');
 const { cspMeta, napturePageCsp } = require('./internal-page-csp');
 const { isCertificateErrorCode } = require('./main/error-pages');
 const netwatch = require('./netwatch');
+const { isFlatpak } = require('./flatpak');
 
 function t(key, params) {
   let lang = 'en-US';
@@ -395,7 +396,7 @@ function handleCustomProtocolRequest(request) {
     if (route === 'settings') {
       // The in-tab settings page must match the settings window: the Developer
       // category only exists while the app is running unpackaged.
-      const html = buildSettingsPage({ devMode: !app.isPackaged });
+      const html = buildSettingsPage({ devMode: !app.isPackaged, flatpak: isFlatpak(process.env, fs.existsSync) });
       return new Response(html, {
         headers: internalPageHeaders()
       });

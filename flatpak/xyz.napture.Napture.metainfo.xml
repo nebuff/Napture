@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>xyz.napture.Napture</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Napture</name>
+  <summary>Fast, modern, lightweight desktop web browser</summary>
+  <developer id="xyz.napture">
+    <name>Napture Team</name>
+  </developer>
+  <description>
+    <p>
+      Napture is a fast, modern, lightweight desktop web browser powered by
+      Electron and Chromium. It combines a full browser engine with a desktop
+      interface built for speed, privacy and extensibility.
+    </p>
+    <ul>
+      <li>Tabbed browsing with containers, pinned tabs and workspaces</li>
+      <li>Built-in ad blocking, tracker protection and network controls</li>
+      <li>Reader mode, download manager and media downloader</li>
+      <li>Custom themes, toolbar layouts and userscripts</li>
+      <li>Extensions support and sync between Napture installations</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">xyz.napture.Napture.desktop</launchable>
+  <url type="homepage">https://napture.xyz</url>
+  <url type="bugtracker">https://github.com/nebuff/Napture/issues</url>
+  <url type="vcs-browser">https://github.com/nebuff/Napture</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Napture with its sidebar, tab bar and start page</caption>
+      <image type="source">https://napture.xyz/assets/hero_screenshot.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Reader mode showing a clean article layout</caption>
+      <image type="source">https://napture.xyz/assets/feature_reader_mode.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Theming the interface to match the current site</caption>
+      <image type="source">https://napture.xyz/assets/feature_theming.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Media downloader menu on a video page</caption>
+      <image type="source">https://napture.xyz/assets/feature_media_downloader.png</image>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Network</category>
+    <category>WebBrowser</category>
+  </categories>
+  <keywords>
+    <keyword>web</keyword>
+    <keyword>browser</keyword>
+    <keyword>internet</keyword>
+    <keyword>privacy</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+</component>

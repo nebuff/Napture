@@ -2159,6 +2159,11 @@ function t(key, params) {
 const { buildSettingsPage, DEFAULT_TOOLBAR_LAYOUT } = require('./settings-ui');
 const extensionHost = require('./extensions');
 const syncEngine = require('./db/sync-engine');
+const { isFlatpak, shellForFlatpak } = require('./flatpak');
+
+// Detect the Flatpak sandbox once; the updater, file dialogs and Chromium
+// switches all follow the same value.
+const runningInFlatpak = isFlatpak(process.env, fs.existsSync);
 
 // Enforce hardware acceleration toggle before app ready
 try {
@@ -2170,7 +2175,10 @@ try {
 // Configure high-performance web compatibility and GPU rendering flags
 // Fixes rendering of YouTube sidebars, Shadow DOM web components, and Discord canvas/WebGL profile decorations
 if (process.platform === 'linux') {
-  app.commandLine.appendSwitch('enable-features', 'WebGL,WebAssembly');
+  // Chromium's PipeWire camera backend reaches the camera through the
+  // xdg-desktop-portal Camera portal, which Flatpak uses instead of /dev/video.
+  const linuxFeatures = runningInFlatpak ? 'WebGL,WebAssembly,WebRtcPipeWireCamera' : 'WebGL,WebAssembly';
+  app.commandLine.appendSwitch('enable-features', linuxFeatures);
 } else {
   app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization,WebGL,WebAssembly,VaapiVideoDecoder');
 }
@@ -2248,7 +2256,9 @@ if (process.platform === 'linux') {
     && !forceWayland;
   if (isWayland && !useX11ForKdeBlur) {
     app.commandLine.appendSwitch('ozone-platform', 'wayland');
-    app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations');
+    app.commandLine.appendSwitch('enable-features', runningInFlatpak
+      ? 'WaylandWindowDecorations,WebRtcPipeWireCamera'
+      : 'WaylandWindowDecorations');
     process.env.NAPTURE_OZONE_PLATFORM = 'wayland';
   } else {
     app.commandLine.appendSwitch('ozone-platform', 'x11');
@@ -6405,7 +6415,7 @@ let adblockCustomFilterReloader = null;
 function getSettingsHtml() {
   // The Developer category exists only in unpackaged builds. Packaged
   // production and beta builds get a page with no dev nav entry or section.
-  return buildSettingsPage({ devMode: !app.isPackaged });
+  return buildSettingsPage({ devMode: !app.isPackaged, flatpak: runningInFlatpak });
 }
 
 function openSettingsWindow(options) {
@@ -9117,7 +9127,7 @@ require('./main/ipc/downloads')({
   app,
   fs,
   path,
-  shell,
+  shell: shellForFlatpak(shell, runningInFlatpak),
   dialog,
   BrowserWindow,
   getWindowFromWebContents,
@@ -9341,7 +9351,7 @@ require('./main/ipc/omnibar-popup')({
   app,
   fs,
   path,
-  shell,
+  shell: shellForFlatpak(shell, runningInFlatpak),
   dialog,
   nativeTheme,
   BrowserWindow,

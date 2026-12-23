@@ -1383,6 +1383,7 @@ PAGE_DATA.releaseNotesSource
     // Update Check logic
     const btnCheckUpdate = document.getElementById('btn-check-update');
     const btnCheckUpdateText = document.getElementById('btn-check-update-text');
+    const flatpakUpdates = PAGE_DATA.flatpak === true;
     const updateCardStatus = document.getElementById('update-card-status');
     const updateCardNotes = document.getElementById('update-card-notes');
     let latestUpdateResult = null;
@@ -1504,7 +1505,7 @@ PAGE_DATA.releaseNotesSource
       });
     }
 
-    if (btnCheckUpdate) {
+    if (btnCheckUpdate && !flatpakUpdates) {
       btnCheckUpdate.addEventListener('click', () => {
         // A manual update opens the published installer; nothing can be installed
         // in place on these platforms.

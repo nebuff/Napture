@@ -318,6 +318,7 @@ const TRANSLATIONS = {
     // About Section
     sec_about: 'About Napture',
     about_desc: 'A modern, ultra-lightweight web browser crafted with speed, privacy, and full desktop extensibility.',
+    updates_managed_by_flatpak: 'Napture updates come from Flatpak.',
     widevine_label: 'Widevine DRM',
     widevine_checking: 'Checking the installed CDM and protected playback support...',
     version: 'Version',
@@ -1346,6 +1347,7 @@ const TRANSLATIONS = {
     // About Section
     sec_about: 'About Napture, eh?',
     about_desc: 'A modern, ultra-lightweight web browser crafted with speed, privacy, and full desktop extensibility.',
+    updates_managed_by_flatpak: 'Napture updates come from Flatpak.',
     widevine_label: 'Widevine DRM',
     widevine_checking: 'Checking the installed CDM and protected playback support, eh?...',
     version: 'Version',
