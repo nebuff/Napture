@@ -366,7 +366,7 @@ function buildSettingsPage(options = {}) {
     { target: 'search', label: t('nav_search'), icon: 'search' },
     { target: 'startup', label: t('nav_startup'), icon: 'power' },
     { target: 'languages', label: t('nav_languages'), icon: 'globe' },
-    { target: 'sync', label: t('nav_sync'), icon: 'sync' },
+    { target: 'sync', label: t('nav_sync'), icon: 'sync', badge: 'Beta' },
     { group: t('nav_group_privacy') },
     { target: 'privacy', label: t('nav_privacy'), icon: 'privacy' },
     { target: 'dns', label: t('nav_dns'), icon: 'network' },
@@ -400,6 +400,7 @@ function buildSettingsPage(options = {}) {
           label: entry.label,
           icon: entry.icon,
           active: entry.active === true,
+          badge: entry.badge || null,
           className: entry.className || '',
           attrs: { 'data-target': entry.target }
         })
@@ -2691,7 +2692,7 @@ function buildSettingsPage(options = {}) {
 
         <!-- SECTION: Napture Sync -->
         <div class="section" id="sec-sync">
-          <div class="section-header"><h2 class="section-title">${t('nav_sync')}</h2></div>
+          <div class="section-header"><h2 class="section-title">${t('nav_sync')} <span class="beta-badge">Beta</span></h2></div>
           <div id="sync-unlinked-notice" class="card-group" hidden>
             <div class="card-row">
               <div class="row-info">
