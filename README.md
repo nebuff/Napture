@@ -137,9 +137,11 @@ Napture packs the tools that make browsing faster, cleaner, and more private.
 
 ## Installing
 
-Install from [Napture Site](https://napture.xyz/)
+Install from https://napture.xyz/
 
-Report bugs or Request Features by filling out [this form](https://report.napture.xyz) 
+Report bugs or Request Features by filling out https://report.napture.xyz/
+
+Check out the new Sync Feature of Napture, Available on 0.28.19 Beta and Higher! https://sync.napture.xyz/
 
 ## License & Legal
 
