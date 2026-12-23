@@ -8,13 +8,39 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+const SECRET_KEY_BYTES = 32;
+const SECRET_SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const PAIR_SCHEME = 2;
+
+function pieceBytes(data) {
+  return Buffer.byteLength(String(data), 'utf8');
+}
+
+function sameHex(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const left = Buffer.from(a, 'hex');
+  const right = Buffer.from(b, 'hex');
+  if (left.length === 0 || left.length !== right.length) return false;
+  return crypto.timingSafeEqual(left, right);
+}
+
 class SyncStore {
   constructor(options = {}) {
     this.file = options.file || path.join(options.dataDir || '.', 'sync.json');
     this.now = typeof options.now === 'function' ? options.now : () => Date.now();
     this.pairTtlMs = options.pairTtlMs || 240 * 24 * 60 * 60 * 1000;
     this.linkTtlMs = options.linkTtlMs || 10 * 60 * 1000;
+    this.maxPairs = options.maxPairs || 1000;
+    this.maxPairPieces = options.maxPairPieces || 50000;
+    this.maxPairBytes = options.maxPairBytes || 64 * 1024 * 1024;
+    this.maxTotalBytes = options.maxTotalBytes || 512 * 1024 * 1024;
+    this.maxPageSize = options.maxPageSize || 500;
+    this._needsRewrite = false;
     this.data = this._load();
+    if (this._needsRewrite) {
+      this._needsRewrite = false;
+      this._save();
+    }
   }
 
   _load() {
@@ -22,7 +48,22 @@ class SyncStore {
       const raw = fs.readFileSync(this.file, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && parsed.pairs && typeof parsed.pairs === 'object') {
-        return { ...parsed, pairs: this._normalizePairs(parsed.pairs) };
+        const pairs = {};
+        for (const [pairId, pair] of Object.entries(parsed.pairs)) {
+          if (!pair || typeof pair !== 'object' || Array.isArray(pair)) {
+            this._needsRewrite = true;
+            continue;
+          }
+          // Links waiting from the older format cannot be claimed with the
+          // current pairing material. Drop them so the code can be shown again.
+          const pending = Array.isArray(pair.devices) && pair.devices.length < 2;
+          if (pending && pair.codeHash && !pair.lookupId) {
+            this._needsRewrite = true;
+            continue;
+          }
+          pairs[pairId] = pair;
+        }
+        return { ...parsed, pairs: this._normalizePairs(pairs) };
       }
     } catch (e) {
       if (e && e.code !== 'ENOENT') {
@@ -39,7 +80,14 @@ class SyncStore {
       if (!Array.isArray(pair.devices)) continue;
       const devices = pair.devices
         .filter((device) => device && typeof device === 'object' && typeof device.id === 'string' && device.id)
-        .map((device) => ({ id: device.id, name: typeof device.name === 'string' ? device.name : 'Computer' }));
+        .map((device) => {
+          const out = { id: device.id, name: typeof device.name === 'string' ? device.name : 'Computer' };
+          if (typeof device.secretSalt === 'string' && typeof device.secretHash === 'string') {
+            out.secretSalt = device.secretSalt;
+            out.secretHash = device.secretHash;
+          }
+          return out;
+        });
       if (devices.length === 0) continue;
       const pieces = Array.isArray(pair.pieces)
         ? pair.pieces
@@ -76,6 +124,75 @@ class SyncStore {
     const tmp = this.file + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
     fs.writeFileSync(tmp, JSON.stringify(this.data), 'utf8');
     fs.renameSync(tmp, this.file);
+  }
+
+  _hashDeviceSecret(secret, salt) {
+    return crypto.scryptSync(String(secret), salt, SECRET_KEY_BYTES, SECRET_SCRYPT).toString('hex');
+  }
+
+  _buildDevice(input) {
+    if (typeof input.deviceSecret !== 'string' || !input.deviceSecret) {
+      const error = new Error('Device secret is required');
+      error.code = 'MISSING_DEVICE_SECRET';
+      throw error;
+    }
+    const secretSalt = crypto.randomBytes(16).toString('hex');
+    return {
+      id: input.deviceId,
+      name: input.deviceName,
+      secretSalt,
+      secretHash: this._hashDeviceSecret(input.deviceSecret, secretSalt)
+    };
+  }
+
+  verifyDeviceSecret(device, secret) {
+    if (!device || typeof secret !== 'string' || !secret) return false;
+    if (typeof device.secretSalt !== 'string' || typeof device.secretHash !== 'string') return false;
+    let expected;
+    try {
+      expected = Buffer.from(device.secretHash, 'hex');
+    } catch (e) {
+      return false;
+    }
+    if (expected.length !== SECRET_KEY_BYTES) return false;
+    let actual;
+    try {
+      actual = crypto.scryptSync(secret, device.secretSalt, SECRET_KEY_BYTES, SECRET_SCRYPT);
+    } catch (e) {
+      return false;
+    }
+    return crypto.timingSafeEqual(expected, actual);
+  }
+
+  authenticateDevice(pairId, deviceId, secret) {
+    const pair = this.getPair(pairId);
+    if (!pair) return { gone: true };
+    const device = Array.isArray(pair.devices)
+      ? pair.devices.find((entry) => entry && entry.id === deviceId)
+      : null;
+    if (!device) return { unauthorized: true };
+    if (!this.verifyDeviceSecret(device, secret)) return { unauthorized: true };
+    return { pair, device };
+  }
+
+  _pairUsage(pair) {
+    let bytes = 0;
+    const pieces = Array.isArray(pair && pair.pieces) ? pair.pieces : [];
+    for (const piece of pieces) bytes += pieceBytes(piece.data);
+    return { pieces: pieces.length, bytes };
+  }
+
+  getUsage() {
+    let pairs = 0;
+    let pieces = 0;
+    let bytes = 0;
+    for (const pair of Object.values(this.data.pairs)) {
+      pairs += 1;
+      const usage = this._pairUsage(pair);
+      pieces += usage.pieces;
+      bytes += usage.bytes;
+    }
+    return { pairs, pieces, bytes };
   }
 
   cleanup() {
@@ -123,11 +240,25 @@ class SyncStore {
       error.code = 'PAIR_EXISTS';
       throw error;
     }
+    if (Object.keys(this.data.pairs).length >= this.maxPairs) {
+      const error = new Error('Pair limit reached');
+      error.code = 'PAIR_LIMIT';
+      throw error;
+    }
+    const usage = this.getUsage();
+    if (usage.bytes >= this.maxTotalBytes) {
+      const error = new Error('Storage is full');
+      error.code = 'STORAGE_FULL';
+      throw error;
+    }
     const now = this.now();
     const pair = {
       pairId,
-      devices: [{ id: input.deviceId, name: input.deviceName }],
-      codeHash: input.codeHash,
+      scheme: PAIR_SCHEME,
+      devices: [this._buildDevice(input)],
+      lookupId: input.lookupId,
+      verifierSalt: input.verifierSalt,
+      verifier: input.verifier,
       createdAt: now,
       lastUsedAt: now,
       lastEntryNumber: 0,
@@ -142,12 +273,16 @@ class SyncStore {
     this.cleanupExpired();
     const now = this.now();
     for (const pair of Object.values(this.data.pairs)) {
-      if (!pair || pair.devices.length !== 1) continue;
-      if (!pair.codeHash || pair.codeHash !== input.codeHash) continue;
+      if (!pair || !Array.isArray(pair.devices) || pair.devices.length !== 1) continue;
+      if (!pair.lookupId || !pair.verifier) continue;
+      if (pair.lookupId !== input.lookupId) continue;
+      if (!sameHex(pair.verifier, input.verifier)) continue;
       if (now > (pair.createdAt || 0) + this.linkTtlMs) continue;
       if (pair.devices[0].id === input.deviceId) continue;
-      pair.devices.push({ id: input.deviceId, name: input.deviceName });
-      pair.codeHash = null;
+      pair.devices.push(this._buildDevice(input));
+      pair.lookupId = null;
+      pair.verifierSalt = null;
+      pair.verifier = null;
       pair.linkedAt = now;
       pair.lastUsedAt = now;
       this._save();
@@ -172,17 +307,61 @@ class SyncStore {
     const pair = this.getPairForDevice(pairId, deviceId);
     if (!pair) return null;
     if (pair.devices.length < 2) return { error: 'NOT_LINKED' };
+    const current = pair.lastEntryNumber || 0;
+    const numbered = entries.filter((entry) => entry && typeof entry === 'object');
+    if (numbered.length > 0 && numbered.length !== entries.length) {
+      return { error: 'BAD_REQUEST' };
+    }
+    if (numbered.length === entries.length) {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (typeof entry.data !== 'string' || !entry.data || !Number.isInteger(entry.number) || entry.number <= 0) {
+          return { error: 'BAD_REQUEST' };
+        }
+        if (entry.number !== current + i + 1) {
+          return { error: 'number_conflict', lastEntryNumber: current };
+        }
+      }
+    }
+    const usage = this._pairUsage(pair);
+    let addedBytes = 0;
+    for (const entry of entries) {
+      addedBytes += pieceBytes(typeof entry === 'string' ? entry : entry.data);
+    }
+    if (usage.pieces + entries.length > this.maxPairPieces) {
+      return { error: 'pair_quota_exceeded', reason: 'pieces' };
+    }
+    if (usage.bytes + addedBytes > this.maxPairBytes) {
+      return { error: 'pair_quota_exceeded', reason: 'bytes' };
+    }
+    const total = this.getUsage();
+    if (total.bytes + addedBytes > this.maxTotalBytes) {
+      return { error: 'storage_full' };
+    }
     const now = this.now();
     const numbers = [];
-    for (const data of entries) {
-      pair.lastEntryNumber = (pair.lastEntryNumber || 0) + 1;
-      pair.pieces.push({
-        number: pair.lastEntryNumber,
-        deviceId,
-        data,
-        seenBy: [deviceId]
-      });
-      numbers.push(pair.lastEntryNumber);
+    if (numbered.length === entries.length) {
+      for (const entry of entries) {
+        pair.lastEntryNumber = entry.number;
+        pair.pieces.push({
+          number: entry.number,
+          deviceId,
+          data: entry.data,
+          seenBy: [deviceId]
+        });
+        numbers.push(entry.number);
+      }
+    } else {
+      for (const data of entries) {
+        pair.lastEntryNumber = (pair.lastEntryNumber || 0) + 1;
+        pair.pieces.push({
+          number: pair.lastEntryNumber,
+          deviceId,
+          data,
+          seenBy: [deviceId]
+        });
+        numbers.push(pair.lastEntryNumber);
+      }
     }
     pair.lastUsedAt = now;
     this._save();
@@ -196,11 +375,13 @@ class SyncStore {
     pair.lastUsedAt = this.now();
     this._save();
     const from = Number.isFinite(since) && since > 0 ? since : 0;
-    const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 0;
+    const max = Number.isFinite(limit) && limit > 0
+      ? Math.min(Math.floor(limit), this.maxPageSize)
+      : this.maxPageSize;
     const all = (pair.pieces || [])
       .filter((piece) => piece.number > from && piece.deviceId !== deviceId)
       .sort((a, b) => a.number - b.number);
-    const selected = max > 0 ? all.slice(0, max) : all;
+    const selected = all.slice(0, max);
     const entries = selected.map((piece) => ({ number: piece.number, deviceId: piece.deviceId, data: piece.data }));
     return {
       entries,

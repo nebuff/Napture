@@ -30,9 +30,24 @@ function makeFakeServer(options = {}) {
     };
   }
 
-  async function handle(url, init, method, body) {
+  function headerSecret(headers) {
+    return headers['X-Sync-Device-Secret'] || headers['x-sync-device-secret'] || '';
+  }
+
+  function authenticate(body, headers) {
+    const pairId = typeof body.pairId === 'string' ? body.pairId.toLowerCase() : '';
+    const deviceId = typeof body.deviceId === 'string' ? body.deviceId : '';
+    if (!pairId || !deviceId) return { res: jsonResponse(400, { error: 'bad_request' }) };
+    const secret = headerSecret(headers);
+    if (!secret) return { res: jsonResponse(401, { error: 'unauthorized' }) };
+    const auth = store.authenticateDevice(pairId, deviceId, secret);
+    if (auth.gone) return { res: jsonResponse(410, { error: 'pair_gone' }) };
+    if (!auth.pair) return { res: jsonResponse(401, { error: 'unauthorized' }) };
+    return { pairId, deviceId };
+  }
+
+  async function handle(url, init, method, body, headers) {
     const pathname = new URL(String(url)).pathname;
-    const query = new URL(String(url)).searchParams;
     if (init.body && Buffer.byteLength(String(init.body), 'utf8') > maxBodyBytes) {
       return jsonResponse(413, { error: 'Body too large' });
     }
@@ -41,53 +56,70 @@ function makeFakeServer(options = {}) {
       return jsonResponse(200, { ok: true });
     }
     if (pathname === '/api/pair/create' && method === 'POST') {
+      const secret = headerSecret(headers);
+      if (!secret) return jsonResponse(400, { error: 'bad_request' });
       try {
-        store.createPair(body);
+        store.createPair({ ...body, deviceSecret: secret });
       } catch (e) {
         return jsonResponse(409, { error: 'pair_exists' });
       }
       return jsonResponse(201, { pairId: body.pairId, expiresAt: clock + store.linkTtlMs });
     }
     if (pathname === '/api/pair/claim' && method === 'POST') {
-      const pair = store.claimPair(body);
+      const secret = headerSecret(headers);
+      if (!secret) return jsonResponse(400, { error: 'bad_request' });
+      const pair = store.claimPair({ ...body, deviceSecret: secret });
       if (!pair) return jsonResponse(404, { error: 'invalid_code' });
-      return jsonResponse(200, { pairId: pair.pairId, devices: pair.devices });
+      return jsonResponse(200, {
+        pairId: pair.pairId,
+        devices: pair.devices.map((device) => ({ id: device.id, name: device.name }))
+      });
     }
-    const match = pathname.match(/^\/api\/pair\/([^/]+)(?:\/(status|entries|confirm|unlink))?$/);
-    if (match) {
-      const pairId = decodeURIComponent(match[1]);
-      const action = match[2] || '';
-      if (action === 'status' && method === 'GET') {
-        const status = store.getPairStatus(pairId, query.get('deviceId'));
-        return status ? jsonResponse(200, status) : jsonResponse(404, { error: 'unlinked' });
+    if (pathname === '/api/status' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const status = store.getPairStatus(auth.pairId, auth.deviceId);
+      return status ? jsonResponse(200, status) : jsonResponse(410, { error: 'pair_gone' });
+    }
+    if (pathname === '/api/entries' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      if (!Array.isArray(body.entries) || body.entries.length === 0 || body.entries.length > 500) {
+        return jsonResponse(400, { error: 'bad_request' });
       }
-      if (action === 'entries' && method === 'POST') {
-        if (!Array.isArray(body.entries) || body.entries.length === 0 || body.entries.length > 500) {
-          return jsonResponse(400, { error: 'bad_request' });
-        }
-        const result = store.addEntries(pairId, body.deviceId, body.entries);
-        if (!result) return jsonResponse(404, { error: 'unlinked' });
-        if (result.error) return jsonResponse(409, { error: result.error });
-        return jsonResponse(200, result);
+      const result = store.addEntries(auth.pairId, auth.deviceId, body.entries);
+      if (!result) return jsonResponse(410, { error: 'pair_gone' });
+      if (result.error) {
+        const payload = { error: result.error };
+        if (typeof result.lastEntryNumber === 'number') payload.lastEntryNumber = result.lastEntryNumber;
+        return jsonResponse(result.error === 'BAD_REQUEST' ? 400 : 409, payload);
       }
-      if (action === 'entries' && method === 'GET') {
-        const since = Number.parseInt(query.get('since') || '0', 10);
-        const limit = Number.parseInt(query.get('limit') || '0', 10);
-        const result = store.getEntries(pairId, query.get('deviceId'), since, limit);
-        if (!result) return jsonResponse(404, { error: 'unlinked' });
-        if (result.error) return jsonResponse(409, { error: result.error });
-        return jsonResponse(200, result);
-      }
-      if (action === 'confirm' && method === 'POST') {
-        const result = store.confirm(pairId, body.deviceId, Number.parseInt(body.upTo, 10));
-        if (!result) return jsonResponse(404, { error: 'unlinked' });
-        if (result.error) return jsonResponse(409, { error: result.error });
-        return jsonResponse(200, result);
-      }
-      if (action === 'unlink' && method === 'POST') {
-        const ok = store.unlink(pairId, body.deviceId);
-        return ok ? jsonResponse(200, { ok: true }) : jsonResponse(404, { error: 'unlinked' });
-      }
+      return jsonResponse(200, result);
+    }
+    if (pathname === '/api/entries/pull' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const since = Number.parseInt(body.since || '0', 10);
+      const rawLimit = Number.parseInt(body.limit || '0', 10);
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 0;
+      const result = store.getEntries(auth.pairId, auth.deviceId, Number.isFinite(since) ? since : 0, limit);
+      if (!result) return jsonResponse(410, { error: 'pair_gone' });
+      if (result.error) return jsonResponse(409, { error: result.error });
+      return jsonResponse(200, result);
+    }
+    if (pathname === '/api/confirm' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const result = store.confirm(auth.pairId, auth.deviceId, Number.parseInt(body.upTo, 10));
+      if (!result) return jsonResponse(410, { error: 'pair_gone' });
+      if (result.error) return jsonResponse(409, { error: result.error });
+      return jsonResponse(200, result);
+    }
+    if (pathname === '/api/unlink' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const ok = store.unlink(auth.pairId, auth.deviceId);
+      return ok ? jsonResponse(200, { ok: true }) : jsonResponse(410, { error: 'pair_gone' });
     }
     return jsonResponse(404, { error: 'not_found' });
   }
@@ -95,21 +127,22 @@ function makeFakeServer(options = {}) {
   async function fetchImpl(url, init = {}) {
     const method = init.method || 'GET';
     const body = init.body ? JSON.parse(init.body) : {};
+    const headers = init.headers || {};
     const record = {
       url: String(url),
       method,
       body,
-      headers: init.headers || {},
+      headers,
       bodySize: init.body ? Buffer.byteLength(String(init.body), 'utf8') : 0
     };
     requests.push(record);
-    const run = () => handle(url, init, method, body);
+    const run = () => handle(url, init, method, body, headers);
     if (intercept) {
       const result = await intercept({
         url: String(url),
         method,
         body,
-        headers: init.headers || {},
+        headers,
         signal: init.signal,
         pathname: new URL(String(url)).pathname,
         query: new URL(String(url)).searchParams,
@@ -133,7 +166,7 @@ function makeFakeServer(options = {}) {
   };
 }
 
-function makeClient(server, name) {
+function makeClient(server, name, options = {}) {
   const settings = {};
   let history = [];
   let extensions = [];
@@ -150,7 +183,8 @@ function makeClient(server, name) {
     applyExtensionsList: (list) => { extensions = list.map((ext) => ({ ...ext })); },
     fetch: server.fetch,
     now: () => server.now(),
-    notify: () => {}
+    notify: () => {},
+    ...(options.deps || {})
   };
   const engine = createSyncEngine(deps);
   return {

@@ -403,12 +403,14 @@ describe('Napture Sync edge cases', () => {
     const b = makeClient(server, 'B');
     await firstSync(a, b);
 
-    for (let i = 0; i < 150; i++) a.settings[`customSetting${i}`] = `value-${i}`;
+    a.setHistory(Array.from({ length: 150 }, (_, i) => ({
+      url: `https://page${i}.example`, title: `Page ${i}`, favicon_url: '', visit_count: 1, last_visited_timestamp: 1000 + i
+    })));
     await a.engine.syncNow();
 
     let getPages = 0;
     server.setIntercept(async (info) => {
-      if (info.method === 'GET' && /\/entries$/.test(info.pathname)) {
+      if (info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         getPages += 1;
         if (getPages === 2) return server.jsonResponse(500, { error: 'server_error' });
       }
@@ -417,12 +419,13 @@ describe('Napture Sync edge cases', () => {
     const failed = await b.engine.syncNow();
     expect(failed.ok).toBe(false);
     expect(b.settings.sync_confirm_pending).toBe(true);
-    expect(b.settings.customSetting0).toBe('value-0');
+    expect(b.getHistory().map((row) => row.url)).toContain('https://page0.example');
 
     server.setIntercept(null);
     const retry = await b.engine.syncNow();
     expect(retry.ok).toBe(true);
-    for (let i = 0; i < 150; i++) expect(b.settings[`customSetting${i}`]).toBe(`value-${i}`);
+    expect(b.getHistory()).toHaveLength(150);
+    expect(new Set(b.getHistory().map((row) => row.url)).size).toBe(150);
     expect(b.settings.sync_confirm_pending).toBe(false);
   });
 
@@ -448,7 +451,7 @@ describe('Napture Sync edge cases', () => {
     expect((await b.engine.syncNow()).ok).toBe(true);
   });
 
-  test('ignores malformed entries from the server response', async () => {
+  test('treats malformed entries from the server response as a temporary failure', async () => {
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');
     await firstSync(a, b);
@@ -457,7 +460,7 @@ describe('Napture Sync edge cases', () => {
 
     let firstGet = true;
     server.setIntercept(async (info) => {
-      if (firstGet && info.method === 'GET' && /\/entries$/.test(info.pathname)) {
+      if (firstGet && info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         firstGet = false;
         return server.jsonResponse(200, {
           entries: [null, { number: 'x', data: {} }, { number: 999, data: 'not-json' }],
@@ -468,8 +471,10 @@ describe('Napture Sync edge cases', () => {
       return undefined;
     });
     const res = await b.engine.syncNow();
-    expect(res.ok).toBe(true);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/unexpected response|try again/i);
     expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.settings.theme).toBeUndefined();
 
     server.setIntercept(null);
     const next = await b.engine.syncNow();
@@ -478,21 +483,24 @@ describe('Napture Sync edge cases', () => {
   });
 
   test('normalizes typed link codes and rejects wrong or look-alike codes', async () => {
-    expect(syncCrypto.normalizeLinkCode('abcd efgh')).toBe('ABCD-EFGH');
-    expect(syncCrypto.normalizeLinkCode('AB-CD')).toBe('');
+    const sample = syncCrypto.generateLinkCode();
+    expect(syncCrypto.normalizeLinkCode(sample.toLowerCase().replace(/-/g, ' '))).toBe(sample);
+    expect(syncCrypto.normalizeLinkCode('ABCD-EFGH')).toBe('');
 
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');
     await expect(b.engine.joinLinkCode('short', 'B')).rejects.toThrow('Enter a valid link code');
-    await expect(b.engine.joinLinkCode('0000-0000', 'B')).rejects.toThrow('Invalid or expired link code');
+    await expect(b.engine.joinLinkCode('ABCD-EFGH', 'B')).rejects.toThrow(/older version/);
+    const wrongCode = syncCrypto.formatLinkCode('0'.repeat(syncCrypto.CODE_LENGTH));
+    await expect(b.engine.joinLinkCode(wrongCode, 'B')).rejects.toThrow('Invalid or expired link code');
     expect(b.engine.getSyncStatus().linked).toBe(false);
 
     const created = await a.engine.createLinkCode('Computer A');
     const lookAlike = created.code.replace(/[A-Z2-9]/, '0');
     expect(lookAlike).not.toBe(created.code);
-    await expect(b.engine.joinLinkCode(lookAlike, 'B')).rejects.toThrow('Invalid or expired link code');
+    await expect(b.engine.joinLinkCode(lookAlike, 'B')).rejects.toThrow('Enter a valid link code');
 
-    const cleaned = created.code.toLowerCase().replace('-', ' ');
+    const cleaned = created.code.toLowerCase().replace(/-/g, ' ');
     const joined = await b.engine.joinLinkCode(cleaned, 'Computer B');
     expect(joined.linked).toBe(true);
   });
@@ -534,7 +542,10 @@ describe('Napture Sync edge cases', () => {
     expect(res.pull.pulled).toBe(0);
     const during = server.requests.slice(before);
     expect(during.length).toBeGreaterThan(0);
-    expect(during.every((req) => req.method === 'GET')).toBe(true);
+    const pullRequests = during.filter((req) => req.method === 'POST' && /\/entries\/pull$/.test(new URL(req.url).pathname));
+    expect(pullRequests.length).toBeGreaterThan(0);
+    expect(during.some((req) => /\/entries$/.test(new URL(req.url).pathname))).toBe(false);
+    expect(during.some((req) => /\/confirm$/.test(new URL(req.url).pathname))).toBe(false);
   });
 
   test('reports not linked on a fresh install', async () => {
@@ -562,6 +573,7 @@ describe('Napture Sync edge cases', () => {
     const pairId = a.settings.sync_pair_id;
     const key = a.settings.sync_key;
     const deviceA = a.settings.sync_device_id;
+    const start = server.store.data.pairs[pairId].lastEntryNumber || 0;
     const entries = [
       { kind: 'settings', itemId: 'sitePermissions', value: { 'https://x.example': { camera: true } } },
       { kind: 'settings', itemId: 'sync_server_url', value: 'https://other.example/api' },
@@ -569,7 +581,11 @@ describe('Napture Sync edge cases', () => {
       { kind: 'settings', itemId: 'bookmarks_last_modified', value: 1 },
       { kind: 'settings', itemId: '__proto__', value: { polluted: true } },
       { kind: 'settings', itemId: 'theme', value: 'light' }
-    ].map((entry) => syncCrypto.encryptEntry(entry, key));
+    ].map((entry, index) => syncCrypto.encryptEntry(entry, key, {
+      pairId,
+      itemId: entry.itemId,
+      number: start + index + 1
+    }));
     server.store.addEntries(pairId, deviceA, entries);
 
     const res = await b.engine.syncNow();
@@ -671,7 +687,7 @@ describe('Napture Sync edge cases', () => {
     await firstSync(a, b);
 
     const bigValue = 'x'.repeat(1024 * 1024);
-    a.settings.bigBlob = bigValue;
+    a.settings.panelLayout = bigValue;
     let full = true;
     server.setIntercept(async (info) => {
       if (full && info.method === 'POST' && /\/entries$/.test(info.pathname)) {
@@ -688,6 +704,68 @@ describe('Napture Sync edge cases', () => {
     const res = await a.engine.syncNow();
     expect(res.ok).toBe(true);
     await b.engine.syncNow();
-    expect(b.settings.bigBlob).toBe(bigValue);
+    expect(b.settings.panelLayout).toBe(bigValue);
+  });
+
+  test('syncs an allow-listed setting and never syncs an unknown new key', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    a.settings.newSensitiveSetting = 'from-a';
+    b.settings.newSensitiveSetting = 'local-b';
+    await firstSync(a, b);
+
+    expect(b.settings.theme).toBe('dark');
+    expect(b.settings.newSensitiveSetting).toBe('local-b');
+
+    const applied = await b.engine.applyEntry({ kind: 'settings', itemId: 'newSensitiveSetting', value: 'remote' }, 999, { fromRemote: true });
+    expect(applied.applied).toBe(false);
+    expect(b.settings.newSensitiveSetting).toBe('local-b');
+
+    await b.engine.applySnapshot({ settings: { newSensitiveSetting: 'from-snapshot' }, bookmarks: [], pinned: [], history: [], extensions: [] }, 0);
+    expect(b.settings.newSensitiveSetting).toBe('local-b');
+
+    a.settings.newSensitiveSetting = 'from-a-again';
+    const pending = a.engine.captureLocalChanges();
+    expect(pending.some((entry) => entry.kind === 'settings' && entry.itemId === 'newSensitiveSetting')).toBe(false);
+
+    a.settings.theme = 'light';
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    expect(b.settings.theme).toBe('light');
+  });
+
+  test('rejects prototype keys through sync', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    await firstSync(a, b);
+
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      const result = await b.engine.applyEntry({ kind: 'settings', itemId: key, value: { polluted: true } }, 900, { fromRemote: true });
+      expect(result.applied).toBe(false);
+      expect(b.engine.isProtectedSettingKey(key)).toBe(true);
+      expect(b.engine.isSyncableSettingKey(key)).toBe(false);
+    }
+    expect(({}).polluted).toBeUndefined();
+  });
+
+  test('does not add or remove extensions on the other computer', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.setExtensions([{ id: 'ext-a', name: 'A', version: '1.0' }, { id: 'ext-b', name: 'B', version: '1.0' }]);
+    b.setExtensions([{ id: 'ext-b', name: 'B', version: '1.0' }]);
+    await firstSync(a, b);
+
+    expect(b.getExtensions()).toEqual([{ id: 'ext-b', name: 'B', version: '1.0' }]);
+    expect(a.getExtensions().map((ext) => ext.id)).toEqual(['ext-a', 'ext-b']);
+
+    const result = await b.engine.applyEntry({ kind: 'extensions', itemId: 'ext-a', value: { id: 'ext-a', name: 'A', version: '1.0' } }, 999, { fromRemote: true });
+    expect(result.applied).toBe(false);
+    expect(b.getExtensions()).toEqual([{ id: 'ext-b', name: 'B', version: '1.0' }]);
+
+    await b.engine.syncNow();
+    const next = await b.engine.syncNow();
+    expect(next.push.pushed).toBe(0);
+    expect(a.getExtensions().map((ext) => ext.id)).toEqual(['ext-a', 'ext-b']);
   });
 });

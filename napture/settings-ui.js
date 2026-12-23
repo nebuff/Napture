@@ -766,16 +766,16 @@ function buildSettingsPage(options = {}) {
       background-color: var(--bg-input);
       color: var(--text-primary);
       font-family: var(--nb-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-      font-size: 22px;
+      font-size: 16px;
       font-weight: 700;
-      letter-spacing: 3px;
+      letter-spacing: 1px;
       white-space: nowrap;
       user-select: all;
       cursor: text;
     }
 
     #sync-code-input {
-      width: 132px;
+      width: 300px;
       text-align: center;
       text-transform: uppercase;
       letter-spacing: 1px;
@@ -2711,19 +2711,27 @@ function buildSettingsPage(options = {}) {
         <!-- SECTION: Napture Sync -->
         <div class="section" id="sec-sync">
           <div class="section-header"><h2 class="section-title">${t('nav_sync')} <span class="beta-badge">Beta</span></h2></div>
+          <div id="sync-issue-notice" class="card-group" hidden>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label" id="sync-issue-label"></div>
+                <div class="row-desc" id="sync-issue-desc"></div>
+              </div>
+            </div>
+          </div>
           <div id="sync-unlinked-view">
             <div class="card-group">
               <div class="card-row">
                 <div class="row-info">
                   <div class="row-label">Link a computer</div>
-                  <div class="row-desc">Show a short code here, then type it on the other computer. The key stays on the two computers and is never sent to the server.</div>
+                  <div class="row-desc">Show a link code here, then type it on the other computer. The key stays on the two computers and is never sent to the server.</div>
                 </div>
                 <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-show-code">Show code</button>
               </div>
               <div class="card-row sync-code-row" id="sync-code-row" hidden>
                 <div class="row-info">
                   <div class="row-label">Link code</div>
-                  <div class="row-desc">Type this code on the other computer. It expires in 10 minutes. Click the code to select it.</div>
+                  <div class="row-desc">Type this 25-character code on the other computer. It expires in 10 minutes. Click the code to select it.</div>
                 </div>
                 <div id="sync-code-value" title="Click to select the code"></div>
               </div>
@@ -2732,10 +2740,10 @@ function buildSettingsPage(options = {}) {
               <div class="card-row">
                 <div class="row-info">
                   <label class="row-label" for="sync-code-input">Enter a code</label>
-                  <div class="row-desc">Type the code shown on the other computer. Letters become capitals and the dash is added for you.</div>
+                  <div class="row-desc">Type the code shown on the other computer. Letters become capitals, dashes are added, and O is read as 0.</div>
                 </div>
                 <div class="control-group">
-                  <input type="text" id="sync-code-input" maxlength="9" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+                  <input type="text" id="sync-code-input" maxlength="29" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
                   <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-enter-code">Link</button>
                 </div>
               </div>
@@ -2760,6 +2768,13 @@ function buildSettingsPage(options = {}) {
                 <div class="sync-choice-actions">
                   <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-first-this">Use this computer</button>
                   <button class="btn nb-btn" id="btn-sync-first-other">Use the other computer</button>
+                </div>
+              </div>
+            </div>
+            <div class="card-group">
+              <div class="card-row">
+                <div class="row-info">
+                  <div class="row-desc">Extensions are not added or removed on the other computer.</div>
                 </div>
               </div>
             </div>

@@ -26,6 +26,15 @@ function makeFakeServer(options = {}) {
   const requests = [];
   const maxBodyBytes = options.maxBodyBytes || 8 * 1024 * 1024;
   let intercept = null;
+  const server = {
+    file,
+    store,
+    requests,
+    fault: null,
+    advance(ms) { clock += ms; },
+    now() { return clock; },
+    cleanup() { fs.rmSync(dir, { recursive: true, force: true }); }
+  };
 
   function jsonResponse(status, body) {
     return {
@@ -36,9 +45,24 @@ function makeFakeServer(options = {}) {
     };
   }
 
-  async function handle(url, init, method, body) {
+  function headerSecret(headers) {
+    return headers['X-Sync-Device-Secret'] || headers['x-sync-device-secret'] || '';
+  }
+
+  function authenticate(body, headers) {
+    const pairId = typeof body.pairId === 'string' ? body.pairId.toLowerCase() : '';
+    const deviceId = typeof body.deviceId === 'string' ? body.deviceId : '';
+    if (!pairId || !deviceId) return { res: jsonResponse(400, { error: 'bad_request' }) };
+    const secret = headerSecret(headers);
+    if (!secret) return { res: jsonResponse(401, { error: 'unauthorized' }) };
+    const auth = store.authenticateDevice(pairId, deviceId, secret);
+    if (auth.gone) return { res: jsonResponse(410, { error: 'pair_gone' }) };
+    if (!auth.pair) return { res: jsonResponse(401, { error: 'unauthorized' }) };
+    return { pairId, deviceId };
+  }
+
+  async function handle(url, init, method, body, headers) {
     const pathname = new URL(String(url)).pathname;
-    const query = new URL(String(url)).searchParams;
     if (init.body && Buffer.byteLength(String(init.body), 'utf8') > maxBodyBytes) {
       return jsonResponse(413, { error: 'Body too large' });
     }
@@ -47,53 +71,70 @@ function makeFakeServer(options = {}) {
       return jsonResponse(200, { ok: true });
     }
     if (pathname === '/api/pair/create' && method === 'POST') {
+      const secret = headerSecret(headers);
+      if (!secret) return jsonResponse(400, { error: 'bad_request' });
       try {
-        store.createPair(body);
+        store.createPair({ ...body, deviceSecret: secret });
       } catch (e) {
         return jsonResponse(409, { error: 'pair_exists' });
       }
       return jsonResponse(201, { pairId: body.pairId, expiresAt: clock + store.linkTtlMs });
     }
     if (pathname === '/api/pair/claim' && method === 'POST') {
-      const pair = store.claimPair(body);
+      const secret = headerSecret(headers);
+      if (!secret) return jsonResponse(400, { error: 'bad_request' });
+      const pair = store.claimPair({ ...body, deviceSecret: secret });
       if (!pair) return jsonResponse(404, { error: 'invalid_code' });
-      return jsonResponse(200, { pairId: pair.pairId, devices: pair.devices });
+      return jsonResponse(200, {
+        pairId: pair.pairId,
+        devices: pair.devices.map((device) => ({ id: device.id, name: device.name }))
+      });
     }
-    const match = pathname.match(/^\/api\/pair\/([^/]+)(?:\/(status|entries|confirm|unlink))?$/);
-    if (match) {
-      const pairId = decodeURIComponent(match[1]);
-      const action = match[2] || '';
-      if (action === 'status' && method === 'GET') {
-        const status = store.getPairStatus(pairId, query.get('deviceId'));
-        return status ? jsonResponse(200, status) : jsonResponse(404, { error: 'unlinked' });
+    if (pathname === '/api/status' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const status = store.getPairStatus(auth.pairId, auth.deviceId);
+      return status ? jsonResponse(200, status) : jsonResponse(410, { error: 'pair_gone' });
+    }
+    if (pathname === '/api/entries' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      if (!Array.isArray(body.entries) || body.entries.length === 0 || body.entries.length > 500) {
+        return jsonResponse(400, { error: 'bad_request' });
       }
-      if (action === 'entries' && method === 'POST') {
-        if (!Array.isArray(body.entries) || body.entries.length === 0 || body.entries.length > 500) {
-          return jsonResponse(400, { error: 'bad_request' });
-        }
-        const result = store.addEntries(pairId, body.deviceId, body.entries);
-        if (!result) return jsonResponse(404, { error: 'unlinked' });
-        if (result.error) return jsonResponse(409, { error: result.error });
-        return jsonResponse(200, result);
+      const result = store.addEntries(auth.pairId, auth.deviceId, body.entries);
+      if (!result) return jsonResponse(410, { error: 'pair_gone' });
+      if (result.error) {
+        const payload = { error: result.error };
+        if (typeof result.lastEntryNumber === 'number') payload.lastEntryNumber = result.lastEntryNumber;
+        return jsonResponse(result.error === 'BAD_REQUEST' ? 400 : 409, payload);
       }
-      if (action === 'entries' && method === 'GET') {
-        const since = Number.parseInt(query.get('since') || '0', 10);
-        const limit = Number.parseInt(query.get('limit') || '0', 10);
-        const result = store.getEntries(pairId, query.get('deviceId'), since, limit);
-        if (!result) return jsonResponse(404, { error: 'unlinked' });
-        if (result.error) return jsonResponse(409, { error: result.error });
-        return jsonResponse(200, result);
-      }
-      if (action === 'confirm' && method === 'POST') {
-        const result = store.confirm(pairId, body.deviceId, Number.parseInt(body.upTo, 10));
-        if (!result) return jsonResponse(404, { error: 'unlinked' });
-        if (result.error) return jsonResponse(409, { error: result.error });
-        return jsonResponse(200, result);
-      }
-      if (action === 'unlink' && method === 'POST') {
-        const ok = store.unlink(pairId, body.deviceId);
-        return ok ? jsonResponse(200, { ok: true }) : jsonResponse(404, { error: 'unlinked' });
-      }
+      return jsonResponse(200, result);
+    }
+    if (pathname === '/api/entries/pull' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const since = Number.parseInt(body.since || '0', 10);
+      const rawLimit = Number.parseInt(body.limit || '0', 10);
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 0;
+      const result = store.getEntries(auth.pairId, auth.deviceId, Number.isFinite(since) ? since : 0, limit);
+      if (!result) return jsonResponse(410, { error: 'pair_gone' });
+      if (result.error) return jsonResponse(409, { error: result.error });
+      return jsonResponse(200, result);
+    }
+    if (pathname === '/api/confirm' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const result = store.confirm(auth.pairId, auth.deviceId, Number.parseInt(body.upTo, 10));
+      if (!result) return jsonResponse(410, { error: 'pair_gone' });
+      if (result.error) return jsonResponse(409, { error: result.error });
+      return jsonResponse(200, result);
+    }
+    if (pathname === '/api/unlink' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const ok = store.unlink(auth.pairId, auth.deviceId);
+      return ok ? jsonResponse(200, { ok: true }) : jsonResponse(410, { error: 'pair_gone' });
     }
     return jsonResponse(404, { error: 'not_found' });
   }
@@ -101,17 +142,23 @@ function makeFakeServer(options = {}) {
   async function fetchImpl(url, init = {}) {
     const method = init.method || 'GET';
     const body = init.body ? JSON.parse(init.body) : {};
-    const record = { url: String(url), method, body, headers: init.headers || {}, bodySize: init.body ? Buffer.byteLength(String(init.body), 'utf8') : 0 };
+    const headers = init.headers || {};
+    const pathname = new URL(String(url)).pathname;
+    const record = { url: String(url), method, body, headers, bodySize: init.body ? Buffer.byteLength(String(init.body), 'utf8') : 0 };
     requests.push(record);
-    const run = () => handle(url, init, method, body);
+    if (typeof server.fault === 'function') {
+      const faultResult = server.fault({ url: String(url), method, body, headers, pathname });
+      if (faultResult) return faultResult;
+    }
+    const run = () => handle(url, init, method, body, headers);
     if (intercept) {
       const result = await intercept({
         url: String(url),
         method,
         body,
-        headers: init.headers || {},
+        headers,
         signal: init.signal,
-        pathname: new URL(String(url)).pathname,
+        pathname,
         query: new URL(String(url)).searchParams,
         record
       }, run);
@@ -120,17 +167,10 @@ function makeFakeServer(options = {}) {
     return run();
   }
 
-  return {
-    file,
-    store,
-    requests,
-    fetch: fetchImpl,
-    jsonResponse,
-    setIntercept(fn) { intercept = fn; },
-    advance(ms) { clock += ms; },
-    now() { return clock; },
-    cleanup() { fs.rmSync(dir, { recursive: true, force: true }); }
-  };
+  server.fetch = fetchImpl;
+  server.jsonResponse = jsonResponse;
+  server.setIntercept = (fn) => { intercept = fn; };
+  return server;
 }
 
 function makeClient(server, name) {
@@ -181,18 +221,73 @@ async function firstSync(a, b, server) {
   await b.engine.syncNow();
 }
 
+describe('Napture Sync link code format', () => {
+  test('generates a long grouped code with a valid check character', () => {
+    const code = syncCrypto.generateLinkCode();
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{5}(?:-[0-9A-HJKMNP-TV-Z]{5}){4}$/);
+    expect(syncCrypto.normalizeLinkCode(code)).toBe(code);
+    expect(syncCrypto.isValidLinkCode(code)).toBe(true);
+    const clean = code.replace(/-/g, '');
+    expect(clean).toHaveLength(syncCrypto.CODE_LENGTH);
+    for (const ch of clean) expect(syncCrypto.CODE_ALPHABET).toContain(ch);
+    expect(syncCrypto.computeCheckChar(clean.slice(0, -1))).toBe(clean.slice(-1));
+  });
+
+  test('rejects bad check characters, wrong lengths and unknown symbols', () => {
+    const code = syncCrypto.generateLinkCode();
+    const clean = code.replace(/-/g, '');
+    const last = clean.slice(-1);
+    const next = syncCrypto.CODE_ALPHABET[(syncCrypto.CODE_ALPHABET.indexOf(last) + 1) % syncCrypto.CODE_ALPHABET.length];
+    expect(syncCrypto.normalizeLinkCode(syncCrypto.formatLinkCode(clean.slice(0, -1) + next))).toBe('');
+    expect(syncCrypto.normalizeLinkCode(code.slice(0, -1))).toBe('');
+    expect(syncCrypto.normalizeLinkCode(syncCrypto.formatLinkCode(clean.slice(0, -1) + 'U'))).toBe('');
+    expect(syncCrypto.normalizeLinkCode(syncCrypto.formatLinkCode('A'.repeat(syncCrypto.CODE_LENGTH)))).toBe('');
+    expect(syncCrypto.normalizeLinkCode('')).toBe('');
+    expect(syncCrypto.normalizeLinkCode('ABCD-EFGH')).toBe('');
+  });
+
+  test('reads look-alike characters as their alphabet values', () => {
+    const data = syncCrypto.CODE_ALPHABET.slice(0, syncCrypto.CODE_DATA_LENGTH);
+    const check = syncCrypto.computeCheckChar(data);
+    const canonical = syncCrypto.formatLinkCode(data + check);
+    const lookalike = data.replace(/0/g, 'O').replace(/1/g, 'l').toLowerCase() + check.toLowerCase();
+    expect(syncCrypto.normalizeLinkCode(lookalike)).toBe(canonical);
+    expect(syncCrypto.normalizeLinkCode(canonical.replace(/-/g, ' '))).toBe(canonical);
+  });
+
+  test('previous short codes are recognized for the migration message', () => {
+    expect(syncCrypto.looksLikePreviousLinkCode('ABCD-EFGH')).toBe(true);
+    expect(syncCrypto.looksLikePreviousLinkCode(syncCrypto.generateLinkCode())).toBe(false);
+  });
+});
+
 describe('Napture Sync client encryption', () => {
   test('derives the same key on both computers from code and pair id, without sending it', () => {
     const code = syncCrypto.generateLinkCode();
     expect(syncCrypto.normalizeLinkCode(code)).toBe(code);
     const keyA = syncCrypto.deriveKey(code, 'pair-123');
-    const keyB = syncCrypto.deriveKey(code.toLowerCase().replace('-', ' '), 'pair-123');
+    const keyB = syncCrypto.deriveKey(code.toLowerCase().replace(/-/g, ' '), 'pair-123');
     const otherPair = syncCrypto.deriveKey(code, 'pair-456');
     expect(keyA).toBe(keyB);
     expect(keyA).not.toBe(otherPair);
     expect(keyA).toMatch(/^[a-f0-9]{64}$/);
-    expect(syncCrypto.hashLinkCode(code)).not.toContain(code);
-    expect(syncCrypto.hashLinkCode(code)).not.toBe(keyA);
+    const pairing = syncCrypto.derivePairingValues(code);
+    expect(pairing.lookupId).toMatch(/^[a-f0-9]{64}$/);
+    expect(pairing.salt).toMatch(/^[a-f0-9]{32}$/);
+    expect(pairing.verifier).toMatch(/^[a-f0-9]{64}$/);
+    expect(pairing.lookupId).not.toBe(keyA);
+    expect(pairing.verifier).not.toBe(keyA);
+  });
+
+  test('a different valid code gives different pairing values and key', () => {
+    const code = syncCrypto.generateLinkCode();
+    let other = syncCrypto.generateLinkCode();
+    while (other === code) other = syncCrypto.generateLinkCode();
+    const a = syncCrypto.derivePairingValues(code);
+    const b = syncCrypto.derivePairingValues(other);
+    expect(a.lookupId).not.toBe(b.lookupId);
+    expect(a.verifier).not.toBe(b.verifier);
+    expect(syncCrypto.deriveKey(code, 'pair-1')).not.toBe(syncCrypto.deriveKey(other, 'pair-1'));
   });
 
   test('encrypts entries so plaintext and the key are not visible in the wire string', () => {
@@ -203,21 +298,23 @@ describe('Napture Sync client encryption', () => {
       itemId: 'b-1',
       value: { id: 'b-1', type: 'link', title: 'Secret Title', url: 'https://private.example' }
     };
-    const encrypted = syncCrypto.encryptEntry(entry, key);
+    const binding = { pairId: 'pair-abc', itemId: 'b-1', number: 7 };
+    const encrypted = syncCrypto.encryptEntry(entry, key, binding);
     expect(typeof encrypted).toBe('string');
     expect(encrypted).not.toContain('Secret Title');
     expect(encrypted).not.toContain('private.example');
     expect(encrypted).not.toContain(key);
-    expect(syncCrypto.decryptEntry(encrypted, key)).toEqual(entry);
-    expect(syncCrypto.decryptEntry(encrypted, syncCrypto.deriveKey(code, 'other-pair'))).toBeNull();
+    expect(syncCrypto.decryptEntry(encrypted, key, binding)).toEqual(entry);
+    expect(syncCrypto.decryptEntry(encrypted, syncCrypto.deriveKey(code, 'other-pair'), binding)).toBeNull();
   });
 
   test('returns null for tampered ciphertext', () => {
-    const key = syncCrypto.deriveKey('ABCD-EFGH', 'pair-abc');
-    const encrypted = syncCrypto.encryptEntry({ hello: 'world' }, key);
+    const key = syncCrypto.deriveKey(syncCrypto.generateLinkCode(), 'pair-abc');
+    const binding = { pairId: 'pair-abc', itemId: 'b-1', number: 2 };
+    const encrypted = syncCrypto.encryptEntry({ hello: 'world' }, key, binding);
     const parsed = JSON.parse(encrypted);
     parsed.ciphertext = 'AAAA' + parsed.ciphertext.slice(4);
-    expect(syncCrypto.decryptEntry(JSON.stringify(parsed), key)).toBeNull();
+    expect(syncCrypto.decryptEntry(JSON.stringify(parsed), key, binding)).toBeNull();
   });
 });
 
@@ -230,11 +327,11 @@ describe('Napture Sync engine and conflicts', () => {
     server.cleanup();
   });
 
-  test('links two computers with a short code and shows the other device name', async () => {
+  test('links two computers with a link code and shows the other device name', async () => {
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');
     const { code } = await linkPair(a, b, server);
-    expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{5}(?:-[0-9A-HJKMNP-TV-Z]{5}){4}$/);
     const statusA = a.engine.getSyncStatus();
     const statusB = b.engine.getSyncStatus();
     expect(statusA.linked).toBe(true);
@@ -279,7 +376,8 @@ describe('Napture Sync engine and conflicts', () => {
     expect(b.settings.bookmarks_tree[0].children[0].url).toBe('https://docs.example');
     expect(b.settings.pinned_sites_sync[0].url).toBe('https://news.example');
     expect(b.getHistory()[0].url).toBe('https://news.example');
-    expect(b.getExtensions()).toEqual([{ id: 'ext-one', name: 'One', version: '1.0' }]);
+    expect(b.getExtensions()).toEqual([]);
+    expect(a.getExtensions()).toEqual([{ id: 'ext-one', name: 'One', version: '1.0' }]);
     expect(b.engine.getSyncStatus().firstSyncDone).toBe(true);
 
     expect(b.settings.sitePermissions).toEqual({ 'https://bank.example': { camera: false } });
@@ -306,8 +404,74 @@ describe('Napture Sync engine and conflicts', () => {
 
     const stored = fs.readFileSync(server.file, 'utf8');
     expect(stored).not.toContain(key);
+    expect(stored).not.toContain(code);
     expect(stored).not.toContain('Secret Title');
     expect(stored).not.toContain('private.example');
+  });
+
+  test('server stores only lookup, salt and verifier while a link waits', async () => {
+    const a = makeClient(server, 'A');
+    const created = await a.engine.createLinkCode('Computer A');
+    const key = a.settings.sync_pending_link.key;
+    expect(key).toMatch(/^[a-f0-9]{64}$/);
+    const pendingPair = Object.values(server.store.data.pairs)[0];
+    const pendingText = JSON.stringify(pendingPair);
+    expect(pendingPair.lookupId).toMatch(/^[a-f0-9]{64}$/);
+    expect(pendingPair.verifierSalt).toMatch(/^[a-f0-9]{32}$/);
+    expect(pendingPair.verifier).toMatch(/^[a-f0-9]{64}$/);
+    expect(pendingPair.codeHash).toBeUndefined();
+    expect(pendingText).not.toContain(created.code);
+    expect(pendingText).not.toContain(key);
+
+    const createRequest = server.requests.find((req) => req.url.endsWith('/pair/create'));
+    expect(createRequest.body).not.toHaveProperty('code');
+    expect(createRequest.body).not.toHaveProperty('key');
+    expect(JSON.stringify(createRequest.body)).not.toContain(created.code);
+    expect(JSON.stringify(createRequest.body)).not.toContain(key);
+
+    const b = makeClient(server, 'B');
+    let wrongCode = syncCrypto.generateLinkCode();
+    while (wrongCode === created.code) wrongCode = syncCrypto.generateLinkCode();
+    await expect(b.engine.joinLinkCode(wrongCode, 'Computer B')).rejects.toThrow(/Invalid or expired link code/);
+    expect(b.engine.getSyncStatus().linked).toBe(false);
+    expect(JSON.stringify(server.requests)).not.toContain(wrongCode);
+
+    const joined = await b.engine.joinLinkCode(created.code, 'Computer B');
+    expect(joined.linked).toBe(true);
+    const claimedPair = server.store.data.pairs[joined.pairId];
+    expect(claimedPair.lookupId).toBeNull();
+    expect(claimedPair.verifierSalt).toBeNull();
+    expect(claimedPair.verifier).toBeNull();
+    expect(JSON.stringify(claimedPair)).not.toContain(created.code);
+    expect(JSON.stringify(claimedPair)).not.toContain(key);
+  });
+
+  test('links made with the previous format unlink with a clear message', async () => {
+    const a = makeClient(server, 'A');
+    a.settings.sync_pair_id = 'abcdef0123456789abcdef0123456789';
+    a.settings.sync_key = 'a'.repeat(64);
+    a.settings.sync_peer_name = 'Old computer';
+    a.settings.sync_first_sync_done = true;
+    a.settings.theme = 'dark';
+    const status = a.engine.getSyncStatus();
+    expect(status.linked).toBe(false);
+    expect(status.unlinked).toBe(true);
+    expect(status.unlinkedReason).toBe('old_link');
+    expect(status.unlinkedMessage).toMatch(/older version/);
+    expect(a.settings.sync_pair_id).toBeFalsy();
+    expect(a.settings.sync_key).toBeFalsy();
+    expect(a.settings.theme).toBe('dark');
+
+    const c = makeClient(server, 'C');
+    c.settings.sync_pair_id = 'abcdef0123456789abcdef0123456789';
+    c.settings.sync_key = 'a'.repeat(64);
+    const res = await c.engine.syncNow();
+    expect(res.unlinked).toBe(true);
+    expect(res.reason).toBe('old_link');
+    expect(c.engine.getSyncStatus().unlinkedReason).toBe('old_link');
+
+    const b = makeClient(server, 'B');
+    await expect(b.engine.joinLinkCode('ABCD-EFGH', 'Computer B')).rejects.toThrow(/older version/);
   });
 
   test('syncs local changes, deletes, history and pinned items', async () => {
@@ -431,6 +595,8 @@ describe('Napture Sync engine and conflicts', () => {
     await firstSync(a, b, server);
     // A local edit on B that never reached the server must stay after unlink.
     b.settings.bookmarks_tree = [{ id: 'b-local', type: 'link', title: 'Local', url: 'https://local.example' }];
+    b.engine.captureLocalChanges();
+    expect(b.settings.sync_outbox.length).toBeGreaterThan(0);
 
     await a.engine.unlink();
     expect(a.engine.getSyncStatus().linked).toBe(false);
@@ -441,7 +607,9 @@ describe('Napture Sync engine and conflicts', () => {
     expect(res.unlinked).toBe(true);
     expect(b.engine.getSyncStatus().linked).toBe(false);
     expect(b.engine.getSyncStatus().unlinked).toBe(true);
+    expect(b.settings.sync_outbox).toEqual([]);
     expect(b.settings.bookmarks_tree[0].url).toBe('https://local.example');
+    expect(b.settings.theme).toBe('dark');
   });
 
   test('an unused link expires after the TTL and keeps local data', async () => {
@@ -519,8 +687,8 @@ describe('Napture Sync batched first sync and cancel', () => {
     expect(b.settings.theme).toBe('dark');
     expect(b.settings.bookmarks_tree[0].title).toBe('Docs');
 
-    const downloadRequests = server.requests.filter((req) => req.method === 'GET' && /\/entries/.test(new URL(req.url).pathname));
-    expect(downloadRequests.some((req) => req.url.includes('limit='))).toBe(true);
+    const downloadRequests = server.requests.filter((req) => req.method === 'POST' && new URL(req.url).pathname === '/api/entries/pull');
+    expect(downloadRequests.some((req) => req.body.limit === 100)).toBe(true);
     expect(downloadRequests.length).toBeGreaterThan(1);
     expect(progressB.some((p) => p.stage === 'download' && typeof p.done === 'number')).toBe(true);
     expect(progressB.some((p) => p.stage === 'done' && p.isComplete === true && /history/.test(p.summary || ''))).toBe(true);
@@ -651,17 +819,371 @@ describe('Napture Sync request identity', () => {
     const paths = server.requests.map((req) => new URL(req.url).pathname);
     expect(paths).toContain('/api/pair/create');
     expect(paths).toContain('/api/pair/claim');
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/status$/.test(path))).toBe(true);
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/entries$/.test(path))).toBe(true);
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/confirm$/.test(path))).toBe(true);
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/unlink$/.test(path))).toBe(true);
+    expect(paths).toContain('/api/status');
+    expect(paths).toContain('/api/entries');
+    expect(paths).toContain('/api/entries/pull');
+    expect(paths).toContain('/api/confirm');
+    expect(paths).toContain('/api/unlink');
     expect(paths).toContain('/api/healthz');
 
+    const pairId = a.settings.sync_pair_id;
+    const deviceId = a.settings.sync_device_id;
     for (const req of server.requests) {
       const userAgent = req.headers['User-Agent'] || req.headers['user-agent'] || '';
       expect(userAgent).toMatch(/^Mozilla\/5\.0 .*AppleWebKit\/537\.36 .*Chrome\/[\d.]+ Safari\/537\.36 Napture\/[^ ]+ \(.+\)$/);
       expect(userAgent).not.toMatch(/^(node|undici|electron)/i);
       expect(userAgent.toLowerCase()).not.toContain('undici');
+      const pathname = new URL(req.url).pathname;
+      expect(pathname).not.toContain(pairId);
+      expect(pathname).not.toContain(deviceId);
+      expect(req.url.includes('deviceId=')).toBe(false);
+    }
+
+    const deviceRequests = server.requests.filter((req) => !['/api/pair/create', '/api/pair/claim', '/api/healthz'].includes(new URL(req.url).pathname));
+    expect(deviceRequests.length).toBeGreaterThan(0);
+    for (const req of deviceRequests) {
+      expect(typeof req.headers['X-Sync-Device-Secret']).toBe('string');
+      expect(req.headers['X-Sync-Device-Secret'].length).toBeGreaterThanOrEqual(16);
+    }
+  });
+
+  test('a missing device secret asks to link again and keeps local data', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    b.settings.theme = 'light';
+    delete b.settings.sync_device_secret;
+
+    const status = b.engine.getSyncStatus();
+    expect(status.linked).toBe(true);
+    expect(status.relinkRequired).toBe(true);
+
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(false);
+    expect(res.relinkRequired).toBe(true);
+    expect(res.unlinked).not.toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.engine.getSyncStatus().issue).toEqual({ type: 'relink' });
+    expect(b.settings.theme).toBe('light');
+  });
+
+  test('a wrong device secret is rejected and keeps pending changes', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    const goodSecret = b.settings.sync_device_secret;
+    b.settings.theme = 'light';
+    b.settings.sync_device_secret = 'wrong-secret-0123456789abcdef';
+
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(false);
+    expect(res.unlinked).not.toBe(true);
+    expect(res.relinkRequired).toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.settings.sync_outbox.length).toBeGreaterThan(0);
+
+    b.settings.sync_device_secret = goodSecret;
+    const retry = await b.engine.syncNow();
+    expect(retry.ok).toBe(true);
+    await a.engine.syncNow();
+    expect(a.settings.theme).toBe('light');
+  });
+
+  test('a wrong path 404 keeps sync state and pending changes, then a retry succeeds', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    b.settings.theme = 'light';
+    b.engine.captureLocalChanges();
+    expect(b.settings.sync_outbox.length).toBeGreaterThan(0);
+
+    b.engine.setServerUrl('https://sync.napture.xyz/old');
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(false);
+    expect(res.unlinked).not.toBe(true);
+    expect(res.retryable).toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.engine.getSyncStatus().unlinked).toBe(false);
+    expect(b.engine.getSyncStatus().issue).toEqual({ type: 'temporary' });
+    expect(b.settings.sync_outbox.length).toBeGreaterThan(0);
+    expect(b.settings.theme).toBe('light');
+
+    b.engine.setServerUrl('https://sync.napture.xyz/api');
+    const retry = await b.engine.syncNow();
+    expect(retry.ok).toBe(true);
+    expect(b.engine.getSyncStatus().issue).toBeNull();
+    await a.engine.syncNow();
+    expect(a.settings.theme).toBe('light');
+  });
+
+  test('a transient 500 keeps pending changes and a retry succeeds', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    b.settings.theme = 'light';
+    b.engine.captureLocalChanges();
+    const pendingBefore = b.settings.sync_outbox.length;
+    expect(pendingBefore).toBeGreaterThan(0);
+
+    let failed = 0;
+    server.fault = ({ pathname }) => {
+      if (pathname === '/api/entries' && failed === 0) {
+        failed += 1;
+        return {
+          ok: false,
+          status: 500,
+          json: async () => ({ error: 'server_error' }),
+          text: async () => JSON.stringify({ error: 'server_error' })
+        };
+      }
+      return null;
+    };
+    const res = await b.engine.syncNow();
+    expect(failed).toBe(1);
+    expect(res.ok).toBe(false);
+    expect(res.unlinked).not.toBe(true);
+    expect(res.retryable).toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.settings.sync_outbox.length).toBe(pendingBefore);
+    expect(b.settings.theme).toBe('light');
+
+    server.fault = null;
+    const retry = await b.engine.syncNow();
+    expect(retry.ok).toBe(true);
+    expect(b.settings.sync_outbox).toEqual([]);
+    await a.engine.syncNow();
+    expect(a.settings.theme).toBe('light');
+  });
+
+  test('a malformed server response keeps sync state and pending changes', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    b.settings.theme = 'light';
+    b.engine.captureLocalChanges();
+
+    server.fault = ({ pathname }) => {
+      if (pathname === '/api/entries') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ unexpected: true }),
+          text: async () => JSON.stringify({ unexpected: true })
+        };
+      }
+      return null;
+    };
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(false);
+    expect(res.unlinked).not.toBe(true);
+    expect(res.retryable).toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.settings.sync_outbox.length).toBeGreaterThan(0);
+
+    server.fault = null;
+    const retry = await b.engine.syncNow();
+    expect(retry.ok).toBe(true);
+  });
+});
+
+describe('Napture Sync entry binding', () => {
+  let server;
+  beforeEach(() => {
+    server = makeFakeServer();
+  });
+  afterEach(() => {
+    server.cleanup();
+  });
+
+  function plantPiece(pairId, deviceId, number, data) {
+    const pair = server.store.data.pairs[pairId];
+    pair.pieces.push({ number, deviceId, data, seenBy: [deviceId] });
+    pair.lastEntryNumber = Math.max(pair.lastEntryNumber || 0, number);
+    server.store._save();
+  }
+
+  async function readyPair() {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    const pairId = a.settings.sync_pair_id;
+    const pair = server.store.data.pairs[pairId];
+    return {
+      a,
+      b,
+      pairId,
+      key: a.settings.sync_key,
+      deviceA: a.settings.sync_device_id,
+      lastNumber: pair.lastEntryNumber || 0
+    };
+  }
+
+  test('applies a normal bound entry and reports no skipped entries', async () => {
+    const { a, b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const data = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'light' },
+      key,
+      { pairId, itemId: 'theme', number }
+    );
+    plantPiece(pairId, deviceA, number, data);
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(true);
+    expect(res.pull.pulled).toBe(1);
+    expect(res.pull.skipped).toBe(0);
+    expect(b.settings.theme).toBe('light');
+    expect(a.settings.theme).toBe('dark');
+  });
+
+  test('skips an entry whose bound item id does not match its payload', async () => {
+    const { b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const data = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'moved' },
+      key,
+      { pairId, itemId: 'homeUrl', number }
+    );
+    plantPiece(pairId, deviceA, number, data);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await b.engine.syncNow();
+      expect(res.ok).toBe(true);
+      expect(res.pull.pulled).toBe(0);
+      expect(res.pull.skipped).toBe(1);
+      expect(b.settings.theme).toBe('dark');
+      expect(b.settings.homeUrl).toBeUndefined();
+      expect(warn.mock.calls.some((call) => String(call[0]).includes('Skipped entry'))).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('skips an entry moved to another item in its envelope', async () => {
+    const { b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const encrypted = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'moved' },
+      key,
+      { pairId, itemId: 'theme', number }
+    );
+    const envelope = JSON.parse(encrypted);
+    envelope.itemId = 'homeUrl';
+    plantPiece(pairId, deviceA, number, JSON.stringify(envelope));
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(true);
+    expect(res.pull.skipped).toBe(1);
+    expect(b.settings.theme).toBe('dark');
+    expect(b.settings.homeUrl).toBeUndefined();
+  });
+
+  test('skips an entry with a changed entry number', async () => {
+    const { b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const data = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'renumbered' },
+      key,
+      { pairId, itemId: 'theme', number }
+    );
+    plantPiece(pairId, deviceA, number + 1, data);
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(true);
+    expect(res.pull.skipped).toBe(1);
+    expect(b.settings.theme).toBe('dark');
+  });
+
+  test('skips an entry with a changed pair id', async () => {
+    const { b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const data = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'other-pair' },
+      key,
+      { pairId: 'ffffffffffffffffffffffffffffffff', itemId: 'theme', number }
+    );
+    plantPiece(pairId, deviceA, number, data);
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(true);
+    expect(res.pull.skipped).toBe(1);
+    expect(b.settings.theme).toBe('dark');
+  });
+
+  test('ignores a replayed entry and an entry older than the newest applied one', async () => {
+    const { b, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const first = await b.engine.applyEntry(
+      { kind: 'settings', itemId: 'theme', value: 'dark' },
+      number,
+      { fromRemote: true }
+    );
+    expect(first.applied).toBe(true);
+    const replay = await b.engine.applyEntry(
+      { kind: 'settings', itemId: 'theme', value: 'replayed' },
+      number,
+      { fromRemote: true }
+    );
+    expect(replay).toMatchObject({ applied: false, reason: 'duplicate' });
+    const older = await b.engine.applyEntry(
+      { kind: 'settings', itemId: 'theme', value: 'older' },
+      number - 1,
+      { fromRemote: true }
+    );
+    expect(older).toMatchObject({ applied: false, reason: 'conflict_lost' });
+    expect(b.settings.theme).toBe('dark');
+  });
+
+  test('skips an entry with missing bound data and keeps local data', async () => {
+    const { b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const valid = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'old' },
+      key,
+      { pairId, itemId: 'theme', number }
+    );
+    const parsed = JSON.parse(valid);
+    const oldEntry = JSON.stringify({ v: 1, iv: parsed.iv, ciphertext: parsed.ciphertext, tag: parsed.tag });
+    plantPiece(pairId, deviceA, number, oldEntry);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await b.engine.syncNow();
+      expect(res.ok).toBe(true);
+      expect(res.pull.pulled).toBe(0);
+      expect(res.pull.skipped).toBe(1);
+      expect(b.settings.theme).toBe('dark');
+      expect(warn.mock.calls.some((call) => String(call[0]).includes('missing bound data'))).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('notes skipped entries in the first sync summary', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await linkPair(a, b, server);
+    a.engine.chooseFirstSync('this');
+    await a.engine.syncNow();
+    const pairId = a.settings.sync_pair_id;
+    const key = a.settings.sync_key;
+    const deviceA = a.settings.sync_device_id;
+    const last = server.store.data.pairs[pairId].lastEntryNumber || 0;
+    plantPiece(pairId, deviceA, last + 1, JSON.stringify({ v: 1, iv: '', ciphertext: '', tag: '' }));
+    const progress = [];
+    b.engine.setFirstSyncProgressListener((data) => progress.push({ ...data }));
+    b.engine.chooseFirstSync('other');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await b.engine.syncNow();
+      expect(res.ok).toBe(true);
+      expect(b.settings.theme).toBe('dark');
+      const done = progress.find((item) => item.stage === 'done');
+      expect(done.summary).toContain('Skipped 1 unreadable entries.');
+    } finally {
+      warn.mockRestore();
     }
   });
 });
