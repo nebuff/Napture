@@ -270,8 +270,7 @@ PAGE_DATA.releaseNotesSource
         setMessage('');
         showCodeBtn.disabled = true;
         try {
-          const result = await api.syncCreateLinkCode();
-          setMessage('Code ready. Type ' + result.code + ' on the other computer.');
+          await api.syncCreateLinkCode();
           await refreshStatus();
         } catch (e) {
           setMessage(String((e && e.message) || e || 'Could not create a link code'));
