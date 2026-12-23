@@ -39,7 +39,8 @@ module.exports = function registerSyncIpc(deps) {
 
   ipcMain.handle('sync:sync-now', async () => {
     const status = syncEngine.getSyncStatus();
-    if (status && status.linked && !status.firstSyncDone) {
+    // Wait for the starting-copy choice before showing the progress window.
+    if (status && status.linked && !status.firstSyncDone && status.firstSyncChoice) {
       await ensureProgressWindow();
     }
     return await syncEngine.syncNow();
