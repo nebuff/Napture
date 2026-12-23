@@ -57,6 +57,7 @@ const KEYS = {
   linkedAt: 'sync_linked_at',
   lastSyncedAt: 'sync_last_synced_at',
   appliedNumber: 'sync_applied_number',
+  entryNumber: 'sync_entry_number',
   itemVersions: 'sync_item_versions',
   outbox: 'sync_outbox',
   baseline: 'sync_baseline',
@@ -694,12 +695,14 @@ function createSyncEngine(deps = {}) {
 
   function isEntryTooLarge(entry, keyHex) {
     if (estimateEncryptedSize(entry) <= ENTRY_BATCH_MAX_BYTES) return false;
+    const pairId = get(KEYS.pairId, null) || 'pair';
+    const itemId = typeof entry.itemId === 'string' && entry.itemId ? entry.itemId : 'item';
     const encrypted = syncCrypto.encryptEntry({
       kind: entry.kind,
       itemId: entry.itemId,
       value: entry.value
-    }, keyHex);
-    const bodyBytes = Buffer.byteLength(JSON.stringify({ deviceId: getDeviceId(), entries: [encrypted] }), 'utf8');
+    }, keyHex, { pairId, itemId, number: 1 });
+    const bodyBytes = Buffer.byteLength(JSON.stringify({ pairId, deviceId: getDeviceId(), entries: [{ number: 1, data: encrypted }] }), 'utf8');
     return bodyBytes > SERVER_BODY_LIMIT_BYTES;
   }
 
@@ -786,6 +789,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.baseline, null);
     set(KEYS.itemVersions, {});
     set(KEYS.appliedNumber, 0);
+    set(KEYS.entryNumber, 0);
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
     clearFirstSyncResume();
@@ -835,11 +839,67 @@ function createSyncEngine(deps = {}) {
     if (!res.ok) {
       const error = new Error((json && (json.error || json.message)) || `Sync request failed (${res.status})`);
       error.status = res.status;
+      error.json = json;
       error.retryable = res.status >= 500 || res.status === 404 || res.status === 408 || res.status === 409 || res.status === 429;
       throw error;
     }
     if (!json || typeof json !== 'object') throw invalidResponseError();
     return { ok: true, status: res.status, json };
+  }
+
+  function getKnownEntryNumber() {
+    const value = Number(get(KEYS.entryNumber, 0));
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+  }
+
+  function setKnownEntryNumber(value) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      set(KEYS.entryNumber, Math.floor(value));
+    }
+  }
+
+  function logSkippedEntry(number, reason) {
+    const label = typeof number === 'number' ? '#' + number : '(no number)';
+    try { console.warn(`[sync] Skipped entry ${label}: ${reason || 'unreadable entry'}`); } catch (e) {}
+  }
+
+  // Each entry is encrypted with the pair id, item id and its final entry
+  // number. The server accepts the numbered list only when the numbers follow
+  // its current count, so a busy pair gives a fresh base and we try again.
+  async function postEncryptedEntries(pairId, keyHex, deviceId, entries, options = {}) {
+    let base = Math.max(getKnownEntryNumber(), Number(get(KEYS.appliedNumber, 0)) || 0) + 1;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const encrypted = entries.map((entry, index) => {
+        const number = base + index;
+        const data = syncCrypto.encryptEntry({
+          kind: entry.kind,
+          itemId: entry.itemId,
+          value: entry.value
+        }, keyHex, { pairId, itemId: entry.itemId, number });
+        return { number, data };
+      });
+      let res;
+      try {
+        res = await pairRequest('entries', { entries: encrypted }, options);
+      } catch (error) {
+        const body = error && error.json;
+        if (error && error.status === 409 && body && body.error === 'number_conflict' && typeof body.lastEntryNumber === 'number') {
+          setKnownEntryNumber(body.lastEntryNumber);
+          base = body.lastEntryNumber + 1;
+          continue;
+        }
+        throw error;
+      }
+      if (res.unlinked) return { unlinked: true };
+      if (res.relinkRequired) return { relinkRequired: true };
+      const numbers = validatePushNumbers(res.json, entries.length);
+      const last = typeof res.json.lastEntryNumber === 'number'
+        ? res.json.lastEntryNumber
+        : numbers[numbers.length - 1];
+      if (typeof last === 'number') setKnownEntryNumber(last);
+      return { numbers, lastEntryNumber: last };
+    }
+    throw new Error('Could not assign entry numbers');
   }
 
   function collectBookmarkNodes() {
@@ -922,7 +982,7 @@ function createSyncEngine(deps = {}) {
     if (typeof number === 'number' && number > 0) {
       const versions = get(KEYS.itemVersions, {}) || {};
       const ownNumber = versions['snapshot:snapshot'];
-      if (typeof ownNumber === 'number' && ownNumber > number) return false;
+      if (typeof ownNumber === 'number' && ownNumber >= number) return false;
     }
     const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
     const allSettings = getAllSettings() || {};
@@ -1146,15 +1206,10 @@ function createSyncEngine(deps = {}) {
     let pushed = 0;
     const allNumbers = [];
     for (const batch of batches) {
-      const encrypted = batch.map((entry) => syncCrypto.encryptEntry({
-        kind: entry.kind,
-        itemId: entry.itemId,
-        value: entry.value
-      }, keyHex));
-      const res = await pairRequest('entries', { entries: encrypted });
+      const res = await postEncryptedEntries(pairId, keyHex, deviceId, batch);
       if (res.unlinked) return { pushed, unlinked: true, numbers: allNumbers, tooLarge };
       if (res.relinkRequired) return { pushed, relinkRequired: true, numbers: allNumbers, tooLarge };
-      const numbers = validatePushNumbers(res.json, batch.length);
+      const numbers = Array.isArray(res.numbers) ? res.numbers : [];
       const versions = get(KEYS.itemVersions, {}) || {};
       const pushedIds = new Set();
       batch.forEach((entry, index) => {
@@ -1241,25 +1296,39 @@ function createSyncEngine(deps = {}) {
     const confirmWasPending = get(KEYS.confirmPending, false) === true;
     let hadEntries = false;
     let pulled = 0;
+    let skipped = 0;
     while (true) {
       const res = await pairRequest('entries/pull', { since, limit: ENTRY_BATCH_LIMIT });
-      if (res.unlinked) return { pulled, unlinked: true };
+      if (res.unlinked) return { pulled, skipped, unlinked: true };
       if (res.relinkRequired) return { pulled, relinkRequired: true };
       const page = validateEntriesPage(res.json, { since, limit: ENTRY_BATCH_LIMIT });
       const pieces = page.pieces;
       if (pieces.length === 0) break;
       let progressed = false;
       hadEntries = true;
+      setKnownEntryNumber(page.serverLast);
       set(KEYS.confirmPending, true);
       for (const piece of pieces) {
-        const payload = syncCrypto.decryptEntry(piece.data, keyHex);
-        if (payload && typeof payload === 'object') {
+        const decrypted = syncCrypto.decryptEntryDetailed(piece.data, keyHex, { pairId, number: piece.number });
+        if (!decrypted.ok) {
+          skipped += 1;
+          logSkippedEntry(piece.number, decrypted.reason);
+        } else {
+          const payload = decrypted.payload;
           if (payload.kind === 'snapshot') {
             const appliedSnapshot = await applySnapshot(payload.value, piece.number);
             if (appliedSnapshot !== false) pulled += 1;
+            else {
+              skipped += 1;
+              logSkippedEntry(piece.number, 'already applied');
+            }
           } else {
-            await applyEntry(payload, piece.number, { fromRemote: true });
-            pulled += 1;
+            const result = await applyEntry(payload, piece.number, { fromRemote: true });
+            if (result && result.applied) pulled += 1;
+            else {
+              skipped += 1;
+              logSkippedEntry(piece.number, (result && result.reason) || 'not applied');
+            }
           }
         }
         since = piece.number;
@@ -1274,14 +1343,14 @@ function createSyncEngine(deps = {}) {
     // idle sync while still retrying a confirm that failed earlier.
     if (hadEntries || confirmWasPending) {
       const confirm = await pairRequest('confirm', { upTo: since });
-      if (confirm.unlinked) return { pulled, unlinked: true };
+      if (confirm.unlinked) return { pulled, skipped, unlinked: true };
       if (confirm.relinkRequired) return { pulled, relinkRequired: true };
       validateConfirmResponse(confirm.json, since);
       set(KEYS.confirmPending, false);
     }
     if (get(KEYS.firstSyncDone, false) === true || pulled > 0) set(KEYS.lastSyncedAt, now());
     set(KEYS.unlinked, false);
-    return { pulled, lastApplied: since };
+    return { pulled, skipped, lastApplied: since };
   }
 
   function resetFirstSyncMetadata(clearChoice) {
@@ -1290,11 +1359,13 @@ function createSyncEngine(deps = {}) {
     set(KEYS.outbox, []);
     set(KEYS.itemVersions, {});
     set(KEYS.appliedNumber, 0);
+    set(KEYS.entryNumber, 0);
     set(KEYS.confirmPending, false);
     clearBaseline();
   }
 
   async function runFirstSyncSend() {
+    const pairId = get(KEYS.pairId, null);
     const keyHex = get(KEYS.key, null);
     if (!keyHex) return { ok: false, linked: false, reason: 'not_linked' };
     const deviceId = getDeviceId();
@@ -1352,14 +1423,9 @@ function createSyncEngine(deps = {}) {
       const pushBatch = async (rawEntries, label) => {
         if (!rawEntries || rawEntries.length === 0) return;
         throwIfCanceled();
-        const encrypted = rawEntries.map((entry) => syncCrypto.encryptEntry({
-          kind: entry.kind,
-          itemId: entry.itemId,
-          value: entry.value
-        }, keyHex));
         await yieldToLoop();
         throwIfCanceled();
-        const res = await pairRequest('entries', { entries: encrypted }, {
+        const res = await postEncryptedEntries(pairId, keyHex, deviceId, rawEntries, {
           signal: firstSyncAbort ? firstSyncAbort.signal : undefined
         });
         if (res.unlinked) {
@@ -1372,7 +1438,7 @@ function createSyncEngine(deps = {}) {
           error.relinkRequired = true;
           throw error;
         }
-        const numbers = validatePushNumbers(res.json, rawEntries.length);
+        const numbers = Array.isArray(res.numbers) ? res.numbers : [];
         const versions = get(KEYS.itemVersions, {}) || {};
         const baselineUpdates = new Map();
         rawEntries.forEach((entry, index) => {
@@ -1455,8 +1521,9 @@ function createSyncEngine(deps = {}) {
       }
 
       throwIfCanceled();
-      const markerEncrypted = syncCrypto.encryptEntry({ kind: 'first_sync_end', itemId: 'end', value: { done: true } }, keyHex);
-      const markerRes = await pairRequest('entries', { entries: [markerEncrypted] }, {
+      const markerRes = await postEncryptedEntries(pairId, keyHex, deviceId, [
+        { kind: 'first_sync_end', itemId: 'end', value: { done: true } }
+      ], {
         signal: firstSyncAbort ? firstSyncAbort.signal : undefined
       });
       if (markerRes.unlinked) {
@@ -1464,7 +1531,6 @@ function createSyncEngine(deps = {}) {
         return { ok: false, unlinked: true };
       }
       if (markerRes.relinkRequired) return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
-      validatePushNumbers(markerRes.json, 1);
 
       set(KEYS.firstSyncChoice, 'this');
       set(KEYS.firstSyncDone, true);
@@ -1541,6 +1607,7 @@ function createSyncEngine(deps = {}) {
   }
 
   async function runFirstSyncReceive(choice) {
+    const pairId = get(KEYS.pairId, null);
     const keyHex = get(KEYS.key, null);
     if (!keyHex) return { ok: false, linked: false, reason: 'not_linked' };
     const deviceId = getDeviceId();
@@ -1559,6 +1626,7 @@ function createSyncEngine(deps = {}) {
     let piecesProcessed = 0;
     let totalPieces = null;
     let lastNumber = 0;
+    let skipped = 0;
     let since = Number(get(KEYS.appliedNumber, 0)) || 0;
     let stagedEntryCount = 0;
     let stagedByteCount = 0;
@@ -1592,17 +1660,21 @@ function createSyncEngine(deps = {}) {
       updateStagedStats(0, 0);
     }
 
-    function stageEntry(kind, itemId, payload) {
+    function stageEntry(kind, itemId, payload, number) {
       const map = staged[kind];
       const existing = map.get(itemId);
+      if (existing && typeof existing.number === 'number' && typeof number === 'number' && existing.number >= number) {
+        return false;
+      }
       const bytes = stagedPayloadSize(payload);
       const nextCount = stagedEntryCount + (existing ? 0 : 1);
       const nextBytes = stagedByteCount - (existing ? existing.bytes : 0) + bytes;
       if (nextCount > firstSyncMaxStagedEntries || nextBytes > firstSyncMaxStagedBytes) {
         throw tooMuchDataError();
       }
-      map.set(itemId, { payload, bytes });
+      map.set(itemId, { payload, number, bytes });
       updateStagedStats(nextCount, nextBytes);
+      return true;
     }
 
     function stageSnapshot(payload, number) {
@@ -1673,6 +1745,7 @@ function createSyncEngine(deps = {}) {
         const page = validateEntriesPage(res.json, { since, limit: FIRST_SYNC_ENTRY_BATCH });
         const serverLast = page.serverLast;
         const pieces = page.pieces;
+        setKnownEntryNumber(serverLast);
         if (totalPieces === null) totalPieces = serverLast;
         else totalPieces = Math.max(piecesProcessed, serverLast);
         if (pieces.length === 0) break;
@@ -1681,8 +1754,12 @@ function createSyncEngine(deps = {}) {
           throwIfCanceled();
           const chunk = pieces.slice(i, i + FIRST_SYNC_DECRYPT_CHUNK);
           for (const piece of chunk) {
-            const payload = syncCrypto.decryptEntry(piece.data, keyHex);
-            if (payload && typeof payload === 'object') {
+            const decrypted = syncCrypto.decryptEntryDetailed(piece.data, keyHex, { pairId, number: piece.number });
+            if (!decrypted.ok) {
+              skipped += 1;
+              logSkippedEntry(piece.number, decrypted.reason);
+            } else {
+              const payload = decrypted.payload;
               if (payload.kind === 'snapshot') {
                 stageSnapshot(payload, piece.number);
                 markerSeen = true;
@@ -1690,7 +1767,10 @@ function createSyncEngine(deps = {}) {
                 markerSeen = true;
               } else if (staged[payload.kind] && typeof payload.itemId === 'string') {
                 if (payload.kind !== 'settings' || isSyncableSettingKey(payload.itemId)) {
-                  stageEntry(payload.kind, payload.itemId, payload);
+                  if (!stageEntry(payload.kind, payload.itemId, payload, piece.number)) {
+                    skipped += 1;
+                    logSkippedEntry(piece.number, 'already applied');
+                  }
                 }
               }
             }
@@ -1771,7 +1851,9 @@ function createSyncEngine(deps = {}) {
         validateConfirmResponse(confirm.json, confirmUpTo);
         set(KEYS.confirmPending, false);
         set(KEYS.lastError, null);
-        const summary = 'Starting copy received.';
+        const summary = skipped > 0
+          ? `Starting copy received. Skipped ${skipped} unreadable entries.`
+          : 'Starting copy received.';
         emitProgress({
           stage: 'done',
           stageLabel: 'Done',
@@ -1943,7 +2025,8 @@ function createSyncEngine(deps = {}) {
         importedExtensions: [],
         snapshot: true
       });
-      const summary = `Received ${history.length} history items, ${nodes.size} bookmarks, ${finalPins.length} pinned sites, and ${extensions.length} extensions.`;
+      let summary = `Received ${history.length} history items, ${nodes.size} bookmarks, ${finalPins.length} pinned sites, and ${extensions.length} extensions.`;
+      if (skipped > 0) summary += ` Skipped ${skipped} unreadable entries.`;
       emitProgress({
         stage: 'done',
         stageLabel: 'Done',
@@ -2184,6 +2267,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.baseline, null);
     set(KEYS.itemVersions, {});
     set(KEYS.appliedNumber, 0);
+    set(KEYS.entryNumber, 0);
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
     clearFirstSyncResume();
@@ -2269,6 +2353,7 @@ function createSyncEngine(deps = {}) {
       set(KEYS.itemVersions, {});
       set(KEYS.outbox, []);
       set(KEYS.appliedNumber, 0);
+      set(KEYS.entryNumber, 0);
       set(KEYS.firstSyncChoice, 'this');
       set(KEYS.firstSyncDone, false);
       set(KEYS.lastError, null);
@@ -2279,6 +2364,7 @@ function createSyncEngine(deps = {}) {
       clearBaseline();
       set(KEYS.itemVersions, {});
       set(KEYS.appliedNumber, 0);
+      set(KEYS.entryNumber, 0);
       set(KEYS.lastError, null);
     } else {
       throw new Error('Unknown first sync choice');

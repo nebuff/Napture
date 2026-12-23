@@ -31,7 +31,11 @@ describe('Napture Sync response validation', () => {
     await a.engine.syncNow();
 
     const since = b.settings.sync_applied_number;
-    const data = syncCrypto.encryptEntry({ kind: 'settings', itemId: 'theme', value: 'light' }, a.settings.sync_key);
+    const data = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'light' },
+      a.settings.sync_key,
+      { pairId: a.settings.sync_pair_id, itemId: 'theme', number: since + 1 }
+    );
     const badPages = [
       { entries: [{ number: '2', data }], hasMore: false, lastEntryNumber: since + 2 },
       { entries: [{ number: 2.5, data }], hasMore: false, lastEntryNumber: since + 2 },
@@ -71,7 +75,11 @@ describe('Napture Sync response validation', () => {
     await a.engine.syncNow();
 
     const since = b.settings.sync_applied_number;
-    const data = syncCrypto.encryptEntry({ kind: 'settings', itemId: 'theme', value: 'light' }, a.settings.sync_key);
+    const data = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'light' },
+      a.settings.sync_key,
+      { pairId: a.settings.sync_pair_id, itemId: 'theme', number: since + 1 }
+    );
     let firstGet = true;
     server.setIntercept(async (info) => {
       if (firstGet && info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {

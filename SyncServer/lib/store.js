@@ -267,17 +267,44 @@ class SyncStore {
     const pair = this.getPairForDevice(pairId, deviceId);
     if (!pair) return null;
     if (pair.devices.length < 2) return { error: 'NOT_LINKED' };
+    const current = pair.lastEntryNumber || 0;
+    const numbered = entries.filter((entry) => entry && typeof entry === 'object');
+    if (numbered.length > 0 && numbered.length !== entries.length) {
+      return { error: 'BAD_REQUEST' };
+    }
     const now = this.now();
     const numbers = [];
-    for (const data of entries) {
-      pair.lastEntryNumber = (pair.lastEntryNumber || 0) + 1;
-      pair.pieces.push({
-        number: pair.lastEntryNumber,
-        deviceId,
-        data,
-        seenBy: [deviceId]
-      });
-      numbers.push(pair.lastEntryNumber);
+    if (numbered.length === entries.length) {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (typeof entry.data !== 'string' || !entry.data || !Number.isInteger(entry.number) || entry.number <= 0) {
+          return { error: 'BAD_REQUEST' };
+        }
+        if (entry.number !== current + i + 1) {
+          return { error: 'number_conflict', lastEntryNumber: current };
+        }
+      }
+      for (const entry of entries) {
+        pair.lastEntryNumber = entry.number;
+        pair.pieces.push({
+          number: entry.number,
+          deviceId,
+          data: entry.data,
+          seenBy: [deviceId]
+        });
+        numbers.push(entry.number);
+      }
+    } else {
+      for (const data of entries) {
+        pair.lastEntryNumber = (pair.lastEntryNumber || 0) + 1;
+        pair.pieces.push({
+          number: pair.lastEntryNumber,
+          deviceId,
+          data,
+          seenBy: [deviceId]
+        });
+        numbers.push(pair.lastEntryNumber);
+      }
     }
     pair.lastUsedAt = now;
     this._save();

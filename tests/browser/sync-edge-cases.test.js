@@ -573,6 +573,7 @@ describe('Napture Sync edge cases', () => {
     const pairId = a.settings.sync_pair_id;
     const key = a.settings.sync_key;
     const deviceA = a.settings.sync_device_id;
+    const start = server.store.data.pairs[pairId].lastEntryNumber || 0;
     const entries = [
       { kind: 'settings', itemId: 'sitePermissions', value: { 'https://x.example': { camera: true } } },
       { kind: 'settings', itemId: 'sync_server_url', value: 'https://other.example/api' },
@@ -580,7 +581,11 @@ describe('Napture Sync edge cases', () => {
       { kind: 'settings', itemId: 'bookmarks_last_modified', value: 1 },
       { kind: 'settings', itemId: '__proto__', value: { polluted: true } },
       { kind: 'settings', itemId: 'theme', value: 'light' }
-    ].map((entry) => syncCrypto.encryptEntry(entry, key));
+    ].map((entry, index) => syncCrypto.encryptEntry(entry, key, {
+      pairId,
+      itemId: entry.itemId,
+      number: start + index + 1
+    }));
     server.store.addEntries(pairId, deviceA, entries);
 
     const res = await b.engine.syncNow();

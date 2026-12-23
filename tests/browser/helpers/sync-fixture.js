@@ -89,7 +89,11 @@ function makeFakeServer(options = {}) {
       }
       const result = store.addEntries(auth.pairId, auth.deviceId, body.entries);
       if (!result) return jsonResponse(410, { error: 'pair_gone' });
-      if (result.error) return jsonResponse(409, { error: result.error });
+      if (result.error) {
+        const payload = { error: result.error };
+        if (typeof result.lastEntryNumber === 'number') payload.lastEntryNumber = result.lastEntryNumber;
+        return jsonResponse(result.error === 'BAD_REQUEST' ? 400 : 409, payload);
+      }
       return jsonResponse(200, result);
     }
     if (pathname === '/api/entries/pull' && method === 'POST') {

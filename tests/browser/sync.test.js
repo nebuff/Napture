@@ -104,7 +104,11 @@ function makeFakeServer(options = {}) {
       }
       const result = store.addEntries(auth.pairId, auth.deviceId, body.entries);
       if (!result) return jsonResponse(410, { error: 'pair_gone' });
-      if (result.error) return jsonResponse(409, { error: result.error });
+      if (result.error) {
+        const payload = { error: result.error };
+        if (typeof result.lastEntryNumber === 'number') payload.lastEntryNumber = result.lastEntryNumber;
+        return jsonResponse(result.error === 'BAD_REQUEST' ? 400 : 409, payload);
+      }
       return jsonResponse(200, result);
     }
     if (pathname === '/api/entries/pull' && method === 'POST') {
@@ -294,21 +298,23 @@ describe('Napture Sync client encryption', () => {
       itemId: 'b-1',
       value: { id: 'b-1', type: 'link', title: 'Secret Title', url: 'https://private.example' }
     };
-    const encrypted = syncCrypto.encryptEntry(entry, key);
+    const binding = { pairId: 'pair-abc', itemId: 'b-1', number: 7 };
+    const encrypted = syncCrypto.encryptEntry(entry, key, binding);
     expect(typeof encrypted).toBe('string');
     expect(encrypted).not.toContain('Secret Title');
     expect(encrypted).not.toContain('private.example');
     expect(encrypted).not.toContain(key);
-    expect(syncCrypto.decryptEntry(encrypted, key)).toEqual(entry);
-    expect(syncCrypto.decryptEntry(encrypted, syncCrypto.deriveKey(code, 'other-pair'))).toBeNull();
+    expect(syncCrypto.decryptEntry(encrypted, key, binding)).toEqual(entry);
+    expect(syncCrypto.decryptEntry(encrypted, syncCrypto.deriveKey(code, 'other-pair'), binding)).toBeNull();
   });
 
   test('returns null for tampered ciphertext', () => {
     const key = syncCrypto.deriveKey(syncCrypto.generateLinkCode(), 'pair-abc');
-    const encrypted = syncCrypto.encryptEntry({ hello: 'world' }, key);
+    const binding = { pairId: 'pair-abc', itemId: 'b-1', number: 2 };
+    const encrypted = syncCrypto.encryptEntry({ hello: 'world' }, key, binding);
     const parsed = JSON.parse(encrypted);
     parsed.ciphertext = 'AAAA' + parsed.ciphertext.slice(4);
-    expect(syncCrypto.decryptEntry(JSON.stringify(parsed), key)).toBeNull();
+    expect(syncCrypto.decryptEntry(JSON.stringify(parsed), key, binding)).toBeNull();
   });
 });
 
@@ -982,6 +988,203 @@ describe('Napture Sync request identity', () => {
     server.fault = null;
     const retry = await b.engine.syncNow();
     expect(retry.ok).toBe(true);
+  });
+});
+
+describe('Napture Sync entry binding', () => {
+  let server;
+  beforeEach(() => {
+    server = makeFakeServer();
+  });
+  afterEach(() => {
+    server.cleanup();
+  });
+
+  function plantPiece(pairId, deviceId, number, data) {
+    const pair = server.store.data.pairs[pairId];
+    pair.pieces.push({ number, deviceId, data, seenBy: [deviceId] });
+    pair.lastEntryNumber = Math.max(pair.lastEntryNumber || 0, number);
+    server.store._save();
+  }
+
+  async function readyPair() {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    const pairId = a.settings.sync_pair_id;
+    const pair = server.store.data.pairs[pairId];
+    return {
+      a,
+      b,
+      pairId,
+      key: a.settings.sync_key,
+      deviceA: a.settings.sync_device_id,
+      lastNumber: pair.lastEntryNumber || 0
+    };
+  }
+
+  test('applies a normal bound entry and reports no skipped entries', async () => {
+    const { a, b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const data = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'light' },
+      key,
+      { pairId, itemId: 'theme', number }
+    );
+    plantPiece(pairId, deviceA, number, data);
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(true);
+    expect(res.pull.pulled).toBe(1);
+    expect(res.pull.skipped).toBe(0);
+    expect(b.settings.theme).toBe('light');
+    expect(a.settings.theme).toBe('dark');
+  });
+
+  test('skips an entry whose bound item id does not match its payload', async () => {
+    const { b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const data = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'moved' },
+      key,
+      { pairId, itemId: 'homeUrl', number }
+    );
+    plantPiece(pairId, deviceA, number, data);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await b.engine.syncNow();
+      expect(res.ok).toBe(true);
+      expect(res.pull.pulled).toBe(0);
+      expect(res.pull.skipped).toBe(1);
+      expect(b.settings.theme).toBe('dark');
+      expect(b.settings.homeUrl).toBeUndefined();
+      expect(warn.mock.calls.some((call) => String(call[0]).includes('Skipped entry'))).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('skips an entry moved to another item in its envelope', async () => {
+    const { b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const encrypted = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'moved' },
+      key,
+      { pairId, itemId: 'theme', number }
+    );
+    const envelope = JSON.parse(encrypted);
+    envelope.itemId = 'homeUrl';
+    plantPiece(pairId, deviceA, number, JSON.stringify(envelope));
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(true);
+    expect(res.pull.skipped).toBe(1);
+    expect(b.settings.theme).toBe('dark');
+    expect(b.settings.homeUrl).toBeUndefined();
+  });
+
+  test('skips an entry with a changed entry number', async () => {
+    const { b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const data = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'renumbered' },
+      key,
+      { pairId, itemId: 'theme', number }
+    );
+    plantPiece(pairId, deviceA, number + 1, data);
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(true);
+    expect(res.pull.skipped).toBe(1);
+    expect(b.settings.theme).toBe('dark');
+  });
+
+  test('skips an entry with a changed pair id', async () => {
+    const { b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const data = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'other-pair' },
+      key,
+      { pairId: 'ffffffffffffffffffffffffffffffff', itemId: 'theme', number }
+    );
+    plantPiece(pairId, deviceA, number, data);
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(true);
+    expect(res.pull.skipped).toBe(1);
+    expect(b.settings.theme).toBe('dark');
+  });
+
+  test('ignores a replayed entry and an entry older than the newest applied one', async () => {
+    const { b, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const first = await b.engine.applyEntry(
+      { kind: 'settings', itemId: 'theme', value: 'dark' },
+      number,
+      { fromRemote: true }
+    );
+    expect(first.applied).toBe(true);
+    const replay = await b.engine.applyEntry(
+      { kind: 'settings', itemId: 'theme', value: 'replayed' },
+      number,
+      { fromRemote: true }
+    );
+    expect(replay).toMatchObject({ applied: false, reason: 'duplicate' });
+    const older = await b.engine.applyEntry(
+      { kind: 'settings', itemId: 'theme', value: 'older' },
+      number - 1,
+      { fromRemote: true }
+    );
+    expect(older).toMatchObject({ applied: false, reason: 'conflict_lost' });
+    expect(b.settings.theme).toBe('dark');
+  });
+
+  test('skips an entry with missing bound data and keeps local data', async () => {
+    const { b, pairId, key, deviceA, lastNumber } = await readyPair();
+    const number = lastNumber + 1;
+    const valid = syncCrypto.encryptEntry(
+      { kind: 'settings', itemId: 'theme', value: 'old' },
+      key,
+      { pairId, itemId: 'theme', number }
+    );
+    const parsed = JSON.parse(valid);
+    const oldEntry = JSON.stringify({ v: 1, iv: parsed.iv, ciphertext: parsed.ciphertext, tag: parsed.tag });
+    plantPiece(pairId, deviceA, number, oldEntry);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await b.engine.syncNow();
+      expect(res.ok).toBe(true);
+      expect(res.pull.pulled).toBe(0);
+      expect(res.pull.skipped).toBe(1);
+      expect(b.settings.theme).toBe('dark');
+      expect(warn.mock.calls.some((call) => String(call[0]).includes('missing bound data'))).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('notes skipped entries in the first sync summary', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await linkPair(a, b, server);
+    a.engine.chooseFirstSync('this');
+    await a.engine.syncNow();
+    const pairId = a.settings.sync_pair_id;
+    const key = a.settings.sync_key;
+    const deviceA = a.settings.sync_device_id;
+    const last = server.store.data.pairs[pairId].lastEntryNumber || 0;
+    plantPiece(pairId, deviceA, last + 1, JSON.stringify({ v: 1, iv: '', ciphertext: '', tag: '' }));
+    const progress = [];
+    b.engine.setFirstSyncProgressListener((data) => progress.push({ ...data }));
+    b.engine.chooseFirstSync('other');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await b.engine.syncNow();
+      expect(res.ok).toBe(true);
+      expect(b.settings.theme).toBe('dark');
+      const done = progress.find((item) => item.stage === 'done');
+      expect(done.summary).toContain('Skipped 1 unreadable entries.');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
