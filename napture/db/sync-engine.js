@@ -9,6 +9,27 @@
 const crypto = require('crypto');
 const os = require('os');
 const syncCrypto = require('./sync-crypto');
+const { buildUserAgent } = require('../user-agent');
+
+let declaredVersions = null;
+try {
+  declaredVersions = require('../../versions.json');
+} catch (e) {}
+
+// Same builder the browser uses for its own pages. The sync client always
+// identifies itself as Napture with its version, host and OS.
+function defaultSyncUserAgent() {
+  let appVersion = '';
+  try {
+    const electron = require('electron');
+    if (electron && electron.app && typeof electron.app.getVersion === 'function') {
+      appVersion = electron.app.getVersion();
+    }
+  } catch (e) {}
+  const version = (declaredVersions && declaredVersions.napture) || appVersion || '';
+  const chromiumVersion = process.versions.chrome || (declaredVersions && declaredVersions.chromiumVersion) || undefined;
+  return buildUserAgent({ chromiumVersion, version, includeNapture: true });
+}
 
 const DEFAULT_SERVER_URL = 'https://sync.napture.xyz/api';
 const FIRST_SYNC_ENTRY_BATCH = 100;
@@ -380,6 +401,19 @@ function createSyncEngine(deps = {}) {
   // Development-only override set from the dev console. It is never written to
   // the settings store, so a test server address disappears when the app closes.
   let serverUrlOverride = null;
+  let userAgentProvider = typeof deps.getUserAgent === 'function' ? deps.getUserAgent : null;
+  let cachedDefaultUserAgent = null;
+
+  function getUserAgent() {
+    if (userAgentProvider) {
+      try {
+        const value = userAgentProvider();
+        if (typeof value === 'string' && value) return value;
+      } catch (e) {}
+    }
+    if (!cachedDefaultUserAgent) cachedDefaultUserAgent = defaultSyncUserAgent();
+    return cachedDefaultUserAgent;
+  }
 
   // Progress and cancellation for the batched first sync.
   let progressListener = typeof deps.onProgress === 'function' ? deps.onProgress : () => {};
@@ -530,7 +564,13 @@ function createSyncEngine(deps = {}) {
 
   async function request(method, requestPath, body, options = {}) {
     const url = getServerUrl() + requestPath;
-    const init = { method, headers: { Accept: 'application/json' } };
+    const init = {
+      method,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': getUserAgent()
+      }
+    };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
@@ -1718,6 +1758,19 @@ function createSyncEngine(deps = {}) {
     extensionsAdapter = adapter || null;
   }
 
+  function setUserAgentProvider(fn) {
+    userAgentProvider = typeof fn === 'function' ? fn : null;
+  }
+
+  async function checkHealth() {
+    try {
+      const res = await request('GET', '/healthz');
+      return { ok: !!(res && res.ok), status: res ? res.status : 0 };
+    } catch (e) {
+      return { ok: false, status: 0, error: (e && e.message) || 'Health check failed' };
+    }
+  }
+
   return {
     keys: KEYS,
     getDeviceId,
@@ -1744,6 +1797,8 @@ function createSyncEngine(deps = {}) {
     startBackgroundSync,
     stopBackgroundSync,
     setExtensionsAdapter,
+    setUserAgentProvider,
+    checkHealth,
     cancelFirstSync,
     getFirstSyncProgress: () => lastProgress,
     setFirstSyncProgressListener: (fn) => { progressListener = typeof fn === 'function' ? fn : () => {}; },
