@@ -1,0 +1,128 @@
+# Flatpak manifest for Napture.
+#
+# Builds the app from the checked-out git tree with electron-builder and the
+# castlabs Electron 46 build that package.json pins (same Widevine support as
+# the other Linux packages). The Electron2 BaseApp carries zypak so Chromium's
+# sandbox works inside the Flatpak sandbox.
+#
+# Runtime branch: org.freedesktop.Platform 26.08. Electron 46 bundles a
+# Chromium that needs the 25.08+/26.08 Freedesktop runtimes, and the
+# org.electronjs.Electron2.BaseApp 26.08 branch is built on the same runtime.
+#
+# Before Flathub submission, replace the `type: dir` source with a pinned git
+# source (see README.md).
+
+id: xyz.napture.Napture
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+command: napture
+separate-locales: false
+finish-args:
+  # Display, GPU and IPC
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Network
+  - --share=network
+  # Microphone through PulseAudio; camera goes through the Camera portal
+  - --socket=pulseaudio
+  # Downloads folder only. Uploads, save dialogs, downloaded files, folders,
+  # notifications and camera go through xdg-desktop-portal. No home or host
+  # filesystem access.
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.Notifications
+  # Electron/GTK use the portals for file pickers and save dialogs.
+  - --env=GTK_USE_PORTAL=1
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+
+build-options:
+  append-path: /usr/lib/sdk/node24/bin
+  env:
+    NPM_CONFIG_LOGLEVEL: info
+
+modules:
+  - name: napture
+    buildsystem: simple
+    build-options:
+      env:
+        # Offline npm cache from generated-sources.json and the seeded castlabs
+        # Electron archive that electron-builder looks up below this cache.
+        XDG_CACHE_HOME: /run/build/napture/flatpak-node/cache
+        npm_config_cache: /run/build/napture/flatpak-node/npm-cache
+        npm_config_offline: 'true'
+    build-commands:
+      # Dependencies are installed offline. better-sqlite3 ships N-API prebuilds
+      # for x64 and arm64 (and electron-builder has npmRebuild: false), so no
+      # native rebuild or install script is needed.
+      - npm ci --ignore-scripts --offline
+      # electron-builder reads the castlabs Electron zip and SHASUMS256.txt
+      # from XDG_CACHE_HOME/electron. The arch arguments come from
+      # flatpak-node-generator. The result is dist/linux-unpacked.
+      - |
+        . flatpak-node/electron-builder-arch-args.sh
+        npx electron-builder --linux --dir --publish never $ELECTRON_BUILDER_ARCH_ARGS
+      - cp -a dist/linux-unpacked /app/main
+      # Chromium runs with its sandbox through zypak; never use --no-sandbox.
+      - install -Dm755 napture-flatpak /app/bin/napture
+      - install -Dm644 xyz.napture.Napture.desktop /app/share/applications/xyz.napture.Napture.desktop
+      - install -Dm644 xyz.napture.Napture.metainfo.xml /app/share/metainfo/xyz.napture.Napture.metainfo.xml
+      - install -Dm644 napture/build/icons/16x16.png /app/share/icons/hicolor/16x16/apps/xyz.napture.Napture.png
+      - install -Dm644 napture/build/icons/32x32.png /app/share/icons/hicolor/32x32/apps/xyz.napture.Napture.png
+      - install -Dm644 napture/build/icons/48x48.png /app/share/icons/hicolor/48x48/apps/xyz.napture.Napture.png
+      - install -Dm644 napture/build/icons/64x64.png /app/share/icons/hicolor/64x64/apps/xyz.napture.Napture.png
+      - install -Dm644 napture/build/icons/128x128.png /app/share/icons/hicolor/128x128/apps/xyz.napture.Napture.png
+      - install -Dm644 napture/build/icons/256x256.png /app/share/icons/hicolor/256x256/apps/xyz.napture.Napture.png
+      - install -Dm644 napture/build/icons/512x512.png /app/share/icons/hicolor/512x512/apps/xyz.napture.Napture.png
+    sources:
+      # Local builds take the current git checkout. For Flathub, replace this
+      # entry with:
+      # - type: git
+      #   url: https://github.com/nebuff/Napture.git
+      #   commit: <full commit sha>
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - node_modules
+          - dist
+          - build-dir
+          - .flatpak-builder
+          - flatpak/build-dir
+          - flatpak/.flatpak-builder
+      - type: file
+        path: napture-flatpak
+      - type: file
+        path: xyz.napture.Napture.desktop
+      - type: file
+        path: xyz.napture.Napture.metainfo.xml
+      # Castlabs Electron 46.0.0-alpha.15+wvcus (matches electronVersion and
+      # electronDownload.mirror in package.json). electron-builder reads these
+      # from XDG_CACHE_HOME/electron; the folder name is the sha256 of the
+      # release download URL, as used by @electron/get.
+      - type: file
+        url: https://github.com/castlabs/electron-releases/releases/download/v46.0.0-alpha.15%2Bwvcus/SHASUMS256.txt
+        sha256: 661df0d954a42fe2abaeebda1cc26d558b2630cefbb789a02d4bd4d9a92d6036
+        dest: flatpak-node/cache/electron
+        dest-filename: SHASUMS256.txt-46.0.0-alpha.15+wvcus
+      - type: file
+        url: https://github.com/castlabs/electron-releases/releases/download/v46.0.0-alpha.15%2Bwvcus/electron-v46.0.0-alpha.15+wvcus-linux-x64.zip
+        sha256: 03e6dbcc2108914e3ab963494f9b4a5d85208a227236f0414d4c25ed9f4d3fa8
+        dest: flatpak-node/cache/electron/6c9b3588dc4282308dab464799dfbda1a593723509ea9b25c5340773f56a11c6
+        dest-filename: electron-v46.0.0-alpha.15+wvcus-linux-x64.zip
+        only-arches:
+          - x86_64
+      - type: file
+        url: https://github.com/castlabs/electron-releases/releases/download/v46.0.0-alpha.15%2Bwvcus/electron-v46.0.0-alpha.15+wvcus-linux-arm64.zip
+        sha256: 1a3abec14ffc21419686f5bd2b7075a26933bb897c1c54b26efad211f745f8e3
+        dest: flatpak-node/cache/electron/6c9b3588dc4282308dab464799dfbda1a593723509ea9b25c5340773f56a11c6
+        dest-filename: electron-v46.0.0-alpha.15+wvcus-linux-arm64.zip
+        only-arches:
+          - aarch64
+      # Offline npm cache and helper scripts generated from package-lock.json.
+      - generated-sources.json

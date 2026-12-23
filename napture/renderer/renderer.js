@@ -8349,7 +8349,7 @@ if (updateRestartBtn) {
   });
 }
 
-function checkUpdates() {
+function runUpdateCheck() {
   if (window.naptureAPI && window.naptureAPI.checkForUpdates) {
     window.naptureAPI.checkForUpdates().then(res => {
       latestUpdateCheck = res || null;
@@ -8377,6 +8377,32 @@ function checkUpdates() {
       updateActivityCardsVisibility();
     });
   }
+}
+
+function checkUpdates() {
+  const api = window.naptureAPI;
+  if (!api || !api.checkForUpdates) return;
+  // Flatpak builds are updated by Flatpak, so the sidebar update card stays
+  // hidden and no update request is sent.
+  if (typeof api.isFlatpak === 'function') {
+    let flatpakResult = null;
+    try {
+      flatpakResult = api.isFlatpak();
+    } catch (e) {}
+    if (flatpakResult && typeof flatpakResult.then === 'function') {
+      flatpakResult.then((flatpak) => {
+        if (flatpak) {
+          isUpdateAvailable = false;
+          if (updateCard) updateCard.classList.add('hidden');
+          updateActivityCardsVisibility();
+          return;
+        }
+        runUpdateCheck();
+      }).catch(() => runUpdateCheck());
+      return;
+    }
+  }
+  runUpdateCheck();
 }
 
 if (window.naptureAPI && window.naptureAPI.onUpdateDownloadState) {

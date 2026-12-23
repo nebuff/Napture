@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Napture
+Comment=Fast, modern, lightweight desktop web browser
+Exec=napture %U
+Icon=xyz.napture.Napture
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/about;x-scheme-handler/unknown;
+StartupNotify=true
+StartupWMClass=Napture

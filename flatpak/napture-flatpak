@@ -1,0 +1,4 @@
+#!/bin/sh
+# Chromium's sandbox needs zypak inside the Flatpak sandbox. zypak-wrapper.sh
+# comes from org.electronjs.Electron2.BaseApp. Never pass --no-sandbox.
+exec zypak-wrapper.sh /app/main/napture "$@"

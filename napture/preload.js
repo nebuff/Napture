@@ -124,6 +124,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     return () => ipcRenderer.removeListener('pinned-tabs-shared', subscription);
   },
   syncBookmarkTabs: (ids) => ipcRenderer.send('sync-bookmark-tabs', ids),
+  isFlatpak: () => ipcRenderer.invoke('is-flatpak'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   getWhatsNewCardState: () => ipcRenderer.invoke('whats-new:get-card-state'),
   dismissWhatsNewCard: () => ipcRenderer.invoke('whats-new:dismiss-card'),

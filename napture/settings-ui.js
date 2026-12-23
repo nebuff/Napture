@@ -312,6 +312,7 @@ const { cspMeta, napturePageCsp } = require('./internal-page-csp');
 
 function buildSettingsPage(options = {}) {
   const devMode = options && options.devMode === true;
+  const flatpak = options && options.flatpak === true;
   const stored = getAllSettings();
   const defaults = getDefaultSettings();
   const settings = { ...defaults, ...stored };
@@ -408,6 +409,7 @@ function buildSettingsPage(options = {}) {
 
   const PAGE_DATA_JSON = JSON.stringify({
     devMode: devMode,
+    flatpak: flatpak,
     containers_no_sites: t('containers_no_sites'),
     containers_no_containers: t('containers_no_containers'),
     extension_remove_btn: t('extension_remove_btn'),
@@ -3065,14 +3067,14 @@ function buildSettingsPage(options = {}) {
                   ${aboutProduct}
                   <span class="update-version-badge">v${plainVersion}</span>
                 </div>
-                <div class="row-desc" id="update-card-status">${t('about_desc')}</div>
+                <div class="row-desc" id="update-card-status">${flatpak ? t('updates_managed_by_flatpak') : t('about_desc')}</div>
               </div>
-              <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-check-update">
+              ${flatpak ? '' : `<button class="btn nb-btn btn-primary nb-btn--primary" id="btn-check-update">
                 <svg class="update-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle; margin-right: 6px;">
                   <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
                 </svg>
                 <span id="btn-check-update-text">${t('check_updates_btn')}</span>
-              </button>
+              </button>`}
             </div>
             <div class="update-release-notes" id="update-card-notes" style="display: none;"></div>
             <div class="update-progress-container" id="update-card-progress" style="display: none; margin-top: 12px; width: 100%;">
@@ -3084,7 +3086,7 @@ function buildSettingsPage(options = {}) {
                 <div id="update-progress-bar-inner" style="width: 0%; height: 100%; background: var(--accent); transition: width 0.2s ease;"></div>
               </div>
             </div>
-            <div class="card-row" style="border-top: 1px solid var(--border-color);">
+            ${flatpak ? '' : `<div class="card-row" style="border-top: 1px solid var(--border-color);">
               <div class="row-info">
                 <div class="row-label">${t('update_channel')}</div>
                 <div class="row-desc" id="update-channel-desc">${t('update_channel_desc')}</div>
@@ -3100,7 +3102,7 @@ function buildSettingsPage(options = {}) {
                 <div class="row-desc">${t('auto_download_updates_desc')}</div>
               </div>
               ${elements.switchControl({ id: 'setting-autoDownloadUpdates', checked: settings.autoDownloadUpdates !== false })}
-            </div>
+            </div>`}
           </div>
 
           <!-- Widevine DRM Status -->

@@ -1539,6 +1539,7 @@ if (isInternalPage()) {
       warmupTab: (data) => ipcRenderer.send('warmup-tab', data),
       syncPinnedTabs: (ids) => ipcRenderer.send('sync-pinned-tabs', ids),
       syncBookmarkTabs: (ids) => ipcRenderer.send('sync-bookmark-tabs', ids),
+      isFlatpak: () => ipcRenderer.invoke('is-flatpak'),
       checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
       installUpdate: () => ipcRenderer.invoke('install-update'),
       cancelUpdate: () => ipcRenderer.invoke('cancel-update'),

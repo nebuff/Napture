@@ -36,6 +36,7 @@ const {
   addRunFolderCleanup,
   removeLegacyUpdaterLog
 } = require('../updater-workdir');
+const { isFlatpak, FLATPAK_UPDATES_MESSAGE } = require('../flatpak');
 
 // Old builds kept one updater log at a fixed path in the temp folder. Clear it
 // on startup so the leftover file does not stay on the machine. This has to run
@@ -173,6 +174,11 @@ function detectInstallKind() {
   return cachedInstallKind;
 }
 
+// Flatpak updates the app itself, so every in-app updater path is disabled.
+function updatesDisabledByFlatpak() {
+  return isFlatpak(process.env, fs.existsSync);
+}
+
 function computeInstallKind() {
   if (!app.isPackaged) return null;
 
@@ -188,7 +194,7 @@ function computeInstallKind() {
 
   if (process.env.APPIMAGE) return 'appimage';
   // Sandboxed builds are updated by their store; never hand them a package.
-  if (process.env.SNAP || process.env.FLATPAK_ID || fs.existsSync('/.flatpak-info')) return 'sandbox';
+  if (process.env.SNAP || updatesDisabledByFlatpak()) return 'sandbox';
 
   // rpm and deb packages are owned by the system package manager.
   const execPath = process.execPath;
@@ -245,9 +251,26 @@ function syncUpdateChannel() {
   return channel;
 }
 
+ipcMain.handle('is-flatpak', () => updatesDisabledByFlatpak());
+
 ipcMain.handle('check-for-updates', async () => {
   const channel = syncUpdateChannel();
   const currentVersion = app.getVersion();
+
+  // Flatpak installs and updates the app. No check, download or install runs.
+  if (updatesDisabledByFlatpak()) {
+    stopBackgroundUpdate();
+    latestUpdateInfo = null;
+    return {
+      updateAvailable: false,
+      channel,
+      currentVersion,
+      flatpak: true,
+      updatesDisabled: true,
+      updateMessage: FLATPAK_UPDATES_MESSAGE,
+      background_download: publicBackgroundDownloadState(null)
+    };
+  }
 
   // The dev console can arm a fake release. Returning it here keeps every check
   // surface (Settings, the update card) on the same path as a real update.
@@ -768,6 +791,10 @@ function startBackgroundUpdateTask(info) {
 }
 
 function ensureBackgroundUpdateDownload(info) {
+  if (updatesDisabledByFlatpak()) {
+    stopBackgroundUpdate();
+    return null;
+  }
   if (!info || info.manual || info.dev || !info.download_url || !/^https?:\/\//i.test(info.download_url) || !autoDownloadUpdatesEnabled()) {
     stopBackgroundUpdate();
     return null;
@@ -793,6 +820,7 @@ function ensureBackgroundUpdateDownload(info) {
 // popup. Turning it off stops the transfer and closes the popup; it never
 // installs anything. Turning it on starts (or reuses) the background download.
 function applyAutoDownloadSetting() {
+  if (updatesDisabledByFlatpak()) return false;
   if (!autoDownloadUpdatesEnabled()) {
     const hadTask = !!backgroundUpdateTask;
     promptedUpdateKey = null;
@@ -1281,6 +1309,9 @@ ipcMain.handle('install-update', async () => performInstallUpdate());
 // The body stays below the handler registration so the source-inspection
 // safety tests can keep checking the whole install path in one slice.
 async function performInstallUpdate() {
+  if (updatesDisabledByFlatpak()) {
+    return { cancelled: true, disabled: true, reason: 'flatpak', message: FLATPAK_UPDATES_MESSAGE };
+  }
   if (latestUpdateInfo && latestUpdateInfo.dev) return simulateDevInstall();
   if (isUpdating) return { cancelled: true };
   if (!latestUpdateInfo) throw new Error("No update information available. Check for updates first.");
@@ -1822,6 +1853,7 @@ ipcMain.handle('cancel-update', () => {
 // handing the asset URL to the system browser (which silently does nothing on
 // machines with no default browser configured), fetch the package itself.
 ipcMain.handle('download-update-package', async () => {
+  if (updatesDisabledByFlatpak()) throw new Error(FLATPAK_UPDATES_MESSAGE);
   if (!latestUpdateInfo) throw new Error('Check for updates first.');
   // Only a real package is downloaded. When this system has none (snap/flatpak)
   // the UI falls back to opening the release page instead.
