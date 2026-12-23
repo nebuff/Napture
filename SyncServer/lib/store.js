@@ -10,6 +10,15 @@ const crypto = require('node:crypto');
 
 const SECRET_KEY_BYTES = 32;
 const SECRET_SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const PAIR_SCHEME = 2;
+
+function sameHex(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const left = Buffer.from(a, 'hex');
+  const right = Buffer.from(b, 'hex');
+  if (left.length === 0 || left.length !== right.length) return false;
+  return crypto.timingSafeEqual(left, right);
+}
 
 class SyncStore {
   constructor(options = {}) {
@@ -17,7 +26,12 @@ class SyncStore {
     this.now = typeof options.now === 'function' ? options.now : () => Date.now();
     this.pairTtlMs = options.pairTtlMs || 240 * 24 * 60 * 60 * 1000;
     this.linkTtlMs = options.linkTtlMs || 10 * 60 * 1000;
+    this._needsRewrite = false;
     this.data = this._load();
+    if (this._needsRewrite) {
+      this._needsRewrite = false;
+      this._save();
+    }
   }
 
   _load() {
@@ -25,7 +39,22 @@ class SyncStore {
       const raw = fs.readFileSync(this.file, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && parsed.pairs && typeof parsed.pairs === 'object') {
-        return parsed;
+        const pairs = {};
+        for (const [pairId, pair] of Object.entries(parsed.pairs)) {
+          if (!pair || typeof pair !== 'object' || Array.isArray(pair)) {
+            this._needsRewrite = true;
+            continue;
+          }
+          // Links waiting from the older format cannot be claimed with the
+          // current pairing material. Drop them so the code can be shown again.
+          const pending = Array.isArray(pair.devices) && pair.devices.length < 2;
+          if (pending && pair.codeHash && !pair.lookupId) {
+            this._needsRewrite = true;
+            continue;
+          }
+          pairs[pairId] = pair;
+        }
+        return { ...parsed, pairs: this._normalizePairs(pairs) };
       }
     } catch (e) {
       if (e && e.code !== 'ENOENT') {
@@ -33,6 +62,51 @@ class SyncStore {
       }
     }
     return { pairs: {} };
+  }
+
+  _normalizePairs(rawPairs) {
+    const pairs = {};
+    for (const [pairId, pair] of Object.entries(rawPairs)) {
+      if (!pair || typeof pair !== 'object' || Array.isArray(pair)) continue;
+      if (!Array.isArray(pair.devices)) continue;
+      const devices = pair.devices
+        .filter((device) => device && typeof device === 'object' && typeof device.id === 'string' && device.id)
+        .map((device) => {
+          const out = { id: device.id, name: typeof device.name === 'string' ? device.name : 'Computer' };
+          if (typeof device.secretSalt === 'string' && typeof device.secretHash === 'string') {
+            out.secretSalt = device.secretSalt;
+            out.secretHash = device.secretHash;
+          }
+          return out;
+        });
+      if (devices.length === 0) continue;
+      const pieces = Array.isArray(pair.pieces)
+        ? pair.pieces
+          .filter((piece) => piece && typeof piece === 'object' && typeof piece.number === 'number' && Number.isFinite(piece.number) && typeof piece.deviceId === 'string' && typeof piece.data === 'string')
+          .map((piece) => ({
+            ...piece,
+            seenBy: Array.isArray(piece.seenBy)
+              ? piece.seenBy.filter((id) => typeof id === 'string')
+              : [piece.deviceId]
+          }))
+        : [];
+      const createdAt = Number.isFinite(Number(pair.createdAt)) ? Number(pair.createdAt) : 0;
+      const lastUsedAt = Number.isFinite(Number(pair.lastUsedAt)) ? Number(pair.lastUsedAt) : createdAt;
+      const lastEntryNumber = Number.isFinite(Number(pair.lastEntryNumber))
+        ? Math.max(0, Math.floor(Number(pair.lastEntryNumber)))
+        : 0;
+      pairs[pairId] = {
+        ...pair,
+        pairId: typeof pair.pairId === 'string' ? pair.pairId : pairId,
+        devices,
+        codeHash: typeof pair.codeHash === 'string' ? pair.codeHash : null,
+        createdAt,
+        lastUsedAt,
+        lastEntryNumber,
+        pieces
+      };
+    }
+    return pairs;
   }
 
   _save() {
@@ -140,8 +214,11 @@ class SyncStore {
     const now = this.now();
     const pair = {
       pairId,
+      scheme: PAIR_SCHEME,
       devices: [this._buildDevice(input)],
-      codeHash: input.codeHash,
+      lookupId: input.lookupId,
+      verifierSalt: input.verifierSalt,
+      verifier: input.verifier,
       createdAt: now,
       lastUsedAt: now,
       lastEntryNumber: 0,
@@ -156,12 +233,16 @@ class SyncStore {
     this.cleanupExpired();
     const now = this.now();
     for (const pair of Object.values(this.data.pairs)) {
-      if (!pair || pair.devices.length !== 1) continue;
-      if (!pair.codeHash || pair.codeHash !== input.codeHash) continue;
+      if (!pair || !Array.isArray(pair.devices) || pair.devices.length !== 1) continue;
+      if (!pair.lookupId || !pair.verifier) continue;
+      if (pair.lookupId !== input.lookupId) continue;
+      if (!sameHex(pair.verifier, input.verifier)) continue;
       if (now > (pair.createdAt || 0) + this.linkTtlMs) continue;
       if (pair.devices[0].id === input.deviceId) continue;
       pair.devices.push(this._buildDevice(input));
-      pair.codeHash = null;
+      pair.lookupId = null;
+      pair.verifierSalt = null;
+      pair.verifier = null;
       pair.linkedAt = now;
       pair.lastUsedAt = now;
       this._save();
