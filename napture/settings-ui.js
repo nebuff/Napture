@@ -814,6 +814,24 @@ function buildSettingsPage(options = {}) {
       color: var(--text-secondary);
     }
 
+    .sync-privacy-footer {
+      flex-shrink: 0;
+      padding: 8px 40px;
+      border-top: 1px solid var(--border-color);
+      background-color: var(--bg-app);
+      font-size: 12px;
+      text-align: center;
+    }
+
+    .sync-privacy-footer[hidden] {
+      display: none;
+    }
+
+    .sync-privacy-footer a {
+      color: var(--nb-text-link, var(--text-secondary));
+      text-decoration: underline;
+    }
+
     /* Panel layout presets and saved layouts */
     .panel-layout-preset-row select {
       min-width: 220px;
@@ -2693,14 +2711,6 @@ function buildSettingsPage(options = {}) {
         <!-- SECTION: Napture Sync -->
         <div class="section" id="sec-sync">
           <div class="section-header"><h2 class="section-title">${t('nav_sync')} <span class="beta-badge">Beta</span></h2></div>
-          <div id="sync-unlinked-notice" class="card-group" hidden>
-            <div class="card-row">
-              <div class="row-info">
-                <div class="row-label">This computer was unlinked</div>
-                <div class="row-desc">Sync stopped. Your local data is still on this computer. Link again to start a new pair.</div>
-              </div>
-            </div>
-          </div>
           <div id="sync-unlinked-view">
             <div class="card-group">
               <div class="card-row">
@@ -2764,15 +2774,6 @@ function buildSettingsPage(options = {}) {
             </div>
           </div>
           <div id="sync-message"></div>
-          <div class="card-group">
-            <div class="card-row">
-              <div class="row-info">
-                <div class="row-label">Privacy Policy</div>
-                <div class="row-desc">Read what Napture Sync sends to the server and how long it keeps it.</div>
-              </div>
-              <button class="btn nb-btn" id="btn-sync-privacy-policy">Privacy Policy</button>
-            </div>
-          </div>
         </div>
 
         <!-- SECTION: Site data & permissions -->
@@ -3121,6 +3122,9 @@ function buildSettingsPage(options = {}) {
 
       </div>
     </div>
+    <footer class="sync-privacy-footer" id="sync-privacy-footer" hidden>
+      <a href="#" id="btn-sync-privacy-policy">Privacy Policy</a>
+    </footer>
   </main>
 
   <!-- Clear Browsing Data Modal -->

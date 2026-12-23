@@ -23,6 +23,17 @@ PAGE_DATA.releaseNotesSource
       sections.forEach((sec) => sec.classList.remove('active'));
       const secEl = target ? document.getElementById('sec-' + target) : null;
       if (secEl) secEl.classList.add('active');
+      updateSyncPrivacyFooter();
+    }
+
+    // The Privacy Policy link stays pinned at the bottom of the window while
+    // the sync section is shown, so it does not scroll out of view.
+    function updateSyncPrivacyFooter() {
+      const footer = document.getElementById('sync-privacy-footer');
+      const syncSection = document.getElementById('sec-sync');
+      if (!footer || !syncSection) return;
+      const visible = syncSection.classList.contains('active') || syncSection.classList.contains('search-active');
+      footer.hidden = !visible;
     }
 
     function escapeHtml(str) {
@@ -99,7 +110,6 @@ PAGE_DATA.releaseNotesSource
       if (!api || !api.syncGetStatus) return;
       const unlinkedView = document.getElementById('sync-unlinked-view');
       const linkedView = document.getElementById('sync-linked-view');
-      const notice = document.getElementById('sync-unlinked-notice');
       const codeRow = document.getElementById('sync-code-row');
       const codeValue = document.getElementById('sync-code-value');
       const codeInput = document.getElementById('sync-code-input');
@@ -116,7 +126,8 @@ PAGE_DATA.releaseNotesSource
       const messageEl = document.getElementById('sync-message');
       if (!unlinkedView || !linkedView) return;
       if (privacyBtn) {
-        privacyBtn.addEventListener('click', () => {
+        privacyBtn.addEventListener('click', (e) => {
+          e.preventDefault();
           const url = 'https://sync.napture.xyz/privacy';
           if (api && typeof api.openExternal === 'function') api.openExternal(url);
           else window.open(url, '_blank', 'noopener');
@@ -162,7 +173,6 @@ PAGE_DATA.releaseNotesSource
         const linked = !!(status && status.linked);
         unlinkedView.hidden = linked;
         linkedView.hidden = !linked;
-        if (notice) notice.hidden = !(status && status.unlinked && !linked);
         const pending = !linked && !!(status && status.pendingLink && status.code);
         if (codeRow) codeRow.hidden = !pending;
         if (codeValue) codeValue.textContent = pending ? status.code : '';
@@ -314,7 +324,7 @@ PAGE_DATA.releaseNotesSource
         unlinkBtn.disabled = true;
         try {
           await api.syncUnlink();
-          setMessage('This computer was unlinked. Local data stays here.');
+          setMessage('');
           await refreshStatus();
         } catch (e) {
           setMessage(String((e && e.message) || e || 'Could not unlink'));
@@ -596,6 +606,7 @@ PAGE_DATA.releaseNotesSource
         });
         allFilterableRows.forEach(r => r.style.display = '');
         emptyEl.style.display = 'none';
+        updateSyncPrivacyFooter();
         return;
       }
 
@@ -623,6 +634,7 @@ PAGE_DATA.releaseNotesSource
       });
 
       emptyEl.style.display = totalVisible === 0 ? 'flex' : 'none';
+      updateSyncPrivacyFooter();
     }
 
     //  Bolt: Debounce the settings search input by 150ms. The filterSettings function
