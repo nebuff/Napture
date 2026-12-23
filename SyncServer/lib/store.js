@@ -8,13 +8,28 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+const PAIR_SCHEME = 2;
+
+function sameHex(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const left = Buffer.from(a, 'hex');
+  const right = Buffer.from(b, 'hex');
+  if (left.length === 0 || left.length !== right.length) return false;
+  return crypto.timingSafeEqual(left, right);
+}
+
 class SyncStore {
   constructor(options = {}) {
     this.file = options.file || path.join(options.dataDir || '.', 'sync.json');
     this.now = typeof options.now === 'function' ? options.now : () => Date.now();
     this.pairTtlMs = options.pairTtlMs || 240 * 24 * 60 * 60 * 1000;
     this.linkTtlMs = options.linkTtlMs || 10 * 60 * 1000;
+    this._needsRewrite = false;
     this.data = this._load();
+    if (this._needsRewrite) {
+      this._needsRewrite = false;
+      this._save();
+    }
   }
 
   _load() {
@@ -22,6 +37,20 @@ class SyncStore {
       const raw = fs.readFileSync(this.file, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && parsed.pairs && typeof parsed.pairs === 'object') {
+        for (const [pairId, pair] of Object.entries(parsed.pairs)) {
+          if (!pair || typeof pair !== 'object') {
+            delete parsed.pairs[pairId];
+            this._needsRewrite = true;
+            continue;
+          }
+          // Links waiting from the older format cannot be claimed with the
+          // current pairing material. Drop them so the code can be shown again.
+          const pending = Array.isArray(pair.devices) && pair.devices.length < 2;
+          if (pending && pair.codeHash && !pair.lookupId) {
+            delete parsed.pairs[pairId];
+            this._needsRewrite = true;
+          }
+        }
         return parsed;
       }
     } catch (e) {
@@ -88,8 +117,11 @@ class SyncStore {
     const now = this.now();
     const pair = {
       pairId,
+      scheme: PAIR_SCHEME,
       devices: [{ id: input.deviceId, name: input.deviceName }],
-      codeHash: input.codeHash,
+      lookupId: input.lookupId,
+      verifierSalt: input.verifierSalt,
+      verifier: input.verifier,
       createdAt: now,
       lastUsedAt: now,
       lastEntryNumber: 0,
@@ -104,12 +136,16 @@ class SyncStore {
     this.cleanupExpired();
     const now = this.now();
     for (const pair of Object.values(this.data.pairs)) {
-      if (!pair || pair.devices.length !== 1) continue;
-      if (!pair.codeHash || pair.codeHash !== input.codeHash) continue;
+      if (!pair || !Array.isArray(pair.devices) || pair.devices.length !== 1) continue;
+      if (!pair.lookupId || !pair.verifier) continue;
+      if (pair.lookupId !== input.lookupId) continue;
+      if (!sameHex(pair.verifier, input.verifier)) continue;
       if (now > (pair.createdAt || 0) + this.linkTtlMs) continue;
       if (pair.devices[0].id === input.deviceId) continue;
       pair.devices.push({ id: input.deviceId, name: input.deviceName });
-      pair.codeHash = null;
+      pair.lookupId = null;
+      pair.verifierSalt = null;
+      pair.verifier = null;
       pair.linkedAt = now;
       pair.lastUsedAt = now;
       this._save();

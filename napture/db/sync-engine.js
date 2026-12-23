@@ -1,16 +1,18 @@
 'use strict';
 
-// Napture Sync v1 engine.
-// No accounts. Two computers link with a short code. Every local change is an
-// entry with a server-assigned number. Entries are encrypted on this computer
-// before they leave; the key is derived from the link code and stays local.
-// The server is a dumb locker with one pair row and encrypted waiting pieces.
+// Napture Sync v2 engine.
+// No accounts. Two computers link with a typed link code. Every local change
+// is an entry with a server-assigned number. Entries are encrypted on this
+// computer before they leave; the key is derived from the link code and stays
+// local. The server is a dumb locker with one pair row and encrypted waiting
+// pieces.
 
 const crypto = require('crypto');
 const os = require('os');
 const syncCrypto = require('./sync-crypto');
 
 const DEFAULT_SERVER_URL = 'https://sync.napture.xyz/api';
+const OLD_LINK_MESSAGE = 'This link was made with an older version of Napture. Link the computers again.';
 const FIRST_SYNC_ENTRY_BATCH = 100;
 const FIRST_SYNC_HISTORY_PAGE = 500;
 const FIRST_SYNC_DECRYPT_CHUNK = 50;
@@ -32,6 +34,8 @@ const KEYS = {
   firstSyncChoice: 'sync_first_sync_choice',
   firstSyncDone: 'sync_first_sync_done',
   unlinked: 'sync_unlinked',
+  unlinkedReason: 'sync_unlinked_reason',
+  linkVersion: 'sync_link_version',
   extensionsList: 'sync_extensions_list',
   confirmPending: 'sync_confirm_pending'
 };
@@ -521,7 +525,31 @@ function createSyncEngine(deps = {}) {
   }
 
   function isLinked() {
-    return !!(get(KEYS.pairId, null) && get(KEYS.key, null));
+    return !!(get(KEYS.pairId, null) && get(KEYS.key, null) && get(KEYS.linkVersion, null) === syncCrypto.LINK_VERSION);
+  }
+
+  function hasLegacyLink() {
+    return !!(get(KEYS.pairId, null) && get(KEYS.key, null) && get(KEYS.linkVersion, null) !== syncCrypto.LINK_VERSION);
+  }
+
+  function migrateLegacyLink() {
+    const oldPairId = get(KEYS.pairId, null);
+    const deviceId = getDeviceId();
+    markUnlinked('old_link');
+    if (oldPairId) {
+      Promise.resolve()
+        .then(() => request('POST', `/pair/${encodeURIComponent(oldPairId)}/unlink`, { deviceId }))
+        .catch(() => {});
+    }
+  }
+
+  function getPendingLink() {
+    const pending = get(KEYS.pendingLink, null);
+    if (pending && pending.version !== syncCrypto.LINK_VERSION) {
+      set(KEYS.pendingLink, null);
+      return null;
+    }
+    return pending;
   }
 
   function randomEntryId() {
@@ -569,11 +597,12 @@ function createSyncEngine(deps = {}) {
     return null;
   }
 
-  function markUnlinked() {
+  function markUnlinked(reason) {
     set(KEYS.pairId, null);
     set(KEYS.key, null);
     set(KEYS.peerName, null);
     set(KEYS.pendingLink, null);
+    set(KEYS.linkVersion, null);
     set(KEYS.outbox, []);
     set(KEYS.baseline, null);
     set(KEYS.itemVersions, {});
@@ -582,7 +611,8 @@ function createSyncEngine(deps = {}) {
     set(KEYS.firstSyncDone, false);
     set(KEYS.confirmPending, false);
     set(KEYS.unlinked, true);
-    notify({ unlinked: true });
+    set(KEYS.unlinkedReason, reason || null);
+    notify({ unlinked: true, reason: reason || null });
   }
 
   async function pairRequest(method, suffix, body, options = {}) {
@@ -1503,6 +1533,10 @@ function createSyncEngine(deps = {}) {
   }
 
   async function runSyncNow() {
+    if (hasLegacyLink()) {
+      migrateLegacyLink();
+      return { ok: false, linked: false, unlinked: true, reason: 'old_link', message: OLD_LINK_MESSAGE };
+    }
     if (!isLinked()) {
       return { ok: false, linked: false, reason: get(KEYS.unlinked, false) ? 'unlinked' : 'not_linked' };
     }
@@ -1549,10 +1583,17 @@ function createSyncEngine(deps = {}) {
     const deviceId = getDeviceId();
     const deviceName = getDeviceName();
     const code = syncCrypto.generateLinkCode();
-    const codeHash = syncCrypto.hashLinkCode(code);
+    const pairing = syncCrypto.derivePairingValues(code);
     const pairId = crypto.randomBytes(16).toString('hex');
     const key = syncCrypto.deriveKey(code, pairId);
-    const res = await request('POST', '/pair/create', { pairId, codeHash, deviceId, deviceName });
+    const res = await request('POST', '/pair/create', {
+      pairId,
+      lookupId: pairing.lookupId,
+      verifierSalt: pairing.salt,
+      verifier: pairing.verifier,
+      deviceId,
+      deviceName
+    });
     const json = await readJson(res);
     if (!res.ok) {
       throw new Error((json && json.error) || `Could not create link code (${res.status})`);
@@ -1561,6 +1602,7 @@ function createSyncEngine(deps = {}) {
       pairId,
       code,
       key,
+      version: syncCrypto.LINK_VERSION,
       deviceId,
       deviceName,
       createdAt: now(),
@@ -1568,15 +1610,18 @@ function createSyncEngine(deps = {}) {
     };
     set(KEYS.pendingLink, pending);
     set(KEYS.unlinked, false);
+    set(KEYS.unlinkedReason, null);
     return { code: pending.code, pairId, expiresAt: pending.expiresAt };
   }
 
   function finalizeLink({ pairId, key, peerName }) {
     set(KEYS.pairId, pairId);
     set(KEYS.key, key);
+    set(KEYS.linkVersion, syncCrypto.LINK_VERSION);
     set(KEYS.peerName, peerName || 'Other computer');
     set(KEYS.linkedAt, now());
     set(KEYS.unlinked, false);
+    set(KEYS.unlinkedReason, null);
     set(KEYS.pendingLink, null);
     set(KEYS.outbox, []);
     set(KEYS.baseline, null);
@@ -1588,7 +1633,7 @@ function createSyncEngine(deps = {}) {
   }
 
   async function checkLink() {
-    const pending = get(KEYS.pendingLink, null);
+    const pending = getPendingLink();
     if (!pending || !pending.pairId || !pending.key) return { linked: false, pending: false };
     if (now() > (pending.expiresAt || 0)) {
       set(KEYS.pendingLink, null);
@@ -1613,11 +1658,21 @@ function createSyncEngine(deps = {}) {
   async function joinLinkCode(code, customName) {
     setDeviceName(customName);
     const normalized = syncCrypto.normalizeLinkCode(code);
-    if (!normalized) throw new Error('Enter a valid link code');
-    const codeHash = syncCrypto.hashLinkCode(normalized);
+    if (!normalized) {
+      if (syncCrypto.looksLikePreviousLinkCode(code)) {
+        throw new Error('This link code is from an older version. Show a new code and try again.');
+      }
+      throw new Error('Enter a valid link code');
+    }
+    const pairing = syncCrypto.derivePairingValues(normalized);
     const deviceId = getDeviceId();
     const deviceName = getDeviceName();
-    const res = await request('POST', '/pair/claim', { codeHash, deviceId, deviceName });
+    const res = await request('POST', '/pair/claim', {
+      lookupId: pairing.lookupId,
+      verifier: pairing.verifier,
+      deviceId,
+      deviceName
+    });
     const json = await readJson(res);
     if (!res.ok) {
       throw new Error((json && json.error === 'invalid_code') ? 'Invalid or expired link code' : ((json && json.error) || `Could not link (${res.status})`));
@@ -1667,14 +1722,18 @@ function createSyncEngine(deps = {}) {
   }
 
   function getSyncStatus() {
+    if (hasLegacyLink()) migrateLegacyLink();
     const linked = isLinked();
-    const pending = get(KEYS.pendingLink, null);
+    const pending = getPendingLink();
     const pairId = get(KEYS.pairId, null);
     const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
     const firstSyncChoice = get(KEYS.firstSyncChoice, null);
+    const unlinkedReason = !linked ? (get(KEYS.unlinkedReason, null) || null) : null;
     return {
       linked,
       unlinked: !linked && get(KEYS.unlinked, false) === true,
+      unlinkedReason,
+      unlinkedMessage: unlinkedReason === 'old_link' ? OLD_LINK_MESSAGE : null,
       pendingLink: !linked && !!(pending && pending.pairId),
       code: !linked && pending ? pending.code : null,
       expiresAt: !linked && pending ? pending.expiresAt : null,
