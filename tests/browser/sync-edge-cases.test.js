@@ -451,7 +451,7 @@ describe('Napture Sync edge cases', () => {
     expect((await b.engine.syncNow()).ok).toBe(true);
   });
 
-  test('ignores malformed entries from the server response', async () => {
+  test('treats malformed entries from the server response as a temporary failure', async () => {
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');
     await firstSync(a, b);
@@ -471,8 +471,10 @@ describe('Napture Sync edge cases', () => {
       return undefined;
     });
     const res = await b.engine.syncNow();
-    expect(res.ok).toBe(true);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/unexpected response|try again/i);
     expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.settings.theme).toBeUndefined();
 
     server.setIntercept(null);
     const next = await b.engine.syncNow();
