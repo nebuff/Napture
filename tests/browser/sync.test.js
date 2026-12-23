@@ -26,6 +26,15 @@ function makeFakeServer(options = {}) {
   const requests = [];
   const maxBodyBytes = options.maxBodyBytes || 8 * 1024 * 1024;
   let intercept = null;
+  const server = {
+    file,
+    store,
+    requests,
+    fault: null,
+    advance(ms) { clock += ms; },
+    now() { return clock; },
+    cleanup() { fs.rmSync(dir, { recursive: true, force: true }); }
+  };
 
   function jsonResponse(status, body) {
     return {
@@ -36,9 +45,24 @@ function makeFakeServer(options = {}) {
     };
   }
 
-  async function handle(url, init, method, body) {
+  function headerSecret(headers) {
+    return headers['X-Sync-Device-Secret'] || headers['x-sync-device-secret'] || '';
+  }
+
+  function authenticate(body, headers) {
+    const pairId = typeof body.pairId === 'string' ? body.pairId.toLowerCase() : '';
+    const deviceId = typeof body.deviceId === 'string' ? body.deviceId : '';
+    if (!pairId || !deviceId) return { res: jsonResponse(400, { error: 'bad_request' }) };
+    const secret = headerSecret(headers);
+    if (!secret) return { res: jsonResponse(401, { error: 'unauthorized' }) };
+    const auth = store.authenticateDevice(pairId, deviceId, secret);
+    if (auth.gone) return { res: jsonResponse(410, { error: 'pair_gone' }) };
+    if (!auth.pair) return { res: jsonResponse(401, { error: 'unauthorized' }) };
+    return { pairId, deviceId };
+  }
+
+  async function handle(url, init, method, body, headers) {
     const pathname = new URL(String(url)).pathname;
-    const query = new URL(String(url)).searchParams;
     if (init.body && Buffer.byteLength(String(init.body), 'utf8') > maxBodyBytes) {
       return jsonResponse(413, { error: 'Body too large' });
     }
@@ -47,53 +71,66 @@ function makeFakeServer(options = {}) {
       return jsonResponse(200, { ok: true });
     }
     if (pathname === '/api/pair/create' && method === 'POST') {
+      const secret = headerSecret(headers);
+      if (!secret) return jsonResponse(400, { error: 'bad_request' });
       try {
-        store.createPair(body);
+        store.createPair({ ...body, deviceSecret: secret });
       } catch (e) {
         return jsonResponse(409, { error: 'pair_exists' });
       }
       return jsonResponse(201, { pairId: body.pairId, expiresAt: clock + store.linkTtlMs });
     }
     if (pathname === '/api/pair/claim' && method === 'POST') {
-      const pair = store.claimPair(body);
+      const secret = headerSecret(headers);
+      if (!secret) return jsonResponse(400, { error: 'bad_request' });
+      const pair = store.claimPair({ ...body, deviceSecret: secret });
       if (!pair) return jsonResponse(404, { error: 'invalid_code' });
-      return jsonResponse(200, { pairId: pair.pairId, devices: pair.devices });
+      return jsonResponse(200, {
+        pairId: pair.pairId,
+        devices: pair.devices.map((device) => ({ id: device.id, name: device.name }))
+      });
     }
-    const match = pathname.match(/^\/api\/pair\/([^/]+)(?:\/(status|entries|confirm|unlink))?$/);
-    if (match) {
-      const pairId = decodeURIComponent(match[1]);
-      const action = match[2] || '';
-      if (action === 'status' && method === 'GET') {
-        const status = store.getPairStatus(pairId, query.get('deviceId'));
-        return status ? jsonResponse(200, status) : jsonResponse(404, { error: 'unlinked' });
+    if (pathname === '/api/status' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const status = store.getPairStatus(auth.pairId, auth.deviceId);
+      return status ? jsonResponse(200, status) : jsonResponse(410, { error: 'pair_gone' });
+    }
+    if (pathname === '/api/entries' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      if (!Array.isArray(body.entries) || body.entries.length === 0 || body.entries.length > 500) {
+        return jsonResponse(400, { error: 'bad_request' });
       }
-      if (action === 'entries' && method === 'POST') {
-        if (!Array.isArray(body.entries) || body.entries.length === 0 || body.entries.length > 500) {
-          return jsonResponse(400, { error: 'bad_request' });
-        }
-        const result = store.addEntries(pairId, body.deviceId, body.entries);
-        if (!result) return jsonResponse(404, { error: 'unlinked' });
-        if (result.error) return jsonResponse(409, { error: result.error });
-        return jsonResponse(200, result);
-      }
-      if (action === 'entries' && method === 'GET') {
-        const since = Number.parseInt(query.get('since') || '0', 10);
-        const limit = Number.parseInt(query.get('limit') || '0', 10);
-        const result = store.getEntries(pairId, query.get('deviceId'), since, limit);
-        if (!result) return jsonResponse(404, { error: 'unlinked' });
-        if (result.error) return jsonResponse(409, { error: result.error });
-        return jsonResponse(200, result);
-      }
-      if (action === 'confirm' && method === 'POST') {
-        const result = store.confirm(pairId, body.deviceId, Number.parseInt(body.upTo, 10));
-        if (!result) return jsonResponse(404, { error: 'unlinked' });
-        if (result.error) return jsonResponse(409, { error: result.error });
-        return jsonResponse(200, result);
-      }
-      if (action === 'unlink' && method === 'POST') {
-        const ok = store.unlink(pairId, body.deviceId);
-        return ok ? jsonResponse(200, { ok: true }) : jsonResponse(404, { error: 'unlinked' });
-      }
+      const result = store.addEntries(auth.pairId, auth.deviceId, body.entries);
+      if (!result) return jsonResponse(410, { error: 'pair_gone' });
+      if (result.error) return jsonResponse(409, { error: result.error });
+      return jsonResponse(200, result);
+    }
+    if (pathname === '/api/entries/pull' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const since = Number.parseInt(body.since || '0', 10);
+      const rawLimit = Number.parseInt(body.limit || '0', 10);
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 0;
+      const result = store.getEntries(auth.pairId, auth.deviceId, Number.isFinite(since) ? since : 0, limit);
+      if (!result) return jsonResponse(410, { error: 'pair_gone' });
+      if (result.error) return jsonResponse(409, { error: result.error });
+      return jsonResponse(200, result);
+    }
+    if (pathname === '/api/confirm' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const result = store.confirm(auth.pairId, auth.deviceId, Number.parseInt(body.upTo, 10));
+      if (!result) return jsonResponse(410, { error: 'pair_gone' });
+      if (result.error) return jsonResponse(409, { error: result.error });
+      return jsonResponse(200, result);
+    }
+    if (pathname === '/api/unlink' && method === 'POST') {
+      const auth = authenticate(body, headers);
+      if (auth.res) return auth.res;
+      const ok = store.unlink(auth.pairId, auth.deviceId);
+      return ok ? jsonResponse(200, { ok: true }) : jsonResponse(410, { error: 'pair_gone' });
     }
     return jsonResponse(404, { error: 'not_found' });
   }
@@ -101,17 +138,23 @@ function makeFakeServer(options = {}) {
   async function fetchImpl(url, init = {}) {
     const method = init.method || 'GET';
     const body = init.body ? JSON.parse(init.body) : {};
-    const record = { url: String(url), method, body, headers: init.headers || {}, bodySize: init.body ? Buffer.byteLength(String(init.body), 'utf8') : 0 };
+    const headers = init.headers || {};
+    const pathname = new URL(String(url)).pathname;
+    const record = { url: String(url), method, body, headers, bodySize: init.body ? Buffer.byteLength(String(init.body), 'utf8') : 0 };
     requests.push(record);
-    const run = () => handle(url, init, method, body);
+    if (typeof server.fault === 'function') {
+      const faultResult = server.fault({ url: String(url), method, body, headers, pathname });
+      if (faultResult) return faultResult;
+    }
+    const run = () => handle(url, init, method, body, headers);
     if (intercept) {
       const result = await intercept({
         url: String(url),
         method,
         body,
-        headers: init.headers || {},
+        headers,
         signal: init.signal,
-        pathname: new URL(String(url)).pathname,
+        pathname,
         query: new URL(String(url)).searchParams,
         record
       }, run);
@@ -120,17 +163,10 @@ function makeFakeServer(options = {}) {
     return run();
   }
 
-  return {
-    file,
-    store,
-    requests,
-    fetch: fetchImpl,
-    jsonResponse,
-    setIntercept(fn) { intercept = fn; },
-    advance(ms) { clock += ms; },
-    now() { return clock; },
-    cleanup() { fs.rmSync(dir, { recursive: true, force: true }); }
-  };
+  server.fetch = fetchImpl;
+  server.jsonResponse = jsonResponse;
+  server.setIntercept = (fn) => { intercept = fn; };
+  return server;
 }
 
 function makeClient(server, name) {
@@ -553,6 +589,8 @@ describe('Napture Sync engine and conflicts', () => {
     await firstSync(a, b, server);
     // A local edit on B that never reached the server must stay after unlink.
     b.settings.bookmarks_tree = [{ id: 'b-local', type: 'link', title: 'Local', url: 'https://local.example' }];
+    b.engine.captureLocalChanges();
+    expect(b.settings.sync_outbox.length).toBeGreaterThan(0);
 
     await a.engine.unlink();
     expect(a.engine.getSyncStatus().linked).toBe(false);
@@ -563,7 +601,9 @@ describe('Napture Sync engine and conflicts', () => {
     expect(res.unlinked).toBe(true);
     expect(b.engine.getSyncStatus().linked).toBe(false);
     expect(b.engine.getSyncStatus().unlinked).toBe(true);
+    expect(b.settings.sync_outbox).toEqual([]);
     expect(b.settings.bookmarks_tree[0].url).toBe('https://local.example');
+    expect(b.settings.theme).toBe('dark');
   });
 
   test('an unused link expires after the TTL and keeps local data', async () => {
@@ -641,8 +681,8 @@ describe('Napture Sync batched first sync and cancel', () => {
     expect(b.settings.theme).toBe('dark');
     expect(b.settings.bookmarks_tree[0].title).toBe('Docs');
 
-    const downloadRequests = server.requests.filter((req) => req.method === 'GET' && /\/entries/.test(new URL(req.url).pathname));
-    expect(downloadRequests.some((req) => req.url.includes('limit='))).toBe(true);
+    const downloadRequests = server.requests.filter((req) => req.method === 'POST' && new URL(req.url).pathname === '/api/entries/pull');
+    expect(downloadRequests.some((req) => req.body.limit === 100)).toBe(true);
     expect(downloadRequests.length).toBeGreaterThan(1);
     expect(progressB.some((p) => p.stage === 'download' && typeof p.done === 'number')).toBe(true);
     expect(progressB.some((p) => p.stage === 'done' && p.isComplete === true && /history/.test(p.summary || ''))).toBe(true);
@@ -773,18 +813,175 @@ describe('Napture Sync request identity', () => {
     const paths = server.requests.map((req) => new URL(req.url).pathname);
     expect(paths).toContain('/api/pair/create');
     expect(paths).toContain('/api/pair/claim');
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/status$/.test(path))).toBe(true);
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/entries$/.test(path))).toBe(true);
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/confirm$/.test(path))).toBe(true);
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/unlink$/.test(path))).toBe(true);
+    expect(paths).toContain('/api/status');
+    expect(paths).toContain('/api/entries');
+    expect(paths).toContain('/api/entries/pull');
+    expect(paths).toContain('/api/confirm');
+    expect(paths).toContain('/api/unlink');
     expect(paths).toContain('/api/healthz');
 
+    const pairId = a.settings.sync_pair_id;
+    const deviceId = a.settings.sync_device_id;
     for (const req of server.requests) {
       const userAgent = req.headers['User-Agent'] || req.headers['user-agent'] || '';
       expect(userAgent).toMatch(/^Mozilla\/5\.0 .*AppleWebKit\/537\.36 .*Chrome\/[\d.]+ Safari\/537\.36 Napture\/[^ ]+ \(.+\)$/);
       expect(userAgent).not.toMatch(/^(node|undici|electron)/i);
       expect(userAgent.toLowerCase()).not.toContain('undici');
+      const pathname = new URL(req.url).pathname;
+      expect(pathname).not.toContain(pairId);
+      expect(pathname).not.toContain(deviceId);
+      expect(req.url.includes('deviceId=')).toBe(false);
     }
+
+    const deviceRequests = server.requests.filter((req) => !['/api/pair/create', '/api/pair/claim', '/api/healthz'].includes(new URL(req.url).pathname));
+    expect(deviceRequests.length).toBeGreaterThan(0);
+    for (const req of deviceRequests) {
+      expect(typeof req.headers['X-Sync-Device-Secret']).toBe('string');
+      expect(req.headers['X-Sync-Device-Secret'].length).toBeGreaterThanOrEqual(16);
+    }
+  });
+
+  test('a missing device secret asks to link again and keeps local data', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    b.settings.theme = 'light';
+    delete b.settings.sync_device_secret;
+
+    const status = b.engine.getSyncStatus();
+    expect(status.linked).toBe(true);
+    expect(status.relinkRequired).toBe(true);
+
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(false);
+    expect(res.relinkRequired).toBe(true);
+    expect(res.unlinked).not.toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.engine.getSyncStatus().issue).toEqual({ type: 'relink' });
+    expect(b.settings.theme).toBe('light');
+  });
+
+  test('a wrong device secret is rejected and keeps pending changes', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    const goodSecret = b.settings.sync_device_secret;
+    b.settings.theme = 'light';
+    b.settings.sync_device_secret = 'wrong-secret-0123456789abcdef';
+
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(false);
+    expect(res.unlinked).not.toBe(true);
+    expect(res.relinkRequired).toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.settings.sync_outbox.length).toBeGreaterThan(0);
+
+    b.settings.sync_device_secret = goodSecret;
+    const retry = await b.engine.syncNow();
+    expect(retry.ok).toBe(true);
+    await a.engine.syncNow();
+    expect(a.settings.theme).toBe('light');
+  });
+
+  test('a wrong path 404 keeps sync state and pending changes, then a retry succeeds', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    b.settings.theme = 'light';
+    b.engine.captureLocalChanges();
+    expect(b.settings.sync_outbox.length).toBeGreaterThan(0);
+
+    b.engine.setServerUrl('https://sync.napture.xyz/old');
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(false);
+    expect(res.unlinked).not.toBe(true);
+    expect(res.retryable).toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.engine.getSyncStatus().unlinked).toBe(false);
+    expect(b.engine.getSyncStatus().issue).toEqual({ type: 'temporary' });
+    expect(b.settings.sync_outbox.length).toBeGreaterThan(0);
+    expect(b.settings.theme).toBe('light');
+
+    b.engine.setServerUrl('https://sync.napture.xyz/api');
+    const retry = await b.engine.syncNow();
+    expect(retry.ok).toBe(true);
+    expect(b.engine.getSyncStatus().issue).toBeNull();
+    await a.engine.syncNow();
+    expect(a.settings.theme).toBe('light');
+  });
+
+  test('a transient 500 keeps pending changes and a retry succeeds', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    b.settings.theme = 'light';
+    b.engine.captureLocalChanges();
+    const pendingBefore = b.settings.sync_outbox.length;
+    expect(pendingBefore).toBeGreaterThan(0);
+
+    let failed = 0;
+    server.fault = ({ pathname }) => {
+      if (pathname === '/api/entries' && failed === 0) {
+        failed += 1;
+        return {
+          ok: false,
+          status: 500,
+          json: async () => ({ error: 'server_error' }),
+          text: async () => JSON.stringify({ error: 'server_error' })
+        };
+      }
+      return null;
+    };
+    const res = await b.engine.syncNow();
+    expect(failed).toBe(1);
+    expect(res.ok).toBe(false);
+    expect(res.unlinked).not.toBe(true);
+    expect(res.retryable).toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.settings.sync_outbox.length).toBe(pendingBefore);
+    expect(b.settings.theme).toBe('light');
+
+    server.fault = null;
+    const retry = await b.engine.syncNow();
+    expect(retry.ok).toBe(true);
+    expect(b.settings.sync_outbox).toEqual([]);
+    await a.engine.syncNow();
+    expect(a.settings.theme).toBe('light');
+  });
+
+  test('a malformed server response keeps sync state and pending changes', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+    b.settings.theme = 'light';
+    b.engine.captureLocalChanges();
+
+    server.fault = ({ pathname }) => {
+      if (pathname === '/api/entries') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ unexpected: true }),
+          text: async () => JSON.stringify({ unexpected: true })
+        };
+      }
+      return null;
+    };
+    const res = await b.engine.syncNow();
+    expect(res.ok).toBe(false);
+    expect(res.unlinked).not.toBe(true);
+    expect(res.retryable).toBe(true);
+    expect(b.engine.getSyncStatus().linked).toBe(true);
+    expect(b.settings.sync_outbox.length).toBeGreaterThan(0);
+
+    server.fault = null;
+    const retry = await b.engine.syncNow();
+    expect(retry.ok).toBe(true);
   });
 });
 

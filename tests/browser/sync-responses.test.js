@@ -43,7 +43,7 @@ describe('Napture Sync response validation', () => {
     ];
     let index = 0;
     server.setIntercept(async (info) => {
-      if (info.method === 'GET' && /\/entries$/.test(info.pathname) && index < badPages.length) {
+      if (info.method === 'POST' && /\/entries\/pull$/.test(info.pathname) && index < badPages.length) {
         return server.jsonResponse(200, badPages[index++]);
       }
       return undefined;
@@ -74,7 +74,7 @@ describe('Napture Sync response validation', () => {
     const data = syncCrypto.encryptEntry({ kind: 'settings', itemId: 'theme', value: 'light' }, a.settings.sync_key);
     let firstGet = true;
     server.setIntercept(async (info) => {
-      if (firstGet && info.method === 'GET' && /\/entries$/.test(info.pathname)) {
+      if (firstGet && info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         firstGet = false;
         return server.jsonResponse(200, {
           entries: [{ number: since + 50, data }],
@@ -113,7 +113,7 @@ describe('Napture Sync response validation', () => {
     expect(pieces.length).toBe(101);
     let firstGet = true;
     server.setIntercept(async (info) => {
-      if (firstGet && info.method === 'GET' && /\/entries$/.test(info.pathname)) {
+      if (firstGet && info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         firstGet = false;
         return server.jsonResponse(200, {
           entries: pieces,
@@ -146,7 +146,7 @@ describe('Napture Sync response validation', () => {
 
     let firstGet = true;
     server.setIntercept(async (info) => {
-      if (firstGet && info.method === 'GET' && /\/entries$/.test(info.pathname)) {
+      if (firstGet && info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         firstGet = false;
         return server.jsonResponse(200, {
           entries: [],
@@ -185,7 +185,7 @@ describe('Napture Sync response validation', () => {
     expect(pieces.length).toBe(150);
     let getCount = 0;
     server.setIntercept(async (info) => {
-      if (info.method === 'GET' && /\/entries$/.test(info.pathname)) {
+      if (info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         getCount += 1;
         if (getCount === 1) {
           return server.jsonResponse(200, {
@@ -300,7 +300,7 @@ describe('Napture Sync response validation', () => {
 
     let firstGet = true;
     server.setIntercept(async (info) => {
-      if (firstGet && info.method === 'GET' && /\/entries$/.test(info.pathname)) {
+      if (firstGet && info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         firstGet = false;
         return server.jsonResponse(200, { entries: [] });
       }

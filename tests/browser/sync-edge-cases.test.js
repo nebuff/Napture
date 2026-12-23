@@ -410,7 +410,7 @@ describe('Napture Sync edge cases', () => {
 
     let getPages = 0;
     server.setIntercept(async (info) => {
-      if (info.method === 'GET' && /\/entries$/.test(info.pathname)) {
+      if (info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         getPages += 1;
         if (getPages === 2) return server.jsonResponse(500, { error: 'server_error' });
       }
@@ -460,7 +460,7 @@ describe('Napture Sync edge cases', () => {
 
     let firstGet = true;
     server.setIntercept(async (info) => {
-      if (firstGet && info.method === 'GET' && /\/entries$/.test(info.pathname)) {
+      if (firstGet && info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         firstGet = false;
         return server.jsonResponse(200, {
           entries: [null, { number: 'x', data: {} }, { number: 999, data: 'not-json' }],
@@ -542,7 +542,10 @@ describe('Napture Sync edge cases', () => {
     expect(res.pull.pulled).toBe(0);
     const during = server.requests.slice(before);
     expect(during.length).toBeGreaterThan(0);
-    expect(during.every((req) => req.method === 'GET')).toBe(true);
+    const pullRequests = during.filter((req) => req.method === 'POST' && /\/entries\/pull$/.test(new URL(req.url).pathname));
+    expect(pullRequests.length).toBeGreaterThan(0);
+    expect(during.some((req) => /\/entries$/.test(new URL(req.url).pathname))).toBe(false);
+    expect(during.some((req) => /\/confirm$/.test(new URL(req.url).pathname))).toBe(false);
   });
 
   test('reports not linked on a fresh install', async () => {
