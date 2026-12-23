@@ -209,7 +209,7 @@ Writing tests:
 - For renderer work, boot the real controller with `tests/browser/helpers/renderer-fixture.js`. It loads the actual `napture/renderer/index.html` body and a `window.naptureAPI` mock, so tests see the same DOM ids and bridge the app uses at runtime. Use its helpers (`setRendererSetting`, `sendShortcutAction`, `sendTabContextMenuAction`, `sendTabSlept`) to exercise the real IPC paths instead of mutating internals.
 - Never weaken or delete an assertion to make a PR green. If a test encodes behaviour you believe is wrong, explain that in the PR.
 
-CI (`tests.yml`) runs the full suite on every push and pull request, plus the updater suite on Windows and macOS. A pull request is not ready to merge while any of those jobs is red.
+CI (`tests.yml`) runs the full suite on every push and pull request, plus the updater suite on Windows. A pull request is not ready to merge while any of those jobs is red.
 
 ## Security rules
 
