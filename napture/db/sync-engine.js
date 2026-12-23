@@ -59,7 +59,8 @@ const KEYS = {
   firstSyncDone: 'sync_first_sync_done',
   unlinked: 'sync_unlinked',
   extensionsList: 'sync_extensions_list',
-  confirmPending: 'sync_confirm_pending'
+  confirmPending: 'sync_confirm_pending',
+  lastError: 'sync_last_error'
 };
 
 // Settings that must never be changed by remote sync. These protect site
@@ -662,6 +663,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
     set(KEYS.confirmPending, false);
+    set(KEYS.lastError, null);
     set(KEYS.unlinked, true);
     notify({ unlinked: true });
   }
@@ -992,21 +994,17 @@ function createSyncEngine(deps = {}) {
       }, keyHex));
       const res = await pairRequest('POST', '/entries', { deviceId, entries: encrypted });
       if (res.unlinked) return { pushed, unlinked: true, numbers: allNumbers };
-      const numbers = (res.json && Array.isArray(res.json.numbers)) ? res.json.numbers : [];
+      const numbers = validatePushNumbers(res.json, batch.length);
       const versions = get(KEYS.itemVersions, {}) || {};
       const pushedIds = new Set();
       batch.forEach((entry, index) => {
-        const number = numbers[index];
-        if (typeof number === 'number') {
-          versions[itemKey(entry)] = number;
-          pushedIds.add(entry.id);
-        }
+        versions[itemKey(entry)] = numbers[index];
+        pushedIds.add(entry.id);
       });
       set(KEYS.itemVersions, versions);
       set(KEYS.outbox, (get(KEYS.outbox, []) || []).filter((entry) => !pushedIds.has(entry.id)));
       pushed += pushedIds.size;
       allNumbers.push(...numbers);
-      if (pushedIds.size < batch.length) break;
     }
     return { pushed, numbers: allNumbers };
   }
@@ -1057,6 +1055,20 @@ function createSyncEngine(deps = {}) {
     if (!json || typeof json !== 'object' || Array.isArray(json)) throw unexpectedResponseError();
     if (!isServerLastNumber(json.lastEntryNumber)) throw unexpectedResponseError();
     if (json.lastEntryNumber < upTo) throw unexpectedResponseError();
+  }
+
+  function validatePushNumbers(json, sentCount) {
+    if (!json || typeof json !== 'object' || Array.isArray(json)) throw unexpectedResponseError();
+    if (!Array.isArray(json.numbers)) throw unexpectedResponseError();
+    const numbers = json.numbers;
+    if (numbers.length !== sentCount) throw unexpectedResponseError();
+    let previous = 0;
+    for (const number of numbers) {
+      if (!isEntryNumber(number)) throw unexpectedResponseError();
+      if (number <= previous) throw unexpectedResponseError();
+      previous = number;
+    }
+    return numbers;
   }
 
   async function pullEntries() {
@@ -1191,16 +1203,14 @@ function createSyncEngine(deps = {}) {
           error.unlinked = true;
           throw error;
         }
-        const numbers = (res.json && Array.isArray(res.json.numbers)) ? res.json.numbers : [];
+        const numbers = validatePushNumbers(res.json, rawEntries.length);
         const versions = get(KEYS.itemVersions, {}) || {};
         const baselineUpdates = new Map();
         rawEntries.forEach((entry, index) => {
           const number = numbers[index];
           const key = itemKey(entry);
-          if (typeof number === 'number') {
-            versions[key] = number;
-            pushed += 1;
-          }
+          versions[key] = number;
+          pushed += 1;
           baselineUpdates.set(key, entry.value === undefined ? null : entry.value);
         });
         set(KEYS.itemVersions, versions);
@@ -1271,11 +1281,13 @@ function createSyncEngine(deps = {}) {
         signal: firstSyncAbort ? firstSyncAbort.signal : undefined
       });
       if (markerRes.unlinked) return { ok: false, unlinked: true };
+      validatePushNumbers(markerRes.json, 1);
 
       set(KEYS.firstSyncChoice, 'this');
       set(KEYS.firstSyncDone, true);
       set(KEYS.outbox, []);
       set(KEYS.confirmPending, false);
+      set(KEYS.lastError, null);
       set(KEYS.unlinked, false);
       set(KEYS.lastSyncedAt, now());
       const summary = `Sent ${total} items from this computer.`;
@@ -1309,6 +1321,7 @@ function createSyncEngine(deps = {}) {
         return { ok: false, canceled: true };
       }
       const message = (e && e.message) || 'Sync failed';
+      set(KEYS.lastError, message);
       emitProgress({
         stage: 'error',
         stageLabel: 'Failed',
@@ -1319,7 +1332,7 @@ function createSyncEngine(deps = {}) {
         canceled: false,
         error: true
       });
-      return { ok: false, error: message, unlinked: !!(e && (e.unlinked || e.status === 404)) };
+      return { ok: false, error: message, temporary: !!(e && e.temporary), unlinked: !!(e && (e.unlinked || e.status === 404)) };
     } finally {
       activeFirstSync = false;
       firstSyncAbort = null;
@@ -1513,6 +1526,7 @@ function createSyncEngine(deps = {}) {
         if (confirm.unlinked) return { ok: false, unlinked: true };
         validateConfirmResponse(confirm.json, confirmUpTo);
         set(KEYS.confirmPending, false);
+        set(KEYS.lastError, null);
         const summary = 'Starting copy received.';
         emitProgress({
           stage: 'done',
@@ -1670,6 +1684,7 @@ function createSyncEngine(deps = {}) {
       if (confirm.unlinked) return { ok: false, unlinked: true };
       validateConfirmResponse(confirm.json, confirmUpTo);
       set(KEYS.confirmPending, false);
+      set(KEYS.lastError, null);
 
       notify({
         importedSettings: appliedSettings,
@@ -1735,7 +1750,7 @@ function createSyncEngine(deps = {}) {
         tooMuchData
       });
       if (tooMuchData) return { ok: false, error: message, tooMuchData: true };
-      return { ok: false, error: message, unlinked: !!(e && (e.unlinked || e.status === 404)) };
+      return { ok: false, error: message, temporary: !!(e && e.temporary), unlinked: !!(e && (e.unlinked || e.status === 404)) };
     } finally {
       freeStaged();
       activeFirstSync = false;
@@ -1770,9 +1785,12 @@ function createSyncEngine(deps = {}) {
       if (push.unlinked) return { ok: false, unlinked: true };
       const pull = await pullEntries();
       if (pull.unlinked) return { ok: false, unlinked: true };
+      set(KEYS.lastError, null);
       return { ok: true, push, pull };
     } catch (e) {
-      return { ok: false, error: e.message, unlinked: e.unlinked === true || e.status === 404 };
+      const message = (e && e.message) || 'Sync failed';
+      set(KEYS.lastError, message);
+      return { ok: false, error: message, temporary: !!(e && e.temporary), unlinked: e.unlinked === true || e.status === 404 };
     }
   }
 
@@ -1836,6 +1854,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
     set(KEYS.confirmPending, false);
+    set(KEYS.lastError, null);
   }
 
   async function checkLink() {
@@ -1892,6 +1911,7 @@ function createSyncEngine(deps = {}) {
       set(KEYS.appliedNumber, 0);
       set(KEYS.firstSyncChoice, 'this');
       set(KEYS.firstSyncDone, false);
+      set(KEYS.lastError, null);
     } else if (choice === 'other') {
       set(KEYS.firstSyncChoice, 'other');
       set(KEYS.firstSyncDone, false);
@@ -1899,6 +1919,7 @@ function createSyncEngine(deps = {}) {
       clearBaseline();
       set(KEYS.itemVersions, {});
       set(KEYS.appliedNumber, 0);
+      set(KEYS.lastError, null);
     } else {
       throw new Error('Unknown first sync choice');
     }
@@ -1939,6 +1960,7 @@ function createSyncEngine(deps = {}) {
       pairId: linked ? pairId : null,
       linkedAt: get(KEYS.linkedAt, null),
       lastSyncedAt: get(KEYS.lastSyncedAt, null),
+      lastError: linked ? (get(KEYS.lastError, null) || null) : null,
       serverUrl: getServerUrl()
     };
   }
