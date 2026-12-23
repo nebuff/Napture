@@ -32,6 +32,19 @@ Stop it with:
 docker compose down
 ```
 
+## Test locally
+
+From the repo root, start the server without Docker:
+
+```sh
+npm run sync-server
+```
+
+In a development window started with `npm start`, type `sync:local` in the
+dev console to use `http://127.0.0.1:8790/api` for that run only. The setting is
+not saved and clears when Napture closes. Use `sync:status` to check it and
+`sync:default` to go back.
+
 ## cloudflared rule for sync.napture.xyz
 
 Add one public hostname in the Cloudflare Zero Trust tunnel for this iMac:

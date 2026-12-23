@@ -83,6 +83,17 @@ const GROUPS = [
     ]
   },
   {
+    name: 'sync',
+    summary: 'Point Napture Sync at a test server for this run only.',
+    commands: [
+      ['sync:local', 'Use the local sync server (http://127.0.0.1:8790/api).'],
+      ['sync:server:<url>', 'Use another sync server URL for this run.'],
+      ['sync:default', 'Return to the saved or default sync server.'],
+      ['sync:status', 'Show the active sync server URL.'],
+      ['sync:?', 'List these commands.']
+    ]
+  },
+  {
     name: 'status',
     summary: 'Inspect or reset the active dev overrides.',
     commands: [
@@ -158,6 +169,7 @@ function formatHelp() {
     '  whatsNew:true',
     '  onboarding:reset',
     '  tutorial:open',
+    '  sync:local',
     '',
     'Groups:'
   ];
@@ -231,6 +243,10 @@ function parseDevConsoleLine(raw) {
   if (group.toLowerCase() === 'tutorial') {
     const flag = action.toLowerCase();
     return { kind: 'command', key: 'tutorial:' + flag, args: { action: flag, value: flag } };
+  }
+  if (group.toLowerCase() === 'sync') {
+    const flag = action.toLowerCase();
+    return { kind: 'command', key: 'sync:' + flag, args: { action: flag, value: tokens.slice(2).join(':') } };
   }
   return { kind: 'error', message: 'Unknown command "' + line + '". Try ? for help.' };
 }

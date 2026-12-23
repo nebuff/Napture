@@ -8,6 +8,7 @@
     "start": "electron .",
     "site": "node scripts/serve-site.js",
     "report": "node scripts/serve-report.js",
+    "sync-server": "node SyncServer/server.js",
     "test": "jest",
     "version": "bash ./scripts/publish/version.sh",
     "verify:engine": "node scripts/verify-engine.js",

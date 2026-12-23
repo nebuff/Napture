@@ -373,6 +373,9 @@ function createSyncEngine(deps = {}) {
   const replaceBookmarks = deps.replaceBookmarks || ((tree) => set('bookmarks_tree', tree));
   const replacePinned = deps.replacePinned || ((pins) => set('pinned_sites_sync', pins));
   let extensionsAdapter = deps.extensionsAdapter || null;
+  // Development-only override set from the dev console. It is never written to
+  // the settings store, so a test server address disappears when the app closes.
+  let serverUrlOverride = null;
 
   function listExtensions() {
     if (extensionsAdapter && typeof extensionsAdapter.get === 'function') {
@@ -430,6 +433,7 @@ function createSyncEngine(deps = {}) {
   }
 
   function getServerUrl() {
+    if (serverUrlOverride) return serverUrlOverride;
     const raw = get(KEYS.serverUrl, DEFAULT_SERVER_URL);
     return String(raw || DEFAULT_SERVER_URL).trim().replace(/\/+$/, '');
   }
@@ -437,6 +441,21 @@ function createSyncEngine(deps = {}) {
   function setServerUrl(url) {
     if (typeof url !== 'string' || !url.trim()) return false;
     set(KEYS.serverUrl, url.trim().replace(/\/+$/, ''));
+    return true;
+  }
+
+  function getServerUrlOverride() {
+    return serverUrlOverride;
+  }
+
+  function setServerUrlOverride(url) {
+    const raw = String(url == null ? '' : url).trim().replace(/\/+$/, '');
+    if (!raw) {
+      serverUrlOverride = null;
+      return true;
+    }
+    if (!/^https?:\/\/\S+$/i.test(raw)) return false;
+    serverUrlOverride = raw;
     return true;
   }
 
@@ -1045,6 +1064,8 @@ function createSyncEngine(deps = {}) {
     setDeviceName,
     getServerUrl,
     setServerUrl,
+    getServerUrlOverride,
+    setServerUrlOverride,
     isLinked,
     getSyncStatus,
     createLinkCode,

@@ -10345,7 +10345,8 @@ if (!app.isPackaged) {
       closeOnboardingWindow,
       openTutorial: () => tourOverlay.start(getMainWindow()),
       getSetting,
-      setSetting
+      setSetting,
+      syncEngine
     });
   } catch (err) {
     console.warn('[DevConsole] Failed to start:', err);
