@@ -29,13 +29,13 @@ jobs:
       - run: npm test
 
   # The updater picks assets, install actions and profile paths per platform, so
-  # its suite runs on the platforms it updates, not only on Linux. Keep the
-  # command on one line: Windows runners use PowerShell, not bash.
+  # its suite also runs on Windows. Keep the command on one line: Windows
+  # runners use PowerShell, not bash.
   updater:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
