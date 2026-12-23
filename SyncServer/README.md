@@ -6,8 +6,9 @@ npm dependencies.
 The same container serves a small static page at `/` and the whole sync API
 under `/api`. No API route lives at the bare root. The API keeps one pair row
 per linked pair (pair id, two device names, last entry number, last used time)
-and the encrypted change pieces waiting to be picked up. It never receives the
-encryption key or plaintext. Pieces are dropped once both computers confirm
+and the encrypted change pieces waiting to be picked up. While a link waits, it
+keeps a lookup value and a slow salted verifier, which are cleared on claim. It
+never receives the link code, the encryption key or plaintext. Pieces are dropped once both computers confirm
 them. Pairs expire after 8 months without a sync.
 
 ## Run on the iMac with Docker

@@ -46,9 +46,8 @@ function makeFakeServer(options = {}) {
     return { pairId, deviceId };
   }
 
-  async function handle(url, init, method, body) {
+  async function handle(url, init, method, body, headers) {
     const pathname = new URL(String(url)).pathname;
-    const headers = init.headers || {};
     if (init.body && Buffer.byteLength(String(init.body), 'utf8') > maxBodyBytes) {
       return jsonResponse(413, { error: 'Body too large' });
     }
@@ -88,20 +87,22 @@ function makeFakeServer(options = {}) {
       if (!Array.isArray(body.entries) || body.entries.length === 0 || body.entries.length > 500) {
         return jsonResponse(400, { error: 'bad_request' });
       }
-      if (body.entries.some((entry) => typeof entry !== 'string' || !entry)) {
-        return jsonResponse(400, { error: 'bad_request' });
-      }
       const result = store.addEntries(auth.pairId, auth.deviceId, body.entries);
       if (!result) return jsonResponse(410, { error: 'pair_gone' });
-      if (result.error) return jsonResponse(409, { error: result.error });
+      if (result.error) {
+        const payload = { error: result.error };
+        if (typeof result.lastEntryNumber === 'number') payload.lastEntryNumber = result.lastEntryNumber;
+        return jsonResponse(result.error === 'BAD_REQUEST' ? 400 : 409, payload);
+      }
       return jsonResponse(200, result);
     }
     if (pathname === '/api/entries/pull' && method === 'POST') {
       const auth = authenticate(body, headers);
       if (auth.res) return auth.res;
       const since = Number.parseInt(body.since || '0', 10);
-      const limit = Number.parseInt(body.limit || '0', 10);
-      const result = store.getEntries(auth.pairId, auth.deviceId, since, limit);
+      const rawLimit = Number.parseInt(body.limit || '0', 10);
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 0;
+      const result = store.getEntries(auth.pairId, auth.deviceId, Number.isFinite(since) ? since : 0, limit);
       if (!result) return jsonResponse(410, { error: 'pair_gone' });
       if (result.error) return jsonResponse(409, { error: result.error });
       return jsonResponse(200, result);
@@ -126,21 +127,22 @@ function makeFakeServer(options = {}) {
   async function fetchImpl(url, init = {}) {
     const method = init.method || 'GET';
     const body = init.body ? JSON.parse(init.body) : {};
+    const headers = init.headers || {};
     const record = {
       url: String(url),
       method,
       body,
-      headers: init.headers || {},
+      headers,
       bodySize: init.body ? Buffer.byteLength(String(init.body), 'utf8') : 0
     };
     requests.push(record);
-    const run = () => handle(url, init, method, body);
+    const run = () => handle(url, init, method, body, headers);
     if (intercept) {
       const result = await intercept({
         url: String(url),
         method,
         body,
-        headers: init.headers || {},
+        headers,
         signal: init.signal,
         pathname: new URL(String(url)).pathname,
         query: new URL(String(url)).searchParams,
@@ -164,7 +166,7 @@ function makeFakeServer(options = {}) {
   };
 }
 
-function makeClient(server, name) {
+function makeClient(server, name, options = {}) {
   const settings = {};
   let history = [];
   let extensions = [];
@@ -181,7 +183,8 @@ function makeClient(server, name) {
     applyExtensionsList: (list) => { extensions = list.map((ext) => ({ ...ext })); },
     fetch: server.fetch,
     now: () => server.now(),
-    notify: () => {}
+    notify: () => {},
+    ...(options.deps || {})
   };
   const engine = createSyncEngine(deps);
   return {

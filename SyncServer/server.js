@@ -15,7 +15,9 @@ const { SyncStore } = require('./lib/store');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PAIR_ID_PATTERN = /^[a-f0-9]{16,64}$/i;
-const CODE_HASH_PATTERN = /^[a-f0-9]{32,128}$/i;
+const LOOKUP_ID_PATTERN = /^[a-f0-9]{64}$/i;
+const VERIFIER_PATTERN = /^[a-f0-9]{64}$/i;
+const VERIFIER_SALT_PATTERN = /^[a-f0-9]{32,64}$/i;
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 const DEVICE_SECRET_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
 const DEVICE_SECRET_HEADER = 'x-sync-device-secret';
@@ -226,15 +228,17 @@ function createSyncServer(options = {}) {
         const body = await readJsonBody(req, maxBodyBytes);
         if (!body) return sendJson(res, 400, { error: 'bad_request' });
         const pairId = typeof body.pairId === 'string' && PAIR_ID_PATTERN.test(body.pairId) ? body.pairId.toLowerCase() : '';
-        const codeHash = typeof body.codeHash === 'string' && CODE_HASH_PATTERN.test(body.codeHash) ? body.codeHash.toLowerCase() : '';
+        const lookupId = typeof body.lookupId === 'string' && LOOKUP_ID_PATTERN.test(body.lookupId) ? body.lookupId.toLowerCase() : '';
+        const verifier = typeof body.verifier === 'string' && VERIFIER_PATTERN.test(body.verifier) ? body.verifier.toLowerCase() : '';
+        const verifierSalt = typeof body.verifierSalt === 'string' && VERIFIER_SALT_PATTERN.test(body.verifierSalt) ? body.verifierSalt.toLowerCase() : '';
         const deviceId = cleanDeviceId(body.deviceId);
         const deviceName = cleanName(body.deviceName);
         const deviceSecret = readDeviceSecret(req);
-        if (!pairId || !codeHash || !deviceId || !deviceName || !deviceSecret) {
+        if (!pairId || !lookupId || !verifier || !verifierSalt || !deviceId || !deviceName || !deviceSecret) {
           return sendJson(res, 400, { error: 'bad_request' });
         }
         try {
-          store.createPair({ pairId, codeHash, deviceId, deviceName, deviceSecret });
+          store.createPair({ pairId, lookupId, verifierSalt, verifier, deviceId, deviceName, deviceSecret });
         } catch (e) {
           if (e && e.code === 'PAIR_EXISTS') return sendJson(res, 409, { error: 'pair_exists' });
           if (e && e.code === 'PAIR_LIMIT') return sendJson(res, 409, { error: 'pair_limit' });
@@ -250,12 +254,13 @@ function createSyncServer(options = {}) {
         }
         const body = await readJsonBody(req, maxBodyBytes);
         if (!body) return sendJson(res, 400, { error: 'bad_request' });
-        const codeHash = typeof body.codeHash === 'string' && CODE_HASH_PATTERN.test(body.codeHash) ? body.codeHash.toLowerCase() : '';
+        const lookupId = typeof body.lookupId === 'string' && LOOKUP_ID_PATTERN.test(body.lookupId) ? body.lookupId.toLowerCase() : '';
+        const verifier = typeof body.verifier === 'string' && VERIFIER_PATTERN.test(body.verifier) ? body.verifier.toLowerCase() : '';
         const deviceId = cleanDeviceId(body.deviceId);
         const deviceName = cleanName(body.deviceName);
         const deviceSecret = readDeviceSecret(req);
-        if (!codeHash || !deviceId || !deviceName || !deviceSecret) return sendJson(res, 400, { error: 'bad_request' });
-        const pair = store.claimPair({ codeHash, deviceId, deviceName, deviceSecret });
+        if (!lookupId || !verifier || !deviceId || !deviceName || !deviceSecret) return sendJson(res, 400, { error: 'bad_request' });
+        const pair = store.claimPair({ lookupId, verifier, deviceId, deviceName, deviceSecret });
         if (!pair) return sendJson(res, 404, { error: 'invalid_code' });
         return sendJson(res, 200, {
           pairId: pair.pairId,
@@ -290,20 +295,30 @@ function createSyncServer(options = {}) {
         }
         const dataList = [];
         for (const entry of entries) {
-          if (typeof entry !== 'string' || !entry) {
+          let data;
+          if (typeof entry === 'string' && entry) {
+            data = entry;
+          } else if (entry && typeof entry === 'object' && typeof entry.data === 'string' && entry.data) {
+            data = entry.data;
+          } else {
             return sendJson(res, 400, { error: 'bad_request' });
           }
-          if (Buffer.byteLength(entry, 'utf8') > maxEntryBytes) {
+          if (Buffer.byteLength(data, 'utf8') > maxEntryBytes) {
             return sendJson(res, 413, { error: 'entry_too_large' });
           }
-          dataList.push(entry);
+          dataList.push(typeof entry === 'string' ? entry : { number: entry.number, data: entry.data });
         }
         const result = store.addEntries(auth.pairId, auth.deviceId, dataList);
         if (!result) return sendJson(res, 410, { error: 'pair_gone' });
         if (result.error === 'pair_quota_exceeded') {
           return sendJson(res, 409, { error: result.error, reason: result.reason });
         }
-        if (result.error) return sendJson(res, 409, { error: result.error });
+        if (result.error) {
+          const status = result.error === 'BAD_REQUEST' ? 400 : 409;
+          const responseBody = { error: result.error };
+          if (typeof result.lastEntryNumber === 'number') responseBody.lastEntryNumber = result.lastEntryNumber;
+          return sendJson(res, status, responseBody);
+        }
         return sendJson(res, 200, result);
       }
 

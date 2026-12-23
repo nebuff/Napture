@@ -66,7 +66,8 @@ const DEVICE_A = 'device-aaaaaaaa';
 const DEVICE_B = 'device-bbbbbbbb';
 const SECRET_A = 'secret-a-0123456789abcdef';
 const SECRET_B = 'secret-b-0123456789abcdef';
-const CODE_HASH = 'a'.repeat(64);
+const VERIFIER_SALT = 'b'.repeat(32);
+const VERIFIER = 'c'.repeat(64);
 
 function auth(secret) {
   return { 'X-Sync-Device-Secret': secret };
@@ -78,23 +79,23 @@ function pairIdFor(index) {
 
 async function createPair(ctx, index = 1) {
   const pairId = pairIdFor(index);
-  const codeHash = index.toString(16).padStart(64, 'a');
+  const lookupId = index.toString(16).padStart(64, 'a');
   const create = await request(ctx.port, 'POST', '/api/pair/create', {
-    pairId, codeHash, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+    pairId, lookupId, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
   }, auth(SECRET_A));
-  return { pairId, codeHash, create };
+  return { pairId, lookupId, create };
 }
 
-async function claimPair(ctx, codeHash, deviceId = DEVICE_B, secret = SECRET_B) {
+async function claimPair(ctx, lookupId, deviceId = DEVICE_B, secret = SECRET_B) {
   return request(ctx.port, 'POST', '/api/pair/claim', {
-    codeHash, deviceId, deviceName: 'MacBook'
+    lookupId, verifier: VERIFIER, deviceId, deviceName: 'MacBook'
   }, auth(secret));
 }
 
 async function createAndClaim(ctx, index = 1) {
-  const { pairId, codeHash, create } = await createPair(ctx, index);
+  const { pairId, lookupId, create } = await createPair(ctx, index);
   expect(create.status).toBe(201);
-  const claim = await claimPair(ctx, codeHash);
+  const claim = await claimPair(ctx, lookupId);
   expect(claim.status).toBe(200);
   return pairId;
 }
@@ -249,16 +250,16 @@ describe('SyncServer limits and quotas', () => {
       config: { rateLimitJoinPerIp: 2, rateLimitWindowMs: 1000 }
     });
     try {
-      const { codeHash, create } = await createPair(ctx, 1);
+      const { lookupId, create } = await createPair(ctx, 1);
       expect(create.status).toBe(201);
-      expect((await claimPair(ctx, 'b'.repeat(64))).status).toBe(404);
-      expect((await claimPair(ctx, 'c'.repeat(64))).status).toBe(404);
-      const limited = await claimPair(ctx, codeHash);
+      expect((await claimPair(ctx, 'd'.repeat(64))).status).toBe(404);
+      expect((await claimPair(ctx, 'e'.repeat(64))).status).toBe(404);
+      const limited = await claimPair(ctx, lookupId);
       expect(limited.status).toBe(429);
       expect(limited.json).toEqual({ error: 'rate_limited' });
 
       ctx.advance(1000);
-      expect((await claimPair(ctx, codeHash)).status).toBe(200);
+      expect((await claimPair(ctx, lookupId)).status).toBe(200);
     } finally {
       await ctx.close();
     }

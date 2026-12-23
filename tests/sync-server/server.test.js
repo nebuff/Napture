@@ -63,7 +63,9 @@ const DEVICE_A = 'device-aaaaaaaa';
 const DEVICE_B = 'device-bbbbbbbb';
 const SECRET_A = 'secret-a-0123456789abcdef';
 const SECRET_B = 'secret-b-0123456789abcdef';
-const CODE_HASH = 'a'.repeat(64);
+const LOOKUP_ID = 'a'.repeat(64);
+const VERIFIER_SALT = 'b'.repeat(32);
+const VERIFIER = 'c'.repeat(64);
 
 function auth(secret) {
   return { 'X-Sync-Device-Secret': secret };
@@ -71,11 +73,11 @@ function auth(secret) {
 
 async function createAndClaim(ctx, pairId = 'abcdef0123456789abcdef0123456789') {
   const create = await request(ctx.port, 'POST', '/api/pair/create', {
-    pairId, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+    pairId, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
   }, auth(SECRET_A));
   expect(create.status).toBe(201);
   const claim = await request(ctx.port, 'POST', '/api/pair/claim', {
-    codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+    lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'MacBook'
   }, auth(SECRET_B));
   expect(claim.status).toBe(200);
   expect(claim.json.pairId).toBe(pairId);
@@ -101,7 +103,9 @@ describe('SyncServer', () => {
 
       const missingSecret = await request(ctx.port, 'POST', '/api/pair/create', {
         pairId: 'abcdef0123456789abcdef0123456789',
-        codeHash: CODE_HASH,
+        lookupId: LOOKUP_ID,
+        verifierSalt: VERIFIER_SALT,
+        verifier: VERIFIER,
         deviceId: DEVICE_A,
         deviceName: 'Mac Mini'
       });
@@ -157,7 +161,7 @@ describe('SyncServer', () => {
       expect(statusA.json.devices.map((d) => d.name)).toEqual(['Mac Mini', 'MacBook']);
 
       const wrongClaim = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: 'b'.repeat(64), deviceId: 'device-cccccccc', deviceName: 'Other'
+        lookupId: 'd'.repeat(64), verifier: 'e'.repeat(64), deviceId: 'device-cccccccc', deviceName: 'Other'
       }, auth('secret-c-0123456789abcdef'));
       expect(wrongClaim.status).toBe(404);
 
@@ -348,12 +352,12 @@ describe('SyncServer', () => {
     try {
       const pairId = '11112222333344445555666677778888';
       const create = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       }, auth(SECRET_A));
       expect(create.status).toBe(201);
       ctx.advance(600);
       const claim = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'MacBook'
       }, auth(SECRET_B));
       expect(claim.status).toBe(404);
       expect(ctx.server.store.data.pairs[pairId]).toBeUndefined();
@@ -362,18 +366,66 @@ describe('SyncServer', () => {
     }
   });
 
-  test('SyncStore file contains pair row fields and only a secret verifier', () => {
+  test('accepts numbered entries in order and reports the current number on a gap', async () => {
+    const ctx = await startServer();
+    try {
+      const pairId = await createAndClaim(ctx);
+      const push = await request(ctx.port, 'POST', '/api/entries', {
+        pairId, deviceId: DEVICE_A,
+        entries: [
+          { number: 1, data: 'piece-1' },
+          { number: 2, data: 'piece-2' }
+        ]
+      }, auth(SECRET_A));
+      expect(push.status).toBe(200);
+      expect(push.json.numbers).toEqual([1, 2]);
+
+      const gap = await request(ctx.port, 'POST', '/api/entries', {
+        pairId, deviceId: DEVICE_A,
+        entries: [{ number: 4, data: 'piece-4' }]
+      }, auth(SECRET_A));
+      expect(gap.status).toBe(409);
+      expect(gap.json.error).toBe('number_conflict');
+      expect(gap.json.lastEntryNumber).toBe(2);
+
+      const stored = ctx.server.store.data.pairs[pairId];
+      expect(stored.pieces.map((piece) => piece.data)).toEqual(['piece-1', 'piece-2']);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('SyncStore keeps a salted verifier while pending, requires device secrets, and stores only verifiers', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-sync-store-test-'));
     try {
-      const store = new SyncStore({ file: path.join(dir, 'sync.json'), now: () => 1000, pairTtlMs: 10000 });
-      store.createPair({ pairId: 'pair-1', codeHash: 'c'.repeat(64), deviceId: DEVICE_A, deviceName: 'A', deviceSecret: SECRET_A });
-      store.claimPair({ codeHash: 'c'.repeat(64), deviceId: DEVICE_B, deviceName: 'B', deviceSecret: SECRET_B });
+      const file = path.join(dir, 'sync.json');
+      const store = new SyncStore({ file, now: () => 1000, pairTtlMs: 10000 });
+      expect(() => store.createPair({
+        pairId: 'pair-missing-secret', lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'A'
+      })).toThrow(/Device secret/);
+      store.createPair({ pairId: 'pair-1', lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'A', deviceSecret: SECRET_A });
+      const pending = JSON.parse(fs.readFileSync(file, 'utf8')).pairs['pair-1'];
+      expect(pending.lookupId).toBe(LOOKUP_ID);
+      expect(pending.verifierSalt).toBe(VERIFIER_SALT);
+      expect(pending.verifier).toBe(VERIFIER);
+      expect(pending.codeHash).toBeUndefined();
+      expect(JSON.stringify(pending)).not.toMatch(/key/i);
+      expect(JSON.stringify(pending)).not.toContain(SECRET_A);
+      expect(pending.devices[0].secretSalt).toBeTruthy();
+      expect(pending.devices[0].secretHash).toBeTruthy();
+
+      // A wrong verifier for the same lookup leaves the link waiting.
+      expect(store.claimPair({ lookupId: LOOKUP_ID, verifier: 'f'.repeat(64), deviceId: DEVICE_B, deviceName: 'B', deviceSecret: SECRET_B })).toBeNull();
+      store.claimPair({ lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'B', deviceSecret: SECRET_B });
       store.addEntries('pair-1', DEVICE_A, ['cipher-only']);
-      const savedText = fs.readFileSync(path.join(dir, 'sync.json'), 'utf8');
-      const saved = JSON.parse(savedText);
+
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const savedText = JSON.stringify(saved);
       const pair = saved.pairs['pair-1'];
       expect(Object.keys(pair)).toEqual(expect.arrayContaining(['pairId', 'devices', 'lastEntryNumber', 'lastUsedAt', 'pieces']));
-      expect(pair.codeHash).toBeNull();
+      expect(pair.lookupId).toBeNull();
+      expect(pair.verifierSalt).toBeNull();
+      expect(pair.verifier).toBeNull();
       expect(pair.pieces[0].data).toBe('cipher-only');
       expect(savedText).not.toContain(SECRET_A);
       expect(savedText).not.toContain(SECRET_B);
@@ -386,6 +438,48 @@ describe('SyncServer', () => {
       expect(JSON.stringify(pair)).not.toMatch(/key/i);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('SyncStore drops waiting pairs from the older format on load', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-sync-store-legacy-'));
+    try {
+      const file = path.join(dir, 'sync.json');
+      fs.writeFileSync(file, JSON.stringify({ pairs: {
+        old: { pairId: 'old', devices: [{ id: DEVICE_A, name: 'A' }], codeHash: 'a'.repeat(64), createdAt: 1000, lastUsedAt: 1000 }
+      } }));
+      const store = new SyncStore({ file, now: () => 1000, pairTtlMs: 10000 });
+      expect(store.data.pairs.old).toBeUndefined();
+      expect(JSON.parse(fs.readFileSync(file, 'utf8')).pairs.old).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('rejects the older pairing fields and wrong verifiers', async () => {
+    const ctx = await startServer();
+    try {
+      const oldBody = await request(ctx.port, 'POST', '/api/pair/create', {
+        pairId: 'abcdef0123456789abcdef0123456789', codeHash: 'a'.repeat(64), deviceId: DEVICE_A, deviceName: 'Mac Mini'
+      }, auth(SECRET_A));
+      expect(oldBody.status).toBe(400);
+
+      const pairId = 'abcdef0123456789abcdef0123456789';
+      const create = await request(ctx.port, 'POST', '/api/pair/create', {
+        pairId, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+      }, auth(SECRET_A));
+      expect(create.status).toBe(201);
+      const wrong = await request(ctx.port, 'POST', '/api/pair/claim', {
+        lookupId: LOOKUP_ID, verifier: 'f'.repeat(64), deviceId: DEVICE_B, deviceName: 'MacBook'
+      }, auth(SECRET_B));
+      expect(wrong.status).toBe(404);
+      const waiting = await request(ctx.port, 'POST', '/api/status', {
+        pairId, deviceId: DEVICE_A
+      }, auth(SECRET_A));
+      expect(waiting.status).toBe(200);
+      expect(waiting.json.linked).toBe(false);
+    } finally {
+      await ctx.close();
     }
   });
 });

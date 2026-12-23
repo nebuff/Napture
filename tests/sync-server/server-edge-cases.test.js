@@ -1,6 +1,5 @@
 'use strict';
 
-const crypto = require('node:crypto');
 const fs = require('fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -36,8 +35,8 @@ function request(port, method, requestPath, body, headers = {}) {
 
 async function startServer(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'napture-sync-server-edge-test-'));
-  if (typeof options.prepare === 'function') options.prepare(dir);
   let clock = options.now || 1000000;
+  if (typeof options.prepare === 'function') options.prepare(dir);
   const baseConfig = loadConfig({ DATA_DIR: dir, CLEANUP_INTERVAL_MS: '0' });
   const config = {
     ...baseConfig,
@@ -69,26 +68,22 @@ const DEVICE_C = 'device-cccccccc';
 const SECRET_A = 'secret-a-0123456789abcdef';
 const SECRET_B = 'secret-b-0123456789abcdef';
 const SECRET_C = 'secret-c-0123456789abcdef';
-const CODE_HASH = 'a'.repeat(64);
+const LOOKUP_ID = 'a'.repeat(64);
+const VERIFIER_SALT = 'b'.repeat(32);
+const VERIFIER = 'c'.repeat(64);
 const PAIR_ID = 'abcdef0123456789abcdef0123456789';
 
 function auth(secret) {
   return { 'X-Sync-Device-Secret': secret };
 }
 
-function deviceWithSecret(id, name, secret) {
-  const secretSalt = '00112233445566778899aabbccddeeff';
-  const secretHash = crypto.scryptSync(secret, secretSalt, 32).toString('hex');
-  return { id, name, secretSalt, secretHash };
-}
-
 async function createAndClaim(ctx, pairId = PAIR_ID) {
   const create = await request(ctx.port, 'POST', '/api/pair/create', {
-    pairId, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+    pairId, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
   }, auth(SECRET_A));
   expect(create.status).toBe(201);
   const claim = await request(ctx.port, 'POST', '/api/pair/claim', {
-    codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+    lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'MacBook'
   }, auth(SECRET_B));
   expect(claim.status).toBe(200);
   expect(claim.json.pairId).toBe(pairId);
@@ -100,12 +95,12 @@ describe('SyncServer edge cases', () => {
     const ctx = await startServer({ pairTtlMs: 1000, linkTtlMs: 500 });
     try {
       const create = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       }, auth(SECRET_A));
       expect(create.status).toBe(201);
       ctx.advance(500);
       const atEdge = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'MacBook'
       }, auth(SECRET_B));
       expect(atEdge.status).toBe(200);
 
@@ -150,11 +145,13 @@ describe('SyncServer edge cases', () => {
     let clock = 1000000;
     try {
       const first = new SyncStore({ file, now: () => clock, pairTtlMs: 1000, linkTtlMs: 1000 });
-      first.createPair({ pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'A', deviceSecret: SECRET_A });
-      first.claimPair({ codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'B', deviceSecret: SECRET_B });
+      first.createPair({ pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'A', deviceSecret: SECRET_A });
+      first.claimPair({ lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'B', deviceSecret: SECRET_B });
       first.addEntries(PAIR_ID, DEVICE_A, ['piece-1']);
 
       const second = new SyncStore({ file, now: () => clock, pairTtlMs: 1000, linkTtlMs: 1000 });
+      expect(second.authenticateDevice(PAIR_ID, DEVICE_A, SECRET_A).pair).toBeTruthy();
+      expect(second.authenticateDevice(PAIR_ID, DEVICE_A, SECRET_B).unauthorized).toBe(true);
       expect(second.getEntries(PAIR_ID, DEVICE_B, 0, 0).entries.map((e) => e.data)).toEqual(['piece-1']);
 
       clock += 1001;
@@ -181,7 +178,7 @@ describe('SyncServer edge cases', () => {
       }, auth(SECRET_A));
       expect(status.status).toBe(410);
       const create = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       }, auth(SECRET_A));
       expect(create.status).toBe(201);
     } finally {
@@ -193,29 +190,21 @@ describe('SyncServer edge cases', () => {
     const linkedId = '22223333444455556666777788889999';
     const ctx = await startServer({
       prepare: (dir) => {
-        fs.writeFileSync(path.join(dir, 'sync.json'), JSON.stringify({
-          pairs: {
-            '11112222333344445555666677778888': { devices: 'bad', pieces: [] },
-            '33334444555566667777888899990000': { devices: [{}], pieces: 'bad' },
-            [linkedId]: {
-              pairId: linkedId,
-              devices: [
-                deviceWithSecret(DEVICE_A, 'A', SECRET_A),
-                deviceWithSecret(DEVICE_B, 'B', SECRET_B)
-              ],
-              codeHash: null,
-              createdAt: 0,
-              lastUsedAt: 0,
-              lastEntryNumber: 2,
-              pieces: [
-                null,
-                { number: 'x', deviceId: DEVICE_A, data: 'bad' },
-                { number: 1, deviceId: DEVICE_A, data: 'good' },
-                { number: 2, deviceId: DEVICE_A, data: 123 }
-              ]
-            }
-          }
-        }));
+        const file = path.join(dir, 'sync.json');
+        const store = new SyncStore({ file, now: () => 0, pairTtlMs: 1000000, linkTtlMs: 1000000 });
+        store.createPair({ pairId: linkedId, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'A', deviceSecret: SECRET_A });
+        store.claimPair({ lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'B', deviceSecret: SECRET_B });
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        data.pairs['11112222333344445555666677778888'] = { devices: 'bad', pieces: [] };
+        data.pairs['33334444555566667777888899990000'] = { devices: [{}], pieces: 'bad' };
+        data.pairs[linkedId].lastEntryNumber = 2;
+        data.pairs[linkedId].pieces = [
+          null,
+          { number: 'x', deviceId: DEVICE_A, data: 'bad' },
+          { number: 1, deviceId: DEVICE_A, data: 'good' },
+          { number: 2, deviceId: DEVICE_A, data: 123 }
+        ];
+        fs.writeFileSync(file, JSON.stringify(data));
       }
     });
     try {
@@ -285,11 +274,11 @@ describe('SyncServer edge cases', () => {
     const ctx = await startServer({ maxBodyBytes: 1024 });
     try {
       const create = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       }, auth(SECRET_A));
       expect(create.status).toBe(201);
       const claim = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'MacBook'
       }, auth(SECRET_B));
       expect(claim.status).toBe(200);
       const tooBig = await request(ctx.port, 'POST', '/api/entries', {
@@ -308,7 +297,7 @@ describe('SyncServer edge cases', () => {
       const raw = await new Promise((resolve, reject) => {
         const req = http.request({
           host: '127.0.0.1', port: ctx.port, method: 'POST', path: '/api/entries',
-          headers: { 'Content-Type': 'application/json', 'Content-Length': 7, ...auth(SECRET_A) }
+          headers: { 'Content-Type': 'application/json', 'Content-Length': 7 }
         }, (res) => {
           const chunks = [];
           res.on('data', (c) => chunks.push(c));
@@ -323,26 +312,28 @@ describe('SyncServer edge cases', () => {
       const arrayBody = await request(ctx.port, 'POST', '/api/entries', [], auth(SECRET_A));
       expect(arrayBody.status).toBe(400);
 
-      const badPath = await request(ctx.port, 'GET', '/api/pair/%E0%A4%A/status?deviceId=' + DEVICE_A);
-      expect(badPath.status).toBe(404);
-      expect(badPath.json.error).toBe('not_found');
-
       const badPairId = await request(ctx.port, 'POST', '/api/status', {
         pairId: 'not-a-pair', deviceId: DEVICE_A
       }, auth(SECRET_A));
       expect(badPairId.status).toBe(400);
 
-      const badMethod = await request(ctx.port, 'GET', '/api/entries');
-      expect(badMethod.status).toBe(404);
+      const badDevice = await request(ctx.port, 'POST', '/api/status', {
+        pairId: PAIR_ID, deviceId: 'x'
+      }, auth(SECRET_A));
+      expect(badDevice.status).toBe(400);
 
       const missingDevice = await request(ctx.port, 'POST', '/api/entries/pull', {
         pairId: PAIR_ID, since: 0
       }, auth(SECRET_A));
       expect(missingDevice.status).toBe(400);
-      const badDevice = await request(ctx.port, 'POST', '/api/status', {
-        pairId: PAIR_ID, deviceId: 'x'
-      }, auth(SECRET_A));
-      expect(badDevice.status).toBe(400);
+
+      const badMethod = await request(ctx.port, 'GET', '/api/status');
+      expect(badMethod.status).toBe(404);
+      expect(badMethod.json.error).toBe('not_found');
+
+      const oldPath = await request(ctx.port, 'GET', `/api/pair/${PAIR_ID}/status?deviceId=${DEVICE_A}`);
+      expect(oldPath.status).toBe(404);
+      expect(oldPath.json.error).toBe('not_found');
     } finally {
       await ctx.close();
     }
@@ -352,19 +343,19 @@ describe('SyncServer edge cases', () => {
     const ctx = await startServer();
     try {
       const create = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       }, auth(SECRET_A));
       expect(create.status).toBe(201);
       const ownClaim = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       }, auth(SECRET_A));
       expect(ownClaim.status).toBe(404);
       const claim = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'MacBook'
       }, auth(SECRET_B));
       expect(claim.status).toBe(200);
       const third = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_C, deviceName: 'Third'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_C, deviceName: 'Third'
       }, auth(SECRET_C));
       expect(third.status).toBe(404);
       expect(third.json.error).toBe('invalid_code');
@@ -373,7 +364,7 @@ describe('SyncServer edge cases', () => {
       }, auth(SECRET_A));
       expect(status.json.devices).toHaveLength(2);
       const duplicateCreate = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       }, auth(SECRET_A));
       expect(duplicateCreate.status).toBe(409);
     } finally {
