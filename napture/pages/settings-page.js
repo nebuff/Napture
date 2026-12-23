@@ -145,7 +145,7 @@ PAGE_DATA.releaseNotesSource
       function schedulePolling(status) {
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = null;
-        if (status && (status.pendingLink || status.waitingForOther)) {
+        if (status && (status.pendingLink || status.waitingForOther || status.needsFirstSyncChoice)) {
           pollTimer = setInterval(() => { refreshStatus().catch(() => {}); }, POLL_MS);
         }
       }
@@ -184,12 +184,18 @@ PAGE_DATA.releaseNotesSource
           if (checked && checked.linked) status = checked;
           else if (checked) status = { ...status, ...checked };
         }
-        // While this computer waits for the other computer's starting copy,
-        // each poll also pulls so the copy arrives as soon as it is sent.
-        if (opts.pullWaiting !== false && status && status.linked && status.waitingForOther && typeof api.syncNow === 'function') {
+        // Each poll also pulls so the other computer's starting copy is taken
+        // automatically, whether this computer was waiting or still choosing.
+        const pullForFirstSync = !!(status && status.linked && (status.waitingForOther || status.needsFirstSyncChoice));
+        if (opts.pullWaiting !== false && pullForFirstSync && typeof api.syncNow === 'function') {
           try {
+            const wasChoosing = !!status.needsFirstSyncChoice;
             await api.syncNow();
-            status = await api.syncGetStatus();
+            const next = await api.syncGetStatus();
+            if (wasChoosing && next && next.linked && next.firstSyncDone) {
+              setMessage('Starting copy received from the other computer.');
+            }
+            status = next;
           } catch (e) {}
         }
         renderStatus(status);

@@ -606,6 +606,13 @@ function createSyncEngine(deps = {}) {
   }
 
   async function applySnapshot(snapshot, number) {
+    // If this computer also chose to send its data, the higher server number
+    // wins, just like normal entries. This keeps both computers on one copy.
+    if (typeof number === 'number' && number > 0) {
+      const versions = get(KEYS.itemVersions, {}) || {};
+      const ownNumber = versions['snapshot:snapshot'];
+      if (typeof ownNumber === 'number' && ownNumber > number) return false;
+    }
     const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
     const allSettings = getAllSettings() || {};
     const incomingSettings = snap.settings && typeof snap.settings === 'object' ? snap.settings : {};
@@ -632,6 +639,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.itemVersions, {});
     const applied = Math.max(Number(get(KEYS.appliedNumber, 0)) || 0, Number(number) || 0);
     set(KEYS.appliedNumber, applied);
+    set(KEYS.firstSyncChoice, 'other');
     set(KEYS.firstSyncDone, true);
     set(KEYS.baseline, serializeItems(collectItems()));
     notify({
@@ -642,6 +650,7 @@ function createSyncEngine(deps = {}) {
       importedExtensions: extensions,
       snapshot: true
     });
+    return true;
   }
 
   function applyBookmarkEntry(itemId, value) {
@@ -837,11 +846,12 @@ function createSyncEngine(deps = {}) {
       const payload = syncCrypto.decryptEntry(piece.data, keyHex);
       if (payload && typeof payload === 'object') {
         if (payload.kind === 'snapshot') {
-          await applySnapshot(payload.value, piece.number);
+          const appliedSnapshot = await applySnapshot(payload.value, piece.number);
+          if (appliedSnapshot !== false) pulled += 1;
         } else {
           await applyEntry(payload, piece.number, { fromRemote: true });
+          pulled += 1;
         }
-        pulled += 1;
       }
       since = piece.number;
       set(KEYS.appliedNumber, since);
@@ -853,7 +863,7 @@ function createSyncEngine(deps = {}) {
       if (confirm.unlinked) return { pulled, unlinked: true };
       set(KEYS.confirmPending, false);
     }
-    set(KEYS.lastSyncedAt, now());
+    if (get(KEYS.firstSyncDone, false) === true || pulled > 0) set(KEYS.lastSyncedAt, now());
     set(KEYS.unlinked, false);
     return { pulled, lastApplied: since };
   }
@@ -865,11 +875,15 @@ function createSyncEngine(deps = {}) {
     const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
     const choice = get(KEYS.firstSyncChoice, null);
     if (!firstSyncDone) {
-      if (choice === 'other') {
+      // When this computer has not chosen yet, check if the other computer
+      // already chose this computer as the starting copy. If it did, the
+      // snapshot arrives here and this computer takes it automatically.
+      if (choice === 'other' || choice === null) {
         try {
           const pull = await pullEntries();
           if (pull.unlinked) return { ok: false, unlinked: true };
           const done = get(KEYS.firstSyncDone, false) === true;
+          if (choice === null && !done) return { ok: false, needsFirstSyncChoice: true };
           return { ok: true, waitingForOther: !done, firstSync: true, pull };
         } catch (e) {
           return { ok: false, error: e.message, unlinked: !!e.unlinked };
@@ -1066,9 +1080,7 @@ function createSyncEngine(deps = {}) {
     backgroundTimer = setInterval(() => {
       try {
         const status = getSyncStatus();
-        if (status.linked && status.firstSyncDone) {
-          syncNow().catch(() => {});
-        } else if (status.linked && status.waitingForOther) {
+        if (status.linked) {
           syncNow().catch(() => {});
         } else if (status.pendingLink) {
           checkLink().catch(() => {});
