@@ -37,6 +37,8 @@ const FIRST_SYNC_HISTORY_PAGE = 500;
 const FIRST_SYNC_DECRYPT_CHUNK = 50;
 const ENTRY_BATCH_LIMIT = 100;
 const ENTRY_BATCH_MAX_BYTES = 4 * 1024 * 1024;
+const SERVER_BODY_LIMIT_BYTES = 8 * 1024 * 1024;
+const FIRST_SYNC_RESUME_VERSION = 1;
 const MAX_ENTRY_NUMBER = 100000000;
 const FIRST_SYNC_MAX_STAGED_ENTRIES = 50000;
 const FIRST_SYNC_MAX_STAGED_BYTES = 64 * 1024 * 1024;
@@ -57,6 +59,7 @@ const KEYS = {
   baseline: 'sync_baseline',
   firstSyncChoice: 'sync_first_sync_choice',
   firstSyncDone: 'sync_first_sync_done',
+  firstSyncResume: 'sync_first_sync_resume',
   unlinked: 'sync_unlinked',
   extensionsList: 'sync_extensions_list',
   confirmPending: 'sync_confirm_pending'
@@ -445,6 +448,111 @@ function createSyncEngine(deps = {}) {
     } catch (e) {}
   }
 
+  function emitFinalUnlinkedProgress() {
+    const summary = 'This computer was unlinked.';
+    emitProgress({
+      stage: 'unlinked',
+      stageLabel: 'Unlinked',
+      title: 'This computer was unlinked',
+      activity: summary,
+      summary,
+      isComplete: true,
+      canceled: false,
+      unlinked: true
+    });
+  }
+
+  function serializeStagedState(staged) {
+    const out = {};
+    for (const kind of Object.keys(staged)) {
+      out[kind] = Array.from(staged[kind].entries()).map(([itemId, item]) => [
+        itemId,
+        item && item.payload ? item.payload : item
+      ]);
+    }
+    return out;
+  }
+
+  function restoreStagedState(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const staged = {
+      settings: new Map(),
+      bookmarks: new Map(),
+      pinned: new Map(),
+      history: new Map(),
+      extensions: new Map()
+    };
+    for (const kind of Object.keys(staged)) {
+      const list = raw[kind];
+      if (!Array.isArray(list)) return null;
+      for (const pair of list) {
+        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string') return null;
+        const payload = pair[1];
+        if (!payload || typeof payload !== 'object') return null;
+        staged[kind].set(pair[0], payload);
+      }
+    }
+    return staged;
+  }
+
+  function buildResumeCheckpoint(state) {
+    return {
+      since: Number.isFinite(Number(state.since)) ? Number(state.since) : 0,
+      lastNumber: Number.isFinite(Number(state.lastNumber)) ? Number(state.lastNumber) : 0,
+      piecesProcessed: Number.isFinite(Number(state.piecesProcessed)) ? Number(state.piecesProcessed) : 0,
+      totalPieces: typeof state.totalPieces === 'number' && Number.isFinite(state.totalPieces) ? state.totalPieces : null,
+      markerSeen: state.markerSeen === true,
+      snapshot: state.snapshot && state.snapshot.payload
+        ? { number: Number(state.snapshot.number) || 0, payload: state.snapshot.payload }
+        : null,
+      staged: serializeStagedState(state.staged)
+    };
+  }
+
+  function saveFirstSyncResume(current, page) {
+    set(KEYS.firstSyncResume, {
+      version: FIRST_SYNC_RESUME_VERSION,
+      current: current || null,
+      page: page || null
+    });
+  }
+
+  function clearFirstSyncResume() {
+    set(KEYS.firstSyncResume, null);
+  }
+
+  function parseResumeCheckpoint(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const staged = restoreStagedState(raw.staged);
+    if (!staged) return null;
+    const since = Number(raw.since);
+    if (!Number.isFinite(since) || since < 0) return null;
+    let snapshot = null;
+    if (raw.snapshot) {
+      if (typeof raw.snapshot !== 'object' || !raw.snapshot.payload) return null;
+      snapshot = { payload: raw.snapshot.payload, number: Number(raw.snapshot.number) || 0 };
+    }
+    return {
+      since,
+      lastNumber: Number.isFinite(Number(raw.lastNumber)) ? Number(raw.lastNumber) : 0,
+      piecesProcessed: Number.isFinite(Number(raw.piecesProcessed)) ? Number(raw.piecesProcessed) : 0,
+      totalPieces: typeof raw.totalPieces === 'number' && Number.isFinite(raw.totalPieces) ? raw.totalPieces : null,
+      markerSeen: raw.markerSeen === true,
+      snapshot,
+      staged
+    };
+  }
+
+  function loadFirstSyncResume() {
+    const saved = get(KEYS.firstSyncResume, null);
+    if (!saved || typeof saved !== 'object' || saved.version !== FIRST_SYNC_RESUME_VERSION) return null;
+    const current = parseResumeCheckpoint(saved.current);
+    const page = parseResumeCheckpoint(saved.page);
+    if (current) return { checkpoint: current, pageCheckpoint: page ? saved.page : null };
+    if (page) return { checkpoint: page, pageCheckpoint: saved.page };
+    return null;
+  }
+
   async function yieldToLoop() {
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -585,6 +693,17 @@ function createSyncEngine(deps = {}) {
     return raw * 2 + 512;
   }
 
+  function isEntryTooLarge(entry, keyHex) {
+    if (estimateEncryptedSize(entry) <= ENTRY_BATCH_MAX_BYTES) return false;
+    const encrypted = syncCrypto.encryptEntry({
+      kind: entry.kind,
+      itemId: entry.itemId,
+      value: entry.value
+    }, keyHex);
+    const bodyBytes = Buffer.byteLength(JSON.stringify({ deviceId: getDeviceId(), entries: [encrypted] }), 'utf8');
+    return bodyBytes > SERVER_BODY_LIMIT_BYTES;
+  }
+
   function chunkEntries(entries, maxCount, maxBytes) {
     const batches = [];
     let current = [];
@@ -661,6 +780,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.appliedNumber, 0);
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
+    clearFirstSyncResume();
     set(KEYS.confirmPending, false);
     set(KEYS.unlinked, true);
     notify({ unlinked: true });
@@ -979,8 +1099,22 @@ function createSyncEngine(deps = {}) {
     if (!pairId || !keyHex) return { pushed: 0, reason: 'not_linked' };
     const deviceId = getDeviceId();
     const outbox = get(KEYS.outbox, []) || [];
-    const pending = outbox.filter((entry) => typeof entry.number !== 'number');
-    if (pending.length === 0) return { pushed: 0 };
+    const pending = [];
+    const skippedIds = new Set();
+    let tooLarge = 0;
+    for (const entry of outbox) {
+      if (typeof entry.number === 'number') continue;
+      if (isEntryTooLarge(entry, keyHex)) {
+        tooLarge += 1;
+        skippedIds.add(entry.id);
+        continue;
+      }
+      pending.push(entry);
+    }
+    if (skippedIds.size > 0) {
+      set(KEYS.outbox, outbox.filter((entry) => !skippedIds.has(entry.id)));
+    }
+    if (pending.length === 0) return { pushed: 0, tooLarge };
     const batches = chunkEntries(pending, ENTRY_BATCH_LIMIT, ENTRY_BATCH_MAX_BYTES);
     let pushed = 0;
     const allNumbers = [];
@@ -991,7 +1125,7 @@ function createSyncEngine(deps = {}) {
         value: entry.value
       }, keyHex));
       const res = await pairRequest('POST', '/entries', { deviceId, entries: encrypted });
-      if (res.unlinked) return { pushed, unlinked: true, numbers: allNumbers };
+      if (res.unlinked) return { pushed, unlinked: true, numbers: allNumbers, tooLarge };
       const numbers = (res.json && Array.isArray(res.json.numbers)) ? res.json.numbers : [];
       const versions = get(KEYS.itemVersions, {}) || {};
       const pushedIds = new Set();
@@ -1008,7 +1142,7 @@ function createSyncEngine(deps = {}) {
       allNumbers.push(...numbers);
       if (pushedIds.size < batch.length) break;
     }
-    return { pushed, numbers: allNumbers };
+    return { pushed, numbers: allNumbers, tooLarge };
   }
 
   function isEntryNumber(value) {
@@ -1129,6 +1263,7 @@ function createSyncEngine(deps = {}) {
     let total = 0;
     let done = 0;
     let pushed = 0;
+    let tooLarge = 0;
     try {
       emitProgress({
         stage: 'scanning',
@@ -1219,7 +1354,17 @@ function createSyncEngine(deps = {}) {
       };
 
       const pushList = async (list, label) => {
-        const batches = chunkEntries(list, FIRST_SYNC_ENTRY_BATCH, ENTRY_BATCH_MAX_BYTES);
+        const sendable = [];
+        for (const entry of list) {
+          if (isEntryTooLarge(entry, keyHex)) {
+            tooLarge += 1;
+            done += 1;
+            updateBaselineEntries(new Map([[itemKey(entry), entry.value === undefined ? null : entry.value]]));
+            continue;
+          }
+          sendable.push(entry);
+        }
+        const batches = chunkEntries(sendable, FIRST_SYNC_ENTRY_BATCH, ENTRY_BATCH_MAX_BYTES);
         for (const batch of batches) {
           throwIfCanceled();
           await pushBatch(batch, label);
@@ -1270,7 +1415,10 @@ function createSyncEngine(deps = {}) {
       const markerRes = await pairRequest('POST', '/entries', { deviceId, entries: [markerEncrypted] }, {
         signal: firstSyncAbort ? firstSyncAbort.signal : undefined
       });
-      if (markerRes.unlinked) return { ok: false, unlinked: true };
+      if (markerRes.unlinked) {
+        emitFinalUnlinkedProgress();
+        return { ok: false, unlinked: true };
+      }
 
       set(KEYS.firstSyncChoice, 'this');
       set(KEYS.firstSyncDone, true);
@@ -1278,7 +1426,11 @@ function createSyncEngine(deps = {}) {
       set(KEYS.confirmPending, false);
       set(KEYS.unlinked, false);
       set(KEYS.lastSyncedAt, now());
-      const summary = `Sent ${total} items from this computer.`;
+      clearFirstSyncResume();
+      const tooLargeNote = tooLarge > 0
+        ? ` ${tooLarge} ${tooLarge === 1 ? 'item' : 'items'} too large to sync.`
+        : '';
+      const summary = `Sent ${pushed} items from this computer.${tooLargeNote}`;
       emitProgress({
         stage: 'done',
         stageLabel: 'Done',
@@ -1290,10 +1442,11 @@ function createSyncEngine(deps = {}) {
         isComplete: true,
         canceled: false
       });
-      return { ok: true, firstSync: true, pushed, total };
+      return { ok: true, firstSync: true, pushed, total, tooLarge };
     } catch (e) {
       if (e && (e.canceled || firstSyncCanceled)) {
         resetFirstSyncMetadata(true);
+        clearFirstSyncResume();
         const summary = 'First sync canceled. Local data was not changed.';
         emitProgress({
           stage: 'canceled',
@@ -1308,6 +1461,10 @@ function createSyncEngine(deps = {}) {
         });
         return { ok: false, canceled: true };
       }
+      if (e && (e.unlinked || e.status === 404)) {
+        emitFinalUnlinkedProgress();
+        return { ok: false, unlinked: true };
+      }
       const message = (e && e.message) || 'Sync failed';
       emitProgress({
         stage: 'error',
@@ -1319,7 +1476,7 @@ function createSyncEngine(deps = {}) {
         canceled: false,
         error: true
       });
-      return { ok: false, error: message, unlinked: !!(e && (e.unlinked || e.status === 404)) };
+      return { ok: false, error: message, unlinked: false };
     } finally {
       activeFirstSync = false;
       firstSyncAbort = null;
@@ -1348,6 +1505,7 @@ function createSyncEngine(deps = {}) {
     let since = Number(get(KEYS.appliedNumber, 0)) || 0;
     let stagedEntryCount = 0;
     let stagedByteCount = 0;
+    let pageCheckpoint = null;
 
     function updateStagedStats(entries, bytes) {
       stagedEntryCount = Math.max(0, entries);
@@ -1403,15 +1561,42 @@ function createSyncEngine(deps = {}) {
 
     try {
       updateStagedStats(0, 0);
+      const savedResume = loadFirstSyncResume();
+      if (savedResume) {
+        const cp = savedResume.checkpoint;
+        since = cp.since;
+        lastNumber = cp.lastNumber;
+        piecesProcessed = cp.piecesProcessed;
+        totalPieces = cp.totalPieces;
+        markerSeen = cp.markerSeen;
+        pageCheckpoint = savedResume.pageCheckpoint;
+        let entryCount = 0;
+        let byteCount = 0;
+        for (const kind of Object.keys(staged)) {
+          for (const [itemId, payload] of cp.staged[kind]) {
+            const bytes = stagedPayloadSize(payload);
+            staged[kind].set(itemId, { payload, bytes });
+            entryCount += 1;
+            byteCount += bytes;
+          }
+        }
+        if (cp.snapshot) {
+          const bytes = stagedPayloadSize(cp.snapshot.payload);
+          snapshot = { payload: cp.snapshot.payload, number: cp.snapshot.number, bytes };
+          entryCount += 1;
+          byteCount += bytes;
+        }
+        updateStagedStats(entryCount, byteCount);
+      }
       emitProgress({
         stage: 'download',
         stageLabel: 'Receiving',
         title: 'Receiving the starting copy',
-        activity: 'Checking the other computer…',
-        done: 0,
-        total: null,
-        stagedEntries: 0,
-        stagedBytes: 0,
+        activity: since > 0 ? `Downloading items ${piecesProcessed}${totalPieces ? ` of ${totalPieces}` : ''}…` : 'Checking the other computer…',
+        done: piecesProcessed,
+        total: totalPieces,
+        stagedEntries: stagedEntryCount,
+        stagedBytes: stagedByteCount,
         isComplete: false,
         canceled: false
       });
@@ -1423,7 +1608,10 @@ function createSyncEngine(deps = {}) {
         const res = await pairRequest('GET', `/entries?deviceId=${encodeURIComponent(deviceId)}&since=${since}&limit=${FIRST_SYNC_ENTRY_BATCH}`, undefined, {
           signal: firstSyncAbort ? firstSyncAbort.signal : undefined
         });
-        if (res.unlinked) return { ok: false, unlinked: true };
+        if (res.unlinked) {
+          emitFinalUnlinkedProgress();
+          return { ok: false, unlinked: true };
+        }
         const page = validateEntriesPage(res.json, { since, limit: FIRST_SYNC_ENTRY_BATCH });
         const serverLast = page.serverLast;
         const pieces = page.pieces;
@@ -1452,6 +1640,10 @@ function createSyncEngine(deps = {}) {
             lastNumber = Math.max(lastNumber, piece.number);
             piecesProcessed += 1;
           }
+          saveFirstSyncResume(
+            buildResumeCheckpoint({ since, lastNumber, piecesProcessed, totalPieces, markerSeen, snapshot, staged }),
+            pageCheckpoint
+          );
           emitProgress({
             stage: 'download',
             stageLabel: 'Receiving',
@@ -1466,6 +1658,8 @@ function createSyncEngine(deps = {}) {
           });
           await yieldToLoop();
         }
+        pageCheckpoint = buildResumeCheckpoint({ since, lastNumber, piecesProcessed, totalPieces, markerSeen, snapshot, staged });
+        saveFirstSyncResume(pageCheckpoint, pageCheckpoint);
         if (since === sinceBeforePage) break;
         if (pieces.length < FIRST_SYNC_ENTRY_BATCH) break;
       }
@@ -1508,9 +1702,13 @@ function createSyncEngine(deps = {}) {
         const snapshotNumber = snapshot.number;
         await applySnapshot(snapshotPayload.value, snapshotNumber);
         freeStaged();
+        clearFirstSyncResume();
         const confirmUpTo = Math.max(lastNumber, Number(snapshotNumber) || 0);
         const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: confirmUpTo });
-        if (confirm.unlinked) return { ok: false, unlinked: true };
+        if (confirm.unlinked) {
+          emitFinalUnlinkedProgress();
+          return { ok: false, unlinked: true };
+        }
         validateConfirmResponse(confirm.json, confirmUpTo);
         set(KEYS.confirmPending, false);
         const summary = 'Starting copy received.';
@@ -1665,9 +1863,13 @@ function createSyncEngine(deps = {}) {
       set(KEYS.firstSyncDone, true);
       set(KEYS.unlinked, false);
       set(KEYS.lastSyncedAt, now());
+      clearFirstSyncResume();
       const confirmUpTo = Math.max(lastNumber, applied);
       const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: confirmUpTo });
-      if (confirm.unlinked) return { ok: false, unlinked: true };
+      if (confirm.unlinked) {
+        emitFinalUnlinkedProgress();
+        return { ok: false, unlinked: true };
+      }
       validateConfirmResponse(confirm.json, confirmUpTo);
       set(KEYS.confirmPending, false);
 
@@ -1698,6 +1900,7 @@ function createSyncEngine(deps = {}) {
     } catch (e) {
       if (e && (e.canceled || firstSyncCanceled)) {
         freeStaged();
+        resetFirstSyncMetadata(true);
         const summary = 'First sync canceled. Local data was not changed.';
         emitProgress({
           stage: 'canceled',
@@ -1713,6 +1916,11 @@ function createSyncEngine(deps = {}) {
           canceled: true
         });
         return { ok: false, canceled: true };
+      }
+      if (e && (e.unlinked || e.status === 404)) {
+        freeStaged();
+        emitFinalUnlinkedProgress();
+        return { ok: false, unlinked: true };
       }
       const tooMuchData = !!(e && e.tooMuchData);
       const message = tooMuchData
@@ -1835,6 +2043,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.appliedNumber, 0);
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
+    clearFirstSyncResume();
     set(KEYS.confirmPending, false);
   }
 
@@ -1887,6 +2096,7 @@ function createSyncEngine(deps = {}) {
     if (choice === 'this') {
       // The data itself is read and sent in batches by syncNow.
       clearBaseline();
+      clearFirstSyncResume();
       set(KEYS.itemVersions, {});
       set(KEYS.outbox, []);
       set(KEYS.appliedNumber, 0);
