@@ -33,6 +33,7 @@ napture/build/widevine/*
 # Cache & temporary directories
 .cache/
 .tmp/
+SyncServer/data/
 *.log
 npm-debug.log*
 yarn-debug.log*

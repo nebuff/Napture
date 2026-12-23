@@ -18,7 +18,8 @@ docker compose up -d --build
 ```
 
 The server listens on `127.0.0.1:8790` on the host. The front page is at
-`http://127.0.0.1:8790/`. The API is under `http://127.0.0.1:8790/api`. Its data
+`http://127.0.0.1:8790/`. The separate sync privacy policy is at
+`http://127.0.0.1:8790/privacy`. The API is under `http://127.0.0.1:8790/api`. Its data
 lives in the `sync-data` Docker volume (JSON file `sync.json`). Check the health
 endpoint:
 
@@ -31,6 +32,19 @@ Stop it with:
 ```sh
 docker compose down
 ```
+
+## Test locally
+
+From the repo root, start the server without Docker:
+
+```sh
+npm run sync-server
+```
+
+In a development window started with `npm start`, type `sync:local` in the
+dev console to use `http://127.0.0.1:8790/api` for that run only. The setting is
+not saved and clears when Napture closes. Use `sync:status` to check it and
+`sync:default` to go back.
 
 ## cloudflared rule for sync.napture.xyz
 

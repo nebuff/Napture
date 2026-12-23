@@ -112,9 +112,19 @@ PAGE_DATA.releaseNotesSource
       const firstThisBtn = document.getElementById('btn-sync-first-this');
       const firstOtherBtn = document.getElementById('btn-sync-first-other');
       const unlinkBtn = document.getElementById('btn-sync-unlink');
+      const privacyBtn = document.getElementById('btn-sync-privacy-policy');
       const messageEl = document.getElementById('sync-message');
       if (!unlinkedView || !linkedView) return;
+      if (privacyBtn) {
+        privacyBtn.addEventListener('click', () => {
+          const url = 'https://sync.napture.xyz/privacy';
+          if (api && typeof api.openExternal === 'function') api.openExternal(url);
+          else window.open(url, '_blank', 'noopener');
+        });
+      }
+      const POLL_MS = 1200;
       let pollTimer = null;
+      let busy = false;
 
       function setMessage(text) {
         if (messageEl) messageEl.textContent = text || '';
@@ -125,11 +135,26 @@ PAGE_DATA.releaseNotesSource
         try { return new Date(ts).toLocaleString(); } catch (e) { return String(ts); }
       }
 
+      function formatCodeInput(value) {
+        const clean = String(value == null ? '' : value).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        return clean.length > 4 ? clean.slice(0, 4) + '-' + clean.slice(4) : clean;
+      }
+
+      function cleanCode(value) {
+        return formatCodeInput(value).replace('-', '');
+      }
+
+      function setChoiceBusy(isBusy) {
+        busy = isBusy;
+        if (firstThisBtn) firstThisBtn.disabled = isBusy;
+        if (firstOtherBtn) firstOtherBtn.disabled = isBusy;
+      }
+
       function schedulePolling(status) {
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = null;
-        if (status && (status.pendingLink || status.waitingForOther)) {
-          pollTimer = setInterval(() => { refreshStatus().catch(() => {}); }, 2500);
+        if (status && (status.pendingLink || status.waitingForOther || status.needsFirstSyncChoice)) {
+          pollTimer = setInterval(() => { refreshStatus().catch(() => {}); }, POLL_MS);
         }
       }
 
@@ -141,7 +166,10 @@ PAGE_DATA.releaseNotesSource
         const pending = !linked && !!(status && status.pendingLink && status.code);
         if (codeRow) codeRow.hidden = !pending;
         if (codeValue) codeValue.textContent = pending ? status.code : '';
-        if (showCodeBtn) showCodeBtn.disabled = pending;
+        if (showCodeBtn) {
+          showCodeBtn.disabled = pending;
+          showCodeBtn.textContent = pending ? 'Code ready' : 'Show code';
+        }
         if (linked) {
           if (statusLabel) statusLabel.textContent = 'Linked with ' + (status.peerName || 'other computer');
           const parts = [];
@@ -156,41 +184,91 @@ PAGE_DATA.releaseNotesSource
         schedulePolling(status);
       }
 
-      async function refreshStatus() {
+      async function refreshStatus(options) {
+        const opts = options || {};
         let status = await api.syncGetStatus();
         if (status && status.pendingLink) {
           const checked = await api.syncCheckLink();
           if (checked && checked.linked) status = checked;
           else if (checked) status = { ...status, ...checked };
         }
+        // Each poll also pulls so the other computer's starting copy is taken
+        // automatically, whether this computer was waiting or still choosing.
+        const pullForFirstSync = !!(status && status.linked && (status.waitingForOther || status.needsFirstSyncChoice));
+        if (opts.pullWaiting !== false && pullForFirstSync && typeof api.syncNow === 'function') {
+          try {
+            const wasChoosing = !!status.needsFirstSyncChoice;
+            await api.syncNow();
+            const next = await api.syncGetStatus();
+            if (wasChoosing && next && next.linked && next.firstSyncDone) {
+              setMessage('Starting copy received from the other computer.');
+            }
+            status = next;
+          } catch (e) {}
+        }
         renderStatus(status);
         return status;
       }
 
+      function normalizeCodeInput(keepCaret) {
+        if (!codeInput) return;
+        const oldValue = codeInput.value;
+        const caret = keepCaret && typeof codeInput.selectionStart === 'number' ? codeInput.selectionStart : oldValue.length;
+        const beforeCaret = cleanCode(oldValue.slice(0, caret)).length;
+        const next = formatCodeInput(oldValue);
+        if (next !== oldValue) codeInput.value = next;
+        if (keepCaret && document.activeElement === codeInput) {
+          let pos = beforeCaret + (beforeCaret > 4 ? 1 : 0);
+          if (pos > next.length) pos = next.length;
+          try { codeInput.setSelectionRange(pos, pos); } catch (e) {}
+        }
+      }
+
+      if (codeInput) {
+        codeInput.addEventListener('input', () => normalizeCodeInput(true));
+        codeInput.addEventListener('blur', () => normalizeCodeInput(false));
+        codeInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (enterCodeBtn) enterCodeBtn.click();
+          }
+        });
+      }
+
       if (showCodeBtn) showCodeBtn.addEventListener('click', async () => {
         setMessage('');
+        showCodeBtn.disabled = true;
         try {
           const result = await api.syncCreateLinkCode();
           setMessage('Code ready. Type ' + result.code + ' on the other computer.');
           await refreshStatus();
         } catch (e) {
           setMessage(String((e && e.message) || e || 'Could not create a link code'));
+          showCodeBtn.disabled = false;
         }
       });
 
       if (enterCodeBtn) enterCodeBtn.addEventListener('click', async () => {
-        const code = codeInput ? codeInput.value.trim() : '';
+        normalizeCodeInput(false);
+        const code = cleanCode(codeInput ? codeInput.value : '');
         if (!code) { setMessage('Enter a link code first.'); return; }
+        if (code.length !== 8) { setMessage('Enter the full 8-character link code.'); return; }
         setMessage('');
+        enterCodeBtn.disabled = true;
         try {
           const status = await api.syncJoinLinkCode(code);
           renderStatus(status);
+          setMessage('Linked. Choose the starting copy.');
         } catch (e) {
           setMessage(String((e && e.message) || e || 'Could not link'));
+        } finally {
+          enterCodeBtn.disabled = false;
         }
       });
 
       if (syncNowBtn) syncNowBtn.addEventListener('click', async () => {
+        if (busy) return;
+        syncNowBtn.disabled = true;
         setMessage('Syncing…');
         try {
           const result = await api.syncNow();
@@ -199,24 +277,31 @@ PAGE_DATA.releaseNotesSource
           else if (result && result.ok === false && result.needsFirstSyncChoice) setMessage('Choose the starting copy first.');
           else if (result && result.ok === false && result.error) setMessage(result.error);
           else setMessage('Synced.');
-          await refreshStatus();
+          await refreshStatus({ pullWaiting: false });
         } catch (e) {
           setMessage(String((e && e.message) || e || 'Sync failed'));
+        } finally {
+          syncNowBtn.disabled = false;
         }
       });
 
       async function chooseFirst(choice) {
-        setMessage('');
+        if (busy) return;
+        setChoiceBusy(true);
+        setMessage(choice === 'this' ? 'Saving this computer as the starting copy…' : 'Waiting for the other computer to send its starting copy…');
         try {
-          const status = api.syncChooseFirstSync(choice);
+          const status = await api.syncChooseFirstSync(choice);
           if (status) renderStatus(status);
           const result = await api.syncNow();
-          if (result && result.waitingForOther) setMessage('Waiting for the other computer to send its starting copy.');
-          else if (result && result.error) setMessage(result.error);
-          else setMessage('Starting copy saved.');
-          await refreshStatus();
+          if (result && result.unlinked) setMessage('This computer was unlinked.');
+          else if (result && result.waitingForOther) setMessage('Waiting for the other computer to send its starting copy.');
+          else if (result && result.ok === false && result.error) setMessage(result.error);
+          else setMessage(choice === 'this' ? 'Starting copy saved.' : 'Starting copy received.');
+          await refreshStatus({ pullWaiting: false });
         } catch (e) {
           setMessage(String((e && e.message) || e || 'Could not choose the starting copy'));
+        } finally {
+          setChoiceBusy(false);
         }
       }
       if (firstThisBtn) firstThisBtn.addEventListener('click', () => chooseFirst('this'));
@@ -224,12 +309,15 @@ PAGE_DATA.releaseNotesSource
 
       if (unlinkBtn) unlinkBtn.addEventListener('click', async () => {
         if (!window.confirm('Unlink this computer? The other computer will be refused on its next sync.')) return;
+        unlinkBtn.disabled = true;
         try {
           await api.syncUnlink();
           setMessage('This computer was unlinked. Local data stays here.');
           await refreshStatus();
         } catch (e) {
           setMessage(String((e && e.message) || e || 'Could not unlink'));
+        } finally {
+          unlinkBtn.disabled = false;
         }
       });
 

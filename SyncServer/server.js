@@ -21,7 +21,10 @@ const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 const STATIC_PAGES = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8' },
-  '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8' }
+  '/privacy': { file: 'privacy.html', type: 'text/html; charset=utf-8' },
+  '/privacy.html': { file: 'privacy.html', type: 'text/html; charset=utf-8' },
+  '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8' },
+  '/assets/logo.png': { file: 'assets/logo.png', type: 'image/png' }
 };
 
 function sendJson(res, status, body) {
@@ -44,7 +47,7 @@ function serveStaticPage(req, res, page) {
   res.statusCode = 200;
   res.setHeader('Content-Type', page.type);
   res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data: https://api.producthunt.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');

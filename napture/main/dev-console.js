@@ -14,6 +14,7 @@ const {
 } = require('../dev-console');
 
 const DEV_MEDIA_TAB_ID = 'dev-console-media';
+const LOCAL_SYNC_SERVER_URL = 'http://127.0.0.1:8790/api';
 
 // A real-looking artwork keeps the paused widget visible: the renderer only
 // treats media as active while it is playing or has artwork/video.
@@ -80,6 +81,7 @@ function createDevConsoleHandlers(deps) {
     openTutorial,
     getSetting,
     setSetting,
+    syncEngine,
     write = (text) => process.stdout.write(text)
   } = deps;
 
@@ -360,6 +362,52 @@ function createDevConsoleHandlers(deps) {
         : ['No browser window is open. Open one and retry.'];
     },
 
+    'sync:local': () => {
+      if (!syncEngine || typeof syncEngine.setServerUrlOverride !== 'function') {
+        return ['Sync is not available.'];
+      }
+      if (!syncEngine.setServerUrlOverride(LOCAL_SYNC_SERVER_URL)) {
+        return ['Could not set the local sync server.'];
+      }
+      return [
+        'Sync server set to ' + LOCAL_SYNC_SERVER_URL + ' for this run only.',
+        'Start it with npm run sync-server. Nothing is saved; closing Napture clears the override.'
+      ];
+    },
+
+    'sync:server': ({ value }) => {
+      if (!syncEngine || typeof syncEngine.setServerUrlOverride !== 'function') {
+        return ['Sync is not available.'];
+      }
+      if (!String(value || '').trim()) {
+        return ['Usage: sync:server:<url>   e.g. sync:server:http://127.0.0.1:8790/api'];
+      }
+      if (!syncEngine.setServerUrlOverride(value)) {
+        return ['Usage: sync:server:<url> with an http:// or https:// address.'];
+      }
+      return [
+        'Sync server set to ' + syncEngine.getServerUrl() + ' for this run only.',
+        'Nothing is saved; closing Napture clears the override.'
+      ];
+    },
+
+    'sync:default': () => {
+      if (!syncEngine || typeof syncEngine.setServerUrlOverride !== 'function') {
+        return ['Sync is not available.'];
+      }
+      syncEngine.setServerUrlOverride('');
+      const url = typeof syncEngine.getServerUrl === 'function' ? syncEngine.getServerUrl() : '';
+      return ['Sync server back to ' + (url || 'default') + '. The temporary override is off.'];
+    },
+
+    'sync:status': () => {
+      if (!syncEngine || typeof syncEngine.getServerUrl !== 'function') {
+        return ['Sync is not available.'];
+      }
+      const override = typeof syncEngine.getServerUrlOverride === 'function' ? syncEngine.getServerUrlOverride() : null;
+      return ['Sync server: ' + syncEngine.getServerUrl() + (override ? ' (dev override, this run only)' : '')];
+    },
+
     'widget:defaultBrowser': ({ action, value }) => {
       if (action !== 'show') return ['Usage: widget:defaultBrowser:show:true|false'];
       const visible = value !== 'false';
@@ -375,6 +423,9 @@ function createDevConsoleHandlers(deps) {
       '  layout bounds:  ' + (devState.layoutBounds ? 'on' : 'off'),
       '  what\'s new:     ' + (devState.whatsNew ? 'previewing' : 'off'),
       '  onboarding:     ' + (typeof getSetting === 'function' && getSetting('onboardingComplete', true) === false ? 'pending (opens on next launch)' : 'complete'),
+      '  sync server:    ' + (syncEngine && typeof syncEngine.getServerUrl === 'function'
+        ? syncEngine.getServerUrl() + (typeof syncEngine.getServerUrlOverride === 'function' && syncEngine.getServerUrlOverride() ? ' (dev override)' : '')
+        : 'unavailable'),
       '  forced widgets: ' + (devState.widgets.size ? Array.from(devState.widgets).join(', ') : 'none'),
       '  windows:        ' + browserWindows.size
     ],
@@ -384,6 +435,7 @@ function createDevConsoleHandlers(deps) {
       if (typeof clearDevUpdate === 'function') clearDevUpdate();
       devState.whatsNew = false;
       if (typeof closeWhatsNewWindow === 'function') closeWhatsNewWindow();
+      if (syncEngine && typeof syncEngine.setServerUrlOverride === 'function') syncEngine.setServerUrlOverride('');
       devState.widgets.clear();
       broadcastMediaState({ tabId: DEV_MEDIA_TAB_ID, state: 'stopped', mediaInfo: null });
       await setLayoutBounds(false);
@@ -412,5 +464,6 @@ function startDevConsoleMain(deps) {
 module.exports = startDevConsoleMain;
 module.exports.createDevConsoleHandlers = createDevConsoleHandlers;
 module.exports.DEV_MEDIA_TAB_ID = DEV_MEDIA_TAB_ID;
+module.exports.LOCAL_SYNC_SERVER_URL = LOCAL_SYNC_SERVER_URL;
 module.exports.CHROME_LAYOUT_CSS = CHROME_LAYOUT_CSS;
 module.exports.PAGE_LAYOUT_CSS = PAGE_LAYOUT_CSS;

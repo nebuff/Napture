@@ -8943,7 +8943,7 @@ function scheduleDebouncedSyncPush() {
   clearTimeout(userSyncDebounceTimer);
   userSyncDebounceTimer = setTimeout(() => {
     syncEngine.syncNow().catch(() => {});
-  }, 2000);
+  }, 400);
 }
 setHistoryChangeListener(scheduleDebouncedSyncPush);
 
@@ -10345,7 +10345,8 @@ if (!app.isPackaged) {
       closeOnboardingWindow,
       openTutorial: () => tourOverlay.start(getMainWindow()),
       getSetting,
-      setSetting
+      setSetting,
+      syncEngine
     });
   } catch (err) {
     console.warn('[DevConsole] Failed to start:', err);

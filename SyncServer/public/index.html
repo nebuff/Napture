@@ -3,45 +3,244 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Napture Sync</title>
-  <link rel="stylesheet" href="/styles.css">
+  <title>Napture Sync — Sync your browser between computers</title>
+  <meta name="description" content="Napture Sync keeps your bookmarks, pinned sites, history, settings and extensions together on two computers. No accounts. Encrypted before upload.">
+  <meta name="author" content="Nebuff, Asumi Hoshino">
+  <meta name="theme-color" content="#0d0f12">
+  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main class="page">
-    <header class="hero">
-      <p class="brand"><a href="https://napture.xyz">Napture</a></p>
-      <h1>Napture Sync</h1>
-      <p class="lede">Keep two computers on the same page. Your settings, bookmarks, pinned items, history and layout stay together.</p>
-    </header>
 
-    <section class="card">
-      <h2>No accounts</h2>
-      <p>You do not need an account, an email or a password. The browser is the account. You link two computers once with a short code made of letters and numbers.</p>
-    </section>
+  <!-- Navigation Header -->
+  <header id="site-header">
+    <div class="header-container">
+      <a class="brand-link" href="/" aria-label="Napture Sync home">
+        <div class="brand">
+          <img src="assets/logo.png" alt="Napture Logo" class="brand-logo" id="header-logo">
+          <span class="brand-title">Napture</span>
+        </div>
+      </a>
+      <nav class="nav-links">
+        <a class="nav-link" href="#what-syncs">Features</a>
+        <a class="nav-link" href="#how-it-works">How it works</a>
+        <a class="nav-link" href="/privacy">Privacy Policy</a>
+        <a class="nav-link github-link" href="https://github.com/nebuff/Napture" target="_blank" rel="noopener" aria-label="Napture on GitHub" title="GitHub">
+          <svg viewBox="0 0 16 16" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        </a>
+      </nav>
+    </div>
+  </header>
 
-    <section class="card">
-      <h2>Encrypted on your computers</h2>
-      <p>Napture encrypts your data on your computer before it leaves. The key comes from the link code and stays on your linked computers. This server only holds the link record and encrypted change pieces. It cannot read your bookmarks, history or settings.</p>
-    </section>
+  <main class="sync-main">
+    <div class="sync-wrap">
 
-    <section class="card">
-      <h2>How to link two computers</h2>
-      <ol>
-        <li>On the first computer, open Napture Settings, then Sync, then Show code.</li>
-        <li>On the second computer, open Napture Settings, then Sync, and type the code.</li>
-        <li>Choose which computer is the starting copy. Its data becomes version 1, and the other computer replaces its local data with it.</li>
-        <li>After that, changes on one computer appear on the other. You can use Sync now at any time.</li>
-      </ol>
-    </section>
+      <!-- Hero -->
+      <section class="sync-hero">
+        <div class="sync-hero-copy">
+          <h1>Sync your Napture browser.</h1>
+          <p class="sync-lede">Pick up where you left off on your other computer. Napture Sync keeps your bookmarks, pinned sites, history, settings and extensions together, with no account to make.</p>
+          <div class="sync-actions">
+            <a href="https://napture.xyz/versions.html" class="download-btn btn-primary">
+              <span class="btn-main">Download Napture</span>
+              <span class="btn-sub">Linux, Windows and macOS</span>
+            </a>
+            <a href="/privacy" class="other-download-btn">Sync Privacy Policy</a>
+          </div>
+        </div>
 
-    <section class="card">
-      <h2>Unlinking</h2>
-      <p>Use Unlink on either computer to break the link. The other computer is refused on its next sync and shows that it was unlinked. Your local data stays on both computers.</p>
-    </section>
+        <div class="sync-visual" aria-hidden="true">
+          <div class="sync-window">
+            <div class="sync-window-bar">
+              <span class="sync-window-dot"></span>
+              <span class="sync-window-title">This computer</span>
+              <span class="sync-window-state">Synced</span>
+            </div>
+            <div class="sync-row"><span>Bookmarks</span><span class="sync-row-meta">Synced</span></div>
+            <div class="sync-row"><span>Pinned sites</span><span class="sync-row-meta">Synced</span></div>
+            <div class="sync-row"><span>History</span><span class="sync-row-meta">Synced</span></div>
+            <div class="sync-row"><span>Settings</span><span class="sync-row-meta">Synced</span></div>
+          </div>
+          <div class="sync-connector">
+            <span class="sync-connector-line"></span>
+            <span class="sync-connector-label">Encrypted sync</span>
+            <span class="sync-connector-line"></span>
+          </div>
+          <div class="sync-window">
+            <div class="sync-window-bar">
+              <span class="sync-window-dot"></span>
+              <span class="sync-window-title">Other computer</span>
+              <span class="sync-window-state">Synced</span>
+            </div>
+            <div class="sync-row"><span>Bookmarks</span><span class="sync-row-meta">Synced</span></div>
+            <div class="sync-row"><span>Pinned sites</span><span class="sync-row-meta">Synced</span></div>
+            <div class="sync-row"><span>History</span><span class="sync-row-meta">Synced</span></div>
+            <div class="sync-row"><span>Settings</span><span class="sync-row-meta">Synced</span></div>
+          </div>
+        </div>
+      </section>
 
-    <footer class="footer">
-      <p><a href="https://napture.xyz">napture.xyz</a></p>
-    </footer>
+      <!-- What syncs -->
+      <section class="sync-section" id="what-syncs">
+        <h2>Pick up where you left off</h2>
+        <div class="sync-feature">
+          <div class="sync-feature-copy">
+            <p>Save a bookmark or visit a page on one computer, and it shows up on the other after it syncs. Your pinned sites, history, synced preferences, layout and installed extension list stay in step too.</p>
+            <p>You can run Sync now at any time from Settings. Changes from one computer appear on the other without any extra setup.</p>
+          </div>
+          <div class="sync-panel" aria-hidden="true">
+            <div class="sync-panel-head">On both computers</div>
+            <div class="sync-panel-row"><span>Bookmarks and folders</span><span class="sync-panel-meta">Synced</span></div>
+            <div class="sync-panel-row"><span>Pinned sites</span><span class="sync-panel-meta">Synced</span></div>
+            <div class="sync-panel-row"><span>History</span><span class="sync-panel-meta">Synced</span></div>
+            <div class="sync-panel-row"><span>Settings and layout</span><span class="sync-panel-meta">Synced</span></div>
+            <div class="sync-panel-row"><span>Extension list</span><span class="sync-panel-meta">Synced</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Local settings -->
+      <section class="sync-section">
+        <h2>Your private settings stay local</h2>
+        <div class="sync-feature sync-feature--reverse">
+          <div class="sync-feature-copy">
+            <p>Some things should not move between computers. Site permissions, containers, DNS settings, ad blocker and security choices, extension data and local device keys stay on the computer where you set them.</p>
+            <p>Napture keeps them out of sync so a shared or borrowed computer cannot change how your other computer protects you.</p>
+          </div>
+          <div class="sync-panel" aria-hidden="true">
+            <div class="sync-panel-head">Stays on this computer</div>
+            <div class="sync-panel-row"><span>Site permissions</span><span class="sync-panel-meta">Local</span></div>
+            <div class="sync-panel-row"><span>Containers</span><span class="sync-panel-meta">Local</span></div>
+            <div class="sync-panel-row"><span>DNS and network settings</span><span class="sync-panel-meta">Local</span></div>
+            <div class="sync-panel-row"><span>Ad blocker and security choices</span><span class="sync-panel-meta">Local</span></div>
+            <div class="sync-panel-row"><span>Extension data and local keys</span><span class="sync-panel-meta">Local</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Privacy and encryption -->
+      <section class="sync-section" id="privacy">
+        <h2>Encrypted on your computers, not on the server</h2>
+        <div class="sync-feature">
+          <div class="sync-feature-copy">
+            <p>Napture encrypts your data on your computer before it leaves. The key comes from the link code and stays on your linked computers. This server only holds the link record and encrypted change pieces. It cannot read your bookmarks, history or settings.</p>
+            <p>Each change is deleted after both computers confirm it. Unlink at any time to remove the pair and its waiting pieces. An idle pair is removed after 8 months without a sync.</p>
+            <p><a href="/privacy">Read the Sync Privacy Policy</a> for what the server stores and how long it keeps it.</p>
+          </div>
+          <div class="sync-panel sync-panel--privacy" aria-hidden="true">
+            <div class="sync-panel-head">What the server can see</div>
+            <div class="sync-panel-row"><span>Encrypted change pieces</span><span class="sync-panel-meta">Cannot read</span></div>
+            <div class="sync-panel-row"><span>Pair record and device names</span><span class="sync-panel-meta">Limited</span></div>
+            <div class="sync-panel-row"><span>Encryption key</span><span class="sync-panel-meta">Never sent</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- How it works -->
+      <section class="sync-section" id="how-it-works">
+        <h2>How to link two computers</h2>
+        <p class="sync-section-lede">The whole setup takes one short code and one choice.</p>
+        <ol class="sync-steps">
+          <li>
+            <span class="sync-step-num">1</span>
+            <h3>Show a code</h3>
+            <p>On the first computer, open Napture Settings, go to Sync, then choose Show code.</p>
+          </li>
+          <li>
+            <span class="sync-step-num">2</span>
+            <h3>Type the code</h3>
+            <p>On the second computer, open Napture Settings, go to Sync, and type the code before it expires.</p>
+          </li>
+          <li>
+            <span class="sync-step-num">3</span>
+            <h3>Pick the starting copy</h3>
+            <p>Choose which computer is the starting copy. Its data becomes version 1, and the other computer replaces its local data with it.</p>
+          </li>
+        </ol>
+        <p class="sync-note">The code expires after 10 minutes. One link connects two computers. Use Unlink on either computer to break it; your local data stays on both.</p>
+      </section>
+
+      <!-- FAQ -->
+      <section class="sync-section" id="questions">
+        <h2>Questions</h2>
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary class="faq-question">Do I need an account?</summary>
+            <p class="faq-answer">No. You link two computers once with a short code made of letters and numbers. You do not need an email or password.</p>
+          </details>
+          <details class="faq-item">
+            <summary class="faq-question">Can the sync server read my data?</summary>
+            <p class="faq-answer">No. Napture encrypts your data on your computer before upload, and the key stays on your linked computers. The server stores only encrypted pieces and a small link record.</p>
+          </details>
+          <details class="faq-item">
+            <summary class="faq-question">What happens when I unlink?</summary>
+            <p class="faq-answer">The pair record and waiting pieces are deleted from the server. The other computer is refused on its next sync and shows that it was unlinked. Your local data stays on both computers.</p>
+          </details>
+          <details class="faq-item">
+            <summary class="faq-question">How many computers can I link?</summary>
+            <p class="faq-answer">One link connects two computers. Unlink one computer to start a new pair.</p>
+          </details>
+          <details class="faq-item">
+            <summary class="faq-question">Where can I read more about privacy?</summary>
+            <p class="faq-answer">Read the <a href="/privacy">Sync Privacy Policy</a> for the sync service, or the <a href="https://napture.xyz/legal.html">Napture Privacy Policy</a> for the browser and main website.</p>
+          </details>
+        </div>
+      </section>
+
+      <!-- Bottom call to action -->
+      <section class="sync-cta">
+        <div>
+          <h2>Get Napture and turn on Sync</h2>
+          <p>Sync is built into Napture. Install it on both computers, then open Settings, then Sync.</p>
+        </div>
+        <div class="sync-actions">
+          <a href="https://napture.xyz/versions.html" class="download-btn btn-primary">
+            <span class="btn-main">Download Napture</span>
+            <span class="btn-sub">Pick your platform</span>
+          </a>
+          <a href="/privacy" class="other-download-btn">Sync Privacy Policy</a>
+        </div>
+      </section>
+
+    </div>
   </main>
+
+  <!-- Footer -->
+  <footer id="site-footer">
+    <div class="footer-inner">
+      <div class="footer-content">
+        <div class="footer-col footer-col-brand">
+          <a class="footer-brand" href="https://napture.xyz/" aria-label="Napture home">
+            <img src="assets/logo.png" alt="Napture Logo" class="footer-logo" width="26" height="26">
+            <span class="brand-title">Napture</span>
+          </a>
+          <p class="footer-desc">Napture is built for you to be silly on the internet, Fast.</p>
+          <p class="copyright">&copy; 2026 Nebuff, Asumi Hoshino. All Rights Reserved.</p>
+          <div class="footer-product-hunt">
+            <a href="https://www.producthunt.com/products/napture?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-napture" target="_blank" rel="noopener noreferrer"><img alt="Napture - Lightweight Browser for Linux, Windows &amp; macOS | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1358347&amp;theme=dark&amp;t=1797121867903"></a>
+          </div>
+        </div>
+        <nav class="footer-col footer-col-links" aria-label="Nebuff">
+          <a href="https://nebuff.xyz/">Nebuff's Site</a>
+          <a href="https://bsky.app/profile/nebuff.bsky.social" target="_blank" rel="noopener">@nebuff.bsky.social</a>
+          <a href="https://en.pronouns.page/@nebuff" target="_blank" rel="noopener">Pronouns page</a>
+          <a href="https://github.com/nebuff" target="_blank" rel="noopener">Nebuff's GitHub</a>
+        </nav>
+        <nav class="footer-col footer-col-links" aria-label="Napture">
+          <a href="https://napture.xyz/versions.html">Download Napture</a>
+          <a href="https://napture.xyz/releases.html">Release notes</a>
+          <a href="https://report.napture.xyz/">Report an issue</a>
+          <a href="https://github.com/nebuff/Napture" target="_blank" rel="noopener">Napture Source Code</a>
+          <a href="https://github.com/nebuff/Napture/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+          <a href="https://sync.napture.xyz/">Napture Sync</a>
+          <a href="https://sync.napture.xyz/privacy">Sync Privacy Policy</a>
+          <a href="https://napture.xyz/legal.html">Privacy Policy</a>
+          <a class="footer-consent-link" href="https://napture.xyz/legal.html#cookie-settings">Cookie settings</a>
+        </nav>
+      </div>
+      <div class="footer-wordmark" aria-hidden="true">Napture</div>
+    </div>
+  </footer>
+
 </body>
 </html>

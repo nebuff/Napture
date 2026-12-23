@@ -110,7 +110,6 @@ describe('SyncServer', () => {
       expect(page.headers['content-security-policy']).toContain("script-src 'none'");
       expect(page.headers['content-security-policy']).toContain("form-action 'none'");
       expect(page.text).toContain('Napture Sync');
-      expect(page.text).toContain('No accounts');
       expect(page.text).toContain('Encrypted on your computers');
       expect(page.text).toContain('How to link two computers');
       expect(page.text).toContain('https://napture.xyz');

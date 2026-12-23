@@ -29,7 +29,8 @@ const KEYS = {
   firstSyncChoice: 'sync_first_sync_choice',
   firstSyncDone: 'sync_first_sync_done',
   unlinked: 'sync_unlinked',
-  extensionsList: 'sync_extensions_list'
+  extensionsList: 'sync_extensions_list',
+  confirmPending: 'sync_confirm_pending'
 };
 
 // Settings that must never be changed by remote sync. These protect site
@@ -373,6 +374,9 @@ function createSyncEngine(deps = {}) {
   const replaceBookmarks = deps.replaceBookmarks || ((tree) => set('bookmarks_tree', tree));
   const replacePinned = deps.replacePinned || ((pins) => set('pinned_sites_sync', pins));
   let extensionsAdapter = deps.extensionsAdapter || null;
+  // Development-only override set from the dev console. It is never written to
+  // the settings store, so a test server address disappears when the app closes.
+  let serverUrlOverride = null;
 
   function listExtensions() {
     if (extensionsAdapter && typeof extensionsAdapter.get === 'function') {
@@ -430,6 +434,7 @@ function createSyncEngine(deps = {}) {
   }
 
   function getServerUrl() {
+    if (serverUrlOverride) return serverUrlOverride;
     const raw = get(KEYS.serverUrl, DEFAULT_SERVER_URL);
     return String(raw || DEFAULT_SERVER_URL).trim().replace(/\/+$/, '');
   }
@@ -437,6 +442,21 @@ function createSyncEngine(deps = {}) {
   function setServerUrl(url) {
     if (typeof url !== 'string' || !url.trim()) return false;
     set(KEYS.serverUrl, url.trim().replace(/\/+$/, ''));
+    return true;
+  }
+
+  function getServerUrlOverride() {
+    return serverUrlOverride;
+  }
+
+  function setServerUrlOverride(url) {
+    const raw = String(url == null ? '' : url).trim().replace(/\/+$/, '');
+    if (!raw) {
+      serverUrlOverride = null;
+      return true;
+    }
+    if (!/^https?:\/\/\S+$/i.test(raw)) return false;
+    serverUrlOverride = raw;
     return true;
   }
 
@@ -490,6 +510,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.appliedNumber, 0);
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
+    set(KEYS.confirmPending, false);
     set(KEYS.unlinked, true);
     notify({ unlinked: true });
   }
@@ -585,6 +606,13 @@ function createSyncEngine(deps = {}) {
   }
 
   async function applySnapshot(snapshot, number) {
+    // If this computer also chose to send its data, the higher server number
+    // wins, just like normal entries. This keeps both computers on one copy.
+    if (typeof number === 'number' && number > 0) {
+      const versions = get(KEYS.itemVersions, {}) || {};
+      const ownNumber = versions['snapshot:snapshot'];
+      if (typeof ownNumber === 'number' && ownNumber > number) return false;
+    }
     const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
     const allSettings = getAllSettings() || {};
     const incomingSettings = snap.settings && typeof snap.settings === 'object' ? snap.settings : {};
@@ -611,6 +639,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.itemVersions, {});
     const applied = Math.max(Number(get(KEYS.appliedNumber, 0)) || 0, Number(number) || 0);
     set(KEYS.appliedNumber, applied);
+    set(KEYS.firstSyncChoice, 'other');
     set(KEYS.firstSyncDone, true);
     set(KEYS.baseline, serializeItems(collectItems()));
     notify({
@@ -621,6 +650,7 @@ function createSyncEngine(deps = {}) {
       importedExtensions: extensions,
       snapshot: true
     });
+    return true;
   }
 
   function applyBookmarkEntry(itemId, value) {
@@ -807,40 +837,53 @@ function createSyncEngine(deps = {}) {
     if (res.unlinked) return { pulled: 0, unlinked: true };
     const pieces = (res.json && Array.isArray(res.json.entries)) ? res.json.entries.slice() : [];
     pieces.sort((a, b) => a.number - b.number);
+    const hadEntries = pieces.length > 0;
+    const confirmWasPending = get(KEYS.confirmPending, false) === true;
     let pulled = 0;
+    if (hadEntries) set(KEYS.confirmPending, true);
     for (const piece of pieces) {
       if (!piece || typeof piece.number !== 'number' || piece.number <= since) continue;
       const payload = syncCrypto.decryptEntry(piece.data, keyHex);
       if (payload && typeof payload === 'object') {
         if (payload.kind === 'snapshot') {
-          await applySnapshot(payload.value, piece.number);
+          const appliedSnapshot = await applySnapshot(payload.value, piece.number);
+          if (appliedSnapshot !== false) pulled += 1;
         } else {
           await applyEntry(payload, piece.number, { fromRemote: true });
+          pulled += 1;
         }
-        pulled += 1;
       }
       since = piece.number;
       set(KEYS.appliedNumber, since);
     }
-    const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: since });
-    if (confirm.unlinked) return { pulled, unlinked: true };
-    set(KEYS.lastSyncedAt, now());
+    // An empty pull needs no confirm call. This saves one round trip on every
+    // idle sync while still retrying a confirm that failed earlier.
+    if (hadEntries || confirmWasPending) {
+      const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: since });
+      if (confirm.unlinked) return { pulled, unlinked: true };
+      set(KEYS.confirmPending, false);
+    }
+    if (get(KEYS.firstSyncDone, false) === true || pulled > 0) set(KEYS.lastSyncedAt, now());
     set(KEYS.unlinked, false);
     return { pulled, lastApplied: since };
   }
 
-  async function syncNow() {
+  async function runSyncNow() {
     if (!isLinked()) {
       return { ok: false, linked: false, reason: get(KEYS.unlinked, false) ? 'unlinked' : 'not_linked' };
     }
     const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
     const choice = get(KEYS.firstSyncChoice, null);
     if (!firstSyncDone) {
-      if (choice === 'other') {
+      // When this computer has not chosen yet, check if the other computer
+      // already chose this computer as the starting copy. If it did, the
+      // snapshot arrives here and this computer takes it automatically.
+      if (choice === 'other' || choice === null) {
         try {
           const pull = await pullEntries();
           if (pull.unlinked) return { ok: false, unlinked: true };
           const done = get(KEYS.firstSyncDone, false) === true;
+          if (choice === null && !done) return { ok: false, needsFirstSyncChoice: true };
           return { ok: true, waitingForOther: !done, firstSync: true, pull };
         } catch (e) {
           return { ok: false, error: e.message, unlinked: !!e.unlinked };
@@ -858,6 +901,25 @@ function createSyncEngine(deps = {}) {
     } catch (e) {
       return { ok: false, error: e.message, unlinked: e.unlinked === true || e.status === 404 };
     }
+  }
+
+  // Calls that arrive during a running sync share one follow-up run instead
+  // of starting overlapping requests or doing the same work twice.
+  let activeSync = null;
+  let queuedSync = null;
+
+  function syncNow() {
+    if (activeSync) {
+      if (!queuedSync) {
+        queuedSync = activeSync.catch(() => {}).then(() => {
+          queuedSync = null;
+          return syncNow();
+        });
+      }
+      return queuedSync;
+    }
+    activeSync = runSyncNow().finally(() => { activeSync = null; });
+    return activeSync;
   }
 
   async function createLinkCode(customName) {
@@ -900,6 +962,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.appliedNumber, 0);
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
+    set(KEYS.confirmPending, false);
   }
 
   async function checkLink() {
@@ -1012,14 +1075,12 @@ function createSyncEngine(deps = {}) {
 
   let backgroundTimer = null;
 
-  function startBackgroundSync(intervalMs = 30000) {
+  function startBackgroundSync(intervalMs = 4000) {
     if (backgroundTimer) return;
     backgroundTimer = setInterval(() => {
       try {
         const status = getSyncStatus();
-        if (status.linked && status.firstSyncDone) {
-          syncNow().catch(() => {});
-        } else if (status.linked && status.waitingForOther) {
+        if (status.linked) {
           syncNow().catch(() => {});
         } else if (status.pendingLink) {
           checkLink().catch(() => {});
@@ -1045,6 +1106,8 @@ function createSyncEngine(deps = {}) {
     setDeviceName,
     getServerUrl,
     setServerUrl,
+    getServerUrlOverride,
+    setServerUrlOverride,
     isLinked,
     getSyncStatus,
     createLinkCode,
