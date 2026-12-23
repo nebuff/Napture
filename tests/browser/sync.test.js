@@ -181,18 +181,73 @@ async function firstSync(a, b, server) {
   await b.engine.syncNow();
 }
 
+describe('Napture Sync link code format', () => {
+  test('generates a long grouped code with a valid check character', () => {
+    const code = syncCrypto.generateLinkCode();
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{5}(?:-[0-9A-HJKMNP-TV-Z]{5}){4}$/);
+    expect(syncCrypto.normalizeLinkCode(code)).toBe(code);
+    expect(syncCrypto.isValidLinkCode(code)).toBe(true);
+    const clean = code.replace(/-/g, '');
+    expect(clean).toHaveLength(syncCrypto.CODE_LENGTH);
+    for (const ch of clean) expect(syncCrypto.CODE_ALPHABET).toContain(ch);
+    expect(syncCrypto.computeCheckChar(clean.slice(0, -1))).toBe(clean.slice(-1));
+  });
+
+  test('rejects bad check characters, wrong lengths and unknown symbols', () => {
+    const code = syncCrypto.generateLinkCode();
+    const clean = code.replace(/-/g, '');
+    const last = clean.slice(-1);
+    const next = syncCrypto.CODE_ALPHABET[(syncCrypto.CODE_ALPHABET.indexOf(last) + 1) % syncCrypto.CODE_ALPHABET.length];
+    expect(syncCrypto.normalizeLinkCode(syncCrypto.formatLinkCode(clean.slice(0, -1) + next))).toBe('');
+    expect(syncCrypto.normalizeLinkCode(code.slice(0, -1))).toBe('');
+    expect(syncCrypto.normalizeLinkCode(syncCrypto.formatLinkCode(clean.slice(0, -1) + 'U'))).toBe('');
+    expect(syncCrypto.normalizeLinkCode(syncCrypto.formatLinkCode('A'.repeat(syncCrypto.CODE_LENGTH)))).toBe('');
+    expect(syncCrypto.normalizeLinkCode('')).toBe('');
+    expect(syncCrypto.normalizeLinkCode('ABCD-EFGH')).toBe('');
+  });
+
+  test('reads look-alike characters as their alphabet values', () => {
+    const data = syncCrypto.CODE_ALPHABET.slice(0, syncCrypto.CODE_DATA_LENGTH);
+    const check = syncCrypto.computeCheckChar(data);
+    const canonical = syncCrypto.formatLinkCode(data + check);
+    const lookalike = data.replace(/0/g, 'O').replace(/1/g, 'l').toLowerCase() + check.toLowerCase();
+    expect(syncCrypto.normalizeLinkCode(lookalike)).toBe(canonical);
+    expect(syncCrypto.normalizeLinkCode(canonical.replace(/-/g, ' '))).toBe(canonical);
+  });
+
+  test('previous short codes are recognized for the migration message', () => {
+    expect(syncCrypto.looksLikePreviousLinkCode('ABCD-EFGH')).toBe(true);
+    expect(syncCrypto.looksLikePreviousLinkCode(syncCrypto.generateLinkCode())).toBe(false);
+  });
+});
+
 describe('Napture Sync client encryption', () => {
   test('derives the same key on both computers from code and pair id, without sending it', () => {
     const code = syncCrypto.generateLinkCode();
     expect(syncCrypto.normalizeLinkCode(code)).toBe(code);
     const keyA = syncCrypto.deriveKey(code, 'pair-123');
-    const keyB = syncCrypto.deriveKey(code.toLowerCase().replace('-', ' '), 'pair-123');
+    const keyB = syncCrypto.deriveKey(code.toLowerCase().replace(/-/g, ' '), 'pair-123');
     const otherPair = syncCrypto.deriveKey(code, 'pair-456');
     expect(keyA).toBe(keyB);
     expect(keyA).not.toBe(otherPair);
     expect(keyA).toMatch(/^[a-f0-9]{64}$/);
-    expect(syncCrypto.hashLinkCode(code)).not.toContain(code);
-    expect(syncCrypto.hashLinkCode(code)).not.toBe(keyA);
+    const pairing = syncCrypto.derivePairingValues(code);
+    expect(pairing.lookupId).toMatch(/^[a-f0-9]{64}$/);
+    expect(pairing.salt).toMatch(/^[a-f0-9]{32}$/);
+    expect(pairing.verifier).toMatch(/^[a-f0-9]{64}$/);
+    expect(pairing.lookupId).not.toBe(keyA);
+    expect(pairing.verifier).not.toBe(keyA);
+  });
+
+  test('a different valid code gives different pairing values and key', () => {
+    const code = syncCrypto.generateLinkCode();
+    let other = syncCrypto.generateLinkCode();
+    while (other === code) other = syncCrypto.generateLinkCode();
+    const a = syncCrypto.derivePairingValues(code);
+    const b = syncCrypto.derivePairingValues(other);
+    expect(a.lookupId).not.toBe(b.lookupId);
+    expect(a.verifier).not.toBe(b.verifier);
+    expect(syncCrypto.deriveKey(code, 'pair-1')).not.toBe(syncCrypto.deriveKey(other, 'pair-1'));
   });
 
   test('encrypts entries so plaintext and the key are not visible in the wire string', () => {
@@ -213,7 +268,7 @@ describe('Napture Sync client encryption', () => {
   });
 
   test('returns null for tampered ciphertext', () => {
-    const key = syncCrypto.deriveKey('ABCD-EFGH', 'pair-abc');
+    const key = syncCrypto.deriveKey(syncCrypto.generateLinkCode(), 'pair-abc');
     const encrypted = syncCrypto.encryptEntry({ hello: 'world' }, key);
     const parsed = JSON.parse(encrypted);
     parsed.ciphertext = 'AAAA' + parsed.ciphertext.slice(4);
@@ -230,11 +285,11 @@ describe('Napture Sync engine and conflicts', () => {
     server.cleanup();
   });
 
-  test('links two computers with a short code and shows the other device name', async () => {
+  test('links two computers with a link code and shows the other device name', async () => {
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');
     const { code } = await linkPair(a, b, server);
-    expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{5}(?:-[0-9A-HJKMNP-TV-Z]{5}){4}$/);
     const statusA = a.engine.getSyncStatus();
     const statusB = b.engine.getSyncStatus();
     expect(statusA.linked).toBe(true);
@@ -279,7 +334,8 @@ describe('Napture Sync engine and conflicts', () => {
     expect(b.settings.bookmarks_tree[0].children[0].url).toBe('https://docs.example');
     expect(b.settings.pinned_sites_sync[0].url).toBe('https://news.example');
     expect(b.getHistory()[0].url).toBe('https://news.example');
-    expect(b.getExtensions()).toEqual([{ id: 'ext-one', name: 'One', version: '1.0' }]);
+    expect(b.getExtensions()).toEqual([]);
+    expect(a.getExtensions()).toEqual([{ id: 'ext-one', name: 'One', version: '1.0' }]);
     expect(b.engine.getSyncStatus().firstSyncDone).toBe(true);
 
     expect(b.settings.sitePermissions).toEqual({ 'https://bank.example': { camera: false } });
@@ -306,8 +362,74 @@ describe('Napture Sync engine and conflicts', () => {
 
     const stored = fs.readFileSync(server.file, 'utf8');
     expect(stored).not.toContain(key);
+    expect(stored).not.toContain(code);
     expect(stored).not.toContain('Secret Title');
     expect(stored).not.toContain('private.example');
+  });
+
+  test('server stores only lookup, salt and verifier while a link waits', async () => {
+    const a = makeClient(server, 'A');
+    const created = await a.engine.createLinkCode('Computer A');
+    const key = a.settings.sync_pending_link.key;
+    expect(key).toMatch(/^[a-f0-9]{64}$/);
+    const pendingPair = Object.values(server.store.data.pairs)[0];
+    const pendingText = JSON.stringify(pendingPair);
+    expect(pendingPair.lookupId).toMatch(/^[a-f0-9]{64}$/);
+    expect(pendingPair.verifierSalt).toMatch(/^[a-f0-9]{32}$/);
+    expect(pendingPair.verifier).toMatch(/^[a-f0-9]{64}$/);
+    expect(pendingPair.codeHash).toBeUndefined();
+    expect(pendingText).not.toContain(created.code);
+    expect(pendingText).not.toContain(key);
+
+    const createRequest = server.requests.find((req) => req.url.endsWith('/pair/create'));
+    expect(createRequest.body).not.toHaveProperty('code');
+    expect(createRequest.body).not.toHaveProperty('key');
+    expect(JSON.stringify(createRequest.body)).not.toContain(created.code);
+    expect(JSON.stringify(createRequest.body)).not.toContain(key);
+
+    const b = makeClient(server, 'B');
+    let wrongCode = syncCrypto.generateLinkCode();
+    while (wrongCode === created.code) wrongCode = syncCrypto.generateLinkCode();
+    await expect(b.engine.joinLinkCode(wrongCode, 'Computer B')).rejects.toThrow(/Invalid or expired link code/);
+    expect(b.engine.getSyncStatus().linked).toBe(false);
+    expect(JSON.stringify(server.requests)).not.toContain(wrongCode);
+
+    const joined = await b.engine.joinLinkCode(created.code, 'Computer B');
+    expect(joined.linked).toBe(true);
+    const claimedPair = server.store.data.pairs[joined.pairId];
+    expect(claimedPair.lookupId).toBeNull();
+    expect(claimedPair.verifierSalt).toBeNull();
+    expect(claimedPair.verifier).toBeNull();
+    expect(JSON.stringify(claimedPair)).not.toContain(created.code);
+    expect(JSON.stringify(claimedPair)).not.toContain(key);
+  });
+
+  test('links made with the previous format unlink with a clear message', async () => {
+    const a = makeClient(server, 'A');
+    a.settings.sync_pair_id = 'abcdef0123456789abcdef0123456789';
+    a.settings.sync_key = 'a'.repeat(64);
+    a.settings.sync_peer_name = 'Old computer';
+    a.settings.sync_first_sync_done = true;
+    a.settings.theme = 'dark';
+    const status = a.engine.getSyncStatus();
+    expect(status.linked).toBe(false);
+    expect(status.unlinked).toBe(true);
+    expect(status.unlinkedReason).toBe('old_link');
+    expect(status.unlinkedMessage).toMatch(/older version/);
+    expect(a.settings.sync_pair_id).toBeFalsy();
+    expect(a.settings.sync_key).toBeFalsy();
+    expect(a.settings.theme).toBe('dark');
+
+    const c = makeClient(server, 'C');
+    c.settings.sync_pair_id = 'abcdef0123456789abcdef0123456789';
+    c.settings.sync_key = 'a'.repeat(64);
+    const res = await c.engine.syncNow();
+    expect(res.unlinked).toBe(true);
+    expect(res.reason).toBe('old_link');
+    expect(c.engine.getSyncStatus().unlinkedReason).toBe('old_link');
+
+    const b = makeClient(server, 'B');
+    await expect(b.engine.joinLinkCode('ABCD-EFGH', 'Computer B')).rejects.toThrow(/older version/);
   });
 
   test('syncs local changes, deletes, history and pinned items', async () => {

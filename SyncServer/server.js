@@ -15,7 +15,9 @@ const { SyncStore } = require('./lib/store');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PAIR_ID_PATTERN = /^[a-f0-9]{16,64}$/i;
-const CODE_HASH_PATTERN = /^[a-f0-9]{32,128}$/i;
+const LOOKUP_ID_PATTERN = /^[a-f0-9]{64}$/i;
+const VERIFIER_PATTERN = /^[a-f0-9]{64}$/i;
+const VERIFIER_SALT_PATTERN = /^[a-f0-9]{32,64}$/i;
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 
 const STATIC_PAGES = {
@@ -153,14 +155,16 @@ function createSyncServer(options = {}) {
         const body = await readJsonBody(req, maxBodyBytes);
         if (!body) return sendJson(res, 400, { error: 'bad_request' });
         const pairId = typeof body.pairId === 'string' && PAIR_ID_PATTERN.test(body.pairId) ? body.pairId.toLowerCase() : '';
-        const codeHash = typeof body.codeHash === 'string' && CODE_HASH_PATTERN.test(body.codeHash) ? body.codeHash.toLowerCase() : '';
+        const lookupId = typeof body.lookupId === 'string' && LOOKUP_ID_PATTERN.test(body.lookupId) ? body.lookupId.toLowerCase() : '';
+        const verifier = typeof body.verifier === 'string' && VERIFIER_PATTERN.test(body.verifier) ? body.verifier.toLowerCase() : '';
+        const verifierSalt = typeof body.verifierSalt === 'string' && VERIFIER_SALT_PATTERN.test(body.verifierSalt) ? body.verifierSalt.toLowerCase() : '';
         const deviceId = cleanDeviceId(body.deviceId);
         const deviceName = cleanName(body.deviceName);
-        if (!pairId || !codeHash || !deviceId || !deviceName) {
+        if (!pairId || !lookupId || !verifier || !verifierSalt || !deviceId || !deviceName) {
           return sendJson(res, 400, { error: 'bad_request' });
         }
         try {
-          store.createPair({ pairId, codeHash, deviceId, deviceName });
+          store.createPair({ pairId, lookupId, verifierSalt, verifier, deviceId, deviceName });
         } catch (e) {
           if (e && e.code === 'PAIR_EXISTS') return sendJson(res, 409, { error: 'pair_exists' });
           throw e;
@@ -171,11 +175,12 @@ function createSyncServer(options = {}) {
       if (pathname === '/api/pair/claim' && req.method === 'POST') {
         const body = await readJsonBody(req, maxBodyBytes);
         if (!body) return sendJson(res, 400, { error: 'bad_request' });
-        const codeHash = typeof body.codeHash === 'string' && CODE_HASH_PATTERN.test(body.codeHash) ? body.codeHash.toLowerCase() : '';
+        const lookupId = typeof body.lookupId === 'string' && LOOKUP_ID_PATTERN.test(body.lookupId) ? body.lookupId.toLowerCase() : '';
+        const verifier = typeof body.verifier === 'string' && VERIFIER_PATTERN.test(body.verifier) ? body.verifier.toLowerCase() : '';
         const deviceId = cleanDeviceId(body.deviceId);
         const deviceName = cleanName(body.deviceName);
-        if (!codeHash || !deviceId || !deviceName) return sendJson(res, 400, { error: 'bad_request' });
-        const pair = store.claimPair({ codeHash, deviceId, deviceName });
+        if (!lookupId || !verifier || !deviceId || !deviceName) return sendJson(res, 400, { error: 'bad_request' });
+        const pair = store.claimPair({ lookupId, verifier, deviceId, deviceName });
         if (!pair) return sendJson(res, 404, { error: 'invalid_code' });
         return sendJson(res, 200, {
           pairId: pair.pairId,

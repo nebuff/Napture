@@ -92,7 +92,7 @@ PAGE_DATA.releaseNotesSource
         });
       }
     })();
-    // Napture Sync v1 settings. Link with a short code, choose the starting
+    // Napture Sync v2 settings. Link with a typed code, choose the starting
     // copy once, then sync or unlink. The server never sees the key.
     (function initSyncSettings() {
       const api = window.naptureAPI;
@@ -100,6 +100,8 @@ PAGE_DATA.releaseNotesSource
       const unlinkedView = document.getElementById('sync-unlinked-view');
       const linkedView = document.getElementById('sync-linked-view');
       const notice = document.getElementById('sync-unlinked-notice');
+      const noticeTitle = document.getElementById('sync-unlinked-title');
+      const noticeDesc = document.getElementById('sync-unlinked-desc');
       const codeRow = document.getElementById('sync-code-row');
       const codeValue = document.getElementById('sync-code-value');
       const codeInput = document.getElementById('sync-code-input');
@@ -136,12 +138,14 @@ PAGE_DATA.releaseNotesSource
       }
 
       function formatCodeInput(value) {
-        const clean = String(value == null ? '' : value).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-        return clean.length > 4 ? clean.slice(0, 4) + '-' + clean.slice(4) : clean;
+        const clean = String(value == null ? '' : value).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 25);
+        const groups = [];
+        for (let i = 0; i < clean.length; i += 5) groups.push(clean.slice(i, i + 5));
+        return groups.join('-');
       }
 
       function cleanCode(value) {
-        return formatCodeInput(value).replace('-', '');
+        return formatCodeInput(value).replace(/-/g, '');
       }
 
       function setChoiceBusy(isBusy) {
@@ -163,6 +167,13 @@ PAGE_DATA.releaseNotesSource
         unlinkedView.hidden = linked;
         linkedView.hidden = !linked;
         if (notice) notice.hidden = !(status && status.unlinked && !linked);
+        if (notice && status && status.unlinked && !linked && status.unlinkedReason === 'old_link') {
+          if (noticeTitle) noticeTitle.textContent = 'Link from an older version';
+          if (noticeDesc) noticeDesc.textContent = status.unlinkedMessage || 'This link cannot be used with the new link code. Link both computers again. Local data stays here.';
+        } else if (notice && status && status.unlinked && !linked) {
+          if (noticeTitle) noticeTitle.textContent = 'This computer was unlinked';
+          if (noticeDesc) noticeDesc.textContent = 'Sync stopped. Your local data is still on this computer. Link again to start a new pair.';
+        }
         const pending = !linked && !!(status && status.pendingLink && status.code);
         if (codeRow) codeRow.hidden = !pending;
         if (codeValue) codeValue.textContent = pending ? status.code : '';
@@ -176,6 +187,7 @@ PAGE_DATA.releaseNotesSource
           parts.push(status.lastSyncedAt ? 'Last sync: ' + formatTime(status.lastSyncedAt) : 'Not synced yet');
           if (status.needsFirstSyncChoice) parts.push('Choose the starting copy below.');
           if (status.waitingForOther) parts.push('Waiting for the other computer to send its starting copy.');
+          if (status.lastError) parts.push(status.lastError);
           if (statusDesc) statusDesc.textContent = parts.join(' · ');
           if (firstChoiceGroup) firstChoiceGroup.hidden = !status.needsFirstSyncChoice;
         } else {
@@ -218,7 +230,7 @@ PAGE_DATA.releaseNotesSource
         const next = formatCodeInput(oldValue);
         if (next !== oldValue) codeInput.value = next;
         if (keepCaret && document.activeElement === codeInput) {
-          let pos = beforeCaret + (beforeCaret > 4 ? 1 : 0);
+          let pos = beforeCaret + Math.floor(beforeCaret / 5);
           if (pos > next.length) pos = next.length;
           try { codeInput.setSelectionRange(pos, pos); } catch (e) {}
         }
@@ -252,7 +264,7 @@ PAGE_DATA.releaseNotesSource
         normalizeCodeInput(false);
         const code = cleanCode(codeInput ? codeInput.value : '');
         if (!code) { setMessage('Enter a link code first.'); return; }
-        if (code.length !== 8) { setMessage('Enter the full 8-character link code.'); return; }
+        if (code.length !== 25) { setMessage('Enter the full 25-character link code.'); return; }
         setMessage('');
         enterCodeBtn.disabled = true;
         try {

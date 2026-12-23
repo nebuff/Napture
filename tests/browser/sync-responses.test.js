@@ -99,7 +99,13 @@ describe('Napture Sync response validation', () => {
     const b = makeClient(server, 'B');
     a.settings.theme = 'dark';
     await firstSync(a, b);
-    for (let i = 0; i < 101; i++) a.settings['custom' + i] = 'value-' + i;
+    a.setHistory(Array.from({ length: 101 }, (_, i) => ({
+      url: `https://limit${i}.example`,
+      title: `Limit ${i}`,
+      favicon_url: '',
+      visit_count: 1,
+      last_visited_timestamp: 1000 + i
+    })));
     await a.engine.syncNow();
 
     const since = b.settings.sync_applied_number;
@@ -119,13 +125,15 @@ describe('Napture Sync response validation', () => {
     });
     const res = await b.engine.syncNow();
     expect(res.ok).toBe(false);
-    expect(b.settings.custom0).toBeUndefined();
+    expect(b.getHistory()).toEqual([]);
     expect(b.settings.sync_applied_number).toBe(since);
 
     const retry = await b.engine.syncNow();
     expect(retry.ok).toBe(true);
-    expect(b.settings.custom0).toBe('value-0');
-    expect(b.settings.custom100).toBe('value-100');
+    const urls = b.getHistory().map((row) => row.url);
+    expect(urls).toHaveLength(101);
+    expect(urls).toContain('https://limit0.example');
+    expect(urls).toContain('https://limit100.example');
   });
 
   test('rejects an unbounded total and keeps local state', async () => {
@@ -163,7 +171,13 @@ describe('Napture Sync response validation', () => {
     const b = makeClient(server, 'B');
     a.settings.theme = 'dark';
     await firstSync(a, b);
-    for (let i = 0; i < 150; i++) a.settings['custom' + i] = 'value-' + i;
+    a.setHistory(Array.from({ length: 150 }, (_, i) => ({
+      url: `https://total${i}.example`,
+      title: `Total ${i}`,
+      favicon_url: '',
+      visit_count: 1,
+      last_visited_timestamp: 1000 + i
+    })));
     await a.engine.syncNow();
 
     const since = b.settings.sync_applied_number;
@@ -194,8 +208,10 @@ describe('Napture Sync response validation', () => {
     const res = await b.engine.syncNow();
     expect(res.ok).toBe(true);
     expect(getCount).toBe(2);
-    expect(b.settings.custom0).toBe('value-0');
-    expect(b.settings.custom149).toBe('value-149');
+    const urls = b.getHistory().map((row) => row.url);
+    expect(urls).toHaveLength(150);
+    expect(urls).toContain('https://total0.example');
+    expect(urls).toContain('https://total149.example');
   });
 
   test('stops a first sync receive when the staged entry limit is hit', async () => {
@@ -229,7 +245,7 @@ describe('Napture Sync response validation', () => {
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B', { deps: { firstSyncMaxStagedBytes: 4000 } });
     a.settings.theme = 'dark';
-    a.settings.bigBlob = 'x'.repeat(20000);
+    a.settings.panelLayout = 'x'.repeat(20000);
     await linkPair(a, b);
     a.engine.chooseFirstSync('this');
     expect((await a.engine.syncNow()).ok).toBe(true);
@@ -240,7 +256,7 @@ describe('Napture Sync response validation', () => {
     expect(res.ok).toBe(false);
     expect(res.tooMuchData).toBe(true);
     expect(b.settings.theme).toBe('light');
-    expect(b.settings.bigBlob).toBeUndefined();
+    expect(b.settings.panelLayout).toBeUndefined();
     expect(b.engine.getSyncStatus().firstSyncDone).toBe(false);
     expect(b.engine.getFirstSyncStaged()).toEqual({ entries: 0, bytes: 0 });
   });
