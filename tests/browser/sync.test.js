@@ -24,6 +24,8 @@ function makeFakeServer(options = {}) {
     linkTtlMs: options.linkTtlMs || 10 * 60 * 1000
   });
   const requests = [];
+  const maxBodyBytes = options.maxBodyBytes || 8 * 1024 * 1024;
+  let intercept = null;
 
   function jsonResponse(status, body) {
     return {
@@ -34,13 +36,16 @@ function makeFakeServer(options = {}) {
     };
   }
 
-  async function fetchImpl(url, init = {}) {
-    const method = init.method || 'GET';
-    const body = init.body ? JSON.parse(init.body) : {};
-    requests.push({ url: String(url), method, body });
+  async function handle(url, init, method, body) {
     const pathname = new URL(String(url)).pathname;
     const query = new URL(String(url)).searchParams;
+    if (init.body && Buffer.byteLength(String(init.body), 'utf8') > maxBodyBytes) {
+      return jsonResponse(413, { error: 'Body too large' });
+    }
 
+    if (pathname === '/api/healthz' && method === 'GET') {
+      return jsonResponse(200, { ok: true });
+    }
     if (pathname === '/api/pair/create' && method === 'POST') {
       try {
         store.createPair(body);
@@ -63,6 +68,9 @@ function makeFakeServer(options = {}) {
         return status ? jsonResponse(200, status) : jsonResponse(404, { error: 'unlinked' });
       }
       if (action === 'entries' && method === 'POST') {
+        if (!Array.isArray(body.entries) || body.entries.length === 0 || body.entries.length > 500) {
+          return jsonResponse(400, { error: 'bad_request' });
+        }
         const result = store.addEntries(pairId, body.deviceId, body.entries);
         if (!result) return jsonResponse(404, { error: 'unlinked' });
         if (result.error) return jsonResponse(409, { error: result.error });
@@ -90,11 +98,35 @@ function makeFakeServer(options = {}) {
     return jsonResponse(404, { error: 'not_found' });
   }
 
+  async function fetchImpl(url, init = {}) {
+    const method = init.method || 'GET';
+    const body = init.body ? JSON.parse(init.body) : {};
+    const record = { url: String(url), method, body, headers: init.headers || {}, bodySize: init.body ? Buffer.byteLength(String(init.body), 'utf8') : 0 };
+    requests.push(record);
+    const run = () => handle(url, init, method, body);
+    if (intercept) {
+      const result = await intercept({
+        url: String(url),
+        method,
+        body,
+        headers: init.headers || {},
+        signal: init.signal,
+        pathname: new URL(String(url)).pathname,
+        query: new URL(String(url)).searchParams,
+        record
+      }, run);
+      if (result !== undefined) return result;
+    }
+    return run();
+  }
+
   return {
     file,
     store,
     requests,
     fetch: fetchImpl,
+    jsonResponse,
+    setIntercept(fn) { intercept = fn; },
     advance(ms) { clock += ms; },
     now() { return clock; },
     cleanup() { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -125,6 +157,7 @@ function makeClient(server, name) {
     engine,
     settings,
     deps,
+    name,
     getHistory: () => history,
     setHistory: (rows) => { history = rows; },
     getExtensions: () => extensions,
@@ -709,6 +742,48 @@ describe('Napture Sync progress popup IPC', () => {
     expect(cancel.canceled).toBe(true);
     await handlers['sync:close-progress']({});
     expect(closed).toBe(1);
+  });
+});
+
+describe('Napture Sync request identity', () => {
+  let server;
+  beforeEach(() => {
+    server = makeFakeServer();
+  });
+  afterEach(() => {
+    server.cleanup();
+  });
+
+  test('sends the Napture user agent on every sync API request', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b, server);
+
+    // A normal sync covers pull and confirm, then health and unlink cover the rest.
+    a.settings.theme = 'light';
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    const health = await a.engine.checkHealth();
+    expect(health.ok).toBe(true);
+    await b.engine.unlink();
+
+    expect(server.requests.length).toBeGreaterThan(5);
+    const paths = server.requests.map((req) => new URL(req.url).pathname);
+    expect(paths).toContain('/api/pair/create');
+    expect(paths).toContain('/api/pair/claim');
+    expect(paths.some((path) => /\/api\/pair\/[^/]+\/status$/.test(path))).toBe(true);
+    expect(paths.some((path) => /\/api\/pair\/[^/]+\/entries$/.test(path))).toBe(true);
+    expect(paths.some((path) => /\/api\/pair\/[^/]+\/confirm$/.test(path))).toBe(true);
+    expect(paths.some((path) => /\/api\/pair\/[^/]+\/unlink$/.test(path))).toBe(true);
+    expect(paths).toContain('/api/healthz');
+
+    for (const req of server.requests) {
+      const userAgent = req.headers['User-Agent'] || req.headers['user-agent'] || '';
+      expect(userAgent).toMatch(/^Mozilla\/5\.0 .*AppleWebKit\/537\.36 .*Chrome\/[\d.]+ Safari\/537\.36 Napture\/[^ ]+ \(.+\)$/);
+      expect(userAgent).not.toMatch(/^(node|undici|electron)/i);
+      expect(userAgent.toLowerCase()).not.toContain('undici');
+    }
   });
 });
 

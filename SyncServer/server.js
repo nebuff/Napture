@@ -71,7 +71,6 @@ function readJsonBody(req, limit) {
         const error = new Error('Body too large');
         error.status = 413;
         reject(error);
-        req.destroy();
         return;
       }
       chunks.push(chunk);
@@ -191,7 +190,12 @@ function createSyncServer(options = {}) {
 
       const pairMatch = pathname.match(/^\/api\/pair\/([^/]+)(?:\/(status|entries|confirm|unlink))?$/);
       if (pairMatch) {
-        const pairId = decodeURIComponent(pairMatch[1]);
+        let pairId;
+        try {
+          pairId = decodeURIComponent(pairMatch[1]);
+        } catch (e) {
+          return sendJson(res, 404, { error: 'unlinked' });
+        }
         const action = pairMatch[2] || '';
         if (!PAIR_ID_PATTERN.test(pairId)) return sendJson(res, 404, { error: 'unlinked' });
         const normalizedPairId = pairId.toLowerCase();

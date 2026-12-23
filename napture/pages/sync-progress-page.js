@@ -54,6 +54,9 @@ function renderProgress(data) {
     if (canceled) {
       progressBar.style.width = '0%';
       timeVal.textContent = 'Canceled';
+    } else if (error) {
+      progressBar.style.width = '100%';
+      timeVal.textContent = 'Stopped';
     } else {
       progressBar.style.width = '100%';
       timeVal.textContent = 'Complete';

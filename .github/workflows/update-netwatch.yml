@@ -6,7 +6,7 @@ name: Update NetWatch blocklist
 # list at runtime.
 on:
   schedule:
-    - cron: '0 6 * * *'
+    - cron: '0 8 * * *'   # 4am Toronto during EDT (approx. Mar–Nov); 3am during EST
   workflow_dispatch:
 
 permissions:
