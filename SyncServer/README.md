@@ -18,7 +18,8 @@ docker compose up -d --build
 ```
 
 The server listens on `127.0.0.1:8790` on the host. The front page is at
-`http://127.0.0.1:8790/`. The API is under `http://127.0.0.1:8790/api`. Its data
+`http://127.0.0.1:8790/`. The separate sync privacy policy is at
+`http://127.0.0.1:8790/privacy`. The API is under `http://127.0.0.1:8790/api`. Its data
 lives in the `sync-data` Docker volume (JSON file `sync.json`). Check the health
 endpoint:
 

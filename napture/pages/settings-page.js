@@ -112,8 +112,16 @@ PAGE_DATA.releaseNotesSource
       const firstThisBtn = document.getElementById('btn-sync-first-this');
       const firstOtherBtn = document.getElementById('btn-sync-first-other');
       const unlinkBtn = document.getElementById('btn-sync-unlink');
+      const privacyBtn = document.getElementById('btn-sync-privacy-policy');
       const messageEl = document.getElementById('sync-message');
       if (!unlinkedView || !linkedView) return;
+      if (privacyBtn) {
+        privacyBtn.addEventListener('click', () => {
+          const url = 'https://sync.napture.xyz/privacy';
+          if (api && typeof api.openExternal === 'function') api.openExternal(url);
+          else window.open(url, '_blank', 'noopener');
+        });
+      }
       const POLL_MS = 1200;
       let pollTimer = null;
       let busy = false;

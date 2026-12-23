@@ -2763,6 +2763,15 @@ function buildSettingsPage(options = {}) {
             </div>
           </div>
           <div id="sync-message"></div>
+          <div class="card-group">
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label">Privacy Policy</div>
+                <div class="row-desc">Read what Napture Sync sends to the server and how long it keeps it.</div>
+              </div>
+              <button class="btn nb-btn" id="btn-sync-privacy-policy">Privacy Policy</button>
+            </div>
+          </div>
         </div>
 
         <!-- SECTION: Site data & permissions -->
