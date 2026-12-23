@@ -152,6 +152,13 @@ module.exports = function registerSettingsIpc(deps) {
   ipcMain.handle('reset-all-data', async () => {
     const defaults = getDefaultSettings();
     const containerIdsBeforeReset = containerStore.getContainers().map((container) => container.id);
+    // Break any sync link first so the other computer is refused on its next
+    // sync and keeps its data. Only this computer is cleared below.
+    if (syncEngine && typeof syncEngine.unlink === 'function') {
+      try {
+        await syncEngine.unlink();
+      } catch (e) {}
+    }
     resetAllData(defaults);
     if (typeof onBlockAiSettingsChanged === 'function') {
       try { onBlockAiSettingsChanged(); } catch (e) {}
