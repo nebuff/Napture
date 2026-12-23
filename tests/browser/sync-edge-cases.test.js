@@ -483,21 +483,24 @@ describe('Napture Sync edge cases', () => {
   });
 
   test('normalizes typed link codes and rejects wrong or look-alike codes', async () => {
-    expect(syncCrypto.normalizeLinkCode('abcd efgh')).toBe('ABCD-EFGH');
-    expect(syncCrypto.normalizeLinkCode('AB-CD')).toBe('');
+    const sample = syncCrypto.generateLinkCode();
+    expect(syncCrypto.normalizeLinkCode(sample.toLowerCase().replace(/-/g, ' '))).toBe(sample);
+    expect(syncCrypto.normalizeLinkCode('ABCD-EFGH')).toBe('');
 
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');
     await expect(b.engine.joinLinkCode('short', 'B')).rejects.toThrow('Enter a valid link code');
-    await expect(b.engine.joinLinkCode('0000-0000', 'B')).rejects.toThrow('Invalid or expired link code');
+    await expect(b.engine.joinLinkCode('ABCD-EFGH', 'B')).rejects.toThrow(/older version/);
+    const wrongCode = syncCrypto.formatLinkCode('0'.repeat(syncCrypto.CODE_LENGTH));
+    await expect(b.engine.joinLinkCode(wrongCode, 'B')).rejects.toThrow('Invalid or expired link code');
     expect(b.engine.getSyncStatus().linked).toBe(false);
 
     const created = await a.engine.createLinkCode('Computer A');
     const lookAlike = created.code.replace(/[A-Z2-9]/, '0');
     expect(lookAlike).not.toBe(created.code);
-    await expect(b.engine.joinLinkCode(lookAlike, 'B')).rejects.toThrow('Invalid or expired link code');
+    await expect(b.engine.joinLinkCode(lookAlike, 'B')).rejects.toThrow('Enter a valid link code');
 
-    const cleaned = created.code.toLowerCase().replace('-', ' ');
+    const cleaned = created.code.toLowerCase().replace(/-/g, ' ');
     const joined = await b.engine.joinLinkCode(cleaned, 'Computer B');
     expect(joined.linked).toBe(true);
   });

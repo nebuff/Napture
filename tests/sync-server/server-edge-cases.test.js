@@ -65,16 +65,18 @@ async function startServer(options = {}) {
 const DEVICE_A = 'device-aaaaaaaa';
 const DEVICE_B = 'device-bbbbbbbb';
 const DEVICE_C = 'device-cccccccc';
-const CODE_HASH = 'a'.repeat(64);
+const LOOKUP_ID = 'a'.repeat(64);
+const VERIFIER_SALT = 'b'.repeat(32);
+const VERIFIER = 'c'.repeat(64);
 const PAIR_ID = 'abcdef0123456789abcdef0123456789';
 
 async function createAndClaim(ctx, pairId = PAIR_ID) {
   const create = await request(ctx.port, 'POST', '/api/pair/create', {
-    pairId, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+    pairId, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
   });
   expect(create.status).toBe(201);
   const claim = await request(ctx.port, 'POST', '/api/pair/claim', {
-    codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+    lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'MacBook'
   });
   expect(claim.status).toBe(200);
   expect(claim.json.pairId).toBe(pairId);
@@ -86,12 +88,12 @@ describe('SyncServer edge cases', () => {
     const ctx = await startServer({ pairTtlMs: 1000, linkTtlMs: 500 });
     try {
       const create = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       });
       expect(create.status).toBe(201);
       ctx.advance(500);
       const atEdge = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'MacBook'
       });
       expect(atEdge.status).toBe(200);
 
@@ -128,8 +130,8 @@ describe('SyncServer edge cases', () => {
     let clock = 1000000;
     try {
       const first = new SyncStore({ file, now: () => clock, pairTtlMs: 1000, linkTtlMs: 1000 });
-      first.createPair({ pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'A' });
-      first.claimPair({ codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'B' });
+      first.createPair({ pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'A' });
+      first.claimPair({ lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'B' });
       first.addEntries(PAIR_ID, DEVICE_A, ['piece-1']);
 
       const second = new SyncStore({ file, now: () => clock, pairTtlMs: 1000, linkTtlMs: 1000 });
@@ -157,7 +159,7 @@ describe('SyncServer edge cases', () => {
       const status = await request(ctx.port, 'GET', `/api/pair/${PAIR_ID}/status?deviceId=${DEVICE_A}`);
       expect(status.status).toBe(404);
       const create = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       });
       expect(create.status).toBe(201);
     } finally {
@@ -176,7 +178,9 @@ describe('SyncServer edge cases', () => {
             [linkedId]: {
               pairId: linkedId,
               devices: [{ id: DEVICE_A, name: 'A' }, { id: DEVICE_B, name: 'B' }],
-              codeHash: null,
+              lookupId: null,
+              verifierSalt: null,
+              verifier: null,
               createdAt: 0,
               lastUsedAt: 0,
               lastEntryNumber: 2,
@@ -248,11 +252,11 @@ describe('SyncServer edge cases', () => {
     const ctx = await startServer({ maxBodyBytes: 1024 });
     try {
       const create = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       });
       expect(create.status).toBe(201);
       const claim = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'MacBook'
       });
       expect(claim.status).toBe(200);
       const tooBig = await request(ctx.port, 'POST', `/api/pair/${PAIR_ID}/entries`, {
@@ -309,26 +313,26 @@ describe('SyncServer edge cases', () => {
     const ctx = await startServer();
     try {
       const create = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       });
       expect(create.status).toBe(201);
       const ownClaim = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       });
       expect(ownClaim.status).toBe(404);
       const claim = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_B, deviceName: 'MacBook'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_B, deviceName: 'MacBook'
       });
       expect(claim.status).toBe(200);
       const third = await request(ctx.port, 'POST', '/api/pair/claim', {
-        codeHash: CODE_HASH, deviceId: DEVICE_C, deviceName: 'Third'
+        lookupId: LOOKUP_ID, verifier: VERIFIER, deviceId: DEVICE_C, deviceName: 'Third'
       });
       expect(third.status).toBe(404);
       expect(third.json.error).toBe('invalid_code');
       const status = await request(ctx.port, 'GET', `/api/pair/${PAIR_ID}/status?deviceId=${DEVICE_A}`);
       expect(status.json.devices).toHaveLength(2);
       const duplicateCreate = await request(ctx.port, 'POST', '/api/pair/create', {
-        pairId: PAIR_ID, codeHash: CODE_HASH, deviceId: DEVICE_A, deviceName: 'Mac Mini'
+        pairId: PAIR_ID, lookupId: LOOKUP_ID, verifierSalt: VERIFIER_SALT, verifier: VERIFIER, deviceId: DEVICE_A, deviceName: 'Mac Mini'
       });
       expect(duplicateCreate.status).toBe(409);
     } finally {
