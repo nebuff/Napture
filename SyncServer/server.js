@@ -126,9 +126,55 @@ function createSyncServer(options = {}) {
     file: options.file || path.join(config.dataDir, 'sync.json'),
     now,
     pairTtlMs: config.pairTtlMs,
-    linkTtlMs: config.linkTtlMs
+    linkTtlMs: config.linkTtlMs,
+    maxPairs: config.maxPairs,
+    maxPairPieces: config.maxPairPieces,
+    maxPairBytes: config.maxPairBytes,
+    maxTotalBytes: config.maxTotalBytes,
+    maxPageSize: config.maxPageSize
   });
   const maxBodyBytes = config.maxBodyBytes;
+  const maxEntryBytes = config.maxEntryBytes;
+  const maxPiecesPerRequest = config.maxPiecesPerRequest;
+  const maxPageSize = config.maxPageSize;
+
+  // Small in-memory counters: one bucket per key, reset after each window.
+  const rateBuckets = new Map();
+  let lastRateSweep = now();
+  function rateLimit(key, limit) {
+    const t = now();
+    if (t - lastRateSweep >= config.rateLimitWindowMs || rateBuckets.size > 10000) {
+      for (const [bucketKey, bucket] of rateBuckets) {
+        if (t - bucket.start >= config.rateLimitWindowMs) rateBuckets.delete(bucketKey);
+      }
+      lastRateSweep = t;
+    }
+    let bucket = rateBuckets.get(key);
+    if (!bucket || t - bucket.start >= config.rateLimitWindowMs) {
+      bucket = { start: t, count: 0 };
+      rateBuckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    return bucket.count <= limit;
+  }
+
+  function clientIp(req) {
+    const cf = req.headers['cf-connecting-ip'];
+    if (typeof cf === 'string' && cf.trim()) return cf.trim().slice(0, 128);
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim().slice(0, 128);
+    return (req.socket && req.socket.remoteAddress) || 'unknown';
+  }
+
+  function allowedPairAction(action, req, body, pairLimit, ipLimit) {
+    const ip = clientIp(req);
+    if (!rateLimit(`${action}:ip:${ip}`, ipLimit)) return false;
+    const pairId = body && typeof body.pairId === 'string' && PAIR_ID_PATTERN.test(body.pairId)
+      ? body.pairId.toLowerCase()
+      : '';
+    if (pairId && !rateLimit(`${action}:pair:${pairId}`, pairLimit)) return false;
+    return true;
+  }
 
   function authenticateRequest(req, body) {
     const pairId = typeof body.pairId === 'string' && PAIR_ID_PATTERN.test(body.pairId) ? body.pairId.toLowerCase() : '';
@@ -174,6 +220,9 @@ function createSyncServer(options = {}) {
       }
 
       if (pathname === '/api/pair/create' && req.method === 'POST') {
+        if (!rateLimit(`create:ip:${clientIp(req)}`, config.rateLimitCreatePerIp)) {
+          return sendJson(res, 429, { error: 'rate_limited' });
+        }
         const body = await readJsonBody(req, maxBodyBytes);
         if (!body) return sendJson(res, 400, { error: 'bad_request' });
         const pairId = typeof body.pairId === 'string' && PAIR_ID_PATTERN.test(body.pairId) ? body.pairId.toLowerCase() : '';
@@ -188,12 +237,17 @@ function createSyncServer(options = {}) {
           store.createPair({ pairId, codeHash, deviceId, deviceName, deviceSecret });
         } catch (e) {
           if (e && e.code === 'PAIR_EXISTS') return sendJson(res, 409, { error: 'pair_exists' });
+          if (e && e.code === 'PAIR_LIMIT') return sendJson(res, 409, { error: 'pair_limit' });
+          if (e && e.code === 'STORAGE_FULL') return sendJson(res, 409, { error: 'storage_full' });
           throw e;
         }
         return sendJson(res, 201, { pairId, expiresAt: now() + config.linkTtlMs });
       }
 
       if (pathname === '/api/pair/claim' && req.method === 'POST') {
+        if (!rateLimit(`claim:ip:${clientIp(req)}`, config.rateLimitJoinPerIp)) {
+          return sendJson(res, 429, { error: 'rate_limited' });
+        }
         const body = await readJsonBody(req, maxBodyBytes);
         if (!body) return sendJson(res, 400, { error: 'bad_request' });
         const codeHash = typeof body.codeHash === 'string' && CODE_HASH_PATTERN.test(body.codeHash) ? body.codeHash.toLowerCase() : '';
@@ -222,21 +276,33 @@ function createSyncServer(options = {}) {
       if (pathname === '/api/entries' && req.method === 'POST') {
         const body = await readJsonBody(req, maxBodyBytes);
         if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        if (!allowedPairAction('entries', req, body, config.rateLimitPushPerPair, config.rateLimitPushPerIp)) {
+          return sendJson(res, 429, { error: 'rate_limited' });
+        }
         const auth = authenticateRequest(req, body);
         if (auth.error) return sendJson(res, auth.status, { error: auth.error });
         const entries = body.entries;
-        if (!Array.isArray(entries) || entries.length === 0 || entries.length > 500) {
+        if (!Array.isArray(entries) || entries.length === 0) {
           return sendJson(res, 400, { error: 'bad_request' });
+        }
+        if (entries.length > maxPiecesPerRequest) {
+          return sendJson(res, 400, { error: 'too_many_entries' });
         }
         const dataList = [];
         for (const entry of entries) {
-          if (typeof entry !== 'string' || !entry || entry.length > maxBodyBytes) {
+          if (typeof entry !== 'string' || !entry) {
             return sendJson(res, 400, { error: 'bad_request' });
+          }
+          if (Buffer.byteLength(entry, 'utf8') > maxEntryBytes) {
+            return sendJson(res, 413, { error: 'entry_too_large' });
           }
           dataList.push(entry);
         }
         const result = store.addEntries(auth.pairId, auth.deviceId, dataList);
         if (!result) return sendJson(res, 410, { error: 'pair_gone' });
+        if (result.error === 'pair_quota_exceeded') {
+          return sendJson(res, 409, { error: result.error, reason: result.reason });
+        }
         if (result.error) return sendJson(res, 409, { error: result.error });
         return sendJson(res, 200, result);
       }
@@ -244,11 +310,14 @@ function createSyncServer(options = {}) {
       if (pathname === '/api/entries/pull' && req.method === 'POST') {
         const body = await readJsonBody(req, maxBodyBytes);
         if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        if (!allowedPairAction('pull', req, body, config.rateLimitPullPerPair, config.rateLimitPullPerIp)) {
+          return sendJson(res, 429, { error: 'rate_limited' });
+        }
         const auth = authenticateRequest(req, body);
         if (auth.error) return sendJson(res, auth.status, { error: auth.error });
         const since = Number.parseInt(body.since, 10);
         const rawLimit = Number.parseInt(body.limit, 10);
-        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 0;
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, maxPageSize) : maxPageSize;
         const result = store.getEntries(auth.pairId, auth.deviceId, Number.isFinite(since) ? since : 0, limit);
         if (!result) return sendJson(res, 410, { error: 'pair_gone' });
         if (result.error) return sendJson(res, 409, { error: result.error });
@@ -258,6 +327,9 @@ function createSyncServer(options = {}) {
       if (pathname === '/api/confirm' && req.method === 'POST') {
         const body = await readJsonBody(req, maxBodyBytes);
         if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        if (!allowedPairAction('confirm', req, body, config.rateLimitConfirmPerPair, config.rateLimitConfirmPerIp)) {
+          return sendJson(res, 429, { error: 'rate_limited' });
+        }
         const auth = authenticateRequest(req, body);
         if (auth.error) return sendJson(res, auth.status, { error: auth.error });
         const upTo = Number.parseInt(body.upTo, 10);
@@ -270,6 +342,9 @@ function createSyncServer(options = {}) {
       if (pathname === '/api/unlink' && req.method === 'POST') {
         const body = await readJsonBody(req, maxBodyBytes);
         if (!body) return sendJson(res, 400, { error: 'bad_request' });
+        if (!allowedPairAction('unlink', req, body, config.rateLimitUnlinkPerPair, config.rateLimitUnlinkPerIp)) {
+          return sendJson(res, 429, { error: 'rate_limited' });
+        }
         const auth = authenticateRequest(req, body);
         if (auth.error) return sendJson(res, auth.status, { error: auth.error });
         const ok = store.unlink(auth.pairId, auth.deviceId);

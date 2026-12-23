@@ -11,12 +11,21 @@ const crypto = require('node:crypto');
 const SECRET_KEY_BYTES = 32;
 const SECRET_SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
+function pieceBytes(data) {
+  return Buffer.byteLength(String(data), 'utf8');
+}
+
 class SyncStore {
   constructor(options = {}) {
     this.file = options.file || path.join(options.dataDir || '.', 'sync.json');
     this.now = typeof options.now === 'function' ? options.now : () => Date.now();
     this.pairTtlMs = options.pairTtlMs || 240 * 24 * 60 * 60 * 1000;
     this.linkTtlMs = options.linkTtlMs || 10 * 60 * 1000;
+    this.maxPairs = options.maxPairs || 1000;
+    this.maxPairPieces = options.maxPairPieces || 50000;
+    this.maxPairBytes = options.maxPairBytes || 64 * 1024 * 1024;
+    this.maxTotalBytes = options.maxTotalBytes || 512 * 1024 * 1024;
+    this.maxPageSize = options.maxPageSize || 500;
     this.data = this._load();
   }
 
@@ -42,7 +51,11 @@ class SyncStore {
       if (!Array.isArray(pair.devices)) continue;
       const devices = pair.devices
         .filter((device) => device && typeof device === 'object' && typeof device.id === 'string' && device.id)
-        .map((device) => ({ id: device.id, name: typeof device.name === 'string' ? device.name : 'Computer' }));
+        .map((device) => ({
+          ...device,
+          id: device.id,
+          name: typeof device.name === 'string' ? device.name : 'Computer'
+        }));
       if (devices.length === 0) continue;
       const pieces = Array.isArray(pair.pieces)
         ? pair.pieces
@@ -130,6 +143,26 @@ class SyncStore {
     return { pair, device };
   }
 
+  _pairUsage(pair) {
+    let bytes = 0;
+    const pieces = Array.isArray(pair && pair.pieces) ? pair.pieces : [];
+    for (const piece of pieces) bytes += pieceBytes(piece.data);
+    return { pieces: pieces.length, bytes };
+  }
+
+  getUsage() {
+    let pairs = 0;
+    let pieces = 0;
+    let bytes = 0;
+    for (const pair of Object.values(this.data.pairs)) {
+      pairs += 1;
+      const usage = this._pairUsage(pair);
+      pieces += usage.pieces;
+      bytes += usage.bytes;
+    }
+    return { pairs, pieces, bytes };
+  }
+
   cleanup() {
     return this.cleanupExpired();
   }
@@ -173,6 +206,17 @@ class SyncStore {
     if (this.data.pairs[pairId]) {
       const error = new Error('Pair already exists');
       error.code = 'PAIR_EXISTS';
+      throw error;
+    }
+    if (Object.keys(this.data.pairs).length >= this.maxPairs) {
+      const error = new Error('Pair limit reached');
+      error.code = 'PAIR_LIMIT';
+      throw error;
+    }
+    const usage = this.getUsage();
+    if (usage.bytes >= this.maxTotalBytes) {
+      const error = new Error('Storage is full');
+      error.code = 'STORAGE_FULL';
       throw error;
     }
     const now = this.now();
@@ -224,6 +268,19 @@ class SyncStore {
     const pair = this.getPairForDevice(pairId, deviceId);
     if (!pair) return null;
     if (pair.devices.length < 2) return { error: 'NOT_LINKED' };
+    const usage = this._pairUsage(pair);
+    let addedBytes = 0;
+    for (const data of entries) addedBytes += pieceBytes(data);
+    if (usage.pieces + entries.length > this.maxPairPieces) {
+      return { error: 'pair_quota_exceeded', reason: 'pieces' };
+    }
+    if (usage.bytes + addedBytes > this.maxPairBytes) {
+      return { error: 'pair_quota_exceeded', reason: 'bytes' };
+    }
+    const total = this.getUsage();
+    if (total.bytes + addedBytes > this.maxTotalBytes) {
+      return { error: 'storage_full' };
+    }
     const now = this.now();
     const numbers = [];
     for (const data of entries) {
@@ -248,11 +305,13 @@ class SyncStore {
     pair.lastUsedAt = this.now();
     this._save();
     const from = Number.isFinite(since) && since > 0 ? since : 0;
-    const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 0;
+    const max = Number.isFinite(limit) && limit > 0
+      ? Math.min(Math.floor(limit), this.maxPageSize)
+      : this.maxPageSize;
     const all = (pair.pieces || [])
       .filter((piece) => piece.number > from && piece.deviceId !== deviceId)
       .sort((a, b) => a.number - b.number);
-    const selected = max > 0 ? all.slice(0, max) : all;
+    const selected = all.slice(0, max);
     const entries = selected.map((piece) => ({ number: piece.number, deviceId: piece.deviceId, data: piece.data }));
     return {
       entries,

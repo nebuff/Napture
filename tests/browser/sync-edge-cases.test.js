@@ -408,7 +408,7 @@ describe('Napture Sync edge cases', () => {
 
     let getPages = 0;
     server.setIntercept(async (info) => {
-      if (info.method === 'GET' && /\/entries$/.test(info.pathname)) {
+      if (info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         getPages += 1;
         if (getPages === 2) return server.jsonResponse(500, { error: 'server_error' });
       }
@@ -534,7 +534,11 @@ describe('Napture Sync edge cases', () => {
     expect(res.pull.pulled).toBe(0);
     const during = server.requests.slice(before);
     expect(during.length).toBeGreaterThan(0);
-    expect(during.every((req) => req.method === 'GET')).toBe(true);
+    const paths = during.map((req) => new URL(req.url).pathname);
+    expect(paths).toContain('/api/entries/pull');
+    expect(paths).not.toContain('/api/entries');
+    expect(paths).not.toContain('/api/confirm');
+    expect(during.every((req) => req.method === 'POST')).toBe(true);
   });
 
   test('reports not linked on a fresh install', async () => {

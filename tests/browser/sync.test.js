@@ -550,8 +550,8 @@ describe('Napture Sync batched first sync and cancel', () => {
     expect(b.settings.theme).toBe('dark');
     expect(b.settings.bookmarks_tree[0].title).toBe('Docs');
 
-    const downloadRequests = server.requests.filter((req) => req.method === 'GET' && /\/entries/.test(new URL(req.url).pathname));
-    expect(downloadRequests.some((req) => req.url.includes('limit='))).toBe(true);
+    const downloadRequests = server.requests.filter((req) => req.method === 'POST' && /\/entries\/pull$/.test(new URL(req.url).pathname));
+    expect(downloadRequests.some((req) => typeof req.body.limit === 'number' && req.body.limit > 0)).toBe(true);
     expect(downloadRequests.length).toBeGreaterThan(1);
     expect(progressB.some((p) => p.stage === 'download' && typeof p.done === 'number')).toBe(true);
     expect(progressB.some((p) => p.stage === 'done' && p.isComplete === true && /history/.test(p.summary || ''))).toBe(true);
@@ -682,10 +682,11 @@ describe('Napture Sync request identity', () => {
     const paths = server.requests.map((req) => new URL(req.url).pathname);
     expect(paths).toContain('/api/pair/create');
     expect(paths).toContain('/api/pair/claim');
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/status$/.test(path))).toBe(true);
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/entries$/.test(path))).toBe(true);
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/confirm$/.test(path))).toBe(true);
-    expect(paths.some((path) => /\/api\/pair\/[^/]+\/unlink$/.test(path))).toBe(true);
+    expect(paths).toContain('/api/status');
+    expect(paths).toContain('/api/entries');
+    expect(paths).toContain('/api/entries/pull');
+    expect(paths).toContain('/api/confirm');
+    expect(paths).toContain('/api/unlink');
     expect(paths).toContain('/api/healthz');
 
     for (const req of server.requests) {
