@@ -21,7 +21,7 @@
 
 'use strict';
 
-const SHIM_MARKER = '/* napture-extension-api-shim:v10 */';
+const SHIM_MARKER = '/* napture-extension-api-shim:v11 */';
 
 function installExtensionApiShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
@@ -265,6 +265,21 @@ function installExtensionApiShim() {
     onRemoved: event(),
     onBoundsChanged: event()
   });
+
+  // Electron 46 exposes a separate `browser` global that misses every API
+  // installed above. LastPass reads browser.windows.onFocusChanged while its
+  // worker starts, so mirror the shimmed chrome object onto browser.
+  try {
+    const root = typeof globalThis !== 'undefined' ? globalThis : null;
+    if (root) {
+      if (!root.browser) root.browser = api;
+      else if (root.browser !== api) {
+        for (const key of Object.keys(api)) {
+          try { root.browser[key] = api[key]; } catch (e) {}
+        }
+      }
+    }
+  } catch (e) {}
 }
 
 // chrome.windows does not exist in Electron at all, and password managers use
@@ -280,6 +295,17 @@ function installNaptureWindowsShim() {
     try { api.windows = windows = {}; } catch (e) { return false; }
     if (!windows) return false;
   }
+  try {
+    const root = typeof globalThis !== 'undefined' ? globalThis : null;
+    if (root) {
+      if (!root.browser) root.browser = api;
+      else if (root.browser !== api) {
+        for (const key of Object.keys(api)) {
+          try { root.browser[key] = api[key]; } catch (e) {}
+        }
+      }
+    }
+  } catch (e) {}
   if (windows.__naptureShimVersion === 10) return true;
 
   const storageLocal = api.storage && api.storage.local;
@@ -629,6 +655,17 @@ function installNapturePermissionsShim() {
       !api.runtime || typeof api.runtime.getManifest !== 'function' || !api.runtime.id) {
     return false;
   }
+  try {
+    const root = typeof globalThis !== 'undefined' ? globalThis : null;
+    if (root) {
+      if (!root.browser) root.browser = api;
+      else if (root.browser !== api) {
+        for (const key of Object.keys(api)) {
+          try { root.browser[key] = api[key]; } catch (e) {}
+        }
+      }
+    }
+  } catch (e) {}
   const permissions = api.permissions;
   if (permissions.__naptureShim) return true;
   try { permissions.__naptureShim = true; } catch (e) { return false; }
@@ -673,10 +710,78 @@ function installNapturePermissionsShim() {
     origins: details && Array.isArray(details.origins) ? details.origins.slice() : []
   });
 
+  // Manifest patterns such as https://*/* cover narrower requested origins
+  // like https://account.proton.me/*; Chrome checks coverage, not equality.
+  const parseOriginPattern = (value) => {
+    const text = String(value || '').trim().toLowerCase();
+    if (!text) return null;
+    if (text === '<all_urls>') return { all: true };
+    const match = /^([^:\/]+):\/\/([^\/]*)(\/.*)?$/.exec(text);
+    if (!match) return null;
+    let host = match[2];
+    let port = '';
+    const portMatch = /^([^\]]*):(\d+|\*)$/.exec(host);
+    if (portMatch) { host = portMatch[1]; port = portMatch[2]; }
+    return { all: false, scheme: match[1], host, port, path: match[3] || '/*' };
+  };
+  const hostCovered = (declared, requested) => {
+    if (declared === '*') return true;
+    if (requested === '*') return false;
+    if (!declared.startsWith('*.')) {
+      return !requested.startsWith('*.') && declared === requested;
+    }
+    const base = declared.slice(2);
+    if (requested.startsWith('*.')) {
+      const requestBase = requested.slice(2);
+      return requestBase === base || requestBase.endsWith('.' + base);
+    }
+    return requested === base || requested.endsWith('.' + base);
+  };
+  const pathCovered = (declared, requested) => {
+    if (declared === '/*' || declared === '/' || declared === '*' || declared === requested) return true;
+    if (requested.indexOf('*') !== -1) return false;
+    const parts = declared.split('*');
+    if (parts.length === 1) return false;
+    let index = 0;
+    if (!declared.startsWith('*')) {
+      if (!requested.startsWith(parts[0])) return false;
+      index = parts[0].length;
+    }
+    for (let i = 1; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      const found = requested.indexOf(parts[i], index);
+      if (found === -1) return false;
+      index = found + parts[i].length;
+    }
+    return declared.endsWith('*') || requested.endsWith(parts[parts.length - 1]);
+  };
+  const originCovered = (declaredValue, requestedValue) => {
+    const declaredText = String(declaredValue || '').trim();
+    const requestedText = String(requestedValue || '').trim();
+    if (!declaredText || !requestedText) return false;
+    if (declaredText === requestedText) return true;
+    if (declaredText === '<all_urls>') return true;
+    if (requestedText === '<all_urls>') return false;
+    const declared = parseOriginPattern(declaredText);
+    const requested = parseOriginPattern(requestedText);
+    if (!declared || !requested) return false;
+    if (declared.all) return true;
+    if (requested.all) return false;
+    if (declared.scheme === '*') {
+      if (requested.scheme !== 'http' && requested.scheme !== 'https') return false;
+    } else if (declared.scheme !== requested.scheme) return false;
+    if (!hostCovered(declared.host, requested.host)) return false;
+    if (declared.port && declared.port !== '*' && declared.port !== requested.port) return false;
+    return pathCovered(declared.path, requested.path);
+  };
+
   const covered = (grants, details) => {
     const want = wanted(details);
     return want.permissions.every((p) => required.indexOf(p) !== -1 || grants.permissions.indexOf(p) !== -1) &&
-      want.origins.every((o) => hosts.indexOf(o) !== -1 || grants.origins.indexOf(o) !== -1);
+      want.origins.every((o) =>
+        hosts.some((h) => originCovered(h, o)) ||
+        grants.origins.some((g) => originCovered(g, o))
+      );
   };
 
   const settle = (value, callback) => {
@@ -701,7 +806,10 @@ function installNapturePermissionsShim() {
   permissions.request = (details, callback) => {
     const want = wanted(details);
     const allowed = want.permissions.every((p) => required.indexOf(p) !== -1 || optional.indexOf(p) !== -1) &&
-      want.origins.every((o) => hosts.indexOf(o) !== -1 || optionalHosts.indexOf(o) !== -1 || o === '<all_urls>');
+      want.origins.every((o) =>
+        hosts.some((h) => originCovered(h, o)) ||
+        optionalHosts.some((h) => originCovered(h, o))
+      );
     if (!allowed) return settle(false, callback);
     return readGrants().then((grants) => {
       const next = { permissions: grants.permissions.slice(), origins: grants.origins.slice() };
@@ -758,6 +866,17 @@ function installNapturePrivacyShim() {
   let privacy = null;
   try { privacy = api.privacy || (api.privacy = {}); } catch (e) { return false; }
   if (!privacy) return false;
+  try {
+    const root = typeof globalThis !== 'undefined' ? globalThis : null;
+    if (root) {
+      if (!root.browser) root.browser = api;
+      else if (root.browser !== api) {
+        for (const key of Object.keys(api)) {
+          try { root.browser[key] = api[key]; } catch (e) {}
+        }
+      }
+    }
+  } catch (e) {}
   if (privacy.__naptureShim) return true;
   try { privacy.__naptureShim = true; } catch (e) { return false; }
 
@@ -902,6 +1021,17 @@ function installNaptureContextMenusShim() {
     try { api.contextMenus = menus = {}; } catch (e) { return false; }
     if (!menus) return false;
   }
+  try {
+    const root = typeof globalThis !== 'undefined' ? globalThis : null;
+    if (root) {
+      if (!root.browser) root.browser = api;
+      else if (root.browser !== api) {
+        for (const key of Object.keys(api)) {
+          try { root.browser[key] = api[key]; } catch (e) {}
+        }
+      }
+    }
+  } catch (e) {}
   if (menus.__naptureShimVersion === 10) return true;
 
   // Registration often happens at the very top of the worker, before Electron
@@ -1118,6 +1248,17 @@ function installNaptureTabsShim() {
     try { api.tabs = tabs = {}; } catch (e) { return false; }
     if (!tabs) return false;
   }
+  try {
+    const root = typeof globalThis !== 'undefined' ? globalThis : null;
+    if (root) {
+      if (!root.browser) root.browser = api;
+      else if (root.browser !== api) {
+        for (const key of Object.keys(api)) {
+          try { root.browser[key] = api[key]; } catch (e) {}
+        }
+      }
+    }
+  } catch (e) {}
   if (tabs.__naptureShimVersion === 10) return true;
 
   // Electron hands the worker a chrome object whose storage disappears again

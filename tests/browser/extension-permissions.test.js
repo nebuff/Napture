@@ -80,6 +80,24 @@ describe('optional permission persistence', () => {
     await expect(chrome.permissions.contains({ permissions: ['management'] })).resolves.toBe(false);
   });
 
+  test('treats declared host patterns as covering narrower origins', async () => {
+    // Electron's getManifest() reports https://*/* as https://*/.
+    const manifest = Object.assign({}, MANIFEST, {
+      host_permissions: ['https://*/', 'http://*/']
+    });
+    const { chrome } = makeChrome(manifest);
+    install(chrome);
+
+    // Proton VPN asks for its account hosts even though the manifest declares
+    // the broader https://*/* pattern.
+    const origins = ['https://account.proton.me/*', 'https://account.protonvpn.com/*'];
+    await expect(chrome.permissions.contains({ permissions: ['proxy'], origins })).resolves.toBe(false);
+    await expect(chrome.permissions.request({ origins })).resolves.toBe(true);
+    await expect(chrome.permissions.contains({ origins })).resolves.toBe(true);
+    await expect(chrome.permissions.request({ origins: ['https://account.example.com/*'] })).resolves.toBe(true);
+    await expect(chrome.permissions.request({ origins: ['ftp://example.com/*'] })).resolves.toBe(false);
+  });
+
   test('reports granted optional permissions from getAll', async () => {
     const { chrome } = makeChrome(MANIFEST);
     install(chrome);

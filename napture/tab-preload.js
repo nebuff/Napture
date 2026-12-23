@@ -599,6 +599,18 @@ function startOpenRequestConsumer() {
 function installNaptureExtensionApiShim() {
   const api = typeof chrome !== 'undefined' ? chrome : null;
   if (!api || !api.runtime || !api.runtime.id) return false;
+  try {
+    if (typeof window !== 'undefined' && window) {
+      const prior = window.__naptureBrowserAlias || (window.browser && window.browser !== api ? window.browser : null);
+      if (prior && prior !== api) {
+        try { window.__naptureBrowserAlias = prior; } catch (e) {}
+        for (const key of Object.keys(api)) {
+          try { prior[key] = api[key]; } catch (e) {}
+        }
+      }
+      if (window.browser !== api) window.browser = api;
+    }
+  } catch (e) {}
   if (api.__naptureApiShimVersion === 7) return true;
   try { api.__naptureApiShimVersion = 7; } catch (e) {}
 
@@ -857,6 +869,18 @@ function installNaptureExtensionApiShim() {
       }
     } catch (e) {}
   }
+  try {
+    if (typeof window !== 'undefined' && window) {
+      const prior = window.__naptureBrowserAlias || (window.browser && window.browser !== api ? window.browser : null);
+      if (prior && prior !== api) {
+        try { window.__naptureBrowserAlias = prior; } catch (e) {}
+        for (const key of Object.keys(api)) {
+          try { prior[key] = api[key]; } catch (e) {}
+        }
+      }
+      if (window.browser !== api) window.browser = api;
+    }
+  } catch (e) {}
   return true;
 }
 
@@ -870,6 +894,18 @@ function installNapturePermissionsShim() {
       !api.runtime || typeof api.runtime.getManifest !== 'function' || !api.runtime.id) {
     return false;
   }
+  try {
+    if (typeof window !== 'undefined' && window) {
+      const prior = window.__naptureBrowserAlias || (window.browser && window.browser !== api ? window.browser : null);
+      if (prior && prior !== api) {
+        try { window.__naptureBrowserAlias = prior; } catch (e) {}
+        for (const key of Object.keys(api)) {
+          try { prior[key] = api[key]; } catch (e) {}
+        }
+      }
+      if (window.browser !== api) window.browser = api;
+    }
+  } catch (e) {}
   const permissions = api.permissions;
   if (permissions.__naptureShim) return true;
   try { permissions.__naptureShim = true; } catch (e) { return false; }
@@ -914,10 +950,78 @@ function installNapturePermissionsShim() {
     origins: details && Array.isArray(details.origins) ? details.origins.slice() : []
   });
 
+  // Manifest patterns such as https://*/* cover narrower requested origins
+  // like https://account.proton.me/*; Chrome checks coverage, not equality.
+  const parseOriginPattern = (value) => {
+    const text = String(value || '').trim().toLowerCase();
+    if (!text) return null;
+    if (text === '<all_urls>') return { all: true };
+    const match = /^([^:\/]+):\/\/([^\/]*)(\/.*)?$/.exec(text);
+    if (!match) return null;
+    let host = match[2];
+    let port = '';
+    const portMatch = /^([^\]]*):(\d+|\*)$/.exec(host);
+    if (portMatch) { host = portMatch[1]; port = portMatch[2]; }
+    return { all: false, scheme: match[1], host, port, path: match[3] || '/*' };
+  };
+  const hostCovered = (declared, requested) => {
+    if (declared === '*') return true;
+    if (requested === '*') return false;
+    if (!declared.startsWith('*.')) {
+      return !requested.startsWith('*.') && declared === requested;
+    }
+    const base = declared.slice(2);
+    if (requested.startsWith('*.')) {
+      const requestBase = requested.slice(2);
+      return requestBase === base || requestBase.endsWith('.' + base);
+    }
+    return requested === base || requested.endsWith('.' + base);
+  };
+  const pathCovered = (declared, requested) => {
+    if (declared === '/*' || declared === '/' || declared === '*' || declared === requested) return true;
+    if (requested.indexOf('*') !== -1) return false;
+    const parts = declared.split('*');
+    if (parts.length === 1) return false;
+    let index = 0;
+    if (!declared.startsWith('*')) {
+      if (!requested.startsWith(parts[0])) return false;
+      index = parts[0].length;
+    }
+    for (let i = 1; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      const found = requested.indexOf(parts[i], index);
+      if (found === -1) return false;
+      index = found + parts[i].length;
+    }
+    return declared.endsWith('*') || requested.endsWith(parts[parts.length - 1]);
+  };
+  const originCovered = (declaredValue, requestedValue) => {
+    const declaredText = String(declaredValue || '').trim();
+    const requestedText = String(requestedValue || '').trim();
+    if (!declaredText || !requestedText) return false;
+    if (declaredText === requestedText) return true;
+    if (declaredText === '<all_urls>') return true;
+    if (requestedText === '<all_urls>') return false;
+    const declared = parseOriginPattern(declaredText);
+    const requested = parseOriginPattern(requestedText);
+    if (!declared || !requested) return false;
+    if (declared.all) return true;
+    if (requested.all) return false;
+    if (declared.scheme === '*') {
+      if (requested.scheme !== 'http' && requested.scheme !== 'https') return false;
+    } else if (declared.scheme !== requested.scheme) return false;
+    if (!hostCovered(declared.host, requested.host)) return false;
+    if (declared.port && declared.port !== '*' && declared.port !== requested.port) return false;
+    return pathCovered(declared.path, requested.path);
+  };
+
   const covered = (grants, details) => {
     const want = wanted(details);
     return want.permissions.every((p) => required.indexOf(p) !== -1 || grants.permissions.indexOf(p) !== -1) &&
-      want.origins.every((o) => hosts.indexOf(o) !== -1 || grants.origins.indexOf(o) !== -1);
+      want.origins.every((o) =>
+        hosts.some((h) => originCovered(h, o)) ||
+        grants.origins.some((g) => originCovered(g, o))
+      );
   };
 
   const settle = (value, callback) => {
@@ -942,7 +1046,10 @@ function installNapturePermissionsShim() {
   permissions.request = (details, callback) => {
     const want = wanted(details);
     const allowed = want.permissions.every((p) => required.indexOf(p) !== -1 || optional.indexOf(p) !== -1) &&
-      want.origins.every((o) => hosts.indexOf(o) !== -1 || optionalHosts.indexOf(o) !== -1 || o === '<all_urls>');
+      want.origins.every((o) =>
+        hosts.some((h) => originCovered(h, o)) ||
+        optionalHosts.some((h) => originCovered(h, o))
+      );
     if (!allowed) return settle(false, callback);
     return readGrants().then((grants) => {
       const next = { permissions: grants.permissions.slice(), origins: grants.origins.slice() };
@@ -995,10 +1102,21 @@ function installNapturePrivacyShim() {
   if (!api || !api.storage || !api.storage.local || typeof api.storage.local.get !== 'function') {
     return false;
   }
-
   let privacy = null;
   try { privacy = api.privacy || (api.privacy = {}); } catch (e) { return false; }
   if (!privacy) return false;
+  try {
+    if (typeof window !== 'undefined' && window) {
+      const prior = window.__naptureBrowserAlias || (window.browser && window.browser !== api ? window.browser : null);
+      if (prior && prior !== api) {
+        try { window.__naptureBrowserAlias = prior; } catch (e) {}
+        for (const key of Object.keys(api)) {
+          try { prior[key] = api[key]; } catch (e) {}
+        }
+      }
+      if (window.browser !== api) window.browser = api;
+    }
+  } catch (e) {}
   if (privacy.__naptureShim) return true;
   try { privacy.__naptureShim = true; } catch (e) { return false; }
 
@@ -1136,6 +1254,25 @@ function installExtensionChromeShim() {
   const bridge = window.__naptureExtensionTabs;
   if (!bridge) return false;
 
+  // Keep Electron's separate browser object in sync for scripts that already
+  // captured it, while window.browser points at the latest repaired chrome.
+  const syncBrowser = (source) => {
+    try {
+      if (!source) return;
+      const targets = [window.__naptureBrowserAlias, window.browser];
+      if (window.browser && window.browser !== source && !window.__naptureBrowserAlias) {
+        try { window.__naptureBrowserAlias = window.browser; } catch (e) {}
+      }
+      for (const target of targets) {
+        if (!target || target === source) continue;
+        for (const key of Object.keys(source)) {
+          try { target[key] = source[key]; } catch (e) {}
+        }
+      }
+      if (window.browser !== source) window.browser = source;
+    } catch (e) {}
+  };
+
   const mark = (fn) => {
     try { Object.defineProperty(fn, '__naptureShim', { value: true }); } catch (e) {}
     return fn;
@@ -1236,6 +1373,7 @@ function installExtensionChromeShim() {
           previous.tabs.update && previous.tabs.update.__naptureShim &&
           previous.windows && previous.windows.update &&
           previous.windows.create && previous.windows.create.__naptureShim) {
+        syncBrowser(previous);
         return true;
       }
 
@@ -1288,6 +1426,7 @@ function installExtensionChromeShim() {
         window.chrome = stable;
       }
       window.__naptureChromeShim = stable;
+      syncBrowser(stable);
       return true;
     } catch (e) {
       return false;
@@ -1416,6 +1555,19 @@ if (isExtensionPage()) {
           runtime.openOptionsPage = mark((callback) => callBridge('openOptionsPage', [], callback));
         }
       }
+      // Electron exposes a separate `browser` object with missing APIs. Mirror
+      // chrome onto it and alias it before page scripts run so
+      // webextension-polyfill builds from the complete chrome object.
+      try {
+        if (window.chrome) {
+          if (window.browser && window.browser !== window.chrome) {
+            for (const key of Object.keys(window.chrome)) {
+              try { window.browser[key] = window.chrome[key]; } catch (e) {}
+            }
+          }
+          window.browser = window.chrome;
+        }
+      } catch (e) {}
     } catch (e) {}
   }
 
