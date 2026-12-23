@@ -24,6 +24,8 @@ function makeFakeServer(options = {}) {
     linkTtlMs: options.linkTtlMs || 10 * 60 * 1000
   });
   const requests = [];
+  const maxBodyBytes = options.maxBodyBytes || 8 * 1024 * 1024;
+  let intercept = null;
 
   function jsonResponse(status, body) {
     return {
@@ -34,12 +36,12 @@ function makeFakeServer(options = {}) {
     };
   }
 
-  async function fetchImpl(url, init = {}) {
-    const method = init.method || 'GET';
-    const body = init.body ? JSON.parse(init.body) : {};
-    requests.push({ url: String(url), method, body, headers: init.headers || {} });
+  async function handle(url, init, method, body) {
     const pathname = new URL(String(url)).pathname;
     const query = new URL(String(url)).searchParams;
+    if (init.body && Buffer.byteLength(String(init.body), 'utf8') > maxBodyBytes) {
+      return jsonResponse(413, { error: 'Body too large' });
+    }
 
     if (pathname === '/api/healthz' && method === 'GET') {
       return jsonResponse(200, { ok: true });
@@ -66,6 +68,9 @@ function makeFakeServer(options = {}) {
         return status ? jsonResponse(200, status) : jsonResponse(404, { error: 'unlinked' });
       }
       if (action === 'entries' && method === 'POST') {
+        if (!Array.isArray(body.entries) || body.entries.length === 0 || body.entries.length > 500) {
+          return jsonResponse(400, { error: 'bad_request' });
+        }
         const result = store.addEntries(pairId, body.deviceId, body.entries);
         if (!result) return jsonResponse(404, { error: 'unlinked' });
         if (result.error) return jsonResponse(409, { error: result.error });
@@ -93,11 +98,35 @@ function makeFakeServer(options = {}) {
     return jsonResponse(404, { error: 'not_found' });
   }
 
+  async function fetchImpl(url, init = {}) {
+    const method = init.method || 'GET';
+    const body = init.body ? JSON.parse(init.body) : {};
+    const record = { url: String(url), method, body, headers: init.headers || {}, bodySize: init.body ? Buffer.byteLength(String(init.body), 'utf8') : 0 };
+    requests.push(record);
+    const run = () => handle(url, init, method, body);
+    if (intercept) {
+      const result = await intercept({
+        url: String(url),
+        method,
+        body,
+        headers: init.headers || {},
+        signal: init.signal,
+        pathname: new URL(String(url)).pathname,
+        query: new URL(String(url)).searchParams,
+        record
+      }, run);
+      if (result !== undefined) return result;
+    }
+    return run();
+  }
+
   return {
     file,
     store,
     requests,
     fetch: fetchImpl,
+    jsonResponse,
+    setIntercept(fn) { intercept = fn; },
     advance(ms) { clock += ms; },
     now() { return clock; },
     cleanup() { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -128,6 +157,7 @@ function makeClient(server, name) {
     engine,
     settings,
     deps,
+    name,
     getHistory: () => history,
     setHistory: (rows) => { history = rows; },
     getExtensions: () => extensions,
