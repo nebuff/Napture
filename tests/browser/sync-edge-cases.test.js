@@ -398,6 +398,50 @@ describe('Napture Sync edge cases', () => {
     expect(b.getHistory().map((row) => row.url)).toEqual(['https://retry.example']);
   });
 
+  test('queues edits while offline and syncs them when the connection returns', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.theme = 'dark';
+    await firstSync(a, b);
+
+    let offline = true;
+    server.setIntercept(async () => {
+      if (offline) throw new TypeError('fetch failed');
+      return undefined;
+    });
+    let online = false;
+    a.engine.setOnlineProvider(() => online);
+
+    a.settings.theme = 'light';
+    a.setHistory([{ url: 'https://offline.example', title: 'Offline', favicon_url: '', visit_count: 1, last_visited_timestamp: 10 }]);
+    const failed = await a.engine.syncNow();
+    expect(failed.ok).toBe(false);
+    expect(failed.network).toBe(true);
+    expect(a.engine.getSyncStatus().issue).toEqual({ type: 'temporary', network: true });
+    expect(a.settings.sync_outbox.length).toBeGreaterThan(0);
+
+    const requestsWhileOffline = server.requests.length;
+    a.engine.startBackgroundSync(10);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.requests.length).toBe(requestsWhileOffline);
+
+    offline = false;
+    online = true;
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      if (a.engine.getSyncStatus().issue === null && (a.settings.sync_outbox || []).length === 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    a.engine.stopBackgroundSync();
+    server.setIntercept(null);
+
+    expect(a.engine.getSyncStatus().issue).toBeNull();
+    expect(a.settings.sync_outbox).toEqual([]);
+    await b.engine.syncNow();
+    expect(b.settings.theme).toBe('light');
+    expect(b.getHistory().map((row) => row.url)).toContain('https://offline.example');
+  });
+
   test('resumes a pull after a failure between pages', async () => {
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');

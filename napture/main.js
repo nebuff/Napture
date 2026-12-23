@@ -2317,6 +2317,12 @@ const naptureUserAgent = buildUserAgent({
 let cleanUserAgent = getSetting('sendNaptureUserAgent', true) !== false ? naptureUserAgent : standardUserAgent;
 app.userAgentFallback = cleanUserAgent;
 syncEngine.setUserAgentProvider(() => naptureUserAgent);
+try {
+  const electronNet = require('electron').net;
+  if (electronNet && typeof electronNet.isOnline === 'function') {
+    syncEngine.setOnlineProvider(() => electronNet.isOnline());
+  }
+} catch (e) {}
 
 // Switches every session and open page between the standard Chromium agent and
 // the one with the Napture token, so the Settings switch applies without a

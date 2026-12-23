@@ -403,6 +403,7 @@ function createSyncEngine(deps = {}) {
   // the settings store, so a test server address disappears when the app closes.
   let serverUrlOverride = null;
   let userAgentProvider = typeof deps.getUserAgent === 'function' ? deps.getUserAgent : null;
+  let onlineProvider = typeof deps.isOnline === 'function' ? deps.isOnline : null;
   let cachedDefaultUserAgent = null;
 
   function getUserAgent() {
@@ -2427,10 +2428,24 @@ function createSyncEngine(deps = {}) {
 
   let backgroundTimer = null;
 
+  function isOnline() {
+    if (!onlineProvider) return true;
+    try {
+      return onlineProvider() !== false;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function setOnlineProvider(fn) {
+    onlineProvider = typeof fn === 'function' ? fn : null;
+  }
+
   function startBackgroundSync(intervalMs = 4000) {
     if (backgroundTimer) return;
     backgroundTimer = setInterval(() => {
       try {
+        if (!isOnline()) return;
         const status = getSyncStatus();
         if (status.linked) {
           syncNow().catch(() => {});
@@ -2491,6 +2506,7 @@ function createSyncEngine(deps = {}) {
     stopBackgroundSync,
     setExtensionsAdapter,
     setUserAgentProvider,
+    setOnlineProvider,
     checkHealth,
     cancelFirstSync,
     getFirstSyncProgress: () => lastProgress,
