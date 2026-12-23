@@ -8943,7 +8943,7 @@ function scheduleDebouncedSyncPush() {
   clearTimeout(userSyncDebounceTimer);
   userSyncDebounceTimer = setTimeout(() => {
     syncEngine.syncNow().catch(() => {});
-  }, 2000);
+  }, 400);
 }
 setHistoryChangeListener(scheduleDebouncedSyncPush);
 

@@ -756,6 +756,63 @@ function buildSettingsPage(options = {}) {
       color: var(--text-secondary);
     }
 
+    /* Napture Sync */
+    #sync-code-value {
+      flex-shrink: 0;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background-color: var(--bg-input);
+      color: var(--text-primary);
+      font-family: var(--nb-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 3px;
+      white-space: nowrap;
+      user-select: all;
+      cursor: text;
+    }
+
+    #sync-code-input {
+      width: 132px;
+      text-align: center;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      font-family: var(--nb-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    }
+
+    .sync-code-row {
+      flex-wrap: wrap;
+    }
+
+    .sync-first-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 14px;
+    }
+
+    .sync-first-row .row-info {
+      flex: none;
+    }
+
+    .sync-choice-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .sync-choice-actions .btn {
+      flex: 1 1 200px;
+      justify-content: center;
+    }
+
+    #sync-message {
+      min-height: 18px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
     /* Panel layout presets and saved layouts */
     .panel-layout-preset-row select {
       min-width: 220px;
@@ -2652,22 +2709,22 @@ function buildSettingsPage(options = {}) {
                 </div>
                 <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-show-code">Show code</button>
               </div>
-              <div class="card-row" id="sync-code-row" hidden>
+              <div class="card-row sync-code-row" id="sync-code-row" hidden>
                 <div class="row-info">
                   <div class="row-label">Link code</div>
-                  <div class="row-desc">Type this code on the other computer. It expires in 10 minutes.</div>
+                  <div class="row-desc">Type this code on the other computer. It expires in 10 minutes. Click the code to select it.</div>
                 </div>
-                <div id="sync-code-value" style="font-size: 20px; font-weight: 700; letter-spacing: 2px;"></div>
+                <div id="sync-code-value" title="Click to select the code"></div>
               </div>
             </div>
             <div class="card-group">
               <div class="card-row">
                 <div class="row-info">
                   <label class="row-label" for="sync-code-input">Enter a code</label>
-                  <div class="row-desc">Type the code shown on the other computer to link it with this one.</div>
+                  <div class="row-desc">Type the code shown on the other computer. Letters become capitals and the dash is added for you.</div>
                 </div>
                 <div class="control-group">
-                  <input type="text" id="sync-code-input" maxlength="9" placeholder="ABCD-EFGH" autocomplete="off">
+                  <input type="text" id="sync-code-input" maxlength="9" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
                   <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-enter-code">Link</button>
                 </div>
               </div>
@@ -2684,14 +2741,14 @@ function buildSettingsPage(options = {}) {
               </div>
             </div>
             <div class="card-group" id="sync-first-choice-group" hidden>
-              <div class="card-row">
+              <div class="card-row sync-first-row">
                 <div class="row-info">
                   <div class="row-label">Choose the starting copy</div>
-                  <div class="row-desc">This happens once. The chosen computer's data becomes version 1. The other computer replaces its local data with it.</div>
+                  <div class="row-desc">This happens once. Pick the computer that has the data you want to keep. Its data becomes the starting copy, and the other computer's local data is replaced with it.</div>
                 </div>
-                <div class="control-group">
-                  <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-first-this">Use this computer as the starting copy</button>
-                  <button class="btn nb-btn" id="btn-sync-first-other">Use the other computer as the starting copy</button>
+                <div class="sync-choice-actions">
+                  <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-first-this">Use this computer</button>
+                  <button class="btn nb-btn" id="btn-sync-first-other">Use the other computer</button>
                 </div>
               </div>
             </div>
@@ -2705,7 +2762,7 @@ function buildSettingsPage(options = {}) {
               </div>
             </div>
           </div>
-          <div id="sync-message" style="font-size: 12px; color: var(--text-secondary); margin-top: 8px;"></div>
+          <div id="sync-message"></div>
         </div>
 
         <!-- SECTION: Site data & permissions -->

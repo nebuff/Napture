@@ -29,7 +29,8 @@ const KEYS = {
   firstSyncChoice: 'sync_first_sync_choice',
   firstSyncDone: 'sync_first_sync_done',
   unlinked: 'sync_unlinked',
-  extensionsList: 'sync_extensions_list'
+  extensionsList: 'sync_extensions_list',
+  confirmPending: 'sync_confirm_pending'
 };
 
 // Settings that must never be changed by remote sync. These protect site
@@ -509,6 +510,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.appliedNumber, 0);
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
+    set(KEYS.confirmPending, false);
     set(KEYS.unlinked, true);
     notify({ unlinked: true });
   }
@@ -826,7 +828,10 @@ function createSyncEngine(deps = {}) {
     if (res.unlinked) return { pulled: 0, unlinked: true };
     const pieces = (res.json && Array.isArray(res.json.entries)) ? res.json.entries.slice() : [];
     pieces.sort((a, b) => a.number - b.number);
+    const hadEntries = pieces.length > 0;
+    const confirmWasPending = get(KEYS.confirmPending, false) === true;
     let pulled = 0;
+    if (hadEntries) set(KEYS.confirmPending, true);
     for (const piece of pieces) {
       if (!piece || typeof piece.number !== 'number' || piece.number <= since) continue;
       const payload = syncCrypto.decryptEntry(piece.data, keyHex);
@@ -841,14 +846,19 @@ function createSyncEngine(deps = {}) {
       since = piece.number;
       set(KEYS.appliedNumber, since);
     }
-    const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: since });
-    if (confirm.unlinked) return { pulled, unlinked: true };
+    // An empty pull needs no confirm call. This saves one round trip on every
+    // idle sync while still retrying a confirm that failed earlier.
+    if (hadEntries || confirmWasPending) {
+      const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: since });
+      if (confirm.unlinked) return { pulled, unlinked: true };
+      set(KEYS.confirmPending, false);
+    }
     set(KEYS.lastSyncedAt, now());
     set(KEYS.unlinked, false);
     return { pulled, lastApplied: since };
   }
 
-  async function syncNow() {
+  async function runSyncNow() {
     if (!isLinked()) {
       return { ok: false, linked: false, reason: get(KEYS.unlinked, false) ? 'unlinked' : 'not_linked' };
     }
@@ -877,6 +887,25 @@ function createSyncEngine(deps = {}) {
     } catch (e) {
       return { ok: false, error: e.message, unlinked: e.unlinked === true || e.status === 404 };
     }
+  }
+
+  // Calls that arrive during a running sync share one follow-up run instead
+  // of starting overlapping requests or doing the same work twice.
+  let activeSync = null;
+  let queuedSync = null;
+
+  function syncNow() {
+    if (activeSync) {
+      if (!queuedSync) {
+        queuedSync = activeSync.catch(() => {}).then(() => {
+          queuedSync = null;
+          return syncNow();
+        });
+      }
+      return queuedSync;
+    }
+    activeSync = runSyncNow().finally(() => { activeSync = null; });
+    return activeSync;
   }
 
   async function createLinkCode(customName) {
@@ -919,6 +948,7 @@ function createSyncEngine(deps = {}) {
     set(KEYS.appliedNumber, 0);
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
+    set(KEYS.confirmPending, false);
   }
 
   async function checkLink() {
@@ -1031,7 +1061,7 @@ function createSyncEngine(deps = {}) {
 
   let backgroundTimer = null;
 
-  function startBackgroundSync(intervalMs = 30000) {
+  function startBackgroundSync(intervalMs = 4000) {
     if (backgroundTimer) return;
     backgroundTimer = setInterval(() => {
       try {
