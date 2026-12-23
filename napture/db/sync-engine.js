@@ -403,6 +403,7 @@ function createSyncEngine(deps = {}) {
   // the settings store, so a test server address disappears when the app closes.
   let serverUrlOverride = null;
   let userAgentProvider = typeof deps.getUserAgent === 'function' ? deps.getUserAgent : null;
+  let onlineProvider = typeof deps.isOnline === 'function' ? deps.isOnline : null;
   let cachedDefaultUserAgent = null;
 
   function getUserAgent() {
@@ -762,6 +763,7 @@ function createSyncEngine(deps = {}) {
         return res;
       } catch (e) {
         clearTimeout(timer);
+        if (e && typeof e === 'object') e.network = true;
         throw e;
       } finally {
         if (externalSignal) externalSignal.removeEventListener('abort', onAbort);
@@ -1598,7 +1600,8 @@ function createSyncEngine(deps = {}) {
         relinkRequired,
         unauthorized: !!(e && e.unauthorized),
         retryable: !relinkRequired && !(e && e.retryable === false),
-        temporary: !relinkRequired && !(e && e.retryable === false)
+        temporary: !relinkRequired && !(e && e.retryable === false),
+        network: !!(e && e.network)
       };
     } finally {
       activeFirstSync = false;
@@ -2095,7 +2098,8 @@ function createSyncEngine(deps = {}) {
         relinkRequired,
         unauthorized: !!(e && e.unauthorized),
         retryable: !relinkRequired && !(e && e.retryable === false),
-        temporary: !relinkRequired && !(e && e.retryable === false)
+        temporary: !relinkRequired && !(e && e.retryable === false),
+        network: !!(e && e.network)
       };
     } finally {
       freeStaged();
@@ -2128,7 +2132,7 @@ function createSyncEngine(deps = {}) {
     if (result.relinkRequired || result.unauthorized) {
       setIssue({ type: 'relink' });
     } else if (result.ok === false) {
-      setIssue({ type: 'temporary' });
+      setIssue(result.network ? { type: 'temporary', network: true } : { type: 'temporary' });
     }
     return result;
   }
@@ -2177,7 +2181,8 @@ function createSyncEngine(deps = {}) {
       }
       const relinkRequired = !!(e && e.relinkRequired);
       const retryable = !relinkRequired && !(e && e.retryable === false);
-      setIssue(relinkRequired ? { type: 'relink' } : { type: 'temporary' });
+      const network = !!(e && e.network);
+      setIssue(relinkRequired ? { type: 'relink' } : (network ? { type: 'temporary', network: true } : { type: 'temporary' }));
       const message = (e && e.message) || 'Sync failed';
       set(KEYS.lastError, message);
       return {
@@ -2187,6 +2192,7 @@ function createSyncEngine(deps = {}) {
         unauthorized: !!(e && e.unauthorized),
         retryable,
         temporary: retryable,
+        network,
         unlinked: false
       };
     }
@@ -2422,10 +2428,24 @@ function createSyncEngine(deps = {}) {
 
   let backgroundTimer = null;
 
+  function isOnline() {
+    if (!onlineProvider) return true;
+    try {
+      return onlineProvider() !== false;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function setOnlineProvider(fn) {
+    onlineProvider = typeof fn === 'function' ? fn : null;
+  }
+
   function startBackgroundSync(intervalMs = 4000) {
     if (backgroundTimer) return;
     backgroundTimer = setInterval(() => {
       try {
+        if (!isOnline()) return;
         const status = getSyncStatus();
         if (status.linked) {
           syncNow().catch(() => {});
@@ -2486,6 +2506,7 @@ function createSyncEngine(deps = {}) {
     stopBackgroundSync,
     setExtensionsAdapter,
     setUserAgentProvider,
+    setOnlineProvider,
     checkHealth,
     cancelFirstSync,
     getFirstSyncProgress: () => lastProgress,

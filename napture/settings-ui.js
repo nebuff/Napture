@@ -809,13 +809,6 @@ function buildSettingsPage(options = {}) {
       justify-content: center;
     }
 
-    #sync-message {
-      min-height: 18px;
-      margin-top: 8px;
-      font-size: 12px;
-      color: var(--text-secondary);
-    }
-
     .sync-privacy-footer {
       flex-shrink: 0;
       padding: 8px 40px;
@@ -2726,14 +2719,13 @@ function buildSettingsPage(options = {}) {
               <div class="card-row">
                 <div class="row-info">
                   <div class="row-label">Link a computer</div>
-                  <div class="row-desc">Show a link code here, then type it on the other computer. The key stays on the two computers and is never sent to the server.</div>
+                  <div class="row-desc">Get a code here to link your other computer.</div>
                 </div>
                 <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-show-code">Show code</button>
               </div>
               <div class="card-row sync-code-row" id="sync-code-row" hidden>
                 <div class="row-info">
                   <div class="row-label">Link code</div>
-                  <div class="row-desc">Type this 25-character code on the other computer. It expires in 10 minutes. Click the code to select it.</div>
                 </div>
                 <div id="sync-code-value" title="Click to select the code"></div>
               </div>
@@ -2742,7 +2734,7 @@ function buildSettingsPage(options = {}) {
               <div class="card-row">
                 <div class="row-info">
                   <label class="row-label" for="sync-code-input">Enter a code</label>
-                  <div class="row-desc">Type the code shown on the other computer. Letters become capitals, dashes are added, and O is read as 0.</div>
+                  <div class="row-desc">Type the link code from your other computer.</div>
                 </div>
                 <div class="control-group">
                   <input type="text" id="sync-code-input" maxlength="29" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
@@ -2765,18 +2757,11 @@ function buildSettingsPage(options = {}) {
               <div class="card-row sync-first-row">
                 <div class="row-info">
                   <div class="row-label">Choose the starting copy</div>
-                  <div class="row-desc">This happens once. Pick the computer that has the data you want to keep. Its data becomes the starting copy, and the other computer's local data is replaced with it.</div>
+                  <div class="row-desc">Pick the computer that has the data you want to keep. Its data becomes the starting copy, and the other computer's local data is replaced with it.</div>
                 </div>
                 <div class="sync-choice-actions">
                   <button class="btn nb-btn btn-primary nb-btn--primary" id="btn-sync-first-this">Use this computer</button>
                   <button class="btn nb-btn" id="btn-sync-first-other">Use the other computer</button>
-                </div>
-              </div>
-            </div>
-            <div class="card-group">
-              <div class="card-row">
-                <div class="row-info">
-                  <div class="row-desc">Extensions are not added or removed on the other computer.</div>
                 </div>
               </div>
             </div>
@@ -2790,7 +2775,6 @@ function buildSettingsPage(options = {}) {
               </div>
             </div>
           </div>
-          <div id="sync-message"></div>
         </div>
 
         <!-- SECTION: Site data & permissions -->
