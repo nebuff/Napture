@@ -70,7 +70,8 @@ function makeFakeServer(options = {}) {
       }
       if (action === 'entries' && method === 'GET') {
         const since = Number.parseInt(query.get('since') || '0', 10);
-        const result = store.getEntries(pairId, query.get('deviceId'), since);
+        const limit = Number.parseInt(query.get('limit') || '0', 10);
+        const result = store.getEntries(pairId, query.get('deviceId'), since, limit);
         if (!result) return jsonResponse(404, { error: 'unlinked' });
         if (result.error) return jsonResponse(409, { error: result.error });
         return jsonResponse(200, result);
@@ -432,6 +433,161 @@ describe('Napture Sync engine and conflicts', () => {
     expect(b.engine.getSyncStatus().unlinked).toBe(true);
     expect(b.settings.theme).toBe('dark');
     expect(Object.keys(server.store.data.pairs)).toHaveLength(0);
+  });
+});
+
+describe('Napture Sync batched first sync and cancel', () => {
+  let server;
+  beforeEach(() => {
+    server = makeFakeServer();
+  });
+  afterEach(() => {
+    server.cleanup();
+  });
+
+  test('first sync sends bounded batches and reports progress for a large profile', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    const historyRows = Array.from({ length: 1205 }, (_, index) => ({
+      url: `https://site${index}.example/page`,
+      title: `Site ${index}`,
+      favicon_url: '',
+      visit_count: 1,
+      last_visited_timestamp: 1000 + index
+    }));
+    a.setHistory(historyRows);
+    a.settings.theme = 'dark';
+    a.settings.bookmarks_tree = [{ id: 'b-1', type: 'link', title: 'Docs', url: 'https://docs.example' }];
+
+    const progressA = [];
+    a.engine.setFirstSyncProgressListener((data) => progressA.push({ ...data }));
+    await linkPair(a, b, server);
+    a.engine.chooseFirstSync('this');
+    const resA = await a.engine.syncNow();
+    expect(resA.ok).toBe(true);
+    expect(resA.total).toBeGreaterThanOrEqual(1205);
+
+    const uploadRequests = server.requests.filter((req) => req.method === 'POST' && /\/entries$/.test(new URL(req.url).pathname));
+    expect(uploadRequests.length).toBeGreaterThan(2);
+    for (const req of uploadRequests) {
+      expect(req.body.entries.length).toBeLessThanOrEqual(100);
+    }
+    expect(progressA.filter((p) => p.stage === 'upload').length).toBeGreaterThan(2);
+    expect(progressA.some((p) => p.stage === 'upload' && typeof p.total === 'number')).toBe(true);
+    expect(progressA.some((p) => p.stage === 'done' && p.isComplete === true && p.summary)).toBe(true);
+
+    const progressB = [];
+    b.engine.setFirstSyncProgressListener((data) => progressB.push({ ...data }));
+    b.engine.chooseFirstSync('other');
+    const resB = await b.engine.syncNow();
+    expect(resB.ok).toBe(true);
+    expect(b.getHistory()).toHaveLength(1205);
+    expect(new Set(b.getHistory().map((row) => row.url)).size).toBe(1205);
+    expect(b.settings.theme).toBe('dark');
+    expect(b.settings.bookmarks_tree[0].title).toBe('Docs');
+
+    const downloadRequests = server.requests.filter((req) => req.method === 'GET' && /\/entries/.test(new URL(req.url).pathname));
+    expect(downloadRequests.some((req) => req.url.includes('limit='))).toBe(true);
+    expect(downloadRequests.length).toBeGreaterThan(1);
+    expect(progressB.some((p) => p.stage === 'download' && typeof p.done === 'number')).toBe(true);
+    expect(progressB.some((p) => p.stage === 'done' && p.isComplete === true && /history/.test(p.summary || ''))).toBe(true);
+  });
+
+  test('canceling a first sync stops cleanly and leaves local data unchanged', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    const aRows = Array.from({ length: 350 }, (_, index) => ({
+      url: `https://cancel${index}.example`,
+      title: `Cancel ${index}`,
+      favicon_url: '',
+      visit_count: 1,
+      last_visited_timestamp: 2000 + index
+    }));
+    a.setHistory(aRows);
+    a.settings.bookmarks_tree = [{ id: 'a-bookmark', type: 'link', title: 'A Bookmark', url: 'https://a.example' }];
+    await linkPair(a, b, server);
+
+    let canceled = false;
+    const progress = [];
+    a.engine.setFirstSyncProgressListener((data) => {
+      progress.push({ ...data });
+      if (!canceled && data.stage === 'upload' && data.done >= 100) {
+        canceled = true;
+        a.engine.cancelFirstSync();
+      }
+    });
+    a.engine.chooseFirstSync('this');
+    const result = await a.engine.syncNow();
+    expect(result.canceled).toBe(true);
+    expect(canceled).toBe(true);
+    expect(progress.some((p) => p.stage === 'canceled' && p.isComplete === true && p.canceled === true)).toBe(true);
+    expect(a.engine.getSyncStatus().firstSyncDone).toBe(false);
+    expect(a.engine.getSyncStatus().firstSyncChoice).toBeNull();
+    expect(a.getHistory()).toHaveLength(350);
+    expect(a.settings.bookmarks_tree[0].id).toBe('a-bookmark');
+
+    // The other computer must not take a partial starting copy.
+    b.settings.bookmarks_tree = [{ id: 'b-local', type: 'link', title: 'B Local', url: 'https://b-local.example' }];
+    b.setHistory([{ url: 'https://b-local.example', title: 'B Local', favicon_url: '', visit_count: 1, last_visited_timestamp: 10 }]);
+    b.engine.chooseFirstSync('other');
+    const waiting = await b.engine.syncNow();
+    expect(waiting.waitingForOther).toBe(true);
+    expect(b.settings.bookmarks_tree[0].id).toBe('b-local');
+    expect(b.getHistory().map((row) => row.url)).toEqual(['https://b-local.example']);
+
+    // A retry after the cancel finishes the full copy.
+    a.engine.chooseFirstSync('this');
+    const retryA = await a.engine.syncNow();
+    expect(retryA.ok).toBe(true);
+    b.engine.chooseFirstSync('other');
+    const retryB = await b.engine.syncNow();
+    expect(retryB.ok).toBe(true);
+    expect(b.getHistory()).toHaveLength(350);
+    expect(b.settings.bookmarks_tree[0].id).toBe('a-bookmark');
+  });
+});
+
+describe('Napture Sync progress popup IPC', () => {
+  test('opens the popup and sends progress state messages to it', async () => {
+    const handlers = {};
+    const ipcMain = { handle: (channel, fn) => { handlers[channel] = fn; } };
+    let listener = null;
+    const sent = [];
+    let created = 0;
+    let closed = 0;
+    const syncEngine = {
+      setFirstSyncProgressListener: (fn) => { listener = fn; },
+      getSyncStatus: () => ({ linked: true, firstSyncDone: false }),
+      chooseFirstSync: (choice) => ({ linked: true, firstSyncChoice: choice, needsFirstSyncChoice: false }),
+      syncNow: async () => {
+        listener({ stage: 'scanning', stageLabel: 'Preparing', title: 'Preparing your data', activity: 'Reading…', done: 0, total: null, isComplete: false });
+        listener({ stage: 'upload', stageLabel: 'Sending', title: 'Sending your starting copy', activity: 'Sending history (100 of 200)…', done: 100, total: 200, isComplete: false });
+        listener({ stage: 'done', stageLabel: 'Done', title: 'First sync complete', activity: 'Sent 200 items from this computer.', summary: 'Sent 200 items from this computer.', done: 200, total: 200, isComplete: true, canceled: false });
+        return { ok: true };
+      },
+      cancelFirstSync: () => ({ canceled: true }),
+      unlink: async () => ({ ok: true })
+    };
+    require('../../napture/main/ipc/sync')({
+      ipcMain,
+      syncEngine,
+      createSyncProgressWindow: async () => { created += 1; },
+      sendSyncProgress: (data) => sent.push(data),
+      closeSyncProgressWindow: () => { closed += 1; }
+    });
+
+    await handlers['sync:choose-first-sync']({}, 'this');
+    expect(created).toBeGreaterThanOrEqual(1);
+    await handlers['sync:sync-now']({});
+    expect(sent.map((data) => data.stage)).toEqual(['scanning', 'upload', 'done']);
+    expect(sent[1]).toMatchObject({ done: 100, total: 200, isComplete: false });
+    expect(sent[2]).toMatchObject({ stage: 'done', isComplete: true });
+    expect(sent[2].summary).toContain('200');
+
+    const cancel = await handlers['sync:cancel-first-sync']({});
+    expect(cancel.canceled).toBe(true);
+    await handlers['sync:close-progress']({});
+    expect(closed).toBe(1);
   });
 });
 

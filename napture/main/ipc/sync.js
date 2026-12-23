@@ -1,7 +1,20 @@
 // Napture Sync v1 IPC. The sync engine owns the protocol; this module only
-// forwards the channel calls.
+// forwards the channel calls and forwards first-sync progress to the popup.
 module.exports = function registerSyncIpc(deps) {
-  const { ipcMain, syncEngine } = deps;
+  const { ipcMain, syncEngine, createSyncProgressWindow, sendSyncProgress, closeSyncProgressWindow } = deps;
+
+  if (syncEngine && typeof syncEngine.setFirstSyncProgressListener === 'function') {
+    syncEngine.setFirstSyncProgressListener((data) => {
+      if (typeof sendSyncProgress === 'function') sendSyncProgress(data);
+    });
+  }
+
+  async function ensureProgressWindow() {
+    if (typeof createSyncProgressWindow !== 'function') return;
+    try {
+      await createSyncProgressWindow();
+    } catch (e) {}
+  }
 
   ipcMain.handle('sync:get-status', async () => {
     return syncEngine.getSyncStatus();
@@ -19,12 +32,29 @@ module.exports = function registerSyncIpc(deps) {
     return await syncEngine.joinLinkCode(code, name);
   });
 
-  ipcMain.handle('sync:choose-first-sync', (event, choice) => {
+  ipcMain.handle('sync:choose-first-sync', async (event, choice) => {
+    await ensureProgressWindow();
     return syncEngine.chooseFirstSync(choice);
   });
 
   ipcMain.handle('sync:sync-now', async () => {
+    const status = syncEngine.getSyncStatus();
+    if (status && status.linked && !status.firstSyncDone) {
+      await ensureProgressWindow();
+    }
     return await syncEngine.syncNow();
+  });
+
+  ipcMain.handle('sync:cancel-first-sync', async () => {
+    if (syncEngine && typeof syncEngine.cancelFirstSync === 'function') {
+      return syncEngine.cancelFirstSync();
+    }
+    return { canceled: false };
+  });
+
+  ipcMain.handle('sync:close-progress', async () => {
+    if (typeof closeSyncProgressWindow === 'function') closeSyncProgressWindow();
+    return { ok: true };
   });
 
   ipcMain.handle('sync:unlink', async () => {

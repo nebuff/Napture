@@ -272,7 +272,8 @@ PAGE_DATA.releaseNotesSource
         setMessage('Syncing…');
         try {
           const result = await api.syncNow();
-          if (result && result.unlinked) setMessage('This computer was unlinked.');
+          if (result && result.canceled) setMessage('Sync canceled. Local data was not changed.');
+          else if (result && result.unlinked) setMessage('This computer was unlinked.');
           else if (result && result.waitingForOther) setMessage('Waiting for the other computer.');
           else if (result && result.ok === false && result.needsFirstSyncChoice) setMessage('Choose the starting copy first.');
           else if (result && result.ok === false && result.error) setMessage(result.error);
@@ -293,7 +294,8 @@ PAGE_DATA.releaseNotesSource
           const status = await api.syncChooseFirstSync(choice);
           if (status) renderStatus(status);
           const result = await api.syncNow();
-          if (result && result.unlinked) setMessage('This computer was unlinked.');
+          if (result && result.canceled) setMessage('First sync canceled. Local data was not changed.');
+          else if (result && result.unlinked) setMessage('This computer was unlinked.');
           else if (result && result.waitingForOther) setMessage('Waiting for the other computer to send its starting copy.');
           else if (result && result.ok === false && result.error) setMessage(result.error);
           else setMessage(choice === 'this' ? 'Starting copy saved.' : 'Starting copy received.');

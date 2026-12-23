@@ -224,7 +224,9 @@ function createSyncServer(options = {}) {
           const deviceId = cleanDeviceId(url.searchParams.get('deviceId'));
           if (!deviceId) return sendJson(res, 400, { error: 'bad_request' });
           const since = Number.parseInt(url.searchParams.get('since') || '0', 10);
-          const result = store.getEntries(normalizedPairId, deviceId, Number.isFinite(since) ? since : 0);
+          const rawLimit = Number.parseInt(url.searchParams.get('limit') || '0', 10);
+          const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 0;
+          const result = store.getEntries(normalizedPairId, deviceId, Number.isFinite(since) ? since : 0, limit);
           if (!result) return sendJson(res, 404, { error: 'unlinked' });
           if (result.error) return sendJson(res, 409, { error: result.error });
           return sendJson(res, 200, result);
