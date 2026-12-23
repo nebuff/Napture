@@ -2701,6 +2701,14 @@ function buildSettingsPage(options = {}) {
               </div>
             </div>
           </div>
+          <div id="sync-issue-notice" class="card-group" hidden>
+            <div class="card-row">
+              <div class="row-info">
+                <div class="row-label" id="sync-issue-label"></div>
+                <div class="row-desc" id="sync-issue-desc"></div>
+              </div>
+            </div>
+          </div>
           <div id="sync-unlinked-view">
             <div class="card-group">
               <div class="card-row">

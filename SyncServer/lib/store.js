@@ -8,6 +8,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+const SECRET_KEY_BYTES = 32;
+const SECRET_SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+
 class SyncStore {
   constructor(options = {}) {
     this.file = options.file || path.join(options.dataDir || '.', 'sync.json');
@@ -38,6 +41,55 @@ class SyncStore {
     const tmp = this.file + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
     fs.writeFileSync(tmp, JSON.stringify(this.data), 'utf8');
     fs.renameSync(tmp, this.file);
+  }
+
+  _hashDeviceSecret(secret, salt) {
+    return crypto.scryptSync(String(secret), salt, SECRET_KEY_BYTES, SECRET_SCRYPT).toString('hex');
+  }
+
+  _buildDevice(input) {
+    if (typeof input.deviceSecret !== 'string' || !input.deviceSecret) {
+      const error = new Error('Device secret is required');
+      error.code = 'MISSING_DEVICE_SECRET';
+      throw error;
+    }
+    const secretSalt = crypto.randomBytes(16).toString('hex');
+    return {
+      id: input.deviceId,
+      name: input.deviceName,
+      secretSalt,
+      secretHash: this._hashDeviceSecret(input.deviceSecret, secretSalt)
+    };
+  }
+
+  verifyDeviceSecret(device, secret) {
+    if (!device || typeof secret !== 'string' || !secret) return false;
+    if (typeof device.secretSalt !== 'string' || typeof device.secretHash !== 'string') return false;
+    let expected;
+    try {
+      expected = Buffer.from(device.secretHash, 'hex');
+    } catch (e) {
+      return false;
+    }
+    if (expected.length !== SECRET_KEY_BYTES) return false;
+    let actual;
+    try {
+      actual = crypto.scryptSync(secret, device.secretSalt, SECRET_KEY_BYTES, SECRET_SCRYPT);
+    } catch (e) {
+      return false;
+    }
+    return crypto.timingSafeEqual(expected, actual);
+  }
+
+  authenticateDevice(pairId, deviceId, secret) {
+    const pair = this.getPair(pairId);
+    if (!pair) return { gone: true };
+    const device = Array.isArray(pair.devices)
+      ? pair.devices.find((entry) => entry && entry.id === deviceId)
+      : null;
+    if (!device) return { unauthorized: true };
+    if (!this.verifyDeviceSecret(device, secret)) return { unauthorized: true };
+    return { pair, device };
   }
 
   cleanup() {
@@ -88,7 +140,7 @@ class SyncStore {
     const now = this.now();
     const pair = {
       pairId,
-      devices: [{ id: input.deviceId, name: input.deviceName }],
+      devices: [this._buildDevice(input)],
       codeHash: input.codeHash,
       createdAt: now,
       lastUsedAt: now,
@@ -108,7 +160,7 @@ class SyncStore {
       if (!pair.codeHash || pair.codeHash !== input.codeHash) continue;
       if (now > (pair.createdAt || 0) + this.linkTtlMs) continue;
       if (pair.devices[0].id === input.deviceId) continue;
-      pair.devices.push({ id: input.deviceId, name: input.deviceName });
+      pair.devices.push(this._buildDevice(input));
       pair.codeHash = null;
       pair.linkedAt = now;
       pair.lastUsedAt = now;

@@ -100,6 +100,9 @@ PAGE_DATA.releaseNotesSource
       const unlinkedView = document.getElementById('sync-unlinked-view');
       const linkedView = document.getElementById('sync-linked-view');
       const notice = document.getElementById('sync-unlinked-notice');
+      const issueNotice = document.getElementById('sync-issue-notice');
+      const issueLabel = document.getElementById('sync-issue-label');
+      const issueDesc = document.getElementById('sync-issue-desc');
       const codeRow = document.getElementById('sync-code-row');
       const codeValue = document.getElementById('sync-code-value');
       const codeInput = document.getElementById('sync-code-input');
@@ -163,6 +166,21 @@ PAGE_DATA.releaseNotesSource
         unlinkedView.hidden = linked;
         linkedView.hidden = !linked;
         if (notice) notice.hidden = !(status && status.unlinked && !linked);
+        const issue = status && status.issue;
+        const relink = !!(status && status.relinkRequired);
+        if (issueNotice) {
+          if (relink || (issue && issue.type === 'relink')) {
+            issueNotice.hidden = false;
+            if (issueLabel) issueLabel.textContent = 'Link this computer again';
+            if (issueDesc) issueDesc.textContent = 'The link details for this computer are missing or no longer accepted. Unlink, then link again. Your local data stays here.';
+          } else if (issue && issue.type === 'temporary') {
+            issueNotice.hidden = false;
+            if (issueLabel) issueLabel.textContent = 'Sync will retry';
+            if (issueDesc) issueDesc.textContent = 'The sync server could not be reached or gave an unexpected answer. Your local data and pending changes are kept. Sync will try again later.';
+          } else {
+            issueNotice.hidden = true;
+          }
+        }
         const pending = !linked && !!(status && status.pendingLink && status.code);
         if (codeRow) codeRow.hidden = !pending;
         if (codeValue) codeValue.textContent = pending ? status.code : '';
@@ -273,9 +291,11 @@ PAGE_DATA.releaseNotesSource
         try {
           const result = await api.syncNow();
           if (result && result.canceled) setMessage('Sync canceled. Local data was not changed.');
-          else if (result && result.unlinked) setMessage('This computer was unlinked.');
+          else if (result && result.unlinked) setMessage('This computer was unlinked. Local data stays here.');
+          else if (result && (result.relinkRequired || result.unauthorized)) setMessage('Link this computer again. Local data stays here.');
           else if (result && result.waitingForOther) setMessage('Waiting for the other computer.');
           else if (result && result.ok === false && result.needsFirstSyncChoice) setMessage('Choose the starting copy first.');
+          else if (result && result.ok === false && result.retryable) setMessage('Could not sync right now. Local data and pending changes are kept. Sync will retry later.');
           else if (result && result.ok === false && result.error) setMessage(result.error);
           else setMessage('Synced.');
           await refreshStatus({ pullWaiting: false });
@@ -295,8 +315,10 @@ PAGE_DATA.releaseNotesSource
           if (status) renderStatus(status);
           const result = await api.syncNow();
           if (result && result.canceled) setMessage('First sync canceled. Local data was not changed.');
-          else if (result && result.unlinked) setMessage('This computer was unlinked.');
+          else if (result && result.unlinked) setMessage('This computer was unlinked. Local data stays here.');
+          else if (result && (result.relinkRequired || result.unauthorized)) setMessage('Link this computer again. Local data stays here.');
           else if (result && result.waitingForOther) setMessage('Waiting for the other computer to send its starting copy.');
+          else if (result && result.ok === false && result.retryable) setMessage('Could not sync right now. Local data and pending changes are kept. Sync will retry later.');
           else if (result && result.ok === false && result.error) setMessage(result.error);
           else setMessage(choice === 'this' ? 'Starting copy saved.' : 'Starting copy received.');
           await refreshStatus({ pullWaiting: false });
