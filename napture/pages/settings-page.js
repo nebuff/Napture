@@ -185,10 +185,6 @@ PAGE_DATA.releaseNotesSource
             issueNotice.hidden = false;
             if (issueLabel) issueLabel.textContent = 'Link this computer again';
             if (issueDesc) issueDesc.textContent = 'The link details for this computer are missing or no longer accepted. Unlink, then link again. Your local data stays here.';
-          } else if (issue && issue.type === 'temporary') {
-            issueNotice.hidden = false;
-            if (issueLabel) issueLabel.textContent = 'Sync will retry';
-            if (issueDesc) issueDesc.textContent = 'The sync server could not be reached or gave an unexpected answer. Your local data and pending changes are kept. Sync will try again later.';
           } else {
             issueNotice.hidden = true;
           }
@@ -228,13 +224,8 @@ PAGE_DATA.releaseNotesSource
         const pullForFirstSync = !!(status && status.linked && (status.waitingForOther || status.needsFirstSyncChoice));
         if (opts.pullWaiting !== false && pullForFirstSync && typeof api.syncNow === 'function') {
           try {
-            const wasChoosing = !!status.needsFirstSyncChoice;
             await api.syncNow();
-            const next = await api.syncGetStatus();
-            if (wasChoosing && next && next.linked && next.firstSyncDone) {
-              setMessage('Starting copy received from the other computer.');
-            }
-            status = next;
+            status = await api.syncGetStatus();
           } catch (e) {}
         }
         renderStatus(status);
@@ -288,7 +279,6 @@ PAGE_DATA.releaseNotesSource
         try {
           const status = await api.syncJoinLinkCode(code);
           renderStatus(status);
-          setMessage('Linked. Choose the starting copy.');
         } catch (e) {
           setMessage(String((e && e.message) || e || 'Could not link'));
         } finally {
@@ -299,18 +289,16 @@ PAGE_DATA.releaseNotesSource
       if (syncNowBtn) syncNowBtn.addEventListener('click', async () => {
         if (busy) return;
         syncNowBtn.disabled = true;
-        setMessage('Syncing…');
+        setMessage('');
         try {
           const result = await api.syncNow();
           if (result && result.canceled) setMessage('Sync canceled. Local data was not changed.');
           else if (result && result.unlinked) setMessage('This computer was unlinked. Local data stays here.');
           else if (result && (result.relinkRequired || result.unauthorized)) setMessage('Link this computer again. Local data stays here.');
-          else if (result && result.waitingForOther) setMessage('Waiting for the other computer.');
           else if (result && result.ok === false && result.needsFirstSyncChoice) setMessage('Choose the starting copy first.');
           else if (result && result.ok === false && result.retryable) setMessage('Could not sync right now. Local data and pending changes are kept. Sync will retry later.');
           else if (result && result.ok === false && result.error) setMessage(result.error);
-          else if (result && result.pull && result.pull.skipped > 0) setMessage('Synced. Skipped ' + result.pull.skipped + ' unreadable entries.');
-          else setMessage('Synced.');
+          else setMessage('');
           await refreshStatus({ pullWaiting: false });
         } catch (e) {
           setMessage(String((e && e.message) || e || 'Sync failed'));
@@ -322,7 +310,7 @@ PAGE_DATA.releaseNotesSource
       async function chooseFirst(choice) {
         if (busy) return;
         setChoiceBusy(true);
-        setMessage(choice === 'this' ? 'Saving this computer as the starting copy…' : 'Waiting for the other computer to send its starting copy…');
+        setMessage('');
         try {
           const status = await api.syncChooseFirstSync(choice);
           if (status) renderStatus(status);
@@ -330,10 +318,9 @@ PAGE_DATA.releaseNotesSource
           if (result && result.canceled) setMessage('First sync canceled. Local data was not changed.');
           else if (result && result.unlinked) setMessage('This computer was unlinked. Local data stays here.');
           else if (result && (result.relinkRequired || result.unauthorized)) setMessage('Link this computer again. Local data stays here.');
-          else if (result && result.waitingForOther) setMessage('Waiting for the other computer to send its starting copy.');
           else if (result && result.ok === false && result.retryable) setMessage('Could not sync right now. Local data and pending changes are kept. Sync will retry later.');
           else if (result && result.ok === false && result.error) setMessage(result.error);
-          else setMessage(choice === 'this' ? 'Starting copy saved.' : 'Starting copy received.');
+          else setMessage('');
           await refreshStatus({ pullWaiting: false });
         } catch (e) {
           setMessage(String((e && e.message) || e || 'Could not choose the starting copy'));
