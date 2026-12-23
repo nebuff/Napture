@@ -1,10 +1,11 @@
 'use strict';
 
-// Napture Sync v1 engine.
-// No accounts. Two computers link with a short code. Every local change is an
-// entry with a server-assigned number. Entries are encrypted on this computer
-// before they leave; the key is derived from the link code and stays local.
-// The server is a dumb locker with one pair row and encrypted waiting pieces.
+// Napture Sync v2 engine.
+// No accounts. Two computers link with a typed link code. Every local change
+// is an entry with a server-assigned number. Entries are encrypted on this
+// computer before they leave; the key is derived from the link code and stays
+// local. The server is a dumb locker with one pair row and encrypted waiting
+// pieces.
 
 const crypto = require('crypto');
 const os = require('os');
@@ -32,6 +33,7 @@ function defaultSyncUserAgent() {
 }
 
 const DEFAULT_SERVER_URL = 'https://sync.napture.xyz/api';
+const OLD_LINK_MESSAGE = 'This link was made with an older version of Napture. Link the computers again.';
 const FIRST_SYNC_ENTRY_BATCH = 100;
 const FIRST_SYNC_HISTORY_PAGE = 500;
 const FIRST_SYNC_DECRYPT_CHUNK = 50;
@@ -59,87 +61,73 @@ const KEYS = {
   firstSyncChoice: 'sync_first_sync_choice',
   firstSyncDone: 'sync_first_sync_done',
   unlinked: 'sync_unlinked',
+  unlinkedReason: 'sync_unlinked_reason',
+  linkVersion: 'sync_link_version',
   extensionsList: 'sync_extensions_list',
   confirmPending: 'sync_confirm_pending'
 };
 
-// Settings that must never be changed by remote sync. These protect site
-// permissions, server address, DNS, privacy and extension preferences, plus
-// local device secrets. The server address is also kept out of outgoing data.
-const PROTECTED_SETTING_KEYS = new Set([
-  'sync_server_url',
-  'syncServerUrl',
-  'server_url',
-  'serverUrl',
-  'sitePermissions',
-  'sitePermissionsByContainer',
-  'dnsProvider',
-  'customDnsPrimary',
-  'customDnsSecondary',
-  'secureDns',
-  'secureDnsEnabled',
-  'customDohUrl',
-  'dnsOverHttpsMode',
-  'doNotTrack',
-  'blockCookies',
-  'cookiePopups',
-  'safeBrowsing',
-  'httpsOnly',
-  'adBlock',
-  'adBlockAllowlist',
-  'customFilters',
-  'netwatch',
-  'blockAi',
-  'blockAiFeatures',
-  'blockAiSites',
-  'blockAiGroup',
-  'clearOnExit',
-  'blockPopups',
-  'blockLocationAccess',
-  'blockMicCamera',
-  'certificateExceptions',
-  'certificateTrust',
-  'downloadPath',
-  'containers',
-  'containerSites',
-  'readerModePrefs',
-  'grimoire_device_private_key',
-  'grimoire_device_id',
-  'grimoire_device_name',
-  'grimoire_links',
-  'grimoire_link2',
-  'grimoire_link2_notice'
+// Settings that Napture Sync may copy between computers. New keys must be
+// added here on purpose. Everything else stays local only, including keys
+// added in later versions.
+const SYNCABLE_SETTING_KEYS = new Set([
+  // Appearance and layout
+  'profileName',
+  'theme',
+  'panelLayout',
+  'customPanelLayouts',
+  'toolbarLayout',
+  'sidebarBottomLayout',
+  'sidebarWidth',
+  'sidebarCollapsed',
+  'sidePageWidth',
+  'dynamicBackground',
+  'customBackgroundRules',
+  'forceDarkMode',
+  'roundedCorners',
+  'enableAnimations',
+  'showHomeBtn',
+  'homeUrl',
+  'defaultZoom',
+  'folderHoverOpen',
+  'openFolderInMenu',
+  'switchToExistingTab',
+  'fontFamily',
+  'fontSize',
+  'showFullUrl',
+  'addressSuggestions',
+  'inlineAutocomplete',
+  'searchEngine',
+  'sendNaptureUserAgent',
+  'startupMode',
+  'customStartupUrl',
+  'askSaveLocation',
+  'showDownloadsOverlay',
+  'language',
+  'spellCheck',
+  'offerTranslate',
+  'memorySaver',
+  'memoryTarget',
+  'batterySaver',
+  'performanceMode',
+  'hardwareAcceleration',
+  'liveCaptions',
+  'caretBrowsing',
+  'highContrastOutline',
+  'snippets'
 ]);
 
-const INTERNAL_SETTING_KEYS = new Set([
-  'bookmarks_tree',
-  'bookmarks_last_modified',
-  'pinned_sites_sync',
-  'pinned_sites_last_modified',
-  'settings_last_modified',
-  'installed_version',
-  'update_status',
-  'lastDownloadSpeedBps',
-  'sync_extensions_list'
-]);
+// Object prototype keys are never read or written through sync.
+const PROTECTED_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function isProtectedSettingKey(key) {
   if (typeof key !== 'string' || !key) return true;
-  if (key === '__proto__' || key === 'constructor' || key === 'prototype') return true;
-  if (key.startsWith('sync_')) return true;
-  if (key.startsWith('grimoire_')) return true;
-  if (key.startsWith('sitePermission')) return true;
-  if (key.startsWith('extension')) return true;
-  if (key.startsWith('extStorage')) return true;
-  if (key.startsWith('ext_')) return true;
   if (PROTECTED_SETTING_KEYS.has(key)) return true;
-  if (INTERNAL_SETTING_KEYS.has(key)) return true;
-  if (key.endsWith('_last_modified') || key.endsWith('_last_synced')) return true;
-  return false;
+  return !SYNCABLE_SETTING_KEYS.has(key);
 }
 
 function isSyncableSettingKey(key) {
-  return typeof key === 'string' && !!key && !isProtectedSettingKey(key);
+  return typeof key === 'string' && !!key && !PROTECTED_SETTING_KEYS.has(key) && SYNCABLE_SETTING_KEYS.has(key);
 }
 
 // Defaults used when comparing local settings. Kept in this file so the old
@@ -506,23 +494,6 @@ function createSyncEngine(deps = {}) {
     return Array.isArray(stored) ? stored : [];
   }
 
-  function applyExtensionsList(list) {
-    const clean = (list || []).map(normalizeExtensionItem).filter(Boolean);
-    set(KEYS.extensionsList, clean);
-    if (extensionsAdapter && typeof extensionsAdapter.apply === 'function') {
-      try {
-        const result = extensionsAdapter.apply(clean);
-        if (result && typeof result.catch === 'function') result.catch(() => {});
-      } catch (e) {}
-    } else if (typeof deps.applyExtensionsList === 'function') {
-      try {
-        const result = deps.applyExtensionsList(clean);
-        if (result && typeof result.catch === 'function') result.catch(() => {});
-      } catch (e) {}
-    }
-    return clean;
-  }
-
   function getDeviceId() {
     let id = get(KEYS.deviceId, null);
     if (!id || typeof id !== 'string') {
@@ -572,7 +543,31 @@ function createSyncEngine(deps = {}) {
   }
 
   function isLinked() {
-    return !!(get(KEYS.pairId, null) && get(KEYS.key, null));
+    return !!(get(KEYS.pairId, null) && get(KEYS.key, null) && get(KEYS.linkVersion, null) === syncCrypto.LINK_VERSION);
+  }
+
+  function hasLegacyLink() {
+    return !!(get(KEYS.pairId, null) && get(KEYS.key, null) && get(KEYS.linkVersion, null) !== syncCrypto.LINK_VERSION);
+  }
+
+  function migrateLegacyLink() {
+    const oldPairId = get(KEYS.pairId, null);
+    const deviceId = getDeviceId();
+    markUnlinked('old_link');
+    if (oldPairId) {
+      Promise.resolve()
+        .then(() => request('POST', `/pair/${encodeURIComponent(oldPairId)}/unlink`, { deviceId }))
+        .catch(() => {});
+    }
+  }
+
+  function getPendingLink() {
+    const pending = get(KEYS.pendingLink, null);
+    if (pending && pending.version !== syncCrypto.LINK_VERSION) {
+      set(KEYS.pendingLink, null);
+      return null;
+    }
+    return pending;
   }
 
   function randomEntryId() {
@@ -651,11 +646,12 @@ function createSyncEngine(deps = {}) {
     return null;
   }
 
-  function markUnlinked() {
+  function markUnlinked(reason) {
     set(KEYS.pairId, null);
     set(KEYS.key, null);
     set(KEYS.peerName, null);
     set(KEYS.pendingLink, null);
+    set(KEYS.linkVersion, null);
     set(KEYS.outbox, []);
     set(KEYS.baseline, null);
     set(KEYS.itemVersions, {});
@@ -665,7 +661,8 @@ function createSyncEngine(deps = {}) {
     set(KEYS.firstSyncDone, false);
     set(KEYS.confirmPending, false);
     set(KEYS.unlinked, true);
-    notify({ unlinked: true });
+    set(KEYS.unlinkedReason, reason || null);
+    notify({ unlinked: true, reason: reason || null });
   }
 
   async function pairRequest(method, suffix, body, options = {}) {
@@ -843,8 +840,8 @@ function createSyncEngine(deps = {}) {
     replacePinned(pins);
     const history = (Array.isArray(snap.history) ? snap.history : []).map(normalizeHistoryItem).filter(Boolean);
     replaceHistory(history);
-    const extensions = (Array.isArray(snap.extensions) ? snap.extensions : []).map(normalizeExtensionItem).filter(Boolean);
-    applyExtensionsList(extensions);
+    // The extensions list is information only and is never applied remotely.
+    const extensions = [];
 
     set(KEYS.outbox, []);
     set(KEYS.itemVersions, {});
@@ -936,15 +933,6 @@ function createSyncEngine(deps = {}) {
     replaceHistory(list);
   }
 
-  function applyExtensionEntry(itemId, value) {
-    const list = collectExtensionsList().filter((ext) => ext.id !== itemId);
-    if (value !== null && value !== undefined && typeof value === 'object') {
-      const ext = normalizeExtensionItem({ ...value, id: value.id || itemId });
-      if (ext) list.push(ext);
-    }
-    applyExtensionsList(list);
-  }
-
   async function applyEntry(entry, number, options = {}) {
     if (!entry || typeof entry !== 'object' || typeof entry.kind !== 'string' || typeof entry.itemId !== 'string') {
       return { applied: false, reason: 'bad_entry' };
@@ -987,10 +975,7 @@ function createSyncEngine(deps = {}) {
         notify({ importedHistory: [entry.value].filter(Boolean) });
         break;
       case 'extensions':
-        applyExtensionEntry(entry.itemId, entry.value);
-        baselineValue = entry.value === null || entry.value === undefined ? null : normalizeExtensionItem({ ...entry.value, id: entry.value.id || entry.itemId });
-        notify({ importedExtensions: collectExtensionsList() });
-        break;
+        return { applied: false, reason: 'local_only' };
       default:
         applied = false;
         break;
@@ -1715,14 +1700,13 @@ function createSyncEngine(deps = {}) {
           tree,
           pins: finalPins,
           history,
-          extensions,
+          extensions: [],
           settingAll: Object.fromEntries(Array.from(settingKeys).filter((key) => isSyncableSettingKey(key)).map((key) => [key, Object.prototype.hasOwnProperty.call(incomingSettings, key) ? incomingSettings[key] : null]))
         });
       } else {
         replaceBookmarks(tree);
         replacePinned(finalPins);
         replaceHistory(history);
-        applyExtensionsList(extensions);
       }
 
       const baseline = new Map();
@@ -1736,7 +1720,7 @@ function createSyncEngine(deps = {}) {
       for (const [id, node] of nodes) baseline.set('bookmarks:' + id, node);
       for (const pin of finalPins) baseline.set('pinned:' + pin.url, pin);
       for (const row of history) baseline.set('history:' + row.url, row);
-      for (const ext of extensions) baseline.set('extensions:' + ext.id, ext);
+      for (const ext of collectExtensionsList()) baseline.set('extensions:' + ext.id, ext);
       replaceBaseline(baseline);
 
       set(KEYS.outbox, []);
@@ -1759,7 +1743,7 @@ function createSyncEngine(deps = {}) {
         importedPinnedSites: finalPins,
         importedHistory: [],
         historyChanged: history.length > 0,
-        importedExtensions: extensions,
+        importedExtensions: [],
         snapshot: true
       });
       let summary = `Received ${history.length} history items, ${nodes.size} bookmarks, ${finalPins.length} pinned sites, and ${extensions.length} extensions.`;
@@ -1837,6 +1821,10 @@ function createSyncEngine(deps = {}) {
   }
 
   async function runSyncNow() {
+    if (hasLegacyLink()) {
+      migrateLegacyLink();
+      return { ok: false, linked: false, unlinked: true, reason: 'old_link', message: OLD_LINK_MESSAGE };
+    }
     if (!isLinked()) {
       return { ok: false, linked: false, reason: get(KEYS.unlinked, false) ? 'unlinked' : 'not_linked' };
     }
@@ -1883,10 +1871,17 @@ function createSyncEngine(deps = {}) {
     const deviceId = getDeviceId();
     const deviceName = getDeviceName();
     const code = syncCrypto.generateLinkCode();
-    const codeHash = syncCrypto.hashLinkCode(code);
+    const pairing = syncCrypto.derivePairingValues(code);
     const pairId = crypto.randomBytes(16).toString('hex');
     const key = syncCrypto.deriveKey(code, pairId);
-    const res = await request('POST', '/pair/create', { pairId, codeHash, deviceId, deviceName });
+    const res = await request('POST', '/pair/create', {
+      pairId,
+      lookupId: pairing.lookupId,
+      verifierSalt: pairing.salt,
+      verifier: pairing.verifier,
+      deviceId,
+      deviceName
+    });
     const json = await readJson(res);
     if (!res.ok) {
       throw new Error((json && json.error) || `Could not create link code (${res.status})`);
@@ -1895,6 +1890,7 @@ function createSyncEngine(deps = {}) {
       pairId,
       code,
       key,
+      version: syncCrypto.LINK_VERSION,
       deviceId,
       deviceName,
       createdAt: now(),
@@ -1902,15 +1898,18 @@ function createSyncEngine(deps = {}) {
     };
     set(KEYS.pendingLink, pending);
     set(KEYS.unlinked, false);
+    set(KEYS.unlinkedReason, null);
     return { code: pending.code, pairId, expiresAt: pending.expiresAt };
   }
 
   function finalizeLink({ pairId, key, peerName }) {
     set(KEYS.pairId, pairId);
     set(KEYS.key, key);
+    set(KEYS.linkVersion, syncCrypto.LINK_VERSION);
     set(KEYS.peerName, peerName || 'Other computer');
     set(KEYS.linkedAt, now());
     set(KEYS.unlinked, false);
+    set(KEYS.unlinkedReason, null);
     set(KEYS.pendingLink, null);
     set(KEYS.outbox, []);
     set(KEYS.baseline, null);
@@ -1923,7 +1922,7 @@ function createSyncEngine(deps = {}) {
   }
 
   async function checkLink() {
-    const pending = get(KEYS.pendingLink, null);
+    const pending = getPendingLink();
     if (!pending || !pending.pairId || !pending.key) return { linked: false, pending: false };
     if (now() > (pending.expiresAt || 0)) {
       set(KEYS.pendingLink, null);
@@ -1948,11 +1947,21 @@ function createSyncEngine(deps = {}) {
   async function joinLinkCode(code, customName) {
     setDeviceName(customName);
     const normalized = syncCrypto.normalizeLinkCode(code);
-    if (!normalized) throw new Error('Enter a valid link code');
-    const codeHash = syncCrypto.hashLinkCode(normalized);
+    if (!normalized) {
+      if (syncCrypto.looksLikePreviousLinkCode(code)) {
+        throw new Error('This link code is from an older version. Show a new code and try again.');
+      }
+      throw new Error('Enter a valid link code');
+    }
+    const pairing = syncCrypto.derivePairingValues(normalized);
     const deviceId = getDeviceId();
     const deviceName = getDeviceName();
-    const res = await request('POST', '/pair/claim', { codeHash, deviceId, deviceName });
+    const res = await request('POST', '/pair/claim', {
+      lookupId: pairing.lookupId,
+      verifier: pairing.verifier,
+      deviceId,
+      deviceName
+    });
     const json = await readJson(res);
     if (!res.ok) {
       throw new Error((json && json.error === 'invalid_code') ? 'Invalid or expired link code' : ((json && json.error) || `Could not link (${res.status})`));
@@ -2004,14 +2013,18 @@ function createSyncEngine(deps = {}) {
   }
 
   function getSyncStatus() {
+    if (hasLegacyLink()) migrateLegacyLink();
     const linked = isLinked();
-    const pending = get(KEYS.pendingLink, null);
+    const pending = getPendingLink();
     const pairId = get(KEYS.pairId, null);
     const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
     const firstSyncChoice = get(KEYS.firstSyncChoice, null);
+    const unlinkedReason = !linked ? (get(KEYS.unlinkedReason, null) || null) : null;
     return {
       linked,
       unlinked: !linked && get(KEYS.unlinked, false) === true,
+      unlinkedReason,
+      unlinkedMessage: unlinkedReason === 'old_link' ? OLD_LINK_MESSAGE : null,
       pendingLink: !linked && !!(pending && pending.pairId),
       code: !linked && pending ? pending.code : null,
       expiresAt: !linked && pending ? pending.expiresAt : null,
@@ -2177,9 +2190,6 @@ function createDefaultEngine() {
       const stored = require('./history').getSetting(KEYS.extensionsList, []);
       return Array.isArray(stored) ? stored : [];
     },
-    applyExtensionsList: (list) => {
-      require('./history').setSetting(KEYS.extensionsList, list);
-    },
     fetch: (...args) => globalThis.fetch(...args),
     now: () => Date.now(),
     notify: () => {}
@@ -2192,6 +2202,7 @@ const defaultEngine = createDefaultEngine();
 module.exports = {
   DEFAULT_SERVER_URL,
   KEYS,
+  SYNCABLE_SETTING_KEYS,
   MAX_ENTRY_NUMBER,
   FIRST_SYNC_MAX_STAGED_ENTRIES,
   FIRST_SYNC_MAX_STAGED_BYTES,
