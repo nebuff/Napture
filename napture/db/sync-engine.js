@@ -762,6 +762,7 @@ function createSyncEngine(deps = {}) {
         return res;
       } catch (e) {
         clearTimeout(timer);
+        if (e && typeof e === 'object') e.network = true;
         throw e;
       } finally {
         if (externalSignal) externalSignal.removeEventListener('abort', onAbort);
@@ -1598,7 +1599,8 @@ function createSyncEngine(deps = {}) {
         relinkRequired,
         unauthorized: !!(e && e.unauthorized),
         retryable: !relinkRequired && !(e && e.retryable === false),
-        temporary: !relinkRequired && !(e && e.retryable === false)
+        temporary: !relinkRequired && !(e && e.retryable === false),
+        network: !!(e && e.network)
       };
     } finally {
       activeFirstSync = false;
@@ -2095,7 +2097,8 @@ function createSyncEngine(deps = {}) {
         relinkRequired,
         unauthorized: !!(e && e.unauthorized),
         retryable: !relinkRequired && !(e && e.retryable === false),
-        temporary: !relinkRequired && !(e && e.retryable === false)
+        temporary: !relinkRequired && !(e && e.retryable === false),
+        network: !!(e && e.network)
       };
     } finally {
       freeStaged();
@@ -2128,7 +2131,7 @@ function createSyncEngine(deps = {}) {
     if (result.relinkRequired || result.unauthorized) {
       setIssue({ type: 'relink' });
     } else if (result.ok === false) {
-      setIssue({ type: 'temporary' });
+      setIssue(result.network ? { type: 'temporary', network: true } : { type: 'temporary' });
     }
     return result;
   }
@@ -2177,7 +2180,8 @@ function createSyncEngine(deps = {}) {
       }
       const relinkRequired = !!(e && e.relinkRequired);
       const retryable = !relinkRequired && !(e && e.retryable === false);
-      setIssue(relinkRequired ? { type: 'relink' } : { type: 'temporary' });
+      const network = !!(e && e.network);
+      setIssue(relinkRequired ? { type: 'relink' } : (network ? { type: 'temporary', network: true } : { type: 'temporary' }));
       const message = (e && e.message) || 'Sync failed';
       set(KEYS.lastError, message);
       return {
@@ -2187,6 +2191,7 @@ function createSyncEngine(deps = {}) {
         unauthorized: !!(e && e.unauthorized),
         retryable,
         temporary: retryable,
+        network,
         unlinked: false
       };
     }

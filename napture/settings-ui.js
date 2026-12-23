@@ -809,13 +809,6 @@ function buildSettingsPage(options = {}) {
       justify-content: center;
     }
 
-    #sync-message {
-      min-height: 18px;
-      margin-top: 8px;
-      font-size: 12px;
-      color: var(--text-secondary);
-    }
-
     .sync-privacy-footer {
       flex-shrink: 0;
       padding: 8px 40px;
@@ -2782,7 +2775,6 @@ function buildSettingsPage(options = {}) {
               </div>
             </div>
           </div>
-          <div id="sync-message"></div>
         </div>
 
         <!-- SECTION: Site data & permissions -->

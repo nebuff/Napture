@@ -126,7 +126,6 @@ PAGE_DATA.releaseNotesSource
       const firstOtherBtn = document.getElementById('btn-sync-first-other');
       const unlinkBtn = document.getElementById('btn-sync-unlink');
       const privacyBtn = document.getElementById('btn-sync-privacy-policy');
-      const messageEl = document.getElementById('sync-message');
       if (!unlinkedView || !linkedView) return;
       if (privacyBtn) {
         privacyBtn.addEventListener('click', (e) => {
@@ -140,8 +139,10 @@ PAGE_DATA.releaseNotesSource
       let pollTimer = null;
       let busy = false;
 
-      function setMessage(text) {
-        if (messageEl) messageEl.textContent = text || '';
+      const UNREACHABLE_MESSAGE = "Can't reach the sync server. Check your internet connection and try again.";
+
+      function looksLikeNetworkError(text) {
+        return /fetch failed|failed to fetch|network|econn|enotfound|etimedout|eai_again|err_|socket hang up|aborted|timed out/i.test(String(text || ''));
       }
 
       function formatTime(ts) {
@@ -184,7 +185,12 @@ PAGE_DATA.releaseNotesSource
           if (relink || (issue && issue.type === 'relink')) {
             issueNotice.hidden = false;
             if (issueLabel) issueLabel.textContent = 'Link this computer again';
-            if (issueDesc) issueDesc.textContent = 'The link details for this computer are missing or no longer accepted. Unlink, then link again. Your local data stays here.';
+            if (issueDesc) issueDesc.textContent = 'The link details for this computer are missing or no longer accepted. Unlink, then link again.';
+          } else if (issue && issue.type === 'temporary') {
+            issueNotice.hidden = false;
+            const unreachable = !!issue.network || looksLikeNetworkError(status.lastError);
+            if (issueLabel) issueLabel.textContent = unreachable ? "Can't reach the sync server" : 'Sync problem';
+            if (issueDesc) issueDesc.textContent = unreachable ? 'Check your internet connection and try again.' : 'Could not sync with the server.';
           } else {
             issueNotice.hidden = true;
           }
@@ -202,7 +208,7 @@ PAGE_DATA.releaseNotesSource
           parts.push(status.lastSyncedAt ? 'Last sync: ' + formatTime(status.lastSyncedAt) : 'Not synced yet');
           if (status.needsFirstSyncChoice) parts.push('Choose the starting copy below.');
           if (status.waitingForOther) parts.push('Waiting for the other computer to send its starting copy.');
-          if (status.lastError) parts.push(status.lastError);
+          if (status.lastError) parts.push(looksLikeNetworkError(status.lastError) ? UNREACHABLE_MESSAGE : status.lastError);
           if (statusDesc) statusDesc.textContent = parts.join(' · ');
           if (firstChoiceGroup) firstChoiceGroup.hidden = !status.needsFirstSyncChoice;
         } else {
@@ -258,13 +264,11 @@ PAGE_DATA.releaseNotesSource
       }
 
       if (showCodeBtn) showCodeBtn.addEventListener('click', async () => {
-        setMessage('');
         showCodeBtn.disabled = true;
         try {
           await api.syncCreateLinkCode();
           await refreshStatus();
         } catch (e) {
-          setMessage(String((e && e.message) || e || 'Could not create a link code'));
           showCodeBtn.disabled = false;
         }
       });
@@ -272,16 +276,12 @@ PAGE_DATA.releaseNotesSource
       if (enterCodeBtn) enterCodeBtn.addEventListener('click', async () => {
         normalizeCodeInput(false);
         const code = cleanCode(codeInput ? codeInput.value : '');
-        if (!code) { setMessage('Enter a link code first.'); return; }
-        if (code.length !== 25) { setMessage('Enter the full 25-character link code.'); return; }
-        setMessage('');
+        if (code.length !== 25) return;
         enterCodeBtn.disabled = true;
         try {
           const status = await api.syncJoinLinkCode(code);
           renderStatus(status);
-        } catch (e) {
-          setMessage(String((e && e.message) || e || 'Could not link'));
-        } finally {
+        } catch (e) {} finally {
           enterCodeBtn.disabled = false;
         }
       });
@@ -289,20 +289,10 @@ PAGE_DATA.releaseNotesSource
       if (syncNowBtn) syncNowBtn.addEventListener('click', async () => {
         if (busy) return;
         syncNowBtn.disabled = true;
-        setMessage('');
         try {
-          const result = await api.syncNow();
-          if (result && result.canceled) setMessage('Sync canceled. Local data was not changed.');
-          else if (result && result.unlinked) setMessage('This computer was unlinked. Local data stays here.');
-          else if (result && (result.relinkRequired || result.unauthorized)) setMessage('Link this computer again. Local data stays here.');
-          else if (result && result.ok === false && result.needsFirstSyncChoice) setMessage('Choose the starting copy first.');
-          else if (result && result.ok === false && result.retryable) setMessage('Could not sync right now. Local data and pending changes are kept. Sync will retry later.');
-          else if (result && result.ok === false && result.error) setMessage(result.error);
-          else setMessage('');
+          await api.syncNow();
           await refreshStatus({ pullWaiting: false });
-        } catch (e) {
-          setMessage(String((e && e.message) || e || 'Sync failed'));
-        } finally {
+        } catch (e) {} finally {
           syncNowBtn.disabled = false;
         }
       });
@@ -310,21 +300,12 @@ PAGE_DATA.releaseNotesSource
       async function chooseFirst(choice) {
         if (busy) return;
         setChoiceBusy(true);
-        setMessage('');
         try {
           const status = await api.syncChooseFirstSync(choice);
           if (status) renderStatus(status);
-          const result = await api.syncNow();
-          if (result && result.canceled) setMessage('First sync canceled. Local data was not changed.');
-          else if (result && result.unlinked) setMessage('This computer was unlinked. Local data stays here.');
-          else if (result && (result.relinkRequired || result.unauthorized)) setMessage('Link this computer again. Local data stays here.');
-          else if (result && result.ok === false && result.retryable) setMessage('Could not sync right now. Local data and pending changes are kept. Sync will retry later.');
-          else if (result && result.ok === false && result.error) setMessage(result.error);
-          else setMessage('');
+          await api.syncNow();
           await refreshStatus({ pullWaiting: false });
-        } catch (e) {
-          setMessage(String((e && e.message) || e || 'Could not choose the starting copy'));
-        } finally {
+        } catch (e) {} finally {
           setChoiceBusy(false);
         }
       }
@@ -336,16 +317,13 @@ PAGE_DATA.releaseNotesSource
         unlinkBtn.disabled = true;
         try {
           await api.syncUnlink();
-          setMessage('');
           await refreshStatus();
-        } catch (e) {
-          setMessage(String((e && e.message) || e || 'Could not unlink'));
-        } finally {
+        } catch (e) {} finally {
           unlinkBtn.disabled = false;
         }
       });
 
-      refreshStatus().catch((e) => setMessage(String((e && e.message) || e || 'Could not read sync status')));
+      refreshStatus().catch(() => {});
     })();
 
     function showToast(msg) {
