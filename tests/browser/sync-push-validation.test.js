@@ -12,9 +12,9 @@ async function pairWithThreePendingChanges(server) {
   const b = makeClient(server, 'B');
   a.settings.theme = 'dark';
   await firstSync(a, b);
-  a.settings.customOne = 'one';
-  a.settings.customTwo = 'two';
-  a.settings.customThree = 'three';
+  a.settings.theme = 'light';
+  a.settings.homeUrl = 'https://one.example';
+  a.settings.searchEngine = 'duckduckgo';
   return { a, b };
 }
 
@@ -56,9 +56,9 @@ describe('Napture Sync push response validation', () => {
     expect(failed.temporary).toBe(true);
     expect(failed.error).toMatch(/unexpected response|try again/i);
     expect(a.settings.sync_outbox).toHaveLength(3);
-    expect(a.settings.customOne).toBe('one');
+    expect(a.settings.theme).toBe('light');
     expect(a.engine.getSyncStatus().lastError).toMatch(/try again/i);
-    expect(b.settings.customOne).toBeUndefined();
+    expect(b.settings.theme).toBe('dark');
 
     server.setIntercept(null);
     const retry = await a.engine.syncNow();
@@ -66,9 +66,9 @@ describe('Napture Sync push response validation', () => {
     expect(a.settings.sync_outbox).toEqual([]);
     expect(a.engine.getSyncStatus().lastError).toBeNull();
     await b.engine.syncNow();
-    expect(b.settings.customOne).toBe('one');
-    expect(b.settings.customTwo).toBe('two');
-    expect(b.settings.customThree).toBe('three');
+    expect(b.settings.theme).toBe('light');
+    expect(b.settings.homeUrl).toBe('https://one.example');
+    expect(b.settings.searchEngine).toBe('duckduckgo');
   });
 
   test('accepts strictly increasing numbers, one per entry sent', async () => {
@@ -80,7 +80,7 @@ describe('Napture Sync push response validation', () => {
     expect(a.engine.getSyncStatus().lastError).toBeNull();
 
     const versions = a.settings.sync_item_versions || {};
-    const assigned = ['settings:customOne', 'settings:customTwo', 'settings:customThree'].map((key) => versions[key]);
+    const assigned = ['settings:theme', 'settings:homeUrl', 'settings:searchEngine'].map((key) => versions[key]);
     expect(assigned).toHaveLength(3);
     expect(assigned.every((number) => Number.isInteger(number) && number > 0)).toBe(true);
     expect(assigned[0]).toBeLessThan(assigned[1]);
@@ -88,8 +88,8 @@ describe('Napture Sync push response validation', () => {
     expect(assigned[2]).toBeLessThanOrEqual(lastEntryNumberOnServer(a, server));
 
     await b.engine.syncNow();
-    expect(b.settings.customOne).toBe('one');
-    expect(b.settings.customTwo).toBe('two');
-    expect(b.settings.customThree).toBe('three');
+    expect(b.settings.theme).toBe('light');
+    expect(b.settings.homeUrl).toBe('https://one.example');
+    expect(b.settings.searchEngine).toBe('duckduckgo');
   });
 });
