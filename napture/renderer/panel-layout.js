@@ -1426,21 +1426,12 @@
       entries = [];
     }
     const usable = entries.filter((entry) => entry && entry.extensionId);
-    if (!usable.length) {
-      const placeholder = document.createElement('span');
-      placeholder.className = 'panel-extensions-empty';
-      placeholder.title = tOr('extensions', 'Extensions');
-      placeholder.setAttribute('aria-hidden', 'true');
-      placeholder.innerHTML = ICONS.extension;
-      box.appendChild(placeholder);
-    } else {
-      usable.forEach((entry) => {
-        const descriptor = ctx.getExtensionDescriptor ? ctx.getExtensionDescriptor(entry.extensionId) : null;
-        const name = entry.name || (descriptor && descriptor.name) || 'Extension';
-        const icon = entry.icon || (ctx.extensionIconMarkup ? ctx.extensionIconMarkup(descriptor, 16) : ICONS.extension);
-        box.appendChild(createExtensionButton(entry.extensionId, name, descriptor, icon));
-      });
-    }
+    usable.forEach((entry) => {
+      const descriptor = ctx.getExtensionDescriptor ? ctx.getExtensionDescriptor(entry.extensionId) : null;
+      const name = entry.name || (descriptor && descriptor.name) || 'Extension';
+      const icon = entry.icon || (ctx.extensionIconMarkup ? ctx.extensionIconMarkup(descriptor, 16) : ICONS.extension);
+      box.appendChild(createExtensionButton(entry.extensionId, name, descriptor, icon));
+    });
     return box;
   }
 
