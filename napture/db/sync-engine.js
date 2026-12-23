@@ -42,6 +42,7 @@ const KEYS = {
   pairId: 'sync_pair_id',
   key: 'sync_key',
   deviceId: 'sync_device_id',
+  deviceSecret: 'sync_device_secret',
   deviceName: 'sync_device_name',
   peerName: 'sync_peer_name',
   serverUrl: 'sync_server_url',
@@ -56,7 +57,8 @@ const KEYS = {
   firstSyncDone: 'sync_first_sync_done',
   unlinked: 'sync_unlinked',
   extensionsList: 'sync_extensions_list',
-  confirmPending: 'sync_confirm_pending'
+  confirmPending: 'sync_confirm_pending',
+  lastIssue: 'sync_last_issue'
 };
 
 // Settings that must never be changed by remote sync. These protect site
@@ -592,12 +594,19 @@ function createSyncEngine(deps = {}) {
 
   async function request(method, requestPath, body, options = {}) {
     const url = getServerUrl() + requestPath;
+    const headers = {
+      Accept: 'application/json',
+      'User-Agent': getUserAgent(),
+      ...(options.headers || {})
+    };
+    const explicitSecret = Object.prototype.hasOwnProperty.call(options, 'deviceSecret');
+    const deviceSecret = explicitSecret ? options.deviceSecret : get(KEYS.deviceSecret, null);
+    if (typeof deviceSecret === 'string' && deviceSecret) {
+      headers['X-Sync-Device-Secret'] = deviceSecret;
+    }
     const init = {
       method,
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': getUserAgent()
-      }
+      headers
     };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
@@ -640,6 +649,7 @@ function createSyncEngine(deps = {}) {
   function markUnlinked() {
     set(KEYS.pairId, null);
     set(KEYS.key, null);
+    set(KEYS.deviceSecret, null);
     set(KEYS.peerName, null);
     set(KEYS.pendingLink, null);
     set(KEYS.outbox, []);
@@ -649,24 +659,52 @@ function createSyncEngine(deps = {}) {
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
     set(KEYS.confirmPending, false);
+    set(KEYS.lastIssue, null);
     set(KEYS.unlinked, true);
     notify({ unlinked: true });
   }
 
-  async function pairRequest(method, suffix, body, options = {}) {
+  function invalidResponseError() {
+    const error = new Error('Sync server sent an invalid response.');
+    error.retryable = true;
+    error.malformed = true;
+    return error;
+  }
+
+  // All device calls use plain action paths. Pair and device ids travel in the
+  // body and the device secret travels in a request header.
+  async function pairRequest(action, payload, options = {}) {
     const pairId = get(KEYS.pairId, null);
-    if (!pairId) return { unlinked: true };
-    const res = await request(method, `/pair/${encodeURIComponent(pairId)}${suffix}`, body, options);
-    if (res.status === 404 || res.status === 410) {
-      markUnlinked();
-      return { unlinked: true, status: res.status };
-    }
+    const keyHex = get(KEYS.key, null);
+    if (!pairId || !keyHex) return { unlinked: true };
+    const deviceSecret = get(KEYS.deviceSecret, null);
+    if (typeof deviceSecret !== 'string' || !deviceSecret) return { relinkRequired: true };
+    const deviceId = getDeviceId();
+    const res = await request('POST', `/${action}`, {
+      pairId,
+      deviceId,
+      ...(payload || {})
+    }, { ...options, deviceSecret });
     const json = await readJson(res);
+    if (res.status === 410 && json && json.error === 'pair_gone') {
+      markUnlinked();
+      return { unlinked: true, status: 410 };
+    }
+    if (res.status === 401) {
+      const error = new Error('Sync could not verify this computer. Link it again.');
+      error.status = 401;
+      error.retryable = false;
+      error.relinkRequired = true;
+      error.unauthorized = true;
+      throw error;
+    }
     if (!res.ok) {
       const error = new Error((json && (json.error || json.message)) || `Sync request failed (${res.status})`);
       error.status = res.status;
+      error.retryable = res.status >= 500 || res.status === 404 || res.status === 408 || res.status === 409 || res.status === 429;
       throw error;
     }
+    if (!json || typeof json !== 'object') throw invalidResponseError();
     return { ok: true, status: res.status, json };
   }
 
@@ -977,9 +1015,11 @@ function createSyncEngine(deps = {}) {
         itemId: entry.itemId,
         value: entry.value
       }, keyHex));
-      const res = await pairRequest('POST', '/entries', { deviceId, entries: encrypted });
+      const res = await pairRequest('entries', { entries: encrypted });
       if (res.unlinked) return { pushed, unlinked: true, numbers: allNumbers };
-      const numbers = (res.json && Array.isArray(res.json.numbers)) ? res.json.numbers : [];
+      if (res.relinkRequired) return { pushed, relinkRequired: true, numbers: allNumbers };
+      if (!Array.isArray(res.json.numbers)) throw invalidResponseError();
+      const numbers = res.json.numbers;
       const versions = get(KEYS.itemVersions, {}) || {};
       const pushedIds = new Set();
       batch.forEach((entry, index) => {
@@ -1008,8 +1048,9 @@ function createSyncEngine(deps = {}) {
     let hadEntries = false;
     let pulled = 0;
     while (true) {
-      const res = await pairRequest('GET', `/entries?deviceId=${encodeURIComponent(deviceId)}&since=${since}&limit=${ENTRY_BATCH_LIMIT}`);
+      const res = await pairRequest('entries/pull', { since, limit: ENTRY_BATCH_LIMIT });
       if (res.unlinked) return { pulled, unlinked: true };
+      if (res.relinkRequired) return { pulled, relinkRequired: true };
       const pieces = (res.json && Array.isArray(res.json.entries)) ? res.json.entries.slice() : [];
       if (pieces.length === 0) break;
       const serverLast = res.json && typeof res.json.lastEntryNumber === 'number' && Number.isFinite(res.json.lastEntryNumber)
@@ -1043,8 +1084,10 @@ function createSyncEngine(deps = {}) {
     // An empty pull needs no confirm call. This saves one round trip on every
     // idle sync while still retrying a confirm that failed earlier.
     if (hadEntries || confirmWasPending) {
-      const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: since });
+      const confirm = await pairRequest('confirm', { upTo: since });
       if (confirm.unlinked) return { pulled, unlinked: true };
+      if (confirm.relinkRequired) return { pulled, relinkRequired: true };
+      if (!confirm.json || typeof confirm.json.ok !== 'boolean') throw invalidResponseError();
       set(KEYS.confirmPending, false);
     }
     if (get(KEYS.firstSyncDone, false) === true || pulled > 0) set(KEYS.lastSyncedAt, now());
@@ -1126,7 +1169,7 @@ function createSyncEngine(deps = {}) {
         }, keyHex));
         await yieldToLoop();
         throwIfCanceled();
-        const res = await pairRequest('POST', '/entries', { deviceId, entries: encrypted }, {
+        const res = await pairRequest('entries', { entries: encrypted }, {
           signal: firstSyncAbort ? firstSyncAbort.signal : undefined
         });
         if (res.unlinked) {
@@ -1134,7 +1177,13 @@ function createSyncEngine(deps = {}) {
           error.unlinked = true;
           throw error;
         }
-        const numbers = (res.json && Array.isArray(res.json.numbers)) ? res.json.numbers : [];
+        if (res.relinkRequired) {
+          const error = new Error('Link this computer again.');
+          error.relinkRequired = true;
+          throw error;
+        }
+        if (!Array.isArray(res.json.numbers)) throw invalidResponseError();
+        const numbers = res.json.numbers;
         const versions = get(KEYS.itemVersions, {}) || {};
         const baselineUpdates = new Map();
         rawEntries.forEach((entry, index) => {
@@ -1210,10 +1259,11 @@ function createSyncEngine(deps = {}) {
 
       throwIfCanceled();
       const markerEncrypted = syncCrypto.encryptEntry({ kind: 'first_sync_end', itemId: 'end', value: { done: true } }, keyHex);
-      const markerRes = await pairRequest('POST', '/entries', { deviceId, entries: [markerEncrypted] }, {
+      const markerRes = await pairRequest('entries', { entries: [markerEncrypted] }, {
         signal: firstSyncAbort ? firstSyncAbort.signal : undefined
       });
       if (markerRes.unlinked) return { ok: false, unlinked: true };
+      if (markerRes.relinkRequired) return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
 
       set(KEYS.firstSyncChoice, 'this');
       set(KEYS.firstSyncDone, true);
@@ -1262,7 +1312,13 @@ function createSyncEngine(deps = {}) {
         canceled: false,
         error: true
       });
-      return { ok: false, error: message, unlinked: !!(e && (e.unlinked || e.status === 404)) };
+      return {
+        ok: false,
+        error: message,
+        unlinked: !!(e && e.unlinked),
+        relinkRequired: !!(e && e.relinkRequired),
+        retryable: !(e && e.retryable === false) && !(e && e.unlinked) && !(e && e.relinkRequired)
+      };
     } finally {
       activeFirstSync = false;
       firstSyncAbort = null;
@@ -1305,14 +1361,16 @@ function createSyncEngine(deps = {}) {
 
       while (true) {
         throwIfCanceled();
-        const res = await pairRequest('GET', `/entries?deviceId=${encodeURIComponent(deviceId)}&since=${since}&limit=${FIRST_SYNC_ENTRY_BATCH}`, undefined, {
+        const res = await pairRequest('entries/pull', { since, limit: FIRST_SYNC_ENTRY_BATCH }, {
           signal: firstSyncAbort ? firstSyncAbort.signal : undefined
         });
         if (res.unlinked) return { ok: false, unlinked: true };
-        if (res.json && typeof res.json.lastEntryNumber === 'number' && totalPieces === null) {
+        if (res.relinkRequired) return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
+        if (typeof res.json.lastEntryNumber === 'number' && totalPieces === null) {
           totalPieces = res.json.lastEntryNumber;
         }
-        const pieces = (res.json && Array.isArray(res.json.entries)) ? res.json.entries.slice() : [];
+        if (!Array.isArray(res.json.entries)) throw invalidResponseError();
+        const pieces = res.json.entries.slice();
         if (pieces.length === 0) break;
         const serverLast = res.json && typeof res.json.lastEntryNumber === 'number' && Number.isFinite(res.json.lastEntryNumber)
           ? res.json.lastEntryNumber
@@ -1389,7 +1447,7 @@ function createSyncEngine(deps = {}) {
         });
         await yieldToLoop();
         await applySnapshot(snapshot.payload.value, snapshot.number);
-        const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: Math.max(lastNumber, Number(snapshot.number) || 0) });
+        const confirm = await pairRequest('confirm', { upTo: Math.max(lastNumber, Number(snapshot.number) || 0) });
         if (confirm.unlinked) return { ok: false, unlinked: true };
         set(KEYS.confirmPending, false);
         const summary = 'Starting copy received.';
@@ -1535,7 +1593,7 @@ function createSyncEngine(deps = {}) {
       set(KEYS.firstSyncDone, true);
       set(KEYS.unlinked, false);
       set(KEYS.lastSyncedAt, now());
-      const confirm = await pairRequest('POST', '/confirm', { deviceId, upTo: Math.max(lastNumber, applied) });
+      const confirm = await pairRequest('confirm', { upTo: Math.max(lastNumber, applied) });
       if (confirm.unlinked) return { ok: false, unlinked: true };
       set(KEYS.confirmPending, false);
 
@@ -1588,7 +1646,13 @@ function createSyncEngine(deps = {}) {
         canceled: false,
         error: true
       });
-      return { ok: false, error: message, unlinked: !!(e && (e.unlinked || e.status === 404)) };
+      return {
+        ok: false,
+        error: message,
+        unlinked: !!(e && e.unlinked),
+        relinkRequired: !!(e && e.relinkRequired),
+        retryable: !(e && e.retryable === false) && !(e && e.unlinked) && !(e && e.relinkRequired)
+      };
     } finally {
       activeFirstSync = false;
       firstSyncAbort = null;
@@ -1605,26 +1669,70 @@ function createSyncEngine(deps = {}) {
     return { canceled: true };
   }
 
+  function setIssue(issue) {
+    set(KEYS.lastIssue, issue || null);
+  }
+
+  function finishSyncResult(result) {
+    if (!result) return result;
+    if (result.ok) {
+      setIssue(null);
+      return result;
+    }
+    if (result.unlinked || result.canceled) return result;
+    if (result.relinkRequired || result.unauthorized) {
+      setIssue({ type: 'relink' });
+    } else if (result.ok === false) {
+      setIssue({ type: 'temporary' });
+    }
+    return result;
+  }
+
   async function runSyncNow() {
     if (!isLinked()) {
       return { ok: false, linked: false, reason: get(KEYS.unlinked, false) ? 'unlinked' : 'not_linked' };
     }
+    const deviceSecret = get(KEYS.deviceSecret, null);
+    if (typeof deviceSecret !== 'string' || !deviceSecret) {
+      setIssue({ type: 'relink' });
+      return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
+    }
     const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
     const choice = get(KEYS.firstSyncChoice, null);
     if (!firstSyncDone) {
-      if (choice === 'this') return await runFirstSyncSend();
-      if (choice === 'other' || choice === null) return await runFirstSyncReceive(choice);
+      if (choice === 'this') return finishSyncResult(await runFirstSyncSend());
+      if (choice === 'other' || choice === null) return finishSyncResult(await runFirstSyncReceive(choice));
       return { ok: false, needsFirstSyncChoice: true };
     }
     try {
       captureLocalChanges();
       const push = await pushOutbox();
       if (push.unlinked) return { ok: false, unlinked: true };
+      if (push.relinkRequired) {
+        setIssue({ type: 'relink' });
+        return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
+      }
       const pull = await pullEntries();
       if (pull.unlinked) return { ok: false, unlinked: true };
+      if (pull.relinkRequired) {
+        setIssue({ type: 'relink' });
+        return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
+      }
+      setIssue(null);
       return { ok: true, push, pull };
     } catch (e) {
-      return { ok: false, error: e.message, unlinked: e.unlinked === true || e.status === 404 };
+      if (e && e.unlinked) return { ok: false, unlinked: true };
+      const relinkRequired = !!(e && e.relinkRequired);
+      const retryable = !relinkRequired && !(e && e.retryable === false);
+      setIssue(relinkRequired ? { type: 'relink' } : { type: 'temporary' });
+      return {
+        ok: false,
+        error: (e && e.message) || 'Sync failed',
+        relinkRequired,
+        unauthorized: !!(e && e.unauthorized),
+        retryable,
+        unlinked: false
+      };
     }
   }
 
@@ -1647,15 +1755,20 @@ function createSyncEngine(deps = {}) {
     return activeSync;
   }
 
+  function createDeviceSecret() {
+    return crypto.randomBytes(32).toString('hex');
+  }
+
   async function createLinkCode(customName) {
     setDeviceName(customName);
     const deviceId = getDeviceId();
     const deviceName = getDeviceName();
+    const deviceSecret = createDeviceSecret();
     const code = syncCrypto.generateLinkCode();
     const codeHash = syncCrypto.hashLinkCode(code);
     const pairId = crypto.randomBytes(16).toString('hex');
     const key = syncCrypto.deriveKey(code, pairId);
-    const res = await request('POST', '/pair/create', { pairId, codeHash, deviceId, deviceName });
+    const res = await request('POST', '/pair/create', { pairId, codeHash, deviceId, deviceName }, { deviceSecret });
     const json = await readJson(res);
     if (!res.ok) {
       throw new Error((json && json.error) || `Could not create link code (${res.status})`);
@@ -1665,6 +1778,7 @@ function createSyncEngine(deps = {}) {
       code,
       key,
       deviceId,
+      deviceSecret,
       deviceName,
       createdAt: now(),
       expiresAt: (json && json.expiresAt) || (now() + 10 * 60 * 1000)
@@ -1674,9 +1788,10 @@ function createSyncEngine(deps = {}) {
     return { code: pending.code, pairId, expiresAt: pending.expiresAt };
   }
 
-  function finalizeLink({ pairId, key, peerName }) {
+  function finalizeLink({ pairId, key, peerName, deviceSecret }) {
     set(KEYS.pairId, pairId);
     set(KEYS.key, key);
+    set(KEYS.deviceSecret, deviceSecret);
     set(KEYS.peerName, peerName || 'Other computer');
     set(KEYS.linkedAt, now());
     set(KEYS.unlinked, false);
@@ -1688,26 +1803,40 @@ function createSyncEngine(deps = {}) {
     set(KEYS.firstSyncChoice, null);
     set(KEYS.firstSyncDone, false);
     set(KEYS.confirmPending, false);
+    set(KEYS.lastIssue, null);
   }
 
   async function checkLink() {
     const pending = get(KEYS.pendingLink, null);
     if (!pending || !pending.pairId || !pending.key) return { linked: false, pending: false };
+    if (typeof pending.deviceSecret !== 'string' || !pending.deviceSecret) {
+      set(KEYS.pendingLink, null);
+      return { linked: false, pending: false };
+    }
     if (now() > (pending.expiresAt || 0)) {
       set(KEYS.pendingLink, null);
       return { linked: false, pending: false, expired: true };
     }
-    const res = await request('GET', `/pair/${encodeURIComponent(pending.pairId)}/status?deviceId=${encodeURIComponent(pending.deviceId)}`);
+    const res = await request('POST', '/status', {
+      pairId: pending.pairId,
+      deviceId: pending.deviceId
+    }, { deviceSecret: pending.deviceSecret });
     if (res.status === 404 || res.status === 410) {
       set(KEYS.pendingLink, null);
       return { linked: false, pending: false, expired: true };
     }
     const json = await readJson(res);
     if (!res.ok) throw new Error((json && json.error) || `Could not check link (${res.status})`);
-    const devices = (json && Array.isArray(json.devices)) ? json.devices : [];
+    if (!json || typeof json !== 'object') throw invalidResponseError();
+    const devices = Array.isArray(json.devices) ? json.devices : [];
     if (devices.length >= 2) {
       const other = devices.find((device) => device.id !== pending.deviceId);
-      finalizeLink({ pairId: pending.pairId, key: pending.key, peerName: other && other.name });
+      finalizeLink({
+        pairId: pending.pairId,
+        key: pending.key,
+        deviceSecret: pending.deviceSecret,
+        peerName: other && other.name
+      });
       return { ...getSyncStatus(), justLinked: true };
     }
     return { linked: false, pending: true, code: pending.code, expiresAt: pending.expiresAt };
@@ -1720,7 +1849,8 @@ function createSyncEngine(deps = {}) {
     const codeHash = syncCrypto.hashLinkCode(normalized);
     const deviceId = getDeviceId();
     const deviceName = getDeviceName();
-    const res = await request('POST', '/pair/claim', { codeHash, deviceId, deviceName });
+    const deviceSecret = createDeviceSecret();
+    const res = await request('POST', '/pair/claim', { codeHash, deviceId, deviceName }, { deviceSecret });
     const json = await readJson(res);
     if (!res.ok) {
       throw new Error((json && json.error === 'invalid_code') ? 'Invalid or expired link code' : ((json && json.error) || `Could not link (${res.status})`));
@@ -1730,7 +1860,7 @@ function createSyncEngine(deps = {}) {
     const devices = Array.isArray(json.devices) ? json.devices : [];
     const other = devices.find((device) => device.id !== deviceId);
     const key = syncCrypto.deriveKey(normalized, pairId);
-    finalizeLink({ pairId, key, peerName: other && other.name });
+    finalizeLink({ pairId, key, deviceSecret, peerName: other && other.name });
     return { ...getSyncStatus(), justLinked: true };
   }
 
@@ -1760,9 +1890,10 @@ function createSyncEngine(deps = {}) {
   async function unlink() {
     const pairId = get(KEYS.pairId, null);
     const deviceId = getDeviceId();
-    if (pairId) {
+    const deviceSecret = get(KEYS.deviceSecret, null);
+    if (pairId && deviceSecret) {
       try {
-        await request('POST', `/pair/${encodeURIComponent(pairId)}/unlink`, { deviceId });
+        await request('POST', '/unlink', { pairId, deviceId }, { deviceSecret });
       } catch (e) {}
     }
     markUnlinked();
@@ -1775,8 +1906,12 @@ function createSyncEngine(deps = {}) {
     const pairId = get(KEYS.pairId, null);
     const firstSyncDone = get(KEYS.firstSyncDone, false) === true;
     const firstSyncChoice = get(KEYS.firstSyncChoice, null);
+    const deviceSecret = get(KEYS.deviceSecret, null);
+    const issue = linked ? get(KEYS.lastIssue, null) : null;
     return {
       linked,
+      relinkRequired: linked && !(typeof deviceSecret === 'string' && deviceSecret),
+      issue: issue && typeof issue === 'object' ? issue : null,
       unlinked: !linked && get(KEYS.unlinked, false) === true,
       pendingLink: !linked && !!(pending && pending.pairId),
       code: !linked && pending ? pending.code : null,
