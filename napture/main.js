@@ -9235,25 +9235,10 @@ function scheduleDebouncedSyncPush() {
 }
 setHistoryChangeListener(scheduleDebouncedSyncPush);
 
-// The installed extensions list syncs by id. A remote list installs missing
-// extensions and removes ones it no longer lists.
+// The installed extensions list is sent as information only. Each computer
+// keeps its own extensions.
 syncEngine.setExtensionsAdapter({
-  get: () => extensionHost.list().map((ext) => ({ id: ext.id, name: ext.name, version: ext.version })),
-  apply: async (desired) => {
-    const wanted = new Map((desired || []).map((ext) => [ext.id, ext]));
-    const current = extensionHost.list();
-    for (const ext of current) {
-      if (!wanted.has(ext.id)) {
-        try { await extensionHost.remove(ext.id); } catch (e) {}
-      }
-    }
-    for (const ext of wanted.values()) {
-      try {
-        if (!extensionHost.getDescriptor(ext.id)) await extensionHost.installFromStore(ext.id);
-      } catch (e) {}
-    }
-    broadcastExtensionsChanged();
-  }
+  get: () => extensionHost.list().map((ext) => ({ id: ext.id, name: ext.name, version: ext.version }))
 });
 
 // Configure real-time sync broadcast to all active windows

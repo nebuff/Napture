@@ -279,7 +279,8 @@ describe('Napture Sync engine and conflicts', () => {
     expect(b.settings.bookmarks_tree[0].children[0].url).toBe('https://docs.example');
     expect(b.settings.pinned_sites_sync[0].url).toBe('https://news.example');
     expect(b.getHistory()[0].url).toBe('https://news.example');
-    expect(b.getExtensions()).toEqual([{ id: 'ext-one', name: 'One', version: '1.0' }]);
+    expect(b.getExtensions()).toEqual([]);
+    expect(a.getExtensions()).toEqual([{ id: 'ext-one', name: 'One', version: '1.0' }]);
     expect(b.engine.getSyncStatus().firstSyncDone).toBe(true);
 
     expect(b.settings.sitePermissions).toEqual({ 'https://bank.example': { camera: false } });

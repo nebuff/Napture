@@ -2756,6 +2756,13 @@ function buildSettingsPage(options = {}) {
             <div class="card-group">
               <div class="card-row">
                 <div class="row-info">
+                  <div class="row-desc">Extensions are not added or removed on the other computer.</div>
+                </div>
+              </div>
+            </div>
+            <div class="card-group">
+              <div class="card-row">
+                <div class="row-info">
                   <div class="row-label">Unlink</div>
                   <div class="row-desc">Remove the link on both computers. The other computer is refused on its next sync. Local data stays on both computers.</div>
                 </div>
