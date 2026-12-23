@@ -133,7 +133,7 @@ function makeFakeServer(options = {}) {
   };
 }
 
-function makeClient(server, name) {
+function makeClient(server, name, options = {}) {
   const settings = {};
   let history = [];
   let extensions = [];
@@ -150,7 +150,8 @@ function makeClient(server, name) {
     applyExtensionsList: (list) => { extensions = list.map((ext) => ({ ...ext })); },
     fetch: server.fetch,
     now: () => server.now(),
-    notify: () => {}
+    notify: () => {},
+    ...(options.deps || {})
   };
   const engine = createSyncEngine(deps);
   return {
