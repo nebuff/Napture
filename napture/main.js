@@ -9258,6 +9258,66 @@ syncEngine.setExtensionsAdapter({
   get: () => extensionHost.list().map((ext) => ({ id: ext.id, name: ext.name, version: ext.version }))
 });
 
+// Full cookies and sign-in tokens are synced inside each container's own
+// session, so a site can stay signed in as a different account per container.
+function getSyncSessionForContainer(containerId) {
+  const id = containerStore.normalizeContainerId(containerId);
+  try {
+    if (id === containerStore.DEFAULT_CONTAINER_ID) return session.defaultSession;
+    if (!containerStore.getContainer(id)) return null;
+    return ensureContainerSessionConfigured(id);
+  } catch (e) {
+    return null;
+  }
+}
+
+function buildSyncCookieUrl(cookie) {
+  const host = String((cookie && cookie.domain) || '').replace(/^\./, '');
+  const cookiePath = cookie && typeof cookie.path === 'string' && cookie.path.startsWith('/') ? cookie.path : '/';
+  return `${cookie && cookie.secure ? 'https' : 'http'}://${host}${cookiePath}`;
+}
+
+syncEngine.setCookiesAdapter({
+  list: async () => {
+    const out = [];
+    const sessions = [{ containerId: containerStore.DEFAULT_CONTAINER_ID, targetSession: session.defaultSession }];
+    for (const container of containerStore.getContainers()) {
+      try {
+        sessions.push({ containerId: container.id, targetSession: ensureContainerSessionConfigured(container.id) });
+      } catch (e) {}
+    }
+    for (const { containerId, targetSession } of sessions) {
+      if (!targetSession || !targetSession.cookies || typeof targetSession.cookies.get !== 'function') continue;
+      try {
+        const cookies = await targetSession.cookies.get({});
+        for (const cookie of cookies || []) out.push({ ...cookie, containerId });
+      } catch (e) {}
+    }
+    return out;
+  },
+  set: async (cookie) => {
+    const targetSession = getSyncSessionForContainer(cookie && cookie.containerId);
+    if (!targetSession || !targetSession.cookies || typeof targetSession.cookies.set !== 'function') return;
+    const details = {
+      url: buildSyncCookieUrl(cookie),
+      name: cookie.name,
+      value: cookie.value,
+      path: cookie.path || '/',
+      secure: cookie.secure === true,
+      httpOnly: cookie.httpOnly === true
+    };
+    if (cookie.domain) details.domain = cookie.domain;
+    if (typeof cookie.expirationDate === 'number' && cookie.expirationDate > 0) details.expirationDate = cookie.expirationDate;
+    if (['unspecified', 'no_restriction', 'lax', 'strict'].includes(cookie.sameSite)) details.sameSite = cookie.sameSite;
+    await targetSession.cookies.set(details);
+  },
+  remove: async (cookie) => {
+    const targetSession = getSyncSessionForContainer(cookie && cookie.containerId);
+    if (!targetSession || !targetSession.cookies || typeof targetSession.cookies.remove !== 'function') return;
+    await targetSession.cookies.remove(buildSyncCookieUrl(cookie), cookie.name);
+  }
+});
+
 // Configure real-time sync broadcast to all active windows
 syncEngine.setSyncUpdateNotifier((data) => {
   const { BrowserWindow, session } = require('electron');
@@ -9287,6 +9347,40 @@ syncEngine.setSyncUpdateNotifier((data) => {
           }
         }
       }
+    }
+    if (Object.prototype.hasOwnProperty.call(s, 'containers') || Object.prototype.hasOwnProperty.call(s, 'containerSites')) {
+      try { broadcastContainersChanged(); } catch (e) {}
+    }
+    if (s.blockAi !== undefined || s.blockAiFeatures !== undefined || s.blockAiSites !== undefined) {
+      try { applyBlockAiToAllTabs(); } catch (e) {}
+    }
+    if (s.sendNaptureUserAgent !== undefined) {
+      try { applyUserAgentSetting(s.sendNaptureUserAgent); } catch (e) {}
+    }
+    if (s.networkLimiterEnabled !== undefined || s.networkLimiterCap !== undefined) {
+      try { networkLimiter.apply(); } catch (e) {}
+    }
+    if (s.forceDarkMode !== undefined) {
+      try { applyForceDarkModeToAllTabs(); } catch (e) {}
+    }
+    if (s.customFilters !== undefined) {
+      try {
+        if (typeof adblockCustomFilterReloader === 'function') {
+          adblockCustomFilterReloader(getSetting('customFilters', ''));
+        }
+      } catch (e) {}
+    }
+    if (s.customBackgroundRules !== undefined || s.dynamicBackground !== undefined) {
+      try { refreshAllTabBackgrounds(); } catch (e) {}
+    }
+    if (s.autoDownloadUpdates !== undefined) {
+      try { updater.applyAutoDownloadSetting(); } catch (e) {}
+    }
+    if (s.language) {
+      try {
+        i18n.setActiveLanguage(s.language);
+        broadcastLanguageChanged(s.language);
+      } catch (e) {}
     }
     broadcastSettingChanged('ALL', getAllSettings());
   }

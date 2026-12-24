@@ -621,7 +621,7 @@ describe('Napture Sync edge cases', () => {
     const entries = [
       { kind: 'settings', itemId: 'sitePermissions', value: { 'https://x.example': { camera: true } } },
       { kind: 'settings', itemId: 'sync_server_url', value: 'https://other.example/api' },
-      { kind: 'settings', itemId: 'dnsProvider', value: 'custom' },
+      { kind: 'settings', itemId: 'extensionPrefs', value: { 'ext-one': { pinned: true } } },
       { kind: 'settings', itemId: 'bookmarks_last_modified', value: 1 },
       { kind: 'settings', itemId: '__proto__', value: { polluted: true } },
       { kind: 'settings', itemId: 'theme', value: 'light' }
@@ -636,7 +636,7 @@ describe('Napture Sync edge cases', () => {
     expect(res.ok).toBe(true);
     expect(b.settings.sitePermissions).toEqual({ 'https://bank.example': { camera: false } });
     expect(b.settings.sync_server_url).toBeUndefined();
-    expect(b.settings.dnsProvider).toBeUndefined();
+    expect(b.settings.extensionPrefs).toBeUndefined();
     expect(b.settings.bookmarks_last_modified).toBeUndefined();
     expect(({}).polluted).toBeUndefined();
     expect(b.settings.theme).toBe('light');
