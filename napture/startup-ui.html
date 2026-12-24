@@ -159,6 +159,29 @@
       white-space: nowrap;
     }
 
+    .startup-actions {
+      display: flex;
+      justify-content: flex-end;
+      min-height: 28px;
+      margin-top: 10px;
+    }
+
+    .startup-cancel {
+      -webkit-app-region: no-drag;
+      padding: 5px 14px;
+      border-radius: var(--nb-radius-full);
+      border: 1px solid var(--nb-border);
+      background: var(--nb-bg-input);
+      color: var(--nb-text-primary);
+      font-family: var(--nb-font-sans);
+      font-size: var(--nb-text-xs);
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .startup-cancel:hover { border-color: var(--nb-accent); }
+    .startup-cancel:disabled { opacity: 0.6; cursor: default; }
+
     @keyframes sweep {
       0% { transform: translateX(-110%); }
       100% { transform: translateX(330%); }
@@ -195,6 +218,10 @@
       <div class="metrics-row">
         <span id="speed-val" data-i18n="startup_status_loading">Loading...</span>
         <span id="time-val"></span>
+      </div>
+
+      <div class="startup-actions">
+        <button class="startup-cancel" id="startup-cancel" type="button" data-i18n="startup_sync_cancel" hidden>Cancel</button>
       </div>
     </main>
   </div>

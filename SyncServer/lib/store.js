@@ -36,6 +36,7 @@ class SyncStore {
     this.maxTotalBytes = options.maxTotalBytes || 512 * 1024 * 1024;
     this.maxPageSize = options.maxPageSize || 500;
     this._needsRewrite = false;
+    this._lastCleanupAt = 0;
     this.data = this._load();
     if (this._needsRewrite) {
       this._needsRewrite = false;
@@ -126,6 +127,13 @@ class SyncStore {
     fs.renameSync(tmp, this.file);
   }
 
+  // Read-only calls only move lastUsedAt in memory. The next real change
+  // writes it to disk with the rest of the data, so a pull never rewrites the
+  // whole data file.
+  _touchPair(pair) {
+    pair.lastUsedAt = this.now();
+  }
+
   _hashDeviceSecret(secret, salt) {
     return crypto.scryptSync(String(secret), salt, SECRET_KEY_BYTES, SECRET_SCRYPT).toString('hex');
   }
@@ -201,6 +209,7 @@ class SyncStore {
 
   cleanupExpired() {
     const now = this.now();
+    this._lastCleanupAt = now;
     let removed = 0;
     for (const [pairId, pair] of Object.entries(this.data.pairs)) {
       const pending = Array.isArray(pair.devices) && pair.devices.length < 2;
@@ -292,7 +301,10 @@ class SyncStore {
   }
 
   getPair(pairId) {
-    this.cleanupExpired();
+    // Expiry only needs to sweep the whole store once a second; the requested
+    // pair is still checked on every call.
+    const now = this.now();
+    if (now - this._lastCleanupAt >= 1000) this.cleanupExpired();
     return this._expirePair(pairId);
   }
 
@@ -372,20 +384,28 @@ class SyncStore {
     const pair = this.getPairForDevice(pairId, deviceId);
     if (!pair) return null;
     if (pair.devices.length < 2) return { error: 'NOT_LINKED' };
-    pair.lastUsedAt = this.now();
-    this._save();
+    this._touchPair(pair);
     const from = Number.isFinite(since) && since > 0 ? since : 0;
     const max = Number.isFinite(limit) && limit > 0
       ? Math.min(Math.floor(limit), this.maxPageSize)
       : this.maxPageSize;
-    const all = (pair.pieces || [])
-      .filter((piece) => piece.number > from && piece.deviceId !== deviceId)
-      .sort((a, b) => a.number - b.number);
-    const selected = all.slice(0, max);
+    // Pieces are stored in entry number order, so a single ordered scan is
+    // enough; sorting the whole list on every poll is wasted work.
+    const selected = [];
+    let hasMore = false;
+    const pieces = Array.isArray(pair.pieces) ? pair.pieces : [];
+    for (const piece of pieces) {
+      if (piece.number <= from || piece.deviceId === deviceId) continue;
+      if (selected.length >= max) {
+        hasMore = true;
+        break;
+      }
+      selected.push(piece);
+    }
     const entries = selected.map((piece) => ({ number: piece.number, deviceId: piece.deviceId, data: piece.data }));
     return {
       entries,
-      hasMore: selected.length < all.length,
+      hasMore,
       lastEntryNumber: pair.lastEntryNumber || 0,
       lastUsedAt: pair.lastUsedAt
     };
@@ -397,21 +417,30 @@ class SyncStore {
     if (pair.devices.length < 2) return { error: 'NOT_LINKED' };
     const limit = Number.isFinite(upTo) ? upTo : 0;
     let dropped = 0;
+    let changed = false;
     const kept = [];
     for (const piece of pair.pieces || []) {
       if (piece.number <= limit && piece.deviceId !== deviceId) {
         if (!Array.isArray(piece.seenBy)) piece.seenBy = [piece.deviceId];
-        if (!piece.seenBy.includes(deviceId)) piece.seenBy.push(deviceId);
+        if (!piece.seenBy.includes(deviceId)) {
+          piece.seenBy.push(deviceId);
+          changed = true;
+        }
       }
       if (piece.deviceId !== deviceId && Array.isArray(piece.seenBy) && piece.seenBy.length >= 2) {
         dropped += 1;
+        changed = true;
         continue;
       }
       kept.push(piece);
     }
-    pair.pieces = kept;
-    pair.lastUsedAt = this.now();
-    this._save();
+    if (changed) {
+      pair.pieces = kept;
+      pair.lastUsedAt = this.now();
+      this._save();
+    } else {
+      this._touchPair(pair);
+    }
     return {
       ok: true,
       dropped,

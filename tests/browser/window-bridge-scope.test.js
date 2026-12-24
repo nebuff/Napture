@@ -95,6 +95,7 @@ const expectedKeys = {
     'page-color-picker-preload.js': ['cancelPageColorPick', 'finishPageColorPick'],
     'importer-preload.js': ['onImportProgress'],
     'sync-progress-preload.js': ['cancelSync', 'closeWindow', 'onSyncProgress'],
+    'startup-preload.js': ['cancelSync', 'onStartupProgress'],
   'suggestions-preload.js': ['selectSuggestion']
 };
 
