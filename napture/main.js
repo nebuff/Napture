@@ -7068,8 +7068,9 @@ const EXTENSION_POPUP_MIN_HEIGHT = 80;
 const EXTENSION_POPUP_MAX_WIDTH = 800;
 const EXTENSION_POPUP_MAX_HEIGHT = 600;
 const EXTENSION_POPUP_DEFAULT_WIDTH = 400;
-// Popups paint their own background; this shows through for pages that do not.
-const EXTENSION_POPUP_BACKGROUND = '#171720';
+// Popups paint their own background; this blank white shows through for pages
+// that do not.
+const EXTENSION_POPUP_BACKGROUND = '#ffffff';
 // Menus use a 10px radius with a 1px outline, so extension popups match them.
 const EXTENSION_POPUP_RADIUS = 10;
 const EXTENSION_POPUP_BORDER_WIDTH = 1;

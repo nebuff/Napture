@@ -23,6 +23,11 @@ describe('Extension popup in-window overlay', () => {
     expect(mainJsContent).toMatch(/function openExtensionPopup\([\s\S]*?extension-popup-preload\.js/);
   });
 
+  it('uses a blank white background when the extension popup sets none', () => {
+    expect(mainJsContent).toContain("const EXTENSION_POPUP_BACKGROUND = '#ffffff';");
+    expect(mainJsContent).toMatch(/view\.setBackgroundColor\(EXTENSION_POPUP_BACKGROUND\)/);
+  });
+
   it('draws a rounded 1px border around the popup frame', () => {
     expect(mainJsContent).toContain('const EXTENSION_POPUP_RADIUS = 10;');
     expect(mainJsContent).toContain('const EXTENSION_POPUP_BORDER_WIDTH = 1;');
