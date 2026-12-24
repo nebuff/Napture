@@ -676,6 +676,30 @@ if (typeof window !== 'undefined') {
   window.updateBookmarkDriftButtons = updateBookmarkDriftButtons;
 }
 
+// Paint one bookmark row's favicon or fallback page icon. A row without a
+// favicon keeps the same fallback node when its state did not change, so a
+// favicon update for another bookmark does not make it flash.
+function renderBookmarkItemIcon(iconEl, liveFavicon, url) {
+  if (!iconEl) return;
+  const iconState = liveFavicon ? `favicon:${liveFavicon}` : `default:${url || ''}`;
+  if (iconEl.dataset && iconEl.dataset.bookmarkIconState === iconState) return;
+  if (iconEl.dataset) iconEl.dataset.bookmarkIconState = iconState;
+  if (typeof window.applyFaviconContrast === 'function') window.applyFaviconContrast(iconEl, null);
+  if (liveFavicon) {
+    const img = document.createElement('img');
+    img.src = liveFavicon;
+    img.onerror = () => {
+      if (typeof window.applyFaviconContrast === 'function') window.applyFaviconContrast(iconEl, null);
+      iconEl.innerHTML = typeof getDefaultFaviconIcon === 'function' ? getDefaultFaviconIcon(url || '') : '';
+    };
+    iconEl.innerHTML = '';
+    iconEl.appendChild(img);
+    if (typeof window.applyFaviconContrast === 'function') window.applyFaviconContrast(iconEl, liveFavicon);
+  } else {
+    iconEl.innerHTML = typeof getDefaultFaviconIcon === 'function' ? getDefaultFaviconIcon(url || '') : '';
+  }
+}
+
 // Render Bookmarks
 function renderCustomBookmarks() {
   if (typeof document === 'undefined') return;
@@ -1062,19 +1086,7 @@ function renderCustomBookmarks() {
           const liveTab = window.tabs.find(t => t.id === item.tabId);
           if (liveTab && liveTab.favicon) liveFavicon = liveTab.favicon;
         }
-        
-        if (liveFavicon) {
-          const img = document.createElement('img');
-          img.src = liveFavicon;
-          img.onerror = () => {
-            if (typeof window.applyFaviconContrast === 'function') window.applyFaviconContrast(iconEl, null);
-            iconEl.innerHTML = typeof getDefaultFaviconIcon === 'function' ? getDefaultFaviconIcon(item.url || '') : '';
-          };
-          iconEl.appendChild(img);
-          if (typeof window.applyFaviconContrast === 'function') window.applyFaviconContrast(iconEl, liveFavicon);
-        } else {
-          iconEl.innerHTML = typeof getDefaultFaviconIcon === 'function' ? getDefaultFaviconIcon(item.url || '') : '';
-        }
+        renderBookmarkItemIcon(iconEl, liveFavicon, item.url || '');
         btn.appendChild(iconEl);
         
         if (item._pendingRename) {
@@ -2358,19 +2370,43 @@ if (typeof window !== 'undefined') {
 
   window.updateBookmarkFavicon = function(tabId, favicon) {
     let changed = false;
+    const changedItems = [];
     function traverse(list) {
       for (const item of list) {
         if (item.type === 'folder' && item.children) traverse(item.children);
         else if (item.type === 'link' && item.tabId === tabId) {
           item.favicon = favicon;
           changed = true;
+          changedItems.push(item);
         }
       }
     }
     traverse(customBookmarks);
     if (changed) {
       saveBookmarks();
-      renderCustomBookmarks();
+      // Update only the rows for this tab instead of rebuilding the list,
+      // which re-created every icon and made favicon-less bookmarks flash.
+      const container = (typeof bookmarksContainer !== 'undefined' && bookmarksContainer) || (typeof document !== 'undefined' ? document.getElementById('bookmarks-container') : null);
+      if (!container || !container.querySelectorAll) {
+        renderCustomBookmarks();
+        return;
+      }
+      const buttonsById = new Map();
+      container.querySelectorAll('.bookmark-item').forEach(btn => {
+        if (btn.dataset && btn.dataset.id) buttonsById.set(btn.dataset.id, btn);
+      });
+      let needsFullRender = false;
+      changedItems.forEach(item => {
+        const btn = buttonsById.get(item.id);
+        if (!btn) return;
+        const iconEl = btn.querySelector('.tab-favicon');
+        if (!iconEl) {
+          needsFullRender = true;
+          return;
+        }
+        renderBookmarkItemIcon(iconEl, favicon, item.url || '');
+      });
+      if (needsFullRender) renderCustomBookmarks();
     }
   };
 }

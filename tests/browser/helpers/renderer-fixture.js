@@ -20,6 +20,7 @@ const settingHandlers = [];
 const shortcutHandlers = [];
 const tabContextMenuHandlers = [];
 const tabNavigatedHandlers = [];
+const tabFaviconHandlers = [];
 const contextMenuClosedHandlers = [];
 const tabSleptHandlers = [];
 const themeColorHandlers = [];
@@ -90,6 +91,7 @@ function installApiMock(options = {}) {
   shortcutHandlers.length = 0;
   tabContextMenuHandlers.length = 0;
   tabNavigatedHandlers.length = 0;
+  tabFaviconHandlers.length = 0;
   contextMenuClosedHandlers.length = 0;
   tabSleptHandlers.length = 0;
   themeColorHandlers.length = 0;
@@ -116,6 +118,7 @@ function installApiMock(options = {}) {
     onShortcutAction: (cb) => { shortcutHandlers.push(cb); return () => {}; },
     onTabContextMenuAction: (cb) => { tabContextMenuHandlers.push(cb); return () => {}; },
     onTabNavigated: (cb) => { tabNavigatedHandlers.push(cb); return () => {}; },
+    onTabFaviconUpdated: (cb) => { tabFaviconHandlers.push(cb); return () => {}; },
     onContextMenuClosed: (cb) => { contextMenuClosedHandlers.push(cb); return () => {}; },
     onTabSlept: (cb) => { tabSleptHandlers.push(cb); return () => {}; },
     onThemeColorUpdated: (cb) => { themeColorHandlers.push(cb); return () => {}; },
@@ -201,6 +204,12 @@ function sendTabNavigated(data) {
 // writes a tab archive.
 function sendTabSlept(data) {
   for (const handler of tabSleptHandlers) handler(data);
+}
+
+// Pushes the favicon notification the main process emits after a page reports
+// its icon.
+function sendTabFaviconUpdated(data) {
+  for (const handler of tabFaviconHandlers) handler(data);
 }
 
 // Pushes the page-tone notification the main process emits after extracting a
@@ -295,6 +304,7 @@ module.exports = {
   sendTabNavigated,
   sendContextMenuClosed,
   sendTabSlept,
+  sendTabFaviconUpdated,
   sendThemeColor,
   sendPageColorPicked,
   sendSuggestionSelected,

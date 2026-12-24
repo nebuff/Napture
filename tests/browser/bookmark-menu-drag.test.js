@@ -241,4 +241,21 @@ describe('Applying a folder menu drag in the renderer', () => {
 
     expect(window.customBookmarks[0].children.map((item) => item.id)).toEqual(['b-1', 'b-2']);
   });
+
+  it('updates only the bookmark whose tab favicon changed', () => {
+    window.customBookmarks = [
+      { id: 'b-plain', type: 'link', title: 'Plain', url: 'https://plain.example/', favicon: null, tabId: null },
+      { id: 'b-live', type: 'link', title: 'Live', url: 'https://live.example/', favicon: null, tabId: 'tab-live' }
+    ];
+    bookmarks.renderCustomBookmarks();
+    const plainIcon = document.querySelector('#bookmarks-container .bookmark-item[data-id="b-plain"] .tab-favicon');
+    const fallbackSvg = plainIcon.querySelector('svg');
+    const liveIcon = document.querySelector('#bookmarks-container .bookmark-item[data-id="b-live"] .tab-favicon');
+
+    window.updateBookmarkFavicon('tab-live', 'https://live.example/favicon.ico');
+
+    expect(document.querySelector('#bookmarks-container .bookmark-item[data-id="b-plain"] .tab-favicon')).toBe(plainIcon);
+    expect(plainIcon.querySelector('svg')).toBe(fallbackSvg);
+    expect(liveIcon.querySelector('img').getAttribute('src')).toBe('https://live.example/favicon.ico');
+  });
 });

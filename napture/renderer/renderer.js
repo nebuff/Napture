@@ -2109,6 +2109,50 @@ function updatePinnedActiveHighlight() {
   return true;
 }
 
+// Paint one pinned shortcut's favicon or fallback. Keeping the state on the
+// element means a favicon update for one pin does not re-create every other
+// pin's icon (the fallback for a site without a favicon made those flash).
+function renderPinnedSiteIcon(iconSpan, p) {
+  if (!iconSpan || !p) return;
+  const favUrl = getSafeFaviconUrl(p.favicon) || getSafeFaviconUrl(getFaviconForUrl(p.url));
+  const iconState = favUrl ? `favicon:${favUrl}` : `fallback:${p.url || ''}|${p.title || ''}`;
+  if (iconSpan.dataset && iconSpan.dataset.pinIconState === iconState) return;
+  if (iconSpan.dataset) iconSpan.dataset.pinIconState = iconState;
+  applyFaviconContrast(iconSpan, null);
+  iconSpan.textContent = '';
+  if (favUrl) {
+    const img = document.createElement('img');
+    img.src = favUrl;
+    img.style.width = '16px';
+    img.style.height = '16px';
+    img.style.objectFit = 'contain';
+    img.onerror = () => {
+      applyFaviconContrast(iconSpan, null);
+      iconSpan.textContent = getEmojiOrFallbackForUrl(p.url, p.title);
+    };
+    iconSpan.appendChild(img);
+    applyFaviconContrast(iconSpan, favUrl);
+  } else {
+    iconSpan.textContent = getEmojiOrFallbackForUrl(p.url, p.title);
+  }
+}
+
+function updatePinnedSiteFavicon(tabId) {
+  if (!shortcutsGrid) {
+    renderPinnedSites();
+    return;
+  }
+  const index = pinnedSites.findIndex(p => p.tabId === tabId);
+  if (index === -1) return;
+  const btn = shortcutsGrid.querySelector(`.shortcut-btn[data-index="${index}"]`);
+  const iconSpan = btn ? btn.querySelector('.shortcut-icon') : null;
+  if (!iconSpan) {
+    renderPinnedSites();
+    return;
+  }
+  renderPinnedSiteIcon(iconSpan, pinnedSites[index]);
+}
+
 function renderPinnedSites() {
   const pinnedContainer = document.getElementById('pinned-shortcuts') || document.querySelector('.pinned-shortcuts');
   const isDraggingTab = document.body.classList.contains('dragging-tab') || document.body.classList.contains('dragging-bookmark');
@@ -2205,23 +2249,7 @@ function renderPinnedSites() {
 
     const iconSpan = document.createElement('span');
     iconSpan.className = 'shortcut-icon';
-
-    const favUrl = getSafeFaviconUrl(p.favicon) || getSafeFaviconUrl(getFaviconForUrl(p.url));
-    if (favUrl) {
-      const img = document.createElement('img');
-      img.src = favUrl;
-      img.style.width = '16px';
-      img.style.height = '16px';
-      img.style.objectFit = 'contain';
-      img.onerror = () => {
-        applyFaviconContrast(iconSpan, null);
-        iconSpan.textContent = getEmojiOrFallbackForUrl(p.url, p.title);
-      };
-      iconSpan.appendChild(img);
-      applyFaviconContrast(iconSpan, favUrl);
-    } else {
-      iconSpan.textContent = getEmojiOrFallbackForUrl(p.url, p.title);
-    }
+    renderPinnedSiteIcon(iconSpan, p);
 
     btn.appendChild(iconSpan);
 
@@ -4230,12 +4258,67 @@ function updateTabSleepState(tab) {
   return true;
 }
 
-function renderTabs() {
-  // Rebuilding must not throw away where the user scrolled the strip; closing
-  // a background tab or adding one should leave the visible tabs in place.
-  const previousScrollLeft = tabsContainer.scrollLeft || 0;
-  tabsContainer.innerHTML = '';
+// Pinned, bookmarked and new-tab pages have no row in the regular strip.
+function isTabInStrip(tab) {
+  if (!tab || isWelcomeUrl(tab.url)) return false;
+  if (pinnedSites.some(p => p.tabId === tab.id)) return false;
+  const bookmarkTabIds = window.getBookmarkTabIds ? window.getBookmarkTabIds() : [];
+  return !bookmarkTabIds.includes(tab.id);
+}
 
+// Update the icon of a tab row that already exists, or render the strip when
+// the tab belongs in it but has no row yet. Tabs that live in the pinned or
+// bookmarked area never force a strip rebuild; rebuilding re-created every
+// icon and made the fallback icon of favicon-less tabs flash.
+function refreshTabIconRow(tab) {
+  if (!tab) return false;
+  const tabEl = tabsContainer ? tabsContainer.querySelector(`.tab[data-tab-id="${tab.id}"]`) : null;
+  if (tabEl) {
+    renderTabIcon(tab, tabEl.querySelector('.tab-favicon'));
+    return true;
+  }
+  if (isTabInStrip(tab)) {
+    renderTabs();
+    return true;
+  }
+  return false;
+}
+
+// Apply the tab state to an existing row without replacing its icon node. A
+// tab without a favicon keeps the same fallback node across renders, so it
+// never flashes while tabs switch or another favicon loads.
+function updateTabRow(tabEl, tab) {
+  if (!tabEl || !tab) return;
+  tabEl.classList.toggle('active', tab.id === activeTabId);
+  tabEl.classList.toggle('is-sleeping', !!tab.isSleeping);
+
+  const tabContainer = getContainerForTab(tab);
+  tabEl.classList.toggle('has-container', !!tabContainer);
+  if (tabContainer) {
+    tabEl.style.setProperty('--container-color', tabContainer.color);
+    if (!tabEl._stripeEl) {
+      const stripeEl = document.createElement('div');
+      stripeEl.className = 'tab-container-stripe';
+      stripeEl.setAttribute('aria-hidden', 'true');
+      tabEl.insertBefore(stripeEl, tabEl.firstChild);
+      tabEl._stripeEl = stripeEl;
+    }
+  } else {
+    tabEl.style.removeProperty('--container-color');
+    if (tabEl._stripeEl) {
+      tabEl._stripeEl.remove();
+      tabEl._stripeEl = null;
+    }
+  }
+
+  tabEl.title = getTabTooltip(tab);
+  tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
+  const titleEl = tabEl._titleEl || tabEl.querySelector('.tab-title');
+  if (titleEl) titleEl.textContent = displayTabTitle(tab.title);
+  renderTabIcon(tab, tabEl._iconEl || tabEl.querySelector('.tab-favicon'));
+}
+
+function renderTabs() {
   // Pinned tabs live in the pinned area only — never show them in the tabs list
   const pinnedTabIds = new Set(pinnedSites.map(p => p.tabId));
   const bookmarkTabIds = window.getBookmarkTabIds ? new Set(window.getBookmarkTabIds()) : new Set();
@@ -4248,29 +4331,52 @@ function renderTabs() {
     const tabsWidget = tabsSection.closest ? tabsSection.closest('.panel-widget--tabs') : null;
     if (tabsWidget) tabsWidget.classList.toggle('is-empty', tabsIsEmpty);
   }
+
+  // Rebuilding must not throw away where the user scrolled the strip; closing
+  // a background tab or adding one should leave the visible tabs in place.
+  const previousScrollLeft = tabsContainer.scrollLeft || 0;
+  const currentTabEls = Array.from(tabsContainer.children).filter(el => el.classList && el.classList.contains('tab'));
+  const sameRows = regularTabs.length === currentTabEls.length && regularTabs.every((tab, index) => {
+    const el = currentTabEls[index];
+    return el && el._tabRef === tab && el.dataset.tabId === tab.id;
+  });
+
+  // Switching tabs and favicon updates often re-run this render even though
+  // the rows did not change. Refresh the existing rows in place so their icon
+  // nodes survive, including the fallback icon of a tab without a favicon.
+  if (sameRows) {
+    regularTabs.forEach((tab, index) => updateTabRow(currentTabEls[index], tab));
+    if (previousScrollLeft) tabsContainer.scrollLeft = previousScrollLeft;
+    scheduleSessionSave();
+    return;
+  }
+
+  const existingEls = new Map();
+  currentTabEls.forEach(el => {
+    const id = el.dataset.tabId;
+    if (id) existingEls.set(id, el);
+  });
+  const reusedEls = new Set();
   const fragment = document.createDocumentFragment();
 
   // With no regular tabs the strip simply stays empty: the old "+" card
   // advertised a double-click shortcut that no longer exists.
   if (regularTabs.length > 0) {
     regularTabs.forEach(tab => {
-      const tabEl = document.createElement('div');
-      tabEl.className = `tab ${tab.id === activeTabId ? 'active' : ''}`;
-      if (tab.isSleeping) tabEl.classList.add('is-sleeping');
-      const tabContainer = getContainerForTab(tab);
-      if (tabContainer) {
-        tabEl.classList.add('has-container');
-        tabEl.style.setProperty('--container-color', tabContainer.color);
-        const stripeEl = document.createElement('div');
-        stripeEl.className = 'tab-container-stripe';
-        stripeEl.setAttribute('aria-hidden', 'true');
-        tabEl.appendChild(stripeEl);
+      const existing = existingEls.get(tab.id);
+      if (existing && existing._tabRef === tab) {
+        reusedEls.add(existing);
+        updateTabRow(existing, tab);
+        fragment.appendChild(existing);
+        return;
       }
-      tabEl.title = getTabTooltip(tab);
+
+      const tabEl = document.createElement('div');
+      tabEl.className = 'tab';
+      tabEl._tabRef = tab;
       tabEl.dataset.tabId = tab.id;
       tabEl.draggable = true;
       tabEl.setAttribute('role', 'tab');
-      tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
 
       // Draggable event listeners
       tabEl.addEventListener('dragstart', (e) => {
@@ -4412,11 +4518,11 @@ function renderTabs() {
       // Favicon, loading spinner, or sleep indicator
       const iconEl = document.createElement('div');
       iconEl.className = 'tab-favicon';
-      renderTabIcon(tab, iconEl);
+      tabEl._iconEl = iconEl;
 
       const titleEl = document.createElement('div');
       titleEl.className = 'tab-title';
-      titleEl.textContent = displayTabTitle(tab.title);
+      tabEl._titleEl = titleEl;
 
       const closeEl = document.createElement('div');
       closeEl.className = 'tab-close';
@@ -4431,11 +4537,19 @@ function renderTabs() {
       tabEl.appendChild(iconEl);
       tabEl.appendChild(titleEl);
       tabEl.appendChild(closeEl);
-      
+      updateTabRow(tabEl, tab);
+
       fragment.appendChild(tabEl);
     });
   }
 
+  // Drop rows for tabs that are gone or were rebuilt; reused rows already moved
+  // into the fragment above.
+  currentTabEls.forEach(el => {
+    if (!reusedEls.has(el) && el.parentNode === tabsContainer) {
+      tabsContainer.removeChild(el);
+    }
+  });
   tabsContainer.appendChild(fragment);
   if (previousScrollLeft) tabsContainer.scrollLeft = previousScrollLeft;
 
@@ -5614,24 +5728,15 @@ window.naptureAPI.onTabLoadingState(({ tabId, isLoading }) => {
       tabLoadingWatchdogs.set(tabId, setTimeout(() => {
         tab.isLoading = false;
         tabLoadingWatchdogs.delete(tabId);
-        const tabEl = tabsContainer ? tabsContainer.querySelector(`.tab[data-tab-id="${tabId}"]`) : null;
-        if (tabEl) {
-          renderTabIcon(tab, tabEl.querySelector('.tab-favicon'));
-        }
+        refreshTabIconRow(tab);
         if (tabId === activeTabId) {
           updatePageLoadingState(false);
         }
-        renderTabs();
       }, 10000));
     }
 
     // Bolt: Surgical DOM update to avoid full re-render
-    const tabEl = tabsContainer ? tabsContainer.querySelector(`.tab[data-tab-id="${tabId}"]`) : null;
-    if (tabEl) {
-      renderTabIcon(tab, tabEl.querySelector('.tab-favicon'));
-    } else {
-      renderTabs();
-    }
+    refreshTabIconRow(tab);
 
     if (tabId === activeTabId) {
       updatePageLoadingState(isLoading);
@@ -5677,7 +5782,10 @@ window.naptureAPI.onTabNavigated(({ tabId, url, title, canGoBack, canGoForward, 
       if (titleEl && tab.title) titleEl.textContent = tab.title;
       tabEl.title = getTabTooltip(tab);
       tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
-    } else {
+    } else if (tabEl || isTabInStrip(tab)) {
+      // A row exists but the tab became the new-tab page (remove it), or the
+      // tab belongs in the strip and has no row yet. Switching to a pinned,
+      // bookmarked or new-tab page must not rebuild the other rows.
       renderTabs();
     }
 
@@ -5753,7 +5861,7 @@ window.naptureAPI.onTabTitleUpdated(({ tabId, title }) => {
     if (titleEl && tab.title) titleEl.textContent = tab.title;
     tabEl.title = getTabTooltip(tab);
     tabEl.setAttribute('aria-label', getTabAriaLabel(tab));
-  } else {
+  } else if (isTabInStrip(tab)) {
     renderTabs();
   }
 
@@ -5775,7 +5883,7 @@ window.naptureAPI.onTabSlept(({ tabId, url, title }) => {
   if (sleepUrl && sleepUrl !== 'about:blank') tab.url = sleepUrl;
   if (title) tab.title = title;
 
-  if (!updateTabSleepState(tab)) {
+  if (!updateTabSleepState(tab) && isTabInStrip(tab)) {
     renderTabs();
   }
   scheduleSessionSave();
@@ -5787,12 +5895,7 @@ window.naptureAPI.onTabFaviconUpdated(({ tabId, favicon }) => {
     tab.favicon = favicon;
 
     // Bolt: Surgical DOM update to avoid full re-render
-    const tabEl = tabsContainer ? tabsContainer.querySelector(`.tab[data-tab-id="${tabId}"]`) : null;
-    if (tabEl) {
-      renderTabIcon(tab, tabEl.querySelector('.tab-favicon'));
-    } else {
-      renderTabs();
-    }
+    refreshTabIconRow(tab);
   }
 
   // A repeated favicon would rewrite the pinned-site storage and re-sync it to
@@ -5806,7 +5909,7 @@ window.naptureAPI.onTabFaviconUpdated(({ tabId, favicon }) => {
   });
   if (pinnedChanged) {
     savePinnedSites();
-    renderPinnedSites();
+    updatePinnedSiteFavicon(tabId);
   }
   
   if (window.customBookmarks && typeof window.updateBookmarkFavicon === 'function') {

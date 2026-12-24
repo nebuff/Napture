@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-const { loadRendererFixture, setRendererSetting, sendTabSlept } = require('./helpers/renderer-fixture');
+const { loadRendererFixture, setRendererSetting, sendTabSlept, sendTabNavigated, sendTabFaviconUpdated } = require('./helpers/renderer-fixture');
 
 let renderer;
 let tabsContainer;
@@ -454,6 +454,77 @@ describe('Renderer tab management', () => {
         expect(playIcon.querySelector('path')).toBe(playPath);
       } finally {
         delete artworkImg.src;
+      }
+    });
+
+    it('keeps the fallback page icon when switching to a pinned tab', () => {
+      renderer.addPinnedSite('GitHub', 'https://github.com', null);
+      const pinned = window.tabs.find((tab) => tab.url === 'https://github.com');
+      const pageId = renderer.createTab('https://noicon.example', true);
+      const page = window.tabs.find((tab) => tab.id === pageId);
+      page.favicon = null;
+      page.isLoading = false;
+      renderer.renderTabs();
+
+      const pageTabEl = tabsContainer.querySelector(`.tab[data-tab-id="${pageId}"]`);
+      const pageIcon = pageTabEl.querySelector('.tab-favicon');
+      const fallbackSvg = pageIcon.querySelector('svg');
+      expect(fallbackSvg).not.toBeNull();
+
+      try {
+        renderer.switchTab(pinned.id);
+        // Main re-sends tab-navigated on every switch.
+        sendTabNavigated({ tabId: pinned.id, url: 'https://github.com', title: 'GitHub' });
+        renderer.renderTabs();
+
+        expect(tabsContainer.querySelector(`.tab[data-tab-id="${pageId}"]`)).toBe(pageTabEl);
+        expect(pageTabEl.querySelector('.tab-favicon')).toBe(pageIcon);
+        expect(pageIcon.querySelector('svg')).toBe(fallbackSvg);
+      } finally {
+        renderer.unpinPinnedSite({ url: 'https://github.com' });
+      }
+    });
+
+    it('keeps the fallback icon when another tab loads a favicon', () => {
+      const plainId = renderer.createTab('https://plain.example', true);
+      const iconId = renderer.createTab('https://icon.example', true);
+      const plain = window.tabs.find((tab) => tab.id === plainId);
+      const withIcon = window.tabs.find((tab) => tab.id === iconId);
+      plain.favicon = null;
+      plain.isLoading = false;
+      withIcon.favicon = 'https://icon.example/favicon.ico';
+      withIcon.isLoading = false;
+      renderer.renderTabs();
+
+      const plainIcon = tabsContainer.querySelector(`.tab[data-tab-id="${plainId}"] .tab-favicon`);
+      const fallbackSvg = plainIcon.querySelector('svg');
+      const iconEl = tabsContainer.querySelector(`.tab[data-tab-id="${iconId}"] .tab-favicon`);
+
+      sendTabFaviconUpdated({ tabId: iconId, favicon: 'https://icon.example/other.ico' });
+
+      expect(tabsContainer.querySelector(`.tab[data-tab-id="${plainId}"] .tab-favicon`)).toBe(plainIcon);
+      expect(plainIcon.querySelector('svg')).toBe(fallbackSvg);
+      expect(iconEl.querySelector('img').getAttribute('src')).toBe('https://icon.example/other.ico');
+    });
+
+    it('updates only the pinned shortcut whose favicon changed', () => {
+      try {
+        renderer.addPinnedSite('No Icon', 'https://noicon.example', null);
+        renderer.addPinnedSite('Other', 'https://other.example', 'https://other.example/favicon.ico');
+        renderer.renderPinnedSites();
+        const otherTab = window.tabs.find((tab) => tab.url === 'https://other.example');
+        const noIconBtn = document.querySelector('#shortcuts-grid .shortcut-btn[data-index="0"]');
+        const noIconImg = noIconBtn.querySelector('.shortcut-icon img');
+        const otherBtn = document.querySelector('#shortcuts-grid .shortcut-btn[data-index="1"]');
+
+        sendTabFaviconUpdated({ tabId: otherTab.id, favicon: 'https://other.example/new.ico' });
+
+        expect(document.querySelector('#shortcuts-grid .shortcut-btn[data-index="0"]')).toBe(noIconBtn);
+        expect(noIconBtn.querySelector('.shortcut-icon img')).toBe(noIconImg);
+        expect(otherBtn.querySelector('.shortcut-icon img').getAttribute('src')).toBe('https://other.example/new.ico');
+      } finally {
+        renderer.unpinPinnedSite({ url: 'https://other.example' });
+        renderer.unpinPinnedSite({ url: 'https://noicon.example' });
       }
     });
   });
