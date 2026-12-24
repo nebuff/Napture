@@ -9,5 +9,6 @@ contextBridge.exposeInMainWorld('naptureAPI', {
     const subscription = (event, data) => callback(data);
     ipcRenderer.on('startup-progress', subscription);
     return () => ipcRenderer.removeListener('startup-progress', subscription);
-  }
+  },
+  cancelSync: () => ipcRenderer.invoke('startup:cancel-sync')
 });

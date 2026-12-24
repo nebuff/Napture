@@ -85,6 +85,25 @@ const FALLBACK_HTML = `<!DOCTYPE html>
       font-size: 10px;
       color: var(--nb-text-muted);
     }
+    .startup-actions {
+      display: flex;
+      justify-content: flex-end;
+      min-height: 28px;
+      margin-top: 10px;
+    }
+    .startup-cancel {
+      -webkit-app-region: no-drag;
+      padding: 5px 14px;
+      border-radius: 9999px;
+      border: 1px solid var(--nb-border);
+      background: var(--nb-bg-input);
+      color: var(--nb-text-primary);
+      font-family: var(--nb-font-sans);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .startup-cancel:disabled { opacity: 0.6; cursor: default; }
   </style>
 </head>
 <body>
@@ -99,6 +118,9 @@ const FALLBACK_HTML = `<!DOCTYPE html>
       <div class="status-subtitle" id="status-subtitle">Getting your browser ready...</div>
       <div class="progress-track"><div class="progress-fill" id="progress-bar"></div></div>
       <div class="metrics-row"><span id="speed-val">Loading...</span><span id="time-val"></span></div>
+      <div class="startup-actions">
+        <button class="startup-cancel" id="startup-cancel" type="button" hidden>Cancel</button>
+      </div>
     </main>
   </div>
   <script src="startup-page.js"></script>

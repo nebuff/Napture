@@ -91,6 +91,7 @@ const onboarding = require('./onboarding');
 const { buildTourThanksPage } = require('./tour-thanks');
 const createTourOverlay = require('./main/tour-overlay');
 const createStartupWindow = require('./main/startup-window');
+const { createStartupSync, progressToStartupStatus } = require('./main/startup-sync');
 const startupWindow = createStartupWindow({ app, BrowserWindow });
 const externalProtocols = require('./external-protocols');
 const {
@@ -2159,6 +2160,8 @@ function t(key, params) {
 const { buildSettingsPage, DEFAULT_TOOLBAR_LAYOUT } = require('./settings-ui');
 const extensionHost = require('./extensions');
 const syncEngine = require('./db/sync-engine');
+const startupSync = createStartupSync({ engine: syncEngine, startupWindow });
+ipcMain.handle('startup:cancel-sync', () => startupSync.cancel());
 const { isFlatpak, shellForFlatpak } = require('./flatpak');
 
 // Detect the Flatpak sandbox once; the updater, file dialogs and Chromium
@@ -8732,6 +8735,9 @@ function sendSyncProgress(data) {
   if (syncProgressWindow && !syncProgressWindow.isDestroyed()) {
     try { syncProgressWindow.webContents.send('sync-progress', data); } catch (e) {}
   }
+  if (startupSync && typeof startupSync.isRunning === 'function' && startupSync.isRunning()) {
+    try { startupWindow.setStatus(progressToStartupStatus(data)); } catch (e) {}
+  }
 }
 
 function closeSyncProgressWindow() {
@@ -9247,6 +9253,12 @@ let userSyncDebounceTimer = null;
 function scheduleDebouncedSyncPush() {
   clearTimeout(userSyncDebounceTimer);
   userSyncDebounceTimer = setTimeout(() => {
+    // Startup sync is already running; do not queue a second full pass for
+    // changes that the startup sync itself just applied.
+    if (startupSync && typeof startupSync.isRunning === 'function' && startupSync.isRunning()) {
+      scheduleDebouncedSyncPush();
+      return;
+    }
     syncEngine.syncNow().catch(() => {});
   }, 400);
 }
@@ -10634,7 +10646,7 @@ app.whenReady().then(async () => {
   configureSession(session.defaultSession, true);
 
   // Load any installed Chrome extensions into the default session before tabs open
-  try { startupWindow.setStatus({ subtitle: t('startup_loading_extensions'), status: t('startup_status_loading') }); } catch (e) {}
+  try { startupWindow.setStatus({ subtitle: t('startup_loading_extensions'), status: t('startup_status_loading'), progress: { indeterminate: true, canCancel: false, percent: null } }); } catch (e) {}
   try {
     await extensionHost.init();
     // Container tabs render in their own session, so each one needs the same
@@ -10665,11 +10677,25 @@ app.whenReady().then(async () => {
     console.error('Failed to initialize extension host:', e && e.message);
   }
 
-  try { startupWindow.setStatus({ subtitle: t('startup_preparing_interface'), status: t('startup_status_ready') }); } catch (e) {}
+  try { startupWindow.setStatus({ subtitle: t('startup_preparing_interface'), status: t('startup_status_ready'), progress: { indeterminate: true, canCancel: false, percent: null } }); } catch (e) {}
 
   // The helper resolves even when the CDM cannot be installed, so an offline
   // first launch still opens the browser.
   await widevineComponentsReady;
+
+  // A linked computer updates its synced data while the startup loading screen
+  // is still up, so the browser never opens with an older copy. A failure,
+  // cancel, or timeout opens the app anyway and sync keeps trying later.
+  try {
+    await startupSync.run();
+  } catch (e) {}
+  try {
+    startupWindow.setStatus({
+      subtitle: t('startup_preparing_interface'),
+      status: t('startup_status_ready'),
+      progress: { indeterminate: true, canCancel: false, percent: null }
+    });
+  } catch (e) {}
 
   // A fresh profile walks through setup in its own window; a profile that has
   // already been configured opens the browser directly.

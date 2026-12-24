@@ -43,7 +43,7 @@ function createStartupWindow({ app, BrowserWindow }) {
 
     const winRef = new BrowserWindow({
       width: 460,
-      height: 296,
+      height: 336,
       frame: false,
       transparent: true,
       resizable: false,

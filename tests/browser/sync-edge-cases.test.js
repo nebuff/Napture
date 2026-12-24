@@ -447,7 +447,7 @@ describe('Napture Sync edge cases', () => {
     const b = makeClient(server, 'B');
     await firstSync(a, b);
 
-    a.setHistory(Array.from({ length: 150 }, (_, i) => ({
+    a.setHistory(Array.from({ length: 520 }, (_, i) => ({
       url: `https://page${i}.example`, title: `Page ${i}`, favicon_url: '', visit_count: 1, last_visited_timestamp: 1000 + i
     })));
     await a.engine.syncNow();
@@ -468,10 +468,10 @@ describe('Napture Sync edge cases', () => {
     server.setIntercept(null);
     const retry = await b.engine.syncNow();
     expect(retry.ok).toBe(true);
-    expect(b.getHistory()).toHaveLength(150);
-    expect(new Set(b.getHistory().map((row) => row.url)).size).toBe(150);
+    expect(b.getHistory()).toHaveLength(520);
+    expect(new Set(b.getHistory().map((row) => row.url)).size).toBe(520);
     expect(b.settings.sync_confirm_pending).toBe(false);
-  });
+  }, 20000);
 
   test('skips a piece that fails to decrypt and applies the rest', async () => {
     const a = makeClient(server, 'A');

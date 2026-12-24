@@ -171,14 +171,19 @@ function makeClient(server, name, options = {}) {
   let history = [];
   let extensions = [];
   let timestamp = 1000000;
+  const counters = { setSetting: {}, replaceBookmarks: 0, replacePinned: 0, replaceHistory: 0, upsertHistoryEntries: 0 };
   const deps = {
     getSetting: (key, fallback) => (Object.prototype.hasOwnProperty.call(settings, key) && settings[key] !== undefined ? settings[key] : fallback),
-    setSetting: (key, value) => { settings[key] = value === undefined ? null : JSON.parse(JSON.stringify(value)); return true; },
+    setSetting: (key, value) => {
+      counters.setSetting[key] = (counters.setSetting[key] || 0) + 1;
+      settings[key] = value === undefined ? null : JSON.parse(JSON.stringify(value));
+      return true;
+    },
     getAllSettings: () => JSON.parse(JSON.stringify(settings)),
     listHistory: () => history.map((row) => ({ ...row })),
-    replaceHistory: (rows) => { history = rows.map((row) => ({ ...row })); },
-    replaceBookmarks: (tree) => { settings.bookmarks_tree = JSON.parse(JSON.stringify(tree)); },
-    replacePinned: (pins) => { settings.pinned_sites_sync = JSON.parse(JSON.stringify(pins)); },
+    replaceHistory: (rows) => { counters.replaceHistory += 1; history = rows.map((row) => ({ ...row })); },
+    replaceBookmarks: (tree) => { counters.replaceBookmarks += 1; settings.bookmarks_tree = JSON.parse(JSON.stringify(tree)); },
+    replacePinned: (pins) => { counters.replacePinned += 1; settings.pinned_sites_sync = JSON.parse(JSON.stringify(pins)); },
     listExtensions: () => extensions.map((ext) => ({ ...ext })),
     applyExtensionsList: (list) => { extensions = list.map((ext) => ({ ...ext })); },
     fetch: server.fetch,
@@ -191,6 +196,7 @@ function makeClient(server, name, options = {}) {
     engine,
     settings,
     deps,
+    counters,
     name,
     getHistory: () => history,
     setHistory: (rows) => { history = rows; },

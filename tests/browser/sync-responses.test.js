@@ -107,7 +107,7 @@ describe('Napture Sync response validation', () => {
     const b = makeClient(server, 'B');
     a.settings.theme = 'dark';
     await firstSync(a, b);
-    a.setHistory(Array.from({ length: 101 }, (_, i) => ({
+    a.setHistory(Array.from({ length: 501 }, (_, i) => ({
       url: `https://limit${i}.example`,
       title: `Limit ${i}`,
       favicon_url: '',
@@ -118,7 +118,7 @@ describe('Napture Sync response validation', () => {
 
     const since = b.settings.sync_applied_number;
     const pieces = piecesFrom(a, server).filter((piece) => piece.number > since);
-    expect(pieces.length).toBe(101);
+    expect(pieces.length).toBe(501);
     let firstGet = true;
     server.setIntercept(async (info) => {
       if (firstGet && info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
@@ -139,9 +139,9 @@ describe('Napture Sync response validation', () => {
     const retry = await b.engine.syncNow();
     expect(retry.ok).toBe(true);
     const urls = b.getHistory().map((row) => row.url);
-    expect(urls).toHaveLength(101);
+    expect(urls).toHaveLength(501);
     expect(urls).toContain('https://limit0.example');
-    expect(urls).toContain('https://limit100.example');
+    expect(urls).toContain('https://limit500.example');
   });
 
   test('rejects an unbounded total and keeps local state', async () => {
@@ -179,7 +179,7 @@ describe('Napture Sync response validation', () => {
     const b = makeClient(server, 'B');
     a.settings.theme = 'dark';
     await firstSync(a, b);
-    a.setHistory(Array.from({ length: 150 }, (_, i) => ({
+    a.setHistory(Array.from({ length: 520 }, (_, i) => ({
       url: `https://total${i}.example`,
       title: `Total ${i}`,
       favicon_url: '',
@@ -190,21 +190,21 @@ describe('Napture Sync response validation', () => {
 
     const since = b.settings.sync_applied_number;
     const pieces = piecesFrom(a, server).filter((piece) => piece.number > since);
-    expect(pieces.length).toBe(150);
+    expect(pieces.length).toBe(520);
     let getCount = 0;
     server.setIntercept(async (info) => {
       if (info.method === 'POST' && /\/entries\/pull$/.test(info.pathname)) {
         getCount += 1;
         if (getCount === 1) {
           return server.jsonResponse(200, {
-            entries: pieces.slice(0, 100),
+            entries: pieces.slice(0, 500),
             hasMore: true,
             lastEntryNumber: 500000
           });
         }
         if (getCount === 2) {
           return server.jsonResponse(200, {
-            entries: pieces.slice(100),
+            entries: pieces.slice(500),
             hasMore: false,
             lastEntryNumber: pieces[pieces.length - 1].number
           });
@@ -217,10 +217,10 @@ describe('Napture Sync response validation', () => {
     expect(res.ok).toBe(true);
     expect(getCount).toBe(2);
     const urls = b.getHistory().map((row) => row.url);
-    expect(urls).toHaveLength(150);
+    expect(urls).toHaveLength(520);
     expect(urls).toContain('https://total0.example');
-    expect(urls).toContain('https://total149.example');
-  });
+    expect(urls).toContain('https://total519.example');
+  }, 20000);
 
   test('stops a first sync receive when the staged entry limit is hit', async () => {
     const a = makeClient(server, 'A');

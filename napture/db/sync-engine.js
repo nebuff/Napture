@@ -38,7 +38,9 @@ const FIRST_SYNC_ENTRY_BATCH = 100;
 const FIRST_SYNC_HISTORY_PAGE = 500;
 const FIRST_SYNC_DECRYPT_CHUNK = 50;
 const ENTRY_BATCH_LIMIT = 100;
+const PULL_PAGE_LIMIT = 500;
 const ENTRY_BATCH_MAX_BYTES = 4 * 1024 * 1024;
+const BACKGROUND_SYNC_INTERVAL_MS = 15000;
 const SERVER_BODY_LIMIT_BYTES = 8 * 1024 * 1024;
 const FIRST_SYNC_RESUME_VERSION = 1;
 const MAX_ENTRY_NUMBER = 100000000;
@@ -586,6 +588,9 @@ function createSyncEngine(deps = {}) {
   let activeFirstSync = false;
   let firstSyncCanceled = false;
   let firstSyncAbort = null;
+  let activeNormalSync = false;
+  let normalSyncCanceled = false;
+  let normalSyncAbort = null;
   let firstSyncStagedStats = { entries: 0, bytes: 0 };
   const maxEntryNumber = Number.isInteger(deps.maxEntryNumber) && deps.maxEntryNumber > 0
     ? deps.maxEntryNumber
@@ -1270,18 +1275,13 @@ function createSyncEngine(deps = {}) {
   // removing the node from its old place and inserting it at that index.
   // Rebuilding the whole tree on each entry would renumber the siblings before
   // the other move entries arrive and lose the new order.
-  function applyBookmarkEntry(itemId, value) {
-    const tree = buildBookmarkTree(collectBookmarkNodes());
+  function mutateBookmarkTree(tree, itemId, value) {
     if (value === null || value === undefined) {
       const found = findBookmarkNode(tree, itemId);
       if (found) found.list.splice(found.index, 1);
-      replaceBookmarks(tree);
       return;
     }
-    if (typeof value !== 'object') {
-      replaceBookmarks(tree);
-      return;
-    }
+    if (typeof value !== 'object') return;
     const isFolder = value.type === 'folder';
     const id = typeof value.id === 'string' && value.id ? value.id : itemId;
     const existing = findBookmarkNode(tree, id);
@@ -1323,17 +1323,26 @@ function createSyncEngine(deps = {}) {
       ? Math.max(0, Math.min(targetList.length, Math.floor(rawIndex)))
       : targetList.length;
     targetList.splice(insertAt, 0, item);
+  }
+
+  function applyBookmarkEntry(itemId, value) {
+    const tree = buildBookmarkTree(collectBookmarkNodes());
+    mutateBookmarkTree(tree, itemId, value);
     replaceBookmarks(tree);
   }
 
-  function applyPinnedEntry(itemId, value) {
-    const list = collectPinnedList().filter((pin) => pin.url !== itemId);
+  function mergePinnedList(list, itemId, value) {
+    const next = list.filter((pin) => pin.url !== itemId);
     if (value !== null && value !== undefined && typeof value === 'object') {
-      const pin = normalizePin({ ...value, url: value.url || itemId }, Number.isFinite(Number(value.index)) ? Number(value.index) : list.length);
-      if (pin) list.push(pin);
+      const pin = normalizePin({ ...value, url: value.url || itemId }, Number.isFinite(Number(value.index)) ? Number(value.index) : next.length);
+      if (pin) next.push(pin);
     }
-    list.sort((a, b) => (a.index || 0) - (b.index || 0));
-    replacePinned(list.map((pin, index) => ({ ...pin, index })));
+    next.sort((a, b) => (a.index || 0) - (b.index || 0));
+    return next.map((pin, index) => ({ ...pin, index }));
+  }
+
+  function applyPinnedEntry(itemId, value) {
+    replacePinned(mergePinnedList(collectPinnedList(), itemId, value));
   }
 
   function applyHistoryEntry(itemId, value) {
@@ -1411,50 +1420,101 @@ function createSyncEngine(deps = {}) {
     return cookie;
   }
 
-  async function applyEntry(entry, number, options = {}) {
+  // One context collects every write from one pull page so the page is applied
+  // with a single settings write, one bookmark tree write and one baseline
+  // update instead of one per entry. Entry checks stay the same as applyEntry.
+  function createApplyContext(options = {}) {
+    return {
+      versions: get(KEYS.itemVersions, {}) || {},
+      versionsChanged: false,
+      checkVersions: options.fromRemote !== false,
+      baselineUpdates: new Map(),
+      updates: null,
+      bookmarks: null,
+      pinned: null,
+      historyRows: []
+    };
+  }
+
+  function addContextUpdate(ctx, update) {
+    if (!ctx.updates) ctx.updates = {};
+    for (const [key, value] of Object.entries(update)) {
+      if (value === null || value === undefined) continue;
+      if (key === 'importedSettings') {
+        ctx.updates.importedSettings = Object.assign({}, ctx.updates.importedSettings || {}, value);
+      } else if (key === 'importedHistory') {
+        ctx.updates.importedHistory = (ctx.updates.importedHistory || []).concat(value);
+      } else {
+        ctx.updates[key] = value;
+      }
+    }
+  }
+
+  async function applyEntryToContext(entry, number, ctx) {
     if (!entry || typeof entry !== 'object' || typeof entry.kind !== 'string' || typeof entry.itemId !== 'string') {
       return { applied: false, reason: 'bad_entry' };
     }
-    if (entry.kind === 'snapshot') {
-      await applySnapshot(entry.value, number);
-      return { applied: true, snapshot: true };
-    }
     const key = itemKey(entry);
-    const versions = get(KEYS.itemVersions, {}) || {};
-    if (options.fromRemote !== false) {
+    const versions = ctx.versions;
+    if (ctx.checkVersions) {
       const current = versions[key];
       if (typeof current === 'number') {
         if (current > number) return { applied: false, reason: 'conflict_lost' };
         if (current === number) return { applied: false, reason: 'duplicate' };
       }
     }
-    let applied = true;
     let baselineValue = null;
     switch (entry.kind) {
-      case 'settings':
+      case 'settings': {
         if (!isSyncableSettingKey(entry.itemId)) return { applied: false, reason: 'protected' };
-        {
-          const clean = sanitizeSettingValue(entry.itemId, entry.value);
-          set(entry.itemId, clean);
-          baselineValue = clean;
-          notify({ importedSettings: { [entry.itemId]: clean } });
+        const clean = sanitizeSettingValue(entry.itemId, entry.value);
+        set(entry.itemId, clean);
+        baselineValue = clean;
+        addContextUpdate(ctx, { importedSettings: { [entry.itemId]: clean } });
+        break;
+      }
+      case 'bookmarks': {
+        if (!ctx.bookmarks) ctx.bookmarks = { tree: buildBookmarkTree(collectBookmarkNodes()), touched: new Set() };
+        mutateBookmarkTree(ctx.bookmarks.tree, entry.itemId, entry.value);
+        ctx.bookmarks.touched.add(entry.itemId);
+        if (entry.value && typeof entry.value === 'object' && typeof entry.value.id === 'string' && entry.value.id) {
+          ctx.bookmarks.touched.add(entry.value.id);
         }
         break;
-      case 'bookmarks':
-        applyBookmarkEntry(entry.itemId, entry.value);
-        baselineValue = collectBookmarkNodes().get(entry.itemId) || null;
-        notify({ importedBookmarks: get('bookmarks_tree', []) });
+      }
+      case 'pinned': {
+        if (!ctx.pinned) ctx.pinned = { list: collectPinnedList(), touched: new Set() };
+        ctx.pinned.list = mergePinnedList(ctx.pinned.list, entry.itemId, entry.value);
+        ctx.pinned.touched.add(entry.itemId);
         break;
-      case 'pinned':
-        applyPinnedEntry(entry.itemId, entry.value);
-        baselineValue = entry.value === null || entry.value === undefined ? null : normalizePin({ ...entry.value, url: entry.value.url || entry.itemId }, 0);
-        notify({ importedPinnedSites: get('pinned_sites_sync', []) });
+      }
+      case 'history': {
+        if (entry.value !== null && entry.value !== undefined && typeof entry.value === 'object') {
+          const row = normalizeHistoryItem({ ...entry.value, url: entry.value.url || entry.itemId });
+          if (row) {
+            if (typeof deps.upsertHistoryEntries === 'function') {
+              ctx.historyRows.push(row);
+            } else if (typeof deps.upsertHistoryEntry === 'function') {
+              deps.upsertHistoryEntry(row);
+            } else {
+              const list = collectHistoryList().filter((item) => item.url !== entry.itemId);
+              list.push(row);
+              replaceHistory(list);
+            }
+            baselineValue = row;
+            addContextUpdate(ctx, { importedHistory: [entry.value] });
+            break;
+          }
+        }
+        if (typeof deps.deleteHistoryByUrl === 'function') {
+          deps.deleteHistoryByUrl(entry.itemId);
+        } else {
+          const list = collectHistoryList().filter((row) => row.url !== entry.itemId);
+          replaceHistory(list);
+        }
+        baselineValue = null;
         break;
-      case 'history':
-        applyHistoryEntry(entry.itemId, entry.value);
-        baselineValue = entry.value === null || entry.value === undefined ? null : normalizeHistoryItem({ ...entry.value, url: entry.value.url || entry.itemId });
-        notify({ importedHistory: [entry.value].filter(Boolean) });
-        break;
+      }
       case 'extensions':
         return { applied: false, reason: 'local_only' };
       case 'cookies': {
@@ -1466,14 +1526,51 @@ function createSyncEngine(deps = {}) {
         break;
       }
       default:
-        applied = false;
-        break;
+        return { applied: false, reason: 'unknown_kind' };
     }
-    if (!applied) return { applied: false, reason: 'unknown_kind' };
     versions[key] = number;
-    set(KEYS.itemVersions, versions);
-    updateBaselineEntries(new Map([[key, baselineValue]]));
+    ctx.versionsChanged = true;
+    ctx.baselineUpdates.set(key, baselineValue);
     return { applied: true };
+  }
+
+  function finalizeApplyContext(ctx) {
+    if (!ctx) return;
+    if (ctx.historyRows.length > 0 && typeof deps.upsertHistoryEntries === 'function') {
+      try { deps.upsertHistoryEntries(ctx.historyRows); } catch (e) {}
+      ctx.historyRows = [];
+    }
+    if (ctx.bookmarks) {
+      const tree = ctx.bookmarks.tree;
+      replaceBookmarks(tree);
+      const nodes = flattenBookmarkTree(tree);
+      for (const id of ctx.bookmarks.touched) {
+        ctx.baselineUpdates.set('bookmarks:' + id, nodes.get(id) || null);
+      }
+      addContextUpdate(ctx, { importedBookmarks: tree });
+    }
+    if (ctx.pinned) {
+      replacePinned(ctx.pinned.list);
+      for (const id of ctx.pinned.touched) {
+        const pin = ctx.pinned.list.find((item) => item.url === id) || null;
+        ctx.baselineUpdates.set('pinned:' + id, pin);
+      }
+      addContextUpdate(ctx, { importedPinnedSites: ctx.pinned.list });
+    }
+    if (ctx.versionsChanged) set(KEYS.itemVersions, ctx.versions);
+    if (ctx.baselineUpdates.size > 0) updateBaselineEntries(ctx.baselineUpdates);
+    if (ctx.updates) notify(ctx.updates);
+  }
+
+  async function applyEntry(entry, number, options = {}) {
+    if (entry && typeof entry === 'object' && entry.kind === 'snapshot') {
+      await applySnapshot(entry.value, number);
+      return { applied: true, snapshot: true };
+    }
+    const ctx = createApplyContext(options);
+    const result = await applyEntryToContext(entry, number, ctx);
+    if (result.applied) finalizeApplyContext(ctx);
+    return result;
   }
 
   function captureLocalChanges() {
@@ -1506,7 +1603,7 @@ function createSyncEngine(deps = {}) {
     return added;
   }
 
-  async function pushOutbox() {
+  async function pushOutbox(options = {}) {
     const pairId = get(KEYS.pairId, null);
     const keyHex = get(KEYS.key, null);
     if (!pairId || !keyHex) return { pushed: 0, reason: 'not_linked' };
@@ -1532,7 +1629,12 @@ function createSyncEngine(deps = {}) {
     let pushed = 0;
     const allNumbers = [];
     for (const batch of batches) {
-      const res = await postEncryptedEntries(pairId, keyHex, deviceId, batch);
+      if (options.isCanceled && options.isCanceled()) {
+        const canceledError = new Error('Sync canceled');
+        canceledError.canceled = true;
+        throw canceledError;
+      }
+      const res = await postEncryptedEntries(pairId, keyHex, deviceId, batch, { signal: options.signal });
       if (res.unlinked) return { pushed, unlinked: true, numbers: allNumbers, tooLarge };
       if (res.relinkRequired) return { pushed, relinkRequired: true, numbers: allNumbers, tooLarge };
       const numbers = Array.isArray(res.numbers) ? res.numbers : [];
@@ -1613,27 +1715,40 @@ function createSyncEngine(deps = {}) {
     return numbers;
   }
 
-  async function pullEntries() {
+  async function pullEntries(options = {}) {
     const pairId = get(KEYS.pairId, null);
     const keyHex = get(KEYS.key, null);
     if (!pairId || !keyHex) return { pulled: 0, reason: 'not_linked' };
     const deviceId = getDeviceId();
     let since = Number(get(KEYS.appliedNumber, 0)) || 0;
+    const startSince = since;
     const confirmWasPending = get(KEYS.confirmPending, false) === true;
+    const limit = PULL_PAGE_LIMIT;
+    const signal = options.signal;
     let hadEntries = false;
     let pulled = 0;
     let skipped = 0;
+    let processed = 0;
+    let totalKnown = null;
+    const isCanceled = typeof options.isCanceled === 'function' ? options.isCanceled : () => false;
     while (true) {
-      const res = await pairRequest('entries/pull', { since, limit: ENTRY_BATCH_LIMIT });
+      if (isCanceled()) {
+        const canceledError = new Error('Sync canceled');
+        canceledError.canceled = true;
+        throw canceledError;
+      }
+      const res = await pairRequest('entries/pull', { since, limit }, { signal });
       if (res.unlinked) return { pulled, skipped, unlinked: true };
       if (res.relinkRequired) return { pulled, relinkRequired: true };
-      const page = validateEntriesPage(res.json, { since, limit: ENTRY_BATCH_LIMIT });
+      const page = validateEntriesPage(res.json, { since, limit });
       const pieces = page.pieces;
+      if (pieces.length > 0) totalKnown = Math.max(processed, page.serverLast - startSince);
       if (pieces.length === 0) break;
       let progressed = false;
       hadEntries = true;
       setKnownEntryNumber(page.serverLast);
       set(KEYS.confirmPending, true);
+      let ctx = createApplyContext({ fromRemote: true });
       for (const piece of pieces) {
         const decrypted = syncCrypto.decryptEntryDetailed(piece.data, keyHex, { pairId, number: piece.number });
         if (!decrypted.ok) {
@@ -1642,6 +1757,8 @@ function createSyncEngine(deps = {}) {
         } else {
           const payload = decrypted.payload;
           if (payload.kind === 'snapshot') {
+            finalizeApplyContext(ctx);
+            ctx = createApplyContext({ fromRemote: true });
             const appliedSnapshot = await applySnapshot(payload.value, piece.number);
             if (appliedSnapshot !== false) pulled += 1;
             else {
@@ -1649,7 +1766,7 @@ function createSyncEngine(deps = {}) {
               logSkippedEntry(piece.number, 'already applied');
             }
           } else {
-            const result = await applyEntry(payload, piece.number, { fromRemote: true });
+            const result = await applyEntryToContext(payload, piece.number, ctx);
             if (result && result.applied) pulled += 1;
             else {
               skipped += 1;
@@ -1658,12 +1775,31 @@ function createSyncEngine(deps = {}) {
           }
         }
         since = piece.number;
-        set(KEYS.appliedNumber, since);
+        processed += 1;
         progressed = true;
+      }
+      finalizeApplyContext(ctx);
+      set(KEYS.appliedNumber, since);
+      if (typeof options.onProgress === 'function') {
+        try {
+          const done = totalKnown && totalKnown > 0 ? Math.min(processed, totalKnown) : processed;
+          options.onProgress({
+            stage: 'download',
+            stageLabel: 'Updating',
+            title: 'Updating synced data',
+            activity: totalKnown && totalKnown > 0
+              ? `Updating items ${done} of ${totalKnown}…`
+              : `Updating items ${done}…`,
+            done,
+            total: totalKnown && totalKnown > 0 ? totalKnown : null,
+            isComplete: false,
+            canceled: false
+          });
+        } catch (e) {}
       }
       // Stop when the page is short, or when the server returned no new
       // numbers (so a repeated page cannot loop forever).
-      if (!progressed || pieces.length < ENTRY_BATCH_LIMIT) break;
+      if (!progressed || pieces.length < limit) break;
     }
     // An empty pull needs no confirm call. This saves one round trip on every
     // idle sync while still retrying a confirm that failed earlier.
@@ -2464,6 +2600,22 @@ function createSyncEngine(deps = {}) {
     return { canceled: true };
   }
 
+  function cancelNormalSync() {
+    if (!activeNormalSync) return { canceled: false };
+    normalSyncCanceled = true;
+    if (normalSyncAbort) {
+      try { normalSyncAbort.abort(); } catch (e) {}
+    }
+    emitProgress({ activity: 'Canceling…', canceling: true });
+    return { canceled: true };
+  }
+
+  function cancelSync() {
+    const first = cancelFirstSync();
+    if (first && first.canceled) return first;
+    return cancelNormalSync();
+  }
+
   function setIssue(issue) {
     set(KEYS.lastIssue, issue || null);
   }
@@ -2504,15 +2656,45 @@ function createSyncEngine(deps = {}) {
       return { ok: false, needsFirstSyncChoice: true };
     }
     try {
+      activeNormalSync = true;
+      normalSyncCanceled = false;
+      normalSyncAbort = typeof AbortController === 'function' ? new AbortController() : null;
+      const signal = normalSyncAbort ? normalSyncAbort.signal : undefined;
+      const isCanceled = () => normalSyncCanceled;
+      emitProgress({
+        stage: 'scanning',
+        stageLabel: 'Checking',
+        title: 'Checking for changes',
+        activity: 'Looking for changes on this computer…',
+        done: 0,
+        total: null,
+        isComplete: false,
+        canceled: false
+      });
       if (hasCookiesSync()) await refreshLocalCookies();
+      if (isCanceled()) {
+        const canceledError = new Error('Sync canceled');
+        canceledError.canceled = true;
+        throw canceledError;
+      }
       captureLocalChanges();
-      const push = await pushOutbox();
+      emitProgress({
+        stage: 'upload',
+        stageLabel: 'Sending',
+        title: 'Sending your changes',
+        activity: 'Sending local changes…',
+        done: 0,
+        total: null,
+        isComplete: false,
+        canceled: false
+      });
+      const push = await pushOutbox({ signal, isCanceled });
       if (push.unlinked) return { ok: false, unlinked: true };
       if (push.relinkRequired) {
         setIssue({ type: 'relink' });
         return { ok: false, relinkRequired: true, error: 'Link this computer again.' };
       }
-      const pull = await pullEntries();
+      const pull = await pullEntries({ signal, isCanceled, onProgress: (update) => emitProgress(update) });
       if (pull.unlinked) return { ok: false, unlinked: true };
       if (pull.relinkRequired) {
         setIssue({ type: 'relink' });
@@ -2520,8 +2702,37 @@ function createSyncEngine(deps = {}) {
       }
       setIssue(null);
       set(KEYS.lastError, null);
+      const summary = push.pushed > 0 || pull.pulled > 0
+        ? `Synced ${push.pushed} sent and ${pull.pulled} received items.`
+        : 'Everything is up to date.';
+      emitProgress({
+        stage: 'done',
+        stageLabel: 'Done',
+        title: 'Sync complete',
+        activity: summary,
+        summary,
+        done: push.pushed + pull.pulled,
+        total: push.pushed + pull.pulled,
+        isComplete: true,
+        canceled: false
+      });
       return { ok: true, push, pull };
     } catch (e) {
+      if (e && (e.canceled || normalSyncCanceled)) {
+        const summary = 'Sync stopped. Napture will try again later.';
+        emitProgress({
+          stage: 'canceled',
+          stageLabel: 'Canceled',
+          title: 'Sync stopped',
+          activity: summary,
+          summary,
+          done: 0,
+          total: null,
+          isComplete: true,
+          canceled: true
+        });
+        return { ok: false, canceled: true };
+      }
       if (e && e.unlinked) {
         set(KEYS.lastError, null);
         return { ok: false, unlinked: true };
@@ -2532,6 +2743,18 @@ function createSyncEngine(deps = {}) {
       setIssue(relinkRequired ? { type: 'relink' } : (network ? { type: 'temporary', network: true } : { type: 'temporary' }));
       const message = (e && e.message) || 'Sync failed';
       set(KEYS.lastError, message);
+      emitProgress({
+        stage: 'error',
+        stageLabel: 'Failed',
+        title: 'Sync failed',
+        activity: message,
+        summary: message,
+        done: 0,
+        total: null,
+        isComplete: true,
+        canceled: false,
+        error: true
+      });
       return {
         ok: false,
         error: message,
@@ -2542,6 +2765,9 @@ function createSyncEngine(deps = {}) {
         network,
         unlinked: false
       };
+    } finally {
+      activeNormalSync = false;
+      normalSyncAbort = null;
     }
   }
 
@@ -2788,7 +3014,7 @@ function createSyncEngine(deps = {}) {
     onlineProvider = typeof fn === 'function' ? fn : null;
   }
 
-  function startBackgroundSync(intervalMs = 4000) {
+  function startBackgroundSync(intervalMs = BACKGROUND_SYNC_INTERVAL_MS) {
     if (backgroundTimer) return;
     backgroundTimer = setInterval(() => {
       try {
@@ -2859,6 +3085,8 @@ function createSyncEngine(deps = {}) {
     setOnlineProvider,
     checkHealth,
     cancelFirstSync,
+    cancelNormalSync,
+    cancelSync,
     getFirstSyncProgress: () => lastProgress,
     getFirstSyncStaged: () => ({ ...firstSyncStagedStats }),
     setFirstSyncProgressListener: (fn) => { progressListener = typeof fn === 'function' ? fn : () => {}; },
@@ -2908,6 +3136,10 @@ function createDefaultEngine() {
       const db = require('./history');
       if (typeof db.upsertHistoryRows === 'function') db.upsertHistoryRows([row]);
     },
+    upsertHistoryEntries: (rows) => {
+      const db = require('./history');
+      if (typeof db.upsertHistoryRows === 'function') db.upsertHistoryRows(rows);
+    },
     deleteHistoryByUrl: (url) => {
       const db = require('./history');
       if (typeof db.deleteHistoryByUrl === 'function') db.deleteHistoryByUrl(url);
@@ -2953,6 +3185,8 @@ module.exports = {
   KEYS,
   SYNCABLE_SETTING_KEYS,
   MAX_ENTRY_NUMBER,
+  PULL_PAGE_LIMIT,
+  BACKGROUND_SYNC_INTERVAL_MS,
   FIRST_SYNC_MAX_STAGED_ENTRIES,
   FIRST_SYNC_MAX_STAGED_BYTES,
   PROTECTED_SETTING_KEYS,
