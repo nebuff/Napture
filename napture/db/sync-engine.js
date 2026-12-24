@@ -1252,42 +1252,78 @@ function createSyncEngine(deps = {}) {
     return true;
   }
 
-  function applyBookmarkEntry(itemId, value) {
-    const nodes = collectBookmarkNodes();
-    if (value === null || value === undefined) {
-      const removing = new Set([itemId]);
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const node of nodes.values()) {
-          if (node.parentId && removing.has(node.parentId) && !removing.has(node.id)) {
-            removing.add(node.id);
-            changed = true;
-          }
-        }
+  function findBookmarkNode(list, id) {
+    if (!Array.isArray(list)) return null;
+    for (let index = 0; index < list.length; index++) {
+      const item = list[index];
+      if (!item || typeof item !== 'object') continue;
+      if (item.id === id) return { item, list, index };
+      if (Array.isArray(item.children)) {
+        const found = findBookmarkNode(item.children, id);
+        if (found) return found;
       }
-      for (const id of removing) nodes.delete(id);
-    } else if (typeof value === 'object') {
-      const isFolder = value.type === 'folder';
-      const id = typeof value.id === 'string' && value.id ? value.id : itemId;
-      const node = {
-        id,
-        type: isFolder ? 'folder' : 'link',
-        title: value.title || (isFolder ? 'Folder' : 'Bookmark'),
-        parentId: typeof value.parentId === 'string' && value.parentId ? value.parentId : null,
-        index: Number.isFinite(Number(value.index)) ? Number(value.index) : 0
-      };
-      if (!isFolder) {
-        node.url = value.url || '';
-        node.favicon = value.favicon || null;
-        if (value.dateAdded) node.dateAdded = value.dateAdded;
-        const containerId = sanitizeContainerId(value.containerId);
-        if (containerId) node.containerId = containerId;
-      }
-      if (node.parentId === id) node.parentId = null;
-      nodes.set(id, node);
     }
-    replaceBookmarks(buildBookmarkTree(nodes));
+    return null;
+  }
+
+  // Placement travels as a parent id and a sibling index. Apply one entry by
+  // removing the node from its old place and inserting it at that index.
+  // Rebuilding the whole tree on each entry would renumber the siblings before
+  // the other move entries arrive and lose the new order.
+  function applyBookmarkEntry(itemId, value) {
+    const tree = buildBookmarkTree(collectBookmarkNodes());
+    if (value === null || value === undefined) {
+      const found = findBookmarkNode(tree, itemId);
+      if (found) found.list.splice(found.index, 1);
+      replaceBookmarks(tree);
+      return;
+    }
+    if (typeof value !== 'object') {
+      replaceBookmarks(tree);
+      return;
+    }
+    const isFolder = value.type === 'folder';
+    const id = typeof value.id === 'string' && value.id ? value.id : itemId;
+    const existing = findBookmarkNode(tree, id);
+    const existingChildren = existing && Array.isArray(existing.item.children) ? existing.item.children : [];
+    if (existing) existing.list.splice(existing.index, 1);
+    let item;
+    if (isFolder) {
+      item = {
+        id,
+        type: 'folder',
+        title: value.title || 'Folder',
+        children: existingChildren
+      };
+    } else {
+      item = {
+        id,
+        type: 'link',
+        title: value.title || 'Bookmark',
+        url: value.url || '',
+        favicon: value.favicon || null
+      };
+      if (value.dateAdded) item.dateAdded = value.dateAdded;
+      const containerId = sanitizeContainerId(value.containerId);
+      if (containerId) item.containerId = containerId;
+    }
+    let targetList = tree;
+    let parentId = typeof value.parentId === 'string' && value.parentId ? value.parentId : null;
+    if (parentId === id) parentId = null;
+    if (parentId) {
+      const parent = findBookmarkNode(tree, parentId);
+      if (parent && (parent.item.type === 'folder' || Array.isArray(parent.item.children))) {
+        if (!Array.isArray(parent.item.children)) parent.item.children = [];
+        parent.item.type = 'folder';
+        targetList = parent.item.children;
+      }
+    }
+    const rawIndex = Number(value.index);
+    const insertAt = Number.isFinite(rawIndex)
+      ? Math.max(0, Math.min(targetList.length, Math.floor(rawIndex)))
+      : targetList.length;
+    targetList.splice(insertAt, 0, item);
+    replaceBookmarks(tree);
   }
 
   function applyPinnedEntry(itemId, value) {

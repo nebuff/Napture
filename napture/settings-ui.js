@@ -2706,13 +2706,6 @@ function buildSettingsPage(options = {}) {
         <!-- SECTION: Napture Sync -->
         <div class="section" id="sec-sync">
           <div class="section-header"><h2 class="section-title">${t('nav_sync')} <span class="beta-badge">Beta</span></h2></div>
-          <div class="card-group">
-            <div class="card-row">
-              <div class="row-info">
-                <div class="row-desc">Sync copies bookmarks, pinned sites, history, settings, containers, and cookies (including sign-in tokens). Everything is encrypted on this computer before upload.</div>
-              </div>
-            </div>
-          </div>
           <div id="sync-issue-notice" class="card-group" hidden>
             <div class="card-row">
               <div class="row-info">

@@ -506,6 +506,51 @@ describe('Napture Sync engine and conflicts', () => {
     expect(a.settings.pinned_sites_sync).toEqual([]);
   });
 
+  test('syncs bookmark placement: folder moves, sibling order, and nested folders', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.bookmarks_tree = [
+      { id: 'f-work', type: 'folder', title: 'Work', children: [
+        { id: 'b-docs', type: 'link', title: 'Docs', url: 'https://docs.example' }
+      ]},
+      { id: 'f-home', type: 'folder', title: 'Home', children: [] },
+      { id: 'b-two', type: 'link', title: 'Two', url: 'https://two.example' },
+      { id: 'b-three', type: 'link', title: 'Three', url: 'https://three.example' }
+    ];
+    await firstSync(a, b, server);
+
+    // Move a root bookmark into a folder.
+    a.settings.bookmarks_tree = [
+      { id: 'f-work', type: 'folder', title: 'Work', children: [
+        { id: 'b-docs', type: 'link', title: 'Docs', url: 'https://docs.example' },
+        { id: 'b-two', type: 'link', title: 'Two', url: 'https://two.example' }
+      ]},
+      { id: 'f-home', type: 'folder', title: 'Home', children: [] },
+      { id: 'b-three', type: 'link', title: 'Three', url: 'https://three.example' }
+    ];
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    expect(b.settings.bookmarks_tree.map((n) => n.id)).toEqual(['f-work', 'f-home', 'b-three']);
+    expect(b.settings.bookmarks_tree[0].children.map((n) => n.id)).toEqual(['b-docs', 'b-two']);
+
+    // Reorder root items and folder children, and move a folder into a folder.
+    a.settings.bookmarks_tree = [
+      { id: 'b-three', type: 'link', title: 'Three', url: 'https://three.example' },
+      { id: 'f-work', type: 'folder', title: 'Work', children: [
+        { id: 'f-home', type: 'folder', title: 'Home', children: [] },
+        { id: 'b-two', type: 'link', title: 'Two', url: 'https://two.example' },
+        { id: 'b-docs', type: 'link', title: 'Docs', url: 'https://docs.example' }
+      ]}
+    ];
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    expect(b.settings.bookmarks_tree.map((n) => n.id)).toEqual(['b-three', 'f-work']);
+    expect(b.settings.bookmarks_tree[1].children.map((n) => n.id)).toEqual(['f-home', 'b-two', 'b-docs']);
+    expect(b.settings.bookmarks_tree[1].children[0].children).toEqual([]);
+    // The receiving computer must not treat the applied placement as a local change.
+    expect(b.engine.captureLocalChanges()).toEqual([]);
+  });
+
   test('higher entry number wins when both computers edit the same item offline', async () => {
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');
