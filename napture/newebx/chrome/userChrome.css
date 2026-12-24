@@ -8813,15 +8813,6 @@ body.sidebar-collapsed #sidebar .panel-extensions-widget,
   flex-wrap: nowrap;
 }
 
-.panel-extensions-empty {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  color: var(--text-secondary);
-}
-
 /* Side page opened by a Custom Link configured to open in the sidebar. */
 .side-page {
   order: 0;

@@ -80,8 +80,10 @@ function loadInstaller(file, name) {
   const chrome = createChrome();
   const listeners = {};
   const timers = [];
+  const browser = {};
   const window = {
     chrome,
+    browser,
     __naptureExtensionTabs: bridge,
     addEventListener: jest.fn((event, handler) => { listeners[event] = handler; })
   };
@@ -96,7 +98,7 @@ function loadInstaller(file, name) {
   });
   vm.runInContext(`${code}\n${name}();`, context);
 
-  return { window, chrome, bridge, listeners, timers };
+  return { window, chrome, browser, bridge, listeners, timers };
 }
 
 const installers = [
@@ -138,7 +140,10 @@ function loadEarlyInstaller(file, { bridgeAvailable = true } = {}) {
 
 describe.each(installers)('%s early extension tabs bootstrap', (file) => {
   test('adds tabs.create before page scripts so the extension polyfill captures it', async () => {
-    const { chrome, bridge } = loadEarlyInstaller(file);
+    const { window, chrome, bridge } = loadEarlyInstaller(file);
+
+    expect(window.browser).toBe(window.chrome);
+    expect(window.browser.windows).toBe(chrome.windows);
 
     expect(typeof chrome.tabs.create).toBe('function');
     expect(typeof chrome.tabs.query).toBe('function');
@@ -743,6 +748,22 @@ describe('extension API shim for omitted APIs', () => {
     expect(chrome.browserAction).toBe(chrome.action);
   });
 
+  test('mirrors shimmed APIs onto Electron separate browser global', async () => {
+    const chrome = {
+      runtime: { id: 'test-extension', getURL: (p) => 'chrome-extension://test-extension' + p },
+      tabs: { onUpdated: { addListener: jest.fn() } },
+      action: { onClicked: { addListener: jest.fn() } }
+    };
+    const browser = { runtime: chrome.runtime, tabs: chrome.tabs };
+    const context = vm.createContext({ chrome, browser, Promise, Object, Proxy });
+
+    vm.runInContext(`${code}\ninstallExtensionApiShim();`, context);
+
+    expect(browser.windows).toBe(chrome.windows);
+    expect(browser.contextMenus).toBe(chrome.contextMenus);
+    expect(typeof browser.windows.onFocusChanged.addListener).toBe('function');
+  });
+
   // Electron ships a partial chrome.extension in workers; Dark Reader aborts
   // when isAllowedFileSchemeAccess is missing from it.
   test('completes a partially implemented chrome.extension', async () => {
@@ -827,6 +848,15 @@ describe.each(installers)('%s extension chrome shim', (file, name) => {
     expect(window.chrome.storage).toBe(chrome.storage);
     expect(window.chrome.i18n).toBe(chrome.i18n);
     expect(window.chrome.tabs.onUpdated).toBe(chrome.tabs.onUpdated);
+  });
+
+  test('mirrors repaired chrome onto the separate browser global', () => {
+    const { window, browser } = loadInstaller(file, name);
+
+    expect(window.browser).toBe(window.chrome);
+    expect(browser.windows).toBe(window.chrome.windows);
+    expect(typeof browser.tabs.create).toBe('function');
+    expect(typeof browser.windows.onFocusChanged.addListener).toBe('function');
   });
 
   test('rebuilds the wrapper after Electron replaces window.chrome', async () => {

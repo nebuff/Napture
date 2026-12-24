@@ -21,8 +21,7 @@ function catalog(extra = {}) {
       roblox-free-robux.com
       discord-nitro-gift.com
     `),
-    userDomains: extra.userDomains || [],
-    brands: extra.brands || netwatch.PROTECTED_BRANDS
+    userDomains: extra.userDomains || []
   });
 }
 
@@ -95,66 +94,53 @@ describe('NetWatch domain matching', () => {
   });
 });
 
-describe('NetWatch brand lookalike check', () => {
-  it('flags a brand name on another ending, including the roblox.com.ag example', () => {
+describe('NetWatch uses only the domain lists', () => {
+  it('does not flag a brand name inside another host unless the domain is listed', () => {
     const active = catalog();
+    for (const url of [
+      'https://amazon289317.com/',
+      'https://amazon-289317.com/',
+      'https://paypal-secure.com/login',
+      'https://discord.gift-nitro.example/',
+      'https://google.com.evil.example/',
+      'https://netflix-account.xyz/',
+      'https://github.io.evil.example/'
+    ]) {
+      expect(netwatch.checkUrl(url, active).suspicious).toBe(false);
+    }
+  });
+
+  it('flags a listed domain from the bundled list', () => {
+    const domains = netwatch.loadKnownDomains();
+    const active = netwatch.createCatalog({ knownDomains: domains, userDomains: [] });
     expect(netwatch.checkUrl('https://roblox.com.ag/', active)).toMatchObject({
-      suspicious: true, domain: 'roblox.com.ag', brand: 'roblox'
+      suspicious: true, reason: 'blocklist', domain: 'roblox.com.ag'
     });
-    expect(netwatch.checkUrl('https://paypal-secure.com/login', active)).toMatchObject({
-      suspicious: true, brand: 'paypal'
-    });
-    expect(netwatch.checkUrl('https://discord.gift-nitro.example/', active)).toMatchObject({
-      suspicious: true, brand: 'discord'
-    });
-    expect(netwatch.checkUrl('https://google.com.evil.example/', active)).toMatchObject({
-      suspicious: true, brand: 'google'
-    });
-    expect(netwatch.checkUrl('https://netflix-account.xyz/', active)).toMatchObject({
-      suspicious: true, reason: 'lookalike', brand: 'netflix'
-    });
-  });
-
-  it('accepts official brand domains and country domains', () => {
-    const active = catalog();
-    expect(netwatch.checkUrl('https://roblox.com/', active).suspicious).toBe(false);
-    expect(netwatch.checkUrl('https://www.roblox.com/', active).suspicious).toBe(false);
-    expect(netwatch.checkUrl('https://paypal.co.uk.example/', active).suspicious).toBe(true);
-    expect(netwatch.checkUrl('https://google.co.uk/', active).suspicious).toBe(false);
-    expect(netwatch.checkUrl('https://mail.google.com/', active).suspicious).toBe(false);
-  });
-
-  it('accepts GitHub Pages sites on github.io', () => {
-    const active = catalog();
-    expect(netwatch.checkUrl('https://oninross.github.io/', active).suspicious).toBe(false);
     expect(netwatch.checkUrl('https://pages.github.io/docs', active).suspicious).toBe(false);
-    expect(netwatch.checkUrl('https://github.io.evil.example/', active)).toMatchObject({
-      suspicious: true, reason: 'lookalike', brand: 'github'
-    });
   });
 
-  it('flags a user blocklist hit before the lookalike check', () => {
-    const active = catalog({ userDomains: ['roblox.com.ag'] });
-    expect(netwatch.checkUrl('https://roblox.com.ag/', active)).toMatchObject({
+  it('flags a user blocklist hit before the built-in list', () => {
+    const active = catalog({ userDomains: ['paypa1.com'] });
+    expect(netwatch.checkUrl('https://paypa1.com/', active)).toMatchObject({
       suspicious: true, reason: 'user-blocklist'
     });
   });
 });
 
 describe('NetWatch iframe check', () => {
-  it('blocks iframes on a known bad or lookalike domain', () => {
+  it('blocks iframes on a known bad domain', () => {
     const active = catalog();
     expect(netwatch.checkIframe('https://paypa1.com/login', active)).toMatchObject({
       blocked: true, reason: 'blocklist'
     });
-    expect(netwatch.checkIframe('https://roblox.com.ag/embed', active)).toMatchObject({
-      blocked: true, reason: 'lookalike', brand: 'roblox'
+    expect(netwatch.checkIframe('https://roblox-free-robux.com/embed', active)).toMatchObject({
+      blocked: true, reason: 'blocklist'
     });
     expect(netwatch.checkIframe('https://roblox.com.ag/embed')).toMatchObject({
       blocked: true, reason: 'blocklist'
     });
     expect(netwatch.checkIframe('https://paypal-secure.example/embed', active)).toMatchObject({
-      blocked: true, reason: 'lookalike', brand: 'paypal'
+      blocked: false
     });
   });
 
@@ -169,7 +155,7 @@ describe('NetWatch iframe check', () => {
 });
 
 describe('NetWatch warning page decision', () => {
-  it('warns when a non-brand page asks for a brand password', () => {
+  it('does not warn when a password page mentions a brand but has no bad frame', () => {
     const active = catalog();
     const decision = netwatch.evaluatePage({
       url: 'https://example-shop.test/login',
@@ -177,16 +163,10 @@ describe('NetWatch warning page decision', () => {
       text: 'Sign in to Roblox with your email and password',
       hasPassword: true
     }, active);
-    expect(decision).toMatchObject({
-      suspicious: true,
-      reason: 'brand-login',
-      brand: 'roblox',
-      domain: 'example-shop.test',
-      trigger: 'content'
-    });
+    expect(decision.suspicious).toBe(false);
   });
 
-  it('does not warn for a password form with no brand claim', () => {
+  it('does not warn for a password form with no bad frame', () => {
     const active = catalog();
     const decision = netwatch.evaluatePage({
       url: 'https://example.com/login',
@@ -219,15 +199,15 @@ describe('NetWatch warning page decision', () => {
     expect(decision.suspicious).toBe(false);
   });
 
-  it('warns for a lookalike domain even without a password form', () => {
+  it('warns for a listed domain without a password form', () => {
     const active = catalog();
     const decision = netwatch.evaluatePage({
-      url: 'https://roblox.com.ag/',
-      title: 'Roblox',
+      url: 'https://paypa1.com/',
+      title: 'PayPal',
       text: '',
       hasPassword: false
     }, active);
-    expect(decision).toMatchObject({ suspicious: true, reason: 'lookalike', trigger: 'navigation' });
+    expect(decision).toMatchObject({ suspicious: true, reason: 'blocklist', trigger: 'navigation' });
   });
 
   it('warns for a password form that also has a bad embedded frame', () => {
@@ -243,15 +223,14 @@ describe('NetWatch warning page decision', () => {
   });
 
   it('round-trips the warning page URL', () => {
-    const url = netwatch.buildNetWatchPageUrl('https://roblox.com.ag/?a=1', {
-      reason: 'lookalike', brand: 'roblox', domain: 'roblox.com.ag'
+    const url = netwatch.buildNetWatchPageUrl('https://paypa1.com/?a=1', {
+      reason: 'blocklist', domain: 'paypa1.com'
     });
     expect(url.startsWith('napture://netwatch?')).toBe(true);
     expect(netwatch.parseNetWatchPageUrl(url)).toEqual({
-      targetUrl: 'https://roblox.com.ag/?a=1',
-      reason: 'lookalike',
-      brand: 'roblox',
-      domain: 'roblox.com.ag',
+      targetUrl: 'https://paypa1.com/?a=1',
+      reason: 'blocklist',
+      domain: 'paypa1.com',
       blockedFrame: ''
     });
     expect(netwatch.parseNetWatchPageUrl('https://netwatch/')).toBeNull();
@@ -261,10 +240,9 @@ describe('NetWatch warning page decision', () => {
 describe('NetWatch warning page builder', () => {
   function page(overrides = {}) {
     return buildNetWatchPage({
-      url: 'https://roblox.com.ag/login',
-      reason: 'lookalike',
-      brand: 'roblox',
-      domain: 'roblox.com.ag',
+      url: 'https://paypa1.com/login',
+      reason: 'blocklist',
+      domain: 'paypa1.com',
       ...overrides
     });
   }
@@ -272,8 +250,8 @@ describe('NetWatch warning page builder', () => {
   it('names Napture NetWatch, the domain and both actions', () => {
     const html = page();
     expect(html).toContain('Napture NetWatch');
-    expect(html).toContain('roblox.com.ag');
-    expect(html).toContain('This site pretends to be Roblox');
+    expect(html).toContain('paypa1.com');
+    expect(html).toContain('This site is known for phishing or scams');
     expect(html).toContain('Go back to safety');
     expect(html).toContain('Continue anyway');
     expect(html).toContain('id="netwatch-confirm"');
@@ -281,17 +259,16 @@ describe('NetWatch warning page builder', () => {
     expect(html).toContain('napture://pages/netwatch-page.js');
   });
 
-  it('states that a listed site is known for phishing or scams', () => {
-    const html = page({ reason: 'blocklist', brand: '', domain: 'paypa1.com', url: 'https://paypa1.com/' });
-    expect(html).toContain('This site is known for phishing or scams');
-    expect(html).toContain('paypa1.com');
+  it('states that a site is on the user blocklist', () => {
+    const html = page({ reason: 'user-blocklist', domain: 'my-scam.test', url: 'https://my-scam.test/' });
+    expect(html).toContain('This site is on your blocklist');
+    expect(html).toContain('my-scam.test');
   });
 
   it('does not let a reflected URL inject markup or script', () => {
     const html = page({
       url: 'https://evil.example/</script><img src=x onerror=alert(1)>"\'',
-      domain: 'evil.example</div><script>alert(1)</script>',
-      brand: 'roblox'
+      domain: 'evil.example</div><script>alert(1)</script>'
     });
     expect(html).not.toContain('</script><img');
     expect(html).not.toContain('<img src=x');
@@ -300,7 +277,7 @@ describe('NetWatch warning page builder', () => {
   });
 
   it('routes napture://netwatch to the warning page', () => {
-    expect(getRouteFromUrl('napture://netwatch?url=https%3A%2F%2Froblox.com.ag')).toBe('netwatch');
+    expect(getRouteFromUrl('napture://netwatch?url=https%3A%2F%2Fpaypa1.com')).toBe('netwatch');
   });
 });
 
@@ -444,7 +421,7 @@ describe('NetWatch main process guard', () => {
     }
   });
 
-  it('shows the warning page for a brand login claim on an unrelated domain', () => {
+  it('does not warn for a password form that mentions a brand without a bad frame', () => {
     const h = createHarness();
     try {
       const contents = {
@@ -457,20 +434,10 @@ describe('NetWatch main process guard', () => {
       report({ sender: contents }, {
         title: 'Roblox Login',
         text: 'Sign in to Roblox. Password',
-        hasPassword: true
+        hasPassword: true,
+        hasBadIframe: false
       });
-
-      expect(contents.loadURL).toHaveBeenCalledTimes(1);
-      expect(contents.loadURL.mock.calls[0][0]).toContain('reason=brand-login');
-      expect(contents.loadURL.mock.calls[0][0]).toContain('brand=roblox');
-
-      // The same page is not redirected in a loop.
-      report({ sender: contents }, {
-        title: 'Roblox Login',
-        text: 'Sign in to Roblox. Password',
-        hasPassword: true
-      });
-      expect(contents.loadURL).toHaveBeenCalledTimes(1);
+      expect(contents.loadURL).not.toHaveBeenCalled();
     } finally {
       h.cleanup();
     }
@@ -501,10 +468,10 @@ describe('NetWatch main process guard', () => {
       };
       h.netWatch.watchContents(contents);
       const event = { preventDefault: jest.fn() };
-      listeners['will-navigate'](event, 'https://roblox.com.io/', false, true);
+      listeners['will-navigate'](event, 'https://paypa1.com/', false, true);
       expect(event.preventDefault).toHaveBeenCalledTimes(1);
       expect(contents.loadURL).toHaveBeenCalledTimes(1);
-      expect(contents.loadURL.mock.calls[0][0]).toContain('reason=lookalike');
+      expect(contents.loadURL.mock.calls[0][0]).toContain('reason=blocklist');
 
       const safeEvent = { preventDefault: jest.fn() };
       listeners['will-navigate'](safeEvent, 'https://example.com/', false, true);

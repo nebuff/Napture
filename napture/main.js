@@ -3720,8 +3720,8 @@ function setupTabView(view, tabId, win) {
     if (isMainFrame === false) return;
     if (!validatedURL || validatedURL.startsWith('napture://error') || validatedURL.startsWith('about:blank')) return;
 
-    // NetWatch cancelled this navigation (a known bad, lookalike or user
-    // blocked domain). Show its warning page instead of the network error page.
+    // NetWatch cancelled this navigation (a domain on a NetWatch list).
+    // Show its warning page instead of the network error page.
     const netwatchBlock = netWatch.consumeBlockedLoad(webContents.id, validatedURL);
     if (netwatchBlock) {
       if (netwatchBlock.first) {
@@ -7068,8 +7068,9 @@ const EXTENSION_POPUP_MIN_HEIGHT = 80;
 const EXTENSION_POPUP_MAX_WIDTH = 800;
 const EXTENSION_POPUP_MAX_HEIGHT = 600;
 const EXTENSION_POPUP_DEFAULT_WIDTH = 400;
-// Popups paint their own background; this shows through for pages that do not.
-const EXTENSION_POPUP_BACKGROUND = '#171720';
+// Popups paint their own background; this blank white shows through for pages
+// that do not.
+const EXTENSION_POPUP_BACKGROUND = '#ffffff';
 // Menus use a 10px radius with a 1px outline, so extension popups match them.
 const EXTENSION_POPUP_RADIUS = 10;
 const EXTENSION_POPUP_BORDER_WIDTH = 1;
@@ -10551,6 +10552,17 @@ app.whenReady().then(async () => {
         extensionSessionSetup.add(containerSession);
         await extensionHost.addSession(containerSession);
       } catch (e) {}
+    }
+    // Installed folders never change on their own, so fetch newer store builds
+    // before tabs open. This brings fixes such as Proton Pass's background-tab
+    // passkey handling into Napture without a manual reinstall.
+    try {
+      const updatedExtensions = await extensionHost.updateAll();
+      if (updatedExtensions && updatedExtensions.length > 0) {
+        broadcastExtensionsChanged();
+      }
+    } catch (e) {
+      console.warn('[Extensions] Update check failed:', e && e.message);
     }
     // Extension right-click menus live in the worker's registry; pull them in
     // now so they are available without opening the extension popup first.
