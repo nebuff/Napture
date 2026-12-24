@@ -76,6 +76,26 @@ describe('Renderer tab management', () => {
       expect(window.tabs.find((tab) => tab.id === id).title).toBe('Settings');
     });
 
+    it('creates pinned shortcut tabs deferred so they load while visible', () => {
+      try {
+        renderer.addPinnedSite('Mooted', 'https://mooted.app', null);
+
+        const pinnedTab = window.tabs.find((tab) => tab.url === 'https://mooted.app');
+        expect(pinnedTab).toMatchObject({
+          url: 'https://mooted.app',
+          isSleeping: true,
+          isLoading: false
+        });
+        expect(window.naptureAPI.createTab).toHaveBeenCalledWith(
+          pinnedTab.id,
+          'https://mooted.app',
+          { defer: true, title: expect.any(String) }
+        );
+      } finally {
+        renderer.unpinPinnedSite({ url: 'https://mooted.app' });
+      }
+    });
+
     it('can create a background tab without changing the active tab', () => {
       const welcomeId = renderer.createTab('napture://welcome', true);
       window.naptureAPI.switchTab.mockClear();

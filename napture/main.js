@@ -10552,6 +10552,17 @@ app.whenReady().then(async () => {
         await extensionHost.addSession(containerSession);
       } catch (e) {}
     }
+    // Installed folders never change on their own, so fetch newer store builds
+    // before tabs open. This brings fixes such as Proton Pass's background-tab
+    // passkey handling into Napture without a manual reinstall.
+    try {
+      const updatedExtensions = await extensionHost.updateAll();
+      if (updatedExtensions && updatedExtensions.length > 0) {
+        broadcastExtensionsChanged();
+      }
+    } catch (e) {
+      console.warn('[Extensions] Update check failed:', e && e.message);
+    }
     // Extension right-click menus live in the worker's registry; pull them in
     // now so they are available without opening the extension popup first.
     refreshAllExtensionContextMenus().catch(() => {});

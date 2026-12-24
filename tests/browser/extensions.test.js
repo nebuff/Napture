@@ -515,6 +515,32 @@ describe('Chrome Extension Host', () => {
     });
   });
 
+  describe('extension updates', () => {
+    it('compares dotted extension versions numerically', () => {
+      expect(extensions.compareVersions('1.46.0', '1.45.0')).toBe(1);
+      expect(extensions.compareVersions('1.9.0', '1.10.0')).toBe(-1);
+      expect(extensions.compareVersions('1.46.0', '1.46')).toBe(0);
+      expect(extensions.compareVersions('1.46.1', '1.46.0')).toBe(1);
+    });
+
+    it('does not download an extension that is not installed', async () => {
+      await expect(extensions.updateFromStore(STORE_ID)).resolves.toBeNull();
+    });
+
+    it('skips store checks while the update marker is fresh', async () => {
+      await loadStoredExtension();
+      await extensions.init();
+      const https = require('https');
+      const getSpy = jest.spyOn(https, 'get').mockImplementation(() => {
+        throw new Error('unexpected network request');
+      });
+      fs.writeFileSync(path.join(extensions.getExtensionsRoot(), '.last-update-check'), String(Date.now()));
+
+      await expect(extensions.updateAll()).resolves.toEqual([]);
+      expect(getSpy).not.toHaveBeenCalled();
+    });
+  });
+
   describe('installFromStore', () => {
     it('rejects links and IDs that cannot identify an extension', async () => {
       await expect(extensions.installFromStore('https://example.com/not-an-extension')).rejects.toThrow(

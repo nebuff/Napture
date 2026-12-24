@@ -24,6 +24,8 @@ function t(key, params) {
 
 const STORE_ID_PATTERN = /^[a-p]{32}$/;
 const EXTENSIONS_DIR_NAME = 'extensions';
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const UPDATE_MARKER_NAME = '.last-update-check';
 
 // id -> { id, dir, name, version, manifest, popupPath, iconDataUrl, hasAction }
 const installed = new Map();
@@ -167,16 +169,16 @@ function parseStorePageUrl(input) {
   return { id, slug: slugSegment, name: nameFromStoreSlug(slugSegment) };
 }
 
-function fetchBuffer(url, redirectsLeft = 5) {
+function fetchBuffer(url, redirectsLeft = 5, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
     const request = https.get(url, {
-      timeout: 30000,
+      timeout: timeoutMs,
       headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36' }
     }, (res) => {
       const status = res.statusCode || 0;
       if (status >= 300 && status < 400 && res.headers.location && redirectsLeft > 0) {
         res.resume();
-        resolve(fetchBuffer(new URL(res.headers.location, url).toString(), redirectsLeft - 1));
+        resolve(fetchBuffer(new URL(res.headers.location, url).toString(), redirectsLeft - 1, timeoutMs));
         return;
       }
       if (status >= 400) {
@@ -194,6 +196,24 @@ function fetchBuffer(url, redirectsLeft = 5) {
   });
 }
 
+
+function getStoreCrxUrl(id) {
+  const chromeVersion = (process.versions && process.versions.chrome) || '140.0.0.0';
+  const prodversion = chromeVersion.split('.')[0] + '.0';
+  return 'https://clients2.google.com/service/update2/crx?response=redirect&prodversion=' + encodeURIComponent(prodversion) + '&acceptformat=crx2,crx3&x=id%3D' + id + '%26uc';
+}
+
+function compareVersions(left, right) {
+  const a = String(left || '0').split('.').map((part) => parseInt(part, 10) || 0);
+  const b = String(right || '0').split('.').map((part) => parseInt(part, 10) || 0);
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x !== y) return x > y ? 1 : -1;
+  }
+  return 0;
+}
 
 function unzipCrx(crxBuffer) {
   if (crxBuffer.slice(0, 4).toString('ascii') !== 'Cr24') {
@@ -615,6 +635,126 @@ async function installFromStore(input) {
   }
 }
 
+// Chrome updates installed extensions in the background. Napture loads unpacked
+// folders, so without this check an extension installed months ago stays on its
+// old code forever. That left Proton Pass on versions before its passkey fixes
+// long after Chrome and Firefox had moved on.
+async function updateFromStore(input, options = {}) {
+  const id = normalizeStoreId(input);
+  if (!id) throw new Error('Invalid extension ID');
+  const targetDir = resolveExtensionDir(id);
+  if (!targetDir) throw new Error('Invalid extension ID');
+  if (!fs.existsSync(path.join(targetDir, 'manifest.json'))) return null;
+
+  const current = installed.get(id);
+  const localManifest = readManifest(targetDir) || {};
+  const currentVersion = (current && current.version) || localManifest.version || '0';
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 5000;
+  const crx = await fetchBuffer(getStoreCrxUrl(id), 5, timeoutMs);
+  const verification = verifyCrx3Signature(crx, id);
+  if (!verification.ok) throw new Error(EXTENSION_UNVERIFIED_MESSAGE);
+  const zipBuffer = unzipCrx(crx);
+  const zip = new AdmZip(zipBuffer);
+  const manifestEntry = zip.getEntry('manifest.json');
+  if (!manifestEntry) throw new Error(t('ext_no_manifest'));
+  let remoteManifest;
+  try {
+    remoteManifest = JSON.parse(zip.readAsText(manifestEntry));
+  } catch (e) {
+    throw new Error(t('ext_no_manifest'));
+  }
+  if (!remoteManifest || typeof remoteManifest.version !== 'string') return null;
+  if (compareVersions(remoteManifest.version, currentVersion) <= 0) return null;
+
+  const signingKey = { publicKey: verification.publicKey, crxId: verification.crxId };
+  if (signingKey.crxId && signingKey.crxId !== id) {
+    throw new Error(t('ext_id_mismatch', { id }));
+  }
+
+  const tmpDir = targetDir + '.update';
+  const backupDir = targetDir + '.backup';
+  if (!isInsideExtensionsRoot(tmpDir) || !isInsideExtensionsRoot(backupDir)) {
+    throw new Error('Extension directory is outside the extensions folder');
+  }
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+  fs.rmSync(backupDir, { recursive: true, force: true });
+  fs.mkdirSync(tmpDir, { recursive: true });
+
+  let movedOld = false;
+  try {
+    zip.extractAllTo(tmpDir, true);
+    const manifestPath = path.join(tmpDir, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (!manifest.key && signingKey.publicKey) {
+      manifest.key = signingKey.publicKey.toString('base64');
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    }
+
+    // Unload before swapping folders so Chromium reads the new files and the
+    // same extension ID keeps its sign-in state and saved settings.
+    for (const ses of sessionsForExtensions()) {
+      try { if (ses.extensions && typeof ses.extensions.removeExtension === 'function') ses.extensions.removeExtension(id); } catch (e) {}
+    }
+    installed.delete(id);
+    fs.renameSync(targetDir, backupDir);
+    movedOld = true;
+    fs.renameSync(tmpDir, targetDir);
+    try {
+      const descriptor = await loadFromDir(targetDir, id);
+      try { fs.rmSync(backupDir, { recursive: true, force: true }); } catch (e) {}
+      return descriptor;
+    } catch (loadError) {
+      try { fs.rmSync(targetDir, { recursive: true, force: true }); } catch (e) {}
+      try { fs.renameSync(backupDir, targetDir); movedOld = false; } catch (e) {}
+      installed.delete(id);
+      try { await loadFromDir(targetDir, id); } catch (e) {}
+      throw loadError;
+    }
+  } catch (err) {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {}
+    if (movedOld && fs.existsSync(backupDir) && !fs.existsSync(targetDir)) {
+      try { fs.renameSync(backupDir, targetDir); } catch (e) {}
+    }
+    throw err;
+  }
+}
+
+let updateAllPromise = null;
+
+async function updateAll(options = {}) {
+  if (updateAllPromise) return updateAllPromise;
+  const now = Date.now();
+  if (!options.force) {
+    try {
+      const marker = path.join(getExtensionsRoot(), UPDATE_MARKER_NAME);
+      if (fs.existsSync(marker) && now - fs.statSync(marker).mtimeMs < UPDATE_CHECK_INTERVAL_MS) return [];
+    } catch (e) {}
+  }
+  updateAllPromise = (async () => {
+    const ids = Array.from(installed.keys());
+    if (ids.length === 0) return [];
+    const updated = [];
+    await Promise.all(ids.map(async (id) => {
+      try {
+        const descriptor = await updateFromStore(id, { timeoutMs: options.timeoutMs || 5000 });
+        if (descriptor) updated.push(descriptor);
+      } catch (err) {
+        console.warn('Failed to update extension ' + id + ':', err && err.message);
+      }
+    }));
+    try {
+      fs.mkdirSync(getExtensionsRoot(), { recursive: true });
+      fs.writeFileSync(path.join(getExtensionsRoot(), UPDATE_MARKER_NAME), String(Date.now()));
+    } catch (e) {}
+    return updated;
+  })();
+  try {
+    return await updateAllPromise;
+  } finally {
+    updateAllPromise = null;
+  }
+}
+
 async function remove(id) {
   if (!isValidExtensionId(id)) {
     throw new Error('Invalid extension ID');
@@ -663,6 +803,9 @@ module.exports = {
   init,
   list,
   installFromStore,
+  updateFromStore,
+  updateAll,
+  compareVersions,
   remove,
   getDescriptor,
   getPopupUrl,

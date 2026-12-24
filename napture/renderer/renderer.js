@@ -1901,7 +1901,9 @@ if (window.naptureAPI && typeof window.naptureAPI.onPinnedTabsShared === 'functi
 }
 
 // existingTabId: the id of an already-open tab to adopt as the pinned tab.
-// If not provided, a silent background tab is created for this site.
+// If not provided, a silent sleeping tab is created for this site. Pinned tabs
+// must not load while hidden: password-manager extensions such as Proton Pass
+// only start their passkey bridge when the tab is visible.
 // containerId: the container the pin belongs to, so it reopens there later.
 function addPinnedSite(title, url, favicon, existingTabId, containerId = null) {
   if (existingTabId && pinnedSites.some(p => p.tabId === existingTabId)) return;
@@ -1910,7 +1912,7 @@ function addPinnedSite(title, url, favicon, existingTabId, containerId = null) {
     containerId != null ? containerId : (sourceTab && sourceTab.containerId),
     url
   );
-  const tabId = existingTabId || createTab(url, false, null, false, false, pinContainerId);
+  const tabId = existingTabId || createTab(url, false, null, false, true, pinContainerId);
   pinnedSites.push({ title, url, favicon, tabId, containerId: pinContainerId });
   savePinnedSites();
   renderPinnedSites();
