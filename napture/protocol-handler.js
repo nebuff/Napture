@@ -13,7 +13,6 @@ const { buildDomainSuggestions, buildSuggestionList, fetchProviderSuggestions, i
 const i18n = require('./i18n');
 const { cspMeta, napturePageCsp } = require('./internal-page-csp');
 const { isCertificateErrorCode } = require('./main/error-pages');
-const netwatch = require('./netwatch');
 const { isFlatpak } = require('./flatpak');
 
 function t(key, params) {
@@ -450,9 +449,8 @@ function handleCustomProtocolRequest(request) {
     if (route === 'netwatch') {
       const targetUrl = url.searchParams.get('url') || '';
       const reason = url.searchParams.get('reason') || 'blocklist';
-      const brand = url.searchParams.get('brand') || '';
       const domain = url.searchParams.get('domain') || '';
-      const html = buildNetWatchPage({ url: targetUrl, reason, brand, domain });
+      const html = buildNetWatchPage({ url: targetUrl, reason, domain });
       return new Response(html, {
         headers: internalPageHeaders()
       });
@@ -720,18 +718,15 @@ function buildWebErrorPage({ url: targetUrl, code, desc }) {
 // Napture NetWatch warning screen. It is a napture:// page like the error page,
 // so it loads offline and keeps the browser-chrome bridge for the buttons.
 // Every value that comes from a URL is escaped for its context.
-function buildNetWatchPage({ url: targetUrl, reason, brand, domain }) {
+function buildNetWatchPage({ url: targetUrl, reason, domain }) {
   let host = String(domain || '').trim().toLowerCase();
   if (!host && targetUrl) {
     try { host = new URL(targetUrl).hostname || ''; } catch (e) { host = ''; }
   }
 
-  const reasonKey = ['blocklist', 'user-blocklist', 'lookalike', 'brand-login', 'scam-iframe'].includes(reason)
+  const reasonKey = ['blocklist', 'user-blocklist', 'scam-iframe'].includes(reason)
     ? reason
     : 'blocklist';
-  const brandInfo = netwatch.getBrand(brand);
-  const brandName = brandInfo ? brandInfo.display : '';
-  const brandLabel = brandName || brand || 'a known brand';
 
   let title = t('netwatch_title_blocklist');
   let message = t('netwatch_msg_blocklist');
@@ -741,14 +736,6 @@ function buildNetWatchPage({ url: targetUrl, reason, brand, domain }) {
     title = t('netwatch_title_user_blocklist');
     message = t('netwatch_msg_user_blocklist');
     reasonText = t('netwatch_reason_user_blocklist');
-  } else if (reasonKey === 'lookalike') {
-    title = brandName ? t('netwatch_title_lookalike', { brand: brandLabel }) : t('netwatch_title_blocklist');
-    message = brandName ? t('netwatch_msg_lookalike', { brand: brandLabel }) : t('netwatch_msg_blocklist');
-    reasonText = t('netwatch_reason_lookalike', { brand: brandLabel });
-  } else if (reasonKey === 'brand-login') {
-    title = brandName ? t('netwatch_title_brand_login', { brand: brandLabel }) : t('netwatch_title_blocklist');
-    message = brandName ? t('netwatch_msg_brand_login', { brand: brandLabel }) : t('netwatch_msg_blocklist');
-    reasonText = t('netwatch_reason_brand_login', { brand: brandLabel });
   } else if (reasonKey === 'scam-iframe') {
     title = t('netwatch_title_scam_iframe');
     message = t('netwatch_msg_scam_iframe');
@@ -775,8 +762,7 @@ function buildNetWatchPage({ url: targetUrl, reason, brand, domain }) {
   const NETWATCH_PAGE_DATA_JSON = JSON.stringify({
     targetUrl: targetUrl || '',
     domain: host || '',
-    reason: reasonKey,
-    brand: brandName || ''
+    reason: reasonKey
   }).replace(/</g, '\\u003c');
 
   return `<!DOCTYPE html>

@@ -3720,8 +3720,8 @@ function setupTabView(view, tabId, win) {
     if (isMainFrame === false) return;
     if (!validatedURL || validatedURL.startsWith('napture://error') || validatedURL.startsWith('about:blank')) return;
 
-    // NetWatch cancelled this navigation (a known bad, lookalike or user
-    // blocked domain). Show its warning page instead of the network error page.
+    // NetWatch cancelled this navigation (a domain on a NetWatch list).
+    // Show its warning page instead of the network error page.
     const netwatchBlock = netWatch.consumeBlockedLoad(webContents.id, validatedURL);
     if (netwatchBlock) {
       if (netwatchBlock.first) {

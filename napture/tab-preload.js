@@ -2107,11 +2107,11 @@ if (isInternalPage()) {
   } catch (e) {}
 }
 
-// Napture NetWatch page guard for web pages. It stops clicks on links to a bad
-// or lookalike domain, hides embedded frames from those domains and shows a
-// small notice bar, and reports a visible password form that claims a brand on
-// another domain so the main process can show the warning page. Normal pages
-// are not changed: the click check is a fast in-memory lookup.
+// Napture NetWatch page guard for web pages. It stops clicks on links to a
+// blocked domain, hides embedded frames from those domains and shows a small
+// notice bar, and reports a visible password form on a page with a blocked
+// frame so the main process can show the warning page. Normal pages are not
+// changed: the click check is a fast in-memory lookup.
 // var so the early call above can reach it before this line runs.
 var netwatchGuardInstalled = false;
 function installNetWatchGuard() {
@@ -2165,8 +2165,8 @@ function installNetWatchGuard() {
     try { ipcRenderer.send('netwatch:show-warning', { url: href, reason: result.reason }); } catch (e) {}
   }, true);
 
-  // Embedded frames from a bad or lookalike domain are hidden and noted in a
-  // small bar drawn in a closed shadow root so page CSS cannot touch it.
+  // Embedded frames from a blocked domain are hidden and noted in a small
+  // bar drawn in a closed shadow root so page CSS cannot touch it.
   const blockedFrameDomains = new Set();
   let bannerHost = null;
   let bannerMessage = null;
@@ -2250,42 +2250,15 @@ function installNetWatchGuard() {
     if (changed) showBanner();
   };
 
-  // A visible password input whose form or title names a brand is reported to
-  // the main process, which decides whether to show the warning page.
+  // A visible password input on a page with a blocked embedded frame is
+  // reported to the main process, which decides whether to show the warning page.
   let lastReportSig = '';
-  const collectFormText = (input) => {
-    const parts = [];
-    try {
-      if (input.getAttribute) {
-        for (const attr of ['placeholder', 'aria-label', 'name', 'id', 'title', 'autocomplete']) {
-          const value = input.getAttribute(attr);
-          if (value) parts.push(value);
-        }
-      }
-      let form = null;
-      try { form = input.closest ? input.closest('form') : null; } catch (e) { form = null; }
-      if (form) {
-        const text = String(form.innerText || form.textContent || '').trim();
-        if (text) parts.push(text.slice(0, 2000));
-      } else {
-        let ancestor = input.parentElement;
-        let depth = 0;
-        while (ancestor && depth < 3) {
-          const text = String(ancestor.innerText || ancestor.textContent || '').trim();
-          if (text) parts.push(text.slice(0, 600));
-          ancestor = ancestor.parentElement;
-          depth += 1;
-        }
-      }
-    } catch (e) {}
-    return parts.join(' ').slice(0, 4000);
-  };
-
-  const scanPasswordClaims = () => {
+  const scanPasswordForms = () => {
+    if (blockedFrameDomains.size === 0) return;
     let inputs;
     try { inputs = document.querySelectorAll('input[type="password"]'); } catch (e) { return; }
     if (!inputs || !inputs.length) return;
-    let text = '';
+    let hasPassword = false;
     for (let i = 0; i < inputs.length; i += 1) {
       const input = inputs[i];
       if (!input || input.disabled) continue;
@@ -2293,21 +2266,17 @@ function installNetWatchGuard() {
         const rects = input.getClientRects ? input.getClientRects() : [];
         if (rects && rects.length === 0) continue;
       } catch (e) {}
-      const part = collectFormText(input);
-      if (part) text += ' ' + part;
+      hasPassword = true;
+      break;
     }
-    text = text.trim();
-    if (!text) return;
-    const title = document.title || '';
-    const sig = (window.location.href || '') + '|' + title + '|' + text;
+    if (!hasPassword) return;
+    const sig = (window.location.href || '') + '|' + blockedFrameDomains.size;
     if (sig === lastReportSig) return;
     lastReportSig = sig;
     try {
       ipcRenderer.send('netwatch:report-page', {
-        title,
-        text: text.slice(0, 4000),
         hasPassword: true,
-        hasBadIframe: blockedFrameDomains.size > 0
+        hasBadIframe: true
       });
     } catch (e) {}
   };
@@ -2316,12 +2285,12 @@ function installNetWatchGuard() {
   let claimTimer = 0;
   const scheduleScans = () => {
     if (!iframeTimer) iframeTimer = setTimeout(() => { iframeTimer = 0; scanIframes(); }, 150);
-    if (!claimTimer) claimTimer = setTimeout(() => { claimTimer = 0; scanPasswordClaims(); }, 500);
+    if (!claimTimer) claimTimer = setTimeout(() => { claimTimer = 0; scanPasswordForms(); }, 500);
   };
 
   const start = () => {
     scanIframes();
-    scanPasswordClaims();
+    scanPasswordForms();
     try {
       if (typeof MutationObserver === 'function' && document.documentElement) {
         const observer = new MutationObserver((mutations) => {
@@ -2337,7 +2306,7 @@ function installNetWatchGuard() {
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ['src', 'type', 'placeholder', 'aria-label']
+          attributeFilter: ['src', 'type']
         });
       }
     } catch (e) {}

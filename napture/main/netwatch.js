@@ -283,7 +283,8 @@ function createNetWatch(deps = {}) {
       showWarning(contents, url, decision);
     });
 
-    // The preload saw a password form that claims a brand on another domain.
+    // The preload saw a visible password form on a page with a blocked
+    // embedded frame.
     ipcMain.on('netwatch:report-page', (event, payload) => {
       if (!isEnabled()) return;
       const contents = event && event.sender;
@@ -306,8 +307,6 @@ function createNetWatch(deps = {}) {
 
       const decision = netwatch.evaluatePage({
         url,
-        title: payload && payload.title,
-        text: payload && payload.text,
         hasPassword: !!(payload && payload.hasPassword),
         hasBadIframe: !!(payload && payload.hasBadIframe)
       }, getCatalog());
