@@ -120,7 +120,39 @@ const SYNCABLE_SETTING_KEYS = new Set([
   'liveCaptions',
   'caretBrowsing',
   'highContrastOutline',
-  'snippets'
+  'snippets',
+  // Containers and their per-site rules
+  'containers',
+  'containerSites',
+  // Privacy, security, DNS, network and update settings set in Settings
+  'safeBrowsing',
+  'blockCookies',
+  'cookiePopups',
+  'doNotTrack',
+  'httpsOnly',
+  'adBlock',
+  'adBlockAllowlist',
+  'customFilters',
+  'netwatch',
+  'blockAi',
+  'blockAiFeatures',
+  'blockAiGroup',
+  'blockAiSites',
+  'secureDns',
+  'secureDnsEnabled',
+  'customDohUrl',
+  'dnsOverHttpsMode',
+  'dnsProvider',
+  'customDnsPrimary',
+  'customDnsSecondary',
+  'networkLimiterEnabled',
+  'networkLimiterCap',
+  'clearOnExit',
+  'blockPopups',
+  'blockLocationAccess',
+  'blockMicCamera',
+  'updateChannel',
+  'autoDownloadUpdates'
 ]);
 
 // Object prototype keys are never read or written through sync.
@@ -183,7 +215,14 @@ function getDefaultSettingsSnapshot() {
     memoryTarget: 1500,
     batterySaver: false,
     performanceMode: 'balanced',
-    hardwareAcceleration: true
+    hardwareAcceleration: true,
+    clearOnExit: false,
+    blockPopups: true,
+    blockLocationAccess: true,
+    blockMicCamera: true,
+    updateChannel: 'stable',
+    autoDownloadUpdates: true,
+    containerSites: {}
   };
 }
 
@@ -205,6 +244,128 @@ function getChangedUserSettings(getAllSettings) {
 function sanitizeContainerId(value) {
   const id = typeof value === 'string' ? value.trim() : '';
   return id && id !== 'none' && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : '';
+}
+
+const SYNC_CONTAINER_COLORS = [
+  '#4f7cff', '#2fc7b5', '#48b04f', '#e2b339',
+  '#f18e32', '#e05252', '#e75fa8', '#9b64e8'
+];
+const SYNC_CONTAINER_ICONS = [
+  'circle', 'briefcase', 'lock', 'cart', 'heart',
+  'home', 'star', 'plane', 'book', 'game'
+];
+const SYNC_MAX_CONTAINERS = 30;
+const COOKIE_SAME_SITE_VALUES = new Set(['unspecified', 'no_restriction', 'lax', 'strict']);
+
+// Containers travel as plain metadata. Invalid entries are dropped so a broken
+// remote value cannot fill the container list or inject odd fields.
+function sanitizeSyncedContainers(value) {
+  if (!Array.isArray(value)) return null;
+  const out = [];
+  const seen = new Set();
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const id = sanitizeContainerId(item.id);
+    if (!id || seen.has(id)) continue;
+    const rawName = typeof item.name === 'string' ? item.name.replace(/\s+/g, ' ').trim().slice(0, 32) : '';
+    const rawColor = typeof item.color === 'string' ? item.color.trim().toLowerCase() : '';
+    const rawIcon = typeof item.icon === 'string' ? item.icon.trim().toLowerCase() : '';
+    seen.add(id);
+    out.push({
+      id,
+      name: rawName || `Container ${out.length + 1}`,
+      color: /^#[0-9a-f]{6}$/.test(rawColor) ? rawColor : SYNC_CONTAINER_COLORS[out.length % SYNC_CONTAINER_COLORS.length],
+      icon: SYNC_CONTAINER_ICONS.includes(rawIcon) ? rawIcon : SYNC_CONTAINER_ICONS[0]
+    });
+  }
+  return out.slice(0, SYNC_MAX_CONTAINERS);
+}
+
+function sanitizeSyncedContainerSites(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out = {};
+  for (const [rawSite, rawId] of Object.entries(value)) {
+    const site = String(rawSite || '').trim().toLowerCase();
+    if (!site || site.length > 253 || !/^[a-z0-9.-]+$/.test(site) || PROTECTED_SETTING_KEYS.has(site)) continue;
+    const id = sanitizeContainerId(rawId);
+    if (!id) continue;
+    out[site] = id;
+  }
+  return out;
+}
+
+function sanitizeSettingValue(key, value) {
+  if (value === undefined || value === null) return null;
+  if (key === 'containers') return sanitizeSyncedContainers(value);
+  if (key === 'containerSites') return sanitizeSyncedContainerSites(value);
+  if (key === 'blockAiFeatures') {
+    return Array.isArray(value) ? value.filter((item) => typeof item === 'string').slice(0, 100) : [];
+  }
+  if (key === 'blockAiSites') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    const out = {};
+    for (const [site, features] of Object.entries(value)) {
+      const cleanSite = String(site || '').trim().toLowerCase();
+      if (!cleanSite || cleanSite.length > 253 || PROTECTED_SETTING_KEYS.has(cleanSite)) continue;
+      if (Array.isArray(features)) out[cleanSite] = features.filter((item) => typeof item === 'string').slice(0, 50);
+    }
+    return out;
+  }
+  if (key === 'adBlockAllowlist') {
+    if (!Array.isArray(value)) return [];
+    return value
+      .filter((item) => typeof item === 'string')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 5000);
+  }
+  return value;
+}
+
+// One cookie entry carries every field needed to restore the cookie in the
+// right container session, including session cookies (login tokens).
+function normalizeCookie(raw, fallbackContainerId) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = typeof raw.name === 'string' ? raw.name : '';
+  if (!name || name.length > 256) return null;
+  const domain = typeof raw.domain === 'string' ? raw.domain.trim().toLowerCase() : '';
+  if (!domain || domain.length > 253 || /\s/.test(domain)) return null;
+  let path = typeof raw.path === 'string' && raw.path.trim() ? raw.path.trim() : '/';
+  if (!path.startsWith('/')) path = '/' + path;
+  const value = typeof raw.value === 'string' ? raw.value : '';
+  const containerId = sanitizeContainerId(raw.containerId) || sanitizeContainerId(fallbackContainerId) || 'none';
+  const expiration = Number(raw.expirationDate);
+  const hasExpiration = Number.isFinite(expiration) && expiration > 0;
+  const cookie = {
+    containerId,
+    name,
+    value,
+    domain,
+    path,
+    secure: raw.secure === true,
+    httpOnly: raw.httpOnly === true,
+    session: raw.session === true || !hasExpiration,
+    sameSite: COOKIE_SAME_SITE_VALUES.has(raw.sameSite) ? raw.sameSite : 'unspecified'
+  };
+  if (typeof raw.hostOnly === 'boolean') cookie.hostOnly = raw.hostOnly;
+  if (hasExpiration) {
+    cookie.expirationDate = expiration;
+    cookie.session = false;
+  }
+  return cookie;
+}
+
+// The cookie name and domain never appear in clear text on the wire: the
+// server only sees this hashed item id inside the encrypted entry envelope.
+function cookieItemId(cookie) {
+  return crypto.createHash('sha256')
+    .update(JSON.stringify([
+      String(cookie.containerId || 'none'),
+      String(cookie.domain || ''),
+      String(cookie.path || '/'),
+      String(cookie.name || '')
+    ]))
+    .digest('hex');
 }
 
 function stableNodeId(kind, item) {
@@ -399,6 +560,8 @@ function createSyncEngine(deps = {}) {
   const replaceBookmarks = deps.replaceBookmarks || ((tree) => set('bookmarks_tree', tree));
   const replacePinned = deps.replacePinned || ((pins) => set('pinned_sites_sync', pins));
   let extensionsAdapter = deps.extensionsAdapter || null;
+  let cookiesAdapter = deps.cookiesAdapter || null;
+  let localCookieCache = null;
   // Development-only override set from the dev console. It is never written to
   // the settings store, so a test server address disappears when the app closes.
   let serverUrlOverride = null;
@@ -473,7 +636,8 @@ function createSyncEngine(deps = {}) {
       bookmarks: new Map(),
       pinned: new Map(),
       history: new Map(),
-      extensions: new Map()
+      extensions: new Map(),
+      cookies: new Map()
     };
     for (const kind of Object.keys(staged)) {
       const list = raw[kind];
@@ -587,6 +751,55 @@ function createSyncEngine(deps = {}) {
   function replaceBaseline(updates) {
     clearBaseline();
     updateBaselineEntries(updates);
+  }
+
+  function setCookiesAdapter(adapter) {
+    cookiesAdapter = adapter && typeof adapter === 'object' ? adapter : null;
+    localCookieCache = null;
+  }
+
+  function hasCookiesSync() {
+    return !!(cookiesAdapter && typeof cookiesAdapter.list === 'function');
+  }
+
+  async function refreshLocalCookies() {
+    if (!hasCookiesSync()) return false;
+    try {
+      const raw = await cookiesAdapter.list();
+      const map = new Map();
+      for (const item of (Array.isArray(raw) ? raw : [])) {
+        const cookie = normalizeCookie(item);
+        if (!cookie) continue;
+        map.set(cookieItemId(cookie), cookie);
+      }
+      localCookieCache = Array.from(map.values());
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function collectCookieList() {
+    if (!hasCookiesSync()) return [];
+    return localCookieCache ? localCookieCache.slice() : [];
+  }
+
+  function rememberLocalCookie(cookie) {
+    if (localCookieCache === null) localCookieCache = [];
+    const id = cookieItemId(cookie);
+    const index = localCookieCache.findIndex((item) => cookieItemId(item) === id);
+    if (index >= 0) localCookieCache[index] = cookie;
+    else localCookieCache.push(cookie);
+  }
+
+  function forgetLocalCookie(cookie) {
+    if (localCookieCache === null) return;
+    const id = cookieItemId(cookie);
+    localCookieCache = localCookieCache.filter((item) => cookieItemId(item) !== id);
+  }
+
+  function resetCookiesSyncState() {
+    localCookieCache = null;
   }
 
   function listExtensions() {
@@ -945,6 +1158,10 @@ function createSyncEngine(deps = {}) {
     for (const ext of collectExtensionsList()) {
       items.set('extensions:' + ext.id, { kind: 'extensions', itemId: ext.id, value: ext });
     }
+    for (const cookie of collectCookieList()) {
+      const id = cookieItemId(cookie);
+      items.set('cookies:' + id, { kind: 'cookies', itemId: id, value: cookie });
+    }
     return items;
   }
 
@@ -966,7 +1183,8 @@ function createSyncEngine(deps = {}) {
       bookmarks: buildBookmarkTree(nodes),
       pinned: collectPinnedList(),
       history: collectHistoryList(),
-      extensions: collectExtensionsList()
+      extensions: collectExtensionsList(),
+      cookies: collectCookieList()
     };
   }
 
@@ -992,8 +1210,9 @@ function createSyncEngine(deps = {}) {
     const appliedSettings = {};
     for (const [key, value] of Object.entries(incomingSettings)) {
       if (!isSyncableSettingKey(key)) continue;
-      set(key, value);
-      appliedSettings[key] = value;
+      const clean = sanitizeSettingValue(key, value);
+      set(key, clean);
+      appliedSettings[key] = clean;
     }
     for (const key of Object.keys(allSettings)) {
       if (!isSyncableSettingKey(key)) continue;
@@ -1007,6 +1226,10 @@ function createSyncEngine(deps = {}) {
     replaceHistory(history);
     // The extensions list is information only and is never applied remotely.
     const extensions = [];
+    let cookies = 0;
+    if (Array.isArray(snap.cookies) && hasCookiesSync()) {
+      cookies = await replaceAllCookies(snap.cookies);
+    }
 
     set(KEYS.outbox, []);
     set(KEYS.itemVersions, {});
@@ -1023,47 +1246,84 @@ function createSyncEngine(deps = {}) {
       importedPinnedSites: pins,
       importedHistory: history,
       importedExtensions: extensions,
+      importedCookies: cookies,
       snapshot: true
     });
     return true;
   }
 
-  function applyBookmarkEntry(itemId, value) {
-    const nodes = collectBookmarkNodes();
-    if (value === null || value === undefined) {
-      const removing = new Set([itemId]);
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const node of nodes.values()) {
-          if (node.parentId && removing.has(node.parentId) && !removing.has(node.id)) {
-            removing.add(node.id);
-            changed = true;
-          }
-        }
+  function findBookmarkNode(list, id) {
+    if (!Array.isArray(list)) return null;
+    for (let index = 0; index < list.length; index++) {
+      const item = list[index];
+      if (!item || typeof item !== 'object') continue;
+      if (item.id === id) return { item, list, index };
+      if (Array.isArray(item.children)) {
+        const found = findBookmarkNode(item.children, id);
+        if (found) return found;
       }
-      for (const id of removing) nodes.delete(id);
-    } else if (typeof value === 'object') {
-      const isFolder = value.type === 'folder';
-      const id = typeof value.id === 'string' && value.id ? value.id : itemId;
-      const node = {
-        id,
-        type: isFolder ? 'folder' : 'link',
-        title: value.title || (isFolder ? 'Folder' : 'Bookmark'),
-        parentId: typeof value.parentId === 'string' && value.parentId ? value.parentId : null,
-        index: Number.isFinite(Number(value.index)) ? Number(value.index) : 0
-      };
-      if (!isFolder) {
-        node.url = value.url || '';
-        node.favicon = value.favicon || null;
-        if (value.dateAdded) node.dateAdded = value.dateAdded;
-        const containerId = sanitizeContainerId(value.containerId);
-        if (containerId) node.containerId = containerId;
-      }
-      if (node.parentId === id) node.parentId = null;
-      nodes.set(id, node);
     }
-    replaceBookmarks(buildBookmarkTree(nodes));
+    return null;
+  }
+
+  // Placement travels as a parent id and a sibling index. Apply one entry by
+  // removing the node from its old place and inserting it at that index.
+  // Rebuilding the whole tree on each entry would renumber the siblings before
+  // the other move entries arrive and lose the new order.
+  function applyBookmarkEntry(itemId, value) {
+    const tree = buildBookmarkTree(collectBookmarkNodes());
+    if (value === null || value === undefined) {
+      const found = findBookmarkNode(tree, itemId);
+      if (found) found.list.splice(found.index, 1);
+      replaceBookmarks(tree);
+      return;
+    }
+    if (typeof value !== 'object') {
+      replaceBookmarks(tree);
+      return;
+    }
+    const isFolder = value.type === 'folder';
+    const id = typeof value.id === 'string' && value.id ? value.id : itemId;
+    const existing = findBookmarkNode(tree, id);
+    const existingChildren = existing && Array.isArray(existing.item.children) ? existing.item.children : [];
+    if (existing) existing.list.splice(existing.index, 1);
+    let item;
+    if (isFolder) {
+      item = {
+        id,
+        type: 'folder',
+        title: value.title || 'Folder',
+        children: existingChildren
+      };
+    } else {
+      item = {
+        id,
+        type: 'link',
+        title: value.title || 'Bookmark',
+        url: value.url || '',
+        favicon: value.favicon || null
+      };
+      if (value.dateAdded) item.dateAdded = value.dateAdded;
+      const containerId = sanitizeContainerId(value.containerId);
+      if (containerId) item.containerId = containerId;
+    }
+    let targetList = tree;
+    let parentId = typeof value.parentId === 'string' && value.parentId ? value.parentId : null;
+    if (parentId === id) parentId = null;
+    if (parentId) {
+      const parent = findBookmarkNode(tree, parentId);
+      if (parent && (parent.item.type === 'folder' || Array.isArray(parent.item.children))) {
+        if (!Array.isArray(parent.item.children)) parent.item.children = [];
+        parent.item.type = 'folder';
+        targetList = parent.item.children;
+      }
+    }
+    const rawIndex = Number(value.index);
+    const insertAt = Number.isFinite(rawIndex)
+      ? Math.max(0, Math.min(targetList.length, Math.floor(rawIndex)))
+      : targetList.length;
+    targetList.splice(insertAt, 0, item);
+    replaceBookmarks(tree);
   }
 
   function applyPinnedEntry(itemId, value) {
@@ -1098,6 +1358,59 @@ function createSyncEngine(deps = {}) {
     replaceHistory(list);
   }
 
+  async function replaceAllCookies(rawCookies) {
+    if (!hasCookiesSync()) return 0;
+    if (localCookieCache === null) await refreshLocalCookies();
+    const incoming = new Map();
+    for (const raw of (Array.isArray(rawCookies) ? rawCookies : [])) {
+      const cookie = normalizeCookie(raw);
+      if (!cookie) continue;
+      incoming.set(cookieItemId(cookie), cookie);
+    }
+    const current = collectCookieList();
+    for (const existing of current) {
+      if (incoming.has(cookieItemId(existing))) continue;
+      if (typeof cookiesAdapter.remove === 'function') {
+        try { await cookiesAdapter.remove(existing); } catch (e) {}
+      }
+    }
+    const applied = new Map();
+    for (const [id, cookie] of incoming) {
+      if (typeof cookiesAdapter.set === 'function') {
+        try {
+          await cookiesAdapter.set(cookie);
+        } catch (e) {
+          continue;
+        }
+      }
+      applied.set(id, cookie);
+    }
+    localCookieCache = Array.from(applied.values());
+    return applied.size;
+  }
+
+  async function applyCookieEntry(itemId, value) {
+    if (!hasCookiesSync()) return undefined;
+    if (value === null || value === undefined) {
+      const existing = collectCookieList().find((item) => cookieItemId(item) === itemId);
+      if (!existing) return null;
+      if (typeof cookiesAdapter.remove === 'function') {
+        try { await cookiesAdapter.remove(existing); } catch (e) { return false; }
+      }
+      forgetLocalCookie(existing);
+      return null;
+    }
+    const cookie = normalizeCookie(value);
+    if (!cookie) return undefined;
+    if (cookieItemId(cookie) !== itemId) return undefined;
+    if (typeof cookiesAdapter.set === 'function') {
+      try { await cookiesAdapter.set(cookie); } catch (e) { return false; }
+    }
+    if (localCookieCache === null) localCookieCache = [];
+    rememberLocalCookie(cookie);
+    return cookie;
+  }
+
   async function applyEntry(entry, number, options = {}) {
     if (!entry || typeof entry !== 'object' || typeof entry.kind !== 'string' || typeof entry.itemId !== 'string') {
       return { applied: false, reason: 'bad_entry' };
@@ -1120,9 +1433,12 @@ function createSyncEngine(deps = {}) {
     switch (entry.kind) {
       case 'settings':
         if (!isSyncableSettingKey(entry.itemId)) return { applied: false, reason: 'protected' };
-        set(entry.itemId, entry.value === undefined ? null : entry.value);
-        baselineValue = entry.value === undefined ? null : entry.value;
-        notify({ importedSettings: { [entry.itemId]: entry.value } });
+        {
+          const clean = sanitizeSettingValue(entry.itemId, entry.value);
+          set(entry.itemId, clean);
+          baselineValue = clean;
+          notify({ importedSettings: { [entry.itemId]: clean } });
+        }
         break;
       case 'bookmarks':
         applyBookmarkEntry(entry.itemId, entry.value);
@@ -1141,6 +1457,14 @@ function createSyncEngine(deps = {}) {
         break;
       case 'extensions':
         return { applied: false, reason: 'local_only' };
+      case 'cookies': {
+        if (!hasCookiesSync()) return { applied: false, reason: 'local_only' };
+        const cookieBaseline = await applyCookieEntry(entry.itemId, entry.value);
+        if (cookieBaseline === undefined) return { applied: false, reason: 'bad_cookie' };
+        if (cookieBaseline === false) return { applied: false, reason: 'cookie_failed' };
+        baselineValue = cookieBaseline;
+        break;
+      }
       default:
         applied = false;
         break;
@@ -1383,7 +1707,7 @@ function createSyncEngine(deps = {}) {
         stage: 'scanning',
         stageLabel: 'Preparing',
         title: 'Preparing your data',
-        activity: 'Reading bookmarks, settings, and history…',
+        activity: 'Reading bookmarks, settings, history, and cookies…',
         done: 0,
         total: null,
         isComplete: false,
@@ -1392,6 +1716,7 @@ function createSyncEngine(deps = {}) {
       await yieldToLoop();
       throwIfCanceled();
 
+      if (hasCookiesSync()) await refreshLocalCookies();
       const allSettings = getAllSettings() || {};
       const settingEntries = [];
       for (const [key, value] of Object.entries(allSettings)) {
@@ -1408,6 +1733,11 @@ function createSyncEngine(deps = {}) {
       }
       const pinEntries = collectPinnedList().map((pin) => ({ kind: 'pinned', itemId: pin.url, value: pin }));
       const extensionEntries = collectExtensionsList().map((ext) => ({ kind: 'extensions', itemId: ext.id, value: ext }));
+      const cookieEntries = collectCookieList().map((cookie) => ({
+        kind: 'cookies',
+        itemId: cookieItemId(cookie),
+        value: cookie
+      }));
       await yieldToLoop();
       throwIfCanceled();
 
@@ -1420,7 +1750,7 @@ function createSyncEngine(deps = {}) {
         fallbackHistory = Array.isArray(raw) ? raw : [];
         historyTotal = fallbackHistory.length;
       }
-      total = settingEntries.length + bookmarkEntries.length + pinEntries.length + extensionEntries.length + historyTotal;
+      total = settingEntries.length + bookmarkEntries.length + pinEntries.length + extensionEntries.length + cookieEntries.length + historyTotal;
 
       const pushBatch = async (rawEntries, label) => {
         if (!rawEntries || rawEntries.length === 0) return;
@@ -1500,6 +1830,7 @@ function createSyncEngine(deps = {}) {
       await yieldToLoop();
       await pushList(pinEntries, 'pinned sites');
       await pushList(extensionEntries, 'extensions');
+      await pushList(cookieEntries, 'cookies');
 
       if (historyTotal > 0) {
         let offset = 0;
@@ -1622,7 +1953,8 @@ function createSyncEngine(deps = {}) {
       bookmarks: new Map(),
       pinned: new Map(),
       history: new Map(),
-      extensions: new Map()
+      extensions: new Map(),
+      cookies: new Map()
     };
     let snapshot = null;
     let markerSeen = false;
@@ -1892,7 +2224,9 @@ function createSyncEngine(deps = {}) {
       const incomingSettings = {};
       for (const item of staged.settings.values()) {
         const entry = item.payload;
-        if (isSyncableSettingKey(entry.itemId)) incomingSettings[entry.itemId] = entry.value === undefined ? null : entry.value;
+        if (isSyncableSettingKey(entry.itemId)) {
+          incomingSettings[entry.itemId] = sanitizeSettingValue(entry.itemId, entry.value === undefined ? null : entry.value);
+        }
       }
       freeStaged('settings');
       const appliedSettings = {};
@@ -1969,6 +2303,16 @@ function createSyncEngine(deps = {}) {
         }
       }
       freeStaged('extensions');
+      const receivedCookies = [];
+      for (const item of staged.cookies.values()) {
+        const entry = item.payload;
+        if (entry.value === null || entry.value === undefined) continue;
+        const cookie = normalizeCookie(entry.value);
+        if (cookie) receivedCookies.push(cookie);
+      }
+      freeStaged('cookies');
+      if (hasCookiesSync()) await replaceAllCookies(receivedCookies);
+      const appliedCookieCount = collectCookieList().length;
 
       if (typeof deps.applyFirstSyncSnapshot === 'function') {
         deps.applyFirstSyncSnapshot({
@@ -1976,6 +2320,7 @@ function createSyncEngine(deps = {}) {
           tree,
           pins: finalPins,
           history,
+          cookies: receivedCookies,
           extensions: [],
           settingAll: Object.fromEntries(Array.from(settingKeys).filter((key) => isSyncableSettingKey(key)).map((key) => [key, Object.prototype.hasOwnProperty.call(incomingSettings, key) ? incomingSettings[key] : null]))
         });
@@ -1997,6 +2342,7 @@ function createSyncEngine(deps = {}) {
       for (const pin of finalPins) baseline.set('pinned:' + pin.url, pin);
       for (const row of history) baseline.set('history:' + row.url, row);
       for (const ext of collectExtensionsList()) baseline.set('extensions:' + ext.id, ext);
+      for (const cookie of collectCookieList()) baseline.set('cookies:' + cookieItemId(cookie), cookie);
       replaceBaseline(baseline);
 
       set(KEYS.outbox, []);
@@ -2028,7 +2374,7 @@ function createSyncEngine(deps = {}) {
         importedExtensions: [],
         snapshot: true
       });
-      let summary = `Received ${history.length} history items, ${nodes.size} bookmarks, ${finalPins.length} pinned sites, and ${extensions.length} extensions.`;
+      let summary = `Received ${history.length} history items, ${nodes.size} bookmarks, ${finalPins.length} pinned sites, ${extensions.length} extensions, and ${appliedCookieCount} cookies.`;
       if (skipped > 0) summary += ` Skipped ${skipped} unreadable entries.`;
       emitProgress({
         stage: 'done',
@@ -2158,6 +2504,7 @@ function createSyncEngine(deps = {}) {
       return { ok: false, needsFirstSyncChoice: true };
     }
     try {
+      if (hasCookiesSync()) await refreshLocalCookies();
       captureLocalChanges();
       const push = await pushOutbox();
       if (push.unlinked) return { ok: false, unlinked: true };
@@ -2505,6 +2852,9 @@ function createSyncEngine(deps = {}) {
     startBackgroundSync,
     stopBackgroundSync,
     setExtensionsAdapter,
+    setCookiesAdapter,
+    refreshLocalCookies,
+    resetCookiesSyncState,
     setUserAgentProvider,
     setOnlineProvider,
     checkHealth,
@@ -2625,8 +2975,8 @@ module.exports = {
   decryptEntry: syncCrypto.decryptEntry,
   ...defaultEngine,
   setSyncUpdateNotifier: (fn) => { defaultEngine._setNotify(fn); },
-  setCookiesImporter: () => {},
-  resetCookiesSyncState: () => {},
+  setCookiesImporter: (adapter) => { defaultEngine.setCookiesAdapter(adapter); },
+  resetCookiesSyncState: () => { defaultEngine.resetCookiesSyncState(); },
   handleLocalChange: () => defaultEngine.syncNow(),
   pushData: () => defaultEngine.syncNow()
 };

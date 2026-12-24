@@ -361,11 +361,11 @@ describe('Napture Sync engine and conflicts', () => {
     a.setHistory([{ url: 'https://news.example', title: 'News', favicon_url: '', visit_count: 2, last_visited_timestamp: 500 }]);
     a.setExtensions([{ id: 'ext-one', name: 'One', version: '1.0' }]);
 
-    // Protected local values on B must survive the snapshot.
+    // Local-only values on B must survive the snapshot.
     b.settings.sitePermissions = { 'https://bank.example': { camera: false } };
     b.settings.sync_server_url = 'http://127.0.0.1:9999/api';
-    b.settings.dnsProvider = 'custom';
-    b.settings.doNotTrack = true;
+    b.settings.extensionPrefs = { 'ext-one': { pinned: true } };
+    b.settings.downloadPath = '/local/downloads';
 
     await firstSync(a, b, server);
 
@@ -382,8 +382,8 @@ describe('Napture Sync engine and conflicts', () => {
 
     expect(b.settings.sitePermissions).toEqual({ 'https://bank.example': { camera: false } });
     expect(b.settings.sync_server_url).toBe('http://127.0.0.1:9999/api');
-    expect(b.settings.dnsProvider).toBe('custom');
-    expect(b.settings.doNotTrack).toBe(true);
+    expect(b.settings.extensionPrefs).toEqual({ 'ext-one': { pinned: true } });
+    expect(b.settings.downloadPath).toBe('/local/downloads');
   });
 
   test('sends only encrypted pieces and never sends the key or plaintext to the server', async () => {
@@ -506,6 +506,51 @@ describe('Napture Sync engine and conflicts', () => {
     expect(a.settings.pinned_sites_sync).toEqual([]);
   });
 
+  test('syncs bookmark placement: folder moves, sibling order, and nested folders', async () => {
+    const a = makeClient(server, 'A');
+    const b = makeClient(server, 'B');
+    a.settings.bookmarks_tree = [
+      { id: 'f-work', type: 'folder', title: 'Work', children: [
+        { id: 'b-docs', type: 'link', title: 'Docs', url: 'https://docs.example' }
+      ]},
+      { id: 'f-home', type: 'folder', title: 'Home', children: [] },
+      { id: 'b-two', type: 'link', title: 'Two', url: 'https://two.example' },
+      { id: 'b-three', type: 'link', title: 'Three', url: 'https://three.example' }
+    ];
+    await firstSync(a, b, server);
+
+    // Move a root bookmark into a folder.
+    a.settings.bookmarks_tree = [
+      { id: 'f-work', type: 'folder', title: 'Work', children: [
+        { id: 'b-docs', type: 'link', title: 'Docs', url: 'https://docs.example' },
+        { id: 'b-two', type: 'link', title: 'Two', url: 'https://two.example' }
+      ]},
+      { id: 'f-home', type: 'folder', title: 'Home', children: [] },
+      { id: 'b-three', type: 'link', title: 'Three', url: 'https://three.example' }
+    ];
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    expect(b.settings.bookmarks_tree.map((n) => n.id)).toEqual(['f-work', 'f-home', 'b-three']);
+    expect(b.settings.bookmarks_tree[0].children.map((n) => n.id)).toEqual(['b-docs', 'b-two']);
+
+    // Reorder root items and folder children, and move a folder into a folder.
+    a.settings.bookmarks_tree = [
+      { id: 'b-three', type: 'link', title: 'Three', url: 'https://three.example' },
+      { id: 'f-work', type: 'folder', title: 'Work', children: [
+        { id: 'f-home', type: 'folder', title: 'Home', children: [] },
+        { id: 'b-two', type: 'link', title: 'Two', url: 'https://two.example' },
+        { id: 'b-docs', type: 'link', title: 'Docs', url: 'https://docs.example' }
+      ]}
+    ];
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    expect(b.settings.bookmarks_tree.map((n) => n.id)).toEqual(['b-three', 'f-work']);
+    expect(b.settings.bookmarks_tree[1].children.map((n) => n.id)).toEqual(['f-home', 'b-two', 'b-docs']);
+    expect(b.settings.bookmarks_tree[1].children[0].children).toEqual([]);
+    // The receiving computer must not treat the applied placement as a local change.
+    expect(b.engine.captureLocalChanges()).toEqual([]);
+  });
+
   test('higher entry number wins when both computers edit the same item offline', async () => {
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');
@@ -550,42 +595,60 @@ describe('Napture Sync engine and conflicts', () => {
     expect(b.settings.homeUrl).toBe('https://other.example');
   });
 
-  test('remote entries never change security-sensitive settings', async () => {
+  test('remote entries keep local-only data safe while syncing Settings preferences', async () => {
     const a = makeClient(server, 'A');
     const b = makeClient(server, 'B');
     b.settings.sitePermissions = { 'https://bank.example': { camera: false } };
     b.settings.sync_server_url = 'https://my-own-server.example/api';
-    b.settings.dnsProvider = 'custom';
-    b.settings.blockAi = true;
-    b.settings.doNotTrack = true;
+    b.settings.extensionPrefs = { 'ext-one': { pinned: true } };
+    b.settings.downloadPath = '/local/downloads';
     await firstSync(a, b, server);
 
-    for (const key of ['sitePermissions', 'sync_server_url', 'dnsProvider', 'blockAi', 'doNotTrack', 'extensionPrefs']) {
+    for (const key of ['sitePermissions', 'sync_server_url', 'extensionPrefs', 'downloadPath', 'bookmarks_last_modified']) {
       const result = await b.engine.applyEntry({ kind: 'settings', itemId: key, value: 'CHANGED' }, 999, { fromRemote: true });
       expect(result.applied).toBe(false);
     }
-    // Also try through a snapshot from the other computer.
+    // Preferences chosen in Settings now sync, including privacy and containers.
+    for (const [key, value] of [
+      ['dnsProvider', 'custom'],
+      ['blockAi', true],
+      ['doNotTrack', true],
+      ['containers', [{ id: 'work', name: 'Work', color: '#f18e32', icon: 'briefcase' }]]
+    ]) {
+      const result = await b.engine.applyEntry({ kind: 'settings', itemId: key, value }, 1000, { fromRemote: true });
+      expect(result.applied).toBe(true);
+    }
+    expect(b.settings.dnsProvider).toBe('custom');
+    expect(b.settings.blockAi).toBe(true);
+    expect(b.settings.doNotTrack).toBe(true);
+    expect(b.settings.containers).toEqual([{ id: 'work', name: 'Work', color: '#f18e32', icon: 'briefcase' }]);
+
+    // Local-only data still survives a snapshot from the other computer.
     await b.engine.applySnapshot({
       settings: {
         sitePermissions: {},
         sync_server_url: 'https://evil.example',
+        extensionPrefs: {},
+        downloadPath: '/evil',
         dnsProvider: 'system',
-        blockAi: false,
-        doNotTrack: false
+        containers: [{ id: 'bad id!', name: 'Bad' }]
       },
       bookmarks: [],
       pinned: [],
       history: [],
       extensions: []
-    }, 1000);
+    }, 2000);
 
     expect(b.settings.sitePermissions).toEqual({ 'https://bank.example': { camera: false } });
     expect(b.settings.sync_server_url).toBe('https://my-own-server.example/api');
-    expect(b.settings.dnsProvider).toBe('custom');
-    expect(b.settings.blockAi).toBe(true);
-    expect(b.settings.doNotTrack).toBe(true);
+    expect(b.settings.extensionPrefs).toEqual({ 'ext-one': { pinned: true } });
+    expect(b.settings.downloadPath).toBe('/local/downloads');
+    expect(b.settings.dnsProvider).toBe('system');
+    expect(b.settings.containers).toEqual([]);
     expect(isProtectedSettingKey('sync_server_url')).toBe(true);
     expect(isProtectedSettingKey('sitePermissions')).toBe(true);
+    expect(isProtectedSettingKey('extensionPrefs')).toBe(true);
+    expect(isProtectedSettingKey('downloadPath')).toBe(true);
   });
 
   test('unlink on one computer makes the other show this computer was unlinked and keeps local data', async () => {
