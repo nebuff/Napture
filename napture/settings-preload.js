@@ -58,7 +58,7 @@ contextBridge.exposeInMainWorld('naptureAPI', {
   importBookmarksFile: (filePath) => ipcRenderer.invoke('import-bookmarks-file', filePath),
   importBrowserData: (browser, types) => ipcRenderer.invoke('import-browser-data', browser, types),
   onBrowserDataImported: (callback) => subscribe('browser-data-imported', (data) => callback(data)),
-  saveBookmarksTree: (tree) => ipcRenderer.invoke('save-bookmarks-tree', tree),
+  saveBookmarksTree: (tree, options) => ipcRenderer.invoke('save-bookmarks-tree', tree, options),
   selectDownloadDirectory: () => ipcRenderer.invoke('select-download-directory'),
   resetAllSettings: () => ipcRenderer.invoke('reset-all-settings'),
   resetAllData: () => ipcRenderer.invoke('reset-all-data'),

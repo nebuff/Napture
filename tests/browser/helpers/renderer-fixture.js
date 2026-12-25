@@ -21,6 +21,7 @@ const shortcutHandlers = [];
 const tabContextMenuHandlers = [];
 const tabNavigatedHandlers = [];
 const tabFaviconHandlers = [];
+const browserDataImportedHandlers = [];
 const contextMenuClosedHandlers = [];
 const tabSleptHandlers = [];
 const themeColorHandlers = [];
@@ -61,7 +62,8 @@ const SUBSCRIPTION_NAMES = [
   'onWindowMaximizeState',
   'onThemeColorUpdated',
   'onZoomChanged',
-  'onPasteAndGo'
+  'onPasteAndGo',
+  'onBrowserDataImported'
 ];
 
 // Same no-ops the controller installs for itself when it runs outside Electron.
@@ -92,6 +94,7 @@ function installApiMock(options = {}) {
   tabContextMenuHandlers.length = 0;
   tabNavigatedHandlers.length = 0;
   tabFaviconHandlers.length = 0;
+  browserDataImportedHandlers.length = 0;
   contextMenuClosedHandlers.length = 0;
   tabSleptHandlers.length = 0;
   themeColorHandlers.length = 0;
@@ -119,6 +122,7 @@ function installApiMock(options = {}) {
     onTabContextMenuAction: (cb) => { tabContextMenuHandlers.push(cb); return () => {}; },
     onTabNavigated: (cb) => { tabNavigatedHandlers.push(cb); return () => {}; },
     onTabFaviconUpdated: (cb) => { tabFaviconHandlers.push(cb); return () => {}; },
+    onBrowserDataImported: (cb) => { browserDataImportedHandlers.push(cb); return () => {}; },
     onContextMenuClosed: (cb) => { contextMenuClosedHandlers.push(cb); return () => {}; },
     onTabSlept: (cb) => { tabSleptHandlers.push(cb); return () => {}; },
     onThemeColorUpdated: (cb) => { themeColorHandlers.push(cb); return () => {}; },
@@ -210,6 +214,11 @@ function sendTabSlept(data) {
 // its icon.
 function sendTabFaviconUpdated(data) {
   for (const handler of tabFaviconHandlers) handler(data);
+}
+
+// Pushes the synced data notification the main process emits after a sync apply.
+function sendBrowserDataImported(data) {
+  for (const handler of browserDataImportedHandlers) handler(data);
 }
 
 // Pushes the page-tone notification the main process emits after extracting a
@@ -305,6 +314,7 @@ module.exports = {
   sendContextMenuClosed,
   sendTabSlept,
   sendTabFaviconUpdated,
+  sendBrowserDataImported,
   sendThemeColor,
   sendPageColorPicked,
   sendSuggestionSelected,

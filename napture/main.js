@@ -237,6 +237,10 @@ const {
 
 let downloadHistory = [];
 const activeDownloadItems = new Map();
+// Last favicon notification handled for each page view. Chromium can report
+// the same icon again; treating that repeat as a change would bounce a synced
+// favicon back to the other computer and add spurious history visits.
+const lastPageFaviconByContents = new WeakMap();
 
 // ---- Per-site data & permissions (Settings > Site settings) ----
 // Permission decisions are stored per origin so Settings can show what each
@@ -4256,15 +4260,20 @@ function setupTabView(view, tabId, win) {
 
   webContents.on('page-favicon-updated', (event, favicons) => {
     const targetWin = getTargetWin();
-    if (favicons && favicons.length > 0) {
-      tabFavicons.set(tabId, favicons[0]);
-    }
-    if (favicons && favicons.length > 0 && targetWin && !targetWin.isDestroyed()) {
-      targetWin.webContents.send('tab-favicon-updated', { tabId, favicon: favicons[0] });
-      const url = webContents.getURL();
-      if (!parseErrorPageUrl(url) && !netwatchLogic.parseNetWatchPageUrl(url)) {
+    const favicon = favicons && favicons.length > 0 ? favicons[0] : '';
+    if (!favicon) return;
+    const pageUrl = webContents.getURL();
+    const lastIcon = lastPageFaviconByContents.get(webContents);
+    // A repeated icon for the same page is not a new change. Ignore it so a
+    // stale page cannot overwrite a newer synced favicon in history/bookmarks.
+    if (lastIcon && lastIcon.favicon === favicon && lastIcon.url === pageUrl) return;
+    lastPageFaviconByContents.set(webContents, { favicon, url: pageUrl });
+    tabFavicons.set(tabId, favicon);
+    if (targetWin && !targetWin.isDestroyed()) {
+      targetWin.webContents.send('tab-favicon-updated', { tabId, favicon });
+      if (!parseErrorPageUrl(pageUrl) && !netwatchLogic.parseNetWatchPageUrl(pageUrl)) {
         const title = webContents.getTitle();
-        addHistory(url, title, favicons[0]);
+        addHistory(pageUrl, title, favicon);
       }
     }
   });
