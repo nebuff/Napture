@@ -212,6 +212,7 @@ let currentSettings = {
   showHomeBtn: true,
   homeUrl: 'napture://welcome',
   dynamicBackground: true,
+  forceDarkMode: false,
   folderHoverOpen: false,
   openFolderInMenu: false,
   switchToExistingTab: true,
@@ -2797,6 +2798,31 @@ function rgbToHsl(r, g, b) {
 }
 
 let lastAppliedThemeKey = null;
+
+function isForceDarkModeActive() {
+  const setting = currentSettings ? currentSettings.forceDarkMode : false;
+  let systemDark = false;
+  try {
+    systemDark = !!(typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  } catch (e) {}
+  if (window.NaptureSitePalette && typeof window.NaptureSitePalette.resolveForceDarkEnabled === 'function') {
+    return window.NaptureSitePalette.resolveForceDarkEnabled(setting, systemDark);
+  }
+  return setting === true;
+}
+
+function resolveDynamicBackgroundColor(colorStr) {
+  if (typeof colorStr !== 'string' || !colorStr.trim()) return colorStr;
+  if (!isForceDarkModeActive()) return colorStr;
+  try {
+    if (window.NaptureSitePalette && typeof window.NaptureSitePalette.resolveDynamicBackgroundColor === 'function') {
+      return window.NaptureSitePalette.resolveDynamicBackgroundColor(colorStr, true);
+    }
+  } catch (e) {}
+  return colorStr;
+}
+
 // Tells the main process which colour the chrome panels are painted with, so
 // overlays like Glance can use the same dynamic background around the page.
 function reportChromeSurface() {
@@ -2814,7 +2840,9 @@ function applyThemeColor(colorStr) {
   // transitions (`switching-tabs`) re-ran a document-wide style pass, which
   // made the chrome flash on every switch (issue #129).
   const useMaterial = windowMaterialEnabled && chromeUsesMaterial;
-  const themeKey = `${colorStr || ''}|${currentSettings.dynamicBackground ? 'dynamic' : 'static'}|${useMaterial ? 'material' : 'solid'}`;
+  const forceDarkActive = isForceDarkModeActive();
+  const effectiveColorStr = resolveDynamicBackgroundColor(colorStr);
+  const themeKey = `${colorStr || ''}|${currentSettings.dynamicBackground ? 'dynamic' : 'static'}|${useMaterial ? 'material' : 'solid'}|${forceDarkActive ? 'force-dark' : 'normal'}`;
   if (lastAppliedThemeKey === themeKey) return;
   lastAppliedThemeKey = themeKey;
 
@@ -2829,7 +2857,7 @@ function applyThemeColor(colorStr) {
     document.body.classList.remove('switching-tabs');
   }, 50);
 
-  if (!colorStr || !currentSettings.dynamicBackground) {
+  if (!effectiveColorStr || !currentSettings.dynamicBackground) {
     document.body.classList.remove('has-custom-theme');
     document.body.classList.remove('has-light-theme');
     document.body.classList.add('has-floating-gradient');
@@ -2854,7 +2882,7 @@ function applyThemeColor(colorStr) {
     return;
   }
 
-  const rgb = parseToRGB(colorStr);
+  const rgb = parseToRGB(effectiveColorStr);
   if (!rgb) return;
 
   const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
@@ -2870,12 +2898,15 @@ function applyThemeColor(colorStr) {
   // translucent glass tint over the verified window material.
   const chromeTint = useMaterial
     ? `hsla(${h}, ${isLight ? Math.max(0, s - 4) : s}%, ${isLight ? Math.min(96, l) : l}%, ${isLight ? 0.84 : 0.66})`
-    : colorStr;
+    : effectiveColorStr;
 
   // Menus, flyouts and tooltips use the old popup aliases, so tinting the
   // popup tokens here keeps every popup in step with the page tone.
   if (window.NaptureSitePalette) {
-    const palette = window.NaptureSitePalette.buildSitePalette(colorStr);
+    let palette = window.NaptureSitePalette.buildSitePalette(colorStr);
+    if (palette && effectiveColorStr !== colorStr) {
+      palette = window.NaptureSitePalette.buildSitePalette(effectiveColorStr);
+    }
     if (palette) {
       // The light-theme block declares tokens on <body>, so body carries the
       // inline palette too; otherwise those declarations would win.
@@ -4627,6 +4658,24 @@ function isInternalUrl(url) {
   return false;
 }
 
+// Force Dark Mode can follow the OS colour scheme. Re-apply the active tab's
+// tone when that scheme changes so the chrome and the page stay in step.
+if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+  try {
+    const colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const onColorSchemeChange = () => {
+      const setting = currentSettings ? currentSettings.forceDarkMode : false;
+      if (setting !== 'system' && setting !== 'auto') return;
+      lastAppliedThemeKey = null;
+      const activeTab = typeof tabs !== 'undefined' ? tabs.find((tab) => tab.id === activeTabId) : null;
+      if (activeTab) applyTintForTab(activeTab);
+      else applyThemeColor(null);
+    };
+    if (typeof colorSchemeQuery.addEventListener === 'function') colorSchemeQuery.addEventListener('change', onColorSchemeChange);
+    else if (typeof colorSchemeQuery.addListener === 'function') colorSchemeQuery.addListener(onColorSchemeChange);
+  } catch (e) {}
+}
+
 // An error page keeps the failed URL as the tab address, but old session data
 // or a stray event can still carry the internal error URL. Unwrap it before it
 // reaches the address bar or the security badge.
@@ -5271,7 +5320,14 @@ function renderAddressSuggestions() {
     try {
       if (currentSettings.dynamicBackground && window.NaptureSitePalette) {
         const activeSuggestionTab = typeof tabs !== 'undefined' ? tabs.find(t => t.id === activeTabId) : null;
-        const palette = activeSuggestionTab ? window.NaptureSitePalette.buildSitePalette(activeSuggestionTab.themeColor) : null;
+        let palette = activeSuggestionTab ? window.NaptureSitePalette.buildSitePalette(activeSuggestionTab.themeColor) : null;
+        if (palette && activeSuggestionTab && isForceDarkModeActive()
+          && typeof window.NaptureSitePalette.resolveDynamicBackgroundColor === 'function') {
+          const forcedColor = window.NaptureSitePalette.resolveDynamicBackgroundColor(activeSuggestionTab.themeColor, true);
+          if (forcedColor !== activeSuggestionTab.themeColor) {
+            palette = window.NaptureSitePalette.buildSitePalette(forcedColor);
+          }
+        }
         popupPalette = palette ? palette.tokens : null;
       }
     } catch (e) {}

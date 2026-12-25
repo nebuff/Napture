@@ -169,6 +169,9 @@ function installApiMock(options = {}) {
 function loadRendererFixture(options = {}) {
   installBrowserStubs();
   installApiMock(options);
+  if (!window.NaptureSitePalette) {
+    window.NaptureSitePalette = require(path.join(RENDERER_DIR, '..', 'site-palette.js'));
+  }
   document.body.innerHTML = BODY_CONTENT;
   // Required only after the DOM and bridge exist, because the controller runs
   // its startup sequence as soon as it is evaluated.

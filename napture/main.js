@@ -92,7 +92,11 @@ const { buildTourThanksPage } = require('./tour-thanks');
 const createTourOverlay = require('./main/tour-overlay');
 const createStartupWindow = require('./main/startup-window');
 const { createStartupSync, progressToStartupStatus } = require('./main/startup-sync');
-const startupWindow = createStartupWindow({ app, BrowserWindow });
+const startupWindow = createStartupWindow({
+  app,
+  BrowserWindow,
+  getForceDarkEnabled: () => isForceDarkModeActive()
+});
 const externalProtocols = require('./external-protocols');
 const {
   DEFAULT_MEMORY_TARGET_MB,
@@ -398,18 +402,59 @@ function applyBlockAiToAllTabs() {
 // ---- Force Dark Mode (Settings > Appearance) ----
 // Applied per external tab from the main process: prefers-color-scheme is
 // emulated for that tab and a dark stylesheet is inserted only on web pages.
-const forceDarkModeController = forceDarkMode.createForceDarkController({
-  getEnabled: () => getSetting('forceDarkMode', false) === true
-});
+function isForceDarkModeActive() {
+  let setting = false;
+  try { setting = getSetting('forceDarkMode', false); } catch (e) {}
+  let systemDark = false;
+  try { systemDark = !!(nativeTheme && nativeTheme.shouldUseDarkColors); } catch (e) {}
+  return forceDarkMode.resolveForceDarkEnabled(setting, systemDark);
+}
 
-function applyForceDarkModeToAllTabs() {
-  if (typeof tabViews === 'undefined' || !tabViews) return;
-  for (const view of tabViews.values()) {
-    if (view && view.webContents && !view.webContents.isDestroyed()) {
-      forceDarkModeController.applyToContents(view.webContents);
-    }
+// One rule for every dynamic-background surface: when Force Dark Mode is active,
+// light tones get the same filtered dark tone as the page, while dark tones and
+// the force-dark-off state stay untouched.
+function applyForceDarkToDynamicColor(color) {
+  if (typeof color !== 'string' || !color.trim()) return color;
+  try {
+    return sitePalette.resolveDynamicBackgroundColor(color, isForceDarkModeActive());
+  } catch (e) {
+    return color;
   }
 }
+
+const forceDarkModeController = forceDarkMode.createForceDarkController({
+  getEnabled: () => isForceDarkModeActive()
+});
+
+function refreshForceDarkBackgroundSurfaces() {
+  try { refreshAllTabBackgrounds(); } catch (e) {}
+  try { refreshPopupChromeBackgrounds(); } catch (e) {}
+  try { notifyAllSystemPageTints(); } catch (e) {}
+}
+
+function applyForceDarkModeToAllTabs() {
+  if (typeof tabViews !== 'undefined' && tabViews) {
+    for (const view of tabViews.values()) {
+      if (view && view.webContents && !view.webContents.isDestroyed()) {
+        forceDarkModeController.applyToContents(view.webContents);
+      }
+    }
+  }
+  refreshForceDarkBackgroundSurfaces();
+}
+
+// Keep the dynamic background in step when the OS colour scheme changes while
+// Force Dark Mode is following it.
+try {
+  if (nativeTheme && typeof nativeTheme.on === 'function') {
+    nativeTheme.on('updated', () => {
+      let setting = false;
+      try { setting = getSetting('forceDarkMode', false); } catch (e) {}
+      if (setting !== 'system' && setting !== 'auto') return;
+      applyForceDarkModeToAllTabs();
+    });
+  }
+} catch (e) {}
 
 // Permission checks run for every permission a page or frame asks for, and the
 // stored map can hold hundreds of origins. Parsing the JSON and scanning every
@@ -877,6 +922,7 @@ require('./main/ipc/page-actions')({
   tabThemeColors,
   resolveCachedThemeColor,
   resolveStoredThemeColor,
+  applyForceDarkToDynamicColor,
   tabViews,
   t,
   buildReaderModeScript,
@@ -1510,7 +1556,8 @@ function popupChromeThemeBackground(record) {
   let dynamicBackground = true;
   try { dynamicBackground = getSetting('dynamicBackground', true) !== false; } catch (e) {}
   const color = record && typeof record.themeColor === 'string' ? record.themeColor.trim() : '';
-  if (dynamicBackground && /^#[0-9a-f]{3,8}$/i.test(color)) return color;
+  const effectiveColor = applyForceDarkToDynamicColor(color);
+  if (dynamicBackground && /^#[0-9a-f]{3,8}$/i.test(effectiveColor)) return effectiveColor;
   return POPUP_FALLBACK_BACKGROUND;
 }
 
@@ -1532,6 +1579,16 @@ function updatePopupChromeBackground(record) {
   // overlaps the page. Keep it opaque otherwise so no transparent child view
   // is repainted over the window during a move or resize.
   setPopupChromeViewBackground(record.toolbarView, record.popoverOpen ? '#00000000' : background);
+}
+
+function refreshPopupChromeBackgrounds() {
+  const seen = new Set();
+  for (const record of popupChromeByContents.values()) {
+    if (!record || seen.has(record)) continue;
+    seen.add(record);
+    updatePopupChromeBackground(record);
+    sendPopupChromeState(record);
+  }
 }
 
 function popupChromeState(record) {
@@ -1567,6 +1624,7 @@ function popupChromeState(record) {
     theme: {
       color: record && record.themeColor ? record.themeColor : null,
       dynamicBackground,
+      forceDarkMode: isForceDarkModeActive(),
       dark
     }
   };
@@ -3687,7 +3745,10 @@ function setupTabView(view, tabId, win) {
     // own transparent surface. A late tone from the previous page must never
     // become the WebContentsView background, or the whole new tab turns that
     // page's colour.
-    const targetColor = isInternalPage ? 'transparent' : (colorHex || 'transparent');
+    const resolvedColor = !isInternalPage && colorHex && colorHex !== 'transparent'
+      ? applyForceDarkToDynamicColor(colorHex)
+      : colorHex;
+    const targetColor = isInternalPage ? 'transparent' : (resolvedColor || 'transparent');
 
     // A WebContentsView background color is also the page's base canvas color
     // (Electron forwards it to WebContents::SetBackgroundColor). Web pages must
@@ -3703,7 +3764,7 @@ function setupTabView(view, tabId, win) {
       const ownerWin = getWindowByTabId(tabId);
       const ownerState = ownerWin ? getWindowState(ownerWin) : null;
       if (ownerWin && ownerState && ownerState.activeTabId === tabId) {
-        ownerWin._naptureLastPageTint = colorHex && colorHex !== 'transparent' ? colorHex : null;
+        ownerWin._naptureLastPageTint = resolvedColor && resolvedColor !== 'transparent' ? resolvedColor : null;
         notifySystemPageTint(ownerWin);
       }
     }
@@ -5638,7 +5699,7 @@ function notifySystemPageTint(win) {
   let dynamicEnabled = true;
   try { dynamicEnabled = getSetting('dynamicBackground', true) !== false; } catch (e) {}
   const payload = {
-    ...systemPageTheme.buildTintPayload(resolveSystemPageTint(win), dynamicEnabled),
+    ...systemPageTheme.buildTintPayload(resolveSystemPageTint(win), dynamicEnabled, isForceDarkModeActive()),
     material: windowMaterialEnabled
   };
   // Wrapped because the declaration below this helper is still in its temporal
@@ -5663,20 +5724,33 @@ function notifySystemPageTint(win) {
   }
 }
 
+function notifyAllSystemPageTints() {
+  try {
+    if (typeof browserWindows !== 'undefined' && browserWindows) {
+      for (const win of browserWindows) notifySystemPageTint(win);
+    }
+  } catch (e) {}
+  try {
+    if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow._naptureTintSourceWindow) {
+      notifySystemPageTint(settingsWindow._naptureTintSourceWindow);
+    }
+  } catch (e) {}
+}
+
 function resolveStoredThemeColor(tabId) {
   const view = tabViews.get(tabId);
   // While reader mode is open the window should show the reading surface tone
   // rather than the page's own colour.
-  if (view && view._naptureReaderThemeColor) return view._naptureReaderThemeColor;
+  if (view && view._naptureReaderThemeColor) return applyForceDarkToDynamicColor(view._naptureReaderThemeColor);
   if (view && view.webContents && !view.webContents.isDestroyed()) {
     const customColor = getCustomPageBackground(view.webContents.getURL());
-    if (customColor) return customColor;
+    if (customColor) return applyForceDarkToDynamicColor(customColor);
   }
-  if (tabThemeColors.has(tabId)) return tabThemeColors.get(tabId);
+  if (tabThemeColors.has(tabId)) return applyForceDarkToDynamicColor(tabThemeColors.get(tabId));
   if (view && view.webContents && !view.webContents.isDestroyed()) {
     try {
       const cached = resolveCachedThemeColor(view.webContents.getURL());
-      if (cached !== undefined) return cached;
+      if (cached !== undefined) return applyForceDarkToDynamicColor(cached);
     } catch (e) {}
   }
   return undefined;
@@ -5763,7 +5837,7 @@ ipcMain.handle('system-page-theme', (event) => {
   const source = win && win._naptureTintSourceWindow;
   if (source && !source.isDestroyed()) win = source;
   return {
-    ...systemPageTheme.buildTintPayload(resolveSystemPageTint(win), dynamicEnabled),
+    ...systemPageTheme.buildTintPayload(resolveSystemPageTint(win), dynamicEnabled, isForceDarkModeActive()),
     material: windowMaterialEnabled
   };
 });

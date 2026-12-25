@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { toCssRootBlock } = require('./styles/design-tokens');
+const sitePalette = require('./site-palette');
 
 const FALLBACK_HTML = `<!DOCTYPE html>
 <html lang="en" data-nb-surface="chrome">
@@ -20,6 +21,7 @@ const FALLBACK_HTML = `<!DOCTYPE html>
       -webkit-app-region: drag;
     }
     .startup-shell {
+      position: relative;
       height: 100%;
       display: flex;
       flex-direction: column;
@@ -28,6 +30,19 @@ const FALLBACK_HTML = `<!DOCTYPE html>
       border: 1px solid var(--nb-border);
       border-radius: var(--nb-radius-3xl);
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+    html[data-nb-force-dark="true"] .startup-shell {
+      isolation: isolate;
+      background: #000000;
+    }
+    html[data-nb-force-dark="true"] .startup-shell::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      background-color: #ffffff;
+      filter: invert(1) hue-rotate(180deg);
     }
     .startup-header {
       display: flex;
@@ -142,7 +157,7 @@ function buildVersionChip(version) {
   return `<span class="version-chip">v${escapeHtml(clean)}</span>`;
 }
 
-function getStartupHtml(logoBase64, version) {
+function getStartupHtml(logoBase64, version, options) {
   let html = FALLBACK_HTML;
   try {
     const templatePath = path.join(__dirname, 'startup-ui.html');
@@ -162,6 +177,12 @@ function getStartupHtml(logoBase64, version) {
     localeScript = require('./i18n').clientLocaleTag();
   } catch (e) {
     localeScript = '';
+  }
+
+  const source = options && typeof options === 'object' ? options : {};
+  const forceDark = sitePalette.resolveForceDarkEnabled(source.forceDarkMode, source.systemDark);
+  if (forceDark) {
+    html = html.replace('<html lang="en" data-nb-surface="chrome">', '<html lang="en" data-nb-surface="chrome" data-nb-force-dark="true">');
   }
 
   return html

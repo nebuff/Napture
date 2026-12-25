@@ -154,8 +154,15 @@
    */
   function buildPopupTheme(options) {
     const source = options && typeof options === 'object' ? options : {};
-    const rawColor = typeof source.color === 'string' ? source.color.trim() : '';
     const dynamic = source.dynamicBackground !== false;
+    const forceDarkSetting = source.forceDarkMode !== undefined ? source.forceDarkMode : source.forceDark;
+    let rawColor = typeof source.color === 'string' ? source.color.trim() : '';
+    if (dynamic && rawColor && sitePalette && sitePalette.resolveDynamicBackgroundColor) {
+      rawColor = sitePalette.resolveDynamicBackgroundColor(rawColor, {
+        forceDarkMode: forceDarkSetting,
+        systemDark: source.systemDark
+      });
+    }
     const palette = dynamic && rawColor && sitePalette
       ? sitePalette.buildSitePalette(rawColor)
       : null;

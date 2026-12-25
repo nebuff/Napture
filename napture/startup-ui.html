@@ -41,6 +41,23 @@
         inset 0 1px 0 rgba(255, 255, 255, 0.06);
     }
 
+    /* Force Dark Mode paints light surfaces with the inverted white canvas.
+       Keep the splash text untouched and apply the treatment to its backdrop. */
+    html[data-nb-force-dark="true"] .startup-shell {
+      isolation: isolate;
+      background: #000000;
+    }
+
+    html[data-nb-force-dark="true"] .startup-shell::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      background-color: #ffffff;
+      filter: invert(1) hue-rotate(180deg);
+    }
+
     .startup-header {
       display: flex;
       align-items: center;
