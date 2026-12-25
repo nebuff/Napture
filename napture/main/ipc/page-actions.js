@@ -20,6 +20,7 @@ module.exports = function registerPageActionsIpc(deps) {
     tabThemeColors,
     resolveCachedThemeColor,
     resolveStoredThemeColor,
+    applyForceDarkToDynamicColor,
     tabViews,
     t,
     buildReaderModeScript,
@@ -152,8 +153,11 @@ module.exports = function registerPageActionsIpc(deps) {
     const targetWin = win && !win.isDestroyed() ? win : getWindowByTabId(tabId);
     const targetView = view || tabViews.get(tabId);
     const readerTone = targetView && targetView._naptureReaderThemeColor;
-    const color = readerTone || resolveStoredThemeColor(tabId);
-    if (color === undefined) return;
+    const rawColor = readerTone || resolveStoredThemeColor(tabId);
+    if (rawColor === undefined) return;
+    const color = typeof applyForceDarkToDynamicColor === 'function'
+      ? applyForceDarkToDynamicColor(rawColor)
+      : rawColor;
     if (targetView && typeof targetView._naptureSetMaskColor === 'function') {
       try { targetView._naptureSetMaskColor(color || 'transparent'); } catch (e) {}
     }

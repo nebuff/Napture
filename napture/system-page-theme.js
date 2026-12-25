@@ -9,7 +9,7 @@
 //
 // The helpers are pure so the IPC layer and the tests agree on the result.
 
-const { buildSitePalette } = require('./site-palette');
+const { buildSitePalette, resolveDynamicBackgroundColor } = require('./site-palette');
 
 const SYSTEM_PAGE_HOSTS = new Set(['settings', 'history', 'downloads', 'grimoire', 'about']);
 
@@ -51,14 +51,18 @@ function pickWindowTint(entries) {
  *
  * @param {string|null} color
  * @param {boolean} dynamicEnabled
+ * @param {boolean|string|object} [forceDarkMode] Force Dark Mode state
  * @returns {{ enabled: boolean, color: string|null, isLight: boolean }}
  */
-function buildTintPayload(color, dynamicEnabled) {
+function buildTintPayload(color, dynamicEnabled, forceDarkMode) {
   if (dynamicEnabled === false) return { enabled: false, color: null, isLight: false };
-  const palette = color ? buildSitePalette(color) : null;
+  const effectiveColor = color
+    ? resolveDynamicBackgroundColor(color, forceDarkMode)
+    : color;
+  const palette = effectiveColor ? buildSitePalette(effectiveColor) : null;
   return {
     enabled: true,
-    color: palette ? color : null,
+    color: palette ? effectiveColor : null,
     isLight: !!(palette && palette.isLight)
   };
 }

@@ -9,6 +9,8 @@
 // per tab, emulates prefers-color-scheme: dark for that tab, and skips pages
 // that already render a dark theme.
 
+const sitePalette = require('./site-palette');
+
 const SETTING_KEY = 'forceDarkMode';
 const DEFAULT_ENABLED = false;
 const ROOT_CLASS = 'napture-force-dark-root';
@@ -25,7 +27,8 @@ function isInvertibleUrl(url) {
   }
 }
 
-const INVERT = 'invert(1) hue-rotate(180deg)';
+const INVERT = sitePalette.FORCE_DARK_TREATMENT;
+const FORCE_DARK_BACKGROUND = sitePalette.FORCE_DARK_BACKGROUND;
 
 // The root is inverted, then media and form controls are inverted a second
 // time so they show their original colours (and the dark form styles below
@@ -33,7 +36,7 @@ const INVERT = 'invert(1) hue-rotate(180deg)';
 const DARK_MODE_CSS = `
 html.${ROOT_CLASS} {
   filter: ${INVERT} !important;
-  background-color: #ffffff !important;
+  background-color: ${FORCE_DARK_BACKGROUND} !important;
   color-scheme: light !important;
 }
 html.${ROOT_CLASS} img,
@@ -429,9 +432,14 @@ module.exports = {
   SETTING_KEY,
   DEFAULT_ENABLED,
   ROOT_CLASS,
+  FORCE_DARK_BACKGROUND,
+  FORCE_DARK_TREATMENT: INVERT,
   DARK_MODE_CSS,
   APPLY_ROOT_SCRIPT,
   REMOVE_ROOT_SCRIPT,
   isInvertibleUrl,
+  resolveForceDarkEnabled: sitePalette.resolveForceDarkEnabled,
+  applyForceDarkTreatment: sitePalette.applyForceDarkTreatment,
+  resolveDynamicBackgroundColor: sitePalette.resolveDynamicBackgroundColor,
   createForceDarkController
 };

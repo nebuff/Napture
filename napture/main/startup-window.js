@@ -13,7 +13,7 @@ const { lockNavigation } = require('./navigation-lock');
 // Keep the splash up long enough that a fast start does not flash it.
 const MIN_VISIBLE_MS = 450;
 
-function createStartupWindow({ app, BrowserWindow }) {
+function createStartupWindow({ app, BrowserWindow, getForceDarkEnabled }) {
   let win = null;
   let shownAt = 0;
   let closeRequested = false;
@@ -90,7 +90,11 @@ function createStartupWindow({ app, BrowserWindow }) {
     try {
       const userData = app.getPath('userData');
       const htmlPath = path.join(userData, 'startup.html');
-      fs.writeFileSync(htmlPath, getStartupHtml(logoBase64, app.getVersion()), 'utf8');
+      let forceDarkMode = false;
+      try {
+        forceDarkMode = typeof getForceDarkEnabled === 'function' && !!getForceDarkEnabled();
+      } catch (e) {}
+      fs.writeFileSync(htmlPath, getStartupHtml(logoBase64, app.getVersion(), { forceDarkMode }), 'utf8');
       fs.writeFileSync(
         path.join(userData, 'startup-page.js'),
         fs.readFileSync(path.join(__dirname, '..', 'pages', 'startup-page.js'), 'utf8'),

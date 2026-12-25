@@ -83,7 +83,7 @@
   }
   if (typeof api.onSettingChanged === 'function') {
     api.onSettingChanged(function (data) {
-      if (data && (data.key === 'dynamicBackground' || data.key === 'customBackgroundRules')) refresh();
+      if (data && (data.key === 'dynamicBackground' || data.key === 'customBackgroundRules' || data.key === 'forceDarkMode')) refresh();
     });
   }
 })();
