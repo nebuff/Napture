@@ -87,6 +87,42 @@ function getBookmarkLiveTab(item) {
   return list.find((tab) => tab && tab.id === item.tabId) || null;
 }
 
+function normalizeBookmarkUrl(url) {
+  return String(url == null ? '' : url).trim().toLowerCase().replace(/\/+$/, '');
+}
+
+function bookmarkUrlsMatch(a, b) {
+  const left = normalizeBookmarkUrl(a);
+  const right = normalizeBookmarkUrl(b);
+  return Boolean(left && right && left === right);
+}
+
+// A favicon event belongs to a bookmark only when it comes from the page the
+// bookmark points at. A saved tabId alone is not enough: a bookmarked tab can
+// drift to another URL, and synced bookmarks have no local tabId at all.
+function bookmarkMatchesTab(item, tabId, pageUrl) {
+  if (!item) return false;
+  const hasPageUrl = typeof pageUrl === 'string' && pageUrl.trim() !== '';
+  if (hasPageUrl) {
+    if (item.url && bookmarkUrlsMatch(item.url, pageUrl)) return true;
+    return !item.url && tabId != null && item.tabId === tabId;
+  }
+  return tabId != null && item.tabId === tabId;
+}
+
+function getBookmarkLiveTabForIcon(item) {
+  if (!item || typeof window === 'undefined' || !Array.isArray(window.tabs)) return null;
+  const list = window.tabs;
+  if (item.tabId) {
+    const byId = list.find((tab) => tab && tab.id === item.tabId);
+    if (byId && byId.favicon && (!byId.url || !item.url || bookmarkUrlsMatch(byId.url, item.url))) return byId;
+  }
+  if (item.url) {
+    return list.find((tab) => tab && tab.favicon && bookmarkUrlsMatch(tab.url, item.url)) || null;
+  }
+  return null;
+}
+
 // The container a bookmark is drawn with: what it was saved in, what its open
 // tab currently uses, or the site assignment that will apply when it opens.
 function getBookmarkContainer(item) {
@@ -152,15 +188,14 @@ function folderMenuItems(children) {
       });
       return;
     }
-    // Prefer the live tab's favicon so the menu matches the bookmark row.
-    const liveTab = child.tabId && typeof window !== 'undefined' && Array.isArray(window.tabs)
-      ? window.tabs.find((tab) => tab && tab.id === child.tabId)
-      : null;
+    // The stored favicon is refreshed from matching tabs and from sync. Use a
+    // matching live tab only when no favicon is stored.
+    const liveTab = getBookmarkLiveTabForIcon(child);
     items.push({
       name: child.title || child.url || t('bookmark'),
       bookmarkId: child.id,
       url: child.url || '',
-      favicon: (liveTab && liveTab.favicon) || child.favicon || null
+      favicon: child.favicon || (liveTab && liveTab.favicon) || null
     });
   });
   return items;
@@ -1080,12 +1115,9 @@ function renderCustomBookmarks() {
         const iconEl = document.createElement('div');
         iconEl.className = 'tab-favicon';
         
-        // Look up the live tab for its current favicon
-        let liveFavicon = item.favicon;
-        if (item.tabId && window.tabs) {
-          const liveTab = window.tabs.find(t => t.id === item.tabId);
-          if (liveTab && liveTab.favicon) liveFavicon = liveTab.favicon;
-        }
+        // Prefer the stored favicon: it is refreshed from matching tabs and
+        // from sync. Only fall back to a matching live tab for a missing icon.
+        const liveFavicon = item.favicon || (getBookmarkLiveTabForIcon(item) || {}).favicon || null;
         renderBookmarkItemIcon(iconEl, liveFavicon, item.url || '');
         btn.appendChild(iconEl);
         
@@ -2368,46 +2400,49 @@ if (typeof window !== 'undefined') {
     }
   };
 
-  window.updateBookmarkFavicon = function(tabId, favicon) {
-    let changed = false;
+  window.updateBookmarkFavicon = function(tabId, favicon, pageUrl) {
+    const nextFavicon = favicon || null;
     const changedItems = [];
     function traverse(list) {
       for (const item of list) {
-        if (item.type === 'folder' && item.children) traverse(item.children);
-        else if (item.type === 'link' && item.tabId === tabId) {
-          item.favicon = favicon;
-          changed = true;
-          changedItems.push(item);
+        if (!item) continue;
+        if (item.type === 'folder' || Array.isArray(item.children)) {
+          if (Array.isArray(item.children)) traverse(item.children);
+          continue;
         }
+        if (!bookmarkMatchesTab(item, tabId, pageUrl)) continue;
+        if ((item.favicon || null) === nextFavicon) continue;
+        item.favicon = nextFavicon;
+        changedItems.push(item);
       }
     }
     traverse(customBookmarks);
-    if (changed) {
-      saveBookmarks();
-      // Update only the rows for this tab instead of rebuilding the list,
-      // which re-created every icon and made favicon-less bookmarks flash.
-      const container = (typeof bookmarksContainer !== 'undefined' && bookmarksContainer) || (typeof document !== 'undefined' ? document.getElementById('bookmarks-container') : null);
-      if (!container || !container.querySelectorAll) {
-        renderCustomBookmarks();
+    if (changedItems.length === 0) return false;
+    saveBookmarks();
+    // Update only the rows for this URL instead of rebuilding the list,
+    // which re-created every icon and made favicon-less bookmarks flash.
+    const container = (typeof bookmarksContainer !== 'undefined' && bookmarksContainer) || (typeof document !== 'undefined' ? document.getElementById('bookmarks-container') : null);
+    if (!container || !container.querySelectorAll) {
+      renderCustomBookmarks();
+      return true;
+    }
+    const buttonsById = new Map();
+    container.querySelectorAll('.bookmark-item').forEach(btn => {
+      if (btn.dataset && btn.dataset.id) buttonsById.set(btn.dataset.id, btn);
+    });
+    let needsFullRender = false;
+    changedItems.forEach(item => {
+      const btn = buttonsById.get(item.id);
+      if (!btn) return;
+      const iconEl = btn.querySelector('.tab-favicon');
+      if (!iconEl) {
+        needsFullRender = true;
         return;
       }
-      const buttonsById = new Map();
-      container.querySelectorAll('.bookmark-item').forEach(btn => {
-        if (btn.dataset && btn.dataset.id) buttonsById.set(btn.dataset.id, btn);
-      });
-      let needsFullRender = false;
-      changedItems.forEach(item => {
-        const btn = buttonsById.get(item.id);
-        if (!btn) return;
-        const iconEl = btn.querySelector('.tab-favicon');
-        if (!iconEl) {
-          needsFullRender = true;
-          return;
-        }
-        renderBookmarkItemIcon(iconEl, favicon, item.url || '');
-      });
-      if (needsFullRender) renderCustomBookmarks();
-    }
+      renderBookmarkItemIcon(iconEl, nextFavicon, item.url || '');
+    });
+    if (needsFullRender) renderCustomBookmarks();
+    return true;
   };
 }
 
@@ -2561,7 +2596,9 @@ if (typeof window !== 'undefined' && (typeof process === 'undefined' || !process
         try {
           applyBookmarksTree(data.importedBookmarks, { persistLocalStorage: true });
           if (window.naptureAPI && window.naptureAPI.saveBookmarksTree) {
-            window.naptureAPI.saveBookmarksTree(customBookmarks);
+            // Save preserved runtime fields without marking bookmarks dirty or
+            // scheduling a sync push for data that just arrived from sync.
+            window.naptureAPI.saveBookmarksTree(customBookmarks, { fromSync: true });
           }
         } catch (e) {
           console.error('Error in onBrowserDataImported handler:', e);
@@ -2592,6 +2629,7 @@ if (typeof module !== 'undefined' && module.exports) {
     deduplicateBookmarksTree,
     mergeBookmarksTrees,
     preserveBookmarkState,
+    applyBookmarksTree,
     findBookmark,
     findBookmarkByUrl,
     saveBookmarks,

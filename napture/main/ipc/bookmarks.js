@@ -81,26 +81,34 @@ module.exports = function registerBookmarkIpc(deps) {
     return db.loadSession();
   });
 
-  ipcMain.handle('save-bookmarks-tree', (event, tree) => {
+  ipcMain.handle('save-bookmarks-tree', (event, tree, options = {}) => {
     if (Array.isArray(tree)) {
-      const now = Date.now();
+      const fromSync = Boolean(options && options.fromSync === true);
       db.setSetting('bookmarks_tree', tree);
-      db.setSetting('bookmarks_last_modified', now);
+      if (!fromSync) {
+        const now = Date.now();
+        db.setSetting('bookmarks_last_modified', now);
+      }
       try {
         db.clearAllBookmarks();
         db.addBookmarksBatch(tree, 0);
       } catch (e) {}
-      scheduleDebouncedSyncPush();
+      // Saving preserved runtime fields after a sync apply is not a local
+      // bookmark change and must not mark bookmarks dirty or push them back.
+      if (!fromSync) scheduleDebouncedSyncPush();
     }
     return true;
   });
 
-  ipcMain.handle('save-pinned-sites', (event, sites) => {
+  ipcMain.handle('save-pinned-sites', (event, sites, options = {}) => {
     if (Array.isArray(sites)) {
-      const now = Date.now();
+      const fromSync = Boolean(options && options.fromSync === true);
       db.setSetting('pinned_sites_sync', sites);
-      db.setSetting('pinned_sites_last_modified', now);
-      scheduleDebouncedSyncPush();
+      if (!fromSync) {
+        const now = Date.now();
+        db.setSetting('pinned_sites_last_modified', now);
+      }
+      if (!fromSync) scheduleDebouncedSyncPush();
     }
     return true;
   });

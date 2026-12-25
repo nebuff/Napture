@@ -3124,7 +3124,9 @@ function createDefaultEngine() {
     replaceHistory: (items) => {
       const db = require('./history');
       if (typeof db.replaceAllHistory === 'function') {
-        db.replaceAllHistory(items);
+        // Sync-applied rows are not a local visit, so do not notify the
+        // change listener and schedule a follow-up push.
+        db.replaceAllHistory(items, { silent: true });
         return;
       }
       try { db.clearAllHistory(); } catch (e) {}
@@ -3134,15 +3136,15 @@ function createDefaultEngine() {
     },
     upsertHistoryEntry: (row) => {
       const db = require('./history');
-      if (typeof db.upsertHistoryRows === 'function') db.upsertHistoryRows([row]);
+      if (typeof db.upsertHistoryRows === 'function') db.upsertHistoryRows([row], { silent: true });
     },
     upsertHistoryEntries: (rows) => {
       const db = require('./history');
-      if (typeof db.upsertHistoryRows === 'function') db.upsertHistoryRows(rows);
+      if (typeof db.upsertHistoryRows === 'function') db.upsertHistoryRows(rows, { silent: true });
     },
     deleteHistoryByUrl: (url) => {
       const db = require('./history');
-      if (typeof db.deleteHistoryByUrl === 'function') db.deleteHistoryByUrl(url);
+      if (typeof db.deleteHistoryByUrl === 'function') db.deleteHistoryByUrl(url, { silent: true });
     },
     baselineLoad: () => {
       const db = require('./history');
@@ -3159,13 +3161,13 @@ function createDefaultEngine() {
     replaceBookmarks: (tree) => {
       const db = require('./history');
       db.setSetting('bookmarks_tree', tree);
-      db.setSetting('bookmarks_last_modified', Date.now());
+      // Applying synced data is not a local edit: leave the old dirty flag
+      // alone so nothing schedules a push back to the other computer.
       try { db.clearAllBookmarks(); db.addBookmarksBatch(tree, 0); } catch (e) {}
     },
     replacePinned: (pins) => {
       const db = require('./history');
       db.setSetting('pinned_sites_sync', pins);
-      db.setSetting('pinned_sites_last_modified', Date.now());
     },
     listExtensions: () => {
       const stored = require('./history').getSetting(KEYS.extensionsList, []);

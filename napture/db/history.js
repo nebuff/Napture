@@ -311,9 +311,10 @@ function historyRowHost(row) {
 
 // Replace the whole history in one transaction. Used only when a starting copy
 // replaces the local profile; it avoids one autocommit write per row.
-function replaceAllHistory(rows) {
+function replaceAllHistory(rows, options = {}) {
   if (!db) initDB();
   const list = Array.isArray(rows) ? rows : [];
+  const silent = Boolean(options && options.silent === true);
   try {
     const insert = prepareCached(`
       INSERT INTO history (url, title, favicon_url, visit_count, last_visited_timestamp, host)
@@ -342,7 +343,7 @@ function replaceAllHistory(rows) {
     });
     transaction(list);
     recentVisits.clear();
-    if (historyChangeListener) historyChangeListener();
+    if (!silent && historyChangeListener) historyChangeListener();
     return true;
   } catch (e) {
     console.error('Error replacing history:', e);
@@ -350,10 +351,11 @@ function replaceAllHistory(rows) {
   }
 }
 
-function upsertHistoryRows(rows) {
+function upsertHistoryRows(rows, options = {}) {
   if (!db) initDB();
   const list = Array.isArray(rows) ? rows : [];
   if (list.length === 0) return true;
+  const silent = Boolean(options && options.silent === true);
   try {
     const insert = prepareCached(`
       INSERT INTO history (url, title, favicon_url, visit_count, last_visited_timestamp, host)
@@ -379,7 +381,7 @@ function upsertHistoryRows(rows) {
       }
     });
     transaction(list);
-    if (historyChangeListener) historyChangeListener();
+    if (!silent && historyChangeListener) historyChangeListener();
     return true;
   } catch (e) {
     console.error('Error upserting history rows:', e);
@@ -387,12 +389,13 @@ function upsertHistoryRows(rows) {
   }
 }
 
-function deleteHistoryByUrl(url) {
+function deleteHistoryByUrl(url, options = {}) {
   if (!db) initDB();
   if (!url) return false;
+  const silent = Boolean(options && options.silent === true);
   try {
     prepareCached('DELETE FROM history WHERE url = ?').run(url);
-    if (historyChangeListener) historyChangeListener();
+    if (!silent && historyChangeListener) historyChangeListener();
     return true;
   } catch (e) {
     console.error('Error deleting history row:', e);

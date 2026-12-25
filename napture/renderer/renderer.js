@@ -1991,6 +1991,19 @@ function normalizePinnedUrl(url) {
   return String(url || '').trim().toLowerCase().replace(/\/+$/, '');
 }
 
+// A favicon event belongs to a pinned site only when it comes from the page
+// the pin points at. A pin can have no live tabId (after a restart or a sync),
+// and a pinned tab can drift to another URL, so match the page URL first.
+function pinnedMatchesTab(pinnedSite, tabId, pageUrl) {
+  if (!pinnedSite) return false;
+  const hasPageUrl = typeof pageUrl === 'string' && pageUrl.trim() !== '';
+  if (hasPageUrl) {
+    if (pinnedSite.url && normalizePinnedUrl(pinnedSite.url) === normalizePinnedUrl(pageUrl)) return true;
+    return !pinnedSite.url && tabId != null && pinnedSite.tabId === tabId;
+  }
+  return tabId != null && pinnedSite.tabId === tabId;
+}
+
 // What counts as a changed page, copied from Zen's pinned tabs: ignore the
 // #fragment, compare the canonical URL (host case, default ports and dot
 // segments normalise; path, query and scheme changes count as a new page).
@@ -2137,20 +2150,23 @@ function renderPinnedSiteIcon(iconSpan, p) {
   }
 }
 
-function updatePinnedSiteFavicon(tabId) {
+function updatePinnedSiteFavicon(tabId, pageUrl) {
   if (!shortcutsGrid) {
     renderPinnedSites();
     return;
   }
-  const index = pinnedSites.findIndex(p => p.tabId === tabId);
-  if (index === -1) return;
-  const btn = shortcutsGrid.querySelector(`.shortcut-btn[data-index="${index}"]`);
-  const iconSpan = btn ? btn.querySelector('.shortcut-icon') : null;
-  if (!iconSpan) {
-    renderPinnedSites();
-    return;
-  }
-  renderPinnedSiteIcon(iconSpan, pinnedSites[index]);
+  let needsFullRender = false;
+  pinnedSites.forEach((p, index) => {
+    if (!pinnedMatchesTab(p, tabId, pageUrl)) return;
+    const btn = shortcutsGrid.querySelector(`.shortcut-btn[data-index="${index}"]`);
+    const iconSpan = btn ? btn.querySelector('.shortcut-icon') : null;
+    if (!iconSpan) {
+      needsFullRender = true;
+      return;
+    }
+    renderPinnedSiteIcon(iconSpan, p);
+  });
+  if (needsFullRender) renderPinnedSites();
 }
 
 function renderPinnedSites() {
@@ -5891,29 +5907,38 @@ window.naptureAPI.onTabSlept(({ tabId, url, title }) => {
 
 window.naptureAPI.onTabFaviconUpdated(({ tabId, favicon }) => {
   const tab = tabs.find(t => t.id === tabId);
-  if (tab && tab.favicon !== favicon) {
+  const tabChanged = !tab || tab.favicon !== favicon;
+  if (tab && tabChanged) {
     tab.favicon = favicon;
 
     // Bolt: Surgical DOM update to avoid full re-render
     refreshTabIconRow(tab);
   }
 
-  // A repeated favicon would rewrite the pinned-site storage and re-sync it to
-  // the main process for nothing; only persist a real change.
+  // A repeated favicon for the same tab carries no new change. Ignore it so a
+  // page that still reports its old icon cannot revert a newer synced favicon
+  // (and bounce it back to the other computer).
+  if (tab && !tabChanged) return;
+
+  const pageUrl = tab && typeof tab.url === 'string' ? tab.url : '';
+  const nextFavicon = favicon || null;
+
+  // Update every pin that points at this page, even when its saved tabId is
+  // empty or belongs to another tab. Only persist a real change.
   let pinnedChanged = false;
   pinnedSites.forEach(p => {
-    if (p.tabId === tabId && p.favicon !== favicon) {
-      p.favicon = favicon;
-      pinnedChanged = true;
-    }
+    if (!pinnedMatchesTab(p, tabId, pageUrl)) return;
+    if ((p.favicon || null) === nextFavicon) return;
+    p.favicon = nextFavicon;
+    pinnedChanged = true;
   });
   if (pinnedChanged) {
     savePinnedSites();
-    updatePinnedSiteFavicon(tabId);
+    updatePinnedSiteFavicon(tabId, pageUrl);
   }
-  
+
   if (window.customBookmarks && typeof window.updateBookmarkFavicon === 'function') {
-    window.updateBookmarkFavicon(tabId, favicon);
+    window.updateBookmarkFavicon(tabId, favicon, pageUrl);
   }
 });
 
